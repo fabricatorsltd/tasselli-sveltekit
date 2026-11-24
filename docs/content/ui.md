@@ -49,7 +49,7 @@ as Svelte source in `dist`, so a product's Vite compiles them.
 | `UiProvider` prop | Purpose |
 | --- | --- |
 | `messages` | Copy for the `kit` namespace: a table of overrides by key, or a function `(key, params) => string \| undefined` (a Paraglide lookup). A key it does not answer reads the English default. |
-| `icon` | `(name) => Component \| undefined`. The component receives `class` (`kit-icon__glyph`; size the glyph to `1em`) and is rendered inside a `1em` wrapper that is `aria-hidden`, so it stays decorative whatever it renders. `undefined` keeps the neutral built-in drawing. Names: `close`, `chevron-down`, `info`, `success`, `warning`, `error`. |
+| `icon` | `(name) => Component \| undefined`. The component is rendered inside a `1em` wrapper that is `aria-hidden`, so it stays decorative whatever it renders. **Changed:** a `class` given to an icon (the Kit's own sizing and position classes) goes on that wrapper, and your component receives `class="kit-icon__glyph"`. Size the glyph to `1em` and size the icon with `font-size` (or by styling the wrapper), not with a class read inside your component. `undefined` keeps the neutral built-in drawing. Names: `close`, `chevron-down`, `info`, `success`, `warning`, `error`. |
 | `errorMessage` | `(error) => string \| undefined`: the text for a failure. `undefined` falls back to the generic `kit.error.generic` message, or `kit.confirm.step_up_required` for a step-up refusal. A raw `error.message` is never shown. |
 | `stepUp` | `(request) => boolean \| void \| Promise<...>`: runs the product's step-up ceremony; see [ConfirmDialog](#confirmdialog). |
 | `toaster` | The toaster `<Toast>` shows. |
@@ -213,8 +213,10 @@ Snippets: `children` (body), `footer` (actions row, right aligned), `header` (ex
 
 Behavior: focus moves into the dialog when it opens, Tab and Shift+Tab wrap inside it (the browser's inert page is the
 first line, the wrap the second), and focus returns to the element that had it. A click that starts inside the dialog
-and ends on the backdrop (a text selection) does not close it. A repeated Enter or Space (a held key) on a button
-inside the dialog is ignored, so only the first press counts; text entry keeps its repeat. The page behind does not
+and ends on the backdrop (a text selection) does not close it. Key repeat is off for Enter and Space on buttons inside a
+`Dialog`: a held key presses once; text entry keeps its repeat. The second click of a double click that lands on the
+backdrop does not close the dialog (a double click on the trigger opens it and keeps it open), and a dialog closed and
+opened again at once stays open. The page behind does not
 scroll while a dialog is open.
 Without `showModal` (an old browser) the dialog opens non-modally and stays labelled and closable.
 
@@ -267,7 +269,7 @@ description, so the message of a failed skip is read when the dialog opens.
 | --- | --- |
 | Click, Enter or Space on the trigger | The dialog opens and focus moves into it. |
 | Shift+click | The action runs at once, no dialog. The second click of a Shift double click is ignored. A click a script dispatches (`isTrusted` false) never skips: it opens the dialog. |
-| Shift+Enter or Shift+Space on the focused trigger | The same. The component decides on `keydown`, cancels the browser's own activation (and the `keyup` of Space) and ignores a keyboard click that still follows, so the action runs once. A held, repeating key runs it once. The guard ends on the key's `keyup` or when the trigger loses focus, so a key released elsewhere does not block the next press. Chromium is proven in a real browser; Firefox and WebKit are not run yet. |
+| Shift+Enter or Shift+Space on the focused trigger | The same. The component decides on `keydown`, cancels the browser's own activation (and the `keyup` of Space) and ignores a keyboard click that still follows, so the action runs once. A held, repeating key runs it once. The guard ends on the key's `keyup` or when the trigger loses focus, so a key released elsewhere does not block the next press. A key event a script dispatches (`isTrusted` false) never skips: it opens the dialog. Chromium is proven in a real browser; Firefox and WebKit are not run yet. |
 | Touch | Always the dialog, with or without Shift. |
 | Any press on an action with `requiresStepUp` | The dialog; Shift is ignored and the hint is not shown. |
 | Any press on a `typed` confirmation | The dialog. |
@@ -355,7 +357,8 @@ empty, `align: 'end'` right-aligns, `rowHeader` makes the cell the row's name (`
 `line`) says how the cell behaves when rows stack. `template` is the CSS `grid-template-columns` (default equal
 columns). `label` or `labelledby` names the table; the types require one of them. One `role="status"` region stays
 mounted under the table: `loading` sets `aria-busy` and changes its text to `kit.table.loading`, and an empty `rows`
-changes it to `kit.table.empty` or your `empty` snippet, so both are announced politely. With rows and not loading it
+changes it to `kit.table.empty` or your `empty` snippet, so both are announced politely. The `empty` snippet sits in
+that live region: keep it to short text and put actions (an add button) outside the table. With rows and not loading it
 is empty and visually hidden. When the table's own container is narrower than 34rem (a container query, not the
 viewport) its header row is hidden visually and each row stacks: an `inline` cell (the default) shows its column title
 before the content, hidden from assistive technology (which reads the column header); a `line` cell takes the whole
