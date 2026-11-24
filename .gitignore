@@ -6,3 +6,5 @@ build/
 .artifacts/
 *.log
 .DS_Store
+contract/foundation-host/bin/
+contract/foundation-host/obj/
