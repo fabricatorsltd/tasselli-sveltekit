@@ -1,0 +1,12 @@
+{
+  "name": "kit-workers-fixture",
+  "compatibility_date": "2026-11-01",
+  // Node.js compatibility is on by default from 2026-09-01; the fixture turns it off so a node:* import fails.
+  "compatibility_flags": ["no_nodejs_compat", "no_nodejs_compat_v2"],
+  "vars": {
+    "FIXTURE_PUBLIC_ORIGIN": "https://app.example",
+    "FIXTURE_BACKEND_ORIGIN": "https://api.example",
+    "FIXTURE_SUPPORTED_LOCALES": "en,de",
+    "FIXTURE_DEFAULT_LOCALE": "en"
+  }
+}

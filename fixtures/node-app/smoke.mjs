@@ -1,0 +1,46 @@
+// Starts the adapter-node build and checks that the Kit modules work in a real server.
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import assert from 'node:assert/strict';
+
+const valid = {
+  FIXTURE_PUBLIC_ORIGIN: 'https://app.example',
+  FIXTURE_BACKEND_ORIGIN: 'https://api.example',
+  FIXTURE_BFF_SECRET: 'fixture-secret-'.padEnd(40, 'x'),
+};
+
+async function withServer(env, port, run) {
+  const server = spawn(process.execPath, ['build/index.js'], {
+    env: { ...process.env, ...env, HOST: '127.0.0.1', PORT: String(port), ORIGIN: 'https://app.example' },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  try {
+    for await (const chunk of server.stdout) if (String(chunk).includes('Listening')) break;
+    await run(`http://127.0.0.1:${port}`);
+  } finally {
+    server.kill();
+    await once(server, 'exit');
+  }
+}
+
+await withServer(valid, 43_101, async (base) => {
+  const page = await fetch(`${base}/`, { headers: { cookie: 'tz=Europe/Berlin; PARAGLIDE_LOCALE=de' } });
+  const html = await page.text();
+  assert.equal(page.status, 200);
+  assert.match(html, /<html lang="de" data-timezone="Europe\/Berlin">/);
+  assert.match(html, /data-testid="released">01\.07\.2026, 14:00</, 'formatted in the request zone and locale');
+  assert.match(page.headers.get('x-trace-id') ?? '', /^[0-9a-f]{32}$/);
+
+  const health = await (await fetch(`${base}/health`, { headers: { cookie: 'tz=Mars/Olympus; PARAGLIDE_LOCALE=fr' } })).json();
+  assert.deepEqual(health.presentation, { locale: 'en', timeZone: 'UTC', origin: { locale: 'fallback', timeZone: 'fallback' } });
+});
+
+await withServer({ ...valid, FIXTURE_BFF_SECRET: 'short' }, 43_102, async (base) => {
+  const response = await fetch(`${base}/health`);
+  assert.equal(response.status, 503);
+  const body = await response.json();
+  assert.equal(body.code, 'Bff.InvalidConfiguration');
+  assert.doesNotMatch(JSON.stringify(body), /short|FIXTURE_/, 'no configuration detail reaches the client');
+});
+
+console.log('node fixture: smoke checks passed');
