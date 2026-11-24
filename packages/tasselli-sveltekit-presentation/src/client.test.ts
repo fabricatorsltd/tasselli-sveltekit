@@ -91,3 +91,12 @@ test('a cut-off answer to a write is an unknown outcome', async () => {
   const error = await rejected(createClient({ fetch }).post('/api/orders', 't'));
   assert.deepEqual([error.code, error.outcomeUnknown], ['Bff.ResponseInterrupted', true]);
 });
+
+test('an empty answer is undefined and ends the request id', async () => {
+  const { calls, fetch } = recorder([new Response(null, { status: 204 }), new Response(null, { status: 204 }), new Response('', { status: 200 })]);
+  const client = createClient({ fetch });
+  assert.strictEqual(await client.post('/api/orders/1/cancel', 't'), undefined);
+  await client.post('/api/orders/1/cancel', 't');
+  assert.notStrictEqual(new Headers(calls[0]!.init.headers).get('x-app-request-id'), new Headers(calls[1]!.init.headers).get('x-app-request-id'));
+  assert.strictEqual(await client.get('/api/ping'), undefined);
+});

@@ -79,6 +79,10 @@ export async function requestError(response: Response): Promise<AppRequestError>
   );
 }
 
+/**
+ * Options for `createClient`. `post` uses Web Crypto (`crypto.subtle`, `randomUUID`), which browsers expose only in
+ * secure contexts: HTTPS or localhost.
+ */
 export interface ClientOptions {
   /** The BFF API base. Defaults to `/api`; the state endpoint is `<apiBase>/state`. */
   apiBase?: string;
@@ -100,6 +104,13 @@ export interface Client {
    * until the BFF gives a definitive answer.
    */
   post<T>(path: string, csrf: string, body?: unknown): Promise<T>;
+}
+
+/** The JSON body, or undefined for 204 and other empty answers. */
+async function readBody(response: Response): Promise<unknown> {
+  if (response.status === 204 || response.status === 205) return undefined;
+  const text = await response.text();
+  return text === '' ? undefined : JSON.parse(text);
 }
 
 async function sha256(value: string): Promise<string> {
@@ -125,7 +136,7 @@ export function createClient(options: ClientOptions = {}): Client {
     }
     if (!response.ok) throw await requestError(response);
     try {
-      return (await response.json()) as T;
+      return (await readBody(response)) as T;
     } catch {
       throw new AppRequestError('Bff.InvalidResponse', 'bff', response.status);
     }
@@ -161,7 +172,7 @@ export function createClient(options: ClientOptions = {}): Client {
         throw error;
       }
       try {
-        const result = (await response.json()) as T;
+        const result = (await readBody(response)) as T;
         pending.delete(key);
         return result;
       } catch {
