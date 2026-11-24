@@ -25,6 +25,7 @@
     <a href={link('blog', { slug: 'first-post' })}>{m.nav_blog(undefined, { locale })}</a>
     <a href={link('/docs/[...rest]')}>{m.nav_docs(undefined, { locale })}</a>
     <a href={link('legal')}>{m.nav_legal(undefined, { locale })}</a>
+    <a href={link('/[page]', { page: 'about' })}>{m.nav_about(undefined, { locale })}</a>
     <a href="/login">{m.nav_signin(undefined, { locale })}</a>
   </nav>
   <p>

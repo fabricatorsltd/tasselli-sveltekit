@@ -15,6 +15,7 @@ export const m = {
   nav_blog: message({ en: 'Blog', de: 'Beitraege' }),
   nav_docs: message({ en: 'Documentation', de: 'Dokumentation' }),
   nav_legal: message({ en: 'Privacy', de: 'Datenschutz' }),
+  nav_about: message({ en: 'About', de: 'Ueber uns' }),
   nav_signin: message({ en: 'Sign in', de: 'Anmelden' }),
   home_title: message({ en: 'Acme Docs: build with the platform', de: 'Acme Doku: mit der Plattform bauen' }),
   home_description: message({ en: 'Guides, pricing and news for teams that build on the Acme platform.', de: 'Anleitungen, Preise und Neuigkeiten fuer Teams, die auf der Acme-Plattform bauen.' }),

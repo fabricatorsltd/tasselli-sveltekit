@@ -11,13 +11,18 @@ export const routes = defineRoutes({
     { id: 'blog', path: '/blog/[slug]', slug: m.route_blog },
     '/docs/[...rest]',
     { id: 'legal', path: '/legal/privacy', slug: m.route_legal },
+    // Content-managed pages at /<locale>/<page>, next to the private /login, /account and /health.
+    '/[page]',
   ],
   localized: { locales: [...locales], baseLocale: 'en' },
   // Machine-readable files served to everyone: no robots restriction, not pages.
   assets: ['/robots.txt', '/sitemap.xml', '/llms.txt', ...locales.map((locale) => `/${locale}/llms.txt`)],
 });
 
-/** Private paths no public slug may start with. */
+/**
+ * The product's private paths. `/[page]` covers the one-segment ones, which `slugMapCheck` reports; they stay private
+ * because the route that serves them is not `/[page]`. The sitemap drops entries under them.
+ */
 export const privatePaths = ['/login', '/account', '/api', '/health'];
 
 /** The crawler policy of the fixture: the Kit defaults, plus a token the product wants to allow and one it wants denied. */

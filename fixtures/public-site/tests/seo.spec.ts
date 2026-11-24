@@ -40,7 +40,7 @@ async function sitemapPaths(): Promise<{ paths: string[]; urls: ReturnType<typeo
 
 test.describe('policy', () => {
   test('an undeclared route stays private, in every variant, and the 421 answer too', async () => {
-    const paths = ['/login', '/account', '/health', '/api/state', '/%61pi/state', '/en/unknown-page', '/de/pricing', '/en/preise', '/xx/pricing', '/en/rechtliches/datenschutz', '/de/blog', '/en/robots.txt', '/xx/llms.txt'];
+    const paths = ['/login', '/account', '/health', '/api/state', '/%61pi/state', '/en/unknown/page', '/de/pricing', '/xx/pricing', '/en/rechtliches/datenschutz', '/en/robots.txt', '/xx/llms.txt', '/en/login', '/de/account', '/en/health'];
     const problems: string[] = [];
     for (const path of paths) {
       const response = await client.get(path);
@@ -65,10 +65,33 @@ test.describe('policy', () => {
     expect(await findSsrDisabledPublicRoutes({ routesDirectory: join(process.cwd(), 'src/routes'), publicPatterns: routes.public })).toEqual([]);
   });
 
-  test('the slug map has no collisions and no slug starts with a private path', () => {
-    expect(slugMapCheck(routes, { reserved: privatePaths })).toEqual([]);
+  test('the slug map names every private path a public pattern covers', () => {
+    // /[page] covers the one-segment private paths; the route that serves them keeps them private (tested below).
+    expect(slugMapCheck(routes, { reserved: privatePaths })).toEqual(privatePaths.map((path) => `Route "/[page]" (/[page]) covers the private path ${path}.`));
     // The editor at /blog/new is in the shape of a post: the check names it, and the requests below prove it stays private.
     expect(slugMapCheck(routes, { reserved: ['/blog/new'] })).toEqual(['Route "blog" (/blog/[slug]) covers the private path /blog/new.']);
+  });
+
+  test('the content-managed /[page] route is public through real routing, and the private routes beside it are not', async () => {
+    for (const path of ['/en/about', '/de/about']) {
+      const response = await client.get(path);
+      expect(response.status, path).toBe(200);
+      expect(checkPublicPage(response, path), path).toEqual([]);
+      expect(parsePage(response.body).canonical, path).toBe(`${origin}${path}`);
+    }
+    expect(await checkRedirects(client, [{ from: '/about', to: '/en/about', status: 307 }])).toEqual([]);
+    const problems: string[] = [];
+    for (const path of ['/login', '/account', '/health', '/en/login', '/de/account']) {
+      const response = await client.get(path);
+      expect(response.status, path).toBe(200);
+      problems.push(...checkPrivateResponse(response, path));
+    }
+    expect(problems).toEqual([]);
+    for (const path of ['/en/unknown-page', '/de/blog', '/en/preise']) {
+      const response = await client.get(path);
+      expect(response.status, path).toBe(404);
+      expect(header(response, 'cache-control'), path).toBe('private, no-store');
+    }
   });
 
   test('a private route more specific than a public pattern stays private under every URL that reaches it', async () => {

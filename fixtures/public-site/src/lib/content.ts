@@ -27,6 +27,21 @@ export const posts: readonly Post[] = [
   },
 ];
 
+/** Pages of the content-managed `/[page]` route, the same slug in every locale. */
+export interface Page {
+  slug: string;
+  title: Message;
+  body: Message;
+}
+
+export const pages: readonly Page[] = [
+  {
+    slug: 'about',
+    title: message({ en: 'About Acme', de: 'Ueber Acme' }),
+    body: message({ en: 'Acme builds a platform for teams that ship software together.', de: 'Acme baut eine Plattform fuer Teams, die gemeinsam Software ausliefern.' }),
+  },
+];
+
 export interface Doc {
   path: string;
   title: Message;
