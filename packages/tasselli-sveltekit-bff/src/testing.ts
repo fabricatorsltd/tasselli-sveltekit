@@ -1,4 +1,5 @@
 import type { Cookies, RequestEvent } from '@sveltejs/kit';
+import type { ContextStore, StoredContext } from './context.ts';
 import type { Send, Upstream } from './internal/send.ts';
 
 export type { Send, Upstream };
@@ -140,6 +141,42 @@ export function fakeSend(respond: FakeResponder | Response[], options: { origin?
   };
   const upstream: Upstream = { origin, fetch: upstreamFetch as typeof fetch };
   return { send: () => upstream, calls };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Context store
+
+export interface MemoryContextStore extends ContextStore {
+  /** The stored records by browser id, for assertions. */
+  readonly records: ReadonlyMap<string, StoredContext>;
+}
+
+/** An in-memory ContextStore with the same version rules as the real stores. */
+export function memoryContextStore(): MemoryContextStore {
+  const records = new Map<string, StoredContext>();
+  const version = (id: string) => records.get(id)?.version ?? null;
+  return {
+    records,
+    async read(id) {
+      const record = records.get(id);
+      return record ? { sealed: record.sealed.slice(), version: record.version } : null;
+    },
+    async write(id, sealed, expectedVersion) {
+      if (version(id) !== expectedVersion) return false;
+      const next = (expectedVersion ?? 0) + 1;
+      records.set(id, { sealed: sealed.slice(), version: next });
+      return next;
+    },
+    async rotate(fromId, toId, sealed, expectedVersion) {
+      if (version(fromId) !== expectedVersion || records.has(toId)) return false;
+      records.delete(fromId);
+      records.set(toId, { sealed: sealed.slice(), version: 1 });
+      return 1;
+    },
+    async remove(id) {
+      records.delete(id);
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

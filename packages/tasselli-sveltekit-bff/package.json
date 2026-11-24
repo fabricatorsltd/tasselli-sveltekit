@@ -61,6 +61,16 @@
       "svelte": "./dist/hooks.js",
       "default": "./dist/hooks.js"
     },
+    "./context": {
+      "types": "./dist/context.d.ts",
+      "svelte": "./dist/context.js",
+      "default": "./dist/context.js"
+    },
+    "./context/file-store": {
+      "types": "./dist/context-file-store.d.ts",
+      "svelte": "./dist/context-file-store.js",
+      "default": "./dist/context-file-store.js"
+    },
     "./package.json": "./package.json"
   },
   "fabricators": {
@@ -72,7 +82,9 @@
       "./transport": "workers-safe",
       "./providers": "workers-safe",
       "./input": "workers-safe",
-      "./hooks": "workers-safe"
+      "./hooks": "workers-safe",
+      "./context": "workers-safe",
+      "./context/file-store": "node-only"
     },
     "foundation": {
       "trace": ">=0.22.0",

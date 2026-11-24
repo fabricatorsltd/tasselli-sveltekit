@@ -1,0 +1,220 @@
+import { assert, test } from 'vitest';
+import { defineBffConfig } from './config.ts';
+import { createContextLayer, defineProductContext, type ContextStore } from './context.ts';
+import { AppError } from './internal/app-error.ts';
+import { memoryContextStore, requestEvent, type TestRequestEvent } from './testing.ts';
+
+const config = defineBffConfig(
+  () => ({
+    publicOrigin: 'https://app.example',
+    backendOrigin: 'https://api.example',
+    bffSecret: 's'.repeat(40),
+    locales: ['en'],
+    baseLocale: 'en',
+    stateDirectory: '/var/lib/app',
+    stateKey: 'q'.repeat(43),
+    singleNode: 'true',
+  }),
+  { sealedContext: true },
+);
+
+type Drafts = { mine: { userId: string; text: string }[]; theme: string | null };
+const drafts = defineProductContext<Drafts>({
+  initial: () => ({ mine: [], theme: null }),
+  validate: (value) => (value && typeof value === 'object' && Array.isArray((value as Drafts).mine) ? (value as Drafts) : undefined),
+  on: {
+    // Drafts are scoped to a person and survive sign-out; the theme choice is not and is dropped.
+    signOut: (state) => ({ mine: state.mine, theme: null }),
+  },
+});
+
+function setup(store: ContextStore = memoryContextStore()) {
+  const layer = createContextLayer({ config, store, product: drafts });
+  return { layer, store };
+}
+
+const cookieOf = (event: TestRequestEvent) => event.cookieWrites.filter((write) => write.name === '__Host-app-context').at(-1);
+
+async function rejected(promise: Promise<unknown>): Promise<AppError> {
+  try {
+    await promise;
+  } catch (error) {
+    assert.instanceOf(error, AppError);
+    return error as AppError;
+  }
+  assert.fail('expected a rejection');
+}
+
+test('a new browser gets an opaque HttpOnly id and a sealed context; the next request reads it back', async () => {
+  const { layer, store } = setup();
+  const first = requestEvent();
+  const csrf = await layer.withContext(first, async (context) => {
+    context.product.theme = 'dark';
+    return context.csrf;
+  });
+  const cookie = cookieOf(first)!;
+  assert.match(cookie.value!, /^[A-Za-z0-9_-]{43}$/);
+  assert.deepEqual(cookie.options, { path: '/', secure: true, httpOnly: true, sameSite: 'none', maxAge: 2_592_000 });
+  const record = (store as ReturnType<typeof memoryContextStore>).records.get(cookie.value!)!;
+  assert.notInclude(new TextDecoder().decode(record.sealed), csrf, 'nothing readable in the stored bytes');
+  assert.notInclude(new TextDecoder().decode(record.sealed), 'dark');
+  const second = requestEvent({ cookies: { '__Host-app-context': cookie.value! } });
+  const seen = await layer.withContext(second, async (context) => ({ csrf: context.csrf, theme: context.product.theme }));
+  assert.deepEqual(seen, { csrf, theme: 'dark' });
+  assert.isUndefined(cookieOf(second), 'an existing id is not set again');
+});
+
+test('a record sealed for another id, or changed, is discarded and the browser moves to a new id', async () => {
+  const store = memoryContextStore();
+  const { layer } = setup(store);
+  const first = requestEvent();
+  await layer.withContext(first, async (context) => {
+    context.product.theme = 'dark';
+  });
+  const victim = cookieOf(first)!.value!;
+  const attacker = 'a'.repeat(43);
+  await store.write(attacker, store.records.get(victim)!.sealed, null);
+  const original = console.warn;
+  console.warn = () => undefined;
+  try {
+    const replayed = requestEvent({ cookies: { '__Host-app-context': attacker } });
+    assert.strictEqual(await layer.withContext(replayed, async (context) => context.product.theme), null, 'the copy does not open under another id');
+    const moved = cookieOf(replayed)!.value!;
+    assert.notStrictEqual(moved, attacker);
+    assert.isFalse(store.records.has(attacker), 'the unreadable record is replaced');
+    const record = store.records.get(victim)!;
+    record.sealed[40] = (record.sealed[40] ?? 0) ^ 1;
+    const tampered = requestEvent({ cookies: { '__Host-app-context': victim } });
+    assert.strictEqual(await layer.withContext(tampered, async (context) => context.product.theme), null);
+  } finally {
+    console.warn = original;
+  }
+});
+
+test('expired contexts and expired ceremony state are dropped on read', async () => {
+  const { layer } = setup();
+  const first = requestEvent();
+  await layer.withContext(first, async (context) => {
+    context.stepUp = { token: 't', expiresAt: Date.now() - 1 };
+    context.pending = { kind: 'mfa', expiresAt: Date.now() + 60_000 };
+    context.receipts = [{ id: 'old', expiresAt: Date.now() - 1 }, { id: 'new', expiresAt: Date.now() + 60_000 }];
+    context.cookies.gone = { value: 'x', expiresAt: Date.now() - 1 };
+    context.cookies.kept = { value: 'y' };
+  });
+  const id = cookieOf(first)!.value!;
+  const seen = await layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => ({
+    stepUp: context.stepUp,
+    pending: context.pending?.kind,
+    receipts: context.receipts?.map((receipt) => receipt.id),
+    cookies: Object.keys(context.cookies),
+  }));
+  assert.deepEqual(seen, { stepUp: undefined, pending: 'mfa', receipts: ['new'], cookies: ['kept'] });
+  await layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => {
+    context.expiresAt = Date.now() - 1;
+    context.product.theme = 'dark';
+  });
+  assert.strictEqual(await layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => context.product.theme), null);
+});
+
+test('rotation moves the context to a new id and a new CSRF token; the old id opens nothing', async () => {
+  const store = memoryContextStore();
+  const { layer } = setup(store);
+  const first = requestEvent();
+  await layer.withContext(first, async (context) => {
+    context.product.theme = 'dark';
+  });
+  const old = cookieOf(first)!.value!;
+  const event = requestEvent({ cookies: { '__Host-app-context': old } });
+  const before = await layer.withContext(event, async (context) => {
+    const csrf = context.csrf;
+    layer.rotateContext(event, context);
+    assert.notStrictEqual(context.csrf, csrf);
+    return csrf;
+  });
+  const rotated = cookieOf(event)!.value!;
+  assert.notStrictEqual(rotated, old);
+  assert.isFalse(store.records.has(old));
+  const after = await layer.withContext(requestEvent({ cookies: { '__Host-app-context': rotated } }), async (context) => ({ csrf: context.csrf, theme: context.product.theme }));
+  assert.notStrictEqual(after.csrf, before);
+  assert.strictEqual(after.theme, 'dark');
+});
+
+test('a checkpoint stores the context before the action ends', async () => {
+  const store = memoryContextStore();
+  const { layer } = setup(store);
+  const event = requestEvent();
+  await layer.withContext(event, async (context) => {
+    context.refreshRetry = 'request-1';
+    await layer.checkpoint(event, context);
+    assert.strictEqual(store.records.size, 1, 'written mid-action');
+    context.refreshRetry = undefined;
+  });
+  const record = store.records.get(cookieOf(event)!.value!)!;
+  assert.strictEqual(record.version, 2, 'the final write follows the checkpoint');
+});
+
+test('calls for one browser run one after the other', async () => {
+  const { layer } = setup();
+  const first = requestEvent();
+  await layer.withContext(first, async () => undefined);
+  const cookies = { '__Host-app-context': cookieOf(first)!.value! };
+  const order: string[] = [];
+  await Promise.all([
+    layer.withContext(requestEvent({ cookies }), async (context) => {
+      order.push('a-start');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      context.product.mine.push({ userId: 'u1', text: 'a' });
+      order.push('a-end');
+    }),
+    layer.withContext(requestEvent({ cookies }), async (context) => {
+      order.push('b-start');
+      context.product.mine.push({ userId: 'u1', text: 'b' });
+    }),
+  ]);
+  assert.deepEqual(order, ['a-start', 'a-end', 'b-start']);
+  assert.deepEqual(await layer.withContext(requestEvent({ cookies }), async (context) => context.product.mine.map((draft) => draft.text)), ['a', 'b']);
+});
+
+test('a write that loses to another writer answers 409; a failing store answers 503', async () => {
+  const store = memoryContextStore();
+  const { layer } = setup(store);
+  const first = requestEvent();
+  await layer.withContext(first, async () => undefined);
+  const id = cookieOf(first)!.value!;
+  const conflict = await rejected(
+    layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async () => {
+      const record = store.records.get(id)!;
+      await store.write(id, record.sealed, record.version);
+    }),
+  );
+  assert.deepEqual([conflict.code, conflict.status], ['Bff.ContextConflict', 409]);
+  const broken: ContextStore = { ...store, read: () => Promise.reject(Object.assign(new Error('disk on fire /var/secret'), { code: 'EIO' })) };
+  const logs: string[] = [];
+  const original = console.error;
+  console.error = (line: string) => logs.push(line);
+  try {
+    const unavailable = await rejected(createContextLayer({ config, store: broken }).withContext(requestEvent(), async () => undefined));
+    assert.deepEqual([unavailable.code, unavailable.status], ['Bff.ContextUnavailable', 503]);
+    assert.match(logs[0]!, /Context read failed: EIO$/);
+    assert.notInclude(logs.join(), '/var/secret');
+  } finally {
+    console.error = original;
+  }
+});
+
+test('product state is validated and the identity hooks decide what survives', async () => {
+  const { layer } = setup();
+  const context = await layer.withContext(requestEvent(), async (opened) => opened);
+  context.product = { mine: [{ userId: 'u1', text: 'draft' }], theme: 'dark' };
+  layer.identityEvent(context, 'signOut');
+  assert.deepEqual(context.product, { mine: [{ userId: 'u1', text: 'draft' }], theme: null }, 'person-scoped drafts survive sign-out');
+  context.product.theme = 'dark';
+  layer.identityEvent(context, 'revokeAll');
+  assert.deepEqual(context.product, { mine: [], theme: null }, 'an event without a hook resets the state');
+});
+
+test('without the store settings the context layer answers 503 Bff.InvalidConfiguration', async () => {
+  const plain = defineBffConfig(() => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en' }));
+  const error = await rejected(createContextLayer({ config: plain, store: memoryContextStore() }).withContext(requestEvent(), async () => undefined));
+  assert.deepEqual([error.code, error.status], ['Bff.InvalidConfiguration', 503]);
+});

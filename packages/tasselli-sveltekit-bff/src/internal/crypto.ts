@@ -1,0 +1,77 @@
+// Web Crypto helpers shared by the context layer and the session strategies. Runtime-neutral.
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+export function base64url(bytes: Uint8Array): string {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+export function fromBase64url(value: string): Uint8Array<ArrayBuffer> {
+  const padded = value.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(value.length / 4) * 4, '=');
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
+
+/** A random token: 32 bytes as unpadded base64url (43 characters). */
+export function randomToken(bytes = 32): string {
+  return base64url(crypto.getRandomValues(new Uint8Array(bytes)));
+}
+
+export async function sha256Hex(value: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(value)));
+  return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/** Compares two strings in time independent of where they differ. */
+export function constantTimeEqual(left: string, right: string): boolean {
+  const a = encoder.encode(left);
+  const b = encoder.encode(right);
+  let difference = a.length ^ b.length;
+  for (let index = 0; index < Math.max(a.length, b.length); index++) difference |= (a[index] ?? 0) ^ (b[index] ?? 0);
+  return difference === 0;
+}
+
+const keys = new Map<string, Promise<CryptoKey>>();
+
+function aesKey(key: string): Promise<CryptoKey> {
+  let pending = keys.get(key);
+  if (!pending) {
+    pending = crypto.subtle.importKey('raw', fromBase64url(key), { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+    keys.set(key, pending);
+  }
+  return pending;
+}
+
+/**
+ * AES-256-GCM with the browser id as additional data, so a record cannot be replayed under another id. Layout:
+ * iv (12 bytes), tag (16 bytes), ciphertext.
+ */
+export async function seal(key: string, browserId: string, value: unknown): Promise<Uint8Array> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = new Uint8Array(
+    await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(browserId) }, await aesKey(key), encoder.encode(JSON.stringify(value))),
+  );
+  const tag = encrypted.subarray(encrypted.length - 16);
+  const ciphertext = encrypted.subarray(0, encrypted.length - 16);
+  const out = new Uint8Array(12 + 16 + ciphertext.length);
+  out.set(iv, 0);
+  out.set(tag, 12);
+  out.set(ciphertext, 28);
+  return out;
+}
+
+/** The value sealed under this key and browser id; throws when the bytes were changed or sealed otherwise. */
+export async function unseal(key: string, browserId: string, sealed: Uint8Array): Promise<unknown> {
+  if (sealed.length < 28) throw new TypeError('Sealed record too short.');
+  const iv = sealed.slice(0, 12);
+  const joined = new Uint8Array(sealed.length - 12);
+  joined.set(sealed.subarray(28), 0);
+  joined.set(sealed.subarray(12, 28), sealed.length - 28);
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(browserId) }, await aesKey(key), joined);
+  return JSON.parse(decoder.decode(plain));
+}
