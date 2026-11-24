@@ -75,7 +75,7 @@ record read in the root layout's server load (the load has finished before the f
 | --- | --- |
 | `attributes` | `data-*` attributes for the product's CSS (`data-line-spacing`, `data-underline-links`, `data-font-family` and the rest, one per preference) and a `style` that sets `--text-scale` (the scale as a factor, `1.5` for `150`) and `--font-sans` (the stack of the selected family, `system-ui, sans-serif` when the theme names none) |
 | `head` | A `<link rel="preload" as="font">` for the selected family's `preload` file, when the theme gives one |
-| `colors` | One `<style id="kit-accessibility-colors">` with a block per color scheme and contrast the preferences leave open, each inside the matching `prefers-color-scheme` and `prefers-contrast` media query, all inside `@media not (forced-colors: active)` |
+| `colors` | One `<style id="kit-accessibility-colors">` with a block per color scheme and contrast the preferences leave open, each inside media queries that match only its own combination (`(prefers-color-scheme: dark)` or `(not (prefers-color-scheme: dark))`, and the same for `prefers-contrast: more`), all inside `@media not (forced-colors: active)`. Only one block applies at a time, so a property the theme sets for one combination never stays active under another, as in the applier |
 
 What depends on a media query is left out of `attributes` until the browser knows it: `data-theme`, `data-color-scheme`,
 `data-contrast` appear when the preference is explicit (`light`, `dark`, `standard`, `high`) and `data-motion` when it is
@@ -94,10 +94,11 @@ one, or place `markup.colors` after `%sveltekit.head%` yourself.
 ### Content Security Policy
 
 `pageMarkup` output is inserted by `transformPageChunk`, after SvelteKit has computed its nonces and hashes, so a
-`kit.csp` nonce or hash never covers the `<style>` element or the `style` attribute. A product with a strict `style-src`
-needs to allow them itself (`'unsafe-inline'` for styles, or a hash of `markup.colors` for `style-src-elem` and
-`'unsafe-inline'` or `'unsafe-hashes'` for `style-src-attr`). Otherwise the browser drops the first-paint styling, and
-the page gets its presentation from the applier after hydration, which writes through the CSSOM.
+`kit.csp` nonce or hash never covers the `<style>` element or the `style` attribute. The color block and the `style`
+attribute change with every request's preferences, so in practice a product that wants the first-paint styling needs
+`'unsafe-inline'` for styles (`style-src`, or `style-src-elem` and `style-src-attr`). Without it the browser drops
+that styling, and the page gets its presentation from the applier after hydration, which writes through the CSSOM.
+Script policy is unaffected: the markup contains no script. A nonce option for the color block is possible future work.
 
 ### The theme
 
@@ -111,9 +112,11 @@ the page gets its presentation from the applier after hydration, which writes th
   new theme with `update(overrides, theme)`. A callback that throws leaves the product's own stylesheet in charge.
 
 Theme output is written into a `style` attribute and a `<style>` element, so it is validated. A property name must match
-`--[A-Za-z0-9_-]{1,64}`; a value must be 1 to 500 characters without `;`, `{`, `}`, `<`, `>`, `"`, `\`, control
-characters or `/*`, and with balanced `'`, `(` and `[`, so it cannot swallow the block after it; a font stack and a
-`colorSelector` follow the same rule; a preload must be a plain path or an `https:` URL. Anything else is dropped (use `safeCustomProperties` to
+`--[A-Za-z0-9_-]{1,64}` and must not be `--text-scale` or `--font-sans`, which are reserved for the Kit; a value must be
+1 to 500 characters without `;`, `{`, `}`, `<`, `>`, `\`, control characters or `/*`, and with balanced `'`, `"`, `(`
+and `[`, so it cannot swallow the block after it (a double quote is escaped as `&quot;` in the attribute); a font
+stack such as `"Product Sans", system-ui, sans-serif` and a `colorSelector` follow the same rule; a preload must be a
+plain path or an `https:` URL. Anything else is dropped (use `safeCustomProperties` to
 check a table). A failure inside `accessibilityMarkup` (invalid overrides, a bad `colorSelector`) never fails the page:
 the markup is empty, `onError` hears about it, and the browser applies the same presentation after hydration.
 
@@ -127,14 +130,27 @@ hydration. `/prefs` values are browser only for the same reason.
 ## Keep `<html>` current in the browser
 
 ```ts
-import { AccessibilityApplier, createAccessibilityStorage } from '@fabricatorsltd/tasselli-sveltekit-presentation/accessibility';
+import {
+  AccessibilityApplier,
+  createAccessibilityStorage,
+  resolveAccessibilityHydration,
+} from '@fabricatorsltd/tasselli-sveltekit-presentation/accessibility';
 
+// `data` is the root layout's data: `account` is the record the server read (its overrides are what
+// accessibilityMarkup rendered), `owner` is the signed-in person; both are absent when signed out.
 const applier = new AccessibilityApplier(document.documentElement, window, theme);
 const storage = createAccessibilityStorage(localStorage);
 
-applier.start(storage.loadDevice()?.overrides ?? {}); // follows the media queries until dispose()
-applier.update(next);                                  // after an edit
-applier.update(next, newTheme);                        // after the product's branding changed
+applier.start(data.account?.overrides ?? {}); // what the server rendered, so hydration changes nothing; follows the media queries until dispose()
+const device = storage.loadDevice();
+if (data.account && data.owner) {
+  const shown = resolveAccessibilityHydration(data.account, device, storage.loadAccountSourceChoice(data.owner));
+  applier.update(shown.overrides); // the device copy only when it differs and the person has not chosen; ask when shown.mismatch
+} else if (device) {
+  applier.update(device.overrides); // no account copy: the server rendered the defaults
+}
+applier.update(next);           // after an edit
+applier.update(next, newTheme); // after the product's branding changed
 ```
 
 The applier writes the same attributes and variables as the server markup (they come from one function), follows
@@ -145,12 +161,16 @@ arrives (a failed load switches anyway), so text swaps once; a family the server
 
 ## Store the preferences on the device
 
-`createAccessibilityStorage(storage, { keyPrefix })` (default prefix `fab.a11y`) keeps five values as JSON under versioned
+`createAccessibilityStorage(storage, { keyPrefix })` (default prefix `tasselli.a11y`) keeps five values as JSON under versioned
 keys: the device copy, a cache of the account copy, an unsaved draft, and two choices (keep a device copy, prefer the
 account copy). Account-bound values carry an owner `{ userId, sessionId }` and are read back only for that owner.
 Reads never throw: a missing, malformed or foreign value reads as absent. Writes validate (an invalid value throws) and
 answer `false` when storage is missing, blocked or full. `clearAccount()` on sign-out removes everything account-bound
 and keeps the device copy.
+
+The device copy stays on a shared device after `clearAccount()`, and a preference such as the dyslexia-oriented font or
+a large text scale says something about the person who set it. A product that wants sign-out to leave nothing behind
+also calls `localStorage.removeItem(storage.keys.device)`.
 
 `resolveAccessibilityHydration(account, device, accountChosen)` says what to show when the account copy loads: the
 account, unless the device holds different, non-empty overrides and the person has not chosen the account; then the

@@ -60,7 +60,7 @@ Cookie names, lifetime and the Secure attribute are options (`localeCookie`, `lo
 ## `/accessibility`
 
 The accessibility preferences of a person: a strict schema (text size, spacing, fonts, contrast, motion, reading aids),
-a device store, an account store port the product implements (`accountPreferences`: `read`, `write`), an applier that
+a device store, an account store port the product implements (`AccountPreferences`: `read`, `write`), an applier that
 keeps `<html>` current in the browser, and `accessibilityMarkup` for the server, so the first HTML already carries
 the preferences. The Kit names no font, color or brand: the product passes a theme of resolved CSS values.
 
