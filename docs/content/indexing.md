@@ -41,7 +41,9 @@ decode is private. Matching is case-sensitive, a trailing slash is ignored, and 
 (`//pricing`) or a dot segment (`.`, `..`, raw or percent-encoded) is private. Then the route decides: the event's
 `route.id`, which SvelteKit sets after `reroute` and before `handle`, must be the matched pattern (groups ignored), or
 the request is private. A private route more specific than a public pattern (`/blog/new` next to `/blog/[slug]`), a
-matcher that refuses the segment and an unknown route (`null`) all give private. A load event carries the route too.
+matcher that refuses the segment and an unknown route (`null`) all give private. When public patterns overlap, the one
+the route serves is chosen. A load event carries the route too; the object form needs `route` (an object without it
+counts as an unknown route).
 With a `URL` or a path instead of an event, `routePolicy` describes the URL's shape only, which is what `reroute` and
 the sitemap need; do not use that form to decide a request. `matchPublicPath(routes, path)` matches a path in route
 space (no locale prefix, untranslated), which is what a sitemap entry is; `slugMapCheck(routes, { reserved })`

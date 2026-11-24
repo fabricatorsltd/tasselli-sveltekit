@@ -47,8 +47,10 @@ A request is public only when SvelteKit serves it with the matched public patter
 `event.route.id` (route groups ignored) and treats an unknown route as private, `seo()` takes the load event, and
 `publicRedirect` takes `route`. `reroute` maps aliases too. Dot segments are never public, and the sitemap and
 `llms.txt` check every URL they emit. `slugMapCheck` reports a public pattern that covers a reserved private path
-through a dynamic segment. `reportWebVitals` takes an `include(path)` filter. `llmsHandler` answers 404 outside
-`llmsPaths`.
+through a dynamic segment. Overlapping public patterns are matched to the route that served the request, and in
+SvelteKit's route order without one; a matcher pattern ranking before an overlapping public pattern is refused.
+`reroute` and `localizedPath` handle routes without a literal first segment (`/[page]`). `sitemapHandler` takes
+`reserved`. `reportWebVitals` takes an `include(path)` filter. `llmsHandler` answers 404 outside `llmsPaths`.
 
 ### @fabricatorsltd/tasselli-sveltekit-bff
 

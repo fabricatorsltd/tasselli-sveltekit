@@ -45,13 +45,20 @@ export const routes = defineRoutes({
   alive.
 - `assets` names exact paths served to everyone that are not pages: `robots.txt`, the sitemap, `llms.txt` (use
   `llmsPaths(routes)` to list them). They are public, so they carry no `X-Robots-Tag`, and they never appear in the
-  sitemap. Forgetting one only leaves it `noindex`. An asset request is public only when the route that serves it can
-  serve that exact path and is not a catch-all (`/[locale]/llms.txt` serves `/de/llms.txt`; `/[...rest]` does not).
+  sitemap. Forgetting one only leaves it `noindex`. An asset request is public only when the route that serves it is
+  the asset's own route: every segment of the route id is the asset's literal segment, except a first segment that
+  holds a locale, which may be a parameter (`/[locale]/llms.txt` serves `/de/llms.txt`; `/[username]` or `/[...rest]`
+  never serves `/robots.txt` publicly).
 - Each pattern is the id of the route that serves the page (route groups ignored on both sides): a request is public
   only when SvelteKit serves it with that route. A more specific private route keeps its URLs private
   (`src/routes/blog/new` next to `(public)/blog/[slug]`: `/en/blog/new` is rerouted to `/blog/new` and served by the
   private page), and so does a matcher that refuses the segment (`/en/items/abc` for `/items/[id=int]` reaches no
   route). Write the matcher in the pattern as it is in the route id: `/items/[id]` is another route.
+- Public patterns may overlap (`/[page]` next to `/about` or a translated `/pricing`, `/docs/[...rest]` next to
+  `/docs/api`). A request is matched to the pattern of the route that served it; `reroute`, the sitemap and
+  `llms.txt` take the first in SvelteKit's route order, so the literal wins. `defineRoutes` refuses a pattern with a
+  matcher that ranks before another public pattern it overlaps (`/[id=int]` next to `/[page]`): only SvelteKit can run
+  the matcher, so which route serves such a URL cannot be known in advance.
 
 The slug rules are checked when `defineRoutes` runs, so a mistake fails at startup: lowercase letters, digits and
 single hyphens; no slug missing in a locale (a catalog that lacks the key returns the key, which is not a slug); no
@@ -105,6 +112,12 @@ what `seo()` reads.
 - A response without its own `Cache-Control` gets `publicCacheControl` (default `private, max-age=60`): a dynamic
   page carries a fresh CSP nonce, which a shared cache must not reuse. Prerendered pages are served by the adapter
   before the handle, so give them `public, max-age=..., stale-while-revalidate=...` at the adapter or the proxy.
+  Prerendered pages reached through `reroute` skip the handle too: a previous slug of a prerendered page is served as
+  the page itself, without its 308 and without the handle's headers. Do not prerender a page that has previous slugs,
+  or do not expect the alias redirect for it.
+- The handle keeps visitor data out of the presentation and `pageMarkup` only. Loads and `+server` endpoints of public
+  routes still receive the full event: never read cookies, the session or other per-visitor input there, above all
+  when `publicCacheControl` (or the route's own `Cache-Control`) lets a shared cache store the answer.
 - A public response that sets a cookie, and every 4xx and 5xx, is `private, no-store` and logged. The handle does not
   remove the cookie: the leak and cookie tests exist to find the code that set it.
 - A public response whose `Content-Security-Policy` carries a nonce and whose `Cache-Control` would let a shared
@@ -169,7 +182,9 @@ without query or fragment. `alternates` lists one URL per available locale, the 
 built from the same function, so every set is reciprocal. `options.locales` restricts the set to the locales the page
 exists in (a post that has no German version lists none); a request in a locale outside it answers 404 (SvelteKit's
 `error(404)`, so `/head` needs `@sveltejs/kit`). A private URL, an alias, a path no public route covers or a request
-served by another route throws: those pages have no canonical. `seo()` takes the load event, which carries the route.
+served by another route throws: those pages have no canonical. A public page's route reached through a URL that is not
+its public URL (`/de/pricing` rerouted by `/[page]` to the pricing route, whose German URL is `/de/preise`) answers
+404. `seo()` takes the load event, which carries the route.
 A Markdown alternate must be a path on the site: `//host/x` or `/\host/x` throws.
 
 `<Seo>` reads `page.data.seo` (or its `data` prop) and renders, in order: `<title>`, `meta description`, canonical,
@@ -215,7 +230,8 @@ route space (no locale prefix, untranslated), must match a public route (anythin
 cannot be listed) and may restrict its `locales`. A `.` or `..` segment, raw or percent-encoded, throws, and every URL
 is checked again after it is built, so no URL parser can resolve an entry into another page. The first entry for a
 page wins: a static route, then the first dynamic entry with the same route and path (`/blog/a`, `/blog/a/` and
-`/blog/%61` are one). `lastmod` is a W3C date or a `Date`. Each `<url>` lists its whole
+`/blog/%61` are one). Pass `reserved`, the list `slugMapCheck` gets, and entries at or under a private path
+(`/blog/new` under `/blog/[slug]`) are dropped: a more specific private route serves them. `lastmod` is a W3C date or a `Date`. Each `<url>` lists its whole
 `hreflang` set as `xhtml:link` elements (`xmlns:xhtml` is declared). Above 50,000 URLs or 50 MB uncompressed
 (`maxUrls`, `maxBytes` lower the limits) the same URL serves a `sitemapindex` and the parts at `?part=1`, `?part=2`;
 a part out of range answers 404. Parts are cut by counting entries, so the callback must return the same list while

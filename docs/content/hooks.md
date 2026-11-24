@@ -83,7 +83,7 @@ Page placeholders for `src/app.html`:
 | --- | --- | --- |
 | `config` | required | The `config(event)` function |
 | `routes` | everything private | The policy from `@fabricatorsltd/tasselli-sveltekit-seo/policy` |
-| `publicCacheControl` | `private, max-age=60` | `Cache-Control` of a successful public response that sets none: a dynamic page has a CSP nonce a shared cache must not reuse |
+| `publicCacheControl` | `private, max-age=60` | `Cache-Control` of a successful public response that sets none: a dynamic page has a CSP nonce a shared cache must not reuse. Loads and `+server` endpoints of public routes still get the full event: with a shared-cacheable value, never read cookies or the session there |
 | `trace.trust` | none | `'traceparent'` or `'cf-ray'` |
 | `paraglide.middleware` | none | The host's `paraglideMiddleware`; the Kit bundles no Paraglide. On a public route it gets the request without `Cookie` and `Accept-Language`, so list `url` first in the Paraglide strategy |
 | `presentation.timeZoneCookie`, `presentation.localeCookie` | `tz`, `PARAGLIDE_LOCALE` | Cookie names |
