@@ -62,6 +62,7 @@ npm run test:workers     # Workers-safe unit tests inside workerd (Miniflare), N
 npm run fixture:node     # adapter-node consumer: svelte-check, build, start and smoke requests
 npm run fixture:workers  # adapter-cloudflare consumer: svelte-check, build, smoke requests in workerd
 npm run verify           # all of the above, as CI runs them
+npm run test:contract    # the BFF against a real Foundation 0.28.0 host (.NET 10 SDK; see docs/content/testing.md)
 ```
 
 The consumer fixtures compile the built packages (run `npm run build` first) with a Vite plugin (`scripts/runtime-guard.mjs`) that fails the build when a Kit runtime

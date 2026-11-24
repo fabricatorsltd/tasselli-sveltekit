@@ -67,8 +67,8 @@ foundationErrorResponse('Orders.Locked', {
 ```
 
 `foundationContract` lists the Foundation header names and the Foundation version the fixtures describe (0.28.0).
-The fixtures are written from the Foundation documentation and serializer types; fixtures captured from a running
-host replace them in a later release.
+The fixtures are written from the Foundation documentation and serializer types, and the Kit's
+[contract test](#the-kits-contract-test) checks the same flows against a running Foundation 0.28.0 host.
 
 ## Foundation session answers
 
@@ -108,3 +108,23 @@ assertSignInIsolation(drafts, {
   view: (state, userId) => ({ mine: state.mine.filter((draft) => draft.userId === userId), theme: state.theme }),
 });
 ```
+
+## The Kit's contract test
+
+In the Kit repository, `npm run test:contract` runs the BFF, composed with `createBff` as a product composes it,
+against a real Foundation 0.28.0 host (`contract/foundation-host`, ASP.NET Core with SQLite and an in-process stub
+OIDC provider). It covers a password login and the state, a refresh ahead of expiry and after a lapse (with the
+binding and a receipt kept), a step-up write through the elevation window and through the step-up header, sign-out,
+and an OIDC login through the begin route, `navigate`, the callback and `/login/oidc/complete`. The host stands in for
+a TLS-terminating proxy, so it listens on plain HTTP on the loopback address.
+
+It needs the .NET 10 SDK and the packages built (`npm run build`). The Foundation packages come from GitHub Packages
+(`contract/foundation-host/nuget.config`), which needs a credential with `read:packages`; to use a local folder of
+Foundation `.nupkg` files instead, set `FOUNDATION_FEED`:
+
+```sh
+FOUNDATION_FEED=/path/to/foundation/feed npm run test:contract
+```
+
+The local packages are restored into the host's `obj/` folder, never into the global NuGet cache. `npm run verify`
+does not run it; CI runs it as the `contract` job.
