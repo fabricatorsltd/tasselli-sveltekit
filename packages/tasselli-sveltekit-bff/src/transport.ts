@@ -117,7 +117,9 @@ const idempotencyKeyPattern = /^[A-Za-z0-9_-]{16,128}$/;
 // browser-style authority either (cookies, Authorization, Host, forwarding); only Kit strategies set cookies.
 const hopByHop = new Set(['host', 'content-length', 'transfer-encoding', 'connection', 'keep-alive', 'upgrade', 'te', 'trailer', 'proxy-connection']);
 const authority = new Set(['cookie', 'authorization', 'proxy-authorization', 'forwarded', 'x-real-ip', 'true-client-ip', 'cf-connecting-ip']);
-const forbiddenForProduct = (name: string) => hopByHop.has(name) || authority.has(name) || name.startsWith('x-forwarded-');
+// Overrides some backends honour, which would get around the method or route allowlist.
+const overrides = new Set(['x-http-method-override', 'x-http-method', 'x-method-override', 'x-original-url', 'x-rewrite-url']);
+const forbiddenForProduct = (name: string) => hopByHop.has(name) || authority.has(name) || overrides.has(name) || name.startsWith('x-forwarded-');
 
 /**
  * Whether a path is safe to append to the backend origin: absolute, no empty or dot segments, no query, and no
@@ -279,7 +281,8 @@ export function createTransport(options: TransportOptions): Transport {
       const location = browser.get('location');
       if (location !== null) {
         try {
-          if (new URL(location, target!.origin).origin === new URL(target!.origin).origin) browser.delete('location');
+          const named = new URL(location, target!.origin).origin;
+          if (named === new URL(target!.origin).origin || named === new URL(settings.backendOrigin).origin) browser.delete('location');
         } catch {
           browser.delete('location');
         }

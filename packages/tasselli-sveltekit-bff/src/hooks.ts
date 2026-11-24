@@ -52,7 +52,10 @@ export interface HandleOptions {
   };
   /** Product markup for the page, for example theme attributes. Called once per rendered page. */
   pageMarkup?: (event: RequestEvent) => PageMarkup | undefined;
-  /** The HTML answered for a page when the configuration is invalid. Defaults to the status and the trace id. */
+  /**
+   * The HTML answered for a page the handle itself fails: 503 for an invalid configuration, 500 when the presentation
+   * or the Paraglide middleware fails. Defaults to the status and the trace id.
+   */
   errorPage?: (status: number, traceId: string) => string;
   /**
    * Where the host compared with the public origin comes from: the `Host` header (default), or the request URL. On
@@ -187,7 +190,18 @@ export function createHandle(options: HandleOptions): Handle {
     };
 
     if (options.paraglide) {
-      const response = await options.paraglide.middleware(event.request, ({ request, locale }) => render(request, locale));
+      let response: Response;
+      try {
+        response = await options.paraglide.middleware(event.request, ({ request, locale }) => render(request, locale));
+      } catch (failure) {
+        if (rendered) throw failure;
+        const traceId = visibleTraceId(locals.trace) ?? 'unknown';
+        console.error(`[trace ${traceId}] Locale middleware failed`, failure);
+        const answer = isApi(event.url.pathname)
+          ? errorResponse(failure, event)
+          : new Response(errorPage(500, traceId), { status: 500, headers: { 'content-type': 'text/html; charset=utf-8' } });
+        return finish(event, policy, answer);
+      }
       // The middleware answers some requests itself (a locale redirect); they get the same headers.
       return rendered ? response : finish(event, policy, response);
     }

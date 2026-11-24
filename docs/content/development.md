@@ -19,25 +19,38 @@ Active in `vite dev` only:
   becomes `?[query]`, so OIDC codes, state and reset tokens are not written to a log file. This applies to Vite's
   logger and, unless `streams: false`, to everything written to stdout and stderr while the server runs.
 
-`redactQuery(text)` applies the same rule to any text, for a product's own logging.
+The stream redaction is installed once per process and stays for its lifetime, also after the dev server closes, so
+a Vite restart cannot turn it off. `redactQuery(text)` applies the same rule to any text, for a product's own logging.
 
 ## acquireInstance
 
 ```ts
+// scripts/dev.mjs
+import { createServer } from 'vite';
 import { acquireInstance } from '@fabricatorsltd/tasselli-sveltekit-tools';
 
 const release = await acquireInstance('.dev-state'); // throws when another process owns the directory
 const server = await createServer({ configFile: 'vite.config.ts' });
-server.httpServer?.once('close', () => void release());
+const close = async () => {
+  await server.close();
+  await release();
+  process.exit(0);
+};
+process.once('SIGINT', close);
+process.once('SIGTERM', close);
 await server.listen();
 ```
 
+Release the lock from the host's shutdown path, as above. Not from the HTTP server's `close` event: Vite closes the
+old HTTP server on every config restart while the dev server keeps running.
+
 One process per directory: a dev server per checkout, or the single process allowed to own a file-based store. The
-lock is a file (`instance.lock`, option `name`) holding the owner's process id, created exclusively. Release it when
-the server closes; it is also removed when the process exits, and on SIGINT and SIGTERM (Ctrl+C), since Node runs no
-exit handlers when a signal ends the process. When nothing else handles the signal it is raised again after the
-release, so the process still ends; `releaseOnSignals: false` leaves signals to the host. A refusal throws
-`InstanceLockError` with `reason`:
+lock is a file (`instance.lock`, option `name`) holding the owner's process id, created exclusively. It is also
+removed when the process exits. Node runs no exit handlers when a signal ends the process, so for SIGINT and SIGTERM
+that nothing else handles, the lock is released and the signal raised again, and the process ends at once as it
+would have. When the host or a tool handles the signal (registered before or after the lock), the lock is left
+alone until the host's shutdown path releases it, so it never disappears while the process still writes.
+`releaseOnSignals: false` turns the signal handling off. A refusal throws `InstanceLockError` with `reason`:
 
 | Reason | Meaning |
 | --- | --- |
@@ -47,5 +60,5 @@ release, so the process still ends; `releaseOnSignals: false` leaves signals to 
 
 A second `acquireInstance` for the same directory in the same process is refused as `held`. A lock left by a crash
 can name a process id the system has since reused for another process; it then reads as `held` until removed by hand.
-`replaceStale` removes a stale lock only if it still names the stale process, which narrows but does not remove the
-window in which two processes starting at the same moment could both replace it.
+`replaceStale` moves the stale lock aside atomically and discards it only if it still names the dead process; a lock
+another process took in the meantime is put back and reported as `held`.

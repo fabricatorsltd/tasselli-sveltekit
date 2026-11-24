@@ -56,7 +56,8 @@ export const GET: RequestHandler = async (event) => {
 `{ status, data, headers, upstreamHeaders }`. `data` is the parsed JSON body (null when empty or not JSON);
 `headers` holds only the allowlisted headers for the browser, for a route that passes the upstream body through as is
 (a file download); `upstreamHeaders` is the raw answer, for Kit strategies only, never to be forwarded. A
-`Location` that names the backend origin, or is relative to it, is removed from `headers`. Redirects are not followed.
+`Location` that names the send port's origin or the configured backend origin, or is relative to them, is removed
+from `headers`. Redirects are not followed.
 A GET with a body throws `TypeError` before anything is sent. A JSON `body` is serialized; `rawBody` is sent as is with `contentType`. An
 `idempotencyKey` (16 to 128 characters of `A-Z a-z 0-9 _ -`) is sent only to routes marked `idempotent`.
 
@@ -70,15 +71,16 @@ session release) and of `extraHeaders`:
 | `X-Bff-Secret` | the BFF secret |
 | `traceparent` | the request's trace with a new span |
 | `X-Fabricators-Trace-Secret` | the trace secret, when configured |
-| `x-locale` | the language the person chose, when there is one |
+| `x-locale` | the language the person chose, when there is one; without it the backend applies its default, which must then be one of the BFF's locales (or a region of one), or every answer fails as `Bff.InvalidBackendResponse` |
 | `x-timezone` | the zone resolved for the request |
 | `Content-Type` | for a body, or any write to a route not marked `bodyless` |
 | `Idempotency-Key` | on idempotent routes, when given |
 
 Nothing is copied from the browser request. Neither strategies nor `extraHeaders` may set a header the transport
 owns (every name above, set or not on this request) or a hop-by-hop header (`Host`, `Content-Length`,
-`Transfer-Encoding`, `Connection`, ...); `extraHeaders` may not set `Cookie`, `Authorization`, `Forwarded` or
-`X-Forwarded-*` either, nor replace a strategy header. A violation throws `TypeError` before anything is sent. Paths
+`Transfer-Encoding`, `Connection`, ...); `extraHeaders` may not set `Cookie`, `Authorization`, `Forwarded`,
+`X-Forwarded-*` or method and path overrides (`X-HTTP-Method-Override`, `X-Original-URL`, ...) either, nor replace a
+strategy header. A violation throws `TypeError` before anything is sent. Paths
 must be absolute, without empty or dot segments, and without an encoded slash, backslash, NUL or percent (`%2F`,
 `%5C`, `%00`, `%25`), which a decoding proxy could turn into traversal; the final URL must stay on the send port's
 origin.

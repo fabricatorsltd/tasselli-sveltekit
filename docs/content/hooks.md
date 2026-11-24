@@ -79,7 +79,7 @@ Page placeholders for `src/app.html`:
 | `presentation.timeZoneCookie`, `presentation.localeCookie` | `tz`, `PARAGLIDE_LOCALE` | Cookie names |
 | `presentation.sources(event, { uiLocale, settings })` | UI locale, then zone cookie | The source order for `presentationFor`, for example a saved preference first |
 | `pageMarkup(event)` | none | `{ attributes, head }` for the page, for example theme attributes |
-| `errorPage(status, traceId)` | status and trace id only | The HTML of the 503 page; pass the product's catalog-translated page |
+| `errorPage(status, traceId)` | status and trace id only | The HTML for pages the handle itself fails (503 invalid configuration, 500 presentation or Paraglide failure); pass the product's catalog-translated page |
 | `hostCheck` | `'header'` | `'url'` compares the request URL instead of the Host header. Use `'url'` on Cloudflare Workers, where the URL carries the Host the edge received; keep `'header'` on Node, where the URL may come from the adapter's ORIGIN setting |
 | `securityHeaders` | none | Headers to add, or remove with `null` |
 

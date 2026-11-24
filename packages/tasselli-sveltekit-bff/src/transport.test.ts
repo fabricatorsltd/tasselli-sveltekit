@@ -140,7 +140,7 @@ test('product headers come after the Kit headers and cannot replace them', async
 });
 
 test('product headers cannot set Kit-owned, authority or hop-by-hop headers, even when the Kit leaves them unset', async () => {
-  for (const name of ['Idempotency-Key', 'x-locale', 'X-Fabricators-Trace-Secret', 'Content-Type', 'Cookie', 'Authorization', 'Host', 'X-Forwarded-For', 'Forwarded', 'Transfer-Encoding', 'Connection']) {
+  for (const name of ['Idempotency-Key', 'x-locale', 'X-Fabricators-Trace-Secret', 'Content-Type', 'Cookie', 'Authorization', 'Host', 'X-Forwarded-For', 'Forwarded', 'Transfer-Encoding', 'Connection', 'X-HTTP-Method-Override', 'X-Original-URL']) {
     const { transport, event, calls } = setup(() => new Response(null, { status: 204 }), { extraHeaders: () => ({ [name]: 'x' }) });
     try {
       await transport.upstream(requestEvent({ url: event.url.href }), '/orders/0123abcd');
@@ -190,6 +190,7 @@ test('a Location naming the backend never reaches the browser', async () => {
     new Response(null, { status: 302, headers: { location: 'https://backend.test/internal' } }),
     new Response(null, { status: 201, headers: { location: '/orders/1' } }),
     new Response(null, { status: 302, headers: { location: 'https://accounts.google.com/o/oauth2/auth' } }),
+    new Response(null, { status: 302, headers: { location: 'https://api.example/real-backend' } }),
   ]);
   const internal = await transport.upstream(event, '/orders/0123abcd');
   assert.strictEqual(internal.status, 302);
@@ -197,6 +198,7 @@ test('a Location naming the backend never reaches the browser', async () => {
   assert.strictEqual(internal.upstreamHeaders.get('location'), 'https://backend.test/internal', 'strategies still see it');
   assert.isNull((await transport.upstream(event, '/orders/0123abcd')).headers.get('location'), 'a backend-relative location');
   assert.strictEqual((await transport.upstream(event, '/orders/0123abcd')).headers.get('location'), 'https://accounts.google.com/o/oauth2/auth');
+  assert.isNull((await transport.upstream(event, '/orders/0123abcd')).headers.get('location'), 'the configured backend origin, behind a binding');
 });
 
 test('header names can be renamed', async () => {

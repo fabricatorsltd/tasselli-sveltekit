@@ -141,6 +141,18 @@ test('a response the Paraglide middleware answers itself gets the same headers',
   assert.match(answer.headers.get('x-trace-id') ?? '', /^[0-9a-f]{32}$/);
 });
 
+test('a failing Paraglide middleware answers 500 with the Kit headers', async () => {
+  const original = console.error;
+  console.error = () => undefined;
+  try {
+    const answer = await run({ paraglide: { middleware: async () => { throw new Error('boom'); } } }, {}).response;
+    assert.strictEqual(answer.status, 500);
+    assert.strictEqual(answer.headers.get('x-robots-tag'), 'noindex, nofollow');
+  } finally {
+    console.error = original;
+  }
+});
+
 test('sub-requests from event.fetch skip the host check', async () => {
   const handle = createHandle({ config });
   const event = Object.assign(requestEvent({ url: 'https://app.example/api/x' }), { isSubRequest: true });
