@@ -2,6 +2,10 @@
   import ConfirmDialog from '@fabricatorsltd/tasselli-sveltekit-ui/ConfirmDialog.svelte';
   import Dialog from '@fabricatorsltd/tasselli-sveltekit-ui/Dialog.svelte';
   import Toast from '@fabricatorsltd/tasselli-sveltekit-ui/Toast.svelte';
+  import DataTable from '@fabricatorsltd/tasselli-sveltekit-ui/DataTable.svelte';
+  import Field from '@fabricatorsltd/tasselli-sveltekit-ui/Field.svelte';
+  import Notice from '@fabricatorsltd/tasselli-sveltekit-ui/Notice.svelte';
+  import Select from '@fabricatorsltd/tasselli-sveltekit-ui/Select.svelte';
   import UiProvider from '@fabricatorsltd/tasselli-sveltekit-ui/UiProvider.svelte';
   import { createToaster } from '@fabricatorsltd/tasselli-sveltekit-ui/toast';
 
@@ -43,6 +47,18 @@
         <button type="button" onclick={() => (blocking = false)}>Answer</button>
       {/snippet}
     </Dialog>
+
+    <section aria-label="Display" data-testid="display">
+      <Field label="Email" name="email" type="email" hint="We send the receipt here." error="Enter a valid address." required />
+      <Select label="Role" options={[{ value: 'a', label: 'Admin' }, { value: 'm', label: 'Member' }]} placeholder />
+      <Notice kind="info" text="Information notice." />
+      <Notice kind="success" text="Saved." />
+      <Notice kind="warning" text="Check the billing page." />
+      <Notice kind="error" text="Could not save." code="0af7651916cd43dd8448eb211c80319c" />
+      <DataTable label="People" columns={[{ id: 'name', header: 'Name', rowHeader: true }, { id: 'role', header: 'Role' }]} rows={[{ id: '1', name: 'Ada', role: 'Admin' }, { id: '2', name: 'Grace', role: 'Member' }]} key={(row) => row.id}>
+        {#snippet cell(row, column)}{column.id === 'name' ? row.name : row.role}{/snippet}
+      </DataTable>
+    </section>
 
     <output data-testid="counts">{JSON.stringify({ ...counts, verified })}</output>
     <button type="button" data-testid="after">After</button>
