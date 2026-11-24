@@ -1,7 +1,7 @@
 {
   "name": "@fabricatorsltd/tasselli-sveltekit-tools",
   "version": "0.1.0",
-  "description": "Build-time tools for SvelteKit products on the Fabricators Foundation: message catalog checks and the catalog text guard.",
+  "description": "Build-time tools for SvelteKit products on the Fabricators Foundation: message catalog checks, the catalog text guard and SEO checks.",
   "license": "MPL-2.0",
   "type": "module",
   "sideEffects": false,
@@ -28,11 +28,21 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./seo-checks": {
+      "types": "./dist/seo-checks.d.ts",
+      "default": "./dist/seo-checks.js"
+    },
+    "./seo-checks/playwright": {
+      "types": "./dist/seo-checks-playwright.d.ts",
+      "default": "./dist/seo-checks-playwright.js"
+    },
     "./package.json": "./package.json"
   },
   "fabricators": {
     "runtime": {
-      ".": "build-time"
+      ".": "build-time",
+      "./seo-checks": "build-time",
+      "./seo-checks/playwright": "build-time"
     }
   },
   "scripts": {
@@ -41,10 +51,18 @@
   },
   "peerDependencies": {
     "svelte": "^5.57.3",
-    "vite": "^8.3.7"
+    "vite": "^8.3.7",
+    "@playwright/test": "^1.65.1",
+    "lighthouse": "^12.8.2"
   },
   "peerDependenciesMeta": {
     "vite": {
+      "optional": true
+    },
+    "@playwright/test": {
+      "optional": true
+    },
+    "lighthouse": {
       "optional": true
     }
   }
