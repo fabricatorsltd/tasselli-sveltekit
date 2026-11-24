@@ -532,7 +532,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     try {
       return await upstream<T>(event, context, path, { query: request.query });
     } catch (error) {
-      if (!sessionLapsed(error) || !strategy.inspect(event, context).refreshable || context.pending || context.loginRetry) throw error;
+      if (!sessionLapsed(error) || !strategy.inspect(event, context).refreshable || context.pending?.kind === 'second-factor' || context.loginRetry) throw error;
       await renew(event, context);
       return upstream<T>(event, context, path, { query: request.query });
     }
@@ -672,7 +672,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
         signedIn = true;
       } catch (error) {
         if (!sessionLapsed(error)) throw error;
-        if (strategy.inspect(event, context).refreshable && !context.loginRetry && !context.pending) {
+        if (strategy.inspect(event, context).refreshable && !context.loginRetry && context.pending?.kind !== 'second-factor') {
           try {
             await refresh(event, context);
           } catch (refreshError) {

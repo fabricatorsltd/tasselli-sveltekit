@@ -904,3 +904,35 @@ test('a held login step does not stop readState from refreshing a lapsed session
   });
   assert.deepEqual(calls(), ['GET /auth/identity/state', 'POST /auth/session/browser/refresh', 'GET /auth/identity/state', 'GET /orders', 'POST /auth/session/browser/refresh', 'GET /orders']);
 });
+
+test('only a pending second factor stops the refresh of a lapsed session; a pending OIDC flow does not', async () => {
+  const lapsed = () => foundationErrorResponse('Authentication.InvalidSession', { status: 401 });
+  const grant = () => foundationSessionResponse(foundationSessionGrant(), { cookies: foundationGrantCookies() });
+  const { session, run, calls } = setup({
+    'GET /auth/identity/state': [lapsed(), stateAnswer(), lapsed()],
+    'POST /auth/session/browser/refresh': [grant(), grant()],
+    'GET /orders': [lapsed(), foundationSessionResponse({ ok: true }), lapsed()],
+  });
+  await run(async (context, event) => {
+    signedInJar(context);
+    context.product.theme = 'dark';
+    context.pending = { kind: 'oidc', provider: 'google', expiresAt: Date.now() + 60_000 };
+    assert.strictEqual((await session.readState(event, context)).status, 'authenticated');
+    assert.strictEqual(context.product.theme, 'dark', 'no noSession reset');
+    context.cookies[`${prefix}access`]!.expiresAt = Date.now() + 300_000;
+    assert.deepEqual((await session.call(event, context, '/orders')).data, { ok: true });
+    context.pending = { kind: 'second-factor', continuation: 'c', methods: ['totp'], expiresAt: Date.now() + 60_000 };
+    assert.strictEqual((await rejected(session.call(event, context, '/orders'))).code, 'Authentication.InvalidSession');
+    assert.notStrictEqual((await session.readState(event, context)).status, 'authenticated');
+  });
+  assert.deepEqual(calls(), [
+    'GET /auth/identity/state',
+    'POST /auth/session/browser/refresh',
+    'GET /auth/identity/state',
+    'GET /orders',
+    'POST /auth/session/browser/refresh',
+    'GET /orders',
+    'GET /orders',
+    'GET /auth/identity/state',
+  ]);
+});
