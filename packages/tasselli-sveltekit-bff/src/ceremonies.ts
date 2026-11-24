@@ -667,6 +667,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       if (spendFirst) delete context.enrollment;
     }
     const step = `${key}:${digest}`;
+    const repeat = value.requestId === 'step' && context.loginStep?.key === step;
     if (value.requestId === 'once') body.requestId = randomToken();
     else if (value.requestId === 'step') body.requestId = stepRequestId(context, step);
     if (value.kind === 'login') delete context.flowError;
@@ -694,6 +695,12 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       if (value.kind === 'login' && error instanceof AppError) {
         if (refused && context.loginStep?.key === step) delete context.loginStep;
         if (value.continuation && error.code === 'Authentication.AccountBlocked') delete context.pending;
+        // A repeat outside Foundation's replay window (30 seconds by default) finds the continuation spent: the login
+        // starts over instead of waiting at a second factor that can no longer complete.
+        if (value.continuation && repeat && error.code === 'Authentication.InvalidProof') {
+          delete context.pending;
+          context.flowError = error.code;
+        }
         if (error.code === 'Authentication.AccountNotLinked' && notLinked) {
           throw new AppError(error.code, error.status, { source: 'backend', params: notLinked });
         }

@@ -699,7 +699,7 @@ test('a second-factor passkey keeps its challenge and request id across a 5xx; a
   assert.deepEqual([first.challengeId, first.continuation, second.challengeId], ['ch-2', 'cont-1', 'ch-2']);
   assert.strictEqual(second.requestId, first.requestId, 'Foundation replays continuation and request id before it checks the challenge');
   assert.isUndefined(await withContext((context) => context.enrollment), 'spent by the refusal');
-  assert.strictEqual((await op('/login/second-factor/passkey/complete', { credential: { id: 'c' } })).body.code, 'Bff.ChallengeExpired');
+  assert.strictEqual((await op('/login/second-factor/passkey/complete', { credential: { id: 'c' } })).body.code, 'Bff.FlowExpired', 'an InvalidProof on a repeat also ended the spent login');
 });
 
 test('a recovery code and an email link complete a login; a reset request and the policy read reach their routes', async () => {
@@ -841,4 +841,25 @@ test('a realistic attestation fits the credential limit; a larger body does not'
   assert.strictEqual((await op('/factors/passkeys/enrollment/complete', { credential: attestation, name: 'Key' })).status, 200);
   const large = { ...attestation, response: { ...attestation.response, attestationObject: 'o'.repeat(17_000) } };
   assert.strictEqual((await op('/factors/passkeys/enrollment/complete', { credential: large, name: 'Key' })).body.code, 'Bff.InvalidInput');
+});
+
+test('a repeated second factor refused with InvalidProof ends the spent login; a first wrong code keeps it', async () => {
+  const { op, withContext, state } = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/identity/login/browser/password': [foundationSuccessResponse(foundationLoginSecondFactor({ continuation: 'cont-1', methods: ['totp'] }))],
+    'POST /auth/identity/login/browser/second-factor/totp': [
+      foundationErrorResponse('Authentication.InvalidProof', { status: 400 }),
+      new Response(null, { status: 502 }),
+      foundationErrorResponse('Authentication.InvalidProof', { status: 400 }),
+    ],
+  });
+  await op('/login/password', { login: 'a', password: 'p' });
+  assert.strictEqual((await op('/login/second-factor/totp', { code: '111111' })).status, 400);
+  assert.strictEqual((await state()).status, 'second-factor-required', 'a wrong code may be tried again');
+  assert.strictEqual((await op('/login/second-factor/totp', { code: '222222' })).status, 502);
+  // The answer was lost and the repeat comes after Foundation's replay window: the continuation is spent.
+  assert.strictEqual((await op('/login/second-factor/totp', { code: '222222' })).body.code, 'Authentication.InvalidProof');
+  const after = await state();
+  assert.deepEqual([after.status, after.flowError], ['anonymous', 'Authentication.InvalidProof']);
+  assert.isUndefined(await withContext((context) => context.pending));
 });
