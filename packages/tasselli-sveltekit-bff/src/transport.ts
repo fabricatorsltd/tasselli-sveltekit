@@ -170,6 +170,8 @@ export function createTransport(options: TransportOptions): Transport {
     }
   }
   const passed = new Set((options.responseHeaders ?? defaultResponseHeaders).map((name) => name.toLowerCase()));
+  // Backend session cookies stay in the BFF; a product cannot pass them to the browser.
+  if (passed.has('set-cookie')) throw new TypeError('responseHeaders cannot pass set-cookie to the browser.');
   // Every header the transport may set, whether or not it does on a given request.
   const kitOwned = new Set([...Object.values(names), idempotencyHeader, 'accept', 'origin', 'content-type'].map((name) => name.toLowerCase()));
   const send = options.send ?? defaultSend(options.config);

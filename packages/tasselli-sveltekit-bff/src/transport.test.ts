@@ -330,3 +330,7 @@ test('onResponse sees the headers of success and failure answers; its AppError f
   );
   assert.strictEqual(error.code, 'Bff.InvalidBackendResponse');
 });
+
+test('backend cookies can never be passed to the browser', () => {
+  assert.throws(() => createTransport({ config, routes, responseHeaders: ['content-type', 'Set-Cookie'] }), /set-cookie/);
+});
