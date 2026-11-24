@@ -2,7 +2,7 @@
 /// <reference types="node" />
 import { createHash } from 'node:crypto';
 import { readFileSync, unlinkSync } from 'node:fs';
-import { chmod, link, mkdir, opendir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { chmod, link, mkdir, opendir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ContextStore, StoredContext } from './context.ts';
 
@@ -14,15 +14,27 @@ export interface FileContextStoreOptions {
   /**
    * Take over a lock whose process no longer runs. Off by default: a stale lock of another process id is reported,
    * so an operator checks that no other process shares the directory before removing it. A lock holding this
-   * process's own id (a restart after a crash, typical for process id 1 in a container) is always taken over.
+   * process's own id (a restart after a crash, typical for process id 1 in a container) is always taken over. With
+   * it, an empty or unreadable lock older than 10 seconds is taken over too.
    */
   replaceStale?: boolean;
+}
+
+export interface FileContextStore extends ContextStore {
+  /**
+   * Stops pruning, releases the directory in this process and deletes the lock file if it is still this store's.
+   * Every later call of the store throws.
+   */
+  close(): Promise<void>;
 }
 
 const fileName = (browserId: string) => `${createHash('sha256').update(browserId).digest('hex')}.sealed`;
 const recordPattern = /^([a-f0-9]{64}\.sealed)(?:\.[A-Za-z0-9_-]{16,}\.tmp)?$/;
 const pruneBatch = 500;
-const heldDirectories = new Set<string>();
+// Directories held in this process, by real path, shared by every copy of this module.
+const heldKey = Symbol.for('tasselli.contextStore.held');
+const heldDirectories: Set<string> = ((globalThis as Record<symbol, unknown>)[heldKey] ??= new Set<string>()) as Set<string>;
+const unreadableLockAgeMs = 10_000;
 
 function refusal(code: 'ESTORELOCKED' | 'ESTORESTALE', message: string): Error {
   return Object.assign(new Error(message), { code });
@@ -34,18 +46,31 @@ function refusal(code: 'ESTORELOCKED' | 'ESTORESTALE', message: string): Error {
  * same directory: the store is for a single node. A lock of this process id (a restart after a crash) is taken
  * over; a stale lock of another process id is reported unless `replaceStale` is set.
  */
-export function fileContextStore(options: FileContextStoreOptions): ContextStore {
+export function fileContextStore(options: FileContextStoreOptions): FileContextStore {
   const { directory } = options;
   const pruneAfter = options.pruneAfterMs ?? 31 * 86_400_000;
   const versions = new Map<string, number>();
   let ready: Promise<void> | undefined;
   let nextPrune = 0;
+  let closed = false;
+  let held: { real: string; path: string; own: string; onExit: () => void } | undefined;
 
   async function lock() {
     await mkdir(directory, { recursive: true, mode: 0o700 });
     if (((await stat(directory)).mode & 0o077) !== 0) await chmod(directory, 0o700);
-    const path = join(directory, 'store.lock');
-    if (heldDirectories.has(path)) throw refusal('ESTORELOCKED', `This process already has a store on ${directory}.`);
+    const real = await realpath(directory);
+    const path = join(real, 'store.lock');
+    if (heldDirectories.has(real)) throw refusal('ESTORELOCKED', `This process already has a store on ${directory}.`);
+    heldDirectories.add(real);
+    try {
+      held = await acquire(real, path);
+    } catch (error) {
+      heldDirectories.delete(real);
+      throw error;
+    }
+  }
+
+  async function acquire(real: string, path: string) {
     const own = `${process.pid} ${crypto.randomUUID()}`;
     for (let attempt = 0; ; attempt++) {
       try {
@@ -56,11 +81,16 @@ export function fileContextStore(options: FileContextStoreOptions): ContextStore
       }
       const holder = (await readFile(path, 'utf8').catch(() => '')).trim();
       const pid = Number(holder.split(' ')[0]);
-      if (!Number.isSafeInteger(pid) || pid <= 0) throw refusal('ESTORESTALE', `Invalid store lock ${path}; verify no other process uses the directory, then remove it.`);
+      const readable = Number.isSafeInteger(pid) && pid > 0;
+      if (!readable) {
+        // A starting process creates the file before it writes its id, so only an old unreadable lock is stale.
+        const age = Date.now() - ((await stat(path).catch(() => undefined))?.mtimeMs ?? Date.now());
+        if (!options.replaceStale || age < unreadableLockAgeMs) throw refusal('ESTORESTALE', `Invalid store lock ${path}; verify no other process uses the directory, then remove it.`);
+      }
       // This process id with another token is this process before a restart: a container restarts as the same pid,
       // and SINGLE_NODE rules out another host on the volume. A foreign pid is taken over only when it is gone and
       // replaceStale allows it.
-      let takeOver = pid === process.pid;
+      let takeOver = !readable || pid === process.pid;
       if (!takeOver) {
         try {
           process.kill(pid, 0);
@@ -91,20 +121,24 @@ export function fileContextStore(options: FileContextStoreOptions): ContextStore
       }
       await unlink(aside).catch(() => undefined);
     }
-    heldDirectories.add(path);
-    process.once('exit', () => {
+    const onExit = () => {
       try {
         if (readFileSync(path, 'utf8') === own) unlinkSync(path);
       } catch {
         // Already gone.
       }
-    });
+    };
+    process.once('exit', onExit);
+    return { real, path, own, onExit };
   }
 
-  const prepare = () => (ready ??= lock().catch((error) => {
-    ready = undefined;
-    throw error;
-  }));
+  const prepare = () => {
+    if (closed) throw new Error(`The context store on ${directory} is closed.`);
+    return (ready ??= lock().catch((error) => {
+      ready = undefined;
+      throw error;
+    }));
+  };
 
   async function exists(path: string): Promise<boolean> {
     try {
@@ -133,15 +167,21 @@ export function fileContextStore(options: FileContextStoreOptions): ContextStore
     versions.set(fileName(browserId), version);
   }
 
-  let pruning = false;
+  let pruning: Promise<void> | undefined;
 
-  async function prune() {
-    if (pruning || nextPrune > Date.now()) return;
+  function prune() {
+    if (closed || pruning || nextPrune > Date.now()) return;
     nextPrune = Date.now() + 3_600_000;
-    pruning = true;
+    pruning = walk().finally(() => {
+      pruning = undefined;
+    });
+  }
+
+  async function walk() {
     try {
       let seen = 0;
       for await (const entry of await opendir(directory)) {
+        if (closed) break;
         const match = recordPattern.exec(entry.name);
         if (!match) continue;
         const path = join(directory, entry.name);
@@ -158,15 +198,26 @@ export function fileContextStore(options: FileContextStoreOptions): ContextStore
       }
     } catch {
       // Housekeeping never fails a request.
-    } finally {
-      pruning = false;
     }
+  }
+
+  async function close() {
+    if (closed) return;
+    closed = true;
+    await ready?.catch(() => undefined);
+    await pruning;
+    if (!held) return;
+    const { real, path, own, onExit } = held;
+    held = undefined;
+    process.off('exit', onExit);
+    if ((await readFile(path, 'utf8').catch(() => '')) === own) await unlink(path).catch(() => undefined);
+    heldDirectories.delete(real);
   }
 
   return {
     async read(browserId): Promise<StoredContext | null> {
       await prepare();
-      void prune();
+      prune();
       try {
         const name = fileName(browserId);
         const sealed = new Uint8Array(await readFile(join(directory, name)));
@@ -205,5 +256,6 @@ export function fileContextStore(options: FileContextStoreOptions): ContextStore
       });
       versions.delete(fileName(browserId));
     },
+    close,
   };
 }

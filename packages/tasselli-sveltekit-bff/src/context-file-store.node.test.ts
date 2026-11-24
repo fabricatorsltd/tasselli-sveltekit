@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { createCipheriv, createHash, randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, assert, test } from 'vitest';
@@ -11,6 +11,28 @@ import { fileContextStore } from './context-file-store.ts';
 import { requestEvent } from './testing.ts';
 
 let directory: string | undefined;
+
+/** A process id verified not to belong to any running process. */
+function absentPid(): number {
+  const candidates = [spawnSync(process.execPath, ['-e', '']).pid!, 99_991, 4_194_301, 2_147_483_000];
+  for (const pid of candidates) {
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      if ((error as { code?: string }).code === 'ESRCH') return pid;
+    }
+  }
+  throw new Error('no absent process id found');
+}
+
+async function code(promise: Promise<unknown>): Promise<string | undefined> {
+  try {
+    await promise;
+  } catch (error) {
+    return (error as { code?: string }).code;
+  }
+  assert.fail('expected a refusal');
+}
 
 afterEach(async () => {
   if (directory) await rm(directory, { recursive: true, force: true });
@@ -105,7 +127,7 @@ test('a restart after a crash takes over the lock of its own process id, as proc
 
 test('the stale lock of another process id is reported, or replaced with replaceStale', async () => {
   directory = await mkdtemp(join(tmpdir(), 'kit-store-'));
-  const gone = spawnSync(process.execPath, ['-e', '']).pid!;
+  const gone = absentPid();
   await writeFile(join(directory, 'store.lock'), `${gone} other`);
   try {
     await fileContextStore({ directory }).read('b'.repeat(43));
@@ -141,4 +163,49 @@ test('pruning walks the whole directory, not only its first entries', async () =
   await store.read(live);
   for (let attempt = 0; attempt < 200 && (await readdir(directory)).length > 2; attempt++) await new Promise((resolve) => setTimeout(resolve, 20));
   assert.deepEqual((await readdir(directory)).sort(), [`${createHash('sha256').update(live).digest('hex')}.sealed`, 'store.lock'].sort());
+});
+
+test('close releases the directory and the lock, so a new store can open it; the closed store refuses calls', async () => {
+  directory = await mkdtemp(join(tmpdir(), 'kit-store-'));
+  const first = fileContextStore({ directory });
+  await first.write('b'.repeat(43), new Uint8Array([1]), null);
+  await first.close();
+  assert.notInclude(await readdir(directory), 'store.lock');
+  try {
+    await first.read('b'.repeat(43));
+    assert.fail('a closed store must refuse calls');
+  } catch (error) {
+    assert.match(String(error), /closed/);
+  }
+  const second = fileContextStore({ directory });
+  assert.deepEqual(await second.read('b'.repeat(43)), { sealed: new Uint8Array([1]), version: 0 });
+  await second.close();
+});
+
+test('a symlink to a held directory is the same directory', async () => {
+  directory = await mkdtemp(join(tmpdir(), 'kit-store-'));
+  const target = join(directory, 'state');
+  const alias = join(directory, 'alias');
+  const store = fileContextStore({ directory: target });
+  await store.read('b'.repeat(43));
+  await symlink(target, alias);
+  assert.strictEqual(await code(fileContextStore({ directory: alias }).read('b'.repeat(43))), 'ESTORELOCKED');
+  await store.close();
+  const again = fileContextStore({ directory: alias });
+  assert.isNull(await again.read('b'.repeat(43)));
+  await again.close();
+});
+
+test('an unreadable lock is stale only when it is old and replaceStale is set', async () => {
+  directory = await mkdtemp(join(tmpdir(), 'kit-store-'));
+  const lock = join(directory, 'store.lock');
+  await writeFile(lock, '');
+  assert.strictEqual(await code(fileContextStore({ directory, replaceStale: true }).read('b'.repeat(43))), 'ESTORESTALE', 'a young empty lock may be a starting process');
+  const old = new Date(Date.now() - 60_000);
+  await utimes(lock, old, old);
+  assert.strictEqual(await code(fileContextStore({ directory }).read('b'.repeat(43))), 'ESTORESTALE', 'without replaceStale it is reported');
+  const store = fileContextStore({ directory, replaceStale: true });
+  assert.isNull(await store.read('b'.repeat(43)));
+  assert.match(await readFile(lock, 'utf8'), new RegExp(`^${process.pid} `));
+  await store.close();
 });
