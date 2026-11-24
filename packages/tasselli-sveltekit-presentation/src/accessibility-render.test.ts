@@ -157,7 +157,8 @@ test('a theme value cannot leave its declaration, rule, comment or tag', () => {
       '--semi': 'red; background: url(x)',
       '--brace': 'red}body{display:none',
       '--tag': '</style><script>alert(1)</script>',
-      '--quote': 'a" onload="alert(1)',
+      '--quote': 'a" onload=alert(1)',
+      '--quotes-crossed': `"a'b"c'`,
       '--comment': 'red /* unclosed',
       '--escape': 'red\\',
       '--quote-open': "'open",
@@ -174,6 +175,7 @@ test('a theme value cannot leave its declaration, rule, comment or tag', () => {
     }),
     { '--ok': '#112233', '--balanced': "var(--a, 'x (y)') [z]" },
   );
+  assert.deepEqual(safeCustomProperties({ '--double': '"Brand Sans", "a;b"' }), {}, 'a semicolon is refused even inside quotes');
   const hostile: AccessibilityTheme = {
     fonts: { default: { stack: 'x"; onload="alert(1)' } },
     colors: () => ({ '--a': '</style><script>alert(1)</script>', '--b': 'red}', '--ok': 'blue' }),
@@ -211,6 +213,24 @@ test('a failure leaves the markup empty and is reported, never thrown into the r
   assert.strictEqual(markup.colors, '', 'a throwing theme leaves the product stylesheet in charge');
   assert.match(markup.attributes, /data-line-spacing="default"/);
   assert.deepEqual(accessibilityMarkup(undefined), accessibilityMarkup({}), 'no preferences means the defaults');
+});
+
+test('a font stack with double-quoted families reaches the server markup and the applier alike', async () => {
+  const quoted: AccessibilityTheme = {
+    fonts: { default: { stack: '"Product Sans", system-ui, sans-serif', preload: '/fonts/product-sans.woff2' } },
+    colors: () => ({ '--heading-font': '"Product Sans", serif' }),
+  };
+  const markup = accessibilityMarkup({ colorScheme: 'light', contrast: 'standard' }, quoted);
+  assert.include(markup.attributes, 'style="--text-scale: 1; --font-sans: &quot;Product Sans&quot;, system-ui, sans-serif"');
+  assert.include(markup.head, 'href="/fonts/product-sans.woff2"');
+  assert.include(markup.colors, '{--heading-font:"Product Sans", serif}');
+  const { root, properties } = fakeRoot();
+  const applier = new AccessibilityApplier(root, fakeMedia().window, quoted);
+  applier.start({ colorScheme: 'light', contrast: 'standard' });
+  await settle();
+  assert.strictEqual(properties.get('--font-sans'), '"Product Sans", system-ui, sans-serif');
+  assert.strictEqual(properties.get('--heading-font'), '"Product Sans", serif');
+  assert.strictEqual(styleOf(markup.attributes)['--font-sans']!.replaceAll('&quot;', '"'), properties.get('--font-sans'));
 });
 
 test('markup values are escaped for the attribute they land in', () => {

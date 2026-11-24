@@ -51,25 +51,27 @@ export const defaultFontStack = 'system-ui, sans-serif';
 export const accessibilityColorsStyleId = 'kit-accessibility-colors';
 
 const propertyName = /^--[A-Za-z0-9_-]{1,64}$/;
-// Values land in a style attribute and a <style> block: no way out of a declaration, a rule, a comment or the tag.
+// Values land in a style attribute (escaped) and a <style> block: no way out of a declaration, a rule, a comment or
+// the tag.
 // eslint-disable-next-line no-control-regex
-const propertyValue = /^[^;{}<>"\u0000-\u001f]{1,500}$/;
+const propertyValue = /^[^;{}<>\u0000-\u001f]{1,500}$/;
 const fileHref = /^(?:\/(?!\/)|https:\/\/)[^\s"'<>\\]*$/;
 
-// A value that stays inside its declaration: no escape, comment, or unbalanced quote or bracket that would swallow the
-// rest of a one-line <style> block.
+// A value that stays inside its declaration: no escape, comment, or unbalanced quote (single or double) or bracket that
+// would swallow the rest of a one-line <style> block.
 function wellFormed(value: string): boolean {
   if (!propertyValue.test(value) || value.includes('\\') || value.includes('/*')) return false;
   const closers: string[] = [];
-  let quoted = false;
+  let quote: string | undefined;
   for (const char of value) {
-    if (char === "'") quoted = !quoted;
-    else if (quoted) continue;
+    if (quote) {
+      if (char === quote) quote = undefined;
+    } else if (char === "'" || char === '"') quote = char;
     else if (char === '(') closers.push(')');
     else if (char === '[') closers.push(']');
     else if ((char === ')' || char === ']') && closers.pop() !== char) return false;
   }
-  return !quoted && closers.length === 0;
+  return !quote && closers.length === 0;
 }
 
 /** The custom properties that are safe to write; every other entry is dropped. */
