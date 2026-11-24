@@ -6,7 +6,7 @@ const visibility = (routes: ReturnType<typeof defineRoutes>, path: string) => ro
 test('everything is private by default, including the root and the API', () => {
   const routes = defineRoutes();
   for (const path of ['/', '/login', '/api/state', '/robots.txt', '/anything/else']) assert.strictEqual(visibility(routes, path), 'private', path);
-  assert.deepEqual(routePolicy(routes, '/'), { visibility: 'private', route: null, locale: null });
+  assert.deepEqual(routePolicy(routes, '/'), { visibility: 'private', route: null, id: null, locale: null, alias: false, rest: '' });
 });
 
 test('public patterns follow SvelteKit route syntax', () => {
@@ -90,8 +90,8 @@ test('the API base is always private, even under a catch-all public route', () =
 
 test('localized public URLs need a locale prefix', () => {
   const routes = defineRoutes({ public: ['/', '/pricing'], localized: { locales: ['en', 'de'] } });
-  assert.deepEqual(routePolicy(routes, '/de/pricing'), { visibility: 'public', route: '/pricing', locale: 'de' });
-  assert.deepEqual(routePolicy(routes, '/en'), { visibility: 'public', route: '/', locale: 'en' });
+  assert.deepEqual(routePolicy(routes, '/de/pricing'), { visibility: 'public', route: '/pricing', id: '/pricing', locale: 'de', alias: false, rest: '' });
+  assert.deepEqual(routePolicy(routes, '/en'), { visibility: 'public', route: '/', id: '/', locale: 'en', alias: false, rest: '' });
   for (const path of ['/pricing', '/', '/fr/pricing', '/de/account']) assert.strictEqual(visibility(routes, path), 'private', path);
 });
 
@@ -110,7 +110,7 @@ test('invalid declarations throw at definition', () => {
   ]) {
     assert.throws(() => defineRoutes(config), TypeError, undefined, JSON.stringify(config));
   }
-  assert.throws(() => routePolicy({ default: 'private', public: [], locales: undefined, apiBase: '/api' }, '/'), TypeError);
+  assert.throws(() => routePolicy({ default: 'private', public: [], routes: [], locales: undefined, baseLocale: undefined, assets: [], apiBase: '/api' }, '/'), TypeError);
 });
 
 test('private routes get the robots header and meta tag; public routes get neither', () => {
