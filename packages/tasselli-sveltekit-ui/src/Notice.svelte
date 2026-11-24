@@ -17,7 +17,7 @@
 <div class={['kit-notice', `kit-notice--${kind}`, className]} role={kind === 'error' ? 'alert' : 'status'} data-notice>
   <Icon name={kind} class="kit-notice__icon" />
   <div class="kit-notice__content">
-    <span class="kit-notice__kind">{ui.t(`kit.notice.${kind}`)}: </span>
+    <span class="kit-notice__kind">{ui.t(`kit.notice.${kind}`)}:{' '}</span>
     {#if children}{@render children()}{:else}<span class="kit-notice__text">{message}</span>{/if}
     {#if trace}<ErrorCode code={trace} />{/if}
   </div>

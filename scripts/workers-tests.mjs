@@ -1,5 +1,5 @@
 // Runs the Workers-safe unit tests inside workerd (Miniflare) with Node.js compatibility off, so a node:* import in
-// the bundle fails to load. Test files named *.node.test.ts are Node-only and skipped here.
+// the bundle fails to load. Test files named *.node.test.ts are Node-only, *.component.test.ts (jsdom) and *.ssr.test.ts (Svelte compiler) need Vite plugins; all are skipped here.
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,13 +9,13 @@ import { sourceAliases } from './source-aliases.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, '.artifacts', 'workers-tests');
-const packages = ['tasselli-sveltekit-presentation', 'tasselli-sveltekit-bff', 'tasselli-sveltekit-seo'];
+const packages = ['tasselli-sveltekit-presentation', 'tasselli-sveltekit-bff', 'tasselli-sveltekit-seo', 'tasselli-sveltekit-ui'];
 
 const files = [];
 for (const name of packages) {
   const directory = join(root, 'packages', name, 'src');
   for (const entry of await readdir(directory, { recursive: true })) {
-    if (entry.endsWith('.test.ts') && !entry.endsWith('.node.test.ts')) files.push(join(directory, entry));
+    if (entry.endsWith('.test.ts') && !/\.(?:node|component|ssr)\.test\.ts$/.test(entry)) files.push(join(directory, entry));
   }
 }
 files.sort();

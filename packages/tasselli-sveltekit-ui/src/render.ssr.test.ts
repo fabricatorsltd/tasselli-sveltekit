@@ -1,0 +1,68 @@
+// @vitest-environment node
+// Server rendering: every component renders on the server with no window or document, so a module-level browser access
+// would throw here. The output carries the labels, the roles and the state a first paint needs.
+import { createRawSnippet } from 'svelte';
+import { render } from 'svelte/server';
+import { describe, expect, it } from 'vitest';
+import ConfirmDialog from './ConfirmDialog.svelte';
+import DataTable from './DataTable.svelte';
+import Dialog from './Dialog.svelte';
+import Field from './Field.svelte';
+import Notice from './Notice.svelte';
+import Select from './Select.svelte';
+import Toast from './Toast.svelte';
+import UiProvider from './UiProvider.svelte';
+import { createToaster } from './toast.js';
+
+const text = (value: string) => createRawSnippet(() => ({ render: () => `<p>${value}</p>` }));
+
+describe('server rendering', () => {
+  it('has no browser globals in the test environment', () => {
+    expect(typeof window).toBe('undefined');
+    expect(typeof document).toBe('undefined');
+  });
+
+  it('renders a closed Dialog without the open attribute, labelled', () => {
+    const { body } = render(Dialog, { props: { title: 'Rename', description: 'Pick a name.', open: true, children: text('Body') } });
+    expect(body).toContain('<dialog');
+    expect(body).not.toMatch(/<dialog[^>]*\sopen/);
+    expect(body).toContain('aria-labelledby');
+    expect(body).toContain('Rename');
+    expect(body).toContain('aria-label="Close"');
+  });
+
+  it('renders ConfirmDialog with its trigger and the shift hint', () => {
+    const { body } = render(ConfirmDialog, { props: { title: 'Delete?', label: 'Delete', action: () => {}, shiftSkip: true } });
+    expect(body).toContain('Delete');
+    expect(body).toContain('Hold Shift to skip this confirmation.');
+    expect(body).toContain('aria-haspopup="dialog"');
+  });
+
+  it('renders ConfirmDialog without the hint by default', () => {
+    const { body } = render(ConfirmDialog, { props: { title: 'Delete?', label: 'Delete', action: () => {} } });
+    expect(body).not.toContain('Hold Shift');
+  });
+
+  it('renders Field, Select, DataTable and Notice with their roles and labels', () => {
+    expect(render(Field, { props: { label: 'Email', name: 'email', error: 'Invalid.' } }).body).toMatch(/<label[^>]*for="[^"]+"[^>]*>Email/);
+    expect(render(Select, { props: { label: 'Letter', options: [{ value: 'a', label: 'Alpha' }], value: 'a' } }).body).toContain('<option');
+    const cell = createRawSnippet<[{ id: string }, { id: string }]>(() => ({ render: () => '<span>x</span>' }));
+    const table = render(DataTable<{ id: string }>, { props: { columns: [{ id: 'a', header: 'A' }], rows: [{ id: '1' }], key: (row: { id: string }) => row.id, cell, label: 'T' } }).body;
+    expect(table).toContain('role="table"');
+    expect(table).toContain('role="columnheader"');
+    expect(render(Notice, { props: { kind: 'error', text: 'Failed' } }).body).toContain('role="alert"');
+  });
+
+  it('renders the Toast live regions empty, whatever the toaster holds', () => {
+    const toaster = createToaster();
+    const { body } = render(Toast, { props: { toaster } });
+    expect(body).toContain('aria-live="polite"');
+    expect(body).toContain('aria-live="assertive"');
+    expect(body).not.toContain('kit-toast__text');
+  });
+
+  it('renders under a provider with the product copy', () => {
+    const { body } = render(UiProvider, { props: { messages: { 'kit.dialog.close': 'Chiudi' }, children: createRawSnippet(() => ({ render: () => '<i></i>' })) } });
+    expect(body).toContain('<i></i>');
+  });
+});

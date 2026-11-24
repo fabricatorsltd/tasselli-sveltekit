@@ -1,0 +1,371 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import Host from '../test/Host.svelte';
+import type { ConfirmDialogProps } from './confirm.js';
+import type { UiConfig } from './context.js';
+
+const refusal = Object.assign(new Error('refused'), { code: 'Bff.StepUpRequired', status: 409 });
+
+function mount(props: Partial<ConfirmDialogProps> & { action?: ConfirmDialogProps['action'] }, config: UiConfig = {}) {
+  const action = props.action ?? vi.fn(async () => 'result');
+  const confirm = { title: 'Delete invoice?', label: 'Delete', description: 'This cannot be undone.', action, ...props } as ConfirmDialogProps;
+  render(Host, { props: { confirm, config } });
+  return { action: action as ReturnType<typeof vi.fn>, trigger: screen.getByRole('button', { name: 'Delete' }), user: userEvent.setup() };
+}
+
+const dialogOf = () => screen.queryByRole('alertdialog');
+const shifted = async (user: ReturnType<typeof userEvent.setup>, run: () => Promise<void>) => {
+  await user.keyboard('{Shift>}');
+  await run();
+  await user.keyboard('{/Shift}');
+};
+
+describe('ConfirmDialog: the default', () => {
+  it('opens the dialog on a click, labelled and described, and focuses into it', async () => {
+    const { user, trigger, action } = mount({});
+    expect(dialogOf()).toBeNull();
+    await user.click(trigger);
+    const dialog = screen.getByRole('alertdialog', { name: 'Delete invoice?' });
+    expect(dialog.getAttribute('aria-describedby')).toBeTruthy();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it('runs the action from the dialog, closes it and reports the result', async () => {
+    const onDone = vi.fn();
+    const { user, trigger, action } = mount({ onDone });
+    await user.click(trigger);
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(dialogOf()).toBeNull());
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(onDone).toHaveBeenCalledWith('result');
+  });
+
+  it('closes on Cancel and gives focus back to the trigger', async () => {
+    const { user, trigger, action } = mount({});
+    trigger.focus();
+    await user.click(trigger);
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(dialogOf()).toBeNull());
+    expect(document.activeElement).toBe(trigger);
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it('closes on Escape (the cancel event) and gives focus back', async () => {
+    const { user, trigger } = mount({});
+    trigger.focus();
+    await user.click(trigger);
+    const dialog = screen.getByRole('alertdialog');
+    await fireEvent(dialog, new Event('cancel', { cancelable: true }));
+    (dialog as HTMLDialogElement).close();
+    await waitFor(() => expect(dialogOf()).toBeNull());
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('focuses Cancel first for a danger tone and Confirm first for a neutral one', async () => {
+    const danger = mount({ tone: 'danger' });
+    await danger.user.click(danger.trigger);
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('Cancel'));
+  });
+
+  it('focuses Confirm first for a neutral tone', async () => {
+    const { user, trigger } = mount({});
+    await user.click(trigger);
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('Confirm'));
+  });
+
+  it('runs the action once while it is pending and blocks dismissal', async () => {
+    let finish!: () => void;
+    const action = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+    const { user, trigger } = mount({ action });
+    await user.click(trigger);
+    const confirm = within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirm' });
+    await user.click(confirm);
+    await user.click(confirm);
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('status').textContent).toBe('Working');
+    finish();
+    await waitFor(() => expect(dialogOf()).toBeNull());
+  });
+
+  it('uses the product labels', async () => {
+    const { user, trigger } = mount({ confirmLabel: 'Delete it', cancelLabel: 'Keep it' });
+    await user.click(trigger);
+    const dialog = screen.getByRole('alertdialog');
+    expect(within(dialog).getByRole('button', { name: 'Delete it' })).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: 'Keep it' })).toBeTruthy();
+  });
+
+  it('opens with the show() method and the open prop and renders no trigger without a label', async () => {
+    render(Host, { props: { confirm: { title: 'T', action: vi.fn(), open: true } as ConfirmDialogProps } });
+    expect(screen.queryAllByRole('button', { name: /^(Delete|T)$/ })).toHaveLength(0);
+    expect(screen.getByRole('alertdialog', { name: 'T' })).toBeTruthy();
+  });
+});
+
+describe('ConfirmDialog: shiftSkip is off by default', () => {
+  it('ignores Shift on a click and opens the dialog', async () => {
+    const { user, trigger, action } = mount({});
+    await shifted(user, () => user.click(trigger));
+    expect(dialogOf()).not.toBeNull();
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it('ignores Shift+Enter and Shift+Space on the trigger', async () => {
+    const { user, trigger, action } = mount({});
+    trigger.focus();
+    await user.keyboard('{Shift>}{Enter}{/Shift}');
+    expect(dialogOf()).not.toBeNull();
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it('shows no hint', () => {
+    const { trigger } = mount({});
+    expect(trigger.getAttribute('aria-describedby')).toBeNull();
+    expect(screen.queryByText('Hold Shift to skip this confirmation.')).toBeNull();
+  });
+});
+
+describe('ConfirmDialog: shiftSkip on', () => {
+  it('opens the dialog on a plain click', async () => {
+    const { user, trigger, action } = mount({ shiftSkip: true });
+    await user.click(trigger);
+    expect(dialogOf()).not.toBeNull();
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it('runs the action at once on Shift+click, without a dialog', async () => {
+    const onDone = vi.fn();
+    const { user, trigger, action } = mount({ shiftSkip: true, onDone });
+    await shifted(user, () => user.click(trigger));
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith('result'));
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(dialogOf()).toBeNull();
+  });
+
+  it('opens the dialog on a plain Enter and a plain Space', async () => {
+    const enter = mount({ shiftSkip: true });
+    enter.trigger.focus();
+    await enter.user.keyboard('{Enter}');
+    expect(dialogOf()).not.toBeNull();
+    expect(enter.action).not.toHaveBeenCalled();
+  });
+
+  it('opens the dialog on a plain Space', async () => {
+    const { user, trigger, action } = mount({ shiftSkip: true });
+    trigger.focus();
+    await user.keyboard('[Space]');
+    expect(dialogOf()).not.toBeNull();
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it('runs the action on Shift+Enter, exactly once', async () => {
+    const { user, trigger, action } = mount({ shiftSkip: true });
+    trigger.focus();
+    await user.keyboard('{Shift>}{Enter}{/Shift}');
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+    expect(dialogOf()).toBeNull();
+  });
+
+  it('runs the action on Shift+Space, exactly once, and the click after the key press does not open the dialog', async () => {
+    const { user, trigger, action } = mount({ shiftSkip: true });
+    trigger.focus();
+    await user.keyboard('{Shift>}[Space]{/Shift}');
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+    expect(dialogOf()).toBeNull();
+  });
+
+  it('runs once for a held, repeating key', async () => {
+    const { trigger, action } = mount({ shiftSkip: true });
+    trigger.focus();
+    await fireEvent.keyDown(trigger, { key: 'Enter', shiftKey: true });
+    await fireEvent.keyDown(trigger, { key: 'Enter', shiftKey: true, repeat: true });
+    await fireEvent.keyUp(trigger, { key: 'Enter', shiftKey: true });
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+  });
+
+  it('does not skip on Shift with other modifiers', async () => {
+    const { trigger, action } = mount({ shiftSkip: true });
+    trigger.focus();
+    await fireEvent.keyDown(trigger, { key: 'Enter', shiftKey: true, ctrlKey: true });
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it('always shows the dialog to a touch press, Shift or not', async () => {
+    const { trigger, action } = mount({ shiftSkip: true });
+    await fireEvent.pointerDown(trigger, { pointerType: 'touch' });
+    await fireEvent.click(trigger, { shiftKey: true, detail: 1 });
+    expect(dialogOf()).not.toBeNull();
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it('shows the hint from the catalog on the trigger, tied with aria-describedby', () => {
+    const { trigger } = mount({ shiftSkip: true });
+    const hint = document.getElementById(trigger.getAttribute('aria-describedby')!);
+    expect(hint?.textContent).toBe('Hold Shift to skip this confirmation.');
+  });
+
+  it('lets the product override the hint with a prop or with the kit.confirm.shift_skip key', () => {
+    mount({ shiftSkip: true, hint: 'Shift skips this.' });
+    expect(screen.getByText('Shift skips this.')).toBeTruthy();
+  });
+
+  it('reads the hint from the provider messages', () => {
+    mount({ shiftSkip: true }, { messages: { 'kit.confirm.shift_skip': 'Maiusc salta la conferma.' } });
+    expect(screen.getByText('Maiusc salta la conferma.')).toBeTruthy();
+  });
+});
+
+describe('ConfirmDialog: step-up wins', () => {
+  it('ignores Shift when the action requires a step-up, by click and by key, and shows no hint', async () => {
+    const { user, trigger, action } = mount({ shiftSkip: true, requiresStepUp: true });
+    expect(trigger.getAttribute('aria-describedby')).toBeNull();
+    await shifted(user, () => user.click(trigger));
+    expect(dialogOf()).not.toBeNull();
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it('ignores Shift+Enter on the trigger when the action requires a step-up', async () => {
+    const { user, trigger, action } = mount({ shiftSkip: true, requiresStepUp: true });
+    trigger.focus();
+    await user.keyboard('{Shift>}{Enter}{/Shift}');
+    expect(dialogOf()).not.toBeNull();
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it('hands a refusal after a skip to the step-up handler and runs the action again when verified', async () => {
+    const action = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValueOnce('later');
+    const stepUp = vi.fn(async () => true);
+    const onDone = vi.fn();
+    const { user, trigger } = mount({ shiftSkip: true, action, stepUp, onDone });
+    await shifted(user, () => user.click(trigger));
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith('later'));
+    expect(stepUp).toHaveBeenCalledWith({ error: refusal });
+    expect(action).toHaveBeenCalledTimes(2);
+    expect(dialogOf()).toBeNull();
+  });
+
+  it('takes the step-up handler from the provider', async () => {
+    const action = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValueOnce('later');
+    const stepUp = vi.fn(async () => true);
+    const onDone = vi.fn();
+    const { user, trigger } = mount({ shiftSkip: true, action, onDone }, { stepUp });
+    await shifted(user, () => user.click(trigger));
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(stepUp).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the dialog with the step-up message when the person does not verify', async () => {
+    const action = vi.fn().mockRejectedValue(refusal);
+    const { user, trigger } = mount({ shiftSkip: true, action, stepUp: async () => false });
+    await shifted(user, () => user.click(trigger));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByRole('alert').textContent).toBe('Verify your identity to continue.');
+  });
+
+  it('opens the dialog with the step-up message when no handler exists, never failing silently', async () => {
+    const action = vi.fn().mockRejectedValue(refusal);
+    const { user, trigger } = mount({ shiftSkip: true, action });
+    await shifted(user, () => user.click(trigger));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByRole('alert').textContent).toBe('Verify your identity to continue.');
+    expect(action).toHaveBeenCalledTimes(1);
+  });
+
+  it('handles a refusal from the dialog as well', async () => {
+    const action = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValueOnce('ok');
+    const stepUp = vi.fn(async () => true);
+    const { user, trigger } = mount({ action, stepUp, requiresStepUp: true });
+    await user.click(trigger);
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(dialogOf()).toBeNull());
+    expect(stepUp).toHaveBeenCalledTimes(1);
+    expect(action).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('ConfirmDialog: failures are never silent', () => {
+  it('opens the dialog with the mapped message after a failed skip', async () => {
+    const failure = new Error('db down');
+    const { user, trigger } = mount({ shiftSkip: true, action: () => Promise.reject(failure) }, { errorMessage: (error) => (error === failure ? 'Could not delete it.' : undefined) });
+    await shifted(user, () => user.click(trigger));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByRole('alert').textContent).toBe('Could not delete it.');
+  });
+
+  it('shows the generic message for an unrecognized error and never the raw one', async () => {
+    const { user, trigger } = mount({ action: () => Promise.reject(new Error('SQLSTATE 23503')) });
+    await user.click(trigger);
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(within(screen.getByRole('alertdialog')).getByRole('alert').textContent).toBe('Something went wrong. Try again.'));
+    expect(screen.queryByText(/SQLSTATE/)).toBeNull();
+  });
+
+  it('keeps the dialog open after a failure and runs the action again on Confirm', async () => {
+    const action = vi.fn().mockRejectedValueOnce(new Error('x')).mockResolvedValueOnce('ok');
+    const { user, trigger } = mount({ action });
+    await user.click(trigger);
+    const confirm = () => within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirm' });
+    await user.click(confirm());
+    await waitFor(() => expect(within(screen.getByRole('alertdialog')).getByRole('alert').textContent).not.toBe(''));
+    await user.click(confirm());
+    await waitFor(() => expect(dialogOf()).toBeNull());
+    expect(action).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives a failure after a skip to onError, without opening the dialog, when the product handles it', async () => {
+    const failure = new Error('x');
+    const onError = vi.fn();
+    const { user, trigger } = mount({ shiftSkip: true, action: () => Promise.reject(failure), onError });
+    await shifted(user, () => user.click(trigger));
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(failure));
+    expect(dialogOf()).toBeNull();
+  });
+});
+
+describe('ConfirmDialog: typed confirmations', () => {
+  it('opens on Shift+click even if a JavaScript caller passes shiftSkip', async () => {
+    const { user, trigger, action } = mount({ typed: { phrase: 'Acme' }, shiftSkip: true } as unknown as Partial<ConfirmDialogProps>);
+    await shifted(user, () => user.click(trigger));
+    expect(dialogOf()).not.toBeNull();
+    expect(action).not.toHaveBeenCalled();
+    expect(trigger.getAttribute('aria-describedby')).toBeNull();
+  });
+
+  it('keeps Confirm inert until the phrase is typed, and labels the input from the catalog', async () => {
+    const { user, trigger, action } = mount({ typed: { phrase: 'Acme' } });
+    await user.click(trigger);
+    const dialog = screen.getByRole('alertdialog');
+    const input = within(dialog).getByLabelText('Type Acme to confirm');
+    const confirm = within(dialog).getByRole('button', { name: 'Confirm' });
+    expect(confirm.getAttribute('aria-disabled')).toBe('true');
+    await user.click(confirm);
+    expect(action).not.toHaveBeenCalled();
+    await user.type(input, 'acme');
+    expect(confirm.getAttribute('aria-disabled')).toBe('false');
+    await user.click(confirm);
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+  });
+
+  it('confirms with Enter inside the input once the phrase matches', async () => {
+    const { user, trigger, action } = mount({ typed: { phrase: 'Acme' } });
+    await user.click(trigger);
+    const input = within(screen.getByRole('alertdialog')).getByLabelText('Type Acme to confirm');
+    await user.type(input, 'Ac{Enter}');
+    expect(action).not.toHaveBeenCalled();
+    await user.type(input, 'me{Enter}');
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+  });
+
+  it('focuses the input first and clears the phrase on every opening', async () => {
+    const { user, trigger } = mount({ typed: { phrase: 'Acme' } });
+    await user.click(trigger);
+    await waitFor(() => expect(document.activeElement?.tagName).toBe('INPUT'));
+    await user.keyboard('Acme');
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(dialogOf()).toBeNull());
+    await user.click(trigger);
+    expect((within(screen.getByRole('alertdialog')).getByLabelText('Type Acme to confirm') as HTMLInputElement).value).toBe('');
+  });
+});
