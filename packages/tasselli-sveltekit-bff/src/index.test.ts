@@ -1,0 +1,71 @@
+import { assert, test } from 'vitest';
+import { ceremonyTable, oidcBegin } from './ceremonies.ts';
+import { defineBffConfig } from './config.ts';
+import { createBff } from './index.ts';
+import { google } from './providers.ts';
+import { fakeSend, foundationSessionContext, foundationSessionResponse, foundationSuccessResponse, memoryContextStore, requestEvent } from './testing.ts';
+
+const settings = {
+  publicOrigin: 'https://app.example',
+  backendOrigin: 'https://api.example',
+  bffSecret: 's'.repeat(40),
+  locales: ['en'],
+  baseLocale: 'en',
+  providers: ['google'],
+  stateDirectory: '/var/lib/app',
+  stateKey: 'q'.repeat(43),
+  singleNode: 'true',
+};
+const config = defineBffConfig(() => settings, { sealedContext: true });
+
+test('createBff composes the context, the session, step-up and the ceremonies from one object', async () => {
+  const fake = fakeSend(async (request) => {
+    const path = new URL(request.url).pathname;
+    if (path === '/orders') return foundationSuccessResponse([]);
+    if (path === '/auth/session/browser/context') return foundationSessionResponse(foundationSessionContext({ csrfToken: 'csrf-1' }));
+    if (path === '/auth/identity/login/browser/email-link') return foundationSuccessResponse({}, { status: 202 });
+    throw new Error(`unexpected ${path}`);
+  });
+  const bff = createBff({
+    config,
+    store: memoryContextStore(),
+    send: fake.send,
+    routes: [{ method: 'GET', path: /^\/orders$/ }],
+    providers: [google()],
+    ceremonies: ceremonyTable({ enable: ['/login/email-link'], entries: { '/oidc/google/begin': oidcBegin({ provider: 'google', path: '/auth/oidc/google/begin' }) } }),
+    oidc: { returnPath: '/login/oidc' },
+    clientHeaders: { csrf: 'X-Shop-CSRF', requestId: 'X-Shop-Request' },
+  });
+  assert.deepEqual(bff.providers.ids, ['google']);
+  assert.strictEqual(bff.transport, bff.session.transport);
+  assert.strictEqual((await bff.transport.upstream(requestEvent(), '/orders')).status, 200, 'the product routes are registered');
+
+  const event = requestEvent({ url: 'https://app.example/api/state' });
+  const state = (await (await bff.getState(event)).json()) as { csrf: string; status: string };
+  assert.strictEqual(state.status, 'anonymous');
+  const token = state.csrf;
+  const id = event.cookieWrites.find((item) => item.name === '__Host-app-context')?.value;
+  const write = requestEvent({
+    url: 'https://app.example/api/login/email-link',
+    method: 'POST',
+    cookies: { '__Host-app-context': id! },
+    headers: { origin: 'https://app.example', 'content-type': 'application/json', 'X-Shop-CSRF': token, 'X-Shop-Request': 'r'.repeat(24) },
+    body: JSON.stringify({ login: 'a@b.c' }),
+  });
+  const answer = await bff.operation('/login/email-link')(write);
+  assert.strictEqual(answer.status, 200, await answer.clone().text());
+  assert.deepEqual(fake.calls.map((request) => new URL(request.url).pathname), ['/orders', '/auth/session/browser/context', '/auth/identity/login/browser/email-link']);
+  assert.throws(() => bff.operation('/login/password'), TypeError, undefined, 'only the enabled ceremonies exist');
+  assert.isFunction(bff.oidcCallback('google'));
+});
+
+test('createBff fails closed: programmer errors throw, missing store settings answer 503 at request time', async () => {
+  assert.throws(() => createBff({ config: undefined as never, store: memoryContextStore() }), TypeError);
+  assert.throws(() => createBff({ config, store: undefined as never }), TypeError);
+  assert.throws(() => createBff({ config, store: memoryContextStore(), ceremonies: ceremonyTable({ entries: { '/oidc/google/begin': oidcBegin({ provider: 'google', path: '/x' }) } }) }), TypeError);
+  const withoutStore = defineBffConfig(() => settings);
+  const bff = createBff({ config: withoutStore, store: memoryContextStore() });
+  const answer = await bff.getState(requestEvent());
+  assert.strictEqual(answer.status, 503);
+  assert.strictEqual(((await answer.json()) as { code: string }).code, 'Bff.InvalidConfiguration');
+});

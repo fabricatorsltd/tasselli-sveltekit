@@ -21,6 +21,11 @@
     "LICENSE"
   ],
   "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "svelte": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
     "./config": {
       "types": "./dist/config.d.ts",
       "svelte": "./dist/config.js",
@@ -95,6 +100,7 @@
   },
   "fabricators": {
     "runtime": {
+      ".": "workers-safe",
       "./config": "workers-safe",
       "./config/node": "node-only",
       "./trace": "workers-safe",

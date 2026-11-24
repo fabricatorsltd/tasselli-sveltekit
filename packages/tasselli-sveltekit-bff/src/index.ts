@@ -1,0 +1,103 @@
+import type { RequestHandler } from '@sveltejs/kit';
+import { ceremonyTable, createCeremonies, type Ceremonies, type CeremoniesOptions, type CeremonyTable } from './ceremonies.ts';
+import { createContextLayer, type ContextLayer, type ContextStore, type ProductContextDefinition } from './context.ts';
+import type { CsrfStrategy } from './csrf.ts';
+import { createElevation, type Elevation, type StepUpStrategy } from './elevation.ts';
+import type { BffConfig } from './internal/settings.ts';
+import { providerRegistry, type Provider, type ProviderRegistry } from './providers.ts';
+import { createSession, type Session, type SessionOptions, type SessionStrategy } from './session.ts';
+import type { RouteMatcher, Transport, TransportOptions } from './transport.ts';
+
+// One factory for the whole BFF: the context layer, the session with its transport, step-up and the ceremonies,
+// built from one options object. Workers-safe: the store is passed in, so the Node file store is never imported.
+
+export interface BffOptions<Product, State = unknown> extends Omit<TransportOptions, 'routes'> {
+  config: BffConfig;
+  /** The context store, for example `fileContextStore` from `/context/file-store` (Node). */
+  store: ContextStore;
+  /** The product's slot in the context. */
+  product?: Readonly<ProductContextDefinition<Product>>;
+  /** Lifetime of a context and of its cookie. Defaults to 30 days. */
+  lifetimeMs?: number;
+  /** The upstream routes the product calls; the ceremony and session routes are added. */
+  routes?: readonly RouteMatcher[];
+  /** The identity providers, or a registry. */
+  providers?: readonly Provider[] | ProviderRegistry;
+  /** Defaults to `sealedContext()`. */
+  session?: SessionStrategy;
+  /** Defaults to `foundationSession()`. */
+  csrf?: CsrfStrategy;
+  onUnauthorized?: SessionOptions<Product, State>['onUnauthorized'];
+  stateProduct?: SessionOptions<Product, State>['stateProduct'];
+  preferredLocale?: SessionOptions<Product, State>['preferredLocale'];
+  /** Headers between the browser and the BFF. Default `X-App-CSRF` and `X-App-Request-ID`. */
+  clientHeaders?: { csrf?: string; requestId?: string };
+  /** `strategy` defaults to `elevation()`; `proofLifetimeMs` to 60 seconds. */
+  stepUp?: { strategy?: StepUpStrategy; proofLifetimeMs?: number };
+  /** Validates where a login or a step-up returns to. */
+  returnTarget?: (view: string) => string | undefined;
+  /** The ceremony table. Defaults to `ceremonyTable()`: every Foundation ceremony. */
+  ceremonies?: CeremonyTable;
+  oidc?: CeremoniesOptions<Product, State>['oidc'];
+  receipts?: CeremoniesOptions<Product, State>['receipts'];
+}
+
+export interface Bff<Product, State = unknown> {
+  readonly config: BffConfig;
+  readonly layer: ContextLayer<Product>;
+  readonly session: Session<Product, State>;
+  readonly transport: Transport;
+  readonly elevation: Elevation<Product>;
+  readonly ceremonies: Ceremonies;
+  readonly providers: ProviderRegistry;
+  operation(path: string): RequestHandler;
+  getState: RequestHandler;
+  navigate: RequestHandler;
+  oidcCallback(provider: string): RequestHandler;
+  cancel: RequestHandler;
+}
+
+export function createBff<Product = null, State = unknown>(options: BffOptions<Product, State>): Bff<Product, State> {
+  const { config, store, product, lifetimeMs, routes, providers, session: strategy, csrf, onUnauthorized, stateProduct, preferredLocale, clientHeaders, stepUp, returnTarget, ceremonies: table, oidc, receipts, ...transport } = options;
+  if (typeof config !== 'function') throw new TypeError('createBff needs config, the config(event) function.');
+  if (!store || typeof store.read !== 'function') throw new TypeError('createBff needs a context store.');
+  const registry = providers === undefined ? providerRegistry([]) : Array.isArray(providers) ? providerRegistry(providers) : (providers as ProviderRegistry);
+  const ceremonyRoutes = table ?? ceremonyTable();
+  const layer = createContextLayer<Product>({ config, store, ...(product ? { product } : {}), ...(lifetimeMs === undefined ? {} : { lifetimeMs }) });
+  const session = createSession<Product, State>({
+    layer,
+    transport: { ...transport, config, routes: [...(routes ?? []), ...ceremonyRoutes.routes] },
+    session: strategy,
+    csrf,
+    onUnauthorized,
+    stateProduct,
+    preferredLocale,
+    clientHeaders: { csrf: clientHeaders?.csrf },
+  });
+  const elevation = createElevation<Product>({ session, strategy: stepUp?.strategy, returnTarget, proofLifetimeMs: stepUp?.proofLifetimeMs });
+  const ceremonies = createCeremonies<Product, State>({
+    config,
+    session,
+    elevation,
+    table: ceremonyRoutes,
+    returnTarget,
+    providers: registry,
+    oidc,
+    receipts,
+    clientHeaders: { requestId: clientHeaders?.requestId },
+  });
+  return {
+    config,
+    layer,
+    session,
+    transport: session.transport,
+    elevation,
+    ceremonies,
+    providers: registry,
+    operation: ceremonies.operation,
+    getState: ceremonies.getState,
+    navigate: ceremonies.navigate,
+    oidcCallback: ceremonies.oidcCallback,
+    cancel: ceremonies.cancel,
+  };
+}
