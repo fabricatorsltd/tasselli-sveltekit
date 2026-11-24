@@ -1,0 +1,53 @@
+# @fabricatorsltd/sveltekit-presentation
+
+Isomorphic time and locale helpers and request presentation resolution. Every subpath is Workers-safe.
+
+## `/presentation`
+
+Resolves the locale and time zone of one request against the host's allowlists. Sources are read in the order the
+host lists them; the first allowed value wins, separately for locale and zone. The result is always an allowed
+value, so it can be forwarded to Foundation as `x-locale` and `x-timezone`.
+
+```ts
+import { presentationFor } from '@fabricatorsltd/sveltekit-presentation/presentation';
+
+const settings = { locales: ['en', 'de'], baseLocale: 'en', defaultTimeZone: 'UTC' }; // reuse one object
+
+const presentation = presentationFor(settings, [
+  { source: 'account', locale: saved?.locale, timeZone: saved?.timeZone },
+  { source: 'browser', locale: paraglideLocale, timeZone: event.cookies.get('tz') },
+]);
+// { locale, timeZone, origin: { locale: 'account' | 'browser' | 'fallback', timeZone: ... } }
+```
+
+Settings are validated once per object. Invalid settings throw `InvalidPresentationSettings`, whose `issues` name
+fields and never echo values. `locales` has no default; `defaultTimeZone` defaults to `UTC`; without `timeZones`
+every IANA zone known to the runtime is allowed.
+
+## `/time`
+
+The one place that parses wire instants and formats dates and times. Wire instants need `Z` or a `+hh:mm` offset;
+impossible calendar fields are rejected instead of rolled over. Formatting takes the presentation explicitly or
+reads it from the source registered with `usePresentation`, which on the server reads the current request:
+
+```ts
+import { getRequestEvent } from '$app/server';
+import { usePresentation } from '@fabricatorsltd/sveltekit-presentation/time';
+
+usePresentation(() => getRequestEvent().locals.presentation);
+```
+
+Without a source the Foundation defaults apply (`en-US`, `UTC`); `usePresentation(read, { fallback })` changes them.
+
+## `/locale`
+
+The person's saved language drives the UI language cookie (Paraglide's `PARAGLIDE_LOCALE` by default).
+
+- `chosenLocale(cookies, { locales, preferred })`: the language to forward as `x-locale`, or undefined when there is
+  no choice (the backend then applies its own default).
+- `syncLocaleCookie(cookies, preferred, { locales, apply })`: aligns the UI cookie with the saved preference; a
+  source cookie (`app-locale-source` by default) marks cookies the server wrote.
+- `localeToApply(preferred, rendered, locales, tried)` and `localeSwitchKey(sessionId, locale)`: switch an already
+  rendered page once, without a reload loop.
+
+Cookie names and lifetime are options (`localeCookie`, `localeSourceCookie`, `maxAge`).

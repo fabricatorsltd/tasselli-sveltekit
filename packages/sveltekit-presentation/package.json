@@ -1,0 +1,58 @@
+{
+  "name": "@fabricatorsltd/sveltekit-presentation",
+  "version": "0.1.0-pre.1",
+  "description": "Isomorphic time and locale formatting and request presentation resolution for SvelteKit products on the Fabricators Foundation.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fabricatorsltd/sveltekit-foundation.git",
+    "directory": "packages/sveltekit-presentation"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "files": [
+    "dist",
+    "src",
+    "!src/**/*.test.ts",
+    "README.md"
+  ],
+  "exports": {
+    "./time": {
+      "types": "./dist/time.d.ts",
+      "svelte": "./src/time.ts",
+      "default": "./dist/time.js"
+    },
+    "./locale": {
+      "types": "./dist/locale.d.ts",
+      "svelte": "./src/locale.ts",
+      "default": "./dist/locale.js"
+    },
+    "./presentation": {
+      "types": "./dist/presentation.d.ts",
+      "svelte": "./src/presentation.ts",
+      "default": "./dist/presentation.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "fabricators": {
+    "runtime": {
+      "./time": "workers-safe",
+      "./locale": "workers-safe",
+      "./presentation": "workers-safe"
+    },
+    "foundation": {
+      "presentation": ">=0.22.0"
+    }
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "check": "svelte-check --tsconfig ./tsconfig.json"
+  },
+  "peerDependencies": {
+    "@sveltejs/kit": "^3.2.0",
+    "svelte": "^5.57.3"
+  }
+}
