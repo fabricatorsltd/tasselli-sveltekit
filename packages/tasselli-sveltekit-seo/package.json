@@ -1,6 +1,6 @@
 {
   "name": "@fabricatorsltd/tasselli-sveltekit-seo",
-  "version": "0.1.0-pre.4",
+  "version": "0.1.0",
   "description": "Route indexing policy and crawler rules for SvelteKit products on the Fabricators Foundation.",
   "license": "MPL-2.0",
   "type": "module",

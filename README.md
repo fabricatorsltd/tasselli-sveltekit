@@ -5,12 +5,13 @@ backend runs on the .NET Fabricators Foundation. The Kit models a
 browser, a session, a signed-in person and the Foundation wire contracts; product concepts (tenants, workspaces,
 roles, branding, navigation) stay in the product and reach the Kit through options and callbacks.
 
-Status: `0.1.0-pre.4`. Not published yet.
+Status: `0.1.0`. Not published yet.
 
 ## Documentation
 
 Usage guides live in [docs/content](docs/content/overview.md): getting started, configuration, presentation and
-time, server hooks, transport, trace, message catalogs, indexing, testing, development and runtimes.
+time, server hooks, transport, session, ceremonies, trace, message catalogs, indexing, testing, development and
+runtimes.
 
 ## Packages
 
@@ -19,13 +20,13 @@ All packages share one version (lockstep). Consumers pin exact versions.
 | Package | Kind | In this release |
 | --- | --- | --- |
 | `@fabricatorsltd/tasselli-sveltekit-presentation` | runtime, isomorphic | `/time`, `/locale`, `/presentation`, `/client` |
-| `@fabricatorsltd/tasselli-sveltekit-bff` | runtime, server only | `/config`, `/config/node`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/testing` |
+| `@fabricatorsltd/tasselli-sveltekit-bff` | runtime, server only | `.` (`createBff`), `/config`, `/config/node`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/context/file-store`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing` |
 | `@fabricatorsltd/tasselli-sveltekit-tools` | dev dependency | catalog checks, catalog text guard, dev server hardening, instance lock, `tasselli-sveltekit-tools` CLI |
 | `@fabricatorsltd/tasselli-sveltekit-seo` | runtime, isomorphic | `/policy`, `/robots` |
 
 Each subpath is Workers-safe unless marked Node-only; the marking lives in each `package.json` under
 `fabricators.runtime`, next to the Foundation wire range each concern speaks (`fabricators.foundation`). In this
-release only `@fabricatorsltd/tasselli-sveltekit-bff/config/node` is Node-only; `@fabricatorsltd/tasselli-sveltekit-tools` runs at build
+release only `@fabricatorsltd/tasselli-sveltekit-bff/config/node` and `/context/file-store` are Node-only; `@fabricatorsltd/tasselli-sveltekit-tools` runs at build
 time only.
 
 ## Rules the code follows

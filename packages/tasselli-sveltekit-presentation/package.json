@@ -1,6 +1,6 @@
 {
   "name": "@fabricatorsltd/tasselli-sveltekit-presentation",
-  "version": "0.1.0-pre.4",
+  "version": "0.1.0",
   "description": "Isomorphic time and locale formatting and request presentation resolution for SvelteKit products on the Fabricators Foundation.",
   "license": "MPL-2.0",
   "type": "module",

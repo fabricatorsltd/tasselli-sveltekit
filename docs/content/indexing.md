@@ -6,7 +6,7 @@ meta tag; `robots.txt` disallows only the API. The package is isomorphic, Worker
 package.
 
 ```sh
-npm install --save-exact @fabricatorsltd/tasselli-sveltekit-seo@0.1.0-pre.4
+npm install --save-exact @fabricatorsltd/tasselli-sveltekit-seo@0.1.0
 ```
 
 ## Declare the policy: `/policy`

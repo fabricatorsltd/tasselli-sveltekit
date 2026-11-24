@@ -13,7 +13,7 @@ The packages are published to GitHub Packages under the `@fabricatorsltd` scope.
 All Kit packages share one version. Pin it exactly:
 
 ```sh
-npm install --save-exact @fabricatorsltd/tasselli-sveltekit-bff@0.1.0-pre.4 @fabricatorsltd/tasselli-sveltekit-presentation@0.1.0-pre.4
+npm install --save-exact @fabricatorsltd/tasselli-sveltekit-bff@0.1.0 @fabricatorsltd/tasselli-sveltekit-presentation@0.1.0
 ```
 
 Requirements: Node 22.17 or later, `svelte` 5.57.3 or later, `@sveltejs/kit` 3.2.0 or later. The packages are ESM
