@@ -25,7 +25,7 @@ import type { HandleLocals } from '@fabricatorsltd/tasselli-sveltekit-bff/hooks'
 
 declare global {
   namespace App {
-    interface Error { id?: string }
+    interface Error { traceId?: string }
     interface Locals extends HandleLocals {}
   }
 }
@@ -91,8 +91,8 @@ proxy.
 
 ## The error hook
 
-`createHandleError({ extend })` gives every error the request's trace id as `id` (an `id` the product passes to
-`error()` is replaced). Unexpected errors are logged with
+`createHandleError({ extend })` gives every error the request's trace id as `traceId`; the other fields of an
+error the product throws with `error()`, such as its own `id`, are kept. Unexpected errors are logged with
 the method, path and trace id, and their message is replaced by the trace id, so no internal detail reaches the page.
 Errors thrown with SvelteKit's `error()` and framework errors such as 404 keep their message. `extend(input, traceId)`
 adds product fields to `App.Error`.

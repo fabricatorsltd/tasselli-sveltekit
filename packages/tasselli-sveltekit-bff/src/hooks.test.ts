@@ -191,10 +191,12 @@ test('handleError: every error carries the trace id; unexpected ones are logged 
   console.error = (...args: unknown[]) => logs.push(args[0]);
   try {
     const unknown = handleError({ kind: 'unknown', error: new Error('database password is hunter2'), event } as never);
-    assert.deepEqual(unknown as unknown, { message: '4bf92f3577b34da6a3ce929d0e0e4736', id: '4bf92f3577b34da6a3ce929d0e0e4736', at: 'now' });
+    assert.deepEqual(unknown as unknown, { message: '4bf92f3577b34da6a3ce929d0e0e4736', traceId: '4bf92f3577b34da6a3ce929d0e0e4736', at: 'now' });
     assert.deepEqual(logs, ['[trace 4bf92f3577b34da6a3ce929d0e0e4736] GET /x']);
     const framework = handleError({ kind: 'framework', error: { status: 404, message: 'Not Found' }, event } as never);
     assert.strictEqual((framework as { message: string }).message, 'Not Found');
+    const app = handleError({ kind: 'app', error: { status: 409, message: 'Locked', id: 'order-7' }, event } as never) as unknown as Record<string, unknown>;
+    assert.deepEqual([app.id, app.traceId, app.message], ['order-7', '4bf92f3577b34da6a3ce929d0e0e4736', 'Locked'], 'a product id is kept');
     assert.strictEqual(logs.length, 1, 'expected errors are not logged');
   } finally {
     console.error = original;

@@ -215,7 +215,8 @@ export interface HandleErrorOptions {
 }
 
 /**
- * The server error hook. Every error carries the request's trace id as `id` (declare `id?: string` in `App.Error`).
+ * The server error hook. Every error carries the request's trace id as `traceId` (declare `traceId?: string` in
+ * `App.Error`); other fields, such as an `id` the product passes to `error()`, are kept.
  * Unexpected errors are logged with it and their message is replaced by it, so no internal detail reaches the page.
  */
 export function createHandleError(options: HandleErrorOptions = {}): HandleServerError {
@@ -225,6 +226,7 @@ export function createHandleError(options: HandleErrorOptions = {}): HandleServe
     const known = input.kind === 'app' || input.kind === 'framework' || input.kind === 'validation';
     if (!known) console.error(`[trace ${traceId}] ${event.request.method} ${event.url.pathname}`, input.error);
     const message = known ? (input.error as { message?: string }).message ?? traceId : traceId;
-    return { message, id: traceId, ...options.extend?.(input, traceId) } as ReturnType<HandleServerError> & {};
+    const own = known && input.error && typeof input.error === 'object' ? (input.error as Record<string, unknown>) : {};
+    return { ...own, ...options.extend?.(input, traceId), message, traceId } as ReturnType<HandleServerError> & {};
   };
 }
