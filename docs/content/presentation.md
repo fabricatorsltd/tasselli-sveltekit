@@ -2,7 +2,7 @@
 
 `@fabricatorsltd/tasselli-sveltekit-presentation` decides which locale and time zone a request uses, formats dates with them
 on the server and in the browser, and keeps the UI locale cookie aligned with the person's saved language. Every
-subpath is isomorphic and Workers-safe.
+subpath is isomorphic and Workers-safe. `/client` is for the browser.
 
 ## Resolve locale and zone: `/presentation`
 
@@ -81,3 +81,27 @@ if (next) {
 
 Options for every cookie helper: `localeCookie`, `localeSourceCookie`, `maxAge` (default 400 days) and `secure`
 (default `true`; turn it off only on a plain-HTTP development host).
+
+## Call the BFF from the browser: `/client`
+
+```ts
+import { createClient, AppRequestError, errorReference } from '@fabricatorsltd/tasselli-sveltekit-presentation/client';
+
+const client = createClient(); // apiBase '/api', headers X-App-CSRF and X-App-Request-ID
+
+const state = await client.readState<SessionState>(); // GET /api/state
+const orders = await client.get<Order[]>('/api/orders');
+const saved = await client.post<Order>('/api/orders', state.csrf, { item: 1 });
+```
+
+- `post(path, csrf, body)` sends the CSRF token in `X-App-CSRF` and a request id in `X-App-Request-ID`. Retrying the
+  same path and body within five minutes reuses the id until the BFF gives a definitive answer, so the BFF can tell a
+  retry from a second write. A refusal (4xx) or a success ends the id; a 5xx keeps it.
+- Failures throw `AppRequestError` with `code`, `source`, `status` (0 when no answer arrived), `retryAfterSeconds`
+  (capped at 300), `traceId`, `params` and `outcomeUnknown`. `outcomeUnknown` is true when the write may have
+  happened anyway: a network failure (`Bff.NetworkFailure`), a cut-off answer (`Bff.ResponseInterrupted`) or a 5xx.
+- `errorReference(error)` returns the trace id to show as the error reference; `requestError(response)` builds the
+  error from any failed response.
+
+Options: `apiBase`, `headers: { csrf, requestId }`, `requestIdLifetimeMs` and `fetch`. Turning codes into messages is
+product copy: map `error.code` to catalog messages.

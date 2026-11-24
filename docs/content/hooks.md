@@ -1,0 +1,93 @@
+# Wire the server hooks
+
+`@fabricatorsltd/tasselli-sveltekit-bff/hooks` gives the server handle every response needs. Product hooks compose
+after it.
+
+```ts
+// src/hooks.server.ts
+import { sequence } from '@sveltejs/kit/hooks';
+import { getRequestEvent } from '$app/server';
+import { createHandle, createHandleError } from '@fabricatorsltd/tasselli-sveltekit-bff/hooks';
+import { usePresentation } from '@fabricatorsltd/tasselli-sveltekit-presentation/time';
+import { paraglideMiddleware } from './lib/paraglide/server.js';
+import { routes } from './lib/routes';
+import { config } from './lib/server/bff';
+
+usePresentation(() => getRequestEvent().locals.presentation);
+
+export const handle = sequence(createHandle({ config, routes, paraglide: { middleware: paraglideMiddleware } }), productHandle);
+export const handleError = createHandleError();
+```
+
+```ts
+// src/app.d.ts
+import type { HandleLocals } from '@fabricatorsltd/tasselli-sveltekit-bff/hooks';
+
+declare global {
+  namespace App {
+    interface Error { id?: string }
+    interface Locals extends HandleLocals {}
+  }
+}
+```
+
+## What the handle does
+
+For every request, in order:
+
+1. Starts the trace (`locals.trace`); `trace: { trust }` continues a trusted proxy's trace.
+2. Evaluates the indexing policy of `routes` (default: every route private).
+3. Reads the configuration. When it is invalid, it logs the issues with the trace id and answers 503
+   `Bff.InvalidConfiguration`: the JSON envelope under the API base, the error page elsewhere.
+4. Checks the host against the public origin and answers 421 when it differs.
+5. Resolves the presentation (`locals.presentation`): the UI locale from Paraglide (or the `PARAGLIDE_LOCALE`
+   cookie without Paraglide), the zone from the `tz` cookie, against the configured allowlists.
+6. Renders, filling the page placeholders.
+7. On the response: `X-Trace-Id`; the trace id added to JSON error bodies under the API base; the security headers;
+   `X-Robots-Tag` for private routes; `Cache-Control: private, no-store` (a public route keeps a Cache-Control it
+   set); `Content-Language`, `x-resolved-locale`, `x-resolved-timezone` and `Vary: Cookie, Accept-Language`.
+
+Page placeholders for `src/app.html`:
+
+| Placeholder | Replaced with |
+| --- | --- |
+| `%kit.lang%` | the resolved locale |
+| `%kit.timezone%` | the resolved zone |
+| `%kit.robots%` | the robots meta tag on private routes |
+| `%kit.attributes%` | `pageMarkup(event).attributes` |
+| `%kit.head%` | `pageMarkup(event).head` |
+
+```html
+<html lang="%kit.lang%" data-timezone="%kit.timezone%" %kit.attributes%>
+  <head>
+    %kit.robots% %kit.head% %sveltekit.head%
+  </head>
+```
+
+## Options
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| `config` | required | The `config(event)` function |
+| `routes` | everything private | The policy from `@fabricatorsltd/tasselli-sveltekit-seo/policy` |
+| `trace.trust` | none | `'traceparent'` or `'cf-ray'` |
+| `paraglide.middleware` | none | The host's `paraglideMiddleware`; the Kit bundles no Paraglide |
+| `presentation.timeZoneCookie`, `presentation.localeCookie` | `tz`, `PARAGLIDE_LOCALE` | Cookie names |
+| `presentation.sources(event, { uiLocale, settings })` | UI locale, then zone cookie | The source order for `presentationFor`, for example a saved preference first |
+| `pageMarkup(event)` | none | `{ attributes, head }` for the page, for example theme attributes |
+| `errorPage(status, traceId)` | status and trace id only | The HTML of the 503 page; pass the product's catalog-translated page |
+| `hostCheck` | `'header'` | `'url'` compares the request URL instead of the Host header. Use `'url'` on Cloudflare Workers, where the URL carries the Host the edge received; keep `'header'` on Node, where the URL may come from the adapter's ORIGIN setting |
+| `securityHeaders` | none | Headers to add, or remove with `null` |
+
+`securityHeaders` (exported) are `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
+`X-Frame-Options: DENY` and `Permissions-Policy: camera=(), microphone=(), geolocation=()`.
+
+Compression is not part of the handle: Cloudflare compresses at the edge, and a Node deployment compresses at its
+proxy.
+
+## The error hook
+
+`createHandleError({ extend })` gives every error the request's trace id as `id`. Unexpected errors are logged with
+the method, path and trace id, and their message is replaced by the trace id, so no internal detail reaches the page.
+Errors thrown with SvelteKit's `error()` and framework errors such as 404 keep their message. `extend(input, traceId)`
+adds product fields to `App.Error`.

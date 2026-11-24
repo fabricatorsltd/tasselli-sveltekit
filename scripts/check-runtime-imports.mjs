@@ -30,7 +30,7 @@ for (const name of await readdir(join(root, 'packages'))) {
       if (!/\.(?:ts|js|mjs|svelte)$/.test(entry) || entry.endsWith('.d.ts') || /\.test\.ts$/.test(entry)) continue;
       const file = join(directory, folder, entry);
       // Only whole-line and block comments are dropped, so a '//' inside a string never hides code after it.
-      const source = (await readFile(file, 'utf8')).replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '');
+      const source = (await readFile(file, 'utf8')).replace(/\/\*[\s\S]*?\*\/|^\s*\/\/(?!.*kit-allow-global-fetch).*$/gm, '');
       checked++;
       const where = relative(root, file);
       const exempt = nodeOnly.has(file);
@@ -38,7 +38,10 @@ for (const name of await readdir(join(root, 'packages'))) {
         if (!exempt && isNodeBuiltin(id)) problems.push(`${where}: imports the Node built-in "${id}"`);
       }
       if (!exempt && nodeGlobals.test(source)) problems.push(`${where}: uses a Node global`);
-      if (/\.m?js$/.test(entry) && globalFetch.test(source)) problems.push(`${where}: uses the global fetch; use the send port`);
+      // A line may opt out with a kit-allow-global-fetch comment that names why (the default send port, browser code).
+      if (/\.m?js$/.test(entry) && source.split('\n').some((line) => globalFetch.test(line.replace(/\/\/.*$/, '')) && !line.includes('kit-allow-global-fetch'))) {
+        problems.push(`${where}: uses the global fetch; use the send port`);
+      }
     }
   }
 }

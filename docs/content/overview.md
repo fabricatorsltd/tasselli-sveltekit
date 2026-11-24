@@ -9,28 +9,31 @@ options and callbacks.
 ## Choose your path
 
 - First integration: [install the packages and wire the hooks](getting-started.md).
+- Server hooks: [trace, configuration, host, presentation and security headers on every response](hooks.md).
+- Backend calls: [the transport, identity providers and request input](transport.md).
 - Configuration: [read and validate settings per request](configuration.md).
 - Locale and time zone: [resolve the request presentation and format dates](presentation.md).
 - Error references: [propagate W3C traces and show the trace id](trace.md).
 - Message catalogs: [check catalogs and find text outside them](catalogs.md).
 - Indexing: [keep private pages out of search and AI answers](indexing.md).
 - Unit tests: [fake request events, the send port and Foundation answers](testing.md).
+- Development: [harden the dev server and keep one instance per checkout](development.md).
 - Deployment target: [run on Node or on Cloudflare Workers](runtimes.md).
 
 ## Release and scope
 
-This documentation describes **0.1.0-pre.3**:
+This documentation describes **0.1.0-pre.4**:
 
 | Package | Subpaths in this release |
 | --- | --- |
-| `@fabricatorsltd/tasselli-sveltekit-presentation` | `/time`, `/locale`, `/presentation` |
-| `@fabricatorsltd/tasselli-sveltekit-bff` | `/config`, `/config/node`, `/trace`, `/testing` |
+| `@fabricatorsltd/tasselli-sveltekit-presentation` | `/time`, `/locale`, `/presentation`, `/client` |
+| `@fabricatorsltd/tasselli-sveltekit-bff` | `/config`, `/config/node`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/testing` |
 | `@fabricatorsltd/tasselli-sveltekit-seo` | `/policy`, `/robots` |
-| `@fabricatorsltd/tasselli-sveltekit-tools` (dev dependency) | `requireMessages`, `checkCatalogs`, `checkCatalogDirectory`, `findUncataloguedText`, the `tasselli-sveltekit-tools` CLI |
+| `@fabricatorsltd/tasselli-sveltekit-tools` (dev dependency) | `requireMessages`, `checkCatalogs`, `checkCatalogDirectory`, `findUncataloguedText`, `hardenDevServer`, `acquireInstance`, the `tasselli-sveltekit-tools` CLI |
 
 The public-page features of `@fabricatorsltd/tasselli-sveltekit-seo` (head metadata, sitemap, structured data,
-llms.txt), the transport,
-hooks, sessions, ceremonies and UI components arrive in later prereleases; until then a product keeps its own code
+llms.txt), the sealed context, sessions, CSRF and step-up strategies, ceremonies and UI components arrive in later
+prereleases; until then a product keeps its own code
 for them.
 
 ## What the Kit does not model

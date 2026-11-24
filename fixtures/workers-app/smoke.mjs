@@ -39,7 +39,7 @@ await withWorker({ FIXTURE_BFF_SECRET: 'fixture-secret-'.padEnd(40, 'x') }, asyn
   const page = await request('/', { headers: { cookie: 'tz=Europe/Berlin; PARAGLIDE_LOCALE=de' } });
   const html = await page.text();
   assert.equal(page.status, 200, html);
-  assert.match(html, /<html lang="de" data-timezone="Europe\/Berlin">/);
+  assert.match(html, /<html lang="de" data-timezone="Europe\/Berlin" >/);
   assert.match(html, /data-testid="released">01\.07\.2026, 14:00</, 'formatted in the request zone and locale');
   assert.equal(page.headers.get('x-robots-tag'), null, 'the public page may be indexed');
   assert.doesNotMatch(html, /name="robots"/);
@@ -50,6 +50,19 @@ await withWorker({ FIXTURE_BFF_SECRET: 'fixture-secret-'.padEnd(40, 'x') }, asyn
   assert.equal(body.traceId, '7f4d481d0449352d75dab8efbda06c2e', 'the trusted cf-ray hashed with Web Crypto');
   assert.deepEqual(body.presentation, { locale: 'en', timeZone: 'UTC', origin: { locale: 'fallback', timeZone: 'fallback' } });
 
+  const order = await request('/api/orders/7', { headers: { cookie: 'tz=Europe/Berlin; session=browser', authorization: 'Bearer browser' } });
+  assert.equal(order.status, 200);
+  const sent = await order.json();
+  assert.equal(sent.bffSecret, true, 'the BFF secret reached the backend through the send port');
+  assert.equal(sent.timeZone, 'Europe/Berlin');
+  assert.equal(sent.cookie, null, 'browser cookies never reach the backend');
+  assert.equal(sent.authorization, null);
+  assert.equal(order.headers.get('set-cookie'), null, 'upstream cookies are not forwarded');
+  const missing = await request('/api/orders/404');
+  assert.equal(missing.status, 404);
+  assert.equal((await missing.json()).traceId, '0af7651916cd43dd8448eb211c80319c', 'the backend trace id wins');
+  assert.equal((await request('/api/orders/abc')).status, 404);
+
   const robots = await (await request('/robots.txt')).text();
   assert.match(robots, /^User-agent: \*\nDisallow: \/api\/\n/);
   assert.match(robots, /User-agent: GPTBot\n(?:User-agent: .+\n)*Disallow: \/\n/, 'training crawlers are denied');
@@ -57,12 +70,15 @@ await withWorker({ FIXTURE_BFF_SECRET: 'fixture-secret-'.padEnd(40, 'x') }, asyn
 });
 
 await withWorker({}, async (request) => {
-  const response = await request('/health');
+  const response = await request('/api/orders/7');
   assert.equal(response.status, 503);
   assert.equal(response.headers.get('x-robots-tag'), 'noindex, nofollow', 'the 503 answer is private');
   const body = await response.json();
   assert.equal(body.code, 'Bff.InvalidConfiguration');
   assert.doesNotMatch(JSON.stringify(body), /FIXTURE_/, 'no configuration detail reaches the client');
+  const page = await request('/');
+  assert.equal(page.status, 503);
+  assert.match(await page.text(), /<code>[0-9a-f]{32}<\/code>/, 'the error page shows the trace id');
 });
 
 console.log('workers fixture: smoke checks passed in workerd');

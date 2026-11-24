@@ -1,11 +1,11 @@
-import type { ResolvedPresentation } from '@fabricatorsltd/tasselli-sveltekit-presentation/presentation';
-import type { TraceLocals } from '@fabricatorsltd/tasselli-sveltekit-bff/trace';
+import type { HandleLocals } from '@fabricatorsltd/tasselli-sveltekit-bff/hooks';
 
 declare global {
   namespace App {
-    interface Locals extends TraceLocals {
-      presentation?: ResolvedPresentation;
+    interface Error {
+      id?: string;
     }
+    interface Locals extends HandleLocals {}
   }
 }
 

@@ -3,6 +3,36 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## 0.1.0-pre.4 (unreleased)
+
+### @fabricatorsltd/tasselli-sveltekit-bff
+
+| Subpath | Runtime | Surface |
+| --- | --- | --- |
+| `/transport` | Workers-safe | `createTransport`, `errorResponse`, `AppError`, `foundationHeaders`, `defaultResponseHeaders` |
+| `/providers` | Workers-safe | `google`, `microsoft`, `apple`, `defineProvider`, `providerRegistry` |
+| `/input` | Workers-safe | `fromRequestInput`, `requestState`, `quietEvent` |
+| `/hooks` | Workers-safe | `createHandle`, `createHandleError`, `securityHeaders` |
+
+`BffConfigurationError` now extends `AppError`. The transport takes a send port and route matchers; the session-bound
+parts of the `/transport` API (`ensureBinding`, `refresh`, `authenticatedUpstream`, `call`, `currentAuth`)
+arrive with the session strategies. `createHandle` adds `hostCheck: 'url'` for Cloudflare Workers, page placeholders
+`%kit.lang%`, `%kit.timezone%`, `%kit.robots%`, `%kit.attributes%`, `%kit.head%`, and does no response
+compression. `fromRequestInput` takes the not-found message as an option; `requestState` wraps any per-request read.
+`createBff` is not built yet. Depends on `@fabricatorsltd/tasselli-sveltekit-seo` for the policy.
+
+### @fabricatorsltd/tasselli-sveltekit-presentation
+
+| Subpath | Runtime | Surface |
+| --- | --- | --- |
+| `/client` | Workers-safe (browser) | `createClient`, `AppRequestError`, `requestError`, `traceCode`, `errorReference` |
+
+`AuthState` describes the session state.
+
+### @fabricatorsltd/tasselli-sveltekit-tools
+
+Adds `hardenDevServer`, `redactQuery`, `acquireInstance` and `InstanceLockError`.
+
 ## 0.1.0-pre.3 (unreleased)
 
 Breaking: every package is renamed from `@fabricatorsltd/sveltekit-*` to `@fabricatorsltd/tasselli-sveltekit-*`, and

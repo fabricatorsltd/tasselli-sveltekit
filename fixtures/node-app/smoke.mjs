@@ -1,6 +1,8 @@
-// Starts the adapter-node build and checks that the Kit modules work in a real server.
+// Starts the adapter-node build and checks the Kit in a real server. Requests go through node:http because fetch
+// cannot set the Host header the handle checks.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { request as httpRequest } from 'node:http';
 import assert from 'node:assert/strict';
 
 const valid = {
@@ -8,6 +10,19 @@ const valid = {
   FIXTURE_BACKEND_ORIGIN: 'https://api.example',
   FIXTURE_BFF_SECRET: 'fixture-secret-'.padEnd(40, 'x'),
 };
+
+function get(base, path, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest(new URL(path, base), { headers: { host: 'app.example', ...headers } }, (response) => {
+      let body = '';
+      response.setEncoding('utf8');
+      response.on('data', (chunk) => (body += chunk));
+      response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, body, json: () => JSON.parse(body) }));
+    });
+    request.on('error', reject);
+    request.end();
+  });
+}
 
 // Port 0 lets the system pick a free port; the server prints the one it got.
 async function withServer(env, run) {
@@ -33,31 +48,58 @@ async function withServer(env, run) {
 }
 
 await withServer(valid, async (base) => {
-  const page = await fetch(`${base}/`, { headers: { cookie: 'tz=Europe/Berlin; PARAGLIDE_LOCALE=de' } });
-  const html = await page.text();
+  const page = await get(base, '/', { cookie: 'tz=Europe/Berlin; PARAGLIDE_LOCALE=de' });
   assert.equal(page.status, 200);
-  assert.match(html, /<html lang="de" data-timezone="Europe\/Berlin">/);
-  assert.match(html, /data-testid="released">01\.07\.2026, 14:00</, 'formatted in the request zone and locale');
-  assert.match(page.headers.get('x-trace-id') ?? '', /^[0-9a-f]{32}$/);
-  assert.equal(page.headers.get('x-robots-tag'), 'noindex, nofollow', 'every page is private');
-  assert.match(html, /<meta name="robots" content="noindex, nofollow">/);
+  assert.match(page.body, /<html lang="de" data-timezone="Europe\/Berlin" >/);
+  assert.match(page.body, /data-testid="released">01\.07\.2026, 14:00</, 'formatted in the request zone and locale');
+  assert.match(page.headers['x-trace-id'] ?? '', /^[0-9a-f]{32}$/);
+  assert.equal(page.headers['x-robots-tag'], 'noindex, nofollow', 'every page is private');
+  assert.equal(page.headers['cache-control'], 'private, no-store');
+  assert.equal(page.headers['x-frame-options'], 'DENY');
+  assert.equal(page.headers['content-language'], 'de');
+  assert.match(page.body, /<meta name="robots" content="noindex, nofollow">/);
 
-  const healthResponse = await fetch(`${base}/health`, { headers: { cookie: 'tz=Mars/Olympus; PARAGLIDE_LOCALE=fr' } });
-  assert.equal(healthResponse.headers.get('x-robots-tag'), 'noindex, nofollow', 'JSON is covered too');
-  const health = await healthResponse.json();
-  assert.deepEqual(health.presentation, { locale: 'en', timeZone: 'UTC', origin: { locale: 'fallback', timeZone: 'fallback' } });
+  const health = await get(base, '/health', { cookie: 'tz=Mars/Olympus; PARAGLIDE_LOCALE=fr' });
+  assert.equal(health.headers['x-robots-tag'], 'noindex, nofollow', 'JSON is covered too');
+  assert.deepEqual(health.json().presentation, { locale: 'en', timeZone: 'UTC', origin: { locale: 'fallback', timeZone: 'fallback' } });
 
-  const robots = await fetch(`${base}/robots.txt`);
-  assert.equal(await robots.text(), 'User-agent: *\nDisallow: /api/\n', 'a private-only product disallows only the API');
+  const order = await get(base, '/api/orders/7', { cookie: 'tz=Europe/Berlin; PARAGLIDE_LOCALE=de; session=browser', authorization: 'Bearer browser' });
+  assert.equal(order.status, 200);
+  const sent = order.json();
+  assert.equal(sent.bffSecret, true, 'the BFF secret reached the backend');
+  assert.equal(sent.timeZone, 'Europe/Berlin');
+  assert.equal(sent.locale, 'de');
+  assert.match(sent.traceparent, new RegExp(`^00-${order.headers['x-trace-id']}-[0-9a-f]{16}-01$`), 'the request trace with a new span');
+  assert.equal(sent.cookie, null, 'browser cookies never reach the backend');
+  assert.equal(sent.authorization, null, 'browser authorization never reaches the backend');
+  assert.equal(order.headers['set-cookie'], undefined, 'upstream cookies are not forwarded');
+  assert.equal(order.headers['x-internal'], undefined);
+
+  const rejected = await get(base, '/api/orders/abc');
+  assert.equal(rejected.status, 404);
+  assert.equal(rejected.json().code, 'Bff.RouteRejected');
+  const missing = await get(base, '/api/orders/404');
+  assert.equal(missing.status, 404);
+  assert.deepEqual([missing.json().code, missing.json().traceId], ['Orders.NotFound', '0af7651916cd43dd8448eb211c80319c'], 'the backend trace id wins');
+
+  const wrongHost = await get(base, '/', { host: 'evil.example' });
+  assert.equal(wrongHost.status, 421);
+  assert.equal(wrongHost.headers['x-robots-tag'], 'noindex, nofollow');
+
+  const robots = await get(base, '/robots.txt');
+  assert.equal(robots.body, 'User-agent: *\nDisallow: /api/\n', 'a private-only product disallows only the API');
 });
 
 await withServer({ ...valid, FIXTURE_BFF_SECRET: 'short' }, async (base) => {
-  const response = await fetch(`${base}/health`);
-  assert.equal(response.status, 503);
-  assert.equal(response.headers.get('x-robots-tag'), 'noindex, nofollow', 'the 503 answer is private');
-  const body = await response.json();
+  const api = await get(base, '/api/orders/7');
+  assert.equal(api.status, 503);
+  assert.equal(api.headers['x-robots-tag'], 'noindex, nofollow', 'the 503 answer is private');
+  const body = api.json();
   assert.equal(body.code, 'Bff.InvalidConfiguration');
   assert.doesNotMatch(JSON.stringify(body), /short|FIXTURE_/, 'no configuration detail reaches the client');
+  const page = await get(base, '/');
+  assert.equal(page.status, 503);
+  assert.match(page.body, /<code>[0-9a-f]{32}<\/code>/, 'the error page shows the trace id');
 });
 
 console.log('node fixture: smoke checks passed');

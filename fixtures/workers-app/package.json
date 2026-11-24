@@ -10,9 +10,9 @@
     "verify": "npm run check && npm run build && npm run smoke"
   },
   "dependencies": {
-    "@fabricatorsltd/tasselli-sveltekit-bff": "0.1.0-pre.3",
-    "@fabricatorsltd/tasselli-sveltekit-presentation": "0.1.0-pre.3",
-    "@fabricatorsltd/tasselli-sveltekit-seo": "0.1.0-pre.3"
+    "@fabricatorsltd/tasselli-sveltekit-bff": "0.1.0-pre.4",
+    "@fabricatorsltd/tasselli-sveltekit-presentation": "0.1.0-pre.4",
+    "@fabricatorsltd/tasselli-sveltekit-seo": "0.1.0-pre.4"
   },
   "devDependencies": {
     "@sveltejs/adapter-cloudflare": "9.0.0",

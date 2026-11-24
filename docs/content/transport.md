@@ -1,0 +1,124 @@
+# Call the backend through the transport
+
+`@fabricatorsltd/tasselli-sveltekit-bff/transport` is the only way BFF code reaches the backend. It builds every request
+from scratch, accepts only the routes the product registers, and turns backend answers into typed results or
+`AppError`s. It is runtime-neutral: it never calls the global `fetch` itself, only the send port.
+
+## Create the transport
+
+```ts
+// src/lib/server/bff.ts
+import { createTransport } from '@fabricatorsltd/tasselli-sveltekit-bff/transport';
+
+export const transport = createTransport({
+  config, // from bffConfigFromEnv or bffConfigFromBindings
+  routes: [
+    { method: 'GET', path: /^\/orders$/, query: /^\?page=[0-9]{1,4}$/ },
+    { method: 'GET', path: /^\/orders\/[0-9a-f-]{36}$/ },
+    { method: 'POST', path: /^\/orders$/, idempotent: true },
+    { method: 'POST', path: /^\/orders\/[0-9a-f-]{36}\/cancel$/, bodyless: true },
+  ],
+});
+```
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| `config` | required | The `config(event)` function |
+| `routes` | required | Route matchers; anything else answers 404 `Bff.RouteRejected` without reaching the backend |
+| `send` | global `fetch` against the configured backend origin | The send port: `(event) => ({ origin, fetch })`, for example a Workers service or VPC binding |
+| `idempotency.header` | `Idempotency-Key` | The header an idempotent route receives |
+| `headers` | Foundation names | Rename `bffSecret`, `clientIp`, `traceSecret`, `traceparent`, `locale`, `timeZone` |
+| `responseHeaders` | `content-type`, `retry-after`, `content-disposition`, `location`, `server-timing` | Upstream headers passed to the browser |
+| `extraHeaders(event, request)` | none | Product headers (a team or mode header); they cannot replace a Kit header |
+| `presentation(event, settings)` | the chosen language and the resolved zone | What to send as `x-locale` and `x-timezone` |
+| `timeoutMs` | 30000 | After it, 503 `Bff.BackendUnavailable` |
+
+A route matcher is `{ method, path, query?, idempotent?, bodyless? }`. `path` and `query` must be anchored (`^...$`),
+or `createTransport` throws. Without `query`, a request with a query string is rejected. Methods are `GET`, `POST`,
+`PUT`, `PATCH` and `DELETE`.
+
+## Send a request
+
+```ts
+import { errorResponse } from '@fabricatorsltd/tasselli-sveltekit-bff/transport';
+
+export const GET: RequestHandler = async (event) => {
+  try {
+    const result = await transport.upstream<OrderEnvelope>(event, `/orders/${event.params.id}`);
+    return json(result.data.value, { headers: result.headers });
+  } catch (error) {
+    return errorResponse(error, event);
+  }
+};
+```
+
+`upstream(event, path, { method, query, body, rawBody, contentType, idempotencyKey })` returns
+`{ status, data, headers, upstreamHeaders }`. `data` is the parsed JSON body (null when empty or not JSON);
+`headers` holds only the allowlisted headers for the browser; `upstreamHeaders` is the raw answer, for Kit strategies
+only, never to be forwarded. A JSON `body` is serialized; `rawBody` is sent as is with `contentType`. An
+`idempotencyKey` (16 to 128 characters of `A-Z a-z 0-9 _ -`) is sent only to routes marked `idempotent`.
+
+Every request carries, and only carries:
+
+| Header | Value |
+| --- | --- |
+| `Accept`, `Origin` | `application/json`, the configured public origin |
+| `X-Bff-Client-IP` | `event.getClientAddress()` |
+| `X-Bff-Secret` | the BFF secret |
+| `traceparent` | the request's trace with a new span |
+| `X-Fabricators-Trace-Secret` | the trace secret, when configured |
+| `x-locale` | the language the person chose, when there is one |
+| `x-timezone` | the zone resolved for the request |
+| `Content-Type` | for a body, or any write to a route not marked `bodyless` |
+| `Idempotency-Key` | on idempotent routes, when given |
+
+Browser cookies, `Authorization`, `Host` and forwarding headers never reach the backend. Paths must be absolute,
+without empty or dot segments (also encoded), and the final URL must stay on the send port's origin. Redirects are
+not followed.
+
+## Errors
+
+Failures throw `AppError` (`code`, `status`, `source`, `retryAfterSeconds`, `params`):
+
+| Situation | Code and status |
+| --- | --- |
+| Route, method or query not registered; unsafe path | `Bff.RouteRejected`, 404 |
+| Malformed idempotency key | `Bff.InvalidRequest`, 400 |
+| Backend error answer | the envelope's `error.code` (or a product's top-level `code`), the backend status, `source: 'backend'` |
+| Backend 429 or 5xx without a code | `Backend.RateLimited` or `Backend.RequestFailed` |
+| Malformed JSON or presentation headers in the answer | `Bff.InvalidBackendResponse`, 502 |
+| Network failure or timeout | `Bff.BackendUnavailable`, 503 |
+
+A backend error adopts the backend trace id (`X-Fabricators-TraceId`, else the body `traceId`), so the visible id
+matches the backend logs. `Retry-After` on a 429 or 503 becomes `retryAfterSeconds`, capped at 300. Optional
+`params` (at most 8 short strings or finite numbers) are kept for the message.
+
+`errorResponse(error, event)` answers the browser with `{ code, source, status, traceId }`, plus
+`retryAfterSeconds` (and `Retry-After`) and `params` when set. Any other error answers 500 `Bff.Unexpected` with no
+detail.
+
+## Identity providers: `/providers`
+
+```ts
+// src/lib/providers.ts
+import { google, microsoft, defineProvider, providerRegistry } from '@fabricatorsltd/tasselli-sveltekit-bff/providers';
+
+export const providers = providerRegistry([google(), microsoft(), defineProvider({ id: 'acme', authorizeHosts: ['sso.acme.example'] })]);
+```
+
+Built in: `google()` (accounts.google.com), `microsoft()` (login.microsoftonline.com), `apple()` (appleid.apple.com).
+The registry feeds:
+
+- `providers.ids` into `knownProviders` of the configuration, so an unregistered id in `PROVIDERS` is an error;
+- `providers.origins` into SvelteKit's `csrf.trustedOrigins` and the CSP `form-action` directive, for OIDC
+  `form_post` callbacks (in `vite.config.ts`);
+- `providers.redirect(id, url)`, which checks an authorization URL before the browser is sent there: HTTPS, one of
+  the provider's hosts, no credentials, no port.
+
+## Request input: `/input`
+
+- `fromRequestInput(event, read, { notFound, fallback })`: runs code that interprets the path, query or form of a
+  page request. A failure is logged with the trace id and the path only, and answered with `fallback()` or 404 with
+  `notFound()` (a catalog message). SvelteKit `error()` and `redirect()` pass through.
+- `requestState(read)`: wraps a read so every load of the same HTTP request shares one call.
+- `quietEvent(event)`: a load event copy whose `url` registers no dependency.
