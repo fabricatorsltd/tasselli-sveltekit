@@ -25,6 +25,11 @@ export interface SitemapOptions<E extends UrlEvent = UrlEvent> {
    * because parts are cut by counting.
    */
   entries?: (event: E) => AsyncIterable<SitemapEntry> | Iterable<SitemapEntry>;
+  /**
+   * The product's private path prefixes, the list it gives `slugMapCheck` (`/login`, `/blog/new`). An entry at or
+   * under one is dropped: a more specific private route serves it, so it is not the public page its pattern suggests.
+   */
+  reserved?: readonly string[];
   /** At most this many `<url>` elements per file. Default and protocol limit: 50,000. */
   maxUrls?: number;
   /** At most this many bytes per file, uncompressed. Default and protocol limit: 52,428,800 (50 MB). */
@@ -135,8 +140,11 @@ async function build<E extends UrlEvent>(options: SitemapOptions<E>, event: E, o
   };
   // The first entry for a page wins: a static route, then the first dynamic entry with the same route and path.
   const seen = new Set<string>();
+  const reserved = (options.reserved ?? []).map((path) => path.split('/').filter(Boolean)).filter((parts) => parts.length > 0);
   const emit = (entry: SitemapEntry) => {
     const match = matchEntry(options.routes, entry);
+    const segments = entry.path.split('/').filter(Boolean).map((segment) => decodeURIComponent(segment));
+    if (reserved.some((parts) => parts.every((part, index) => segments[index] === part))) return;
     const key = keyOf(match);
     if (seen.has(key)) return;
     seen.add(key);

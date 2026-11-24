@@ -1,4 +1,4 @@
-import { matchPublicPath, routePolicy, servedBy, tailPath, type PathParams, type PublicRoute, type RouteTable } from './table.ts';
+import { publicPathCandidates, routePolicy, servedBy, tailPath, type PathParams, type PublicRoute, type RouteTable } from './table.ts';
 
 // Public URL shape: locale prefix, translated leading segments, hreflang sets, locale negotiation and the redirects
 // that keep indexed URLs alive. Everything is a pure function over the route table.
@@ -39,10 +39,15 @@ export function localizedPath(routes: RouteTable, id: string, locale?: string | 
   const rest = options.rest ?? tailPath(route, options.params);
   if (!routes.locales) {
     if (locale) throw new TypeError('The route table is not localized.');
-    return `/${route.prefix.join('/')}${rest}` || '/';
+    return joinPath(route.prefix, rest);
   }
   if (!locale || !routes.locales.includes(locale)) throw new TypeError(`"${String(locale)}" is not one of the locales.`);
   return `/${[locale, ...route.slugs[locale]!].join('/')}${rest}`;
+}
+
+/** `/` and the segments: a route with no literal first segment (`/[page]`) gives `/about`, never `//about`. */
+function joinPath(prefix: readonly string[], rest: string): string {
+  return `/${[...prefix, ...rest.split('/').filter(Boolean)].join('/')}`;
 }
 
 export interface Alternate {
@@ -147,8 +152,8 @@ export function publicRedirect(routes: RouteTable, input: RedirectInput): Respon
     const location = `${localizedPath(routes, policy.id, policy.locale, { rest: policy.rest })}${url.search}`;
     return new Response(null, { status: 308, headers: { Location: location, 'Cache-Control': 'public, max-age=3600' } });
   }
-  const unprefixed = matchPublicPath(routes, url.pathname);
-  if (!unprefixed || !servedBy(route.id, unprefixed.route.pattern)) return null;
+  const unprefixed = publicPathCandidates(routes, url.pathname).find((candidate) => servedBy(route.id, candidate.route.pattern));
+  if (!unprefixed) return null;
   const locale = negotiateLocale(routes, input);
   const location = `${localizedPath(routes, unprefixed.route.id, locale, { rest: unprefixed.rest })}${url.search}`;
   return new Response(null, { status: 307, headers: { Location: location, 'Cache-Control': 'private, no-cache', Vary: 'Accept-Language, Cookie' } });
@@ -164,7 +169,6 @@ export function reroute(routes: RouteTable): (event: { url: URL }) => string | u
   return ({ url }) => {
     const policy = routePolicy(routes, url);
     if (policy.visibility !== 'public' || !policy.locale || !policy.id) return undefined;
-    const route = routeById(routes, policy.id);
-    return `/${route.prefix.join('/')}${policy.rest}` || '/';
+    return joinPath(routeById(routes, policy.id).prefix, policy.rest);
   };
 }

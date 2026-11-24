@@ -44,9 +44,19 @@ test('seo() builds the canonical URL and the hreflang set from the route table a
 });
 
 test('seo() refuses a page that is not a current public page', () => {
-  for (const path of ['/login', '/api/state', '/pricing', '/de/pricing', '/en/unknown']) assert.throws(() => at(path), /not a current public page/, path);
+  for (const path of ['/login', '/api/state', '/de/pricing', '/en/unknown']) assert.throws(() => at(path), /not a current public page/, path);
+  // The URL reaches a public page's route but is not its public URL: unprefixed, or a previous slug.
+  const notFound = (call: () => unknown) => {
+    try {
+      call();
+    } catch (error) {
+      return isHttpError(error, 404);
+    }
+    return false;
+  };
+  assert.isTrue(notFound(() => at('/pricing')));
   const aliased = defineRoutes({ public: [{ path: '/a', slug: { en: 'a', de: 'b' }, aliases: { de: 'old' } }], localized: { locales: ['en', 'de'] } });
-  assert.throws(() => seo(aliased, event(aliased, '/de/old'), { origin }), /not a current public page/);
+  assert.isTrue(notFound(() => seo(aliased, event(aliased, '/de/old'), { origin })));
   assert.throws(() => seo(routes, event(routes, '/en'), { origin: 'https://app.example/x' }), /origin/);
   assert.throws(() => seo(routes, { url: new URL(`${origin}/en/blog/new`), route: { id: '/blog/new' } }, { origin }), /not a current public page/, 'served by a private route');
   assert.throws(() => seo(routes, { url: new URL(`${origin}/en`), route: { id: null } }, { origin }), /not a current public page/, 'unknown route');
@@ -92,4 +102,24 @@ test('a table without locales has a canonical URL and no hreflang', () => {
   assert.deepEqual([result.locale, result.canonical, result.alternates], [null, 'https://app.example/about', []]);
   const tags = headTags(result, { title: () => 'About', description: () => 'About us' });
   assert.isUndefined(tags.find((t) => t.tag === 'meta' && t.property === 'og:locale'));
+});
+
+test('seo() works for a declared public page that a less specific public pattern also matches', () => {
+  const cms = defineRoutes({ public: ['/[page]', { id: 'pricing', path: '/pricing', slug: { en: 'pricing', de: 'preise' } }], localized: { locales: ['en', 'de'] } });
+  assert.strictEqual(seo(cms, { url: new URL(`${origin}/de/preise`), route: { id: '/(public)/pricing' } }, { origin }).canonical, 'https://app.example/de/preise');
+  assert.strictEqual(seo(cms, { url: new URL(`${origin}/en/about`), route: { id: '/(public)/[page]' } }, { origin }).canonical, 'https://app.example/en/about');
+  const docs = defineRoutes({ public: ['/docs/[...rest]', '/docs/api'] });
+  assert.strictEqual(seo(docs, { url: new URL(`${origin}/docs/api`), route: { id: '/docs/api' } }, { origin }).canonical, 'https://app.example/docs/api');
+});
+
+test('a public page reached through a URL that is not its public URL answers 404, not a server error', () => {
+  const cms = defineRoutes({ public: ['/[page]', { id: 'pricing', path: '/pricing', slug: { en: 'pricing', de: 'preise' } }], localized: { locales: ['en', 'de'] } });
+  let failure: unknown;
+  try {
+    seo(cms, { url: new URL(`${origin}/de/pricing`), route: { id: '/(public)/pricing' } }, { origin });
+  } catch (error) {
+    failure = error;
+  }
+  assert.isTrue(isHttpError(failure, 404));
+  assert.throws(() => seo(cms, { url: new URL(`${origin}/en/login`), route: { id: '/login' } }, { origin }), TypeError, undefined, 'a private route calling seo() is a mistake');
 });

@@ -1,7 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { alternates, assertOrigin, localizedPath, type Alternate } from './localize.ts';
 import { jsonLd, type JsonLdNode } from './schema.ts';
-import { routePolicy, type MessageFunction, type RouteTable } from './table.ts';
+import { routePolicy, servedBy, type MessageFunction, type RouteTable } from './table.ts';
 
 export { alternates, localizedPath } from './localize.ts';
 export type { Alternate, AlternatesOptions, LocalizedPathOptions } from './localize.ts';
@@ -32,13 +32,17 @@ export interface SeoOptions {
 /**
  * Load helper for a public page: reads the route and locale from the URL and checks the route that serves it, so
  * `+page.server.ts` returns `{ seo: seo(routes, event, { origin }) }`. A private URL, an alias, a URL no public route
- * covers and a request served by another route throw: those pages carry no canonical and no hreflang. A page that does
- * not exist in the URL's locale (`options.locales`) answers 404.
+ * covers and a request served by another route throw: those pages carry no canonical and no hreflang. A public page's
+ * route reached through a URL that is not its public URL, and a page that does not exist in the URL's locale
+ * (`options.locales`), answer 404.
  */
 export function seo(routes: RouteTable, event: { url: URL; route: { id: string | null } }, options: SeoOptions): SeoData {
   const origin = assertOrigin(options.origin);
   const policy = routePolicy(routes, { url: event.url, route: { id: event.route?.id ?? null } });
   if (policy.visibility !== 'public' || policy.alias || !policy.id || (routes.locales && !policy.locale)) {
+    // A public page's route reached through another URL (`/de/pricing` rerouted by a `/[page]` pattern to the pricing
+    // route, whose German URL is `/de/preise`): the page exists, this URL does not.
+    if (routes.routes.some((route) => servedBy(event.route?.id, route.pattern))) error(404, 'Not found');
     throw new TypeError(`seo() was called for ${event.url.pathname}, which is not a current public page.`);
   }
   // Normalized: every segment decoded and encoded again, so /a%61 and /aa have one canonical URL.

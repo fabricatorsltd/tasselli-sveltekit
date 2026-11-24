@@ -36,16 +36,17 @@ test('public patterns follow SvelteKit route syntax', () => {
     assert.strictEqual(policy.visibility, route ? 'public' : 'private', path);
   }
   assert.strictEqual(routePolicy(routes, new URL('https://app.example/pricing?x=1')).route, '/pricing', 'a URL');
-  assert.strictEqual(routePolicy(routes, { url: new URL('https://app.example/pricing') }).route, '/pricing', 'a request event');
+  assert.strictEqual(routePolicy(routes, { url: new URL('https://app.example/pricing'), route: { id: '/pricing' } }).route, '/pricing', 'a request event');
+  assert.strictEqual(routePolicy(routes, { url: new URL('https://app.example/pricing') } as never).visibility, 'private', 'an event without a route is an unknown route');
 });
 
 test('route ids with matchers, inline parameters, escapes and non-ASCII literals', () => {
-  const routes = defineRoutes({ public: ['/items/[id=int]', '/[[lang=locale]]/home', '/files/[...path=file]', '/x-[a]-[b]', '/a[x+3a]b', '/café'] });
+  // /[[lang=locale]]/home and /files/[...path=file] overlap (/files/home), so they go in separate tables.
+  const routes = defineRoutes({ public: ['/items/[id=int]', '/files/[...path=file]', '/x-[a]-[b]', '/a[x+3a]b', '/café'] });
+  const home = defineRoutes({ public: ['/[[lang=locale]]/home'] });
   const cases: [string, string | null][] = [
     ['/items/42', '/items/[id=int]'],
     ['/items/abc', '/items/[id=int]'],
-    ['/de/home', '/[[lang=locale]]/home'],
-    ['/home', '/[[lang=locale]]/home'],
     ['/files/a/b.txt', '/files/[...path=file]'],
     ['/x-one-two', '/x-[a]-[b]'],
     ['/x-one', null],
@@ -54,6 +55,7 @@ test('route ids with matchers, inline parameters, escapes and non-ASCII literals
     ['/café', '/café'],
   ];
   for (const [path, route] of cases) assert.strictEqual(routePolicy(routes, path).route, route, path);
+  for (const path of ['/de/home', '/home']) assert.strictEqual(routePolicy(home, path).route, '/[[lang=locale]]/home', path);
 });
 
 test('paths are decoded as SvelteKit decodes them; a path that does not decode is private', () => {
@@ -135,4 +137,26 @@ test('a dot segment, raw or percent-encoded in any case, is never public and mat
   assert.throws(() => tailPath(docs, { rest: 'a/../../account' }), /dot segment/);
   assert.throws(() => tailPath(docs, { rest: ['a', '.'] }), /dot segment/);
   assert.strictEqual(tailPath(docs, { rest: 'a/..b' }), '/a/..b');
+});
+
+test('overlapping public patterns match in SvelteKit order, and by the route that served the request', () => {
+  const docs = defineRoutes({ public: ['/docs/[...rest]', '/docs/api'] });
+  assert.strictEqual(routePolicy(docs, '/docs/api').route, '/docs/api', 'shape only: the more specific pattern, whatever the order');
+  assert.strictEqual(routePolicy(docs, '/docs/x').route, '/docs/[...rest]');
+  assert.strictEqual(matchPublicPath(docs, '/docs/api')?.route.id, '/docs/api');
+  const served = (table: ReturnType<typeof defineRoutes>, path: string, id: string | null) => routePolicy(table, { url: new URL(`https://app.example${path}`), route: { id } });
+  assert.strictEqual(served(docs, '/docs/api', '/(site)/docs/[...rest]').route, '/docs/[...rest]', 'the served route decides among the candidates');
+  assert.strictEqual(served(docs, '/docs/api', '/docs/api').route, '/docs/api');
+  const cms = defineRoutes({ public: ['/[page]', '/about'] });
+  assert.strictEqual(routePolicy(cms, '/about').route, '/about');
+  assert.strictEqual(routePolicy(cms, '/contact').route, '/[page]');
+  assert.strictEqual(served(cms, '/about', '/(public)/about').visibility, 'public');
+  assert.strictEqual(served(cms, '/about', '/(public)/[page]').route, '/[page]');
+  assert.strictEqual(served(cms, '/login', '/login').visibility, 'private');
+});
+
+test('a matcher before an overlapping public pattern is refused, since only SvelteKit can run it', () => {
+  assert.throws(() => defineRoutes({ public: ['/items/[slug]', '/items/[id=int]'] }), /overlap and the first has a matcher/);
+  assert.throws(() => defineRoutes({ public: ['/[page]', '/[id=int]'] }), /overlap/);
+  assert.doesNotThrow(() => defineRoutes({ public: ['/items/[id=int]', '/items/new', '/blog/[slug]', '/[page]/x'] }), 'a literal ranks before the matcher, and disjoint patterns are fine');
 });

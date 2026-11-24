@@ -90,6 +90,8 @@ type Matcher = {
   alias: boolean;
   prefix: readonly string[];
   test: Compiled;
+  /** The pattern as matched: the locale's slugs and the tail. */
+  shape: string;
 };
 const matchersOf = new WeakMap<RouteTable, readonly Matcher[]>();
 
@@ -116,9 +118,11 @@ const optionalSegment = new RegExp(`^\\[\\[${name}(?:=${name})?\\]\\]$`);
 // Parameters inside a segment ([slug], x-[slug], [a]-[b]) and SvelteKit escapes ([x+2f], [u+00e9]).
 const inlineToken = new RegExp(`\\[(?:(${name})(?:=${name})?|x\\+([0-9a-fA-F]{2})|u\\+([0-9a-fA-F]{4,6}))\\]`, 'g');
 
-type Part = { kind: 'segment'; test: (segment: string) => boolean } | { kind: 'optional' } | { kind: 'rest' };
+/** `literal` is set for a segment without parameters or escapes. */
+type Part = { kind: 'segment'; test: (segment: string) => boolean; literal?: string } | { kind: 'optional' } | { kind: 'rest' };
 
 interface Compiled {
+  parts: readonly Part[];
   /** True when the pattern matches exactly these segments. */
   test: (segments: readonly string[]) => boolean;
   /** True when the pattern matches some path that starts with these segments. */
@@ -145,7 +149,7 @@ function segmentPart(pattern: string, segment: string): Part {
   const literals = segment.replace(inlineToken, '');
   if (/[[\]()]/.test(literals)) throw new TypeError(`Route pattern "${pattern}" has an unsupported segment "${segment}".`);
   source += escapeRegExp(rest);
-  if (parameters === 0 && source === escapeRegExp(segment)) return { kind: 'segment', test: (value) => value === segment };
+  if (parameters === 0 && source === escapeRegExp(segment)) return { kind: 'segment', test: (value) => value === segment, literal: segment };
   const regex = new RegExp(`^${source}$`, 'u');
   return { kind: 'segment', test: (value) => regex.test(value) };
 }
@@ -174,7 +178,113 @@ function compile(pattern: string): Compiled {
         return false;
     }
   };
-  return { test: (segments) => match(0, segments, 0, false), covers: (segments) => match(0, segments, 0, true) };
+  return { parts, test: (segments) => match(0, segments, 0, false), covers: (segments) => match(0, segments, 0, true) };
+}
+
+/**
+ * True when some path may match both patterns. Conservative: two parameters are assumed to share a value, and a
+ * parameter and a literal share one when the parameter's shape accepts the literal.
+ */
+function mayOverlap(a: readonly Part[], b: readonly Part[]): boolean {
+  const skippable = (parts: readonly Part[], from: number) => parts.slice(from).every((part) => part.kind !== 'segment');
+  const unify = (x: Part, y: Part) => {
+    const xl = x.kind === 'segment' ? x.literal : undefined;
+    const yl = y.kind === 'segment' ? y.literal : undefined;
+    if (xl !== undefined && yl !== undefined) return xl === yl;
+    if (xl !== undefined) return y.kind !== 'segment' || y.test(xl);
+    if (yl !== undefined) return x.kind !== 'segment' || x.test(yl);
+    return true;
+  };
+  const walk = (i: number, j: number): boolean => {
+    if (i === a.length) return skippable(b, j);
+    if (j === b.length) return skippable(a, i);
+    const x = a[i]!;
+    const y = b[j]!;
+    if (x.kind !== 'segment' && walk(i + 1, j)) return true;
+    if (y.kind !== 'segment' && walk(i, j + 1)) return true;
+    if (x.kind === 'rest' && y.kind === 'rest') return false;
+    if (!unify(x, y)) return false;
+    return walk(x.kind === 'rest' ? i : i + 1, y.kind === 'rest' ? j : j + 1);
+  };
+  return walk(0, 0);
+}
+
+// SvelteKit's route order, ported from sort.js of @sveltejs/kit 3.2.0: a URL two public patterns match is matched
+// to the one SvelteKit would pick, so `/about` wins over `/[page]` and `/docs/api` over `/docs/[...rest]`.
+type SortPart = { type: 'static' | 'required' | 'optional' | 'rest'; content: string; matched: boolean };
+const emptyPart: SortPart = { type: 'static', content: '', matched: false };
+
+function sortParts(segment: string): SortPart[] {
+  const parts: SortPart[] = [];
+  let i = 0;
+  while (i <= segment.length) {
+    const start = segment.indexOf('[', i);
+    if (start === -1) {
+      parts.push({ type: 'static', content: segment.slice(i), matched: false });
+      break;
+    }
+    parts.push({ type: 'static', content: segment.slice(i, start), matched: false });
+    const type = segment[start + 1] === '[' ? 'optional' : segment[start + 1] === '.' ? 'rest' : 'required';
+    const delimiter = type === 'optional' ? ']]' : ']';
+    const end = segment.indexOf(delimiter, start);
+    const content = segment.slice(start, (i = end + delimiter.length));
+    parts.push({ type, content, matched: content.includes('=') });
+  }
+  return parts;
+}
+
+function sortStatic(a: string, b: string): number {
+  for (let i = 0; ; i++) {
+    if (a[i] !== b[i]) {
+      if (a[i] === undefined) return 1;
+      if (b[i] === undefined) return -1;
+      return a[i]! < b[i]! ? -1 : 1;
+    }
+  }
+}
+
+/** Negative when SvelteKit tries route id `a` before `b`. Both without route groups. */
+function compareRouteIds(a: string, b: string): number {
+  const split = (id: string) =>
+    id
+      .replace(/\[\[[^\]]+\]\](?!$)/g, '')
+      .slice(1)
+      .split('/')
+      .filter(Boolean)
+      .map(sortParts);
+  const segmentsA = split(a);
+  const segmentsB = split(b);
+  for (let i = 0; i < Math.max(segmentsA.length, segmentsB.length); i++) {
+    const segmentA = segmentsA[i] ?? [emptyPart];
+    const segmentB = segmentsB[i] ?? [emptyPart];
+    for (let j = 0; j < Math.max(segmentA.length, segmentB.length); j++) {
+      const x = segmentA[j];
+      const y = segmentB[j];
+      if (j % 2 === 1) {
+        if (!x) return -1;
+        if (!y) return 1;
+        const nextA = segmentA[j + 1]!.content || segmentsA[i + 1]?.[0]!.content;
+        const nextB = segmentB[j + 1]!.content || segmentsB[i + 1]?.[0]!.content;
+        if (x.type === 'rest' && y.type === 'rest') {
+          if (nextA && nextB) continue;
+          if (nextA) return -1;
+          if (nextB) return 1;
+        }
+        if (x.type === 'rest') return nextA && !nextB ? -1 : 1;
+        if (y.type === 'rest') return nextB && !nextA ? 1 : -1;
+        if (x.matched !== y.matched) return x.matched ? -1 : 1;
+        if (x.type !== y.type) {
+          if (x.type === 'required') return -1;
+          if (y.type === 'required') return 1;
+        }
+      } else if (x!.content !== y!.content) {
+        if (x === emptyPart) return -1;
+        if (y === emptyPart) return 1;
+        return sortStatic(x!.content, y!.content);
+      }
+    }
+  }
+  return a < b ? 1 : a > b ? -1 : 0;
 }
 
 /** A route id without its route groups and empty segments: `/(public)/blog/[slug]` is `/blog/[slug]`, `/(app)` is `/`. */
@@ -322,18 +432,45 @@ export function defineRoutes(config: RoutesConfig = {}): RouteTable {
   });
   const problems = slugProblems(table);
   if (problems.length) throw new TypeError(`The slug map is invalid: ${problems.join(' ')}`);
+  // Current slugs and previous ones in one order: a previous slug is literal, so it outranks a dynamic pattern such as
+  // /[page] (/de/preisliste is the alias, not a page called preisliste). The table refuses an alias equal to a slug.
   const matchers: Matcher[] = [];
   for (const alias of [false, true]) {
     for (const route of routes) {
       const test = tailTest(route);
       for (const locale of locales ?? [null]) {
         const key = locale ?? '';
-        for (const prefix of alias ? route.aliases[key]! : [route.slugs[key]!]) matchers.push({ route, locale, alias, prefix, test });
+        for (const prefix of alias ? route.aliases[key]! : [route.slugs[key]!]) matchers.push({ route, locale, alias, prefix, test, shape: `/${prefix.join('/')}${route.tail}` });
       }
     }
   }
+  matchers.sort((x, y) => compareRouteIds(x.shape, y.shape) || Number(x.alias) - Number(y.alias));
+  const ordered = [...routes].sort((x, y) => compareRouteIds(routeSpace(x), routeSpace(y)));
+  refuseMatcherOverlaps(ordered.map((route) => ({ route, shape: routeSpace(route) })));
+  for (const locale of locales ?? []) refuseMatcherOverlaps(matchers.filter((matcher) => matcher.locale === locale && !matcher.alias));
   matchersOf.set(table, Object.freeze(matchers));
+  routesInOrder.set(table, Object.freeze(ordered));
   return table;
+}
+
+const routeSpace = (route: PublicRoute) => `/${route.prefix.join('/')}${route.tail}`;
+const routesInOrder = new WeakMap<RouteTable, readonly PublicRoute[]>();
+
+/**
+ * Without a route id the policy takes the first pattern that matches in SvelteKit's order. That is the route
+ * SvelteKit serves unless a matcher refuses the segment and SvelteKit falls through to a later pattern, which the
+ * policy cannot see. So a pattern with a matcher may not come before another public pattern it overlaps.
+ */
+function refuseMatcherOverlaps(list: readonly { route: PublicRoute; shape: string }[]): void {
+  for (const [index, first] of list.entries()) {
+    if (!/\[[^\]]*=/.test(first.shape)) continue;
+    for (const later of list.slice(index + 1)) {
+      if (later.route === first.route) continue;
+      if (mayOverlap(compile(first.shape).parts, compile(later.shape).parts)) {
+        throw new TypeError(`Public routes "${first.route.id}" (${first.shape}) and "${later.route.id}" (${later.shape}) overlap and the first has a matcher, so which one serves a URL cannot be known without running it. Drop the matcher or make the patterns disjoint.`);
+      }
+    }
+  }
 }
 
 /**
@@ -361,28 +498,27 @@ function decoded(raw: string): string | null {
 export interface PolicyEvent {
   /** Only the path is read, so `page.url` from `$app/state` fits too. */
   url: { readonly pathname: string };
-  /** The route SvelteKit chose. When the key is present, a public URL is public only if this is its pattern. */
-  route?: { id: string | null };
+  /** The route SvelteKit chose. A public URL is public only if this is its pattern; null is private. */
+  route: { id: string | null };
 }
 
 const pathOf = (event: PolicyEvent | URL | string) => (typeof event === 'string' ? event : event instanceof URL ? event.pathname : event.url.pathname);
-const routeOf = (event: PolicyEvent | URL | string) => (typeof event === 'object' && !(event instanceof URL) && 'route' in event ? { id: event.route?.id ?? null } : undefined);
+// The object form always decides a request: an event without a route (plain JavaScript) counts as an unknown route.
+const routeOf = (event: PolicyEvent | URL | string) => (typeof event === 'object' && !(event instanceof URL) ? { id: event.route?.id ?? null } : undefined);
 
-const routeIdTests = new Map<string, Compiled>();
-/** True when the route with this id can serve the asset path and is not a catch-all or optional route. */
-function servesAsset(routeId: string, segments: readonly string[]): boolean {
-  const id = normalizeRouteId(routeId);
-  if (/\[\[|\[\.\.\./.test(id)) return false;
-  let compiled = routeIdTests.get(id);
-  if (!compiled) {
-    try {
-      compiled = compile(id);
-    } catch {
-      return false;
-    }
-    routeIdTests.set(id, compiled);
-  }
-  return compiled.test(segments);
+/**
+ * True when the route with this id is the asset's own route: every segment is the asset's literal segment, except a
+ * first segment that holds a locale of the table, which may be a plain parameter (`/[locale]/llms.txt`). A private
+ * dynamic route such as `/[username]` never serves an asset publicly.
+ */
+function servesAsset(routes: RouteTable, routeId: string, segments: readonly string[]): boolean {
+  const id = normalizeRouteId(routeId).split('/').slice(1).filter(Boolean);
+  if (id.length !== segments.length || id.length === 0) return false;
+  return id.every((segment, index) => {
+    if (!segment.includes('[')) return segment === segments[index];
+    const localeSlot = index === 0 && index < id.length - 1 && routes.locales?.includes(segments[0]!) === true;
+    return localeSlot && new RegExp(`^\\[${name}(?:=${name})?\\]$`).test(segment);
+  });
 }
 
 /**
@@ -396,13 +532,19 @@ function segmentsOf(pathname: string): string[] | null {
   return segments.some((segment) => segment === '' || segment === '.' || segment === '..') ? null : segments;
 }
 
-function matchSegments(routes: RouteTable, segments: readonly string[], locale: string | null) {
+/**
+ * The matching pattern: with a route id, the one SvelteKit served among all that match; without one, the first in
+ * SvelteKit's order.
+ */
+function matchSegments(routes: RouteTable, segments: readonly string[], locale: string | null, served: { id: string | null } | undefined) {
   const matchers = matchersOf.get(routes);
   if (!matchers) throw new TypeError('routePolicy needs a route table from defineRoutes.');
   for (const matcher of matchers) {
     if (matcher.locale !== locale || segments.length < matcher.prefix.length) continue;
     if (!matcher.prefix.every((segment, index) => segments[index] === segment)) continue;
-    if (matcher.test.test(segments.slice(matcher.prefix.length))) return matcher;
+    if (!matcher.test.test(segments.slice(matcher.prefix.length))) continue;
+    if (served && !servedBy(served.id, matcher.route.pattern)) continue;
+    return matcher;
   }
   return null;
 }
@@ -429,7 +571,7 @@ export function routePolicy(routes: RouteTable, event: PolicyEvent | URL | strin
   let segments = segmentsOf(pathname);
   if (!segments) return privatePolicy;
   if (routes.assets.includes(pathname)) {
-    if (served && (served.id === null || !servesAsset(served.id, segments))) return privatePolicy;
+    if (served && (served.id === null || !servesAsset(routes, served.id, segments))) return privatePolicy;
     return Object.freeze({ visibility: 'public', route: pathname, id: pathname, locale: null, alias: false, rest: '' });
   }
   let locale: string | null = null;
@@ -438,9 +580,8 @@ export function routePolicy(routes: RouteTable, event: PolicyEvent | URL | strin
     locale = segments[0]!;
     segments = segments.slice(1);
   }
-  const matcher = matchSegments(routes, segments, locale);
+  const matcher = matchSegments(routes, segments, locale, served);
   if (!matcher) return privatePolicy;
-  if (served && !servedBy(served.id, matcher.route.pattern)) return privatePolicy;
   // The tail as sent: the same segment count as the decoded path, since decoding never adds a slash.
   const sent = segmentsOf(raw) ?? [];
   const rest = sent.slice(sent.length - (segments.length - matcher.prefix.length));
@@ -468,18 +609,24 @@ const tailTest = (route: PublicRoute) => {
  * the path is known only to SvelteKit, per request.
  */
 export function matchPublicPath(routes: RouteTable, path: string): { route: PublicRoute; rest: string } | null {
+  return publicPathCandidates(routes, path)[0] ?? null;
+}
+
+/** Every public route a route-space path matches, in SvelteKit's order. */
+export function publicPathCandidates(routes: RouteTable, path: string): { route: PublicRoute; rest: string }[] {
   const pathname = decoded(path);
   const segments = pathname === null ? null : segmentsOf(pathname);
-  if (!segments || pathname === routes.apiBase || pathname!.startsWith(`${routes.apiBase}/`)) return null;
+  if (!segments || pathname === routes.apiBase || pathname!.startsWith(`${routes.apiBase}/`)) return [];
   const sent = segmentsOf(path) ?? [];
-  for (const route of routes.routes) {
+  const found: { route: PublicRoute; rest: string }[] = [];
+  for (const route of routesInOrder.get(routes) ?? routes.routes) {
     if (segments.length < route.prefix.length || !route.prefix.every((segment, index) => segments[index] === segment)) continue;
     if (tailTest(route).test(segments.slice(route.prefix.length))) {
       const rest = sent.slice(route.prefix.length);
-      return { route, rest: rest.length ? `/${rest.join('/')}` : '' };
+      found.push({ route, rest: rest.length ? `/${rest.join('/')}` : '' });
     }
   }
-  return null;
+  return found;
 }
 
 export const robotsDirective = 'noindex, nofollow';

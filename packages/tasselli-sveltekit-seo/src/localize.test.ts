@@ -172,6 +172,26 @@ test('a request is public only when SvelteKit serves it with the matched public 
   assert.strictEqual(routePolicy(items, { url: new URL('https://app.example/en/items/42'), route: { id: '/items/[id]' } }).visibility, 'private', 'another route, even if it looks alike');
 });
 
+test('a localized table with a content-managed /[page] and a translated route', () => {
+  const cms = defineRoutes({ public: ['/[page]', { id: 'pricing', path: '/pricing', slug: { en: 'pricing', de: 'preise' } }], localized: { locales: ['en', 'de'] } });
+  const map = reroute(cms);
+  const to = (path: string) => map({ url: new URL(`https://app.example${path}`) });
+  assert.strictEqual(to('/en/about'), '/about', 'no //about for a route without a literal first segment');
+  assert.strictEqual(to('/de/preise'), '/pricing', 'the translated slug ranks before /[page]');
+  assert.strictEqual(to('/en/pricing'), '/pricing');
+  assert.strictEqual(localizedPath(cms, '/[page]', 'de', { params: { page: 'kontakt' } }), '/de/kontakt');
+  assert.strictEqual(localizedPath(defineRoutes({ public: ['/[page]'] }), '/[page]', null, { params: { page: 'about' } }), '/about');
+  const policy = (path: string, id: string | null) => routePolicy(cms, { url: new URL(`https://app.example${path}`), route: { id } });
+  assert.deepEqual([policy('/de/preise', '/(public)/pricing').id, policy('/de/preise', '/(public)/pricing').visibility], ['pricing', 'public']);
+  assert.strictEqual(policy('/en/about', '/(public)/[page]').id, '/[page]');
+  assert.strictEqual(policy('/de/pricing', '/(public)/pricing').visibility, 'private', '/de/pricing is /[page] in shape, served by the pricing route');
+  assert.strictEqual(policy('/en/login', '/login').visibility, 'private');
+  const aliased = defineRoutes({ public: ['/[page]', { id: 'pricing', path: '/pricing', slug: { en: 'pricing', de: 'preise' }, aliases: { de: 'preisliste' } }], localized: { locales: ['en', 'de'] } });
+  assert.strictEqual(reroute(aliased)({ url: new URL('https://app.example/de/preisliste') }), '/pricing', 'a previous slug outranks /[page]');
+  const redirect = publicRedirect(aliased, { url: new URL('https://app.example/de/preisliste'), route: { id: '/(public)/pricing' } });
+  assert.deepEqual([redirect?.status, redirect?.headers.get('location')], [308, '/de/preise']);
+});
+
 test('an asset is public only when its route serves that exact path and is not a catch-all', () => {
   const assets = defineRoutes({ public: ['/'], localized: { locales: ['en', 'de'] }, assets: ['/robots.txt', '/en/llms.txt'] });
   const policy = (path: string, id: string | null) => routePolicy(assets, { url: new URL(`https://app.example${path}`), route: { id } }).visibility;
@@ -181,6 +201,12 @@ test('an asset is public only when its route serves that exact path and is not a
   assert.strictEqual(policy('/en/llms.txt', '/[[locale]]/llms.txt'), 'private');
   assert.strictEqual(policy('/robots.txt', null), 'private');
   assert.strictEqual(policy('/robots.txt', '/sitemap.xml'), 'private');
+  assert.strictEqual(policy('/robots.txt', '/(app)/[username]'), 'private', 'a private dynamic route');
+  assert.strictEqual(policy('/en/llms.txt', '/[locale]/[file]'), 'private', 'the last segment must be the literal');
+  assert.strictEqual(policy('/en/llms.txt', '/en/[file]'), 'private');
+  assert.strictEqual(policy('/en/llms.txt', '/[locale=lang]/llms.txt'), 'public', 'a locale parameter may carry a matcher');
+  const plain = defineRoutes({ public: ['/'], assets: ['/feeds/rss.xml'] });
+  assert.strictEqual(routePolicy(plain, { url: new URL('https://app.example/feeds/rss.xml'), route: { id: '/[section]/rss.xml' } }).visibility, 'private', 'no locale slot without locales');
 });
 
 test('a previous slug answers 308 to the current URL, cacheable and independent of the visitor', () => {

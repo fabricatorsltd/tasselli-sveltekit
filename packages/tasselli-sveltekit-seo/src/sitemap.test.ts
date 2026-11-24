@@ -127,3 +127,12 @@ test('the origin may be read from the request, and must be an origin', async () 
   await sitemapHandler({ routes: defineRoutes({ public: ['/'] }), origin: 'https://app.example/x' })(event()).catch(() => (failed = true));
   assert.isTrue(failed);
 });
+
+test('an entry a more specific private route serves is dropped with the reserved list', async () => {
+  const entries = () => [{ path: '/blog/first' }, { path: '/blog/new' }, { path: '/blog/n%65w' }];
+  const xml = await (await sitemapHandler({ routes, origin, entries, reserved: ['/blog/new', '/login'] })(event())).text();
+  assert.isFalse(locs(xml).some((loc) => loc.endsWith('/new')));
+  assert.include(locs(xml), 'https://app.example/en/blog/first');
+  const without = await (await sitemapHandler({ routes, origin, entries })(event())).text();
+  assert.include(locs(without), 'https://app.example/en/blog/new', 'without the list the pattern alone decides');
+});
