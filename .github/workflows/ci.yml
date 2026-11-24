@@ -48,8 +48,9 @@ jobs:
         run: npm run fixture:workers
 
   # The BFF against a real Foundation host (npm run test:contract). The Foundation packages come from GitHub Packages:
-  # each Fabricators.* package the host restores must grant this repository read access (package settings, Manage
-  # Actions access), or the FOUNDATION_PACKAGES_TOKEN secret must hold a classic token with read:packages.
+  # each Fabricators.* package the host restores (listed in the feed check below) must grant this repository read
+  # access (package settings, Manage Actions access), or the FOUNDATION_PACKAGES_TOKEN secret must hold a classic
+  # token with read:packages.
   contract:
     runs-on: ubuntu-latest
     permissions:
@@ -68,15 +69,22 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Check the Foundation package feed
         run: |
-          status=$(curl -s -o /dev/null -w '%{http_code}' -u "ci:$FOUNDATION_PACKAGES_TOKEN" \
-            https://nuget.pkg.github.com/fabricatorsltd/download/fabricators.authentication.aspnetcore/index.json)
-          if [ "$status" != 200 ]; then
-            echo "::error::GitHub Packages answered $status for Fabricators.Authentication.AspNetCore. Grant this repository read access to every Fabricators.* package the contract host restores (package settings, Manage Actions access), or add a FOUNDATION_PACKAGES_TOKEN secret with read:packages."
+          missing=""
+          for id in fabricators.application fabricators.auditing fabricators.authentication fabricators.authentication.aspnetcore \
+            fabricators.authentication.entityframeworkcore fabricators.authentication.openidconnect fabricators.caching.fusioncache \
+            fabricators.infrastructure fabricators.kernel fabricators.kernel.aspnetcore; do
+            status=$(curl -s -o /dev/null -w '%{http_code}' -u "ci:$FOUNDATION_PACKAGES_TOKEN" \
+              "https://nuget.pkg.github.com/fabricatorsltd/download/$id/index.json")
+            if [ "$status" != 200 ]; then missing="$missing $id($status)"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::GitHub Packages refused:$missing. Grant this repository read access to each of these packages (package settings, Manage Actions access), or add a FOUNDATION_PACKAGES_TOKEN secret with read:packages."
             exit 1
           fi
+      # Only the runner's copy of the config holds the credential; the committed one has none.
+      - name: Authenticate the Foundation feed
+        run: dotnet nuget update source fabricators --configfile contract/foundation-host/nuget.config --username ci --password "$FOUNDATION_PACKAGES_TOKEN" --store-password-in-clear-text
       - run: npm ci
       - run: npm run build
       - name: Contract test against Foundation 0.28.0
-        env:
-          NuGetPackageSourceCredentials_fabricators: Username=ci;Password=${{ secrets.FOUNDATION_PACKAGES_TOKEN || github.token }}
         run: npm run test:contract
