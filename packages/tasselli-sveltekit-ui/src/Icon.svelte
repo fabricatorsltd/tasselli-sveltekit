@@ -1,8 +1,9 @@
 <script lang="ts">
   import { getUiContext, type UiIconName } from './context.js';
 
-  // A decorative glyph: the product's resolver first, then a neutral built-in drawing.
-  let { name, class: className }: { name: UiIconName; class?: string } = $props();
+  // A glyph: the product's resolver first, then a neutral built-in drawing. The wrapper hides it from assistive
+  // technology, whatever the resolver's component renders; with `label` it is an image with that name instead.
+  let { name, label, class: className }: { name: UiIconName; label?: string; class?: string } = $props();
 
   const ui = getUiContext();
   const Custom = $derived(ui.icon?.(name));
@@ -16,13 +17,27 @@
   };
 </script>
 
-{#if Custom}
-  <Custom class={className} />
-{:else}
-  <svg class={className} viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-    {#if name === 'info' || name === 'warning' || name === 'error'}
-      <circle cx="8" cy="8" r="6.5" />
-    {/if}
-    <path d={paths[name]} />
-  </svg>
-{/if}
+<span class={['kit-icon', className]} role={label ? 'img' : undefined} aria-label={label} aria-hidden={label ? undefined : 'true'}>
+  {#if Custom}
+    <Custom class="kit-icon__glyph" />
+  {:else}
+    <svg class="kit-icon__glyph" viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+      {#if name === 'info' || name === 'warning' || name === 'error'}
+        <circle cx="8" cy="8" r="6.5" />
+      {/if}
+      <path d={paths[name]} />
+    </svg>
+  {/if}
+</span>
+
+<style>
+  .kit-icon {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 1em;
+    height: 1em;
+    line-height: 1;
+  }
+</style>

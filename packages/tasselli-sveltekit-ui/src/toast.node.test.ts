@@ -10,6 +10,17 @@ describe('createToaster', () => {
     expect(toaster.current()).toMatchObject({ text: 'Saved', serial: second, kind: 'status', duration: 6000 });
   });
 
+  it('keeps a toast with an action until it is dealt with, unless a duration is given', () => {
+    const toaster = createToaster();
+    const action = { label: 'Undo', run: () => {} };
+    toaster.show('Deleted', { action });
+    expect(toaster.current()?.duration).toBe(0);
+    toaster.show('Deleted', { action, duration: Number.NaN });
+    expect(toaster.current()?.duration).toBe(0);
+    toaster.show('Deleted', { action, duration: 9000 });
+    expect(toaster.current()?.duration).toBe(9000);
+  });
+
   it('notifies listeners on every change and stops after unsubscribe', () => {
     const toaster = createToaster();
     const listener = vi.fn();

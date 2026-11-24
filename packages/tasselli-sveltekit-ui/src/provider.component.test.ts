@@ -32,6 +32,8 @@ describe('UiProvider', () => {
     // the dialog's close button and the select's chevron
     expect(document.querySelectorAll('[data-custom-icon]')).toHaveLength(2);
     expect(document.querySelector('svg')).toBeNull();
+    // Whatever the product component renders, the kit's wrapper hides it from assistive technology.
+    for (const icon of document.querySelectorAll('[data-custom-icon]')) expect(icon.parentElement?.getAttribute('aria-hidden')).toBe('true');
   });
 
   it('falls back to the neutral drawing for a glyph the resolver does not answer', () => {

@@ -9,7 +9,8 @@
 
   // The host of a toaster's message, mounted once near the root. Two live regions stay in the page (polite and
   // assertive) so a message is announced when it appears. The deadline pauses while the pointer is over the toast or
-  // focus is inside it, Escape and the dismiss button close it, and a message with an action stays until dealt with.
+  // focus is inside it, Escape and the dismiss button close it. A message with an action has no deadline by default
+  // (the toaster sets its duration to 0), so it stays until it is replaced or dismissed.
   let { toaster: own, class: className }: ToastProps = $props();
 
   const ui = getUiContext();

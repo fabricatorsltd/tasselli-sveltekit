@@ -124,9 +124,9 @@
   --kit-focus-width: 3px;
 }
 
-/* Reduced motion: the system setting or the accessibility preference. */
+/* Reduced motion: the accessibility preference (data-motion) or the system setting. data-motion="standard" keeps motion. */
 @media (prefers-reduced-motion: reduce) {
-  :where(:root) {
+  :where(:root:not([data-motion='standard'])) {
     --kit-duration: 0.01ms;
   }
 }

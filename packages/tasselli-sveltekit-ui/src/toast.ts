@@ -6,7 +6,10 @@ export interface ToastAction {
 }
 
 export interface ToastOptions {
-  /** Milliseconds before the toast closes itself; `0` keeps it until it is replaced or dismissed. Default 6000. */
+  /**
+   * Milliseconds before the toast closes itself; `0` keeps it until it is replaced or dismissed. Default 6000, and `0`
+   * for a toast with an action: a control that disappears on a timer cannot be reached by everyone (WCAG 2.2.1).
+   */
   duration?: number;
   action?: ToastAction;
   /** `alert` is announced at once (assertive); `status` politely. Default `status`. */
@@ -57,9 +60,11 @@ export function createToaster(): Toaster {
     for (const listener of [...listeners]) listener();
   };
   return {
-    show(text, { duration = defaultToastDuration, action, kind = 'status', keepOnNavigation = false, restoreFocus }: ToastOptions = {}) {
+    show(text, { duration, action, kind = 'status', keepOnNavigation = false, restoreFocus }: ToastOptions = {}) {
       serial += 1;
-      set({ text, serial, duration: Number.isFinite(duration) ? Math.max(0, duration) : defaultToastDuration, kind, action, keepOnNavigation, restoreFocus });
+      const fallback = action ? 0 : defaultToastDuration;
+      const ms = duration === undefined || !Number.isFinite(duration) ? fallback : Math.max(0, duration);
+      set({ text, serial, duration: ms, kind, action, keepOnNavigation, restoreFocus });
       return serial;
     },
     clear(target) {
