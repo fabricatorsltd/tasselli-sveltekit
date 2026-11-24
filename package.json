@@ -16,7 +16,7 @@
     "fixtures/workers-app"
   ],
   "scripts": {
-    "build": "npm run build -w @fabricatorsltd/tasselli-sveltekit-presentation -w @fabricatorsltd/tasselli-sveltekit-bff -w @fabricatorsltd/tasselli-sveltekit-tools -w @fabricatorsltd/tasselli-sveltekit-seo",
+    "build": "npm run build -w @fabricatorsltd/tasselli-sveltekit-presentation -w @fabricatorsltd/tasselli-sveltekit-seo -w @fabricatorsltd/tasselli-sveltekit-bff -w @fabricatorsltd/tasselli-sveltekit-tools && npm rebuild @fabricatorsltd/tasselli-sveltekit-tools",
     "check": "npm run check -w @fabricatorsltd/tasselli-sveltekit-presentation -w @fabricatorsltd/tasselli-sveltekit-bff -w @fabricatorsltd/tasselli-sveltekit-tools -w @fabricatorsltd/tasselli-sveltekit-seo",
     "test": "vitest run",
     "test:tz": "node scripts/test-time-zones.mjs",
