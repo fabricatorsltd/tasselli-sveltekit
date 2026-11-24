@@ -6,4 +6,3 @@ build/
 .artifacts/
 *.log
 .DS_Store
-.text-denylist

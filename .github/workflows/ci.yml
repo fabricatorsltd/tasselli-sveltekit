@@ -28,8 +28,6 @@ jobs:
       - run: npm ci
       - name: Text rules
         run: npm run lint:text
-        env:
-          TEXT_DENYLIST: ${{ vars.TEXT_DENYLIST }}
       - name: Build
         run: npm run build
       - name: svelte-check
