@@ -62,6 +62,8 @@ test('createBff composes the context, the session, step-up and the ceremonies fr
 test('createBff fails closed: programmer errors throw, missing store settings answer 503 at request time', async () => {
   assert.throws(() => createBff({ config: undefined as never, store: memoryContextStore() }), TypeError);
   assert.throws(() => createBff({ config, store: undefined as never }), TypeError);
+  assert.throws(() => createBff({ config, store: memoryContextStore(), providers: { ids: ['google'] } as never }), /providerRegistry/);
+  assert.throws(() => createBff({ config, store: memoryContextStore(), providers: null as never }), /providerRegistry/);
   assert.throws(() => createBff({ config, store: memoryContextStore(), ceremonies: ceremonyTable({ entries: { '/oidc/google/begin': oidcBegin({ provider: 'google', path: '/x' }) } }) }), TypeError);
   const withoutStore = defineBffConfig(() => settings);
   const bff = createBff({ config: withoutStore, store: memoryContextStore() });

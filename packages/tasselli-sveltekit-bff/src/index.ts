@@ -58,10 +58,28 @@ export interface Bff<Product, State = unknown> {
 }
 
 export function createBff<Product = null, State = unknown>(options: BffOptions<Product, State>): Bff<Product, State> {
-  const { config, store, product, lifetimeMs, routes, providers, session: strategy, csrf, onUnauthorized, stateProduct, preferredLocale, clientHeaders, stepUp, returnTarget, ceremonies: table, oidc, receipts, ...transport } = options;
+  const { config, store, product, lifetimeMs, routes, providers, session: strategy, csrf, onUnauthorized, stateProduct, preferredLocale, clientHeaders, stepUp, returnTarget, ceremonies: table, oidc, receipts } = options;
   if (typeof config !== 'function') throw new TypeError('createBff needs config, the config(event) function.');
   if (!store || typeof store.read !== 'function') throw new TypeError('createBff needs a context store.');
-  const registry = providers === undefined ? providerRegistry([]) : Array.isArray(providers) ? providerRegistry(providers) : (providers as ProviderRegistry);
+  const transport: Omit<TransportOptions, 'config' | 'routes'> = {
+    send: options.send,
+    idempotency: options.idempotency,
+    headers: options.headers,
+    responseHeaders: options.responseHeaders,
+    extraHeaders: options.extraHeaders,
+    presentation: options.presentation,
+    timeoutMs: options.timeoutMs,
+  };
+  let registry: ProviderRegistry;
+  if (providers === undefined) registry = providerRegistry([]);
+  else if (Array.isArray(providers)) registry = providerRegistry(providers);
+  else {
+    const candidate = providers as Partial<ProviderRegistry> | null;
+    if (!candidate || typeof candidate.get !== 'function' || typeof candidate.redirect !== 'function' || !Array.isArray(candidate.ids)) {
+      throw new TypeError('providers must be a list of providers or a providerRegistry.');
+    }
+    registry = candidate as ProviderRegistry;
+  }
   const ceremonyRoutes = table ?? ceremonyTable();
   const layer = createContextLayer<Product>({ config, store, ...(product ? { product } : {}), ...(lifetimeMs === undefined ? {} : { lifetimeMs }) });
   const session = createSession<Product, State>({
