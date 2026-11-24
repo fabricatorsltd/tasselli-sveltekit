@@ -122,6 +122,7 @@ test('session fixtures write Foundation 0.28.0 wire shapes', async () => {
   assert.match(foundationCookieDeletion('__Host-foundation-client'), /^__Host-foundation-client=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=\//);
   assert.deepEqual(foundationGrantCookies({ access: 'a', refresh: 'r', client: 'b' }).map((line) => line.split(';')[0]), ['__Host-foundation-access=a', '__Host-foundation-refresh=r', '__Host-foundation-client=b']);
   assert.strictEqual(foundationGrantCookies({ client: null }).length, 2);
+  assert.match(foundationGrantCookies({ access: 'a' })[0]!, /^__Host-foundation-access=a; expires=[^;]+ GMT; path=\/; secure; samesite=lax; httponly$/);
   const response = foundationSessionResponse({ ok: true }, { cookies: foundationGrantCookies() });
   assert.strictEqual(response.headers.getSetCookie().length, 3, 'each Set-Cookie stays its own header');
   const empty = foundationSessionResponse(null);

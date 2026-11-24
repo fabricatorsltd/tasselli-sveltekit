@@ -80,7 +80,7 @@ envelopes (the fixtures above).
 | `foundationSessionResponse(body, { status, cookies, traceId })` | a JSON answer (200), or no body (204) when `body` is `null`; each Set-Cookie line stays its own header |
 | `foundationSessionErrorResponse(code, init)` | `{ code, traceId }` with the status Foundation maps the code to (`foundationSessionErrorStatus`; any other code is 401) |
 | `foundationCookie(name, value, init)`, `foundationCookieDeletion(name)` | a Set-Cookie line as the ASP.NET Core host writes it, `path=/; secure; samesite=lax; httponly` unless told otherwise; `secure: false`, `httpOnly: false` or `domain` write one that breaks the contract |
-| `foundationGrantCookies({ access, refresh, client })` | the cookies of a grant: access (5 minutes), refresh (14 days) and the client binding, which Foundation writes with every grant (`client: null` leaves it out) |
+| `foundationGrantCookies({ access, refresh, client })` | the cookies of a grant: access (5 minutes), refresh (14 days) and the client binding, which Foundation writes with every grant (`client: null` leaves it out), each with `expires` as the host writes them |
 | `foundationSessionContext()`, `foundationSessionGrant()`, `foundationSessionInfo()` | `{ csrfToken, requestId }`, `{ session, csrfToken }`, the session Info (numeric enums) |
 | `foundationLoginSignedIn()`, `foundationLoginSecondFactor()` | the two login values |
 | `foundationAuthenticationState(overrides)` | the authentication state, version 1; `session` overrides merge into the default session |

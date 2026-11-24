@@ -357,14 +357,18 @@ export interface FoundationGrantCookiesInit {
   refreshMaxAge?: number;
 }
 
-/** The Set-Cookie lines of a session grant: access (5 minutes), refresh (14 days) and the client binding (30 days). */
+/**
+ * The Set-Cookie lines of a session grant: access (5 minutes), refresh (14 days) and the client binding (30 days), each
+ * with `expires` and no `max-age`, as the host writes them.
+ */
 export function foundationGrantCookies(init: FoundationGrantCookiesInit = {}): string[] {
   const prefix = init.prefix ?? '__Host-foundation-';
+  const expires = (seconds: number) => new Date(Date.now() + seconds * 1000);
   const lines = [
-    foundationCookie(`${prefix}access`, init.access ?? randomValue(), { maxAge: init.accessMaxAge ?? 300 }),
-    foundationCookie(`${prefix}refresh`, init.refresh ?? randomValue(), { maxAge: init.refreshMaxAge ?? 14 * 86_400 }),
+    foundationCookie(`${prefix}access`, init.access ?? randomValue(), { expires: expires(init.accessMaxAge ?? 300) }),
+    foundationCookie(`${prefix}refresh`, init.refresh ?? randomValue(), { expires: expires(init.refreshMaxAge ?? 14 * 86_400) }),
   ];
-  if (init.client !== null) lines.push(foundationCookie(`${prefix}client`, init.client ?? randomValue(), { maxAge: 30 * 86_400 }));
+  if (init.client !== null) lines.push(foundationCookie(`${prefix}client`, init.client ?? randomValue(), { expires: expires(30 * 86_400) }));
   return lines;
 }
 

@@ -5,7 +5,7 @@ import type { Send } from '@fabricatorsltd/tasselli-sveltekit-bff/transport';
 // Foundation 0.28 does: a binding with its CSRF token, an email link, a password login and the authentication state.
 
 const BFF_SECRET = 'fixture-secret-'.padEnd(40, 'x');
-const cookie = (name: string, value: string) => `__Host-foundation-${name}=${value}; max-age=3600; path=/; secure; samesite=lax; httponly`;
+const cookie = (name: string, value: string) => `__Host-foundation-${name}=${value}; expires=${new Date(Date.now() + 3_600_000).toUTCString()}; path=/; secure; samesite=lax; httponly`;
 
 function envelope(value: unknown, status = 200, cookies: string[] = []): Response {
   const headers = new Headers({ 'content-type': 'application/json' });
