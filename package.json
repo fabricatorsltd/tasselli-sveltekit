@@ -1,0 +1,42 @@
+{
+  "name": "sveltekit-foundation",
+  "version": "0.1.0-pre.1",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.17"
+  },
+  "workspaces": [
+    "packages/sveltekit-presentation",
+    "packages/sveltekit-bff",
+    "packages/sveltekit-tools",
+    "packages/sveltekit-seo",
+    "fixtures/node-app",
+    "fixtures/workers-app"
+  ],
+  "scripts": {
+    "build": "npm run build -w @fabricatorsltd/sveltekit-presentation -w @fabricatorsltd/sveltekit-bff",
+    "check": "npm run check -w @fabricatorsltd/sveltekit-presentation -w @fabricatorsltd/sveltekit-bff",
+    "test": "vitest run",
+    "test:tz": "node scripts/test-time-zones.mjs",
+    "test:workers": "node scripts/workers-tests.mjs",
+    "lint:runtime": "node scripts/check-runtime-imports.mjs",
+    "lint:text": "node scripts/check-text.mjs",
+    "fixture:node": "npm run verify -w fixture-node-app",
+    "fixture:workers": "npm run verify -w fixture-workers-app",
+    "verify": "npm run lint:text && npm run build && npm run check && npm run lint:runtime && npm test && npm run test:tz && npm run test:workers && npm run fixture:node && npm run fixture:workers"
+  },
+  "devDependencies": {
+    "@opentelemetry/api": "1.10.0",
+    "@sveltejs/kit": "3.2.0",
+    "@sveltejs/vite-plugin-svelte": "7.3.1",
+    "@types/node": "24.19.2",
+    "chai": "6.3.0",
+    "miniflare": "5.20261123.1-beta",
+    "svelte": "5.57.3",
+    "svelte-check": "4.7.8",
+    "typescript": "6.0.3",
+    "vite": "8.3.7",
+    "vitest": "5.1.1"
+  }
+}

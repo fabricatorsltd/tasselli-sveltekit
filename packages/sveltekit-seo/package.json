@@ -1,0 +1,19 @@
+{
+  "name": "@fabricatorsltd/sveltekit-seo",
+  "version": "0.1.0-pre.1",
+  "private": true,
+  "description": "Route indexing policy, head metadata and crawler rules for SvelteKit products. No public surface yet.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fabricatorsltd/sveltekit-foundation.git",
+    "directory": "packages/sveltekit-seo"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "exports": {
+    "./package.json": "./package.json"
+  }
+}

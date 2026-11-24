@@ -1,0 +1,56 @@
+# SvelteKit Foundation (the Kit)
+
+SvelteKit packages for browser products whose backend runs on the .NET Fabricators Foundation. The Kit models a
+browser, a session, a signed-in person and the Foundation wire contracts; product concepts (tenants, workspaces,
+roles, branding, navigation) stay in the product and reach the Kit through options and callbacks.
+
+Status: `0.1.0-pre.1`. Not published yet.
+
+## Packages
+
+All packages share one version (lockstep). Consumers pin exact versions.
+
+| Package | Kind | In this release |
+| --- | --- | --- |
+| `@fabricatorsltd/sveltekit-presentation` | runtime, isomorphic | `/time`, `/locale`, `/presentation` |
+| `@fabricatorsltd/sveltekit-bff` | runtime, server only | `/config`, `/config/node`, `/trace`, `/testing` |
+| `@fabricatorsltd/sveltekit-tools` | dev dependency | nothing yet (private) |
+| `@fabricatorsltd/sveltekit-seo` | runtime, isomorphic | nothing yet (private) |
+
+Each subpath is Workers-safe unless marked Node-only; the marking lives in each `package.json` under
+`fabricators.runtime`, next to the Foundation wire range each concern speaks (`fabricators.foundation`). In this
+release only `@fabricatorsltd/sveltekit-bff/config/node` is Node-only.
+
+## Rules the code follows
+
+- Runtime packages import no `node:*` module and never call the global `fetch`; Node-only code lives in named
+  subpaths.
+- Configuration is read per request through `config(event)`; invalid configuration throws
+  `BffConfigurationError` (`Bff.InvalidConfiguration`, 503) on every request.
+- Security-relevant defaults fail closed.
+
+## Commands
+
+Node 22.17 or later.
+
+```sh
+npm ci
+npm run build            # tsc build of the runtime packages into dist/
+npm run check            # svelte-check of every runtime package
+npm run lint:runtime     # no node:*, process, Buffer or global fetch in runtime modules (source and dist)
+npm run lint:text        # banned characters, plus the denylist when configured (see scripts/check-text.mjs)
+npm test                 # unit tests (Vitest, Node)
+npm run test:tz          # unit tests under five process time zones
+npm run test:workers     # Workers-safe unit tests inside workerd (Miniflare), Node.js compatibility off
+npm run fixture:node     # adapter-node consumer: svelte-check, build, start and smoke requests
+npm run fixture:workers  # adapter-cloudflare consumer: svelte-check, build, smoke requests in workerd
+npm run verify           # all of the above, as CI runs them
+```
+
+The consumer fixtures build with a Vite plugin (`scripts/runtime-guard.mjs`) that fails the build when a Kit runtime
+module imports a Node built-in.
+
+## Packaging
+
+ESM only. Each subpath export carries `types` (from `dist`), `svelte` (the TypeScript source, for hosts that compile
+Svelte libraries from source) and `default` (from `dist`).
