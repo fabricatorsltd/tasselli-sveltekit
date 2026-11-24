@@ -15,6 +15,7 @@ options and callbacks.
 - Ceremonies and `createBff`: [compose the BFF and serve login, step-up and factor management](ceremonies.md).
 - Configuration: [read and validate settings per request](configuration.md).
 - Locale and time zone: [resolve the request presentation and format dates](presentation.md).
+- Accessibility preferences: [apply them before the first paint, store them on the device and save them to the account](accessibility.md).
 - Error references: [propagate W3C traces and show the trace id](trace.md).
 - Message catalogs: [check catalogs and find text outside them](catalogs.md).
 - Indexing: [keep private pages out of search and AI answers](indexing.md).
@@ -24,11 +25,11 @@ options and callbacks.
 
 ## Release and scope
 
-This documentation describes **0.1.0** (in progress):
+This documentation describes **0.2.0** (in progress):
 
 | Package | Subpaths in this release |
 | --- | --- |
-| `@fabricatorsltd/tasselli-sveltekit-presentation` | `/time`, `/locale`, `/presentation`, `/client` |
+| `@fabricatorsltd/tasselli-sveltekit-presentation` | `/time`, `/locale`, `/presentation`, `/accessibility`, `/prefs`, `/client` |
 | `@fabricatorsltd/tasselli-sveltekit-bff` | the root entry (`createBff`), `/config`, `/config/node`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/context/file-store`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing` |
 | `@fabricatorsltd/tasselli-sveltekit-seo` | `/policy`, `/robots` |
 | `@fabricatorsltd/tasselli-sveltekit-tools` (dev dependency) | `requireMessages`, `checkCatalogs`, `checkCatalogDirectory`, `findUncataloguedText`, `hardenDevServer`, `acquireInstance`, the `tasselli-sveltekit-tools` CLI |

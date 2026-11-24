@@ -3,6 +3,25 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## 0.2.0 (unreleased)
+
+Written against Foundation 0.28.0; the new subpaths speak no Foundation contract.
+
+### @fabricatorsltd/tasselli-sveltekit-presentation
+
+| Subpath | Runtime | Surface |
+| --- | --- | --- |
+| `/accessibility` | Workers-safe | the preference schema and its validation (`accessibilityOverrides`, `accessibilityRecord`, `deviceAccessibilityRecord`, `effectiveAccessibility`, `sameAccessibility`, `canonicalAccessibility`, `updateAccessibility`, `accessibilityDefaults`, `accessibilityPreferenceKeys`, the presets), the device store (`createAccessibilityStorage`, `resolveAccessibilityHydration`, `draftMatchesRecord`), the account port (`AccountPreferences`, `AccountPreferencesError`, `readAccountPreferences`, `writeAccountPreferences`), `AccessibilityController` and its plans, the browser `AccessibilityApplier`, and the server `accessibilityMarkup` with `AccessibilityTheme` |
+| `/prefs` | Workers-safe | `definePref`, `readPref`, `writePref`, `clearUserPrefs`, `prefKey` |
+
+The accessibility preferences are generic: `fontFamily` takes `default`, `high-legibility` or `dyslexia-oriented`, and the
+fonts, colors and preloads are values the product passes in an `AccessibilityTheme`. Saving to the person's account goes
+through an `AccountPreferences` port; without it the preferences stay on the device. `accessibilityMarkup` returns the
+`data-*` attributes, the `--text-scale` and `--font-sans` variables, a font preload and a color `<style>` for the
+`pageMarkup` option of the server handle, built by the same function the applier uses, so the first paint and the
+hydrated page agree. Theme output is validated before it reaches a `style` attribute or a `<style>` element. Preferences
+kept only on the device and `/prefs` values never reach the server; see [the guide](docs/content/accessibility.md).
+
 ## 0.1.0 (unreleased)
 
 Written against Foundation 0.28.0; session routes need 0.26.0, the step-up header 0.25.0.

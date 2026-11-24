@@ -2,7 +2,8 @@
 
 `@fabricatorsltd/tasselli-sveltekit-presentation` decides which locale and time zone a request uses, formats dates with them
 on the server and in the browser, and keeps the UI locale cookie aligned with the person's saved language. Every
-subpath is isomorphic and Workers-safe. `/client` is for the browser.
+subpath is isomorphic and Workers-safe. `/client` is for the browser. Accessibility preferences and the theme
+they set on `<html>` have [their own guide](accessibility.md).
 
 ## Resolve locale and zone: `/presentation`
 

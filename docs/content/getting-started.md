@@ -109,4 +109,5 @@ export const load = ({ locals }) => ({ presentation: locals.presentation });
 - [Call the backend](transport.md)
 - [Configuration reference](configuration.md)
 - [Presentation and time](presentation.md)
+- [Accessibility preferences](accessibility.md)
 - [Trace](trace.md)

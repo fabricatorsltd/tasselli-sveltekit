@@ -5,13 +5,13 @@ backend runs on the .NET Fabricators Foundation. The Kit models a
 browser, a session, a signed-in person and the Foundation wire contracts; product concepts (tenants, workspaces,
 roles, branding, navigation) stay in the product and reach the Kit through options and callbacks.
 
-Status: `0.1.0`. Not published yet.
+Status: `0.2.0` in progress. Not published yet.
 
 ## Documentation
 
 Usage guides live in [docs/content](docs/content/overview.md): getting started, configuration, presentation and
-time, server hooks, transport, session, ceremonies, trace, message catalogs, indexing, testing, development and
-runtimes.
+time, accessibility preferences, server hooks, transport, session, ceremonies, trace, message catalogs, indexing,
+testing, development and runtimes.
 
 ## Packages
 
@@ -19,7 +19,7 @@ All packages share one version (lockstep). Consumers pin exact versions.
 
 | Package | Kind | In this release |
 | --- | --- | --- |
-| `@fabricatorsltd/tasselli-sveltekit-presentation` | runtime, isomorphic | `/time`, `/locale`, `/presentation`, `/client` |
+| `@fabricatorsltd/tasselli-sveltekit-presentation` | runtime, isomorphic | `/time`, `/locale`, `/presentation`, `/accessibility`, `/prefs`, `/client` |
 | `@fabricatorsltd/tasselli-sveltekit-bff` | runtime, server only | `.` (`createBff`), `/config`, `/config/node`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/context/file-store`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing` |
 | `@fabricatorsltd/tasselli-sveltekit-tools` | dev dependency | catalog checks, catalog text guard, dev server hardening, instance lock, `tasselli-sveltekit-tools` CLI |
 | `@fabricatorsltd/tasselli-sveltekit-seo` | runtime, isomorphic | `/policy`, `/robots` |

@@ -1,7 +1,7 @@
 # @fabricatorsltd/tasselli-sveltekit-presentation
 
-Isomorphic time and locale helpers, request presentation resolution and browser helpers for calls to the BFF. Every
-subpath is Workers-safe.
+Isomorphic time and locale helpers, request presentation resolution, accessibility preferences, per-device preference
+helpers and browser helpers for calls to the BFF. Every subpath is Workers-safe.
 
 Full usage guide: https://github.com/fabricatorsltd/tasselli-sveltekit/blob/main/docs/content/presentation.md
 
@@ -56,6 +56,25 @@ The person's saved language drives the UI language cookie (Paraglide's `PARAGLID
 
 Cookie names, lifetime and the Secure attribute are options (`localeCookie`, `localeSourceCookie`, `maxAge`,
 `secure`).
+
+## `/accessibility`
+
+The accessibility preferences of a person: a strict schema (text size, spacing, fonts, contrast, motion, reading aids),
+a device store, an account store port the product implements (`accountPreferences`: `read`, `write`), an applier that
+keeps `<html>` current in the browser, and `accessibilityMarkup` for the server, so the first HTML already carries
+the preferences. The Kit names no font, color or brand: the product passes a theme of resolved CSS values.
+
+```ts
+import { accessibilityMarkup } from '@fabricatorsltd/tasselli-sveltekit-presentation/accessibility';
+
+// In the server handle's pageMarkup: attributes for <html> and the head markup of this request's preferences.
+const { attributes, head, colors } = accessibilityMarkup(overrides, theme);
+```
+
+## `/prefs`
+
+Versioned per-device UI preferences in `localStorage` (`definePref`, `readPref`, `writePref`, `clearUserPrefs`), with
+owner-scoped values for the signed-in person. Best effort, browser only.
 
 ## `/client`
 
