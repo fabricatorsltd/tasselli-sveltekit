@@ -83,6 +83,13 @@ function fakeRoot(options: { fonts?: { loaded: Set<string>; load: (font: string)
   return { root, dataset, properties, removedStyles };
 }
 
+// Never called: svelte-check proves the structural types accept the real browser objects.
+export function acceptsTheRealBrowserTypes() {
+  const applier = new AccessibilityApplier(document.documentElement, window, theme);
+  applier.start({});
+  applier.dispose();
+}
+
 const settle = async () => {
   for (let index = 0; index < 8; index++) await Promise.resolve();
 };
@@ -146,11 +153,17 @@ test('a theme value cannot leave its declaration, rule, comment or tag', () => {
   assert.deepEqual(
     safeCustomProperties({
       '--ok': '#112233',
+      '--balanced': "var(--a, 'x (y)') [z]",
       '--semi': 'red; background: url(x)',
       '--brace': 'red}body{display:none',
       '--tag': '</style><script>alert(1)</script>',
       '--quote': 'a" onload="alert(1)',
       '--comment': 'red /* unclosed',
+      '--escape': 'red\\',
+      '--quote-open': "'open",
+      '--paren-open': 'var(--x',
+      '--bracket-close': 'a]',
+      '--mismatch': 'f(a]',
       '--newline': 'red\nblue',
       '--empty': '',
       '--long': 'x'.repeat(501),
@@ -159,7 +172,7 @@ test('a theme value cannot leave its declaration, rule, comment or tag', () => {
       '--': 'red',
       '--number': 5 as never,
     }),
-    { '--ok': '#112233' },
+    { '--ok': '#112233', '--balanced': "var(--a, 'x (y)') [z]" },
   );
   const hostile: AccessibilityTheme = {
     fonts: { default: { stack: 'x"; onload="alert(1)' } },
@@ -171,6 +184,19 @@ test('a theme value cannot leave its declaration, rule, comment or tag', () => {
   assert.strictEqual(markup.colors, '<style id="kit-accessibility-colors">@media not (forced-colors: active){:root:root{--ok:blue}}</style>');
   assert.strictEqual(styleOf(markup.attributes)['--font-sans'], 'system-ui, sans-serif', 'an unsafe stack falls back');
   assert.notInclude(markup.attributes, 'onload');
+});
+
+test('a value that would swallow the next block is dropped and the next block survives', () => {
+  const swallowing: AccessibilityTheme = {
+    colors: ({ contrast }): Record<string, string> => (contrast === 'high' ? { '--bg': 'var(--x', '--ink': 'red\\', '--ok': 'white' } : { '--bg': "'open", '--ok': 'black' }),
+  };
+  const css = accessibilityMarkup({ colorScheme: 'light' }, swallowing).colors;
+  assert.strictEqual(
+    css,
+    '<style id="kit-accessibility-colors">@media not (forced-colors: active){:root:root{--ok:black}@media (prefers-contrast: more){:root:root{--ok:white}}}</style>',
+  );
+  assert.strictEqual(accessibilityMarkup({}, { fonts: { default: { stack: "'open, serif" } } }).attributes.includes("'open"), false, 'an unbalanced font stack falls back');
+  assert.strictEqual(accessibilityMarkup({}, swallowing, { colorSelector: 'html[data-x' }).colors, '', 'an unbalanced selector fails the markup');
 });
 
 test('a failure leaves the markup empty and is reported, never thrown into the render', () => {

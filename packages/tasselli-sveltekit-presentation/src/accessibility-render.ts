@@ -56,19 +56,35 @@ const propertyName = /^--[A-Za-z0-9_-]{1,64}$/;
 const propertyValue = /^[^;{}<>"\u0000-\u001f]{1,500}$/;
 const fileHref = /^(?:\/(?!\/)|https:\/\/)[^\s"'<>\\]*$/;
 
+// A value that stays inside its declaration: no escape, comment, or unbalanced quote or bracket that would swallow the
+// rest of a one-line <style> block.
+function wellFormed(value: string): boolean {
+  if (!propertyValue.test(value) || value.includes('\\') || value.includes('/*')) return false;
+  const closers: string[] = [];
+  let quoted = false;
+  for (const char of value) {
+    if (char === "'") quoted = !quoted;
+    else if (quoted) continue;
+    else if (char === '(') closers.push(')');
+    else if (char === '[') closers.push(']');
+    else if ((char === ')' || char === ']') && closers.pop() !== char) return false;
+  }
+  return !quoted && closers.length === 0;
+}
+
 /** The custom properties that are safe to write; every other entry is dropped. */
 export function safeCustomProperties(input: Readonly<Record<string, unknown>> | undefined): Record<string, string> {
   const result: Record<string, string> = {};
   if (!input) return result;
   for (const [name, value] of Object.entries(input)) {
-    if (propertyName.test(name) && typeof value === 'string' && propertyValue.test(value) && !value.includes('/*')) result[name] = value;
+    if (propertyName.test(name) && typeof value === 'string' && wellFormed(value)) result[name] = value;
   }
   return result;
 }
 
 function stackFor(choice: FontFamilyPreference, theme: AccessibilityTheme | undefined): string {
   const stack = theme?.fonts?.[choice]?.stack ?? theme?.fonts?.default?.stack;
-  return stack !== undefined && propertyValue.test(stack) && !stack.includes('/*') ? stack : defaultFontStack;
+  return stack !== undefined && wellFormed(stack) ? stack : defaultFontStack;
 }
 
 /** The font the active choice needs, for waiting on its face and preloading its file. */
@@ -152,7 +168,7 @@ export interface AccessibilityMarkup {
 
 function selector(value: string | undefined): string {
   if (value === undefined) return ':root:root';
-  if (!/^[^;{}<>\u0000-\u001f]{1,200}$/.test(value) || value.includes('/*')) throw new Error('Invalid color selector.');
+  if (!/^[^;{}<>\u0000-\u001f]{1,200}$/.test(value) || !wellFormed(value)) throw new Error('Invalid color selector.');
   return value;
 }
 

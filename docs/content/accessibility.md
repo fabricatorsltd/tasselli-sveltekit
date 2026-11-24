@@ -80,13 +80,24 @@ record read in the root layout's server load (the load has finished before the f
 What depends on a media query is left out of `attributes` until the browser knows it: `data-theme`, `data-color-scheme`,
 `data-contrast` appear when the preference is explicit (`light`, `dark`, `standard`, `high`) and `data-motion` when it is
 `reduced` or `none`; `data-forced-colors` is browser only. The color blocks cover the open cases, so the first paint
-has the right palette for the media state the browser reports. The product's CSS keys on the same attributes the
-applier sets later, so nothing changes at hydration.
+has the right palette for the media state the browser reports. The attributes the server renders are the ones the applier writes, with the same values, so the
+product's CSS for them does not change at hydration. The ones left out are added after hydration: while a preference is
+`system`, key scheme, contrast and motion styles on the media queries (or on the color custom properties the blocks
+set), not on `data-theme`, `data-color-scheme`, `data-contrast` or `data-motion`, which appear only after hydration
+for `system`.
 
 The color selector defaults to `:root:root`. `%kit.head%` comes before `%sveltekit.head%`, so a product stylesheet that sets the
 same properties on `:root` would otherwise win by order; the doubled selector outranks it. If your stylesheet uses a
 more specific selector on the root (for example `:root[data-theme='dark']`), pass `colorSelector` with a more specific
 one, or place `markup.colors` after `%sveltekit.head%` yourself.
+
+### Content Security Policy
+
+`pageMarkup` output is inserted by `transformPageChunk`, after SvelteKit has computed its nonces and hashes, so a
+`kit.csp` nonce or hash never covers the `<style>` element or the `style` attribute. A product with a strict `style-src`
+needs to allow them itself (`'unsafe-inline'` for styles, or a hash of `markup.colors` for `style-src-elem` and
+`'unsafe-inline'` or `'unsafe-hashes'` for `style-src-attr`). Otherwise the browser drops the first-paint styling, and
+the page gets its presentation from the applier after hydration, which writes through the CSSOM.
 
 ### The theme
 
@@ -100,8 +111,9 @@ one, or place `markup.colors` after `%sveltekit.head%` yourself.
   new theme with `update(overrides, theme)`. A callback that throws leaves the product's own stylesheet in charge.
 
 Theme output is written into a `style` attribute and a `<style>` element, so it is validated. A property name must match
-`--[A-Za-z0-9_-]{1,64}`; a value must be 1 to 500 characters without `;`, `{`, `}`, `<`, `>`, `"`, control characters
-or `/*`; a preload must be a plain path or an `https:` URL. Anything else is dropped (use `safeCustomProperties` to
+`--[A-Za-z0-9_-]{1,64}`; a value must be 1 to 500 characters without `;`, `{`, `}`, `<`, `>`, `"`, `\`, control
+characters or `/*`, and with balanced `'`, `(` and `[`, so it cannot swallow the block after it; a font stack and a
+`colorSelector` follow the same rule; a preload must be a plain path or an `https:` URL. Anything else is dropped (use `safeCustomProperties` to
 check a table). A failure inside `accessibilityMarkup` (invalid overrides, a bad `colorSelector`) never fails the page:
 the markup is empty, `onError` hears about it, and the browser applies the same presentation after hydration.
 
@@ -150,6 +162,7 @@ is already saved.
 Without a port, preferences stay on the device. With one, the product implements two functions against its own API:
 
 ```ts
+import { AppRequestError } from '@fabricatorsltd/tasselli-sveltekit-presentation/client';
 import {
   AccountPreferencesError,
   readAccountPreferences,
@@ -163,9 +176,10 @@ const port: AccountPreferences = {
     try {
       return await client.post('/api/accessibility', csrf, { schemaVersion: 1, overrides, expectedRevision });
     } catch (error) {
-      if (error instanceof AppRequestError && error.status === 409) throw new AccountPreferencesError('conflict');
+      // Map by code, not by status: a 409 can also be Bff.OutcomeUnknown, where the write may have happened.
+      if (error instanceof AppRequestError && error.code === 'Preferences.Conflict') throw new AccountPreferencesError('conflict');
       if (error instanceof AppRequestError && error.status === 401) throw new AccountPreferencesError('unauthenticated');
-      throw error;
+      throw error; // anything else is "unavailable"; the retry plan then reads the record again
     }
   },
 };
