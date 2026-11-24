@@ -5,7 +5,8 @@ breaking minor release carries a migration note.
 
 ## 0.2.0 (unreleased)
 
-Written against Foundation 0.28.0; the new subpaths speak no Foundation contract.
+Written against Foundation 0.28.0; the new subpaths speak no Foundation contract. Package versions stay at 0.1.0 until
+the release.
 
 ### @fabricatorsltd/tasselli-sveltekit-presentation
 
@@ -21,6 +22,56 @@ through an `AccountPreferences` port; without it the preferences stay on the dev
 `pageMarkup` option of the server handle, built by the same function the applier uses, so the first paint and the
 hydrated page agree. Theme output is validated before it reaches a `style` attribute or a `<style>` element. Preferences
 kept only on the device and `/prefs` values never reach the server; see [the guide](docs/content/accessibility.md).
+
+### @fabricatorsltd/tasselli-sveltekit-seo
+
+| Subpath | Runtime | Surface |
+| --- | --- | --- |
+| `/policy` | Workers-safe | `defineRoutes` accepts `{ id, path, slug, aliases }` entries, `localized.baseLocale` and `assets`; `routePolicy` returns `id`, `alias` and `rest` and matches translated slugs per locale; new `matchPublicPath`, `slugMapCheck`, `localizedPath`, `alternates`, `negotiateLocale`, `publicRedirect`, `reroute` |
+| `/head` | Workers-safe | `seo` (canonical and `hreflang` data), `headTags`, `alternates`, `localizedPath`, `slugMapCheck` |
+| `/Seo.svelte` | Workers-safe | `<Seo>` component: title, description, canonical, `hreflang`, Open Graph, Twitter, Markdown alternate, JSON-LD |
+| `/schema` | Workers-safe | `jsonLd`, `serializeJsonLd`, `organization`, `website`, `breadcrumbList`, `article`, `product`, `faqPage`, `softwareApplication` |
+| `/sitemap` | Workers-safe | `sitemapHandler` (static and dynamic entries, `xhtml:link` alternates, sitemap index above 50,000 URLs or 50 MB), `sitemapLimits` |
+| `/llms` | Workers-safe | `llmsHandler`, `llmsTxt`, `llmsPaths`, `markdownAlternate`, `markdownResponse` |
+| `/vitals` | Workers-safe (runs in the browser) | `reportWebVitals` (loads the optional `web-vitals` peer on demand) |
+| `/robots` | Workers-safe | `sitemap` may be a function of the request event; handlers are typed over the product's event |
+
+Optional peers: `@sveltejs/kit` and `svelte` (for `<Seo>`), `web-vitals` (for `/vitals`). The package imports no
+Paraglide runtime: message functions are typed structurally.
+
+Public routes are matched with the locale prefix and the translated slug of that locale; `/de/pricing` is private when
+German calls the page `preise`. Slugs are validated at definition (lowercase URL-safe segments, present in every locale,
+no collision per locale, aliases never shadow a route).
+
+### @fabricatorsltd/tasselli-sveltekit-bff
+
+- `createHandle` renders a public route from its URL alone: the locale is the URL prefix, the zone the configured
+  default, no cookie or `Accept-Language` is read, and `Vary` carries neither. A public response without its own
+  `Cache-Control` gets `publicCacheControl` (default `private, max-age=60`) instead of `private, no-store`; a public
+  response that sets a cookie, and every public 4xx and 5xx, stays `private, no-store`.
+- In a localized table the handle answers the public redirects: an unprefixed public path (308, `Cache-Control:
+  private`, `Vary: Accept-Language, Cookie`) and a previous slug (308, cacheable).
+- The 421, 503 and 500 answers the handle produces itself are `noindex` on every path, public ones included.
+
+Migration note: a route declared public no longer sees the locale cookie, the zone cookie or `Accept-Language`; give such
+a page its locale in the URL (`defineRoutes({ localized })`) or leave it private.
+
+### @fabricatorsltd/tasselli-sveltekit-tools
+
+- `/seo-checks`: `createSiteClient`, `parsePage`, `checkPublicPage`, `checkPrivateResponse`, `checkNoCookie`,
+  `checkNoLeak`, `checkRobotsTxt`, `parseSitemap`, `checkSitemap`, `checkHreflangReciprocity`, `crawl`,
+  `checkReachable`, `checkRedirects`, `findSsrDisabledPublicRoutes`, `checkPerformanceBudgets`, `checkLighthousePublic`, `checkLighthousePrivate`,
+  `runLighthouse`, `expectNoProblems`.
+- `/seo-checks/playwright`: `test` with the `audit` fixture and the `lighthouseArgs` option, `lighthouseAvailable`.
+- Optional peers: `@playwright/test`, `lighthouse`.
+
+### Repository
+
+- `fixtures/public-site`: an adapter-node public site (translated slugs, alias redirect, JSON-LD, sitemap, robots.txt,
+  llms.txt, CSP `script-src 'self'`, field metrics) with the Playwright specs behind `npm run test:seo`: the leak and
+  cookie tests, the private-by-default checks, a JavaScript-free crawl and render, and Lighthouse budgets.
+- CI runs the fixture build in the matrix job and the SEO checks in a separate Ubuntu job on Node 24.
+- Dev dependencies: `lighthouse` 12.8.2, `@playwright/test` 1.65.1, `web-vitals` 6.2.3.
 
 ## 0.1.0 (unreleased)
 

@@ -41,15 +41,20 @@ For every request, in order:
    `Bff.InvalidConfiguration`: the JSON envelope under the API base, the error page elsewhere.
 4. Checks the host against the public origin and answers 421 when it differs. Sub-requests made with
    `event.fetch` from a load are built by SvelteKit, carry no Host header and are not checked.
+   In a localized route table it then answers the public redirects: an unprefixed public path and a previous slug
+   get a 308 ([public pages](public-pages.md)).
 5. Resolves the presentation (`locals.presentation`): the UI locale from Paraglide (or the `PARAGLIDE_LOCALE`
-   cookie without Paraglide), the zone from the `tz` cookie, against the configured allowlists.
+   cookie without Paraglide), the zone from the `tz` cookie, against the configured allowlists. For a public route it
+   reads no cookie: the locale is the URL prefix (the base locale without one) and the zone the configured default.
 6. Renders, filling the page placeholders. A failure while resolving the presentation answers 500 with the error
    page or the JSON envelope.
 7. On the response: `X-Trace-Id`; the trace id added to JSON error bodies under the API base; the security headers;
-   `X-Robots-Tag` for private routes; `Cache-Control: private, no-store` (a public route keeps a Cache-Control it
-   set); `Content-Language`, `x-resolved-locale`, `x-resolved-timezone` and `Vary: Cookie, Accept-Language`.
-   Answers the Paraglide middleware gives itself (a locale redirect) get the same headers, without the presentation
-   ones.
+   `X-Robots-Tag` for private routes (and for the 421, 503 and 500 answers the handle produces, on any path);
+   `Cache-Control: private, no-store` for a private route; for a public route the `Cache-Control` it set, else
+   `publicCacheControl`, except that a public error or a public response that sets a cookie is `private, no-store`;
+   `Content-Language`, `x-resolved-locale` and `x-resolved-timezone`; and `Vary: Cookie, Accept-Language` on private
+   routes only. Answers the Paraglide middleware gives itself (a locale redirect) get the same headers, without the
+   presentation ones.
 
 Page placeholders for `src/app.html`:
 
@@ -74,10 +79,11 @@ Page placeholders for `src/app.html`:
 | --- | --- | --- |
 | `config` | required | The `config(event)` function |
 | `routes` | everything private | The policy from `@fabricatorsltd/tasselli-sveltekit-seo/policy` |
+| `publicCacheControl` | `private, max-age=60` | `Cache-Control` of a successful public response that sets none: a dynamic page has a CSP nonce a shared cache must not reuse |
 | `trace.trust` | none | `'traceparent'` or `'cf-ray'` |
 | `paraglide.middleware` | none | The host's `paraglideMiddleware`; the Kit bundles no Paraglide |
 | `presentation.timeZoneCookie`, `presentation.localeCookie` | `tz`, `PARAGLIDE_LOCALE` | Cookie names |
-| `presentation.sources(event, { uiLocale, settings })` | UI locale, then zone cookie | The source order for `presentationFor`, for example a saved preference first |
+| `presentation.sources(event, { uiLocale, settings })` | UI locale, then zone cookie | The source order for `presentationFor`, for example a saved preference first. Not used for public routes |
 | `pageMarkup(event)` | none | `{ attributes, head }` for the page, for example theme attributes; [`accessibilityMarkup`](accessibility.md#put-the-preferences-in-the-first-html) builds them from the person's accessibility preferences |
 | `errorPage(status, traceId)` | status and trace id only | The HTML for pages the handle itself fails (503 invalid configuration, 500 presentation or Paraglide failure); pass the product's catalog-translated page |
 | `hostCheck` | `'header'` | `'url'` compares the request URL instead of the Host header. Use `'url'` on Cloudflare Workers, where the URL carries the Host the edge received; keep `'header'` on Node, where the URL may come from the adapter's ORIGIN setting |

@@ -19,23 +19,24 @@ options and callbacks.
 - Error references: [propagate W3C traces and show the trace id](trace.md).
 - Message catalogs: [check catalogs and find text outside them](catalogs.md).
 - Indexing: [keep private pages out of search and AI answers](indexing.md).
+- Public pages: [locale prefix, translated slugs, head metadata, structured data, sitemap, llms.txt and field metrics](public-pages.md).
+- SEO checks: [prove the policy, the crawler rules and the Core Web Vitals budgets on a built app](seo-checks.md).
 - Unit tests: [fake request events, the send port and Foundation answers](testing.md).
 - Development: [harden the dev server and keep one instance per checkout](development.md).
 - Deployment target: [run on Node or on Cloudflare Workers](runtimes.md).
 
 ## Release and scope
 
-This documentation describes **0.2.0** (in progress):
+This documentation describes **0.2.0** (in progress). The table lists the available package subpaths. Version markers identify additions since 0.1.0.
 
 | Package | Subpaths in this release |
 | --- | --- |
 | `@fabricatorsltd/tasselli-sveltekit-presentation` | `/time`, `/locale`, `/presentation`, `/accessibility`, `/prefs`, `/client` |
 | `@fabricatorsltd/tasselli-sveltekit-bff` | the root entry (`createBff`), `/config`, `/config/node`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/context/file-store`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing` |
-| `@fabricatorsltd/tasselli-sveltekit-seo` | `/policy`, `/robots` |
-| `@fabricatorsltd/tasselli-sveltekit-tools` (dev dependency) | `requireMessages`, `checkCatalogs`, `checkCatalogDirectory`, `findUncataloguedText`, `hardenDevServer`, `acquireInstance`, the `tasselli-sveltekit-tools` CLI |
+| `@fabricatorsltd/tasselli-sveltekit-seo` | `/policy`, `/robots`; 0.2.0: `/head`, `/schema`, `/sitemap`, `/llms`, `/vitals`, `/Seo.svelte` |
+| `@fabricatorsltd/tasselli-sveltekit-tools` (dev dependency) | `requireMessages`, `checkCatalogs`, `checkCatalogDirectory`, `findUncataloguedText`, `hardenDevServer`, `acquireInstance`, the `tasselli-sveltekit-tools` CLI; 0.2.0: `/seo-checks`, `/seo-checks/playwright` |
 
-The public-page features of `@fabricatorsltd/tasselli-sveltekit-seo` (head metadata, sitemap, structured data,
-llms.txt) and UI components arrive in later releases; until then a product keeps its own code for them.
+UI components arrive in a later release; until then a product keeps its own code for them.
 
 ## What the Kit does not model
 
