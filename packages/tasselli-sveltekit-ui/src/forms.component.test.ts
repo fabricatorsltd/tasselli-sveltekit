@@ -34,6 +34,13 @@ describe('Field', () => {
     expect(described[1]?.textContent).toBe('Too short.');
   });
 
+  it('keeps the product own aria-describedby ids next to the hint and the error', () => {
+    render(Field, { props: { label: 'Code', name: 'c', hint: 'Six digits.', 'aria-describedby': 'policy' } });
+    const ids = screen.getByLabelText('Code').getAttribute('aria-describedby')!.split(' ');
+    expect(ids[0]).toBe('policy');
+    expect(ids).toHaveLength(3);
+  });
+
   it('marks a required field for sighted users only and keeps the native required attribute', () => {
     render(Field, { props: { label: 'Name', name: 'n', required: true } });
     const input = screen.getByLabelText(/Name/) as HTMLInputElement;

@@ -61,29 +61,32 @@ export interface DataColumn {
   /** Names a column whose header is visually empty (an actions column). */
   srHeader?: string;
   align?: 'end';
-  /** How the cell behaves when rows stack on a narrow table: `inline` keeps the cell next to its label, `line` takes the whole line. */
+  /**
+   * How the cell behaves when rows stack on a narrow table: `inline` (default) shows the column title before the cell
+   * (hidden from assistive technology, which reads the column header), `line` takes the whole line without it.
+   */
   mobile?: 'inline' | 'line';
   /** The cell names its row (`rowheader`). */
   rowHeader?: boolean;
 }
 
-export interface DataTableProps<Row> {
+interface DataTableBase<Row> {
   columns: readonly DataColumn[];
   rows: readonly Row[];
   /** A stable identity for each row. */
   key: (row: Row) => string;
   /** The CSS `grid-template-columns` of the table. Default: equal columns. */
   template?: string;
-  /** Names the table; or use `labelledby` to point at a visible heading. */
-  label?: string;
-  labelledby?: string;
-  /** Marks the table busy and shows the loading message. */
+  /** Marks the table busy and announces the loading message. */
   loading?: boolean;
   cell: Snippet<[Row, DataColumn]>;
   /** Replaces the empty message. */
   empty?: Snippet;
   class?: string;
 }
+
+/** A table is always named: `label`, or `labelledby` pointing at a visible heading. */
+export type DataTableProps<Row> = DataTableBase<Row> & ({ label: string; labelledby?: undefined } | { labelledby: string; label?: undefined });
 
 export interface SelectOption {
   value: string;

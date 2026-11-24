@@ -27,7 +27,10 @@ describe('DataTable', () => {
     const table = screen.getByRole('table', { name: 'People' });
     expect(within(table).getAllByRole('row')).toHaveLength(3);
     expect(within(table).getAllByRole('columnheader').map((header) => header.textContent?.trim())).toEqual(['Name', 'Role', 'Actions']);
-    expect(within(table).getAllByRole('rowheader').map((header) => header.textContent?.trim())).toEqual(['Ada', 'Grace']);
+    // The column title shown before a stacked cell is hidden from assistive technology: the name is the content.
+    expect(within(table).getByRole('rowheader', { name: 'Ada' })).toBeTruthy();
+    expect(within(table).getByRole('rowheader', { name: 'Grace' })).toBeTruthy();
+    expect(within(table).getAllByRole('rowheader')[0]!.querySelector('.kit-table__label')?.getAttribute('aria-hidden')).toBe('true');
     expect(within(table).getAllByRole('cell').length).toBe(4);
   });
 

@@ -112,8 +112,14 @@
     color: var(--kit-color-error);
     font-size: var(--kit-font-size-small);
   }
+  /* An empty live region stays in the accessibility tree, so the error that arrives later is announced. */
   .kit-select__error:empty {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   @media (forced-colors: active) {
     .kit-select__control {

@@ -56,7 +56,13 @@
     overflow-wrap: anywhere;
     user-select: all;
   }
+  /* An empty live region stays in the accessibility tree, so the outcome that arrives later is announced. */
   .kit-code__feedback:empty {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 </style>

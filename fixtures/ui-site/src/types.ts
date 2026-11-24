@@ -2,6 +2,7 @@
 // `@ts-expect-error` is an error, so the directive must keep catching the mistake.
 import type { ComponentProps } from 'svelte';
 import type ConfirmDialog from '@fabricatorsltd/tasselli-sveltekit-ui/ConfirmDialog.svelte';
+import type { DataTableProps } from '@fabricatorsltd/tasselli-sveltekit-ui/DataTable.svelte';
 
 type Props = ComponentProps<typeof ConfirmDialog>;
 const action = async () => {};
@@ -10,3 +11,11 @@ export const skippable: Props = { title: 'Delete?', action, shiftSkip: true };
 export const typed: Props = { title: 'Delete?', action, typed: { phrase: 'acme' } };
 // @ts-expect-error a typed confirmation cannot be skipped
 export const both: Props = { title: 'Delete?', action, typed: { phrase: 'acme' }, shiftSkip: true };
+
+type Person = { id: string; name: string };
+type TableProps = DataTableProps<Person>;
+const table = { columns: [], rows: [] as Person[], key: (row: Person) => row.id, cell: (() => {}) as unknown as TableProps['cell'] };
+export const labelled: TableProps = { ...table, label: 'People' };
+export const headed: TableProps = { ...table, labelledby: 'people-heading' };
+// @ts-expect-error a table needs a name: label or labelledby
+export const unnamed: TableProps = table;

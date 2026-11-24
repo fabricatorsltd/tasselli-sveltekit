@@ -9,6 +9,7 @@
 
   const ui = getUiContext();
   const columnsTemplate = $derived(template ?? `repeat(${Math.max(columns.length, 1)}, minmax(0, 1fr))`);
+  const idle = $derived(!loading && rows.length > 0);
 </script>
 
 <div class={['kit-table', className]} style:--kit-table-columns={columnsTemplate}>
@@ -24,17 +25,17 @@
       <div class="kit-table__row" role="row">
         {#each columns as column (column.id)}
           <div class={['kit-table__cell', `kit-table__cell--${column.mobile ?? 'inline'}`, column.align === 'end' && 'kit-table__cell--end']} role={column.rowHeader ? 'rowheader' : 'cell'}>
+            {#if column.mobile !== 'line' && column.header}<span class="kit-table__label" aria-hidden="true">{column.header}</span>{/if}
             {@render cell(row, column)}
           </div>
         {/each}
       </div>
     {/each}
   </div>
-  {#if loading}
-    <p class="kit-table__state" role="status">{ui.t('kit.table.loading')}</p>
-  {:else if rows.length === 0}
-    <div class="kit-table__state">{#if empty}{@render empty()}{:else}{ui.t('kit.table.empty')}{/if}</div>
-  {/if}
+  <!-- One status region for the table's life: loading and empty are announced as changes of its text. -->
+  <div class={['kit-table__state', idle && 'kit-table__state--idle']} role="status">
+    {#if loading}{ui.t('kit.table.loading')}{:else if rows.length === 0}{#if empty}{@render empty()}{:else}{ui.t('kit.table.empty')}{/if}{/if}
+  </div>
 </div>
 
 <style>
@@ -84,6 +85,17 @@
     color: var(--kit-color-text-muted);
     text-align: center;
   }
+  .kit-table__state--idle {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .kit-table__label {
+    display: none;
+  }
   /* A narrow table drops its header row (the cells keep their roles) and stacks each row. */
   @container (max-width: 34rem) {
     .kit-table__row--head {
@@ -100,6 +112,13 @@
     }
     .kit-table__cell--inline {
       flex: 0 1 auto;
+    }
+    .kit-table__label {
+      display: inline;
+      margin-inline-end: var(--kit-space-1);
+      color: var(--kit-color-text-muted);
+      font-size: var(--kit-font-size-small);
+      font-weight: var(--kit-font-weight-strong);
     }
     .kit-table__cell--line {
       flex: 1 1 100%;

@@ -3,11 +3,11 @@
   import type { FieldProps } from './props.js';
 
   // A labelled text input: the label is a real <label>, the hint and the error are tied to the input, and an error
-  // marks it invalid and is announced politely when it appears.
-  let { label, name, type = 'text', value = $bindable(''), hint, error, suffix, required, class: className, ...rest }: FieldProps = $props();
+  // marks it invalid and is announced politely when it appears. A product's own aria-describedby ids come first.
+  let { label, name, type = 'text', value = $bindable(''), hint, error, suffix, required, class: className, 'aria-describedby': own, ...rest }: FieldProps = $props();
 
   const id = $props.id();
-  const describedby = $derived([hint ? `${id}-hint` : undefined, `${id}-error`].filter(Boolean).join(' '));
+  const describedby = $derived([own ?? undefined, hint ? `${id}-hint` : undefined, `${id}-error`].filter(Boolean).join(' '));
 </script>
 
 <div class={['kit-field', className]}>
@@ -71,8 +71,14 @@
     color: var(--kit-color-error);
     font-size: var(--kit-font-size-small);
   }
+  /* An empty live region stays in the accessibility tree, so the error that arrives later is announced. */
   .kit-field__error:empty {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   @media (forced-colors: active) {
     .kit-field__input {
