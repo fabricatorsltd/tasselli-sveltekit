@@ -8,7 +8,16 @@ import { defineBffConfig } from '@fabricatorsltd/tasselli-sveltekit-bff/config';
 import type { KitContext } from '@fabricatorsltd/tasselli-sveltekit-bff/context';
 import { AppError } from '@fabricatorsltd/tasselli-sveltekit-bff/transport';
 import { defineProvider } from '@fabricatorsltd/tasselli-sveltekit-bff/providers';
-import { memoryContextStore, requestEvent } from '@fabricatorsltd/tasselli-sveltekit-bff/testing';
+import {
+  foundationAuthenticationState,
+  foundationErrorBody,
+  foundationGrantCookies,
+  foundationLoginSignedIn,
+  foundationSessionContext,
+  foundationSessionErrorResponse,
+  memoryContextStore,
+  requestEvent,
+} from '@fabricatorsltd/tasselli-sveltekit-bff/testing';
 
 function setting(name: string): string {
   const value = process.env[name];
@@ -77,10 +86,13 @@ function browser() {
   // Every upstream exchange, for failure messages: method, path, status and the backend code of a refusal.
   const exchanges: string[] = [];
   exchanged = exchanges;
+  // The raw answers, for comparing the /testing fixtures with what the host sends.
+  const answers: Array<{ method: string; path: string; status: number; headers: Headers; text: string }> = [];
 
   async function traced(input: RequestInfo | URL, init?: RequestInit) {
     const response = await fetch(input, init);
     const path = new URL(input instanceof Request ? input.url : input).pathname;
+    answers.push({ method: init?.method ?? 'GET', path, status: response.status, headers: response.headers, text: await response.clone().text() });
     let line = `${init?.method ?? 'GET'} ${path} ${response.status}`;
     if (new Headers(init?.headers).has('x-fabricators-step-up')) line = `${line} (proof)`;
     if (response.status >= 400) {
@@ -145,7 +157,7 @@ function browser() {
     return answer;
   }
 
-  return { bff, store, send, state, op, within, context, signIn, id: () => id, csrf: () => csrf, writes, exchanges };
+  return { bff, store, send, state, op, within, context, signIn, id: () => id, csrf: () => csrf, writes, exchanges, answers };
 }
 
 function held(context: KitContext<null>, name: string): string {
@@ -163,6 +175,22 @@ async function failure(action: Promise<unknown>): Promise<AppError> {
   }
   assert.fail('expected an AppError');
 }
+
+// The shape of a JSON value: member names and value types, recursively. null matches any type, since a member that
+// is null in one answer (no restriction, no elevation) carries an object in another.
+function assertSameShape(real: unknown, fixture: unknown, path = 'value') {
+  if (real === null || fixture === null) return;
+  const kind = (value: unknown) => (Array.isArray(value) ? 'array' : typeof value);
+  assert.equal(kind(fixture), kind(real), `${path}: the fixture's type differs from the host's`);
+  if (kind(real) !== 'object') return;
+  const realObject = real as Record<string, unknown>;
+  const fixtureObject = fixture as Record<string, unknown>;
+  assert.sameMembers(Object.keys(fixtureObject), Object.keys(realObject), `${path}: the fixture's members differ from the host's`);
+  for (const key of Object.keys(realObject)) assertSameShape(realObject[key], fixtureObject[key], `${path}.${key}`);
+}
+
+// The attribute names of a Set-Cookie line after its value, in order.
+const attributes = (line: string) => line.split(';').slice(1).map((part) => part.trim().split('=')[0]!);
 
 afterEach((context) => {
   vi.useRealTimers();
@@ -377,4 +405,40 @@ test('an oidc login runs through the begin route, navigate, the callback and the
     'GET /auth/identity/state 200',
   ]);
   assert.ok(b.writes.every((name) => name === contextCookie), `the browser got only the context cookie: ${b.writes.join(', ')}`);
+});
+
+test('the /testing session fixtures have the shape of the host\'s answers', async () => {
+  const b = browser();
+  await b.state();
+  await b.op('/login/password', { login, password: `${password}-wrong` });
+  await b.signIn();
+  const answer = (method: string, path: string, status: number) => {
+    const found = b.answers.find((item) => item.method === method && item.path === path && item.status === status);
+    if (!found) assert.fail(`no ${method} ${path} ${status} answer`);
+    return found;
+  };
+
+  const context = answer('GET', '/auth/session/browser/context', 200);
+  assertSameShape(JSON.parse(context.text), foundationSessionContext());
+
+  const refused = answer('POST', '/auth/identity/login/browser/password', 400);
+  assertSameShape(JSON.parse(refused.text), foundationErrorBody('Authentication.InvalidCredentials'));
+
+  const signedIn = answer('POST', '/auth/identity/login/browser/password', 200);
+  assertSameShape(JSON.parse(signedIn.text), { isSuccess: true, value: foundationLoginSignedIn(), error: null });
+  const grant = signedIn.headers.getSetCookie();
+  const fixture = foundationGrantCookies();
+  assert.deepEqual(grant.map((line) => line.split('=')[0]), fixture.map((line) => line.split('=')[0]));
+  grant.forEach((line, index) => assert.deepEqual(attributes(fixture[index]!), attributes(line), `the attributes of ${line.split('=')[0]}`));
+
+  const state = answer('GET', '/auth/identity/state', 200);
+  assertSameShape(JSON.parse(state.text), { isSuccess: true, value: foundationAuthenticationState(), error: null });
+
+  // A flat session error: /elevate with a lapsed access token.
+  await advanceHostClock(90);
+  await failure(b.within((event, context) => b.bff.elevation.elevate(event, context, 'not-a-proof')));
+  const lapsed = answer('POST', '/auth/session/browser/elevate', 401);
+  const flat = foundationSessionErrorResponse('Authentication.InvalidSession');
+  assert.equal(flat.status, lapsed.status);
+  assertSameShape(JSON.parse(lapsed.text), await flat.json());
 });
