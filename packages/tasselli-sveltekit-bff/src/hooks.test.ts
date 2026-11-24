@@ -86,7 +86,7 @@ test('no cookie is read for a public page, even without Paraglide; a private pag
     const event = requestEvent({ url: 'https://app.example/', cookies: { PARAGLIDE_LOCALE: 'de', tz: 'Asia/Tokyo' } });
     const reads: string[] = [];
     const get = event.cookies.get.bind(event.cookies);
-    event.cookies.get = (name: string, ...rest: never[]) => (reads.push(name), get(name, ...rest));
+    event.cookies.get = (name: string, opts?: Parameters<typeof get>[1]) => (reads.push(name), get(name, opts));
     await createHandle({ config, routes })({ event, resolve: async () => new Response('x') });
     return reads.sort();
   };
