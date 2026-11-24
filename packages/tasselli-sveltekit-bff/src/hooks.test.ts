@@ -131,6 +131,37 @@ test('Paraglide decides the UI locale and may rewrite the request; sources can p
   assert.strictEqual(saved.headers.get('x-resolved-timezone'), 'Asia/Tokyo');
 });
 
+test('a response the Paraglide middleware answers itself gets the same headers', async () => {
+  const middleware = async () => new Response(null, { status: 307, headers: { location: '/de/' } });
+  const answer = await run({ paraglide: { middleware } }, {}).response;
+  assert.strictEqual(answer.status, 307);
+  assert.strictEqual(answer.headers.get('x-robots-tag'), 'noindex, nofollow');
+  assert.strictEqual(answer.headers.get('cache-control'), 'private, no-store');
+  assert.strictEqual(answer.headers.get('x-frame-options'), 'DENY');
+  assert.match(answer.headers.get('x-trace-id') ?? '', /^[0-9a-f]{32}$/);
+});
+
+test('sub-requests from event.fetch skip the host check', async () => {
+  const handle = createHandle({ config });
+  const event = Object.assign(requestEvent({ url: 'https://app.example/api/x' }), { isSubRequest: true });
+  event.request.headers.delete('host');
+  const answer = await handle({ event, resolve: async () => new Response('ok') });
+  assert.strictEqual(answer.status, 200);
+});
+
+test('a failing presentation source answers 500 with the Kit headers', async () => {
+  const original = console.error;
+  console.error = () => undefined;
+  try {
+    const answer = await run({ presentation: { sources: () => { throw new Error('boom'); } } }, {}).response;
+    assert.strictEqual(answer.status, 500);
+    assert.strictEqual(answer.headers.get('x-robots-tag'), 'noindex, nofollow');
+    assert.notInclude(await answer.text(), 'boom');
+  } finally {
+    console.error = original;
+  }
+});
+
 test('immutable responses and redirects still get the headers; security headers can be changed', async () => {
   const redirect = await run({ securityHeaders: { 'X-Frame-Options': null, 'Content-Security-Policy-Report-Only': "default-src 'self'" } }, {}, () => Response.redirect('https://app.example/login', 303)).response;
   assert.strictEqual(redirect.status, 303);

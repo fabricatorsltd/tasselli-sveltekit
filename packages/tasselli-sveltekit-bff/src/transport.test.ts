@@ -88,6 +88,10 @@ test('only registered method, path and query combinations reach the backend', as
     ['/orders', { query: 'page=1' }],
     ['/orders', { query: '?page=1#x' }],
     ['/orders', { method: 'TRACE' }],
+    ['/orders/..%2F..%2Fadmin', {}],
+    ['/orders/a%5Cb', {}],
+    ['/orders/a%00', {}],
+    ['/orders/%252e%252e', {}],
   ] as const) {
     const error = await rejected(transport.upstream(event, path, options as never));
     assert.strictEqual(error.code, 'Bff.RouteRejected', `${path} ${JSON.stringify(options)}`);
@@ -135,6 +139,66 @@ test('product headers come after the Kit headers and cannot replace them', async
   assert.strictEqual(hostile.calls.length, 0);
 });
 
+test('product headers cannot set Kit-owned, authority or hop-by-hop headers, even when the Kit leaves them unset', async () => {
+  for (const name of ['Idempotency-Key', 'x-locale', 'X-Fabricators-Trace-Secret', 'Content-Type', 'Cookie', 'Authorization', 'Host', 'X-Forwarded-For', 'Forwarded', 'Transfer-Encoding', 'Connection']) {
+    const { transport, event, calls } = setup(() => new Response(null, { status: 204 }), { extraHeaders: () => ({ [name]: 'x' }) });
+    try {
+      await transport.upstream(requestEvent({ url: event.url.href }), '/orders/0123abcd');
+      assert.fail(`${name} must be refused`);
+    } catch (error) {
+      assert.instanceOf(error, TypeError, name);
+    }
+    assert.strictEqual(calls.length, 0, name);
+  }
+});
+
+test('strategy headers may carry cookies but never replace a Kit header or a hop-by-hop header', async () => {
+  const { transport, event, calls } = setup(() => new Response(null, { status: 204 }), { extraHeaders: () => ({ 'X-Team': 'red' }) });
+  await transport.upstream(event, '/orders/0123abcd', { headers: { Cookie: '__Host-foundation-access=a', 'X-Session-CSRF': 'c' } });
+  assert.strictEqual(calls[0]!.headers.get('cookie'), '__Host-foundation-access=a');
+  assert.strictEqual(calls[0]!.headers.get('x-session-csrf'), 'c');
+  for (const name of ['X-Bff-Secret', 'traceparent', 'Content-Length', 'Host']) {
+    try {
+      await transport.upstream(event, '/orders/0123abcd', { headers: { [name]: 'x' } });
+      assert.fail(`${name} must be refused`);
+    } catch (error) {
+      assert.instanceOf(error, TypeError, name);
+    }
+  }
+  const sneaky = setup(() => new Response(null, { status: 204 }), { extraHeaders: () => ({ 'X-Session-CSRF': 'forged' }) });
+  try {
+    await sneaky.transport.upstream(sneaky.event, '/orders/0123abcd', { headers: { 'X-Session-CSRF': 'c' } });
+    assert.fail('a product header cannot replace a strategy header');
+  } catch (error) {
+    assert.instanceOf(error, TypeError);
+  }
+});
+
+test('a GET cannot carry a body', async () => {
+  const { transport, event, calls } = setup(() => new Response(null, { status: 204 }));
+  try {
+    await transport.upstream(event, '/orders/0123abcd', { body: {} });
+    assert.fail('must throw');
+  } catch (error) {
+    assert.instanceOf(error, TypeError);
+  }
+  assert.strictEqual(calls.length, 0);
+});
+
+test('a Location naming the backend never reaches the browser', async () => {
+  const { transport, event } = setup([
+    new Response(null, { status: 302, headers: { location: 'https://backend.test/internal' } }),
+    new Response(null, { status: 201, headers: { location: '/orders/1' } }),
+    new Response(null, { status: 302, headers: { location: 'https://accounts.google.com/o/oauth2/auth' } }),
+  ]);
+  const internal = await transport.upstream(event, '/orders/0123abcd');
+  assert.strictEqual(internal.status, 302);
+  assert.isNull(internal.headers.get('location'));
+  assert.strictEqual(internal.upstreamHeaders.get('location'), 'https://backend.test/internal', 'strategies still see it');
+  assert.isNull((await transport.upstream(event, '/orders/0123abcd')).headers.get('location'), 'a backend-relative location');
+  assert.strictEqual((await transport.upstream(event, '/orders/0123abcd')).headers.get('location'), 'https://accounts.google.com/o/oauth2/auth');
+});
+
 test('header names can be renamed', async () => {
   const { transport, event, calls } = setup(() => new Response(null, { status: 204 }), { headers: { bffSecret: 'x-shop-bff-secret', clientIp: 'x-shop-client-ip' } });
   await transport.upstream(event, '/orders/0123abcd');
@@ -178,6 +242,28 @@ test('Foundation errors keep their code, the backend trace id and the retry time
   assert.strictEqual(error.code, 'Backend.RateLimited');
 });
 
+test('more error answers: body trace id, Retry-After on 503, problem+json, and no Bff codes from the backend', async () => {
+  const { transport, event } = setup([
+    new Response(JSON.stringify({ code: 'Orders.Busy', traceId: '0af7651916cd43dd8448eb211c80319c' }), { status: 503, headers: { 'content-type': 'application/problem+json', 'retry-after': '12' } }),
+    Response.json({ code: 'Bff.RouteRejected' }, { status: 400 }),
+  ]);
+  let error = await rejected(transport.upstream(event, '/orders/0123abcd'));
+  assert.deepEqual([error.code, error.status, error.retryAfterSeconds], ['Orders.Busy', 503, 12]);
+  assert.strictEqual((event.locals as { trace: Trace }).trace.backendTraceId, '0af7651916cd43dd8448eb211c80319c', 'adopted from the body');
+  error = await rejected(transport.upstream(event, '/orders/0123abcd'));
+  assert.deepEqual([error.code, error.source], ['Backend.RequestFailed', 'backend'], 'the backend cannot speak for the BFF');
+});
+
+test('the resolved locale must be an allowed one or a region of it', async () => {
+  const { transport, event } = setup([
+    new Response(null, { status: 204, headers: { 'x-resolved-locale': 'de-DE', 'x-resolved-timezone': 'Europe/Berlin' } }),
+    new Response(null, { status: 204, headers: { 'x-resolved-locale': 'fr-FR' } }),
+  ]);
+  await transport.upstream(event, '/orders/0123abcd');
+  const error = await rejected(transport.upstream(event, '/orders/0123abcd'));
+  assert.strictEqual(error.code, 'Bff.InvalidBackendResponse');
+});
+
 test('malformed answers fail closed with 502; an unreachable backend answers 503', async () => {
   const { transport, event } = setup([
     new Response('{not json', { headers: { 'content-type': 'application/json' } }),
@@ -197,6 +283,8 @@ test('malformed answers fail closed with 502; an unreachable backend answers 503
     }),
   );
   assert.strictEqual(timeout.code, 'Bff.BackendUnavailable');
+  const stalled = setup(() => new Response(new ReadableStream({ start: () => undefined }), { headers: { 'content-type': 'application/json' } }), { timeoutMs: 20 });
+  assert.strictEqual((await rejected(stalled.transport.upstream(stalled.event, '/orders/0123abcd'))).code, 'Bff.BackendUnavailable', 'a body that stalls after the headers');
 });
 
 test('errorResponse answers the JSON envelope with the visible trace id', async () => {

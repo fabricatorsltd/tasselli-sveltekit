@@ -146,17 +146,30 @@ export function createHandle(options: HandleOptions): Handle {
       return finish(event, policy, answer);
     }
 
+    // Sub-requests (event.fetch from a load) are built by SvelteKit itself and carry no Host header.
     const host = options.hostCheck === 'url' ? new URL(event.request.url).host : event.request.headers.get('host');
-    if (host !== new URL(settings.publicOrigin).host) {
+    if (!event.isSubRequest && host !== new URL(settings.publicOrigin).host) {
       return finish(event, policy, new Response(null, { status: 421 }));
     }
 
+    let rendered = false;
     const render = async (request: Request, uiLocale: string | undefined) => {
-      const sources = options.presentation?.sources?.(event, { uiLocale, settings }) ?? [
-        { source: 'ui', locale: uiLocale },
-        { source: 'browser', timeZone: event.cookies.get(timeZoneCookie) },
-      ];
-      const presentation = presentationFor(settings.presentation, sources);
+      rendered = true;
+      let presentation: ResolvedPresentation;
+      try {
+        const sources = options.presentation?.sources?.(event, { uiLocale, settings }) ?? [
+          { source: 'ui', locale: uiLocale },
+          { source: 'browser', timeZone: event.cookies.get(timeZoneCookie) },
+        ];
+        presentation = presentationFor(settings.presentation, sources);
+      } catch (failure) {
+        const traceId = visibleTraceId(locals.trace) ?? 'unknown';
+        console.error(`[trace ${traceId}] Presentation failed`, failure);
+        const answer = isApi(event.url.pathname)
+          ? errorResponse(failure, event)
+          : new Response(errorPage(500, traceId), { status: 500, headers: { 'content-type': 'text/html; charset=utf-8' } });
+        return finish(event, policy, answer);
+      }
       locals.presentation = presentation;
       let markup: PageMarkup | undefined;
       const response = await resolve(request === event.request ? event : { ...event, request }, {
@@ -173,7 +186,11 @@ export function createHandle(options: HandleOptions): Handle {
       return finish(event, policy, response, presentation);
     };
 
-    if (options.paraglide) return options.paraglide.middleware(event.request, ({ request, locale }) => render(request, locale));
+    if (options.paraglide) {
+      const response = await options.paraglide.middleware(event.request, ({ request, locale }) => render(request, locale));
+      // The middleware answers some requests itself (a locale redirect); they get the same headers.
+      return rendered ? response : finish(event, policy, response);
+    }
     return render(event.request, event.cookies.get(localeCookie));
   };
 }

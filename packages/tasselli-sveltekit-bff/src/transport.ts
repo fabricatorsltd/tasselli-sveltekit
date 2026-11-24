@@ -113,9 +113,18 @@ const localePattern = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,4}$/;
 const zonePattern = /^[A-Za-z0-9_+\-/]{1,64}$/;
 const idempotencyKeyPattern = /^[A-Za-z0-9_-]{16,128}$/;
 
-/** Whether a path is safe to append to the backend origin: absolute, no empty or dot segments, no query. */
+// Headers neither strategies nor product code may send: transport and hop-by-hop headers. Product code may not send
+// browser-style authority either (cookies, Authorization, Host, forwarding); only Kit strategies set cookies.
+const hopByHop = new Set(['host', 'content-length', 'transfer-encoding', 'connection', 'keep-alive', 'upgrade', 'te', 'trailer', 'proxy-connection']);
+const authority = new Set(['cookie', 'authorization', 'proxy-authorization', 'forwarded', 'x-real-ip', 'true-client-ip', 'cf-connecting-ip']);
+const forbiddenForProduct = (name: string) => hopByHop.has(name) || authority.has(name) || name.startsWith('x-forwarded-');
+
+/**
+ * Whether a path is safe to append to the backend origin: absolute, no empty or dot segments, no query, and no
+ * encoded slash, backslash, NUL or percent, which a decoding proxy in front of the backend could turn into traversal.
+ */
 function safePath(path: string): boolean {
-  if (!pathPattern.test(path) || path.includes('//')) return false;
+  if (!pathPattern.test(path) || path.includes('//') || /%(?:2f|5c|00|25)/i.test(path)) return false;
   return !path.split('/').some((segment) => /^(?:\.|%2e){1,2}$/i.test(segment));
 }
 
@@ -154,6 +163,8 @@ export function createTransport(options: TransportOptions): Transport {
     }
   }
   const passed = new Set((options.responseHeaders ?? defaultResponseHeaders).map((name) => name.toLowerCase()));
+  // Every header the transport may set, whether or not it does on a given request.
+  const kitOwned = new Set([...Object.values(names), idempotencyHeader, 'accept', 'origin', 'content-type'].map((name) => name.toLowerCase()));
   const send = options.send ?? defaultSend(options.config);
   const timeoutMs = options.timeoutMs ?? 30_000;
   const presentation =
@@ -188,32 +199,32 @@ export function createTransport(options: TransportOptions): Transport {
     if (locale && localePattern.test(locale)) headers.set(names.locale, locale);
     if (timeZone && zonePattern.test(timeZone)) headers.set(names.timeZone, timeZone);
     const hasBody = request.body !== undefined || request.rawBody !== undefined;
+    if (hasBody && method === 'GET') throw new TypeError('A GET request cannot carry a body.');
     if (hasBody || (method !== 'GET' && !route.bodyless)) headers.set('Content-Type', request.contentType ?? 'application/json');
     if (request.idempotencyKey !== undefined && route.idempotent) {
       if (!idempotencyKeyPattern.test(request.idempotencyKey)) throw new AppError('Bff.InvalidRequest', 400);
       headers.set(idempotencyHeader, request.idempotencyKey);
     }
-    const kitHeaders = new Set([...headers.keys()]);
     for (const [name, value] of new Headers(request.headers)) {
-      if (kitHeaders.has(name)) throw new TypeError(`Strategy header "${name}" would replace a Kit header.`);
+      if (kitOwned.has(name) || hopByHop.has(name)) throw new TypeError(`Strategy header "${name}" is owned by the Kit transport.`);
       headers.set(name, value);
     }
-    const reserved = new Set([...headers.keys()]);
+    const strategy = new Set(new Headers(request.headers).keys());
     for (const [name, value] of new Headers(options.extraHeaders?.(event, { method, path, query, route }) ?? undefined)) {
-      if (reserved.has(name)) throw new TypeError(`extraHeaders cannot replace the header "${name}".`);
+      if (kitOwned.has(name) || strategy.has(name) || forbiddenForProduct(name)) throw new TypeError(`extraHeaders cannot set the header "${name}".`);
       headers.set(name, value);
     }
 
     let target: Upstream;
     let response: Response;
+    const signal = AbortSignal.timeout(timeoutMs);
+    // Raced with the timeout too, so a send port that ignores the signal cannot hold the request or its body.
+    const aborted = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    aborted.catch(() => undefined);
     try {
       target = send(event);
       const url = new URL(path + query, target.origin);
       if (url.origin !== new URL(target.origin).origin || url.pathname !== path) throw new AppError('Bff.RouteRejected', 404);
-      const signal = AbortSignal.timeout(timeoutMs);
-      // Raced with the timeout too, so a send port that ignores the signal cannot hold the request.
-      const aborted = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
-      aborted.catch(() => undefined);
       response = await Promise.race([
         target.fetch(url, {
           method,
@@ -234,10 +245,13 @@ export function createTransport(options: TransportOptions): Transport {
       const backendTraceId = [response.headers.get('x-fabricators-traceid')].find(isTraceId);
       const resolvedLocale = response.headers.get('x-resolved-locale');
       const resolvedZone = response.headers.get('x-resolved-timezone');
-      if ((resolvedLocale !== null && !localePattern.test(resolvedLocale)) || (resolvedZone !== null && !zonePattern.test(resolvedZone))) {
+      // The backend may resolve a locale to a region of an allowed one (de to de-DE), never to another language.
+      const allowedLocale = (value: string) =>
+        localePattern.test(value) && settings.presentation.locales.some((locale) => value === locale || value.toLowerCase().startsWith(`${locale.toLowerCase()}-`));
+      if ((resolvedLocale !== null && !allowedLocale(resolvedLocale)) || (resolvedZone !== null && !zonePattern.test(resolvedZone))) {
         throw new AppError('Bff.InvalidBackendResponse', 502);
       }
-      const text = await response.text();
+      const text = await Promise.race([response.text(), aborted]);
       let data: unknown = null;
       if (text && /^application\/(?:[\w.+-]+\+)?json\b/i.test(response.headers.get('content-type') ?? '')) {
         try {
@@ -248,7 +262,8 @@ export function createTransport(options: TransportOptions): Transport {
       }
       if (response.status >= 400) {
         const body = (data && typeof data === 'object' ? data : {}) as { code?: unknown; isSuccess?: unknown; error?: { code?: unknown }; traceId?: unknown; params?: unknown };
-        const named = (value: unknown) => (typeof value === 'string' && codePattern.test(value) ? value : undefined);
+        // Bff.* codes are decisions of the BFF itself; a backend cannot answer with one.
+        const named = (value: unknown) => (typeof value === 'string' && codePattern.test(value) && !value.startsWith('Bff.') ? value : undefined);
         const code =
           named(body.code) ??
           (body.isSuccess === false ? named(body.error?.code) : undefined) ??
@@ -260,6 +275,15 @@ export function createTransport(options: TransportOptions): Transport {
       }
       const browser = new Headers();
       for (const [name, value] of response.headers) if (passed.has(name)) browser.set(name, value);
+      // A Location naming the backend would disclose its origin to the browser; it stays in upstreamHeaders only.
+      const location = browser.get('location');
+      if (location !== null) {
+        try {
+          if (new URL(location, target!.origin).origin === new URL(target!.origin).origin) browser.delete('location');
+        } catch {
+          browser.delete('location');
+        }
+      }
       return { status: response.status, data: data as T, headers: browser, upstreamHeaders: response.headers };
     } catch (error) {
       if (error instanceof AppError) throw error;
