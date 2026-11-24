@@ -1,7 +1,7 @@
 {
   "name": "@fabricatorsltd/tasselli-sveltekit-presentation",
   "version": "0.1.0",
-  "description": "Isomorphic time and locale formatting and request presentation resolution for SvelteKit products on the Fabricators Foundation.",
+  "description": "Isomorphic time and locale formatting, request presentation resolution, accessibility preferences and device preference helpers for SvelteKit products on the Fabricators Foundation.",
   "license": "MPL-2.0",
   "type": "module",
   "sideEffects": false,
@@ -36,6 +36,16 @@
       "svelte": "./dist/presentation.js",
       "default": "./dist/presentation.js"
     },
+    "./accessibility": {
+      "types": "./dist/accessibility.d.ts",
+      "svelte": "./dist/accessibility.js",
+      "default": "./dist/accessibility.js"
+    },
+    "./prefs": {
+      "types": "./dist/prefs.d.ts",
+      "svelte": "./dist/prefs.js",
+      "default": "./dist/prefs.js"
+    },
     "./client": {
       "types": "./dist/client.d.ts",
       "svelte": "./dist/client.js",
@@ -48,7 +58,9 @@
       "./time": "workers-safe",
       "./locale": "workers-safe",
       "./presentation": "workers-safe",
-      "./client": "workers-safe"
+      "./client": "workers-safe",
+      "./accessibility": "workers-safe",
+      "./prefs": "workers-safe"
     },
     "foundation": {
       "presentation": ">=0.22.0"
