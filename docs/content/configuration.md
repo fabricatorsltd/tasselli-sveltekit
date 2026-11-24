@@ -46,7 +46,7 @@ Names below follow the prefix, `APP_` by default (`envPrefix` must be upper case
 | `DEFAULT_LOCALE` | `presentation.baseLocale` | yes | one of the locales |
 | `SUPPORTED_TIMEZONES` | `presentation.timeZones` | no | comma-separated IANA zones, at most 500; absent allows every zone |
 | `DEFAULT_TIMEZONE` | `presentation.defaultTimeZone` | no | IANA zone, default `UTC`; must be listed when `SUPPORTED_TIMEZONES` is set |
-| `PROVIDERS` | `providers` | no | comma-separated provider ids (`[a-z][a-z0-9-]*`) |
+| `PROVIDERS` | `providers` | no | comma-separated provider ids: a lower-case letter, then up to 31 lower-case letters, digits or `-` |
 
 Read only with `sealedContext: true` (the sealed context store, a later release):
 

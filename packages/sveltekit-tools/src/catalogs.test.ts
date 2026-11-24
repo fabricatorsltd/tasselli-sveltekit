@@ -42,8 +42,7 @@ test('placeholders must be valid and agree with the base locale', () => {
     'CatalogPlaceholder it a.hello',
     'CatalogPlaceholderMismatch de a.hello',
     'CatalogPlaceholderMismatch de a.items',
-    'CatalogMissingKey it a.hello',
-  ]);
+  ], 'an invalid value is reported once, not also as missing');
 });
 
 test('values are non-empty plain text', () => {
@@ -90,6 +89,13 @@ test('file names are locales; required locales are present; broken JSON is repor
     'CatalogJson en',
   ]);
   assert.deepEqual(summary(checkCatalogs({ en: '[]' })), ['CatalogJson en']);
+});
+
+test('a missing base locale, an empty set and case-variant locales are reported', () => {
+  assert.deepEqual(summary(checkCatalogs({ de: json({ 'a.one': 'Eins' }) }, { baseLocale: 'en' })), ['CatalogMissingLocale en']);
+  assert.deepEqual(summary(checkCatalogs({})), ['CatalogMissingLocale']);
+  assert.deepEqual(summary(checkCatalogs({ 'en-US': json({}), 'en-us': json({}) })), ['CatalogLocale en-us']);
+  assert.deepEqual(summary(checkCatalogs({ en: json({ 'a.items': [{ ...plural[0], junk: true }] }) })), ['CatalogVariant en a.items'], 'no extra members');
 });
 
 test('checkCatalogDirectory reads {locale}.json files', async () => {

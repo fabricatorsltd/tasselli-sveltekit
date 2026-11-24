@@ -10,7 +10,9 @@ export interface RequireMessagesOptions {
  * import that resolves to nothing (`IMPORT_IS_UNDEFINED`), and the call would throw at runtime.
  */
 export function requireMessages(options: RequireMessagesOptions = {}): Plugin {
-  const messages = options.messages ?? /paraglide\/[^'"]*messages/;
+  // Cloned without the g and y flags, so test() keeps no state between logs.
+  const source = options.messages ?? /paraglide\/[^'"]*messages/;
+  const messages = new RegExp(source.source, source.flags.replace(/[gy]/g, ''));
   return {
     name: 'kit-require-messages',
     onLog(_level, log) {

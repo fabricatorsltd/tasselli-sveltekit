@@ -56,15 +56,21 @@ const issues = await checkCatalogDirectory('messages', { namespace: 'app', local
 
 | Kind | What |
 | --- | --- |
-| `text` | Markup text, including string literals rendered in `{...}` (also both branches of `a ? 'x' : 'y'` and `a ?? 'x'`) |
+| `text` | Markup text, including string literals rendered in `{...}` or `{@html ...}` (also both branches of `a ? 'x' : 'y'` and `a ?? 'x'`) |
 | `attribute` | Literal values of user-visible attributes and props: `title`, `placeholder`, `alt`, `label`, `aria-label`, `aria-description`, `aria-placeholder`, `aria-roledescription`, `aria-valuetext` |
-| `sink` | String literals passed to UI sinks: `alert`, `confirm`, `prompt` and SvelteKit's `error(status, message)` by default, plus the product's own (`toast`, `notify`, ...) |
+| `sink` | String literals passed to UI sinks, in scripts and in template expressions (event handlers, `{@const}`, `{@render}`, `{@attach}`): `alert`, `confirm`, `prompt` and SvelteKit's `error(status, message)` by default, plus the product's own (`toast`, `notify`, ...). A `window.`, `globalThis.` or `this.` prefix is ignored when matching |
 | `heuristic` | Other script strings that look like a listed language, only when `languages` is set |
 
 Text that contains no letter (symbols, numbers, punctuation) is never copy. Text inside `code`, `kbd`, `pre` and
 `samp`, catalog calls such as `{m['app.title']()}`, object keys, import paths and SvelteKit placeholders such as
 `%sveltekit.body%` are not reported. Generated and installed code (`node_modules`, `.svelte-kit`, `build`, `dist`,
-`paraglide`, `generated`), declaration files and test files are skipped.
+`paraglide`, `generated`), directories whose name starts with a dot, declaration files and test files are skipped.
+Only `.svelte`, `.html` and JavaScript or TypeScript files can be scanned; another extension in `extensions` is an
+error.
+
+Not covered: the `value` attribute (it mostly carries data, so `<input type="submit" value="...">` and `<textarea>`
+content are not reported), `<meta content>` and text built at runtime from variables. Keep those in the catalogs by
+review.
 
 Options:
 
@@ -79,8 +85,8 @@ Options:
 | `words` | none | Extra word lists by language, for example `{ de: ['speichern', 'abbrechen'] }` with `languages: ['de']` |
 | `extensions`, `ignoreDirectories` | see above | File selection |
 
-Silence one line with a comment that contains `kit-text-ignore` on the same line, or `kit-text-ignore-next-line` on
-the line before:
+Silence one line with a comment (`//`, `/*` or `<!--`) that contains `kit-text-ignore` on the same line, or
+`kit-text-ignore-next-line` on the line before. The marker outside a comment has no effect:
 
 ```svelte
 <span class="brand">Fabricators</span> <!-- kit-text-ignore -->
@@ -93,8 +99,10 @@ npx sveltekit-tools text [paths...]            # exit 1 when text is found
 npx sveltekit-tools catalogs [directories...]  # exit 1 when a catalog has issues
 ```
 
-Both commands read `sveltekit-tools.config.js` from the working directory when present (or the file given with
-`--config`):
+Both commands read `sveltekit-tools.config.js` or `sveltekit-tools.config.mjs` from the working directory when
+present, or the file given with `--config <file>` (or `--config=<file>`). The file is an ES module: use `.mjs` in a
+package without `"type": "module"`. A relative `text.root` and the paths on the command line resolve against the
+working directory.
 
 ```js
 // sveltekit-tools.config.js

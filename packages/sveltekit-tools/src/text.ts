@@ -62,7 +62,7 @@ export const textGuardDefaults = Object.freeze({
   skipElements: Object.freeze(['code', 'kbd', 'pre', 'samp', 'script', 'style']),
   sinks: Object.freeze<Sink[]>(['alert', 'confirm', 'prompt', { callee: 'error', arguments: [1] }]),
   // SvelteKit template placeholders such as %sveltekit.body% and %lang%.
-  allow: Object.freeze<(string | RegExp)[]>([/%[\w.-]+%/g]),
+  allow: Object.freeze<(string | RegExp)[]>([/%[\w.-]+%/]),
 });
 
 /** Built-in word lists for the heuristic, with the letters that mark the language on their own. */
@@ -81,8 +81,13 @@ export const wordLists: Readonly<Record<string, { words: readonly string[]; lett
   },
 });
 
-const ignoreMarker = 'kit-text-ignore';
-const ignoreNextMarker = 'kit-text-ignore-next-line';
+// The escape markers count only inside a comment (//, /* or <!--), never in copy that happens to name them.
+const ignoreLine = /(?:\/\/|\/\*|<!--).*\bkit-text-ignore(?!-next-line)\b/;
+const ignoreNextLine = /(?:\/\/|\/\*|<!--).*\bkit-text-ignore-next-line\b/;
+const markupFile = /\.(?:svelte|html)$/;
+const scriptFile = /\.(?:[cm]?[jt]s)$/;
+// Svelte template nodes; anything else reached from the template is an ESTree expression.
+const templateNode = /^(?:Fragment|Text|Comment|Root)$|Tag$|Element$|Block$|Directive$|Attribute$|^Svelte|^Component$/;
 const letter = /\p{L}/u;
 const tsWrapper = '<script lang="ts">';
 
@@ -176,6 +181,13 @@ function renderedStrings(expression: unknown): { text: string; at: number }[] {
 function calleePath(callee: unknown): string | undefined {
   if (!isNode(callee)) return undefined;
   if (callee.type === 'Identifier') return callee.name as string;
+  // window.alert, globalThis.alert and this.toast match the sinks alert and toast.
+  if (
+    callee.type === 'MemberExpression' && !callee.computed && isNode(callee.object) &&
+    (callee.object.type === 'ThisExpression' || (callee.object.type === 'Identifier' && ['window', 'globalThis', 'self'].includes(callee.object.name as string)))
+  ) {
+    return calleePath(callee.property);
+  }
   if (callee.type === 'MemberExpression' && !callee.computed && isNode(callee.property) && callee.property.type === 'Identifier') {
     const object = calleePath(callee.object);
     return object && `${object}.${callee.property.name as string}`;
@@ -242,12 +254,12 @@ function scanMarkup(fragment: unknown, options: Resolved, hits: Hit[]): void {
     for (const node of nodes) {
       if (node.type === 'Text') {
         if (/\S/.test(node.data as string)) {
-          run ??= { at: node.start + ((node.data as string).search(/\S/)), parts: [] };
+          run ??= { at: node.start + Math.max(0, (node.raw as string).search(/\S/)), parts: [] };
           run.parts.push(node.data as string);
         }
         continue;
       }
-      if (node.type === 'ExpressionTag') {
+      if (node.type === 'ExpressionTag' || node.type === 'HtmlTag') {
         for (const { text, at } of renderedStrings(node.expression)) {
           const copy = copyOf(text, options.allow);
           if (copy) hits.push({ at, kind: 'text', text: copy });
@@ -286,15 +298,37 @@ function scanMarkup(fragment: unknown, options: Resolved, hits: Hit[]): void {
   if (isNode(fragment)) visitFragment(fragment.nodes as Node[]);
 }
 
+/** Runs the script checks (sinks, heuristic) over every expression in the template: handlers, tags and blocks. */
+function scanTemplateExpressions(node: unknown, options: Resolved, hits: Hit[]): void {
+  if (Array.isArray(node)) {
+    for (const item of node) scanTemplateExpressions(item, options, hits);
+    return;
+  }
+  if (!isNode(node)) return;
+  if (!templateNode.test(node.type)) {
+    scanScript(node, options, hits);
+    return;
+  }
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'metadata' || key === 'parent' || key === 'loc' || key === 'name_loc') continue;
+    if (typeof value === 'object' && value !== null) scanTemplateExpressions(value, options, hits);
+  }
+}
+
 /** Findings in one file's source. `file` decides the parser: .svelte and .html as markup, anything else as script. */
 export function findUncataloguedTextInSource(source: string, file: string, options: TextGuardOptions = {}): Finding[] {
   const resolved = resolveOptions(options);
-  const markup = /\.(svelte|html)$/.test(file);
+  const markup = markupFile.test(file);
+  if (!markup && !scriptFile.test(file)) throw new Error('only .svelte, .html and JavaScript or TypeScript files can be scanned');
   const offset = markup ? 0 : tsWrapper.length;
-  const text = markup ? source : `${tsWrapper}${source}</script>`;
+  // A script is parsed inside a <script> element; a literal </script in it is masked with a same-length token.
+  const text = markup ? source : `${tsWrapper}${source.replace(/<\/script/gi, '<_script')}</script>`;
   const ast = parse(text, { modern: true }) as unknown as { fragment: unknown; instance: { content: unknown } | null; module: { content: unknown } | null };
   const hits: Hit[] = [];
-  if (markup) scanMarkup(ast.fragment, resolved, hits);
+  if (markup) {
+    scanMarkup(ast.fragment, resolved, hits);
+    scanTemplateExpressions(ast.fragment, resolved, hits);
+  }
   for (const script of [ast.module, ast.instance]) if (script) scanScript(script.content, resolved, hits);
 
   const lines = source.split('\n');
@@ -308,7 +342,7 @@ export function findUncataloguedTextInSource(source: string, file: string, optio
     while (starts[line + 1]! <= at) line++;
     const own = lines[line] ?? '';
     const previous = lines[line - 1] ?? '';
-    if (own.includes(ignoreMarker) || previous.includes(ignoreNextMarker)) continue;
+    if (ignoreLine.test(own) || ignoreNextLine.test(previous)) continue;
     const key = `${at}:${hit.text}`;
     if (seen.has(key)) continue;
     seen.add(key);

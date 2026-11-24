@@ -15,7 +15,7 @@ export interface CliIo {
   err: (line: string) => void;
 }
 
-export const configFileName = 'sveltekit-tools.config.js';
+export const configFileNames = ['sveltekit-tools.config.js', 'sveltekit-tools.config.mjs'];
 
 const usage = `Usage: sveltekit-tools <command> [options]
 
@@ -24,54 +24,68 @@ Commands:
   catalogs [directories...]  Check message catalogs ({locale}.json) in each directory.
 
 Options:
-  --config <file>            Options module (default: ${configFileName} when present).
+  --config <file>            Options module (default: sveltekit-tools.config.js or .mjs when present).
   --help                     Show this help.
 
-The options module default-exports { text, catalogs }: text takes the findUncataloguedText options, catalogs the
-checkCatalogs options plus directories.`;
+The options module is an ES module that default-exports { text, catalogs }: text takes the findUncataloguedText
+options, catalogs the checkCatalogs options plus directories. Exit codes: 0 clean, 1 findings, 2 usage or
+configuration error.`;
 
 async function loadConfig(cwd: string, explicit: string | undefined): Promise<CliConfig> {
-  const file = resolve(cwd, explicit ?? configFileName);
-  if (!explicit && !existsSync(file)) return {};
+  const file = explicit ? resolve(cwd, explicit) : configFileNames.map((name) => resolve(cwd, name)).find((path) => existsSync(path));
+  if (!file) return {};
   const module = (await import(pathToFileURL(file).href)) as { default?: CliConfig };
   return module.default ?? {};
 }
 
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 /** Runs the CLI and returns the exit code: 0 clean, 1 findings, 2 usage or configuration error. */
 export async function run(argv: readonly string[], io: CliIo): Promise<number> {
-  const args = [...argv];
-  if (args.length === 0 || args.includes('--help')) {
-    io.out(usage);
-    return args.length === 0 ? 2 : 0;
-  }
+  const args: string[] = [];
   let configPath: string | undefined;
-  const configIndex = args.indexOf('--config');
-  if (configIndex !== -1) {
-    configPath = args[configIndex + 1];
-    if (!configPath) {
-      io.err('--config needs a file.');
+  let help = false;
+  for (let index = 0; index < argv.length; index++) {
+    const arg = argv[index]!;
+    if (arg === '--help') help = true;
+    else if (arg === '--config') {
+      configPath = argv[++index];
+      if (!configPath) {
+        io.err('--config needs a file.');
+        return 2;
+      }
+    } else if (arg.startsWith('--config=')) configPath = arg.slice('--config='.length);
+    else if (arg.startsWith('-')) {
+      io.err(`Unknown option: ${arg}\n\n${usage}`);
       return 2;
-    }
-    args.splice(configIndex, 2);
+    } else args.push(arg);
+  }
+  if (help) {
+    io.out(usage);
+    return 0;
   }
   const [command, ...rest] = args;
+  if (command !== 'text' && command !== 'catalogs') {
+    if (command) io.err(`Unknown command: ${command}\n`);
+    io.err(usage);
+    return 2;
+  }
   let config: CliConfig;
   try {
     config = await loadConfig(io.cwd, configPath);
   } catch (error) {
-    io.err(`Cannot load the options module: ${error instanceof Error ? error.message : String(error)}`);
+    io.err(`Cannot load the options module: ${message(error)}`);
     return 2;
   }
 
-  if (command === 'text') {
-    const options = { ...config.text, root: config.text?.root ?? io.cwd, ...(rest.length ? { paths: rest } : {}) };
-    const findings = await findUncataloguedText(options);
-    for (const finding of findings) io.out(`${finding.file}:${finding.line}:${finding.column} ${finding.kind}: ${finding.text}`);
-    io.out(`${findings.length} user-visible text(s) outside the catalogs.`);
-    return findings.length ? 1 : 0;
-  }
-
-  if (command === 'catalogs') {
+  try {
+    if (command === 'text') {
+      const root = resolve(io.cwd, config.text?.root ?? '.');
+      const findings = await findUncataloguedText({ ...config.text, root, ...(rest.length ? { paths: rest } : {}) });
+      for (const finding of findings) io.out(`${finding.file}:${finding.line}:${finding.column} ${finding.kind}: ${finding.text}`);
+      io.out(`${findings.length} user-visible text(s) outside the catalogs.`);
+      return findings.length ? 1 : 0;
+    }
     const { directories, ...options } = config.catalogs ?? {};
     const targets = rest.length ? rest : (directories ?? []);
     if (targets.length === 0) {
@@ -88,8 +102,8 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
     }
     io.out(`${count} catalog issue(s).`);
     return count ? 1 : 0;
+  } catch (error) {
+    io.err(message(error));
+    return 2;
   }
-
-  io.err(`Unknown command: ${command}\n\n${usage}`);
-  return 2;
 }

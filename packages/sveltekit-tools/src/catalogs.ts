@@ -121,7 +121,7 @@ function complexMessage(value: unknown[]): Signature {
   const message = value[0] as Record<string, unknown> | undefined;
   rule(
     value.length === 1 && message && typeof message === 'object' && !Array.isArray(message) &&
-      Array.isArray(message.declarations) && Array.isArray(message.selectors) &&
+      Object.keys(message).length === 3 && Array.isArray(message.declarations) && Array.isArray(message.selectors) &&
       message.match !== null && typeof message.match === 'object' && !Array.isArray(message.match),
     'CatalogVariant',
     'A complex message is one object with declarations, selectors and match.',
@@ -173,7 +173,13 @@ function complexMessage(value: unknown[]): Signature {
   return { inputs, selectors: new Set(selectors.map((selector) => plurals.get(selector) ?? selector)) };
 }
 
-function parseCatalog(text: string, locale: string, namespace: string | undefined, issues: CatalogIssue[]): Map<string, Signature> | undefined {
+interface ParsedCatalog {
+  /** Every key present, valid or not, so an invalid value is not also reported as missing. */
+  keys: Set<string>;
+  signatures: Map<string, Signature>;
+}
+
+function parseCatalog(text: string, locale: string, namespace: string | undefined, issues: CatalogIssue[]): ParsedCatalog | undefined {
   let catalog: unknown;
   try {
     catalog = JSON.parse(text);
@@ -191,8 +197,10 @@ function parseCatalog(text: string, locale: string, namespace: string | undefine
     seen.add(member);
   }
   const signatures = new Map<string, Signature>();
+  const keys = new Set<string>();
   for (const [key, value] of Object.entries(catalog as Record<string, unknown>)) {
     if (key === '$schema' && typeof value === 'string') continue;
+    keys.add(key);
     try {
       rule(keyPattern.test(key), 'CatalogKey', 'Message key is not dot-separated letters, digits, _ and -.');
       rule(!namespace || key.startsWith(`${namespace}.`), 'CatalogKey', `Message key is outside the ${namespace} namespace.`);
@@ -204,7 +212,7 @@ function parseCatalog(text: string, locale: string, namespace: string | undefine
       issues.push({ code: error.code, locale, key, message: error.message });
     }
   }
-  return signatures;
+  return { keys, signatures };
 }
 
 const same = (left: Set<string>, right: Set<string>) => left.size === right.size && [...left].every((value) => right.has(value));
@@ -213,28 +221,37 @@ const same = (left: Set<string>, right: Set<string>) => left.size === right.size
 export function checkCatalogs(files: Readonly<Record<string, string>>, options: CatalogCheckOptions = {}): CatalogIssue[] {
   const issues: CatalogIssue[] = [];
   const found = Object.keys(files).sort();
+  if (found.length === 0 && !options.locales?.length) {
+    issues.push({ code: 'CatalogMissingLocale', message: 'No catalog files were found.' });
+  }
+  const lowerCase = new Set<string>();
   for (const locale of found) {
     if (!localePattern.test(locale)) issues.push({ code: 'CatalogLocale', locale, message: 'Catalog file name is not a locale tag.' });
+    else if (lowerCase.has(locale.toLowerCase())) issues.push({ code: 'CatalogLocale', locale, message: 'Another catalog has the same locale in a different case.' });
+    lowerCase.add(locale.toLowerCase());
   }
-  for (const locale of options.locales ?? []) {
+  for (const locale of new Set([...(options.locales ?? []), ...(options.baseLocale ? [options.baseLocale] : [])])) {
     if (!found.includes(locale)) issues.push({ code: 'CatalogMissingLocale', locale, message: 'The catalog for this locale is missing.' });
   }
-  const parsed = new Map<string, Map<string, Signature>>();
+  const parsed = new Map<string, ParsedCatalog>();
   for (const locale of found) {
-    const signatures = parseCatalog(files[locale]!, locale, options.namespace, issues);
-    if (signatures) parsed.set(locale, signatures);
+    const catalog = parseCatalog(files[locale]!, locale, options.namespace, issues);
+    if (catalog) parsed.set(locale, catalog);
   }
-  const reference = [options.baseLocale, ...(options.locales ?? []), ...found].find((locale) => locale && parsed.has(locale));
-  if (!reference) return issues;
-  const keys = new Set([...parsed.values()].flatMap((signatures) => [...signatures.keys()]));
-  for (const [locale, signatures] of parsed) {
+  const keys = new Set([...parsed.values()].flatMap((catalog) => [...catalog.keys]));
+  for (const [locale, catalog] of parsed) {
     for (const key of [...keys].sort()) {
-      if (!signatures.has(key)) issues.push({ code: 'CatalogMissingKey', locale, key, message: 'Message is missing in this locale.' });
+      if (!catalog.keys.has(key)) issues.push({ code: 'CatalogMissingKey', locale, key, message: 'Message is missing in this locale.' });
     }
+  }
+  // Placeholders are compared with the base locale only when it was parsed; a missing base is already an issue.
+  const reference = options.baseLocale ?? [...(options.locales ?? []), ...found].find((locale) => parsed.has(locale));
+  const base = reference ? parsed.get(reference) : undefined;
+  if (!base) return issues;
+  for (const [locale, { signatures }] of parsed) {
     if (locale === reference) continue;
-    const base = parsed.get(reference)!;
     for (const [key, signature] of signatures) {
-      const expected = base.get(key);
+      const expected = base.signatures.get(key);
       if (!expected) continue;
       const selectorsAgree = signature.selectors === null || expected.selectors === null || same(signature.selectors, expected.selectors);
       if (!same(signature.inputs, expected.inputs) || !selectorsAgree) {

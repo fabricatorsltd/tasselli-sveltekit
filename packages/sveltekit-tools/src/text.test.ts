@@ -69,6 +69,8 @@ test('escape comments silence one line', () => {
   assert.deepEqual(scan(source, 'Page.svelte'), ['1:4 text Visible', '5:4 text Visible again']);
   const script = ["alert('Shown');", "alert('Hidden'); // kit-text-ignore"].join('\n');
   assert.deepEqual(scan(script, 'notify.ts'), ['1:7 sink Shown']);
+  assert.deepEqual(scan('<p>See kit-text-ignore in the docs</p>', 'Docs.svelte'), ['1:4 text See kit-text-ignore in the docs'], 'only a comment silences');
+  assert.deepEqual(scan('<p>Kept</p> <!-- kit-text-ignore-next-line -->\n<p>Dropped</p>', 'Page.svelte'), ['1:4 text Kept'], 'next-line does not silence its own line');
 });
 
 test('script strings are copy when passed to a UI sink', () => {
@@ -88,6 +90,36 @@ test('script strings are copy when passed to a UI sink', () => {
     '6:15 sink Saved items',
     '7:17 sink Failed',
   ]);
+});
+
+test('expressions in the template are checked too: handlers, tags and blocks', () => {
+  const source = [
+    "<button onclick={() => alert('Saved')}>{m['app.save']()}</button>",
+    "{@html '<b>Hello</b>'}",
+    "{@render row(toast('Rendered'))}",
+    "<div {@attach tooltip('Hint')}></div>",
+    "{#each items as item}{@const label = toast('Each')}{label}{/each}",
+  ].join('\n');
+  assert.deepEqual(scan(source, 'Page.svelte', { sinks: ['toast', 'tooltip'] }), [
+    '1:30 sink Saved',
+    '2:8 text <b>Hello</b>',
+    '3:20 sink Rendered',
+    '4:23 sink Hint',
+    '5:44 sink Each',
+  ]);
+  assert.deepEqual(scan("{#if ok}{@const t = 'Salva tutto'}{t}{/if}", 'Page.svelte', { languages: ['it'] }), ['1:21 heuristic Salva tutto']);
+});
+
+test('window., globalThis. and this. reach the same sinks', () => {
+  assert.deepEqual(scan("window.alert('A'); globalThis.alert('B'); this.toast('C');", 'x.ts', { sinks: ['toast'] }), ['1:14 sink A', '1:37 sink B', '1:54 sink C']);
+});
+
+test('a script containing a literal </script> still parses, with positions unchanged', () => {
+  assert.deepEqual(scan("const tag = '<script>x</script>';\nalert('After');", 'jsonld.ts'), ['2:7 sink After']);
+});
+
+test('only supported file types are scanned', () => {
+  assert.throws(() => findUncataloguedTextInSource('# Title', 'notes.md'), /only \.svelte, \.html/);
 });
 
 test('script sinks are found inside .svelte files, with positions in the file', () => {

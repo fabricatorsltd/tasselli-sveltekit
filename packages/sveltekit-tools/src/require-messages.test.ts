@@ -50,4 +50,8 @@ test('existing messages and other undefined imports pass', async () => {
   onLog.call(context, 'warn', { code: 'CIRCULAR_DEPENDENCY', message: 'paraglide/messages.js' });
   assert.deepEqual(errors, []);
   assert.throws(() => onLog.call(context, 'warn', { code: 'IMPORT_IS_UNDEFINED', message: '"y" is not exported by "src/lib/paraglide/messages/en.js"' }));
+  const custom = requireMessages({ messages: /i18n\/messages/g }).onLog as typeof onLog;
+  const warning = { code: 'IMPORT_IS_UNDEFINED', message: '"z" is not exported by "src/i18n/messages.js"' };
+  assert.throws(() => custom.call(context, 'warn', warning));
+  assert.throws(() => custom.call(context, 'warn', warning), undefined, undefined, 'a g flag keeps no state between logs');
 });

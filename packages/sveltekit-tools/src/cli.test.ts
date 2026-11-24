@@ -46,11 +46,21 @@ test('the options module configures both commands', async () => {
   assert.include(out.join('\n'), `messages/de.json app.title: CatalogMissingKey`);
 });
 
+test('--config=file is accepted', async () => {
+  const { io } = await workspace({ 'src/a.svelte': '<p>Acme</p>\n', 'tools.mjs': "export default { text: { allow: ['Acme'] } };\n" });
+  assert.strictEqual(await run(['text', '--config=tools.mjs'], io), 0);
+  assert.strictEqual(await run(['text'], io), 1);
+});
+
 test('usage errors exit 2', async () => {
   const { io, err, out } = await workspace({});
   assert.strictEqual(await run([], io), 2);
-  assert.include(out.join('\n'), 'Usage: sveltekit-tools');
+  assert.include(err.join('\n'), 'Usage: sveltekit-tools');
   assert.strictEqual(await run(['--help'], io), 0);
+  assert.include(out.join('\n'), 'Usage: sveltekit-tools');
+  assert.strictEqual(await run(['text', '--verbose'], io), 2, 'unknown option');
+  assert.strictEqual(await run(['text', 'missing-directory'], io), 2, 'a path that does not exist');
+  assert.strictEqual(await run(['catalogs', 'missing-directory'], io), 2);
   assert.strictEqual(await run(['lint'], io), 2);
   assert.strictEqual(await run(['catalogs'], io), 2);
   assert.strictEqual(await run(['text', '--config'], io), 2);

@@ -14,7 +14,9 @@ Build time only (Node, dev dependency). Peer dependencies: `svelte`, `vite`.
 | `.` | `requireMessages`, `checkCatalogs`, `checkCatalogDirectory`, `placeholders`, `findUncataloguedText`, `findUncataloguedTextInSource`, `textGuardDefaults`, `wordLists` |
 | bin | `sveltekit-tools text`, `sveltekit-tools catalogs`, options from `sveltekit-tools.config.js` |
 
-`checkCatalogs` requires the same keys in every locale (no partial locales). `findUncataloguedText` reports text in
+`checkCatalogs` requires the same keys in every locale (no partial locales). Compared with the catalog rules it was
+extracted from, keys may contain upper-case letters and there are no size limits (file size, key count, message
+length, variants). `findUncataloguedText` reports text in
 any language; word lists (`it` built in) only add a heuristic for other script strings.
 
 ## 0.1.0-pre.1 (unreleased)
