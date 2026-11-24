@@ -86,6 +86,11 @@
       "svelte": "./dist/elevation.js",
       "default": "./dist/elevation.js"
     },
+    "./ceremonies": {
+      "types": "./dist/ceremonies.d.ts",
+      "svelte": "./dist/ceremonies.js",
+      "default": "./dist/ceremonies.js"
+    },
     "./package.json": "./package.json"
   },
   "fabricators": {
@@ -102,7 +107,8 @@
       "./context/file-store": "node-only",
       "./session": "workers-safe",
       "./csrf": "workers-safe",
-      "./elevation": "workers-safe"
+      "./elevation": "workers-safe",
+      "./ceremonies": "workers-safe"
     },
     "foundation": {
       "trace": ">=0.22.0",

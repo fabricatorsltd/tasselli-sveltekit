@@ -1,0 +1,865 @@
+import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
+import type { KitContext } from './context.ts';
+import type { Elevation } from './elevation.ts';
+import { AppError } from './internal/app-error.ts';
+import { randomToken, sha256Hex } from './internal/crypto.ts';
+import type { BffConfig } from './internal/settings.ts';
+import type { ProviderRegistry } from './providers.ts';
+import { envelopeValue, type SecondFactorPending, type Session, type SessionState } from './session.ts';
+import { visibleTraceId, type TraceLocals } from './trace.ts';
+import { errorResponse, type HttpMethod, type RouteMatcher, type UpstreamOptions, type UpstreamResult } from './transport.ts';
+
+// Authentication ceremonies as BFF operations. A table maps each browser operation to an upstream route with the
+// fields the browser may send; the Kit adds what it holds itself (request ids, the login continuation, challenge
+// ids), keeps proofs in the context, and answers the browser `{ state, value }`. Every write is admitted (Origin,
+// Sec-Fetch-Site, CSRF), carries a client request id and leaves a receipt, so a retry is told apart from a new call.
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The table
+
+/** A browser field: a string, a boolean, or a JSON object (a WebAuthn credential, login information). */
+export type FieldRule =
+  | { readonly type: 'text'; readonly max: number; readonly pattern?: RegExp; readonly optional?: boolean }
+  | { readonly type: 'flag'; readonly optional?: boolean }
+  | { readonly type: 'object'; readonly maxBytes: number; readonly optional?: boolean };
+
+export const field = Object.freeze({
+  text: (max: number, options: { pattern?: RegExp; optional?: boolean } = {}): FieldRule => Object.freeze({ type: 'text', max, ...options }),
+  flag: (options: { optional?: boolean } = {}): FieldRule => Object.freeze({ type: 'flag', ...options }),
+  object: (maxBytes: number, options: { optional?: boolean } = {}): FieldRule => Object.freeze({ type: 'object', maxBytes, ...options }),
+});
+
+/**
+ * - `login`: a login step; the answer goes through `session.establishSession`.
+ * - `start`: a ceremony start; its challenge id stays in the context and the answer carries `state: null`.
+ * - `write`: any other write; `read`: a GET.
+ * - `oidc-begin`: a product route that starts an OIDC login and answers the authorization URL.
+ * - `sign-out`, `revoke-all`, `revoke-others`: the session functions of `/session` and `/elevation`.
+ */
+export type CeremonyKind = 'login' | 'start' | 'write' | 'read' | 'oidc-begin' | 'sign-out' | 'revoke-all' | 'revoke-others';
+
+export interface CeremonyEntry {
+  readonly kind: CeremonyKind;
+  /** `anonymous`: a bound browser, no session needed (the login routes); `session`: a signed-in person. */
+  readonly access: 'anonymous' | 'session';
+  /** The upstream method. A DELETE entry also accepts a DELETE from the browser; a GET entry is a read. */
+  readonly method: 'GET' | 'POST' | 'DELETE';
+  /** The upstream path; a `{name}` segment takes the browser field `name`. Empty for the session functions. */
+  readonly path: string;
+  /** The fields the browser may send; anything else answers 400 `Bff.InvalidInput`. */
+  readonly fields: Readonly<Record<string, FieldRule>>;
+  /** A backend request id the Kit adds: `step` keeps it across 5xx, lost answers and 409 Conflict; `once` is new on every send. */
+  readonly requestId?: 'step' | 'once';
+  /** Adds the continuation of the pending second factor. */
+  readonly continuation?: boolean;
+  /** Keeps the challenge id of the answer under this name (`start`). */
+  readonly holds?: string;
+  /** Adds the challenge id kept under this name. */
+  readonly uses?: string;
+  /** The challenge is single use: it is dropped before the send, so a failure needs a new start. */
+  readonly consume?: boolean;
+  /** `proof`: a held step-up proof goes in the step-up header; `begin`: the same, for an enrollment whose completion sends none. */
+  readonly stepUp?: 'proof' | 'begin';
+  /** The answer is a step-up proof, held by the Kit and never sent to the browser. */
+  readonly proof?: boolean;
+  /** The answer holds a secret: it is delivered once and a replay answers 409 `Bff.OneTimeResponseAlreadyDelivered`. */
+  readonly oneTime?: boolean;
+  /** The answer members passed to the browser as `value`, or `value` for the whole answer; none by default. */
+  readonly answer?: readonly string[] | 'value';
+  /** The answer is a Foundation result envelope. Defaults to true, and to false for `oidc-begin`. */
+  readonly envelope?: boolean;
+  /** The provider an `oidc-begin` entry starts. */
+  readonly provider?: string;
+}
+
+const identity = '/auth/identity';
+const loginInformation = field.object(4096, { optional: true });
+const loginContext = field.object(4096, { optional: true });
+const persistent = field.flag({ optional: true });
+const credential = field.object(60_000);
+const code = field.text(64);
+const token = field.text(4096);
+const secret = field.text(4096);
+const segment = /^[A-Za-z0-9._~-]{1,512}$/;
+
+const entry = (value: CeremonyEntry): CeremonyEntry => Object.freeze({ ...value, fields: Object.freeze({ ...value.fields }) });
+
+/** The Foundation 0.28 identity routes (`/auth/identity/*`, state excluded) and the session functions, by operation path. */
+export const foundationCeremonies: Readonly<Record<string, CeremonyEntry>> = Object.freeze({
+  '/login/password': entry({
+    kind: 'login',
+    access: 'anonymous',
+    method: 'POST',
+    path: `${identity}/login/browser/password`,
+    fields: { login: field.text(256), password: secret, persistent, context: loginContext, loginInformation },
+    requestId: 'step',
+  }),
+  '/login/second-factor/totp': entry({
+    kind: 'login',
+    access: 'anonymous',
+    method: 'POST',
+    path: `${identity}/login/browser/second-factor/totp`,
+    fields: { code, loginInformation },
+    continuation: true,
+    requestId: 'step',
+  }),
+  '/login/second-factor/recovery': entry({
+    kind: 'login',
+    access: 'anonymous',
+    method: 'POST',
+    path: `${identity}/login/browser/second-factor/recovery`,
+    fields: { code, loginInformation },
+    continuation: true,
+    requestId: 'step',
+  }),
+  '/login/second-factor/passkey': entry({
+    kind: 'start',
+    access: 'anonymous',
+    method: 'POST',
+    path: `${identity}/login/browser/second-factor/passkey`,
+    fields: {},
+    continuation: true,
+    holds: 'second-factor-passkey',
+    answer: ['publicKey', 'expiresAt'],
+  }),
+  '/login/second-factor/passkey/complete': entry({
+    kind: 'login',
+    access: 'anonymous',
+    method: 'POST',
+    path: `${identity}/login/browser/second-factor/passkey/complete`,
+    fields: { credential, loginInformation },
+    continuation: true,
+    uses: 'second-factor-passkey',
+    consume: true,
+    requestId: 'step',
+  }),
+  '/login/passkey': entry({
+    kind: 'start',
+    access: 'anonymous',
+    method: 'POST',
+    path: `${identity}/passkey-login/browser/begin`,
+    fields: {},
+    holds: 'passkey-login',
+    answer: ['publicKey', 'expiresAt'],
+  }),
+  '/login/passkey/complete': entry({
+    kind: 'login',
+    access: 'anonymous',
+    method: 'POST',
+    path: `${identity}/passkey-login/browser/complete`,
+    fields: { credential, loginInformation },
+    uses: 'passkey-login',
+    consume: true,
+    requestId: 'once',
+  }),
+  '/login/email-link': entry({ kind: 'write', access: 'anonymous', method: 'POST', path: `${identity}/login/browser/email-link`, fields: { login: field.text(256) } }),
+  '/login/email-link/complete': entry({
+    kind: 'login',
+    access: 'anonymous',
+    method: 'POST',
+    path: `${identity}/login/browser/email-link/complete`,
+    fields: { token, persistent, context: loginContext, loginInformation },
+    requestId: 'step',
+  }),
+  '/login/oidc/complete': entry({
+    kind: 'login',
+    access: 'anonymous',
+    method: 'POST',
+    path: `${identity}/login/browser/oidc/complete`,
+    fields: { persistent, context: loginContext, loginInformation },
+    requestId: 'step',
+  }),
+  '/password-reset/request': entry({ kind: 'write', access: 'anonymous', method: 'POST', path: `${identity}/password-reset/browser/request`, fields: { login: field.text(256) } }),
+  '/password-reset/complete': entry({ kind: 'write', access: 'anonymous', method: 'POST', path: `${identity}/password-reset/browser/complete`, fields: { token, newPassword: secret } }),
+  '/password-policy': entry({ kind: 'read', access: 'anonymous', method: 'GET', path: `${identity}/password-policy`, fields: {}, answer: 'value' }),
+  '/password/change': entry({
+    kind: 'write',
+    access: 'session',
+    method: 'POST',
+    path: `${identity}/password`,
+    fields: { currentPassword: secret, newPassword: secret },
+    answer: ['restrictionLifted', 'otherSessionsRevoked'],
+  }),
+  '/reauthentication/password': entry({ kind: 'write', access: 'session', method: 'POST', path: `${identity}/reauthentication/password`, fields: { password: secret }, proof: true }),
+  '/step-up/totp': entry({ kind: 'start', access: 'session', method: 'POST', path: `${identity}/step-up/totp`, fields: {}, holds: 'step-up-totp', answer: ['expiresAt'] }),
+  '/step-up/totp/complete': entry({ kind: 'write', access: 'session', method: 'POST', path: `${identity}/step-up/totp/complete`, fields: { code }, uses: 'step-up-totp', proof: true }),
+  '/step-up/passkey': entry({
+    kind: 'start',
+    access: 'session',
+    method: 'POST',
+    path: `${identity}/step-up/passkey`,
+    fields: {},
+    holds: 'step-up-passkey',
+    answer: ['publicKey', 'expiresAt'],
+  }),
+  '/step-up/passkey/complete': entry({
+    kind: 'write',
+    access: 'session',
+    method: 'POST',
+    path: `${identity}/step-up/passkey/complete`,
+    fields: { credential },
+    uses: 'step-up-passkey',
+    proof: true,
+  }),
+  '/factors': entry({ kind: 'read', access: 'session', method: 'GET', path: `${identity}/factors`, fields: {}, answer: 'value' }),
+  '/factors/totp/enrollment': entry({
+    kind: 'start',
+    access: 'session',
+    method: 'POST',
+    path: `${identity}/factors/totp/enrollment`,
+    fields: { name: field.text(128) },
+    stepUp: 'begin',
+    holds: 'totp-enrollment',
+    oneTime: true,
+    answer: ['sharedSecret', 'provisioningUri', 'expiresAt'],
+  }),
+  '/factors/totp/enrollment/complete': entry({
+    kind: 'write',
+    access: 'session',
+    method: 'POST',
+    path: `${identity}/factors/totp/enrollment/complete`,
+    fields: { code },
+    uses: 'totp-enrollment',
+    answer: ['signInAgainForMfa'],
+  }),
+  '/factors/passkeys/enrollment': entry({
+    kind: 'start',
+    access: 'session',
+    method: 'POST',
+    path: `${identity}/factors/passkeys/enrollment`,
+    fields: {},
+    stepUp: 'begin',
+    holds: 'passkey-enrollment',
+    answer: ['publicKey', 'expiresAt'],
+  }),
+  '/factors/passkeys/enrollment/complete': entry({
+    kind: 'write',
+    access: 'session',
+    method: 'POST',
+    path: `${identity}/factors/passkeys/enrollment/complete`,
+    fields: { credential, name: field.text(128) },
+    uses: 'passkey-enrollment',
+    answer: ['signInAgainForMfa'],
+  }),
+  '/factors/remove': entry({
+    kind: 'write',
+    access: 'session',
+    method: 'DELETE',
+    path: `${identity}/factors/{factorId}`,
+    fields: { factorId: field.text(512, { pattern: segment }) },
+    stepUp: 'proof',
+  }),
+  '/factors/recovery-codes': entry({
+    kind: 'write',
+    access: 'session',
+    method: 'POST',
+    path: `${identity}/factors/recovery-codes`,
+    fields: {},
+    stepUp: 'proof',
+    oneTime: true,
+    answer: ['codes'],
+  }),
+  '/login-providers/remove': entry({
+    kind: 'write',
+    access: 'session',
+    method: 'DELETE',
+    path: `${identity}/login-providers/{providerId}`,
+    fields: { providerId: field.text(128, { pattern: segment }) },
+    stepUp: 'proof',
+  }),
+  '/session/sign-out': entry({ kind: 'sign-out', access: 'anonymous', method: 'POST', path: '', fields: {} }),
+  '/session/revoke-all': entry({ kind: 'revoke-all', access: 'session', method: 'POST', path: '', fields: {} }),
+  '/session/revoke-others': entry({ kind: 'revoke-others', access: 'session', method: 'POST', path: '', fields: {} }),
+});
+
+/** An entry for a product route that starts an OIDC login for `provider` (Foundation's `OidcLoginBridge.BeginAsync`). */
+export function oidcBegin(options: { provider: string; path: string; access?: 'anonymous' | 'session'; stepUp?: 'proof' }): CeremonyEntry {
+  return entry({ kind: 'oidc-begin', access: options.access ?? 'anonymous', method: 'POST', path: options.path, fields: {}, provider: options.provider, ...(options.stepUp ? { stepUp: options.stepUp } : {}) });
+}
+
+export interface CeremonyTable {
+  readonly entries: Readonly<Record<string, CeremonyEntry>>;
+  /** The upstream routes the entries call; add them to the session's transport routes (`createBff` does). */
+  readonly routes: readonly RouteMatcher[];
+  /** The OIDC callback path of a provider. */
+  callbackPath(provider: string): string;
+}
+
+export interface CeremonyTableOptions {
+  /** The Foundation operations to keep. Defaults to all of them. */
+  enable?: readonly string[];
+  /** Product entries, added to the kept ones or replacing an entry of the same path. */
+  entries?: Readonly<Record<string, CeremonyEntry>>;
+  /** The backend OIDC callback; `{provider}` is the provider id. Defaults to `/auth/oidc/callback/{provider}`. */
+  oidcCallbackPath?: string;
+}
+
+const kinds = new Set<CeremonyKind>(['login', 'start', 'write', 'read', 'oidc-begin', 'sign-out', 'revoke-all', 'revoke-others']);
+const sessionFunctions = new Set<CeremonyKind>(['sign-out', 'revoke-all', 'revoke-others']);
+const operationPattern = /^(?:\/[a-z0-9][a-z0-9-]{0,63}){1,8}$/;
+const templatePattern = /^(?:\/(?:[A-Za-z0-9._~-]+|\{[A-Za-z][A-Za-z0-9]{0,31}\}))+$/;
+const fieldName = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
+const challengeName = /^[a-z][a-z0-9-]{0,63}$/;
+const providerId = /^[a-z][a-z0-9-]{0,31}$/;
+const kitFields = new Set(['requestId', 'continuation', 'challengeId']);
+const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+const parameters = (path: string) => [...path.matchAll(/\{([A-Za-z0-9]+)\}/g)].map((match) => match[1]!);
+const routeOf = (path: string) => new RegExp(`^${path.split(/(\{[A-Za-z0-9]+\})/).map((part) => (part.startsWith('{') ? '[A-Za-z0-9._~-]{1,512}' : escape(part))).join('')}$`);
+
+function checkEntry(key: string, value: CeremonyEntry) {
+  const fail = (reason: string): never => {
+    throw new TypeError(`Ceremony ${key}: ${reason}.`);
+  };
+  if (!operationPattern.test(key)) fail('the operation path must be lower-case segments');
+  if (!kinds.has(value.kind)) fail('unknown kind');
+  if (value.access !== 'anonymous' && value.access !== 'session') fail('access must be anonymous or session');
+  if (!['GET', 'POST', 'DELETE'].includes(value.method)) fail('method must be GET, POST or DELETE');
+  if ((value.method === 'GET') !== (value.kind === 'read')) fail('a read is a GET and a GET is a read');
+  if (sessionFunctions.has(value.kind)) {
+    if (value.path !== '' || value.method !== 'POST' || Object.keys(value.fields).length) fail('a session function has no path or fields');
+    return;
+  }
+  if (!templatePattern.test(value.path)) fail('the upstream path must be absolute');
+  for (const [name, rule] of Object.entries(value.fields)) {
+    if (!fieldName.test(name) || kitFields.has(name)) fail(`field ${name} is not allowed`);
+    const valid =
+      (rule.type === 'text' && Number.isSafeInteger(rule.max) && rule.max > 0) ||
+      rule.type === 'flag' ||
+      (rule.type === 'object' && Number.isSafeInteger(rule.maxBytes) && rule.maxBytes > 0);
+    if (!valid) fail(`field ${name} has an invalid rule`);
+  }
+  const params = parameters(value.path);
+  for (const name of params) {
+    const rule = value.fields[name];
+    if (!rule || rule.type !== 'text' || !rule.pattern || rule.optional) fail(`path parameter ${name} needs a required text field with a pattern`);
+  }
+  if (value.method === 'DELETE' && Object.keys(value.fields).some((name) => !params.includes(name))) fail('a DELETE sends no body, so every field is a path parameter');
+  if (value.requestId !== undefined && (value.kind !== 'login' || !['step', 'once'].includes(value.requestId))) fail('requestId belongs to a login step');
+  if (value.kind === 'login' && !value.requestId) fail('a login step needs a requestId');
+  if (value.continuation && value.access !== 'anonymous') fail('a continuation belongs to an anonymous login');
+  if (value.holds !== undefined && (value.kind !== 'start' || !challengeName.test(value.holds))) fail('holds belongs to a start');
+  if (value.kind === 'start' && !value.holds) fail('a start holds a challenge');
+  if (value.uses !== undefined && (!challengeName.test(value.uses) || value.kind === 'start' || value.kind === 'read')) fail('uses belongs to a completion');
+  if (value.consume && !value.uses) fail('consume needs uses');
+  if (value.stepUp !== undefined && (value.access !== 'session' || !['proof', 'begin'].includes(value.stepUp))) fail('a step-up needs a session');
+  if (value.proof && (value.kind !== 'write' || value.answer !== undefined || value.oneTime)) fail('a proof answer is a write with no value');
+  if (value.answer !== undefined && value.answer !== 'value' && (!Array.isArray(value.answer) || value.answer.some((name) => !fieldName.test(name)))) fail('answer must list member names');
+  if (value.kind === 'login' && value.answer !== undefined) fail('a login step answers its outcome');
+  if (value.kind === 'oidc-begin' ? !value.provider || !providerId.test(value.provider) : value.provider !== undefined) fail('provider belongs to an oidc-begin entry');
+  if (value.kind === 'oidc-begin' && value.answer !== undefined) fail('an oidc-begin entry answers the navigation');
+}
+
+/** The ceremonies a product serves: the Foundation table, restricted with `enable` and extended with `entries`. */
+export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable {
+  const entries: Record<string, CeremonyEntry> = {};
+  for (const key of options.enable ?? Object.keys(foundationCeremonies)) {
+    const found = foundationCeremonies[key];
+    if (!found) throw new TypeError(`Ceremony ${key} is not a Foundation ceremony.`);
+    entries[key] = found;
+  }
+  for (const [key, value] of Object.entries(options.entries ?? {})) entries[key] = entry(value);
+  for (const [key, value] of Object.entries(entries)) checkEntry(key, value);
+  const callback = options.oidcCallbackPath ?? '/auth/oidc/callback/{provider}';
+  if (!templatePattern.test(callback) || parameters(callback).join() !== 'provider') throw new TypeError('oidcCallbackPath must be an absolute path with one {provider} segment.');
+  const routes = new Map<string, RouteMatcher>();
+  const add = (route: RouteMatcher) => routes.set(`${route.method} ${route.path.source}`, route);
+  for (const value of Object.values(entries)) {
+    if (sessionFunctions.has(value.kind)) continue;
+    add({ method: value.method, path: routeOf(value.path), ...(value.method === 'DELETE' ? { bodyless: true } : {}), ...(value.kind === 'oidc-begin' ? { redirect: true } : {}) });
+    if (value.kind === 'oidc-begin') {
+      const path = routeOf(callback.replace('{provider}', value.provider!));
+      add({ method: 'GET', path, query: /^\?[^#\s]{1,16384}$/, redirect: true });
+      add({ method: 'POST', path, redirect: true });
+    }
+  }
+  return Object.freeze({
+    entries: Object.freeze(entries),
+    routes: Object.freeze([...routes.values()]),
+    callbackPath: (provider: string) => callback.replace('{provider}', provider),
+  });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The operations
+
+/** The state the browser reads: the session state, the synchronizer token for `X-App-CSRF`, and a failed flow's code. */
+export type CeremonyState<State = unknown> = SessionState<State> & { csrf: string; flowError?: string };
+
+/** The JSON answer of an operation. */
+export interface CeremonyAnswer<State = unknown> {
+  /** The state after the operation; null after a ceremony start. */
+  state: CeremonyState<State> | null;
+  value?: unknown;
+}
+
+export interface CeremoniesOptions<Product, State = unknown> {
+  config: BffConfig;
+  session: Session<Product, State>;
+  elevation: Elevation<Product>;
+  /** Defaults to `ceremonyTable()`: every Foundation ceremony. */
+  table?: CeremonyTable;
+  /** Validates the OIDC return path; it must accept `oidc.returnPath`. */
+  returnTarget?: (view: string) => string | undefined;
+  /** Needed for `oidc-begin` entries: the authorization URL is checked against the provider's hosts. */
+  providers?: ProviderRegistry;
+  oidc?: {
+    /** The local page the browser returns to after the provider; it finishes with `/login/oidc/complete`. */
+    returnPath: string;
+    /** The route served by `navigate`. Defaults to `/api/oidc/navigate`. */
+    navigatePath?: string;
+  };
+  /** Receipt lifetime (10 minutes) and count (32). */
+  receipts?: { lifetimeMs?: number; max?: number };
+  /** `requestId` defaults to `X-App-Request-ID`; the CSRF header is the session's `clientHeaders.csrf`. */
+  clientHeaders?: { requestId?: string };
+}
+
+export interface Ceremonies {
+  readonly table: CeremonyTable;
+  /** The handler of one operation: POST (DELETE too for a DELETE entry), or GET for a read. Unknown paths throw. */
+  operation(path: string): RequestHandler;
+  /** GET: the browser state, `CeremonyState`. */
+  getState: RequestHandler;
+  /** GET: 303 to the held authorization URL once, else to the OIDC return path. */
+  navigate: RequestHandler;
+  /** GET and POST (form_post): forwards the provider callback, then 303 to the OIDC return path. */
+  oidcCallback(provider: string): RequestHandler;
+  /** POST: drops the flow in progress (`pending`, `enrollment`, `stepUp`, `loginRetry`, `flowError`). */
+  cancel: RequestHandler;
+}
+
+interface Receipt {
+  [member: string]: unknown;
+  id: string;
+  expiresAt: number;
+  path: string;
+  digest: string;
+  outcome: 'unknown' | 'once' | 'done';
+  value?: unknown;
+  binding?: string;
+}
+
+const bodyLimit = 65_536;
+const callbackLimit = 32_768;
+const requestIdPattern = /^[A-Za-z0-9_-]{20,64}$/;
+const headerName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+const localPath = /^\/(?:[A-Za-z0-9._~-]+\/?)*$/;
+const instantPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+const handlePattern = /^[A-Za-z0-9_-]{16,100}$/;
+const encoder = new TextEncoder();
+
+const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+const noStore = { 'content-type': 'application/json', 'cache-control': 'private, no-store' };
+
+function invalid(): never {
+  throw new AppError('Bff.InvalidBackendResponse', 502);
+}
+
+function badInput(): never {
+  throw new AppError('Bff.InvalidInput', 400);
+}
+
+async function readLimited(request: Request, max: number): Promise<string> {
+  const declared = request.headers.get('content-length');
+  if (declared !== null && Number(declared) > max) throw new AppError('Bff.InputTooLarge', 413);
+  if (!request.body) return '';
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => undefined);
+      throw new AppError('Bff.InputTooLarge', 413);
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    badInput();
+  }
+}
+
+function checkedFields(rules: Readonly<Record<string, FieldRule>>, body: Record<string, unknown>): Record<string, unknown> {
+  for (const name of Object.keys(body)) if (!Object.hasOwn(rules, name)) badInput();
+  const out: Record<string, unknown> = {};
+  for (const [name, rule] of Object.entries(rules)) {
+    const value = body[name];
+    if (value === undefined) {
+      if (!rule.optional) badInput();
+      continue;
+    }
+    if (rule.type === 'text') {
+      if (typeof value !== 'string' || !value || value.length > rule.max || (rule.pattern && !rule.pattern.test(value))) badInput();
+    } else if (rule.type === 'flag') {
+      if (typeof value !== 'boolean') badInput();
+    } else if (!isObject(value) || encoder.encode(JSON.stringify(value)).byteLength > rule.maxBytes) badInput();
+    out[name] = value;
+  }
+  return out;
+}
+
+function instantOf(value: unknown): number {
+  const parsed = typeof value === 'string' && instantPattern.test(value) ? Date.parse(value) : NaN;
+  if (!Number.isFinite(parsed)) invalid();
+  return parsed;
+}
+
+function picked(value: unknown, answer: CeremonyEntry['answer']): unknown {
+  if (answer === undefined) return undefined;
+  if (answer === 'value') return value;
+  if (!isObject(value)) invalid();
+  const out: Record<string, unknown> = {};
+  for (const name of answer) if (value[name] !== undefined) out[name] = value[name];
+  return out;
+}
+
+function logUnexpected(event: RequestEvent, what: string, error: unknown) {
+  if (error instanceof AppError) return;
+  const traceId = visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown';
+  console.error(`[trace ${traceId}] ${what} failed: ${error instanceof Error ? error.name : 'unknown'}`);
+}
+
+export function createCeremonies<Product, State = unknown>(options: CeremoniesOptions<Product, State>): Ceremonies {
+  const { session, elevation } = options;
+  const layer = session.layer;
+  const table = options.table ?? ceremonyTable();
+  const receiptLifetime = options.receipts?.lifetimeMs ?? 10 * 60_000;
+  const receiptMax = options.receipts?.max ?? 32;
+  if (!Number.isFinite(receiptLifetime) || receiptLifetime <= 0) throw new TypeError('receipts.lifetimeMs must be a positive number.');
+  if (!Number.isSafeInteger(receiptMax) || receiptMax < 1) throw new TypeError('receipts.max must be a positive integer.');
+  const requestIdHeader = options.clientHeaders?.requestId ?? 'X-App-Request-ID';
+  if (!headerName.test(requestIdHeader)) throw new TypeError(`"${requestIdHeader}" is not a valid header name.`);
+
+  const oidcProviders = Object.values(table.entries).filter((value) => value.kind === 'oidc-begin').map((value) => value.provider!);
+  const navigatePath = options.oidc?.navigatePath ?? '/api/oidc/navigate';
+  let returnPath = '/';
+  if (oidcProviders.length || options.oidc) {
+    if (!options.providers) throw new TypeError('OIDC ceremonies need the provider registry.');
+    for (const id of oidcProviders) if (!options.providers.get(id)) throw new TypeError(`Provider ${id} is not registered.`);
+    const wanted = options.oidc?.returnPath;
+    if (typeof wanted !== 'string' || !localPath.test(wanted) || wanted.includes('//')) throw new TypeError('oidc.returnPath must be a local path.');
+    if (options.returnTarget && options.returnTarget(wanted) === undefined) throw new TypeError('returnTarget refuses oidc.returnPath.');
+    if (!localPath.test(navigatePath) || navigatePath.includes('//')) throw new TypeError('oidc.navigatePath must be a local path.');
+    returnPath = wanted;
+  }
+
+  async function respond(event: RequestEvent, what: string, action: (context: KitContext<Product>) => Promise<Response>): Promise<Response> {
+    try {
+      return await layer.withContext(event, action);
+    } catch (error) {
+      logUnexpected(event, what, error);
+      return errorResponse(error, event);
+    }
+  }
+
+  const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: noStore });
+
+  function browserState(context: KitContext<Product>, state: SessionState<State>): CeremonyState<State> {
+    return { ...state, csrf: context.csrf, ...(context.flowError ? { flowError: context.flowError } : {}) };
+  }
+
+  const readState = async (event: RequestEvent, context: KitContext<Product>) => browserState(context, await session.readState(event, context));
+
+  async function bindingDigest(event: RequestEvent, context: KitContext<Product>): Promise<string | undefined> {
+    const binding = session.strategy.binding?.(event, context);
+    return binding ? sha256Hex(binding) : undefined;
+  }
+
+  function continuationOf(context: KitContext<Product>): string {
+    const pending = context.pending as SecondFactorPending | undefined;
+    if (pending?.kind !== 'second-factor' || typeof pending.continuation !== 'string' || pending.expiresAt <= Date.now()) throw new AppError('Bff.FlowExpired', 409);
+    return pending.continuation;
+  }
+
+  function challengeOf(context: KitContext<Product>, name: string): string {
+    const held = context.enrollment;
+    if (held?.kind !== name || typeof held.challengeId !== 'string' || held.expiresAt <= Date.now()) throw new AppError('Bff.ChallengeExpired', 409);
+    return held.challengeId;
+  }
+
+  function stepRequestId(context: KitContext<Product>, key: string): string {
+    const retry = context.loginRetry;
+    if (retry && retry.step === key && typeof retry.requestId === 'string') return retry.requestId;
+    const requestId = randomToken();
+    context.loginRetry = { step: key, requestId, expiresAt: Date.now() + 5 * 60_000 };
+    return requestId;
+  }
+
+  async function call(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, path: string, body: unknown, onError?: UpstreamOptions['onError']): Promise<UpstreamResult> {
+    const method = value.method as HttpMethod;
+    const sent = method === 'DELETE' || method === 'GET' ? undefined : body;
+    if (value.access === 'anonymous') {
+      if (method === 'GET') return session.upstream(event, context, path);
+      await session.ensureBinding(event, context);
+      return session.upstream(event, context, path, { method, body: sent, onError });
+    }
+    if (value.stepUp) return elevation.stepUpWrite(event, context, path, sent, { method: method as Exclude<HttpMethod, 'GET'>, fresh: true });
+    if (method === 'GET') return session.call(event, context, path);
+    return session.authenticatedUpstream(event, context, path, { method, body: sent, onError });
+  }
+
+  const answerOf = (value: CeremonyEntry, result: UpstreamResult): unknown => {
+    if (result.status === 204) return undefined;
+    return value.envelope === false ? result.data : envelopeValue(result.data);
+  };
+
+  async function oidcStart(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry): Promise<unknown> {
+    const provider = value.provider!;
+    if (!options.config(event).providers.includes(provider)) throw new AppError('Bff.ProviderUnavailable', 409);
+    if (value.access === 'anonymous') {
+      delete context.pending;
+      delete context.loginRetry;
+    }
+    delete context.flowError;
+    const result = await call(event, context, value, value.path, {});
+    let url: unknown;
+    if (result.status >= 300) url = result.location;
+    else if (result.status === 200 && isObject(result.data)) {
+      const data = result.data;
+      url = typeof data.authorizationUrl === 'string' ? data.authorizationUrl : data.isSuccess === true && isObject(data.value) ? data.value.authorizationUrl : undefined;
+    }
+    let navigation: string;
+    try {
+      if (typeof url !== 'string') throw new TypeError('No authorization URL.');
+      navigation = options.providers!.redirect(provider, url);
+    } catch {
+      invalid();
+    }
+    context.pending = { kind: 'oidc', provider, navigation, expiresAt: Date.now() + 5 * 60_000 };
+    return { navigate: navigatePath };
+  }
+
+  async function execute(event: RequestEvent, context: KitContext<Product>, key: string, value: CeremonyEntry, fields: Record<string, unknown>, digest: string): Promise<unknown> {
+    if (value.kind === 'sign-out') return void (await session.signOut(event, context));
+    if (value.kind === 'revoke-all') return void (await elevation.revokeAll(event, context));
+    if (value.kind === 'revoke-others') return void (await elevation.revokeOthers(event, context));
+    if (value.kind === 'oidc-begin') return oidcStart(event, context, value);
+
+    const params = parameters(value.path);
+    const path = value.path.replace(/\{([A-Za-z0-9]+)\}/g, (_, name: string) => {
+      const segmentValue = fields[name];
+      if (typeof segmentValue !== 'string' || !segment.test(segmentValue)) badInput();
+      return segmentValue;
+    });
+    const body: Record<string, unknown> = {};
+    for (const [name, item] of Object.entries(fields)) if (!params.includes(name)) body[name] = item;
+    if (value.continuation) body.continuation = continuationOf(context);
+    if (value.uses) {
+      body.challengeId = challengeOf(context, value.uses);
+      if (value.consume) delete context.enrollment;
+    }
+    if (value.requestId === 'once') body.requestId = randomToken();
+    else if (value.requestId === 'step') body.requestId = stepRequestId(context, `${key}:${digest}`);
+    if (value.kind === 'login') delete context.flowError;
+    // Stored before the send: a held request id or a spent challenge must survive a crash during the call.
+    if (value.requestId || value.consume) await layer.checkpoint(event, context);
+
+    let notLinked: Record<string, string> | undefined;
+    const onError = (data: unknown) => {
+      const error = isObject(data) && isObject(data.error) ? data.error : undefined;
+      const registration = error?.registration;
+      const expiresAt = error?.registrationExpiresAt;
+      notLinked =
+        typeof registration === 'string' && handlePattern.test(registration) && typeof expiresAt === 'string' && instantPattern.test(expiresAt)
+          ? { registration, registrationExpiresAt: expiresAt }
+          : undefined;
+    };
+
+    let result: UpstreamResult;
+    try {
+      result = await call(event, context, value, path, body, value.kind === 'login' ? onError : undefined);
+    } catch (error) {
+      if (value.kind === 'login' && error instanceof AppError) {
+        // A refusal ends the step; a lost answer, a 5xx or a request still in flight keep its request id.
+        if (error.status >= 400 && error.status < 500 && error.code !== 'Authentication.Conflict' && context.loginRetry?.step === `${key}:${digest}`) delete context.loginRetry;
+        if (value.continuation && error.code === 'Authentication.AccountBlocked') delete context.pending;
+        if (error.code === 'Authentication.AccountNotLinked' && notLinked) {
+          throw new AppError(error.code, error.status, { source: 'backend', params: notLinked });
+        }
+      }
+      throw error;
+    }
+    const answer = answerOf(value, result);
+    if (value.uses && context.enrollment?.kind === value.uses) delete context.enrollment;
+
+    if (value.kind === 'login') return session.establishSession(event, context, answer);
+    if (value.kind === 'start') {
+      if (!isObject(answer) || typeof answer.challengeId !== 'string' || !answer.challengeId || answer.challengeId.length > 512) invalid();
+      const expiresAt = Math.min(instantOf(answer.expiresAt), Date.now() + 15 * 60_000);
+      context.enrollment = { kind: value.holds!, challengeId: answer.challengeId, expiresAt };
+      return picked(answer, value.answer);
+    }
+    if (value.proof) {
+      if (!isObject(answer)) invalid();
+      elevation.holdProof(context, { proof: answer.proof, expiresAt: answer.expiresAt });
+      return undefined;
+    }
+    return picked(answer, value.answer);
+  }
+
+  function remember(context: KitContext<Product>, receipt: Receipt) {
+    const kept = (context.receipts ?? []).filter((item) => item.expiresAt > Date.now() && item.id !== receipt.id);
+    kept.push(receipt);
+    context.receipts = kept.slice(-receiptMax);
+  }
+
+  function operation(key: string): RequestHandler {
+    const value = table.entries[key];
+    if (!value) throw new TypeError(`Ceremony ${key} is not in the table.`);
+    const startsCeremony = value.kind === 'start' || value.kind === 'oidc-begin';
+
+    return (event) =>
+      respond(event, `Ceremony ${key}`, async (context) => {
+        const method = event.request.method;
+        if (value.kind === 'read') {
+          if (method !== 'GET') throw new AppError('Bff.MethodNotAllowed', 405);
+          const answer = await execute(event, context, key, value, {}, '');
+          return reply({ state: await readState(event, context), ...(answer === undefined ? {} : { value: answer }) });
+        }
+        if (method !== 'POST' && !(method === 'DELETE' && value.method === 'DELETE')) throw new AppError('Bff.MethodNotAllowed', 405);
+        session.admitWrite(event, context);
+        const type = (event.request.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+        if (type !== 'application/json') throw new AppError('Bff.JsonRequired', 415);
+        const id = event.request.headers.get(requestIdHeader);
+        if (id === null || !requestIdPattern.test(id)) throw new AppError('Bff.InvalidRequestId', 400);
+        const raw = await readLimited(event.request, bodyLimit);
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          badInput();
+        }
+        if (!isObject(parsed)) badInput();
+        const fields = checkedFields(value.fields, parsed);
+        const digest = await sha256Hex(raw);
+
+        const now = Date.now();
+        const prior = (context.receipts ?? []).find((item) => item.id === id && item.expiresAt > now) as Receipt | undefined;
+        if (prior) {
+          if (prior.path !== key || prior.digest !== digest) throw new AppError('Bff.RequestConflict', 409);
+          if (prior.outcome === 'unknown') throw new AppError('Bff.OutcomeUnknown', 409);
+          if (prior.outcome === 'once') throw new AppError('Bff.OneTimeResponseAlreadyDelivered', 409);
+          let state: CeremonyState<State> | null = null;
+          if (value.access === 'session') {
+            state = await readState(event, context);
+            if (state.status !== 'authenticated') throw new AppError('Bff.SignInRequired', 401);
+            if (prior.binding !== (await bindingDigest(event, context))) throw new AppError('Bff.BindingChanged', 409);
+          } else if (!startsCeremony) state = await readState(event, context);
+          return reply({ state: startsCeremony ? null : state, ...(prior.value === undefined ? {} : { value: prior.value }) });
+        }
+
+        remember(context, { id, path: key, digest, outcome: 'unknown', expiresAt: now + receiptLifetime });
+        await layer.checkpoint(event, context);
+        let answer: unknown;
+        try {
+          answer = await execute(event, context, key, value, fields, digest);
+        } catch (error) {
+          if (error instanceof AppError && error.status < 500) context.receipts = (context.receipts ?? []).filter((item) => item.id !== id);
+          throw error;
+        }
+        const binding = await bindingDigest(event, context);
+        remember(context, {
+          id,
+          path: key,
+          digest,
+          expiresAt: Date.now() + receiptLifetime,
+          ...(value.oneTime ? { outcome: 'once' } : { outcome: 'done', ...(answer === undefined ? {} : { value: answer }) }),
+          ...(binding ? { binding } : {}),
+        });
+        return reply({ state: startsCeremony ? null : await readState(event, context), ...(answer === undefined ? {} : { value: answer }) });
+      });
+  }
+
+  const getState: RequestHandler = (event) => respond(event, 'State read', async (context) => reply(await readState(event, context)));
+
+  const cancel: RequestHandler = (event) =>
+    respond(event, 'Cancel', async (context) => {
+      if (event.request.method !== 'POST') throw new AppError('Bff.MethodNotAllowed', 405);
+      session.admitWrite(event, context);
+      for (const name of ['pending', 'enrollment', 'stepUp', 'loginRetry', 'flowError'] as const) delete context[name];
+      await layer.checkpoint(event, context);
+      return reply({ state: await readState(event, context) });
+    });
+
+  const redirect = (location: string) => new Response(null, { status: 303, headers: { location, 'cache-control': 'private, no-store' } });
+
+  const navigate: RequestHandler = async (event) => {
+    try {
+      return await layer.withContext(event, async (context) => {
+        const pending = context.pending;
+        if (pending?.kind !== 'oidc' || typeof pending.navigation !== 'string' || typeof pending.provider !== 'string' || !options.providers) return redirect(returnPath);
+        const navigation = pending.navigation;
+        delete pending.navigation;
+        try {
+          return redirect(options.providers.redirect(pending.provider, navigation));
+        } catch {
+          return redirect(returnPath);
+        }
+      });
+    } catch (error) {
+      logUnexpected(event, 'OIDC navigation', error);
+      return redirect(returnPath);
+    }
+  };
+
+  function oidcCallback(provider: string): RequestHandler {
+    if (!oidcProviders.includes(provider)) throw new TypeError(`No oidc-begin ceremony starts provider ${provider}.`);
+    const path = table.callbackPath(provider);
+    return async (event) => {
+      try {
+        return await layer.withContext(event, async (context) => {
+          try {
+            const pending = context.pending;
+            if (pending?.kind !== 'oidc' || pending.provider !== provider) throw new AppError('Bff.FlowExpired', 409);
+            const method = event.request.method;
+            let request: UpstreamOptions;
+            if (method === 'GET') {
+              const query = event.url.search;
+              if (query.length > 16_385) badInput();
+              request = query ? { query } : {};
+            } else if (method === 'POST') {
+              const type = (event.request.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+              if (type !== 'application/x-www-form-urlencoded') throw new AppError('Bff.InvalidInput', 415);
+              request = { method: 'POST', rawBody: await readLimited(event.request, callbackLimit), contentType: 'application/x-www-form-urlencoded' };
+            } else throw new AppError('Bff.MethodNotAllowed', 405);
+            const result = await session.upstream(event, context, path, request);
+            const origin = options.config(event).publicOrigin;
+            const location = result.location;
+            let local = false;
+            if (result.status >= 300 && typeof location === 'string' && !location.includes('\\')) {
+              try {
+                const url = new URL(location, origin);
+                local = url.origin === origin && (location.startsWith(`${origin}/`) || (location.startsWith('/') && !location.startsWith('//')));
+              } catch {
+                local = false;
+              }
+            }
+            if (!local) throw new AppError('Bff.OidcCallbackRejected', 502);
+            delete context.pending;
+            delete context.flowError;
+          } catch (error) {
+            logUnexpected(event, 'OIDC callback', error);
+            delete context.pending;
+            context.flowError = error instanceof AppError ? error.code : 'Bff.OidcCallbackRejected';
+          }
+          return redirect(returnPath);
+        });
+      } catch (error) {
+        logUnexpected(event, 'OIDC callback', error);
+        return redirect(returnPath);
+      }
+    };
+  }
+
+  return { table, operation, getState, navigate, oidcCallback, cancel };
+}

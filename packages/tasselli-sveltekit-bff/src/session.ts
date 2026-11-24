@@ -58,6 +58,11 @@ export interface SessionStrategy {
   /** Whether an upstream failure says the binding itself is unusable, recovered by binding again and one retry. */
   bindingRejected(error: AppError): boolean;
   inspect(event: RequestEvent, context: KitContext<unknown>): SessionFacts;
+  /**
+   * A value that changes exactly when the backend binding changes (the client cookie for Foundation), or null without
+   * one. The ceremonies keep its digest with a receipt, so a replay under another binding is refused.
+   */
+  binding?(event: RequestEvent, context: KitContext<unknown>): string | null;
   /** Forgets the backend session: its credentials only (an expired session), or everything including the binding. */
   forget(event: RequestEvent, context: KitContext<unknown>, scope: 'credentials' | 'all'): void;
   /** Called on every identity event, after the Kit's own clears. */
@@ -202,6 +207,9 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
     inspect(_event: RequestEvent, context: KitContext<unknown>): SessionFacts {
       const access = context.cookies[names.access];
       return { bound: !!context.cookies[names.client], refreshable: !!context.cookies[names.refresh], accessExpiresAt: access ? (access.expiresAt ?? Infinity) : null };
+    },
+    binding(_event: RequestEvent, context: KitContext<unknown>) {
+      return context.cookies[names.client]?.value ?? null;
     },
     forget(_event: RequestEvent, context: KitContext<unknown>, scope: 'credentials' | 'all') {
       if (scope === 'all') {
