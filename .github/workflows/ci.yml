@@ -46,6 +46,27 @@ jobs:
         run: npm run fixture:node
       - name: Workers consumer fixture
         run: npm run fixture:workers
+      - name: Public site fixture
+        run: npm run fixture:public
+
+  # The SEO checks against the built public site fixture (npm run test:seo): the leak and cookie tests, sitemap,
+  # robots.txt, llms.txt, a JavaScript-free crawl and Lighthouse budgets in Chromium.
+  seo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Build the public site fixture
+        run: npm run fixture:public
+      - name: SEO checks
+        run: npm run test:seo
 
   # The BFF against a real Foundation host (npm run test:contract). The Foundation packages come from GitHub Packages:
   # each Fabricators.* package the host restores (listed in the feed check below) must grant this repository read
