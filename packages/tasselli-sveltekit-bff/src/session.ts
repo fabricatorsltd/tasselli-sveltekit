@@ -50,11 +50,13 @@ export interface SessionStrategy {
   /** Headers that carry the backend session on an upstream call to `path` (the Cookie header). */
   requestHeaders(event: RequestEvent, context: KitContext<unknown>, path: string): HeadersInit | undefined;
   /**
-   * Takes the session state an answer carries (Set-Cookie), on success and failure answers alike. A contract
-   * violation throws 502 `Bff.InvalidBackendResponse` and leaves the held state as it was. `bindingChanged` tells the
-   * session functions to drop everything bound to the previous binding (the CSRF token and a held proof).
+   * Takes the session state the answer of `path` carries (Set-Cookie), on success and failure answers alike. A
+   * contract violation throws 502 `Bff.InvalidBackendResponse` and leaves the held state as it was. `bindingChanged`
+   * tells the session functions to drop everything bound to the previous binding (the CSRF token and a held proof).
    */
-  acceptResponse(event: RequestEvent, context: KitContext<unknown>, headers: Headers): { bindingChanged: boolean };
+  acceptResponse(event: RequestEvent, context: KitContext<unknown>, headers: Headers, path: string): { bindingChanged: boolean };
+  /** Whether an upstream failure says the binding itself is unusable, recovered by binding again and one retry. */
+  bindingRejected(error: AppError): boolean;
   inspect(event: RequestEvent, context: KitContext<unknown>): SessionFacts;
   /** Forgets the backend session: its credentials only (an expired session), or everything including the binding. */
   forget(event: RequestEvent, context: KitContext<unknown>, scope: 'credentials' | 'all'): void;
@@ -143,8 +145,9 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
   }
   const names = { access: `${prefix}access`, refresh: `${prefix}refresh`, client: `${prefix}client`, context: `${prefix}context`, continuation: `${prefix}continuation` };
   const fixed = new Set(Object.values(names));
-  const dotted = new RegExp(`^${escape(prefix.slice(0, -1))}\\.(?:oidc|external)\\.[A-Za-z0-9_.-]{1,200}$`);
-  const aspNet = /^\.AspNetCore\.(?:OpenIdConnect\.Nonce|Correlation)\.[A-Za-z0-9_.-]{1,200}$/;
+  const dotted = new RegExp(`^${escape(prefix.slice(0, -1))}\\.(?:oidc|external)\\.[A-Za-z0-9_.-]{1,1024}$`);
+  // Nonce cookie names end in the data-protected nonce, a few hundred base64url characters.
+  const aspNet = /^\.AspNetCore\.(?:OpenIdConnect\.Nonce|Correlation)\.[A-Za-z0-9_.-]{1,1024}$/;
   const allowed = (name: string) => fixed.has(name) || dotted.test(name) || aspNet.test(name);
   const exact = (path: string) => new RegExp(`^${escape(path)}$`);
   const routes: RouteMatcher[] = [
@@ -173,7 +176,7 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
         .join('; ');
       return value ? { Cookie: value } : undefined;
     },
-    acceptResponse(_event: RequestEvent, context: KitContext<unknown>, headers: Headers) {
+    acceptResponse(_event: RequestEvent, context: KitContext<unknown>, headers: Headers, path: string) {
       const lines = headers.getSetCookie();
       if (!lines.length) return { bindingChanged: false };
       const now = Date.now();
@@ -189,7 +192,12 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
       if (Object.keys(jar).length > maxCookies) invalid();
       const before = context.cookies[names.client]?.value;
       context.cookies = jar;
-      return { bindingChanged: before !== jar[names.client]?.value };
+      // Foundation writes the client cookie anew with every grant, but only a login rotates the binding inside it;
+      // a refresh keeps it (SessionHttpTransport.WriteGrant, InteractiveSessionService.RefreshAsync).
+      return { bindingChanged: path !== paths.refresh && before !== jar[names.client]?.value };
+    },
+    bindingRejected(error: AppError) {
+      return error.status === 403 && error.code === 'Authentication.ClientRejected';
     },
     inspect(_event: RequestEvent, context: KitContext<unknown>): SessionFacts {
       const access = context.cookies[names.access];
@@ -387,20 +395,33 @@ export interface Session<Product, State = unknown> {
   /** The signed-in person, or 401 `Bff.SignInRequired` / `Bff.SessionExpired`, 429, or 503 `Bff.BackendUnavailable`. */
   currentAuth(event: RequestEvent, context: KitContext<Product>): Promise<AuthenticationState<State>>;
   signOut(event: RequestEvent, context: KitContext<Product>): Promise<void>;
-  /** Ends every session of the person; `headers` carries a step-up proof when the backend asks for one. */
-  revokeAll(event: RequestEvent, context: KitContext<Product>, options?: { headers?: HeadersInit }): Promise<void>;
-  revokeOthers(event: RequestEvent, context: KitContext<Product>, options?: { headers?: HeadersInit }): Promise<void>;
+  /**
+   * Ends every session of the person, this one included. When the backend asks for a step-up, use the `revokeAll` of
+   * `/elevation` instead, which sends a held proof once.
+   */
+  revokeAll(event: RequestEvent, context: KitContext<Product>): Promise<void>;
+  /** Ends every other session of the person; with a step-up, the `revokeOthers` of `/elevation`. */
+  revokeOthers(event: RequestEvent, context: KitContext<Product>): Promise<void>;
+  /**
+   * Admits a browser write to a BFF route: an Origin equal to the public origin, no cross-site Sec-Fetch-Site, and the
+   * context's CSRF token in `X-App-CSRF`. Throws 403 `Bff.CsrfRejected` otherwise.
+   */
+  admitWrite(event: RequestEvent, context: KitContext<Product>): void;
   /** Forgets the session after the backend ended it (sign-out, revoke-all, a finished security reset) and rotates the context. */
   endSession(event: RequestEvent, context: KitContext<Product>, reason: SignOutReason): void;
 }
 
+const clientCsrfHeader = 'X-App-CSRF';
+const clientTokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const secondFactorMethods: readonly SecondFactorMethod[] = ['totp', 'passkey', 'recovery'];
 const lapsedCodes = new Set(['Authentication.InvalidSession', 'Authentication.Unauthorized']);
 
 /** A 401 that means the access credential lapsed; StepUpRequired and the other 401 codes are not. */
 export const sessionLapsed = (error: unknown): error is AppError => error instanceof AppError && error.status === 401 && lapsedCodes.has(error.code);
 
-const refreshRefused = (error: unknown): error is AppError => error instanceof AppError && (error.status === 400 || error.status === 401);
+// A refused refresh ends the session; a superseded one means another request already spent this refresh token.
+const refreshRefused = (error: unknown): error is AppError =>
+  error instanceof AppError && (error.status === 400 || error.status === 401 || error.code === 'Authentication.RefreshSuperseded');
 
 export function createSession<Product = null, State = unknown>(options: SessionOptions<Product, State>): Session<Product, State> {
   const { layer } = options;
@@ -421,7 +442,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     for (const [name, value] of new Headers(strategy.requestHeaders(event, context, path))) headers.set(name, value);
     if (write) for (const [name, value] of new Headers(csrf.writeHeaders(context))) headers.set(name, value);
     const onResponse = (answer: Headers, status: number) => {
-      if (strategy.acceptResponse(event, context, answer).bindingChanged) {
+      if (strategy.acceptResponse(event, context, answer, path).bindingChanged) {
         csrf.forget(context);
         delete context.stepUp;
       }
@@ -430,7 +451,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     try {
       return await transport.upstream<T>(event, path, { ...request, headers, onResponse });
     } catch (error) {
-      if (!write || retried || !(error instanceof AppError) || !csrf.rejected(error)) throw error;
+      if (!write || retried || !(error instanceof AppError) || !(csrf.rejected(error) || strategy.bindingRejected(error))) throw error;
       csrf.forget(context);
       await ensureBinding(event, context);
       return upstream<T>(event, context, path, request, true);
@@ -503,6 +524,8 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   }
 
   function signedIn(event: RequestEvent, context: KitContext<Product>, userId: string | undefined): LoginOutcome {
+    // A signed-in answer that left no session credential behind signed nobody in.
+    if (!strategy.inspect(event, context).refreshable) invalid();
     delete context.loginRetry;
     delete context.pending;
     delete context.stepUp;
@@ -510,8 +533,9 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     delete context.freshProof;
     delete context.enrollment;
     delete context.receipts;
-    emit(event, context, 'signIn', userId === undefined ? {} : { userId });
+    // Rotated first: whatever a product hook does, the new session is never stored under the pre-login id.
     layer.rotateContext(event, context);
+    emit(event, context, 'signIn', userId === undefined ? {} : { userId });
     return userId === undefined ? { status: 'signedIn' } : { status: 'signedIn', userId };
   }
 
@@ -533,7 +557,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
 
   async function establishSession(event: RequestEvent, context: KitContext<Product>, login: unknown): Promise<LoginOutcome> {
     if (!isObject(login)) invalid();
-    // The grant's cookies are already applied: a signed-in answer always completes the sign-in, even when its body is thin.
+    // The grant's cookies are already applied: a signed-in answer completes the sign-in, even when its body is thin.
     if (login.status === 'signedIn' || (login.status === undefined && isObject(login.session))) {
       csrf.adopt(context, login, { required: false });
       return signedIn(event, context, grantUser(login));
@@ -668,8 +692,8 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     for (const field of ['pending', 'enrollment', 'preferredLocale', 'stepUp', 'elevatedUntil', 'freshProof', 'loginRetry', 'refreshRetry', 'receipts', 'authReturn', 'authReturnExpiresAt'] as const) {
       delete context[field];
     }
-    emit(event, context, reason);
     layer.rotateContext(event, context);
+    emit(event, context, reason);
   }
 
   async function signOut(event: RequestEvent, context: KitContext<Product>) {
@@ -685,13 +709,27 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     endSession(event, context, 'signOut');
   }
 
-  async function revokeAll(event: RequestEvent, context: KitContext<Product>, request: { headers?: HeadersInit } = {}) {
-    await authenticatedUpstream(event, context, paths.revokeAll, { method: 'POST', headers: request.headers });
+  async function revokeAll(event: RequestEvent, context: KitContext<Product>) {
+    await authenticatedUpstream(event, context, paths.revokeAll, { method: 'POST' });
     endSession(event, context, 'revokeAll');
   }
 
-  async function revokeOthers(event: RequestEvent, context: KitContext<Product>, request: { headers?: HeadersInit } = {}) {
-    await authenticatedUpstream(event, context, paths.revokeOthers, { method: 'POST', headers: request.headers });
+  async function revokeOthers(event: RequestEvent, context: KitContext<Product>) {
+    await authenticatedUpstream(event, context, paths.revokeOthers, { method: 'POST' });
+  }
+
+  function admitWrite(event: RequestEvent, context: KitContext<Product>) {
+    const headers = event.request.headers;
+    const token = headers.get(clientCsrfHeader);
+    if (
+      headers.get('origin') !== options.transport.config(event).publicOrigin ||
+      headers.get('Sec-Fetch-Site') === 'cross-site' ||
+      token === null ||
+      !clientTokenPattern.test(token) ||
+      !layer.matchesCsrf(context, token)
+    ) {
+      throw new AppError('Bff.CsrfRejected', 403);
+    }
   }
 
   return {
@@ -711,6 +749,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     signOut,
     revokeAll,
     revokeOthers,
+    admitWrite,
     endSession,
   };
 }

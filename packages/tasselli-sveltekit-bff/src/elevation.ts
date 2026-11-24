@@ -7,7 +7,8 @@ import type { HttpMethod, UpstreamResult } from './transport.ts';
 // Step-up for sensitive writes. A held proof (from a TOTP, passkey or password step-up) either opens the session's
 // elevation window (`elevation()`, Foundation 0.24 and later) or travels in the step-up header of one request
 // (`proofHeader()`, and the fallback of `elevation()`). A proof is spent at most once: it is marked used and
-// checkpointed before anything is sent.
+// checkpointed before anything is sent, and redeemed at most once (a resend after a lost answer or a lapsed session
+// carries the same proof, which the backend has not redeemed).
 
 export interface StepUpStrategy {
   /** The header that carries a proof on one request; null when the backend takes none. */
@@ -74,6 +75,13 @@ export interface Elevation<Product> {
    * answers 409 `Bff.StepUpRequired` and keeps the return target for 30 minutes; MfaLoginRequired passes through.
    */
   stepUpWrite<T = unknown>(event: RequestEvent, context: KitContext<Product>, path: string, input: unknown, options?: StepUpWriteOptions): Promise<UpstreamResult<T>>;
+  /**
+   * Ends every session of the person with a held proof in the step-up header (revocation never accepts an elevation
+   * window), then forgets this one as `session.endSession(..., 'revokeAll')` does.
+   */
+  revokeAll(event: RequestEvent, context: KitContext<Product>, options?: Pick<StepUpWriteOptions, 'returnView'>): Promise<void>;
+  /** Ends every other session of the person with a held proof in the step-up header. */
+  revokeOthers(event: RequestEvent, context: KitContext<Product>, options?: Pick<StepUpWriteOptions, 'returnView'>): Promise<void>;
 }
 
 const refusals = new Set(['Authentication.StepUpRequired', 'Authentication.ReauthenticationRequired', 'Authentication.InvalidProof', 'Bff.StepUpRequired']);
@@ -124,7 +132,8 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
           try {
             await elevate(event, context, live.token);
           } catch (error) {
-            if (!(error instanceof AppError && error.status >= 500)) throw error;
+            // Only an answer that never arrived or a backend 5xx; a Kit-raised 502 follows a redeemed proof.
+            if (!(error instanceof AppError && (error.code === 'Bff.BackendUnavailable' || (error.source === 'backend' && error.status >= 500)))) throw error;
             // Redeem and window are one backend transaction: a lost answer is retried with the same proof.
             await elevate(event, context, live.token);
           }
@@ -133,7 +142,9 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
         } catch (error) {
           if (error instanceof AppError && (error.code === 'Authentication.ElevationUnavailable' || error.status === 429)) proof = live.token;
           else {
-            if (error instanceof AppError && error.code === 'Authentication.SessionRestricted') live.used = false;
+            if (error instanceof AppError && error.code === 'Authentication.SessionRestricted') {
+              if (context.stepUp?.token === live.token) context.stepUp.used = false;
+            }
             else if (error instanceof AppError && error.status === 400 && error.code !== 'Authentication.InvalidProof') delete context.stepUp;
             await checkpoint(event, context);
             throw error;
@@ -174,5 +185,14 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
     }
   }
 
-  return { strategy, holdProof, elevate, stepUpWrite };
+  async function revokeAll(event: RequestEvent, context: KitContext<Product>, write: Pick<StepUpWriteOptions, 'returnView'> = {}) {
+    await stepUpWrite(event, context, session.strategy.paths.revokeAll, undefined, { ...write, fresh: true });
+    session.endSession(event, context, 'revokeAll');
+  }
+
+  async function revokeOthers(event: RequestEvent, context: KitContext<Product>, write: Pick<StepUpWriteOptions, 'returnView'> = {}) {
+    await stepUpWrite(event, context, session.strategy.paths.revokeOthers, undefined, { ...write, fresh: true });
+  }
+
+  return { strategy, holdProof, elevate, stepUpWrite, revokeAll, revokeOthers };
 }

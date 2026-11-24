@@ -286,3 +286,46 @@ test('an invalid return view keeps no return target; a missing returnTarget is a
     }
   });
 });
+
+test('a proof survives a refresh before /elevate; a restricted session then keeps it unspent', async () => {
+  const { steps, run, calls } = setup({
+    'POST /auth/session/browser/refresh': [foundationSessionResponse(foundationSessionGrant(), { cookies: foundationGrantCookies({ client: 'b1-rewritten' }) })],
+    [elevatePath]: [foundationSessionErrorResponse('Authentication.SessionRestricted')],
+  });
+  await run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    context.cookies[`${prefix}access`]!.expiresAt = Date.now() + 5_000;
+    assert.strictEqual((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Authentication.SessionRestricted');
+    assert.deepEqual({ token: context.stepUp?.token, used: context.stepUp?.used }, { token: 'proof-1', used: false });
+  });
+  assert.deepEqual(calls(), ['POST /auth/session/browser/refresh', elevatePath]);
+});
+
+test('an elevate answer the Kit rejects after the backend redeemed the proof is not retried', async () => {
+  const { steps, run, calls } = setup({ [elevatePath]: [foundationSessionResponse({ session: foundationSessionInfo({ elevatedUntil: null }) })] });
+  await run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    assert.strictEqual((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.InvalidBackendResponse');
+    assert.isTrue(context.stepUp?.used);
+  });
+  assert.deepEqual(calls(), [elevatePath]);
+});
+
+test('revokeAll sends a held proof once in the header and forgets this session; revokeOthers keeps it', async () => {
+  const { steps, run, calls, requests } = setup({
+    'POST /auth/session/browser/revoke-others': [foundationSessionResponse(null)],
+    'POST /auth/session/browser/revoke-all': [foundationSessionResponse(null)],
+  });
+  await run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    await steps.revokeOthers(event, context);
+    assert.property(context.cookies, `${prefix}access`);
+    context.stepUp = { token: 'proof-2', expiresAt: Date.now() + 60_000 };
+    await steps.revokeAll(event, context);
+    assert.deepEqual(context.cookies, {});
+  });
+  assert.deepEqual(calls(), ['POST /auth/session/browser/revoke-others', 'POST /auth/session/browser/revoke-all']);
+  assert.strictEqual(requests[0]!.headers.get('x-fabricators-step-up'), 'proof-1');
+  assert.strictEqual(requests[1]!.headers.get('x-fabricators-step-up'), 'proof-2');
+  assert.isNull(requests[1]!.headers.get('content-type'), 'no body');
+});

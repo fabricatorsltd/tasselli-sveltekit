@@ -120,8 +120,9 @@ test('session fixtures write Foundation 0.28.0 wire shapes', async () => {
   assert.strictEqual(foundationContract.version, '0.28.0');
   assert.strictEqual(foundationCookie('__Host-foundation-access', 'a', { maxAge: 300 }), '__Host-foundation-access=a; Max-Age=300; Path=/; Secure; SameSite=Lax; HttpOnly');
   assert.match(foundationCookieDeletion('__Host-foundation-client'), /^__Host-foundation-client=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=\//);
-  assert.deepEqual(foundationGrantCookies({ access: 'a', refresh: 'r' }).map((line) => line.split(';')[0]), ['__Host-foundation-access=a', '__Host-foundation-refresh=r']);
-  const response = foundationSessionResponse({ ok: true }, { cookies: foundationGrantCookies({ client: 'b' }) });
+  assert.deepEqual(foundationGrantCookies({ access: 'a', refresh: 'r', client: 'b' }).map((line) => line.split(';')[0]), ['__Host-foundation-access=a', '__Host-foundation-refresh=r', '__Host-foundation-client=b']);
+  assert.strictEqual(foundationGrantCookies({ client: null }).length, 2);
+  const response = foundationSessionResponse({ ok: true }, { cookies: foundationGrantCookies() });
   assert.strictEqual(response.headers.getSetCookie().length, 3, 'each Set-Cookie stays its own header');
   const empty = foundationSessionResponse(null);
   assert.strictEqual(empty.status, 204);
@@ -163,4 +164,13 @@ test('assertSignInIsolation catches unscoped state that survives a sign-in', () 
     on: { signIn: (state) => ({ mine: state.mine, theme: null }) },
   });
   assert.throws(() => assertSignInIsolation(unfiltered, { state: used, firstUserId: 'u1', secondUserId: 'u2', view: (state) => state }), /sees state of u1/);
+});
+
+test('assertSignInIsolation also signs in without a user id, as a thin grant does', () => {
+  const trusting = defineProductContext<Notes>({
+    initial: () => ({ mine: [], theme: null }),
+    validate: (value) => value as Notes,
+    on: { signIn: (state, info) => (info.userId ? { mine: state.mine, theme: null } : state) },
+  });
+  assert.throws(() => assertSignInIsolation(trusting, { state: used, firstUserId: 'u1', secondUserId: 'u2', view: notesView }), /signIn without a user id/);
 });

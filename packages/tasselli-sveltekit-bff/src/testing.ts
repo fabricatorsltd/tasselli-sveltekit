@@ -345,20 +345,23 @@ export interface FoundationGrantCookiesInit {
   prefix?: string;
   access?: string;
   refresh?: string;
-  /** The client binding; omitted unless given (refresh keeps the binding, login rotates it). */
-  client?: string;
+  /**
+   * The client binding, written with every grant as Foundation does (a refresh writes it anew but keeps the binding
+   * inside). A fresh value by default; `null` leaves it out.
+   */
+  client?: string | null;
   accessMaxAge?: number;
   refreshMaxAge?: number;
 }
 
-/** The Set-Cookie lines of a session grant: access (5 minutes), refresh (14 days) and, when given, the client binding. */
+/** The Set-Cookie lines of a session grant: access (5 minutes), refresh (14 days) and the client binding (30 days). */
 export function foundationGrantCookies(init: FoundationGrantCookiesInit = {}): string[] {
   const prefix = init.prefix ?? '__Host-foundation-';
   const lines = [
     foundationCookie(`${prefix}access`, init.access ?? randomValue(), { maxAge: init.accessMaxAge ?? 300 }),
     foundationCookie(`${prefix}refresh`, init.refresh ?? randomValue(), { maxAge: init.refreshMaxAge ?? 14 * 86_400 }),
   ];
-  if (init.client !== undefined) lines.push(foundationCookie(`${prefix}client`, init.client, { maxAge: 30 * 86_400 }));
+  if (init.client !== null) lines.push(foundationCookie(`${prefix}client`, init.client ?? randomValue(), { maxAge: 30 * 86_400 }));
   return lines;
 }
 
@@ -507,10 +510,14 @@ export function assertSignInIsolation<T>(product: Readonly<ProductContextDefinit
   for (const path of paths) {
     let state = stored(scenario.state);
     for (const event of path) state = stored(apply(state, event));
-    state = stored(apply(state, 'signIn', { userId: scenario.secondUserId }));
-    const seen = canonical(scenario.view(state, scenario.secondUserId));
-    if (seen !== expected) {
-      throw new Error(`After ${[...path, 'signIn'].join(' then ')}, ${scenario.secondUserId} sees state of ${scenario.firstUserId}: ${seen} instead of ${expected}`);
+    // A thin grant may not name the person, so the hook also runs without a user id.
+    for (const info of [{ userId: scenario.secondUserId }, {}]) {
+      const after = stored(apply(state, 'signIn', info));
+      const seen = canonical(scenario.view(after, scenario.secondUserId));
+      if (seen !== expected) {
+        const how = info.userId ? 'signIn' : 'signIn without a user id';
+        throw new Error(`After ${[...path, how].join(' then ')}, ${scenario.secondUserId} sees state of ${scenario.firstUserId}: ${seen} instead of ${expected}`);
+      }
     }
   }
 }

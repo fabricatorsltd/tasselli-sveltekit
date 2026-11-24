@@ -107,8 +107,8 @@
     "foundation": {
       "trace": ">=0.22.0",
       "presentation": ">=0.22.0",
-      "session": ">=0.26.0",
-      "stepUp": ">=0.25.0"
+      "session": ">=0.26.0 <0.29.0",
+      "stepUp": ">=0.25.0 <0.29.0"
     }
   },
   "scripts": {

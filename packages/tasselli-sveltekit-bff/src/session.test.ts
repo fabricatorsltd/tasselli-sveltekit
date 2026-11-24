@@ -564,6 +564,7 @@ test('a signed-in login value rotates the context, clears the previous session s
   const before = browserId();
   const outcome = await run(async (context, event) => {
     const csrf = context.csrf;
+    signedInJar(context);
     const result = await session.establishSession(event, context, foundationLoginSignedIn({ csrfToken: 'csrf-login', session: { userId: 'u2' } }));
     assert.notStrictEqual(context.csrf, csrf, 'a new synchronizer token');
     assert.strictEqual(context.backendCsrf, 'csrf-login');
@@ -583,7 +584,19 @@ test('a signed-in login value rotates the context, clears the previous session s
 test('a grant without status (passkey login) also signs in', async () => {
   const { session, run } = setup({});
   await run(async (context, event) => {
+    signedInJar(context);
     assert.deepEqual(await session.establishSession(event, context, foundationSessionGrant({ session: { userId: 'u3' } })), { status: 'signedIn', userId: 'u3' });
+  });
+});
+
+test('a signed-in answer that left no session cookie is a backend fault and rotates nothing', async () => {
+  const { session, run } = setup({});
+  await run(async (context, event) => {
+    context.product.theme = 'dark';
+    const csrf = context.csrf;
+    assert.strictEqual((await rejected(session.establishSession(event, context, foundationLoginSignedIn()))).code, 'Bff.InvalidBackendResponse');
+    assert.strictEqual(context.csrf, csrf);
+    assert.strictEqual(context.product.theme, 'dark');
   });
 });
 
@@ -665,7 +678,8 @@ test('signOut logs out upstream, forgets the session and keeps only person-scope
 
 test('signOut forgets a session the backend no longer knows, but not one it could not reach', async () => {
   const { session, run } = setup({
-    'POST /auth/session/browser/logout': [foundationSessionErrorResponse('Authentication.ClientRejected'), new Response('down', { status: 503 })],
+    'POST /auth/session/browser/logout': [foundationSessionErrorResponse('Authentication.ClientRejected'), foundationSessionErrorResponse('Authentication.ClientRejected'), new Response('down', { status: 503 })],
+    'GET /auth/session/browser/context': [contextAnswer('csrf-2', [])],
   });
   await run(async (context, event) => {
     signedInJar(context);
@@ -693,11 +707,12 @@ test('revokeAll ends this session too; revokeOthers keeps it', async () => {
     signedInJar(context);
     await session.revokeOthers(event, context);
     assert.property(context.cookies, `${prefix}access`);
-    await session.revokeAll(event, context, { headers: { 'X-Fabricators-Step-Up': 'proof' } });
+    context.stepUp = { token: 'proof', expiresAt: Date.now() + 60_000 };
+    await session.revokeAll(event, context);
     assert.deepEqual(context.cookies, {});
   });
   assert.deepEqual(calls(), ['POST /auth/session/browser/revoke-others', 'POST /auth/session/browser/revoke-all']);
-  assert.strictEqual(requests[1]!.headers.get('x-fabricators-step-up'), 'proof');
+  assert.isNull(requests[1]!.headers.get('x-fabricators-step-up'), 'a held proof goes only through /elevation');
 });
 
 test('the strategy routes are registered; product routes stay the product list', async () => {
@@ -705,4 +720,103 @@ test('the strategy routes are registered; product routes stay the product list',
   await run(async (context, event) => {
     assert.strictEqual((await rejected(session.upstream(event, context, '/auth/session/browser/revoke/abc', { method: 'POST' }))).code, 'Bff.RouteRejected');
   });
+});
+
+test('a refresh rewrites the client cookie but keeps the binding: the CSRF token and a held proof survive', async () => {
+  const { session, run } = setup({
+    'POST /auth/session/browser/refresh': [foundationSessionResponse(foundationSessionGrant({ csrfToken: 'csrf-r' }), { cookies: foundationGrantCookies({ client: 'binding-rewritten' }) })],
+    'POST /orders': [foundationSessionResponse({})],
+  });
+  await run(async (context, event) => {
+    signedInJar(context, Date.now() - 1);
+    context.stepUp = { token: 'proof', expiresAt: Date.now() + 60_000 };
+    await session.authenticatedUpstream(event, context, '/orders', { method: 'POST', body: {} });
+    assert.strictEqual(context.cookies[`${prefix}client`]?.value, 'binding-rewritten');
+    assert.strictEqual(context.stepUp?.token, 'proof');
+    assert.strictEqual(context.backendCsrf, 'csrf-r');
+  });
+});
+
+test('ASP.NET Core and runtime bridge nonce cookies with data-protected names are kept', async () => {
+  const tail = 'CfDJ8' + 'Ab9_-'.repeat(60);
+  const names = [`.AspNetCore.OpenIdConnect.Nonce.${tail}`, `__Host-foundation.external.nonce.${tail}`, `.AspNetCore.Correlation.${tail}`];
+  const { session, run } = setup({ 'GET /orders': [foundationSessionResponse({}, { cookies: names.map((name) => foundationCookie(name, 'N', { maxAge: 900 })) })] });
+  await run(async (context, event) => {
+    await session.upstream(event, context, '/orders');
+    assert.sameMembers(Object.keys(context.cookies), names);
+  });
+});
+
+test('a superseded refresh ends the session instead of retrying the same request id forever', async () => {
+  const { session, run, unauthorized } = setup({ 'POST /auth/session/browser/refresh': [foundationSessionErrorResponse('Authentication.RefreshSuperseded')] });
+  await run(async (context, event) => {
+    signedInJar(context, Date.now() - 1);
+    const error = await rejected(session.authenticatedUpstream(event, context, '/orders', { method: 'POST', body: {} }));
+    assert.strictEqual(error.code, 'Bff.SessionExpired');
+    assert.isUndefined(context.refreshRetry);
+    assert.notProperty(context.cookies, `${prefix}refresh`);
+  });
+  assert.strictEqual(unauthorized.length, 1);
+});
+
+test('a write refused for an unusable binding binds again and retries once', async () => {
+  const { session, run, calls } = setup({
+    'POST /orders': [foundationSessionErrorResponse('Authentication.ClientRejected'), foundationSessionResponse({ ok: true })],
+    'GET /auth/session/browser/context': [contextAnswer('csrf-2', [client('binding-2')])],
+  });
+  await run(async (context, event) => {
+    signedInJar(context);
+    assert.deepEqual((await session.upstream(event, context, '/orders', { method: 'POST', body: {} })).data, { ok: true });
+    assert.strictEqual(context.backendCsrf, 'csrf-2');
+  });
+  assert.deepEqual(calls(), ['POST /orders', 'GET /auth/session/browser/context', 'POST /orders']);
+});
+
+test('a throwing signIn hook leaves nothing under the pre-login context id', async () => {
+  const store = memoryContextStore();
+  const failing = defineProductContext<null>({ initial: () => null, validate: () => null, on: { signIn: () => { throw new Error('product bug'); } } });
+  const layer = createContextLayer({ config, store, product: failing });
+  const session = createSession({ layer, transport: { config, send: fakeSend([]).send, routes: [] } });
+  const first = requestEvent();
+  await layer.withContext(first, async (context) => void context.csrf);
+  const before = first.cookieWrites.at(-1)!.value!;
+  const event = requestEvent({ cookies: { '__Host-app-context': before } });
+  try {
+    await layer.withContext(event, async (context) => {
+      signedInJar(context as unknown as Ctx);
+      await session.establishSession(event, context, foundationLoginSignedIn());
+    });
+    assert.fail('the hook throws');
+  } catch (error) {
+    assert.match(String(error), /product bug/);
+  }
+  assert.isFalse(store.records.has(before), 'the grant was not stored under the old id');
+  const after = event.cookieWrites.at(-1)!.value!;
+  assert.notStrictEqual(after, before);
+  assert.isTrue(store.records.has(after));
+});
+
+test('admitWrite takes only same-origin writes that carry the context CSRF token', async () => {
+  const { session, layer, store } = setup({});
+  const first = requestEvent();
+  const token = await layer.withContext(first, async (context) => context.csrf);
+  const id = first.cookieWrites.at(-1)!.value!;
+  const write = (headers: Record<string, string>, cookies: Record<string, string> = { '__Host-app-context': id }) => {
+    const event = requestEvent({ method: 'POST', cookies, headers });
+    return layer.withContext(event, async (context) => session.admitWrite(event, context));
+  };
+  await write({ origin: 'https://app.example', 'x-app-csrf': token, 'sec-fetch-site': 'same-origin' });
+  for (const headers of [
+    { origin: 'https://evil.example', 'x-app-csrf': token } as Record<string, string>,
+    { 'x-app-csrf': token },
+    { origin: 'https://app.example', 'x-app-csrf': token, 'sec-fetch-site': 'cross-site' },
+    { origin: 'https://app.example' },
+    { origin: 'https://app.example', 'x-app-csrf': 'x'.repeat(43) },
+  ]) {
+    const error = await rejected(write(headers));
+    assert.deepEqual([error.code, error.status], ['Bff.CsrfRejected', 403], JSON.stringify(headers));
+  }
+  const size = (store as ReturnType<typeof memoryContextStore>).records.size;
+  await rejected(write({ origin: 'https://app.example', 'x-app-csrf': 'y'.repeat(43) }, {}));
+  assert.strictEqual((store as ReturnType<typeof memoryContextStore>).records.size, size, 'a refused write of a new browser stores nothing');
 });
