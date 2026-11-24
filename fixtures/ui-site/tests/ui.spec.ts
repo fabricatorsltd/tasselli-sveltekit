@@ -120,7 +120,10 @@ test.describe('shift to skip, with real key events', () => {
   test('the hint is tied to the trigger and shows on focus', async ({ page }) => {
     const trigger = page.getByRole('button', { name: 'Skippable' });
     await expect(trigger).toHaveAccessibleDescription('Hold Shift to skip this confirmation.');
-    await trigger.focus();
+    // Keyboard focus (focus-visible) shows the hint: Tab onto the trigger from the one before it.
+    await page.getByRole('button', { name: 'Danger' }).focus();
+    await page.keyboard.press('Tab');
+    await expect(trigger).toBeFocused();
     await expect(page.getByText('Hold Shift to skip this confirmation.').first()).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByText('Hold Shift to skip this confirmation.').first()).toBeHidden();
@@ -159,6 +162,12 @@ test.describe('touch', () => {
 
   test('a tap shows the dialog', async ({ page }) => {
     await page.getByRole('button', { name: 'Skippable' }).tap();
+    await expect(dialog(page)).toBeVisible();
+    expect((await counts(page)).skip).toBe(0);
+  });
+
+  test('a tap with Shift held (a tablet keyboard) shows the dialog', async ({ page }) => {
+    await page.getByRole('button', { name: 'Skippable' }).tap({ modifiers: ['Shift'] });
     await expect(dialog(page)).toBeVisible();
     expect((await counts(page)).skip).toBe(0);
   });

@@ -10,8 +10,9 @@
   import { createToaster } from '@fabricatorsltd/tasselli-sveltekit-ui/toast';
 
   const toaster = createToaster();
-  const counts = $state({ plain: 0, skip: 0, stepUp: 0, typed: 0, retried: 0, refused: 0 });
+  const counts = $state({ plain: 0, danger: 0, skip: 0, stepUp: 0, typed: 0, retried: 0, refused: 0, failing: 0 });
   let blocking = $state(false);
+  let loading = $state(false);
   let verified = $state(0);
 
   let refuseOnce = true;
@@ -23,7 +24,17 @@
     <button type="button" data-testid="before">Before</button>
 
     <ConfirmDialog title="Delete plain?" label="Plain" action={() => (counts.plain += 1)} onDone={() => toaster.show('Plain done')} />
+    <ConfirmDialog title="Delete danger?" label="Danger" tone="danger" action={() => (counts.danger += 1)} />
     <ConfirmDialog title="Delete skippable?" label="Skippable" shiftSkip action={() => (counts.skip += 1)} />
+    <ConfirmDialog
+      title="Delete failing?"
+      label="Failing"
+      shiftSkip
+      action={() => {
+        counts.failing += 1;
+        throw new Error('failed');
+      }}
+    />
     <ConfirmDialog title="Delete protected?" label="Protected" shiftSkip requiresStepUp action={() => (counts.stepUp += 1)} />
     <ConfirmDialog title="Delete named?" label="Typed" typed={{ phrase: 'acme' }} action={() => (counts.typed += 1)} />
     <ConfirmDialog
@@ -57,6 +68,15 @@
       <Notice kind="error" text="Could not save." code="0af7651916cd43dd8448eb211c80319c" />
       <DataTable label="People" columns={[{ id: 'name', header: 'Name', rowHeader: true }, { id: 'role', header: 'Role' }]} rows={[{ id: '1', name: 'Ada', role: 'Admin' }, { id: '2', name: 'Grace', role: 'Member' }]} key={(row) => row.id}>
         {#snippet cell(row, column)}{column.id === 'name' ? row.name : row.role}{/snippet}
+      </DataTable>
+      <div style="width: 18rem">
+        <DataTable label="Narrow people" columns={[{ id: 'name', header: 'Name', rowHeader: true }, { id: 'role', header: 'Role' }]} rows={[{ id: '1', name: 'Ada', role: 'Admin' }]} key={(row) => row.id}>
+          {#snippet cell(row, column)}{column.id === 'name' ? row.name : row.role}{/snippet}
+        </DataTable>
+      </div>
+      <button type="button" data-testid="toggle-loading" onclick={() => (loading = !loading)}>Toggle loading</button>
+      <DataTable label="Empty people" {loading} columns={[{ id: 'name', header: 'Name' }]} rows={[] as { id: string; name: string }[]} key={(row) => row.id}>
+        {#snippet cell(row)}{row.name}{/snippet}
       </DataTable>
     </section>
 
