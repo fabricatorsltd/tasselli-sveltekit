@@ -120,6 +120,8 @@
     onblur: () => {
       // A key released after focus left never reaches the trigger's keyup.
       consumedKey = undefined;
+      // Focus that leaves for anything but the dialog this press opened ends the hold as well.
+      if (!open) heldKey = undefined;
     },
     onkeydown: (event) => {
       if (event.key === 'Escape') hintHidden = true;
@@ -135,6 +137,11 @@
       // The browser's own activation could be a click without Shift (Safari), so a skip is decided here.
       if (activation({ shiftSkip: skipping, typed: !!typed, requiresStepUp, shiftKey: true, source: 'keyboard' }) !== 'run') return;
       event.preventDefault();
+      // A key event a script dispatches is never a skip: it opens the dialog, as a plain press would.
+      if (!event.isTrusted) {
+        press('keyboard', false);
+        return;
+      }
       if (event.repeat || consumedKey) return;
       consumedKey = event.key;
       press('keyboard', true);
@@ -146,6 +153,11 @@
       // An engine that still sends the activation click does so right after this handler returns, in the same task.
       setTimeout(() => (consumedKey = undefined));
     },
+  });
+
+  // A closed dialog has no click to guard against.
+  $effect(() => {
+    if (!open) heldKey = undefined;
   });
 
   const initial = $derived(typed ? undefined : tone === 'danger' ? '[data-kit-cancel]' : '[data-kit-confirm]');
@@ -164,7 +176,12 @@
   {/if}
 </span>
 
-<svelte:window onkeyup={(event) => event.key === heldKey && (heldKey = undefined)} onblur={() => (heldKey = undefined)} />
+<!-- Capture phase: a keyup that a handler inside the page stops still ends the hold. Any other key pressed ends it too. -->
+<svelte:window
+  onkeyupcapture={(event) => event.key === heldKey && (heldKey = undefined)}
+  onkeydowncapture={(event) => !event.repeat && event.key !== heldKey && (heldKey = undefined)}
+  onblur={() => (heldKey = undefined)}
+/>
 
 <Dialog bind:open {title} {description} describedby="{id}-error" role="alertdialog" dismissible={!pending} closeButton={!pending} initialFocus={initial} {returnFocus} class={dialogClass}>
   {#if typed}

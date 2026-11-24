@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import Host from '../test/Host.svelte';
+import { key, shiftEnter } from '../test/trusted.js';
 import type { ConfirmDialogProps } from './confirm.js';
 import type { UiConfig } from './context.js';
 
@@ -20,11 +21,11 @@ const shifted = async (user: ReturnType<typeof userEvent.setup>, run: () => Prom
   await run();
   await user.keyboard('{/Shift}');
 };
-// jsdom clicks are untrusted, and an untrusted click never skips: the skip flows here use Shift+Enter. A real
-// Shift+click is proven in Chromium by fixtures/ui-site.
-const skip = async (user: ReturnType<typeof userEvent.setup>, trigger: HTMLElement) => {
+// jsdom events are untrusted and an untrusted press never skips: the skip flows here dispatch key events marked
+// trusted. A real Shift+click is proven in Chromium by fixtures/ui-site.
+const skip = async (_user: ReturnType<typeof userEvent.setup>, trigger: HTMLElement) => {
   trigger.focus();
-  await user.keyboard('{Shift>}{Enter}{/Shift}');
+  shiftEnter(trigger);
 };
 
 describe('ConfirmDialog: the default', () => {
@@ -160,7 +161,7 @@ describe('ConfirmDialog: shiftSkip on', () => {
   it('takes a key press again after the skip key was released away from the trigger', async () => {
     const { user, trigger, action } = mount({ shiftSkip: true });
     trigger.focus();
-    await fireEvent.keyDown(trigger, { key: ' ', shiftKey: true });
+    key(trigger, 'keydown', { key: ' ', shiftKey: true });
     await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
     trigger.blur();
     trigger.focus();
@@ -186,17 +187,19 @@ describe('ConfirmDialog: shiftSkip on', () => {
   });
 
   it('runs the action on Shift+Enter, exactly once', async () => {
-    const { user, trigger, action } = mount({ shiftSkip: true });
+    const { trigger, action } = mount({ shiftSkip: true });
     trigger.focus();
-    await user.keyboard('{Shift>}{Enter}{/Shift}');
+    shiftEnter(trigger);
     await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
     expect(dialogOf()).toBeNull();
   });
 
   it('runs the action on Shift+Space, exactly once, and the click after the key press does not open the dialog', async () => {
-    const { user, trigger, action } = mount({ shiftSkip: true });
+    const { trigger, action } = mount({ shiftSkip: true });
     trigger.focus();
-    await user.keyboard('{Shift>}[Space]{/Shift}');
+    key(trigger, 'keydown', { key: ' ', shiftKey: true });
+    key(trigger, 'keyup', { key: ' ', shiftKey: true });
+    await fireEvent.click(trigger, { shiftKey: true, detail: 0 });
     await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
     expect(dialogOf()).toBeNull();
   });
@@ -214,7 +217,7 @@ describe('ConfirmDialog: shiftSkip on', () => {
   it('ignores on Confirm the keyboard click of a key still held from the trigger', async () => {
     const { trigger, action } = mount({});
     trigger.focus();
-    await fireEvent.keyDown(trigger, { key: 'Enter' });
+    key(trigger, 'keydown', { key: 'Enter' });
     await fireEvent.click(trigger, { detail: 0 });
     const confirm = within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirm' });
     await fireEvent.click(confirm, { detail: 0 });
@@ -224,20 +227,43 @@ describe('ConfirmDialog: shiftSkip on', () => {
     await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
   });
 
+  it('ends the hold when focus leaves the trigger for something else, so a bare click confirms', async () => {
+    const { user, trigger, action } = mount({});
+    trigger.focus();
+    key(trigger, 'keydown', { key: 'Enter' });
+    trigger.blur();
+    await user.click(trigger);
+    const confirm = within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirm' });
+    confirm.click();
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+  });
+
+  it('ends the hold on a keyup a handler inside the page stopped', async () => {
+    const { trigger, action } = mount({});
+    trigger.focus();
+    key(trigger, 'keydown', { key: 'Enter' });
+    await fireEvent.click(trigger, { detail: 0 });
+    const confirm = within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirm' });
+    confirm.addEventListener('keyup', (event) => event.stopPropagation());
+    key(confirm, 'keyup', { key: 'Enter' });
+    confirm.click();
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+  });
+
   it('runs once for a held, repeating key', async () => {
     const { trigger, action } = mount({ shiftSkip: true });
     trigger.focus();
-    await fireEvent.keyDown(trigger, { key: 'Enter', shiftKey: true });
-    await fireEvent.keyDown(trigger, { key: 'Enter', shiftKey: true, repeat: true });
-    await fireEvent.keyUp(trigger, { key: 'Enter', shiftKey: true });
+    key(trigger, 'keydown', { key: 'Enter', shiftKey: true });
+    key(trigger, 'keydown', { key: 'Enter', shiftKey: true, repeat: true });
+    key(trigger, 'keyup', { key: 'Enter', shiftKey: true });
     await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
   });
 
   it('runs once when an engine sends the activation click after the prevented keyup of Shift+Space', async () => {
     const { trigger, action } = mount({ shiftSkip: true });
     trigger.focus();
-    await fireEvent.keyDown(trigger, { key: ' ', shiftKey: true });
-    await fireEvent.keyUp(trigger, { key: ' ', shiftKey: true });
+    key(trigger, 'keydown', { key: ' ', shiftKey: true });
+    key(trigger, 'keyup', { key: ' ', shiftKey: true });
     // the click a browser may still dispatch from the key press: detail 0, Shift still held
     await fireEvent.click(trigger, { shiftKey: true, detail: 0 });
     await fireEvent.click(trigger, { shiftKey: false, detail: 0 });
@@ -248,18 +274,26 @@ describe('ConfirmDialog: shiftSkip on', () => {
   it('treats a click after the key press has settled as a new press', async () => {
     const { trigger, action } = mount({ shiftSkip: true });
     trigger.focus();
-    await fireEvent.keyDown(trigger, { key: ' ', shiftKey: true });
-    await fireEvent.keyUp(trigger, { key: ' ', shiftKey: true });
+    key(trigger, 'keydown', { key: ' ', shiftKey: true });
+    key(trigger, 'keyup', { key: ' ', shiftKey: true });
     await new Promise((resolve) => setTimeout(resolve, 5));
     await fireEvent.click(trigger, { shiftKey: false, detail: 1 });
     expect(dialogOf()).not.toBeNull();
     await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
   });
 
+  it('opens the dialog for a Shift+Enter a script dispatches', async () => {
+    const { trigger, action } = mount({ shiftSkip: true });
+    trigger.focus();
+    await fireEvent.keyDown(trigger, { key: 'Enter', shiftKey: true });
+    expect(dialogOf()).not.toBeNull();
+    expect(action).not.toHaveBeenCalled();
+  });
+
   it('does not skip on Shift with other modifiers', async () => {
     const { trigger, action } = mount({ shiftSkip: true });
     trigger.focus();
-    await fireEvent.keyDown(trigger, { key: 'Enter', shiftKey: true, ctrlKey: true });
+    key(trigger, 'keydown', { key: 'Enter', shiftKey: true, ctrlKey: true });
     expect(action).not.toHaveBeenCalled();
   });
 
