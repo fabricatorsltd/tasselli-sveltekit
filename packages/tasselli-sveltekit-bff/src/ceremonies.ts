@@ -829,7 +829,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
               request = query ? { query } : {};
             } else if (method === 'POST') {
               const type = (event.request.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
-              if (type !== 'application/x-www-form-urlencoded') throw new AppError('Bff.InvalidInput', 415);
+              if (type !== 'application/x-www-form-urlencoded') badInput();
               request = { method: 'POST', rawBody: await readLimited(event.request, callbackLimit), contentType: 'application/x-www-form-urlencoded' };
             } else throw new AppError('Bff.MethodNotAllowed', 405);
             const result = await session.upstream(event, context, path, request);
