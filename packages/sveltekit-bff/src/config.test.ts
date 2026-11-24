@@ -1,0 +1,153 @@
+import { assert, test } from 'vitest';
+import { BffConfigurationError, bffConfigFromPlatform, defineBffConfig, type BffConfig } from './config.ts';
+import { requestEvent } from './testing.ts';
+
+const valid = {
+  APP_PUBLIC_ORIGIN: 'https://app.example',
+  APP_BACKEND_ORIGIN: 'https://api.example',
+  APP_BFF_SECRET: 'b'.repeat(32),
+  APP_SUPPORTED_LOCALES: 'en, de',
+  APP_DEFAULT_LOCALE: 'en',
+};
+
+const onPlatform = (env: Record<string, unknown> | undefined) => requestEvent({ platform: (env === undefined ? undefined : { env }) as App.Platform });
+
+function issues(config: BffConfig, env: Record<string, unknown> | undefined): string[] {
+  try {
+    config(onPlatform(env));
+  } catch (error) {
+    assert.instanceOf(error, BffConfigurationError);
+    const failure = error as BffConfigurationError;
+    assert.strictEqual(failure.code, 'Bff.InvalidConfiguration');
+    assert.strictEqual(failure.status, 503);
+    return [...failure.issues];
+  }
+  return [];
+}
+
+test('platform bindings with the default APP_ prefix produce frozen settings with Kit defaults', () => {
+  const settings = bffConfigFromPlatform()(onPlatform(valid));
+  assert.strictEqual(settings.publicOrigin, 'https://app.example');
+  assert.strictEqual(settings.backendOrigin, 'https://api.example');
+  assert.strictEqual(settings.traceSecret, undefined);
+  assert.deepEqual([...settings.presentation.locales], ['en', 'de']);
+  assert.strictEqual(settings.presentation.defaultTimeZone, 'UTC');
+  assert.strictEqual(settings.presentation.timeZones, undefined);
+  assert.deepEqual([...settings.providers], []);
+  assert.strictEqual(settings.store, undefined, 'store variables are not read without sealedContext');
+  assert.isTrue(Object.isFrozen(settings) && Object.isFrozen(settings.presentation));
+});
+
+test('the same values validate once: every request gets the same settings object', () => {
+  const config = bffConfigFromPlatform();
+  const first = config(onPlatform(valid));
+  assert.strictEqual(config(onPlatform({ ...valid })), first);
+  assert.strictEqual(config(onPlatform(valid)).presentation, first.presentation, 'stable for presentationFor caching');
+  assert.notStrictEqual(config(onPlatform({ ...valid, APP_DEFAULT_TIMEZONE: 'Europe/Berlin' })), first);
+});
+
+test('bindings can come from a host-supplied reader instead of event.platform', () => {
+  let bindings: Record<string, unknown> = valid;
+  const config = bffConfigFromPlatform({ env: () => bindings });
+  assert.strictEqual(config(requestEvent()).publicOrigin, 'https://app.example', 'no event.platform needed');
+  bindings = { ...valid, APP_BFF_SECRET: 'short' };
+  assert.throws(() => config(requestEvent()), BffConfigurationError);
+  assert.throws(() => bffConfigFromPlatform({ env: () => 'not an object' })(requestEvent()), BffConfigurationError);
+});
+
+test('the prefix is an option and is validated', () => {
+  const env = Object.fromEntries(Object.entries(valid).map(([name, value]) => [name.replace('APP_', 'SHOP_'), value]));
+  assert.strictEqual(bffConfigFromPlatform({ envPrefix: 'SHOP_' })(onPlatform(env)).publicOrigin, 'https://app.example');
+  for (const envPrefix of ['app_', 'APP', '', '1_']) assert.throws(() => bffConfigFromPlatform({ envPrefix }), TypeError);
+});
+
+test('defaults fill values the source does not set; the source wins', () => {
+  const { APP_SUPPORTED_LOCALES: _locales, APP_DEFAULT_LOCALE: _base, ...rest } = valid;
+  const config = bffConfigFromPlatform({ defaults: { locales: ['en', 'fr'], baseLocale: 'fr', defaultTimeZone: 'Europe/Paris' } });
+  const settings = config(onPlatform(rest));
+  assert.deepEqual([...settings.presentation.locales], ['en', 'fr']);
+  assert.strictEqual(settings.presentation.baseLocale, 'fr');
+  assert.strictEqual(settings.presentation.defaultTimeZone, 'Europe/Paris');
+  assert.strictEqual(config(onPlatform({ ...rest, APP_DEFAULT_TIMEZONE: 'Asia/Tokyo' })).presentation.defaultTimeZone, 'Asia/Tokyo');
+});
+
+test('invalid values fail closed, name the variable and never echo a value', () => {
+  const config = bffConfigFromPlatform();
+  const cases: [Record<string, unknown>, RegExp][] = [
+    [{ APP_PUBLIC_ORIGIN: 'http://app.example' }, /APP_PUBLIC_ORIGIN must be an HTTPS origin/],
+    [{ APP_PUBLIC_ORIGIN: 'https://app.example/' }, /APP_PUBLIC_ORIGIN/],
+    [{ APP_BACKEND_ORIGIN: 'https://user:pass@api.example' }, /APP_BACKEND_ORIGIN/],
+    [{ APP_BACKEND_ORIGIN: 'https://app.example' }, /must differ/],
+    [{ APP_BFF_SECRET: 'short-secret' }, /APP_BFF_SECRET must be 32 to 4096/],
+    [{ APP_TRACE_SECRET: 'b'.repeat(32) }, /APP_TRACE_SECRET must differ from APP_BFF_SECRET/],
+    [{ APP_TRACE_SECRET: 't'.repeat(4097) }, /APP_TRACE_SECRET must be 32 to 4096/],
+    [{ APP_SUPPORTED_LOCALES: undefined }, /APP_SUPPORTED_LOCALES must list at least one locale/],
+    [{ APP_DEFAULT_LOCALE: 'fr' }, /APP_DEFAULT_LOCALE must be one of/],
+    [{ APP_DEFAULT_LOCALE: undefined }, /APP_DEFAULT_LOCALE is required/],
+    [{ APP_DEFAULT_TIMEZONE: 'Mars/Olympus' }, /APP_DEFAULT_TIMEZONE/],
+    [{ APP_SUPPORTED_TIMEZONES: 'UTC,Mars/Olympus' }, /APP_SUPPORTED_TIMEZONES/],
+    [{ APP_PROVIDERS: 'Google' }, /APP_PROVIDERS must be a list of provider ids/],
+    [{ APP_PROVIDERS: 'google,google' }, /duplicates/],
+    [{ APP_PUBLIC_ORIGIN: 42 }, /APP_PUBLIC_ORIGIN/],
+    [{ APP_SUPPORTED_LOCALES: { en: true } }, /APP_SUPPORTED_LOCALES must be a list/],
+  ];
+  for (const [change, expected] of cases) {
+    const found = issues(config, { ...valid, ...change });
+    assert.isTrue(found.some((issue) => expected.test(issue)), `${expected}: ${found.join(' | ')}`);
+    const text = found.join(' ');
+    for (const value of Object.values(change)) {
+      if (typeof value === 'string' && value.length > 3) assert.notInclude(text, value, 'a value is echoed');
+    }
+  }
+  assert.isTrue(issues(config, undefined).length > 0, 'no platform env at all');
+});
+
+test('known providers turn an unregistered id into a configuration error', () => {
+  const config = bffConfigFromPlatform({ knownProviders: ['google', 'microsoft'] });
+  assert.deepEqual([...config(onPlatform({ ...valid, APP_PROVIDERS: 'google' })).providers], ['google']);
+  assert.match(issues(config, { ...valid, APP_PROVIDERS: 'google,okta' }).join(), /did not register/);
+});
+
+test('with sealedContext the store variables are required and validated', () => {
+  const config = bffConfigFromPlatform({ sealedContext: true });
+  const store = { APP_STATE_DIRECTORY: '/var/lib/app', APP_STATE_KEY: 'k'.repeat(43), APP_SINGLE_NODE: 'true' };
+  const settings = config(onPlatform({ ...valid, ...store }));
+  assert.deepEqual({ ...settings.store }, { directory: '/var/lib/app', key: 'k'.repeat(43), contextCookie: '__Host-app-context', singleNode: true });
+  assert.strictEqual(config(onPlatform({ ...valid, ...store, APP_CONTEXT_COOKIE: '__Host-shop' })).store?.contextCookie, '__Host-shop');
+  const cases: [Record<string, unknown>, RegExp][] = [
+    [{ APP_STATE_DIRECTORY: 'relative/dir' }, /APP_STATE_DIRECTORY must be an absolute path/],
+    [{ APP_STATE_KEY: 'k'.repeat(42) }, /APP_STATE_KEY/],
+    [{ APP_STATE_KEY: `${'k'.repeat(42)}=` }, /APP_STATE_KEY/],
+    [{ APP_CONTEXT_COOKIE: 'app-context' }, /APP_CONTEXT_COOKIE must be a valid __Host- cookie name/],
+    [{ APP_CONTEXT_COOKIE: '__Host-a;b' }, /APP_CONTEXT_COOKIE/],
+    [{ APP_SINGLE_NODE: 'false' }, /APP_SINGLE_NODE must be true/],
+  ];
+  for (const [change, expected] of cases) {
+    assert.match(issues(config, { ...valid, ...store, ...change }).join(' | '), expected);
+  }
+});
+
+test('defineBffConfig accepts any source, including arrays and booleans', () => {
+  const config = defineBffConfig(() => ({
+    publicOrigin: 'https://app.example',
+    backendOrigin: 'https://api.example',
+    bffSecret: 's'.repeat(40),
+    traceSecret: 't'.repeat(40),
+    locales: ['en'],
+    baseLocale: 'en',
+    timeZones: ['UTC', 'Europe/Berlin'],
+    providers: ['google'],
+  }));
+  const settings = config(requestEvent());
+  assert.strictEqual(settings.traceSecret, 't'.repeat(40));
+  assert.deepEqual([...(settings.presentation.timeZones ?? [])], ['UTC', 'Europe/Berlin']);
+  const broken = defineBffConfig(() => ({ publicOrigin: 1n }));
+  assert.throws(() => broken(requestEvent()), BffConfigurationError);
+});
+
+test('an invalid configuration keeps failing on every request', () => {
+  const config = bffConfigFromPlatform();
+  const env = { ...valid, APP_BFF_SECRET: 'x' };
+  assert.throws(() => config(onPlatform(env)), BffConfigurationError);
+  assert.throws(() => config(onPlatform(env)), BffConfigurationError);
+});

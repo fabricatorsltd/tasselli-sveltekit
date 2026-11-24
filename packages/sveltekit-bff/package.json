@@ -1,0 +1,68 @@
+{
+  "name": "@fabricatorsltd/sveltekit-bff",
+  "version": "0.1.0-pre.1",
+  "description": "Runtime-neutral server core for SvelteKit BFF products on the Fabricators Foundation.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fabricatorsltd/sveltekit-foundation.git",
+    "directory": "packages/sveltekit-bff"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "files": [
+    "dist",
+    "src",
+    "!src/**/*.test.ts",
+    "README.md"
+  ],
+  "exports": {
+    "./config": {
+      "types": "./dist/config.d.ts",
+      "svelte": "./src/config.ts",
+      "default": "./dist/config.js"
+    },
+    "./config/node": {
+      "types": "./dist/config-node.d.ts",
+      "svelte": "./src/config-node.ts",
+      "default": "./dist/config-node.js"
+    },
+    "./trace": {
+      "types": "./dist/trace.d.ts",
+      "svelte": "./src/trace.ts",
+      "default": "./dist/trace.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "svelte": "./src/testing.ts",
+      "default": "./dist/testing.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "fabricators": {
+    "runtime": {
+      "./config": "workers-safe",
+      "./config/node": "node-only",
+      "./trace": "workers-safe",
+      "./testing": "workers-safe"
+    },
+    "foundation": {
+      "trace": ">=0.22.0",
+      "presentation": ">=0.22.0"
+    }
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "check": "svelte-check --tsconfig ./tsconfig.json"
+  },
+  "dependencies": {
+    "@fabricatorsltd/sveltekit-presentation": "0.1.0-pre.1"
+  },
+  "peerDependencies": {
+    "@sveltejs/kit": "^3.2.0",
+    "svelte": "^5.57.3"
+  }
+}
