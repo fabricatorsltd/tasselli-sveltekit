@@ -49,7 +49,7 @@ as Svelte source in `dist`, so a product's Vite compiles them.
 | `UiProvider` prop | Purpose |
 | --- | --- |
 | `messages` | Copy for the `kit` namespace: a table of overrides by key, or a function `(key, params) => string \| undefined` (a Paraglide lookup). A key it does not answer reads the English default. |
-| `icon` | `(name) => Component \| undefined`. The component receives `class` and must be decorative. `undefined` keeps the neutral built-in drawing. Names: `close`, `chevron-down`, `info`, `success`, `warning`, `error`. |
+| `icon` | `(name) => Component \| undefined`. The component receives `class` (`kit-icon__glyph`; size the glyph to `1em`) and is rendered inside a `1em` wrapper that is `aria-hidden`, so it stays decorative whatever it renders. `undefined` keeps the neutral built-in drawing. Names: `close`, `chevron-down`, `info`, `success`, `warning`, `error`. |
 | `errorMessage` | `(error) => string \| undefined`: the text for a failure. `undefined` falls back to the generic `kit.error.generic` message, or `kit.confirm.step_up_required` for a step-up refusal. A raw `error.message` is never shown. |
 | `stepUp` | `(request) => boolean \| void \| Promise<...>`: runs the product's step-up ceremony; see [ConfirmDialog](#confirmdialog). |
 | `toaster` | The toaster `<Toast>` shows. |
@@ -170,7 +170,8 @@ on its fill reach 4.5:1, and control borders and the focus ring reach 3:1, in li
 More contrast (`prefers-contrast: more` or `data-contrast="high"`): muted text takes the text color, decorative
 borders take the control border color, borders are 2px and the focus ring 3px. Reduced motion (`prefers-reduced-motion:
 reduce`, or `data-motion="reduced"` or `"none"`): `--kit-duration` becomes about zero, so no animation or transition
-plays. Forced colors (`forced-colors: active`): components use system colors (`CanvasText`, `ButtonText`, `FieldText`,
+plays. Like `data-contrast="standard"`, `data-motion="standard"` keeps the standard motion whatever the system setting
+says; without the attribute the system setting applies. Forced colors (`forced-colors: active`): components use system colors (`CanvasText`, `ButtonText`, `FieldText`,
 `GrayText`) and keep their borders, so nothing depends on a background color.
 
 ## Dialog
@@ -198,6 +199,7 @@ component adds the wiring around it.
 | `open` | `false` | Bindable. Set it to open or close; Escape, the backdrop and the buttons set it to `false` at once. |
 | `title` | required | The heading; it labels the dialog (`aria-labelledby`). |
 | `description` | none | Text under the title; it describes the dialog (`aria-describedby`). |
+| `describedby` | none | More ids that describe the dialog, after the description (a message in the body that must be read on open). |
 | `role` | `dialog` | `alertdialog` for an interruption that needs an answer. |
 | `dismissible` | `true` | Escape and a click on the backdrop close it. `false` for a blocking dialog: Escape is cancelled (a second press too) and the close button is hidden, so give it its own buttons. |
 | `closeButton` | the value of `dismissible` | The close button in the header. |
@@ -211,7 +213,9 @@ Snippets: `children` (body), `footer` (actions row, right aligned), `header` (ex
 
 Behavior: focus moves into the dialog when it opens, Tab and Shift+Tab wrap inside it (the browser's inert page is the
 first line, the wrap the second), and focus returns to the element that had it. A click that starts inside the dialog
-and ends on the backdrop (a text selection) does not close it. The page behind does not scroll while a dialog is open.
+and ends on the backdrop (a text selection) does not close it. A repeated Enter or Space (a held key) on a button
+inside the dialog is ignored, so only the first press counts; text entry keeps its repeat. The page behind does not
+scroll while a dialog is open.
 Without `showModal` (an old browser) the dialog opens non-modally and stays labelled and closable.
 
 ## ConfirmDialog
@@ -250,7 +254,10 @@ Wraps the trigger and the action it confirms. A plain press opens a dialog with 
 | `returnFocus`, `disabled`, `class`, `dialogClass` | none | `class` is on the wrapper of the trigger; `dialogClass` on the dialog. |
 
 While the action runs, Confirm and Cancel ignore presses, the dialog cannot be dismissed, a polite status says
-`kit.confirm.working`, and the action cannot start twice.
+`kit.confirm.working`, and the action cannot start twice. A held Enter or Space counts once: a repeated key on the
+trigger or on a dialog button is ignored, and Confirm ignores the keyboard click of a key still held from the trigger,
+so holding Enter opens the dialog once and neither confirms nor reopens it. The error line is part of the dialog's
+description, so the message of a failed skip is read when the dialog opens.
 
 ### Shift to skip
 
@@ -259,14 +266,15 @@ While the action runs, Confirm and Cancel ignore presses, the dialog cannot be d
 | Press | Result |
 | --- | --- |
 | Click, Enter or Space on the trigger | The dialog opens and focus moves into it. |
-| Shift+click | The action runs at once, no dialog. |
-| Shift+Enter or Shift+Space on the focused trigger | The same. The component decides on `keydown`, cancels the browser's own activation (and the `keyup` of Space) and ignores a keyboard click that still follows, so the action runs once. A held, repeating key runs it once. Chromium is proven in a real browser; Firefox and WebKit are not run yet. |
+| Shift+click | The action runs at once, no dialog. The second click of a Shift double click is ignored. A click a script dispatches (`isTrusted` false) never skips: it opens the dialog. |
+| Shift+Enter or Shift+Space on the focused trigger | The same. The component decides on `keydown`, cancels the browser's own activation (and the `keyup` of Space) and ignores a keyboard click that still follows, so the action runs once. A held, repeating key runs it once. The guard ends on the key's `keyup` or when the trigger loses focus, so a key released elsewhere does not block the next press. Chromium is proven in a real browser; Firefox and WebKit are not run yet. |
 | Touch | Always the dialog, with or without Shift. |
 | Any press on an action with `requiresStepUp` | The dialog; Shift is ignored and the hint is not shown. |
 | Any press on a `typed` confirmation | The dialog. |
 
 With `shiftSkip` on, the trigger is described (`aria-describedby`) by a hint from `kit.confirm.shift_skip`, shown on
-hover and keyboard focus and dismissed with Escape. The `typed` and `shiftSkip` props exclude each other in the types:
+keyboard focus (`:focus-visible`) and on hover by a pointer that can hover, and dismissed with Escape. A tap does not
+show it: a touch-only device has no Shift to hold. The hint wraps within 16rem (less on a narrow viewport). The `typed` and `shiftSkip` props exclude each other in the types:
 
 ```svelte
 <ConfirmDialog title="Delete Acme?" action={remove} typed={{ phrase: 'Acme' }} shiftSkip />
@@ -308,8 +316,10 @@ A labelled text input.
 ```
 
 The label is a real `<label for>` with an id generated per instance (two fields named alike never collide). `hint` and
-`error` are tied to the input with `aria-describedby`; the error region is always in the page and `aria-live="polite"`,
-so an error that appears is announced, and `aria-invalid` is set while it exists. `required` sets the native attribute and
+`error` are tied to the input with `aria-describedby`, after any ids of your own `aria-describedby`. The error region
+is always in the page and in the accessibility tree, `aria-live="polite"`: while empty it is visually hidden and takes
+no room (never `display: none`), so an error that appears is a change of its text and is announced. `aria-invalid` is
+set while the error exists. `required` sets the native attribute and
 adds a decorative `*`. Other native input attributes pass through (`autocomplete`, `inputmode`, `maxlength`,
 `pattern`, `disabled`, handlers). `suffix` is a snippet after the input (a reveal button for a password). `class` is on
 the root.
@@ -324,7 +334,8 @@ A native `<select>`: the platform supplies the keyboard behavior, the picker and
 
 Props: `options` (`{ value, label, disabled? }`), `label`, `name`, `value` (bindable), `hideLabel` (the real label stays,
 visually hidden), `placeholder` (`true` for the catalog text, or a string: a first, empty, disabled option), `hint`,
-`error`, `size="small"`, `fill`, `disabled`, `required`, `onchange(value)`, `class`.
+`error`, `size="small"`, `fill`, `disabled`, `required`, `onchange(value)`, `class`. The error region behaves as
+`Field`'s.
 
 ## DataTable
 
@@ -342,9 +353,13 @@ A list as a grid with ARIA table roles; the cell content is yours.
 `columns` are `{ id, header, srHeader?, align?, mobile?, rowHeader? }`: `srHeader` names a column whose header is visually
 empty, `align: 'end'` right-aligns, `rowHeader` makes the cell the row's name (`rowheader`), and `mobile` (`inline` or
 `line`) says how the cell behaves when rows stack. `template` is the CSS `grid-template-columns` (default equal
-columns). `label` or `labelledby` names the table. `loading` sets `aria-busy` and shows `kit.table.loading` politely;
-an empty `rows` shows `kit.table.empty` or your `empty` snippet. When the table's own container is narrower than 34rem
-(a container query, not the viewport) its header row is hidden visually and each row stacks. The component is generic
+columns). `label` or `labelledby` names the table; the types require one of them. One `role="status"` region stays
+mounted under the table: `loading` sets `aria-busy` and changes its text to `kit.table.loading`, and an empty `rows`
+changes it to `kit.table.empty` or your `empty` snippet, so both are announced politely. With rows and not loading it
+is empty and visually hidden. When the table's own container is narrower than 34rem (a container query, not the
+viewport) its header row is hidden visually and each row stacks: an `inline` cell (the default) shows its column title
+before the content, hidden from assistive technology (which reads the column header); a `line` cell takes the whole
+line without it. The component is generic
 over the row type. It does not sort, page or select: the product owns those.
 
 ## Notice
@@ -373,13 +388,13 @@ reliably follow either; replace the component instead.
 The host of one transient message; mount `<Toast />` once near the root.
 
 ```ts
-toaster.show('Invoice deleted', { action: { label: 'Undo', run: undoDelete }, duration: 8000 });
+toaster.show('Invoice deleted', { action: { label: 'Undo', run: undoDelete } });
 toaster.show('Could not save', { kind: 'alert' });
 ```
 
 | Option | Default | Purpose |
 | --- | --- | --- |
-| `duration` | `6000` | Milliseconds; `0` keeps the toast until it is replaced or dismissed. |
+| `duration` | `6000`; `0` with an `action` | Milliseconds; `0` keeps the toast until it is replaced or dismissed. A toast with an action has no deadline unless you give one: a control that disappears on a timer is out of reach for some people (WCAG 2.2.1). |
 | `kind` | `status` | `alert` is announced at once (assertive), `status` politely. |
 | `action` | none | `{ label, run, pending? }`. While `pending`, the button ignores presses and Escape does not dismiss. |
 | `keepOnNavigation` | `false` | Survives exactly one `toaster.clearOnNavigation()`. |
