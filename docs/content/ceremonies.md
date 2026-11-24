@@ -110,8 +110,9 @@ guesses), and lives 10 minutes (at most 32 per browser; `receipts: { lifetimeMs,
   backend failed with a 5xx) of a login step that still holds its backend request id runs the step again with that
   id: Foundation answers a repeated step id with the outcome of the first send, so nothing happens twice. Any other
   retry while it is unknown answers 409 `Bff.OutcomeUnknown`: the write may have happened, so the browser reads the
-  state instead of repeating it. The presentation client sends a new request id after any answer of the BFF, so
-  after a 5xx the next try of the same login is a new request that reuses the held step id all the same.
+  state instead of repeating it. The presentation client keeps the request id after a 5xx, so a retried login runs
+  its step again and another write answers `Bff.OutcomeUnknown` once; after that 409 the client starts a new call,
+  which runs the write again only because the person asked for it.
 - A refusal below 500 removes the receipt, so the same id can run again.
 - A success keeps the answer and the digest of the backend binding. A retry replays it without calling the backend;
   for a signed-in operation only while the person is still signed in (else 401 `Bff.SignInRequired`) and on the same
@@ -171,6 +172,10 @@ Upstream paths are under `/auth/identity/`. `credential` is the WebAuthn respons
   success or a refusal, because Foundation replays continuation and request id before it checks the challenge.
 - A second factor sends the continuation of the pending login (`context.pending`, `kind: 'second-factor'`); without
   one it answers 409 `Bff.FlowExpired` and sends nothing. 403 `Authentication.AccountBlocked` ends the pending login.
+  So does 400 `Authentication.InvalidProof` on a repeated step (the same held step id): Foundation replays a spent
+  continuation only within its retry window (30 seconds by default), so a later repeat finds it spent; the state then
+  reads `anonymous` with `flowError: 'Authentication.InvalidProof'` and the login starts over. A first wrong code
+  keeps the pending login.
 - Every answer goes through `session.establishSession`: signed in, or a second factor required.
 - 403 `Authentication.AccountNotLinked` reaches the browser with `params: { registration, registrationExpiresAt }`,
   the handle the product's sign-up route takes.

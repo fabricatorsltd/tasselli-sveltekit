@@ -60,7 +60,8 @@ read the body of a failure answer.
 ### @fabricatorsltd/tasselli-sveltekit-presentation
 
 `/client` adds `AuthState`, `AuthIdentity`, `OperationAnswer`, `SecondFactorMethod`, and `state()` and `operation()`
-on the client; `operation` keeps its request id only across a network failure or a cut-off answer.
+on the client; `operation` keeps its request id across a network failure, a cut-off answer or a 5xx and ends it on a
+4xx or a success.
 `outcomeUnknown` is also true for 409 `Bff.OutcomeUnknown`.
 
 ## 0.1.0-pre.4 (unreleased)

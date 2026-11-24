@@ -100,7 +100,7 @@ export const PUT: RequestHandler = (event) =>
 | `ensureBinding(event, context)` | Binds the browser (`GET /auth/session/browser/context`) when it holds no binding or its token is older than 25 minutes |
 | `refresh(event, context)` | Renews the access cookie. The request id is stored before the send, so a retry after a crash or a lost answer reuses it |
 | `authenticatedUpstream(event, context, path, options)` | Refreshes first when the access cookie is missing or expires within 30 seconds, and once after a lapsed session (401 `InvalidSession` or `Unauthorized`); a step-up proof in `options.headers` stays valid across that refresh |
-| `call(event, context, path, { query })` | A bound GET that refreshes a lapsed session once, unless a login is in progress |
+| `call(event, context, path, { query })` | A bound GET that refreshes a lapsed session once, unless a second factor or a legacy login (`loginRetry`) is pending |
 | `readState(event, context)` | The authentication state (below); never throws for backend failures |
 | `currentAuth(event, context)` | The signed-in person, or an `AppError` |
 
@@ -155,7 +155,7 @@ token, `pending`, `enrollment`, `preferredLocale`, `stepUp`, `elevatedUntil`, `f
 ## The authentication state
 
 `readState` binds the browser and reads `GET /auth/identity/state` (version 1). A lapsed session is refreshed once
-when no login is in progress. Without an access or refresh cookie it asks nothing: it answers `anonymous` (or
+unless a second factor or a legacy login (`loginRetry`) is pending; a pending OIDC flow does not stop it. Without an access or refresh cookie it asks nothing: it answers `anonymous` (or
 `second-factor-required` while a second factor is pending), so a visitor that only looks gets no record and no
 cookie.
 

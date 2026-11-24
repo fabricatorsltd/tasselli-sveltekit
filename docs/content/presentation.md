@@ -125,10 +125,10 @@ await client.operation('/factors/remove', { factorId }, { method: 'DELETE' });
 - `state()` reads `<apiBase>/state` and keeps its `csrf` token.
 - `operation(path, body, { method })` sends to `<apiBase><path>` with the kept token (reading the state first when
   none is kept) and keeps the token of the answer's state, which changes on every sign-in and sign-out. The request
-  id stays the same only while the same call (method, path and body) is retried after a network failure or a cut-off
-  answer, when the BFF may never have seen it; any answer of the BFF ends it, a 5xx and 409 `Bff.OutcomeUnknown`
-  included. The BFF keeps the backend request id of a login step itself, so retrying a login after a 5xx is a new
-  call that Foundation still answers with the outcome of the first. A 403 `Bff.CsrfRejected` (another tab signed in)
+  id stays the same while the same call (method, path and body) is retried after a network failure, a cut-off answer
+  or a 5xx, so the BFF answers the retry from its receipt: a login step runs again with its held backend id and
+  Foundation replays the first outcome; any other write answers 409 `Bff.OutcomeUnknown` once. A 4xx (that 409
+  included) or a success ends the id, so the next try is a new call. A 403 `Bff.CsrfRejected` (another tab signed in)
   reads the state again and sends the same call once more.
 
 Options: `apiBase`, `headers: { csrf, requestId }`, `requestIdLifetimeMs` and `fetch`. Turning codes into messages is
