@@ -97,10 +97,11 @@
     title: undefined,
     onpointerdown: (event) => {
       pointerType = event.pointerType;
+      consumedKey = undefined;
     },
     onclick: (event) => {
       // The click a browser makes from a key press we already handled (Space acts on keyup) is not a second press.
-      if (consumedKey) {
+      if (consumedKey && event.detail === 0) {
         event.preventDefault();
         return;
       }
@@ -121,7 +122,8 @@
     onkeyup: (event) => {
       if (consumedKey === undefined || event.key !== consumedKey) return;
       event.preventDefault();
-      consumedKey = undefined;
+      // An engine that still sends the activation click does so right after this handler returns, in the same task.
+      setTimeout(() => (consumedKey = undefined));
     },
   });
 

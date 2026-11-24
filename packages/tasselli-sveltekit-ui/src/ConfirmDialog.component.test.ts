@@ -185,6 +185,29 @@ describe('ConfirmDialog: shiftSkip on', () => {
     await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
   });
 
+  it('runs once when an engine sends the activation click after the prevented keyup of Shift+Space', async () => {
+    const { trigger, action } = mount({ shiftSkip: true });
+    trigger.focus();
+    await fireEvent.keyDown(trigger, { key: ' ', shiftKey: true });
+    await fireEvent.keyUp(trigger, { key: ' ', shiftKey: true });
+    // the click a browser may still dispatch from the key press: detail 0, Shift still held
+    await fireEvent.click(trigger, { shiftKey: true, detail: 0 });
+    await fireEvent.click(trigger, { shiftKey: false, detail: 0 });
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+    expect(dialogOf()).toBeNull();
+  });
+
+  it('treats a click after the key press has settled as a new press', async () => {
+    const { trigger, action } = mount({ shiftSkip: true });
+    trigger.focus();
+    await fireEvent.keyDown(trigger, { key: ' ', shiftKey: true });
+    await fireEvent.keyUp(trigger, { key: ' ', shiftKey: true });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await fireEvent.click(trigger, { shiftKey: false, detail: 1 });
+    expect(dialogOf()).not.toBeNull();
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+  });
+
   it('does not skip on Shift with other modifiers', async () => {
     const { trigger, action } = mount({ shiftSkip: true });
     trigger.focus();

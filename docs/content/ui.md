@@ -260,7 +260,7 @@ While the action runs, Confirm and Cancel ignore presses, the dialog cannot be d
 | --- | --- |
 | Click, Enter or Space on the trigger | The dialog opens and focus moves into it. |
 | Shift+click | The action runs at once, no dialog. |
-| Shift+Enter or Shift+Space on the focused trigger | The same. The component decides on `keydown`, cancels the browser's own activation (and the `keyup` of Space) and ignores the click that follows, so the action runs once in every browser. A held, repeating key runs it once. |
+| Shift+Enter or Shift+Space on the focused trigger | The same. The component decides on `keydown`, cancels the browser's own activation (and the `keyup` of Space) and ignores a keyboard click that still follows, so the action runs once. A held, repeating key runs it once. Chromium is proven in a real browser; Firefox and WebKit are not run yet. |
 | Touch | Always the dialog, with or without Shift. |
 | Any press on an action with `requiresStepUp` | The dialog; Shift is ignored and the hint is not shown. |
 | Any press on a `typed` confirmation | The dialog. |
@@ -360,8 +360,13 @@ An inline message: `kind` is `info` (default), `success`, `warning` or `error`.
 An error is `role="alert"`, the other kinds `role="status"`. The kind is also written for assistive technology
 (`kit.notice.*`) and drawn as a glyph, so it never rests on color. `code` (or the `traceId` of `error`) shows the
 error code with a copy button; when the clipboard is refused the code is selected and the message says to copy it by
-hand. Both roles announce reliably for a notice that is added to the page; to announce changes of one that stays
-mounted, keep it mounted and change its text.
+hand.
+
+Announcements: an `alert` that is inserted with its text is generally announced. A `status` that is inserted together
+with its text is often not: only a live region that is already in the page, whose text then changes, is dependable.
+For a message that appears after the page has loaded and is not an error, keep the `Notice` mounted and change its
+text, or use the toaster. Changing `kind` on a mounted `Notice` changes its role, which assistive technology does not
+reliably follow either; replace the component instead.
 
 ## Toast
 
@@ -385,6 +390,10 @@ The deadline pauses while the pointer is over the toast or focus is inside it (W
 and Escape dismisses from inside. A new `show` replaces the message, and an identical text is announced again.
 The toaster is a value: create one per application with `createToaster()` and hand it to `UiProvider` (or `<Toast
 {toaster} />`). A module-level toaster would be shared by every request on the server, so the package exports none.
+
+A toast raised while a modal dialog is open is covered and silent: `showModal()` makes everything outside the dialog
+inert, which removes it from the accessibility tree, and the toast host sits outside. Show feedback for an action
+in the dialog itself (a `Notice`, or the `ConfirmDialog` error line), or raise the toast after the dialog closed.
 
 ## Class and snippets
 
@@ -415,3 +424,13 @@ The components need a browser-like DOM. In Vitest add `jsdom`, `@testing-library
 `packages/tasselli-sveltekit-ui/test/setup.ts`). Do not rely on the stand-in for modal behavior (inert page, Escape,
 focus return, top layer): prove those in a real browser. The Kit does so in `fixtures/ui-site` with Playwright
 (`npm run test:ui`).
+
+## Known limits
+
+- Proven in Chromium only (`npm run test:ui`): modal behavior and the key events of the shift skip. Firefox and WebKit
+  are not run; the keyup and click guard of the shift skip is written for them but untested there.
+- No screen reader has been run against the components. The roles, names, live regions and focus order are asserted in
+  the DOM, which is not the same thing.
+- `::backdrop` does not inherit custom properties in older Safari: the backdrop color has a literal fallback there, so
+  a product theme for `--kit-color-backdrop` reaches it only in current browsers.
+- A toast is not visible or announced while a modal dialog is open (see Toast).

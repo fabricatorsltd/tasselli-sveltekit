@@ -74,6 +74,17 @@ await withWorker({ FIXTURE_BFF_SECRET: 'fixture-secret-'.padEnd(40, 'x') }, asyn
   const broken = await request('/', { headers: { cookie: 'tz=Europe/Berlin; PARAGLIDE_LOCALE=de; a11y=' + encodeURIComponent('{"textScale":130}') } });
   assert.doesNotMatch(await broken.text(), /data-saturation|kit-accessibility-colors/, 'invalid preferences leave the markup out; the browser applies them');
 
+  // The UI primitives render in workerd through SvelteKit: labels, roles, the shift hint and the live regions are in the HTML.
+  const ui = await request('/ui');
+  const uiHtml = await ui.text();
+  assert.equal(ui.status, 200, uiHtml);
+  assert.match(uiHtml, /aria-haspopup="dialog"/);
+  assert.match(uiHtml, /Hold Shift to skip this confirmation\./);
+  assert.match(uiHtml, /<dialog[^>]*aria-labelledby/);
+  assert.match(uiHtml, /role="table"/);
+  assert.match(uiHtml, /role="alert"/);
+  assert.match(uiHtml, /aria-live="polite"/);
+
   const health = await request('/health', { headers: { 'cf-ray': '8e4c2a7b9f1d3e5a-MXP', cookie: 'tz=Mars/Olympus' } });
   assert.equal(health.headers.get('x-robots-tag'), 'noindex, nofollow', 'an unlisted route is private');
   const body = await health.json();
