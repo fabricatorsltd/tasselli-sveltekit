@@ -1,11 +1,11 @@
 import type { Handle } from '@sveltejs/kit/hooks';
 import { env } from 'cloudflare:workers';
 import { getRequestEvent } from '$app/server';
-import { BffConfigurationError, bffConfigFromBindings } from '@fabricatorsltd/sveltekit-bff/config';
-import { traceFromRequest, visibleTraceId } from '@fabricatorsltd/sveltekit-bff/trace';
-import { chosenLocale } from '@fabricatorsltd/sveltekit-presentation/locale';
-import { presentationFor } from '@fabricatorsltd/sveltekit-presentation/presentation';
-import { usePresentation } from '@fabricatorsltd/sveltekit-presentation/time';
+import { BffConfigurationError, bffConfigFromBindings } from '@fabricatorsltd/tasselli-sveltekit-bff/config';
+import { traceFromRequest, visibleTraceId } from '@fabricatorsltd/tasselli-sveltekit-bff/trace';
+import { chosenLocale } from '@fabricatorsltd/tasselli-sveltekit-presentation/locale';
+import { presentationFor } from '@fabricatorsltd/tasselli-sveltekit-presentation/presentation';
+import { usePresentation } from '@fabricatorsltd/tasselli-sveltekit-presentation/time';
 
 // SvelteKit 3 on Cloudflare has no event.platform; the bindings come from cloudflare:workers.
 const config = bffConfigFromBindings({ envPrefix: 'FIXTURE_', bindings: () => env });

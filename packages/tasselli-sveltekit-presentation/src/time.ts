@@ -108,7 +108,7 @@ function formatterFor(locale: string, timeZone: string, style: Intl.DateTimeForm
     if (!(error instanceof RangeError)) throw error;
     if (!warnedZones.has(timeZone)) {
       warnedZones.add(timeZone);
-      console.warn(`[sveltekit-presentation] ${timeZone} is unknown to this runtime; showing UTC.`);
+      console.warn(`[tasselli-sveltekit-presentation] ${timeZone} is unknown to this runtime; showing UTC.`);
     }
     return { format: new Intl.DateTimeFormat(locale, { ...style, timeZone: 'UTC' }), fallback: true };
   }

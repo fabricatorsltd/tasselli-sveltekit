@@ -1,5 +1,5 @@
 {
-  "name": "@fabricatorsltd/sveltekit-seo",
+  "name": "@fabricatorsltd/tasselli-sveltekit-seo",
   "version": "0.1.0-pre.2",
   "private": true,
   "description": "Route indexing policy, head metadata and crawler rules for SvelteKit products. No public surface yet.",
@@ -8,7 +8,7 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/fabricatorsltd/tasselli-sveltekit.git",
-    "directory": "packages/sveltekit-seo"
+    "directory": "packages/tasselli-sveltekit-seo"
   },
   "publishConfig": {
     "registry": "https://npm.pkg.github.com"

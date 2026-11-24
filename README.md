@@ -1,6 +1,7 @@
 # Tasselli SvelteKit (the Kit)
 
-SvelteKit packages for browser products whose backend runs on the .NET Fabricators Foundation. The Kit models a
+Tasselli ([tassel.li](https://tassel.li)), a product by Fabricators: SvelteKit packages for browser products whose
+backend runs on the .NET Fabricators Foundation. The Kit models a
 browser, a session, a signed-in person and the Foundation wire contracts; product concepts (tenants, workspaces,
 roles, branding, navigation) stay in the product and reach the Kit through options and callbacks.
 
@@ -17,14 +18,14 @@ All packages share one version (lockstep). Consumers pin exact versions.
 
 | Package | Kind | In this release |
 | --- | --- | --- |
-| `@fabricatorsltd/sveltekit-presentation` | runtime, isomorphic | `/time`, `/locale`, `/presentation` |
-| `@fabricatorsltd/sveltekit-bff` | runtime, server only | `/config`, `/config/node`, `/trace`, `/testing` |
-| `@fabricatorsltd/sveltekit-tools` | dev dependency | catalog checks, catalog text guard, `sveltekit-tools` CLI |
-| `@fabricatorsltd/sveltekit-seo` | runtime, isomorphic | nothing yet (private) |
+| `@fabricatorsltd/tasselli-sveltekit-presentation` | runtime, isomorphic | `/time`, `/locale`, `/presentation` |
+| `@fabricatorsltd/tasselli-sveltekit-bff` | runtime, server only | `/config`, `/config/node`, `/trace`, `/testing` |
+| `@fabricatorsltd/tasselli-sveltekit-tools` | dev dependency | catalog checks, catalog text guard, `tasselli-sveltekit-tools` CLI |
+| `@fabricatorsltd/tasselli-sveltekit-seo` | runtime, isomorphic | nothing yet (private) |
 
 Each subpath is Workers-safe unless marked Node-only; the marking lives in each `package.json` under
 `fabricators.runtime`, next to the Foundation wire range each concern speaks (`fabricators.foundation`). In this
-release only `@fabricatorsltd/sveltekit-bff/config/node` is Node-only; `@fabricatorsltd/sveltekit-tools` runs at build
+release only `@fabricatorsltd/tasselli-sveltekit-bff/config/node` is Node-only; `@fabricatorsltd/tasselli-sveltekit-tools` runs at build
 time only.
 
 ## Rules the code follows

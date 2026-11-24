@@ -1,4 +1,4 @@
-# @fabricatorsltd/sveltekit-tools
+# @fabricatorsltd/tasselli-sveltekit-tools
 
 Build-time tools for SvelteKit products on the Fabricators Foundation. Install as a dev dependency; it never ships
 in the deployed app.
@@ -11,5 +11,5 @@ Full usage guide: https://github.com/fabricatorsltd/tasselli-sveltekit/blob/main
   valid placeholders that agree across locales, no empty values, plain text.
 - `findUncataloguedText(options)`: user-visible text outside the catalogs, in any language: markup text,
   user-visible attributes and strings passed to UI sinks, with an allowlist, escape comments and optional word lists.
-- `sveltekit-tools text` and `sveltekit-tools catalogs`: the same checks from the command line, configured by
-  `sveltekit-tools.config.js`.
+- `tasselli-sveltekit-tools text` and `tasselli-sveltekit-tools catalogs`: the same checks from the command line, configured by
+  `tasselli-sveltekit-tools.config.js`.

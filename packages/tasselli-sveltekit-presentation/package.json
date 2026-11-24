@@ -1,5 +1,5 @@
 {
-  "name": "@fabricatorsltd/sveltekit-presentation",
+  "name": "@fabricatorsltd/tasselli-sveltekit-presentation",
   "version": "0.1.0-pre.2",
   "description": "Isomorphic time and locale formatting and request presentation resolution for SvelteKit products on the Fabricators Foundation.",
   "license": "MPL-2.0",
@@ -8,7 +8,7 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/fabricatorsltd/tasselli-sveltekit.git",
-    "directory": "packages/sveltekit-presentation"
+    "directory": "packages/tasselli-sveltekit-presentation"
   },
   "publishConfig": {
     "registry": "https://npm.pkg.github.com"

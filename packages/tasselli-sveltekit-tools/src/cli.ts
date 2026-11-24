@@ -15,16 +15,16 @@ export interface CliIo {
   err: (line: string) => void;
 }
 
-export const configFileNames = ['sveltekit-tools.config.js', 'sveltekit-tools.config.mjs'];
+export const configFileNames = ['tasselli-sveltekit-tools.config.js', 'tasselli-sveltekit-tools.config.mjs'];
 
-const usage = `Usage: sveltekit-tools <command> [options]
+const usage = `Usage: tasselli-sveltekit-tools <command> [options]
 
 Commands:
   text [paths...]            Report user-visible text outside the message catalogs (default path: src).
   catalogs [directories...]  Check message catalogs ({locale}.json) in each directory.
 
 Options:
-  --config <file>            Options module (default: sveltekit-tools.config.js or .mjs when present).
+  --config <file>            Options module (default: tasselli-sveltekit-tools.config.js or .mjs when present).
   --help                     Show this help.
 
 The options module is an ES module that default-exports { text, catalogs }: text takes the findUncataloguedText

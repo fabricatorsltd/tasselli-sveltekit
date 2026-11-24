@@ -8,16 +8,16 @@
     "node": ">=22.17"
   },
   "workspaces": [
-    "packages/sveltekit-presentation",
-    "packages/sveltekit-bff",
-    "packages/sveltekit-tools",
-    "packages/sveltekit-seo",
+    "packages/tasselli-sveltekit-presentation",
+    "packages/tasselli-sveltekit-bff",
+    "packages/tasselli-sveltekit-tools",
+    "packages/tasselli-sveltekit-seo",
     "fixtures/node-app",
     "fixtures/workers-app"
   ],
   "scripts": {
-    "build": "npm run build -w @fabricatorsltd/sveltekit-presentation -w @fabricatorsltd/sveltekit-bff -w @fabricatorsltd/sveltekit-tools",
-    "check": "npm run check -w @fabricatorsltd/sveltekit-presentation -w @fabricatorsltd/sveltekit-bff -w @fabricatorsltd/sveltekit-tools",
+    "build": "npm run build -w @fabricatorsltd/tasselli-sveltekit-presentation -w @fabricatorsltd/tasselli-sveltekit-bff -w @fabricatorsltd/tasselli-sveltekit-tools",
+    "check": "npm run check -w @fabricatorsltd/tasselli-sveltekit-presentation -w @fabricatorsltd/tasselli-sveltekit-bff -w @fabricatorsltd/tasselli-sveltekit-tools",
     "test": "vitest run",
     "test:tz": "node scripts/test-time-zones.mjs",
     "test:workers": "node scripts/workers-tests.mjs",

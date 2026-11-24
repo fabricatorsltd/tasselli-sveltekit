@@ -5,14 +5,14 @@ breaking minor release carries a migration note.
 
 ## 0.1.0-pre.2 (unreleased)
 
-### @fabricatorsltd/sveltekit-tools
+### @fabricatorsltd/tasselli-sveltekit-tools
 
 Build time only (Node, dev dependency). Peer dependencies: `svelte`, `vite`.
 
 | Export | Surface |
 | --- | --- |
 | `.` | `requireMessages`, `checkCatalogs`, `checkCatalogDirectory`, `placeholders`, `findUncataloguedText`, `findUncataloguedTextInSource`, `textGuardDefaults`, `wordLists` |
-| bin | `sveltekit-tools text`, `sveltekit-tools catalogs`, options from `sveltekit-tools.config.js` |
+| bin | `tasselli-sveltekit-tools text`, `tasselli-sveltekit-tools catalogs`, options from `tasselli-sveltekit-tools.config.js` |
 
 `checkCatalogs` requires the same keys in every locale (no partial locales). Compared with the catalog rules it was
 extracted from, keys may contain upper-case letters and there are no size limits (file size, key count, message
@@ -24,7 +24,7 @@ any language; word lists (`it` built in) only add a heuristic for other script s
 First prerelease. Every export condition (`types`, `svelte`, `default`) points at the built
 `dist`; the TypeScript source ships alongside for source maps.
 
-### @fabricatorsltd/sveltekit-presentation
+### @fabricatorsltd/tasselli-sveltekit-presentation
 
 | Subpath | Runtime | Surface |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ First prerelease. Every export condition (`types`, `svelte`, `default`) points a
 
 Foundation wire range: presentation `>=0.22.0` (`x-locale`, `x-timezone`).
 
-### @fabricatorsltd/sveltekit-bff
+### @fabricatorsltd/tasselli-sveltekit-bff
 
 | Subpath | Runtime | Surface |
 | --- | --- | --- |
@@ -51,6 +51,6 @@ Foundation wire ranges: trace `>=0.22.0` (`traceparent`, `X-Fabricators-TraceId`
 `/testing` contract fixtures describe Foundation 0.27.0 and were written from its documentation and serializer
 types, not captured from a running host.
 
-### @fabricatorsltd/sveltekit-tools, @fabricatorsltd/sveltekit-seo
+### @fabricatorsltd/tasselli-sveltekit-tools, @fabricatorsltd/tasselli-sveltekit-seo
 
 Placeholder packages are private until they expose a public API.

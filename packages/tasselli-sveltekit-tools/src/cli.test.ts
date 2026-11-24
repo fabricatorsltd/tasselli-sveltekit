@@ -39,7 +39,7 @@ test('the options module configures both commands', async () => {
     'src/routes/+page.svelte': '<h1>Fabricators</h1>\n',
     'messages/en.json': JSON.stringify({ 'app.title': 'Orders' }),
     'messages/de.json': JSON.stringify({}),
-    'sveltekit-tools.config.js': "export default { text: { allow: ['Fabricators'] }, catalogs: { directories: ['messages'], namespace: 'app' } };\n",
+    'tasselli-sveltekit-tools.config.js': "export default { text: { allow: ['Fabricators'] }, catalogs: { directories: ['messages'], namespace: 'app' } };\n",
   });
   assert.strictEqual(await run(['text'], io), 0);
   assert.strictEqual(await run(['catalogs'], io), 1);
@@ -55,9 +55,9 @@ test('--config=file is accepted', async () => {
 test('usage errors exit 2', async () => {
   const { io, err, out } = await workspace({});
   assert.strictEqual(await run([], io), 2);
-  assert.include(err.join('\n'), 'Usage: sveltekit-tools');
+  assert.include(err.join('\n'), 'Usage: tasselli-sveltekit-tools');
   assert.strictEqual(await run(['--help'], io), 0);
-  assert.include(out.join('\n'), 'Usage: sveltekit-tools');
+  assert.include(out.join('\n'), 'Usage: tasselli-sveltekit-tools');
   assert.strictEqual(await run(['text', '--verbose'], io), 2, 'unknown option');
   assert.strictEqual(await run(['text', 'missing-directory'], io), 2, 'a path that does not exist');
   assert.strictEqual(await run(['catalogs', 'missing-directory'], io), 2);

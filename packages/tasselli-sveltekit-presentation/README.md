@@ -1,4 +1,4 @@
-# @fabricatorsltd/sveltekit-presentation
+# @fabricatorsltd/tasselli-sveltekit-presentation
 
 Isomorphic time and locale helpers and request presentation resolution. Every subpath is Workers-safe.
 
@@ -11,7 +11,7 @@ host lists them; the first allowed value wins, separately for locale and zone. T
 value, so it can be forwarded to Foundation as `x-locale` and `x-timezone`.
 
 ```ts
-import { presentationFor } from '@fabricatorsltd/sveltekit-presentation/presentation';
+import { presentationFor } from '@fabricatorsltd/tasselli-sveltekit-presentation/presentation';
 
 const settings = { locales: ['en', 'de'], baseLocale: 'en', defaultTimeZone: 'UTC' }; // reuse one object
 
@@ -35,7 +35,7 @@ reads it from the source registered with `usePresentation`, which on the server 
 
 ```ts
 import { getRequestEvent } from '$app/server';
-import { usePresentation } from '@fabricatorsltd/sveltekit-presentation/time';
+import { usePresentation } from '@fabricatorsltd/tasselli-sveltekit-presentation/time';
 
 usePresentation(() => getRequestEvent().locals.presentation);
 ```

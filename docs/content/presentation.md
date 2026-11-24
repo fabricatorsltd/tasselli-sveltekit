@@ -1,13 +1,13 @@
 # Resolve the request presentation and format dates
 
-`@fabricatorsltd/sveltekit-presentation` decides which locale and time zone a request uses, formats dates with them
+`@fabricatorsltd/tasselli-sveltekit-presentation` decides which locale and time zone a request uses, formats dates with them
 on the server and in the browser, and keeps the UI locale cookie aligned with the person's saved language. Every
 subpath is isomorphic and Workers-safe.
 
 ## Resolve locale and zone: `/presentation`
 
 ```ts
-import { presentationFor } from '@fabricatorsltd/sveltekit-presentation/presentation';
+import { presentationFor } from '@fabricatorsltd/tasselli-sveltekit-presentation/presentation';
 
 const presentation = presentationFor(settings, [
   { source: 'account', locale: saved?.locale, timeZone: saved?.timeZone },

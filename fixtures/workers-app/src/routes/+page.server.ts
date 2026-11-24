@@ -1,4 +1,4 @@
-import { formatInstant } from '@fabricatorsltd/sveltekit-presentation/time';
+import { formatInstant } from '@fabricatorsltd/tasselli-sveltekit-presentation/time';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = ({ locals }) => ({

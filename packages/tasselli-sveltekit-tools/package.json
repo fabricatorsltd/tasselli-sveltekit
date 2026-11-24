@@ -1,5 +1,5 @@
 {
-  "name": "@fabricatorsltd/sveltekit-tools",
+  "name": "@fabricatorsltd/tasselli-sveltekit-tools",
   "version": "0.1.0-pre.2",
   "description": "Build-time tools for SvelteKit products on the Fabricators Foundation: message catalog checks and the catalog text guard.",
   "license": "MPL-2.0",
@@ -8,7 +8,7 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/fabricatorsltd/tasselli-sveltekit.git",
-    "directory": "packages/sveltekit-tools"
+    "directory": "packages/tasselli-sveltekit-tools"
   },
   "publishConfig": {
     "registry": "https://npm.pkg.github.com"
@@ -21,7 +21,7 @@
     "LICENSE"
   ],
   "bin": {
-    "sveltekit-tools": "./dist/bin.js"
+    "tasselli-sveltekit-tools": "./dist/bin.js"
   },
   "exports": {
     ".": {

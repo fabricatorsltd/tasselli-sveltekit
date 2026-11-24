@@ -1,11 +1,11 @@
 # Keep user-visible text in the message catalogs
 
-`@fabricatorsltd/sveltekit-tools` checks the message catalogs and guards the rule "no user-visible text outside the
+`@fabricatorsltd/tasselli-sveltekit-tools` checks the message catalogs and guards the rule "no user-visible text outside the
 catalogs", in any language. It is a build-time package: install it as a dev dependency. It needs Node and the host's
 `svelte` and `vite`.
 
 ```sh
-npm install --save-dev --save-exact @fabricatorsltd/sveltekit-tools@0.1.0-pre.2
+npm install --save-dev --save-exact @fabricatorsltd/tasselli-sveltekit-tools@0.1.0-pre.2
 ```
 
 ## Fail the build on a missing message
@@ -16,7 +16,7 @@ error:
 
 ```ts
 // vite.config.ts
-import { requireMessages } from '@fabricatorsltd/sveltekit-tools';
+import { requireMessages } from '@fabricatorsltd/tasselli-sveltekit-tools';
 
 export default defineConfig({
   plugins: [paraglideVitePlugin(paraglideOptions), requireMessages(), sveltekit({ adapter: adapter() })],
@@ -42,7 +42,7 @@ message) and returns every issue it finds:
 | Placeholders and selector inputs agree with the base locale | `CatalogPlaceholderMismatch` |
 
 ```ts
-import { checkCatalogDirectory } from '@fabricatorsltd/sveltekit-tools';
+import { checkCatalogDirectory } from '@fabricatorsltd/tasselli-sveltekit-tools';
 
 const issues = await checkCatalogDirectory('messages', { namespace: 'app', locales: ['en', 'de'], baseLocale: 'en' });
 // [{ code: 'CatalogMissingKey', locale: 'de', key: 'app.title', message: 'Message is missing in this locale.' }]
@@ -95,17 +95,17 @@ Silence one line with a comment (`//`, `/*` or `<!--`) that contains `kit-text-i
 ## Run from the command line
 
 ```sh
-npx sveltekit-tools text [paths...]            # exit 1 when text is found
-npx sveltekit-tools catalogs [directories...]  # exit 1 when a catalog has issues
+npx tasselli-sveltekit-tools text [paths...]            # exit 1 when text is found
+npx tasselli-sveltekit-tools catalogs [directories...]  # exit 1 when a catalog has issues
 ```
 
-Both commands read `sveltekit-tools.config.js` or `sveltekit-tools.config.mjs` from the working directory when
+Both commands read `tasselli-sveltekit-tools.config.js` or `tasselli-sveltekit-tools.config.mjs` from the working directory when
 present, or the file given with `--config <file>` (or `--config=<file>`). The file is an ES module: use `.mjs` in a
 package without `"type": "module"`. A relative `text.root` and the paths on the command line resolve against the
 working directory.
 
 ```js
-// sveltekit-tools.config.js
+// tasselli-sveltekit-tools.config.js
 export default {
   text: { allow: ['Fabricators'], sinks: ['toast.success', 'toast.error'], languages: ['it'] },
   catalogs: { directories: ['messages'], namespace: 'app', locales: ['en', 'de'], baseLocale: 'en' },
@@ -115,7 +115,7 @@ export default {
 A typical `package.json` script runs both before `svelte-check`:
 
 ```json
-{ "scripts": { "check": "sveltekit-tools catalogs && sveltekit-tools text && svelte-kit sync && svelte-check" } }
+{ "scripts": { "check": "tasselli-sveltekit-tools catalogs && tasselli-sveltekit-tools text && svelte-kit sync && svelte-check" } }
 ```
 
 Exit codes: 0 clean, 1 findings, 2 usage or configuration error.

@@ -1,6 +1,6 @@
 # Build a SvelteKit product on Foundation
 
-The Kit is a family of SvelteKit packages for browser products whose backend runs on the .NET Fabricators
+Tasselli (the Kit) is a family of SvelteKit packages for browser products whose backend runs on the .NET Fabricators
 Foundation. It gives the frontend server the behavior every such product needs: per-request configuration, trace
 propagation, request presentation (locale and time zone) and, in later releases, the BFF transport, sessions and
 step-up. The product keeps its domain: tenants, roles, navigation, branding and product routes reach the Kit through
@@ -22,11 +22,11 @@ This documentation describes **0.1.0-pre.2**:
 
 | Package | Subpaths in this release |
 | --- | --- |
-| `@fabricatorsltd/sveltekit-presentation` | `/time`, `/locale`, `/presentation` |
-| `@fabricatorsltd/sveltekit-bff` | `/config`, `/config/node`, `/trace`, `/testing` |
-| `@fabricatorsltd/sveltekit-tools` (dev dependency) | `requireMessages`, `checkCatalogs`, `checkCatalogDirectory`, `findUncataloguedText`, the `sveltekit-tools` CLI |
+| `@fabricatorsltd/tasselli-sveltekit-presentation` | `/time`, `/locale`, `/presentation` |
+| `@fabricatorsltd/tasselli-sveltekit-bff` | `/config`, `/config/node`, `/trace`, `/testing` |
+| `@fabricatorsltd/tasselli-sveltekit-tools` (dev dependency) | `requireMessages`, `checkCatalogs`, `checkCatalogDirectory`, `findUncataloguedText`, the `tasselli-sveltekit-tools` CLI |
 
-`@fabricatorsltd/sveltekit-seo` has no public surface yet. The transport,
+`@fabricatorsltd/tasselli-sveltekit-seo` has no public surface yet. The transport,
 hooks, sessions, ceremonies and UI components arrive in later prereleases; until then a product keeps its own code
 for them.
 

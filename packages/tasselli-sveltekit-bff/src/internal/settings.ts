@@ -2,7 +2,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 import {
   presentationSettingsIssues,
   type PresentationSettings,
-} from '@fabricatorsltd/sveltekit-presentation/presentation';
+} from '@fabricatorsltd/tasselli-sveltekit-presentation/presentation';
 
 /** Settings for the sealed context store; present only when the host uses `sealedContext()`. */
 export interface BffStoreSettings {

@@ -1,4 +1,4 @@
-import { requireMessages } from '@fabricatorsltd/sveltekit-tools';
+import { requireMessages } from '@fabricatorsltd/tasselli-sveltekit-tools';
 import adapter from '@sveltejs/adapter-node';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';

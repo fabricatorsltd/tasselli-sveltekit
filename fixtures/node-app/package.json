@@ -7,15 +7,15 @@
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "build": "vite build",
     "smoke": "node smoke.mjs",
-    "catalogs": "sveltekit-tools catalogs messages && sveltekit-tools text",
+    "catalogs": "tasselli-sveltekit-tools catalogs messages && tasselli-sveltekit-tools text",
     "verify": "npm run catalogs && npm run check && npm run build && npm run smoke"
   },
   "dependencies": {
-    "@fabricatorsltd/sveltekit-bff": "0.1.0-pre.2",
-    "@fabricatorsltd/sveltekit-presentation": "0.1.0-pre.2"
+    "@fabricatorsltd/tasselli-sveltekit-bff": "0.1.0-pre.2",
+    "@fabricatorsltd/tasselli-sveltekit-presentation": "0.1.0-pre.2"
   },
   "devDependencies": {
-    "@fabricatorsltd/sveltekit-tools": "0.1.0-pre.2",
+    "@fabricatorsltd/tasselli-sveltekit-tools": "0.1.0-pre.2",
     "@sveltejs/adapter-node": "6.0.2"
   }
 }

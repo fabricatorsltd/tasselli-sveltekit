@@ -1,11 +1,11 @@
 import type { Handle } from '@sveltejs/kit/hooks';
 import { getRequestEvent } from '$app/server';
-import { BffConfigurationError } from '@fabricatorsltd/sveltekit-bff/config';
-import { bffConfigFromEnv } from '@fabricatorsltd/sveltekit-bff/config/node';
-import { traceFromRequest, visibleTraceId } from '@fabricatorsltd/sveltekit-bff/trace';
-import { chosenLocale } from '@fabricatorsltd/sveltekit-presentation/locale';
-import { presentationFor } from '@fabricatorsltd/sveltekit-presentation/presentation';
-import { usePresentation } from '@fabricatorsltd/sveltekit-presentation/time';
+import { BffConfigurationError } from '@fabricatorsltd/tasselli-sveltekit-bff/config';
+import { bffConfigFromEnv } from '@fabricatorsltd/tasselli-sveltekit-bff/config/node';
+import { traceFromRequest, visibleTraceId } from '@fabricatorsltd/tasselli-sveltekit-bff/trace';
+import { chosenLocale } from '@fabricatorsltd/tasselli-sveltekit-presentation/locale';
+import { presentationFor } from '@fabricatorsltd/tasselli-sveltekit-presentation/presentation';
+import { usePresentation } from '@fabricatorsltd/tasselli-sveltekit-presentation/time';
 
 const config = bffConfigFromEnv({ envPrefix: 'FIXTURE_', defaults: { locales: ['en', 'de'], baseLocale: 'en' } });
 

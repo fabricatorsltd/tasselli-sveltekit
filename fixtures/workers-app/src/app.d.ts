@@ -1,5 +1,5 @@
-import type { ResolvedPresentation } from '@fabricatorsltd/sveltekit-presentation/presentation';
-import type { TraceLocals } from '@fabricatorsltd/sveltekit-bff/trace';
+import type { ResolvedPresentation } from '@fabricatorsltd/tasselli-sveltekit-presentation/presentation';
+import type { TraceLocals } from '@fabricatorsltd/tasselli-sveltekit-bff/trace';
 
 declare global {
   namespace App {

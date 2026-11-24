@@ -10,8 +10,8 @@
     "verify": "npm run check && npm run build && npm run smoke"
   },
   "dependencies": {
-    "@fabricatorsltd/sveltekit-bff": "0.1.0-pre.2",
-    "@fabricatorsltd/sveltekit-presentation": "0.1.0-pre.2"
+    "@fabricatorsltd/tasselli-sveltekit-bff": "0.1.0-pre.2",
+    "@fabricatorsltd/tasselli-sveltekit-presentation": "0.1.0-pre.2"
   },
   "devDependencies": {
     "@sveltejs/adapter-cloudflare": "9.0.0",
