@@ -31,7 +31,8 @@ The context layer stores a context only when it changed or its CSRF token was re
 browser only then, renews the lifetime on rotation and makes the context cookie a browser-session cookie while a
 backend cookie has no expiry; `ContextLayer.matchesCsrf` is new. The file store walks its whole directory when it
 prunes, keeps an instance token in its lock, takes over the lock of its own process id after a crash, replaces a
-stale lock with `replaceStale` and makes an existing directory private. `readState` leaves tenants out of the Kit
+stale lock with `replaceStale` (an unreadable one once it is 10 seconds old), makes an existing directory private,
+allows one store per real directory in a process and adds `close()`. `readState` leaves tenants out of the Kit
 state, asks the backend nothing without a session cookie and reads the product's saved language only through the
 `preferredLocale` hook.
 

@@ -55,8 +55,18 @@ It serves one process. `store.lock` in the directory holds the owner's process i
 - A lock with this process's own id but another token is this process before a crash (a container restarts as
   process 1 every time); it is taken over.
 - A lock whose process is gone is reported as `ESTORESTALE`. Check that no other process uses the directory, then
-  delete `store.lock` and restart; with `replaceStale: true` the store takes the lock over itself. A crash during a
-  takeover can leave a `store.lock.stale-*` file, which is safe to delete.
+  delete `store.lock` and restart; with `replaceStale: true` the store takes the lock over itself. An empty or
+  unreadable lock is reported the same way; `replaceStale` takes it over only once it is older than 10 seconds, since
+  a starting process creates the file before it writes its id.
+
+A takeover moves the old lock aside and discards it only if it still holds what was read; a lock another process
+wrote in the meantime is put back and reported as `ESTORELOCKED`. This narrows the window for processes starting at
+the same moment without closing it for three or more. A crash during a takeover can leave a `store.lock.stale-*`
+file, which is safe to delete.
+
+Within one process a directory has one store, whatever path names it (symbolic links resolve to the same directory).
+`store.close()` stops pruning, releases the directory and deletes the lock if it is still this store's; call it from
+the host's shutdown path, or before opening the directory again in tests. A closed store refuses every call.
 
 ## Call the backend for a signed-in person
 
@@ -99,9 +109,12 @@ a refresh; they reach the caller or `/elevation`.
 ## Sign in and out
 
 The ceremonies of a later release call these; a product that runs its own login routes can call them directly with
-the value of a Foundation login answer:
+the value of a Foundation login answer. Bind first: the anonymous login routes need the client binding and its CSRF
+token, and `readState` no longer binds a visitor without session cookies, so a login without `ensureBinding` would
+start with a 403 `ClientRejected` and a second round trip:
 
 ```ts
+await session.ensureBinding(event, context);
 const answer = await session.upstream(event, context, '/auth/identity/login/browser/password', { method: 'POST', body });
 const value = envelopeValue(answer.data);
 const outcome = await session.establishSession(event, context, value);
