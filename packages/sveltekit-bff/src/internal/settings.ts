@@ -73,7 +73,7 @@ export class BffConfigurationError extends Error {
   }
 }
 
-export const defaultContextCookie = '__Host-app-context';
+const defaultContextCookie = '__Host-app-context';
 
 const secretLength = { min: 32, max: 4096 };
 const stateKeyPattern = /^[A-Za-z0-9_-]{43}$/;
@@ -84,9 +84,12 @@ const absolutePathPattern = /^(?:\/|[A-Za-z]:[\\/])/;
 
 function list(value: unknown): string[] | undefined | null {
   if (value === undefined || value === '') return undefined;
-  if (typeof value === 'string') return value.split(',').map((item) => item.trim()).filter(Boolean);
-  if (Array.isArray(value) && value.every((item) => typeof item === 'string')) return [...value];
-  return null;
+  let items: string[];
+  if (typeof value === 'string') items = value.split(',').map((item) => item.trim()).filter(Boolean);
+  else if (Array.isArray(value) && value.every((item) => typeof item === 'string')) items = [...value];
+  else return null;
+  // A list with no entries is treated as absent, like an unset variable.
+  return items.length ? items : undefined;
 }
 
 function httpsOrigin(value: unknown): boolean {
@@ -119,10 +122,10 @@ function validate(input: BffSettingsInput, options: BffConfigOptions): BffSettin
   const bffSecret = value('bffSecret');
   const traceSecret = value('traceSecret');
   const secretValid = (secret: unknown) =>
-    typeof secret === 'string' && secret.length >= secretLength.min && secret.length <= secretLength.max;
-  if (!secretValid(bffSecret)) issues.push(`${name('bffSecret')} must be ${secretLength.min} to ${secretLength.max} characters`);
+    typeof secret === 'string' && secret.trim().length >= secretLength.min && secret.length <= secretLength.max;
+  if (!secretValid(bffSecret)) issues.push(`${name('bffSecret')} must be ${secretLength.min} to ${secretLength.max} characters, not counting surrounding spaces`);
   if (traceSecret !== undefined) {
-    if (!secretValid(traceSecret)) issues.push(`${name('traceSecret')} must be ${secretLength.min} to ${secretLength.max} characters`);
+    if (!secretValid(traceSecret)) issues.push(`${name('traceSecret')} must be ${secretLength.min} to ${secretLength.max} characters, not counting surrounding spaces`);
     else if (traceSecret === bffSecret) issues.push(`${name('traceSecret')} must differ from ${name('bffSecret')}`);
   }
 
@@ -149,7 +152,7 @@ function validate(input: BffSettingsInput, options: BffConfigOptions): BffSettin
       defaultTimeZone: name('defaultTimeZone'),
     };
     for (const issue of presentationSettingsIssues(presentation)) {
-      issues.push(issue.replace(/^(locales|baseLocale|timeZones|defaultTimeZone)\b/, (field) => labels[field] ?? field));
+      issues.push(issue.replace(/\b(locales|baseLocale|timeZones|defaultTimeZone)\b/g, (field) => labels[field] ?? field));
     }
   }
 
@@ -171,7 +174,7 @@ function validate(input: BffSettingsInput, options: BffConfigOptions): BffSettin
     if (typeof key !== 'string' || !stateKeyPattern.test(key)) issues.push(`${name('stateKey')} must be 32 bytes in unpadded base64url`);
     if (typeof contextCookie !== 'string' || !hostCookiePattern.test(contextCookie)) issues.push(`${name('contextCookie')} must be a valid __Host- cookie name`);
     const singleNode = value('singleNode');
-    if (singleNode !== true && singleNode !== 'true') issues.push(`${name('singleNode')} must be true: the file store runs on one process`);
+    if (singleNode !== true && singleNode !== 'true') issues.push(`${name('singleNode')} must be true: the file store serves a single node`);
     if (typeof directory === 'string' && typeof key === 'string' && typeof contextCookie === 'string') {
       store = { directory, key, contextCookie, singleNode: true };
     }
@@ -196,29 +199,31 @@ const cacheSize = 8;
  * validated once and cached, so a source that returns the same values on every request costs one key comparison.
  */
 export function defineBffConfig(read: (event: Pick<RequestEvent, 'platform'>) => BffSettingsInput, options: BffConfigOptions = {}): BffConfig {
-  const cache = new Map<string, Readonly<BffSettings> | BffConfigurationError>();
+  const cache = new Map<string, Readonly<BffSettings> | readonly string[]>();
   return (event) => {
-    const input = read(event);
+    let input: unknown;
     let key: string;
     try {
+      input = read(event);
       key = JSON.stringify(input);
     } catch {
-      throw new BffConfigurationError(['the configuration source returned a value that is not plain data']);
+      throw new BffConfigurationError(['the configuration source failed or returned a value that is not plain data']);
     }
+    if (!input || typeof input !== 'object') throw new BffConfigurationError(['the configuration source returned no settings']);
     let verdict = cache.get(key);
     if (!verdict) {
-      const result = validate(input, options);
-      verdict = Array.isArray(result) ? new BffConfigurationError(result) : Object.freeze(result);
+      const result = validate(input as BffSettingsInput, options);
+      verdict = Array.isArray(result) ? Object.freeze([...result]) : Object.freeze(result as BffSettings);
       if (cache.size >= cacheSize) cache.delete(cache.keys().next().value!);
       cache.set(key, verdict);
     }
-    if (verdict instanceof BffConfigurationError) throw verdict;
-    return verdict;
+    if (Array.isArray(verdict)) throw new BffConfigurationError(verdict);
+    return verdict as Readonly<BffSettings>;
   };
 }
 
 /** Environment variable names after the prefix, per settings field. */
-export const environmentNames: Readonly<Record<BffSettingsField, string>> = Object.freeze({
+const environmentNames: Readonly<Record<BffSettingsField, string>> = Object.freeze({
   publicOrigin: 'PUBLIC_ORIGIN',
   backendOrigin: 'BACKEND_ORIGIN',
   bffSecret: 'BFF_SECRET',

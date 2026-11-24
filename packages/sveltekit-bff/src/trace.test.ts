@@ -19,15 +19,22 @@ test('a trusted proxy header continues the trace only when it is valid', async (
   assert.notStrictEqual(trusted.spanId, '00f067aa0ba902b7', 'the BFF opens its own span');
   for (const bad of [
     '00-00000000000000000000000000000000-00f067aa0ba902b7-01',
-    '01-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01',
     '00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01',
     '00-4BF92F3577B34DA6A3CE929D0E0E4736-00f067aa0ba902b7-01',
+    '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-extra',
+    'ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01',
     'garbage',
   ]) {
     const own = bad.split('-')[1]?.toLowerCase();
     const { traceId } = await traceFromRequest(new Headers({ traceparent: bad }), { trust: 'traceparent' });
     assert.notStrictEqual(traceId, own, bad);
     assert.isTrue(isTraceId(traceId), bad);
+  }
+});
+
+test('a later traceparent version is read through its version 00 prefix', async () => {
+  for (const header of ['01-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01', '02-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-future']) {
+    assert.strictEqual((await traceFromRequest(new Headers({ traceparent: header }), { trust: 'traceparent' })).traceId, '4bf92f3577b34da6a3ce929d0e0e4736', header);
   }
 });
 
@@ -72,4 +79,10 @@ test('an optional read that fails is swallowed and never changes the visible id'
   assert.strictEqual((event.locals as { presentation?: string }).presentation, 'kept', 'other locals still reach the request');
   assert.strictEqual(await quietly(event, async (inner) => (inner.locals as { trace: Trace }).trace.traceId), trace.traceId);
   assert.strictEqual(await quietly(event, () => { throw new Error('sync'); }), undefined, 'a synchronous throw too');
+  await quietly(event, async (inner) => {
+    const locals = inner.locals as { trace?: Trace };
+    delete locals.trace;
+    Object.defineProperty(locals, 'trace', { value: { traceId: 'f'.repeat(32), spanId: 'f'.repeat(16) } });
+  });
+  assert.strictEqual((event.locals as { trace: Trace }).trace, trace, 'delete and defineProperty cannot replace it either');
 });

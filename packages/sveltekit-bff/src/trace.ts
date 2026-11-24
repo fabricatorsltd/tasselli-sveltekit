@@ -23,7 +23,8 @@ export interface TraceLocals {
 export type TraceTrust = 'traceparent' | 'cf-ray';
 
 const traceIdPattern = /^[0-9a-f]{32}$/;
-const traceparentPattern = /^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$/;
+// Version 00 has exactly four fields. Later versions (01 to fe) must start with the same fields and may append more.
+const traceparentPattern = /^(?:00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}|(?!00|ff)[0-9a-f]{2}-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}(?:-.*)?)$/;
 const rayPattern = /^[0-9a-zA-Z-]{8,64}$/;
 
 function hex(bytes: number): string {
@@ -41,7 +42,10 @@ export function isTraceId(value: unknown): value is string {
 
 function parentTraceId(header: string | null): string | undefined {
   const match = traceparentPattern.exec(header?.trim() ?? '');
-  return match && isTraceId(match[1]) && !/^0+$/.test(match[2]!) ? match[1] : undefined;
+  if (!match) return undefined;
+  const traceId = match[1] ?? match[3];
+  const spanId = match[2] ?? match[4]!;
+  return isTraceId(traceId) && !/^0+$/.test(spanId) ? traceId : undefined;
 }
 
 async function rayTraceId(ray: string): Promise<string> {
@@ -72,7 +76,8 @@ export function visibleTraceId(trace: Trace | undefined): string | undefined {
 
 /**
  * Runs an optional read whose failure is swallowed, so it cannot change the visible id: the read sees its own copy
- * of the trace (same trace and span), and every other local still reaches the request's locals.
+ * of the trace (same trace and span), and every other local still reaches the request's locals. The copy reaches
+ * the read through its `event` argument only; code that calls `getRequestEvent()` sees the request's own trace.
  */
 export function quietly<T>(event: RequestEvent, read: (event: RequestEvent) => Promise<T>): Promise<T | undefined> {
   const locals = event.locals as TraceLocals & Record<PropertyKey, unknown>;
@@ -80,6 +85,8 @@ export function quietly<T>(event: RequestEvent, read: (event: RequestEvent) => P
   const view = new Proxy(locals, {
     get: (target, key) => (key === 'trace' ? own : Reflect.get(target, key)),
     set: (target, key, value) => (key === 'trace' ? true : Reflect.set(target, key, value)),
+    deleteProperty: (target, key) => (key === 'trace' ? true : Reflect.deleteProperty(target, key)),
+    defineProperty: (target, key, descriptor) => (key === 'trace' ? true : Reflect.defineProperty(target, key, descriptor)),
   });
   let run: Promise<T>;
   try {

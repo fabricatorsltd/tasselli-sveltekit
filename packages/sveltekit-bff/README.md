@@ -17,7 +17,7 @@ export const config = bffConfigFromEnv({ envPrefix: 'APP_', defaults: { locales:
 // Cloudflare Workers with SvelteKit 3 (the adapter no longer sets event.platform)
 import { env } from 'cloudflare:workers';
 import { bffConfigFromPlatform } from '@fabricatorsltd/sveltekit-bff/config';
-export const config = bffConfigFromPlatform({ envPrefix: 'APP_', env: () => env });
+export const config = bffConfigFromPlatform({ envPrefix: 'APP_', bindings: () => env });
 ```
 
 Variables (after the prefix, `APP_` by default): `PUBLIC_ORIGIN`, `BACKEND_ORIGIN`, `BFF_SECRET`, `TRACE_SECRET`,
@@ -26,9 +26,10 @@ Variables (after the prefix, `APP_` by default): `PUBLIC_ORIGIN`, `BACKEND_ORIGI
 `SINGLE_NODE`.
 
 Checks: HTTPS origins without path or credentials, public and backend origins distinct, secrets of 32 to 4096
-characters, trace secret distinct from the BFF secret, locale and zone allowlists, provider ids (and, with
+characters (surrounding spaces not counted), trace secret distinct from the BFF secret, locale and zone allowlists, provider ids (and, with
 `knownProviders`, only registered ones), and for the store an absolute directory, a 32-byte base64url key, a valid
-`__Host-` cookie name and the single-node flag. `defineBffConfig(read, options)` accepts any other source.
+`__Host-` cookie name and the single-node flag. A list with no entries counts as absent. `defineBffConfig(read,
+options)` accepts any other source; a source that throws or returns nothing is a configuration error too.
 
 ## `/trace` (Workers-safe)
 

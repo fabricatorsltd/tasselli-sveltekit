@@ -40,7 +40,7 @@ export interface TestRequestEvent extends RequestEvent {
 function serializeCookie(name: string, value: string, options: Record<string, unknown> = {}): string {
   const parts = [`${name}=${encodeURIComponent(value)}`];
   for (const [key, option] of Object.entries(options)) {
-    if (option === undefined || option === false) continue;
+    if (option === undefined || option === false || typeof option === 'function') continue;
     const attribute = key === 'maxAge' ? 'Max-Age' : key === 'sameSite' ? 'SameSite' : key === 'httpOnly' ? 'HttpOnly' : key[0]!.toUpperCase() + key.slice(1);
     parts.push(option === true ? attribute : `${attribute}=${option instanceof Date ? option.toUTCString() : String(option)}`);
   }
@@ -161,7 +161,7 @@ export const foundationContract = Object.freeze({
   }),
 });
 
-/** `Fabricators.Kernel.Common.ErrorType`, serialized as a number. */
+/** `Fabricators.Kernel.Common.ErrorType` (dotnet-foundation `src/Fabricators.Kernel/Common/ErrorType.cs`), serialized as a number. */
 export const errorType = Object.freeze({
   Failure: 0,
   Validation: 1,
@@ -196,7 +196,7 @@ export interface FoundationErrorInit<Extension extends Record<string, unknown> =
   headers?: HeadersInit;
 }
 
-export function randomTraceId(): string {
+function randomTraceId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 

@@ -8,7 +8,7 @@ import { presentationFor } from '@fabricatorsltd/sveltekit-presentation/presenta
 import { usePresentation } from '@fabricatorsltd/sveltekit-presentation/time';
 
 // SvelteKit 3 on Cloudflare has no event.platform; the bindings come from cloudflare:workers.
-const config = bffConfigFromPlatform({ envPrefix: 'FIXTURE_', env: () => env });
+const config = bffConfigFromPlatform({ envPrefix: 'FIXTURE_', bindings: () => env });
 
 usePresentation(() => getRequestEvent().locals.presentation);
 
