@@ -61,4 +61,7 @@ alone until the host's shutdown path releases it, so it never disappears while t
 A second `acquireInstance` for the same directory in the same process is refused as `held`. A lock left by a crash
 can name a process id the system has since reused for another process; it then reads as `held` until removed by hand.
 `replaceStale` moves the stale lock aside atomically and discards it only if it still names the dead process; a lock
-another process took in the meantime is put back and reported as `held`.
+another process took in the meantime is put back, when nothing else took the path first, and reported as `held`.
+This narrows the window for processes starting at the same moment without closing it for three or more; use it for
+a dev server, not for a shared store. A crash during the takeover can leave an `instance.lock.stale-*` file, which
+is safe to delete.

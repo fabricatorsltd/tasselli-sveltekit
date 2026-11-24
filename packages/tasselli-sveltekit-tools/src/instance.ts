@@ -55,7 +55,12 @@ export async function acquireInstance(directory: string, options: InstanceOption
       const othersAtInstall = new Map(signals.map((signal) => [signal, process.listenerCount(signal)]));
       const onSignal = (signal: NodeJS.Signals) => {
         const othersNow = process.listenerCount(signal) - 1;
-        if ((othersAtInstall.get(signal) ?? 0) > 0 || othersNow > 0) return;
+        if (othersNow > 0) return;
+        if ((othersAtInstall.get(signal) ?? 0) > 0) {
+          // The host's once handler took this signal; step aside so a second one gets Node's default and can force-quit.
+          process.off(signal, onSignal);
+          return;
+        }
         releaseOnExit();
         for (const name of signals) process.off(name, onSignal);
         process.kill(process.pid, signal);

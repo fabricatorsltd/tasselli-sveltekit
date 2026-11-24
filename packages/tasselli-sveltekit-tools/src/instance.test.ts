@@ -95,6 +95,16 @@ test('a host that handles the signal keeps the lock until its own shutdown relea
   assert.isFalse(left, 'process.exit released it');
 });
 
+test('after a host once handler took the first signal, a second one ends the process', async () => {
+  directory = await mkdtemp(join(tmpdir(), 'kit-instance-'));
+  const module = new URL('./instance.ts', import.meta.url).href;
+  // The host handler swallows the first signal and hangs; the second must still end the process.
+  const before = "process.once('SIGINT', () => { console.log(' first'); setTimeout(() => process.kill(process.pid, 'SIGINT'), 20); });";
+  const result = await runChild(lockScript(module, directory, before), 'SIGINT');
+  assert.strictEqual(result.endedBy, 'SIGINT');
+  assert.include(result.output, 'first');
+});
+
 test('a child process killed with SIGINT that nothing else handles leaves no lock behind', async () => {
   directory = await mkdtemp(join(tmpdir(), 'kit-instance-'));
   const module = new URL('./instance.ts', import.meta.url).href;
