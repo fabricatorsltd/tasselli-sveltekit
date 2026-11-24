@@ -213,10 +213,12 @@ test('a value that would swallow the next block is dropped and the next block su
 test('a failure leaves the markup empty and is reported, never thrown into the render', () => {
   const errors: unknown[] = [];
   const empty = { attributes: '', head: '', colors: '' };
-  assert.deepEqual(accessibilityMarkup({ textScale: 130 } as never, theme, { onError: (error) => errors.push(error) }), empty);
+  assert.deepEqual(accessibilityMarkup({ textScale: 130 }, theme, { onError: (error) => errors.push(error) }), empty);
   assert.deepEqual(accessibilityMarkup({}, theme, { colorSelector: 'a{}b', onError: (error) => errors.push(error) }), empty);
   assert.lengthOf(errors, 2);
-  assert.deepEqual(accessibilityMarkup({ textScale: 130 } as never), empty, 'without onError too');
+  assert.deepEqual(accessibilityMarkup({ textScale: 130 }), empty, 'without onError too');
+  assert.deepEqual(accessibilityMarkup('{"textScale":150}'), empty, 'a value that is not a plain object');
+  assert.deepEqual(accessibilityMarkup(JSON.parse('{"__proto__":{"textScale":150}}')), empty, 'an unknown key');
   const throwing: AccessibilityTheme = { colors: () => { throw new Error('theme broke'); } };
   const markup = accessibilityMarkup({}, throwing);
   assert.strictEqual(markup.colors, '', 'a throwing theme leaves the product stylesheet in charge');

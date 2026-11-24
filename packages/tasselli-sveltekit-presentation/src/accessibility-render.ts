@@ -1,6 +1,6 @@
 import {
+  accessibilityOverrides,
   effectiveAccessibility,
-  type AccessibilityOverrides,
   type EffectiveAccessibility,
   type FontFamilyPreference,
   type SaturationPreference,
@@ -206,15 +206,12 @@ function colorStyle(value: EffectiveAccessibility, theme: AccessibilityTheme | u
  * The first-HTML markup for the preferences in effect for this request, for the `pageMarkup` callback of the server
  * handle. Everything the preferences and the request determine is in the first HTML; what depends on a media query
  * the server cannot see follows as media-query blocks (colors) or after hydration (`motion`, `forcedColors`).
- * A failure never fails the render: the result is empty and the browser applies the same presentation.
+ * The overrides are validated here, so they can come straight from a request or a stored record. A failure never fails
+ * the render: the result is empty and the browser applies the same presentation.
  */
-export function accessibilityMarkup(
-  overrides: AccessibilityOverrides | undefined,
-  theme?: AccessibilityTheme,
-  options: AccessibilityMarkupOptions = {},
-): AccessibilityMarkup {
+export function accessibilityMarkup(overrides: unknown, theme?: AccessibilityTheme, options: AccessibilityMarkupOptions = {}): AccessibilityMarkup {
   try {
-    const value = effectiveAccessibility(overrides ?? {});
+    const value = effectiveAccessibility(accessibilityOverrides(overrides ?? {}));
     const data = Object.entries(accessibilityAttributes(value)).map(([key, item]) => `data-${kebab(key)}="${escapeAttribute(item)}"`);
     const style = Object.entries(accessibilityLayoutStyle(value, theme)).map(([name, item]) => `${name}: ${item}`);
     const href = fontFor(value.fontFamily, theme)?.preload;

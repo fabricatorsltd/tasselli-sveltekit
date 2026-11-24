@@ -17,6 +17,6 @@ function overridesOf(event: RequestEvent): unknown {
 }
 
 export function pageMarkup(event: RequestEvent) {
-  const markup = accessibilityMarkup(overridesOf(event) as never, theme);
+  const markup = accessibilityMarkup(overridesOf(event), theme);
   return { attributes: markup.attributes, head: markup.head + markup.colors };
 }
