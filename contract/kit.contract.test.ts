@@ -293,7 +293,17 @@ test('a sign-out drops the backend cookies, reads anonymous and rotates the cont
   const b = browser();
   await b.signIn();
   const signedIn = await b.context();
-  const access = held(signedIn, 'access');
+  // The session as the host sees it, read with the held cookies straight from the host.
+  const readState = () =>
+    fetch(`${backend}/auth/identity/state`, {
+      headers: {
+        cookie: `${prefix}access=${held(signedIn, 'access')}; ${prefix}client=${held(signedIn, 'client')}`,
+        origin: publicOrigin,
+        'x-bff-secret': bffSecret,
+        'x-bff-client-ip': '203.0.113.10',
+      },
+    });
+  assert.equal((await readState()).status, 200);
   const before = b.id();
   const csrf = b.csrf();
 
@@ -305,14 +315,14 @@ test('a sign-out drops the backend cookies, reads anonymous and rotates the cont
   assert.isFalse(b.store.records.has(before!), 'the old context id holds no record');
 
   const after = await b.context();
-  assert.deepEqual(Object.keys(after.cookies).filter((name) => name !== `${prefix}client`), []);
+  assert.deepEqual(Object.keys(after.cookies), [], 'every backend cookie is dropped');
+  assert.isUndefined(after.bindingId);
   assert.equal((await b.state()).status, 'anonymous');
 
-  // The host ended the session: its old access cookie no longer reads a state.
-  const replay = await fetch(`${backend}/auth/identity/state`, {
-    headers: { cookie: `${prefix}access=${access}`, origin: publicOrigin, 'x-bff-secret': bffSecret, 'x-bff-client-ip': '203.0.113.10' },
-  });
+  // The host ended the session: the same request with the old cookies no longer reads a state.
+  const replay = await readState();
   assert.equal(replay.status, 401);
+  assert.equal((await replay.json()).error.code, 'Authentication.InvalidSession');
 });
 
 test('an oidc login runs through the begin route, navigate, the callback and the completion', async () => {
