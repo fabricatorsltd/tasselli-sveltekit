@@ -29,6 +29,14 @@ Each subpath is Workers-safe unless marked Node-only; the marking lives in each 
 release only `@fabricatorsltd/tasselli-sveltekit-bff/config/node` and `/context/file-store` are Node-only; `@fabricatorsltd/tasselli-sveltekit-tools` runs at build
 time only.
 
+## Known limits in 0.1.0
+
+- No shared or Workers-compatible context store: the session, ceremonies and step-up run on one Node process with
+  the sealed-file store (`/context/file-store`). On Workers, only the parts that need no store work.
+- No per-browser rate limit in the BFF: a client that reads the CSRF token on purpose can create context records,
+  which hourly pruning removes. Rate limiting belongs to the host or the edge.
+- Apple's OIDC `form_post` callback is untested against SvelteKit's `csrf.trustedOrigins`.
+
 ## Rules the code follows
 
 - Runtime packages import no `node:*` module and never call the global `fetch`; Node-only code lives in named

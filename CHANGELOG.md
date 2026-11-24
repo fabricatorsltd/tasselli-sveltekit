@@ -64,6 +64,13 @@ on the client; `operation` keeps its request id across a network failure, a cut-
 4xx or a success.
 `outcomeUnknown` is also true for 409 `Bff.OutcomeUnknown`.
 
+### Known limits
+
+- No shared or Workers-compatible context store; the session, ceremonies and step-up need the Node sealed-file store
+  on one process.
+- No per-browser rate limit in the BFF; context records created by deliberate CSRF token reads are bounded by pruning.
+- Apple's OIDC `form_post` callback is untested against SvelteKit's `csrf.trustedOrigins`.
+
 ## 0.1.0-pre.4 (unreleased)
 
 ### @fabricatorsltd/tasselli-sveltekit-bff
