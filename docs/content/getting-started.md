@@ -17,7 +17,8 @@ npm install --save-exact @fabricatorsltd/tasselli-sveltekit-bff@0.1.0-pre.4 @fab
 ```
 
 Requirements: Node 22.17 or later, `svelte` 5.57.3 or later, `@sveltejs/kit` 3.2.0 or later. The packages are ESM
-only and import by subpath; there is no root entry point.
+only and import by subpath; the one root entry point is `createBff` of `@fabricatorsltd/tasselli-sveltekit-bff`,
+which composes the session and the ceremonies ([ceremonies](ceremonies.md)).
 
 ## Wire the server hook (Node)
 

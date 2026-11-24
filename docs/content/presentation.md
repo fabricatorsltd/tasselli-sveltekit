@@ -96,14 +96,38 @@ const saved = await client.post<Order>('/api/orders', state.csrf, { item: 1 });
 
 - `post(path, csrf, body)` sends the CSRF token in `X-App-CSRF` and a request id in `X-App-Request-ID`. Retrying the
   same path and body within five minutes reuses the id until the BFF gives a definitive answer, so the BFF can tell a
-  retry from a second write. A refusal (4xx) or a success ends the id; a 5xx keeps it. The Kit's BFF-side checks of
-  both headers arrive with the session release; until then the product's BFF reads them.
+  retry from a second write. A refusal (4xx) or a success ends the id; a 5xx keeps it.
 - An empty answer (204 or an empty body) resolves to `undefined`.
 - `post` uses Web Crypto (`crypto.subtle`, `crypto.randomUUID`), which browsers expose only in secure contexts:
   HTTPS or `localhost`.
 - Failures throw `AppRequestError` with `code`, `source`, `status` (0 when no answer arrived), `retryAfterSeconds`
   (capped at 300), `traceId`, `params` and `outcomeUnknown`. `outcomeUnknown` is true when the write may have
-  happened anyway: a network failure (`Bff.NetworkFailure`), a cut-off answer (`Bff.ResponseInterrupted`) or a 5xx.
+  happened anyway: a network failure (`Bff.NetworkFailure`), a cut-off answer (`Bff.ResponseInterrupted`), a 5xx or
+  409 `Bff.OutcomeUnknown`.
+
+### The authentication state and the ceremonies
+
+```ts
+import { createClient, type AuthState } from '@fabricatorsltd/tasselli-sveltekit-presentation/client';
+
+const client = createClient();
+const state: AuthState<ProductState> = await client.state(); // GET /api/state, keeps state.csrf
+const login = await client.operation<{ status: string }>('/login/password', { login, password }); // POST /api/login/password
+if (login.state?.status === 'second-factor-required') await client.operation('/login/second-factor/totp', { code });
+await client.operation('/factors/remove', { factorId }, { method: 'DELETE' });
+```
+
+- `AuthState<P>` is the state the BFF's [`/ceremonies`](ceremonies.md#the-state) answer: `status` (`authenticated`
+  with `identity`, `anonymous` with `sessionError?`, `second-factor-required` with `methods` and `expiresAt`,
+  `unavailable` with `error`), `csrf` and `flowError?`. `P` types `identity.product`. `OperationAnswer<V, P>` is
+  `{ state: AuthState<P> | null, value?: V }`. The package does not import the BFF; a type test there keeps the two
+  in step.
+- `state()` reads `<apiBase>/state` and keeps its `csrf` token.
+- `operation(path, body, { method })` sends to `<apiBase><path>` with the kept token (reading the state first when
+  none is kept) and keeps the token of the answer's state, which changes on every sign-in. The request id stays the
+  same while the same call (method, path and body) is retried after a network failure, a 5xx or 409
+  `Bff.OutcomeUnknown`, so the BFF answers the retry from its receipt instead of running it twice; any other answer
+  ends it. A 403 `Bff.CsrfRejected` (another tab signed in) reads the state again and sends the same call once more.
 - `errorReference(error)` returns the trace id to show as the error reference; `requestError(response)` builds the
   error from any failed response.
 

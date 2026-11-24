@@ -12,6 +12,7 @@ options and callbacks.
 - Server hooks: [trace, configuration, host, presentation and security headers on every response](hooks.md).
 - Backend calls: [the transport, identity providers and request input](transport.md).
 - Sessions: [bind, refresh, sign in and out, read the authentication state and step up](session.md).
+- Ceremonies and `createBff`: [compose the BFF and serve login, step-up and factor management](ceremonies.md).
 - Configuration: [read and validate settings per request](configuration.md).
 - Locale and time zone: [resolve the request presentation and format dates](presentation.md).
 - Error references: [propagate W3C traces and show the trace id](trace.md).
@@ -28,12 +29,12 @@ This documentation describes **0.1.0** (in progress):
 | Package | Subpaths in this release |
 | --- | --- |
 | `@fabricatorsltd/tasselli-sveltekit-presentation` | `/time`, `/locale`, `/presentation`, `/client` |
-| `@fabricatorsltd/tasselli-sveltekit-bff` | `/config`, `/config/node`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/context/file-store`, `/session`, `/csrf`, `/elevation`, `/testing` |
+| `@fabricatorsltd/tasselli-sveltekit-bff` | the root entry (`createBff`), `/config`, `/config/node`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/context/file-store`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing` |
 | `@fabricatorsltd/tasselli-sveltekit-seo` | `/policy`, `/robots` |
 | `@fabricatorsltd/tasselli-sveltekit-tools` (dev dependency) | `requireMessages`, `checkCatalogs`, `checkCatalogDirectory`, `findUncataloguedText`, `hardenDevServer`, `acquireInstance`, the `tasselli-sveltekit-tools` CLI |
 
 The public-page features of `@fabricatorsltd/tasselli-sveltekit-seo` (head metadata, sitemap, structured data,
-llms.txt), ceremonies and UI components arrive in later releases; until then a product keeps its own code for them.
+llms.txt) and UI components arrive in later releases; until then a product keeps its own code for them.
 
 ## What the Kit does not model
 

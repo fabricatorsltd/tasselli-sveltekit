@@ -15,6 +15,8 @@ Written against Foundation 0.28.0; session routes need 0.26.0, the step-up heade
 | `/csrf` | Workers-safe | `foundationSession`, the `CsrfStrategy` port |
 | `/elevation` | Workers-safe | `createElevation` (`elevate`, `stepUpWrite`, `holdProof`, `revokeAll`, `revokeOthers`), `elevation`, `proofHeader`, `foundationStepUpHeader` |
 | `/testing` | Workers-safe | Foundation session fixtures (`foundationSessionResponse`, `foundationSessionErrorResponse`, `foundationCookie`, `foundationCookieDeletion`, `foundationGrantCookies`, `foundationSessionContext`, `foundationSessionGrant`, `foundationSessionInfo`, `foundationLoginSignedIn`, `foundationLoginSecondFactor`, `foundationAuthenticationState`, `foundationSessionErrorStatus`), `assertSignInIsolation` |
+| `/ceremonies` | Workers-safe (needs a context store) | `createCeremonies` (`operation`, `getState`, `navigate`, `oidcCallback`, `cancel`), `ceremonyTable`, `foundationCeremonies`, `oidcBegin`, `field` |
+| `.` (root) | Workers-safe | `createBff` |
 
 The session functions are built by `createSession` around the context layer, the transport options and the strategies,
 instead of being exported from `/transport`; `createSession` registers the strategy's routes. The CSRF strategies live
@@ -35,6 +37,25 @@ stale lock with `replaceStale` (an unreadable one once it is 10 seconds old), ma
 allows one store per real directory in a process and adds `close()`. `readState` leaves tenants out of the Kit
 state, asks the backend nothing without a session cookie and reads the product's saved language only through the
 `preferredLocale` hook.
+
+The ceremonies serve the Foundation 0.28 identity routes as BFF operations from a table that products restrict and
+extend; every Foundation ceremony is on by default. Writes are admitted (Origin, `Sec-Fetch-Site`, `X-App-CSRF`,
+JSON, 64 KB, allowlisted fields, `X-App-Request-ID`) and leave receipts (`Bff.RequestConflict`,
+`Bff.OutcomeUnknown`, `Bff.OneTimeResponseAlreadyDelivered`, `Bff.BindingChanged`). Answers are
+`{ state, value }`; the state adds the synchronizer token `csrf` and `flowError`. New codes: `Bff.InvalidInput`,
+`Bff.InvalidRequestId` (400), `Bff.MethodNotAllowed` (405), `Bff.FlowExpired`, `Bff.ChallengeExpired`,
+`Bff.ProviderUnavailable` (409), `Bff.InputTooLarge` (413), `Bff.JsonRequired` (415), `Bff.OidcCallbackRejected`
+(502). `createBff` composes the context layer, the session, step-up and the ceremonies and registers the ceremony
+routes. `SessionStrategy` gains the optional `binding`, implemented by `sealedContext`.
+
+Breaking: a backend redirect (3xx) now fails with 502 `Bff.InvalidBackendResponse` unless its route matcher sets
+`redirect: true`; then `UpstreamResult.location` carries the raw `Location`. `UpstreamOptions.onError` lets strategies
+read the body of a failure answer.
+
+### @fabricatorsltd/tasselli-sveltekit-presentation
+
+`/client` adds `AuthState`, `AuthIdentity`, `OperationAnswer`, `SecondFactorMethod`, and `state()` and `operation()`
+on the client. `outcomeUnknown` is also true for 409 `Bff.OutcomeUnknown`.
 
 ## 0.1.0-pre.4 (unreleased)
 

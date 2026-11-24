@@ -108,7 +108,7 @@ a refresh; they reach the caller or `/elevation`.
 
 ## Sign in and out
 
-The ceremonies of a later release call these; a product that runs its own login routes can call them directly with
+[The ceremonies](ceremonies.md) call these; a product that runs its own login routes can call them directly with
 the value of a Foundation login answer. Bind first: the anonymous login routes need the client binding and its CSRF
 token, and `readState` no longer binds a visitor without session cookies, so a login without `ensureBinding` would
 start with a 403 `ClientRejected` and a second round trip:
@@ -198,10 +198,10 @@ signed-in route is a lapsed session and goes through refresh instead.
 
 ### Ports
 
-`SessionStrategy` (`paths`, `routes`, `requestHeaders`, `acceptResponse`, `inspect`, `forget`, `identityEvent`) and
-`CsrfStrategy` (`writeHeaders`, `current`, `adopt`, `rejected`, `forget`, `identityEvent`) are fixed in 0.1, so the
-strategies of later releases (`passthroughCookies`, `aspnetAntiforgery`) add no breaking change. Each member is
-documented in the type declarations.
+`SessionStrategy` (`paths`, `routes`, `requestHeaders`, `acceptResponse`, `inspect`, the optional `binding`,
+`forget`, `identityEvent`) and `CsrfStrategy` (`writeHeaders`, `current`, `adopt`, `rejected`, `forget`,
+`identityEvent`) are fixed in 0.1, so the strategies of later releases (`passthroughCookies`, `aspnetAntiforgery`)
+add no breaking change. Each member is documented in the type declarations.
 
 ## Step-up: `/elevation`
 
