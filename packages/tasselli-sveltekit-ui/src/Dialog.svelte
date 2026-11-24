@@ -49,6 +49,7 @@
   function present() {
     if (!element || element.open) return;
     previous = element.ownerDocument.activeElement;
+    reason = undefined;
     // Without showModal (an old browser) the dialog opens non-modally: still labelled, still closable.
     if (typeof element.showModal === 'function') element.showModal();
     else element.setAttribute('open', '');
@@ -86,6 +87,8 @@
   });
 
   function closed() {
+    // The `close` event of an earlier closing can arrive after the dialog was opened again: that one is still open.
+    if (element?.open) return;
     const why = reason ?? 'native';
     reason = undefined;
     if (open) open = false;
@@ -123,7 +126,8 @@
   }
 
   function click(event: MouseEvent) {
-    if (dismissible && backdropPress && event.target === element) dismiss('backdrop');
+    // The second click of a double click on whatever opened the dialog lands on the backdrop: it is not a dismissal.
+    if (dismissible && backdropPress && event.target === element && event.detail < 2) dismiss('backdrop');
     backdropPress = false;
   }
 </script>

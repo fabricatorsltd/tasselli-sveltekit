@@ -149,11 +149,42 @@ test.describe('clicks on the skip path', () => {
     await expect(dialog(page)).toBeHidden();
   });
 
+  test('a Shift+Enter a script dispatches opens the dialog', async ({ page }) => {
+    await page
+      .getByRole('button', { name: 'Skippable' })
+      .evaluate((button) => button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true, cancelable: true })));
+    await expect(dialog(page)).toBeVisible();
+    expect((await counts(page)).skip).toBe(0);
+  });
+
   test('a click a script dispatches with shiftKey opens the dialog', async ({ page }) => {
     await page
       .getByRole('button', { name: 'Skippable' })
       .evaluate((button) => button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true, detail: 1 })));
     await expect(dialog(page)).toBeVisible();
     expect((await counts(page)).skip).toBe(0);
+  });
+});
+
+test.describe('opening and closing fast', () => {
+  test('rapid Enter and Escape cycles leave the last opened dialog open', async ({ page }) => {
+    const trigger = page.getByRole('button', { name: 'Plain', exact: true });
+    await trigger.focus();
+    for (let cycle = 0; cycle < 6; cycle += 1) {
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Escape');
+    }
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(200);
+    await expect(dialog(page)).toBeVisible();
+    expect(await dialog(page).evaluate((element) => element.contains(document.activeElement))).toBe(true);
+    expect((await counts(page)).plain).toBe(0);
+  });
+
+  test('a plain double click on the trigger leaves the dialog open', async ({ page }) => {
+    await page.getByRole('button', { name: 'Plain', exact: true }).dblclick();
+    await page.waitForTimeout(200);
+    await expect(dialog(page)).toBeVisible();
+    expect((await counts(page)).plain).toBe(0);
   });
 });
