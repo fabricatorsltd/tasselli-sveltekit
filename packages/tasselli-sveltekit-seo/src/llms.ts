@@ -25,10 +25,10 @@ export interface LlmsOutline {
   sections: readonly LlmsSection[];
 }
 
-export interface LlmsOptions {
+export interface LlmsOptions<E extends { url: URL } = { url: URL }> {
   routes: RouteTable;
   /** The configured public origin, or a function of the request that reads it from the configuration. */
-  origin: string | ((event: { url: URL }) => string);
+  origin: string | ((event: E) => string);
   outline: LlmsOutline;
 }
 
@@ -41,7 +41,7 @@ function line(fn: MessageFunction, locale: string | null, where: string): string
 const escapeLabel = (value: string) => value.replace(/[[\]\\]/g, '\\$&');
 
 /** The text of llms.txt for a locale (null for a table without locales): a title, a summary and link sections. */
-export function llmsTxt(options: LlmsOptions, origin: string, locale: string | null): string {
+export function llmsTxt(options: Pick<LlmsOptions<never>, 'routes' | 'outline'>, origin: string, locale: string | null): string {
   const { routes, outline } = options;
   const out = [`# ${line(outline.title, locale, 'outline.title')}`];
   if (outline.summary) out.push('', `> ${line(outline.summary, locale, 'outline.summary')}`);
@@ -70,7 +70,7 @@ export function llmsPaths(routes: RouteTable): string[] {
  * base locale. It never reads a cookie or `Accept-Language`, so the answer is the same for every visitor. Unknown links
  * (a route id that does not exist) throw on the first request.
  */
-export function llmsHandler(options: LlmsOptions): (event: { url: URL }) => Response {
+export function llmsHandler<E extends { url: URL } = { url: URL }>(options: LlmsOptions<E>): (event: E) => Response {
   for (const section of options.outline.sections) for (const link of section.links) routeById(options.routes, link.route);
   return (event) => {
     const { routes } = options;

@@ -59,7 +59,7 @@ export const defaultAiCrawlers: Readonly<Required<Omit<AiCrawlerPolicy, 'overrid
   userFetch: 'allow',
 });
 
-export interface RobotsOptions {
+export interface RobotsOptions<E extends { url: URL } = { url: URL }> {
   routes: RouteTable;
   /** Applied only when the product has public routes; a private-only product needs no AI rules. */
   aiCrawlers?: AiCrawlerPolicy;
@@ -68,7 +68,7 @@ export interface RobotsOptions {
    * the origin from the configuration per request (on Workers the bindings only exist per request); its answer is
    * validated then, and the text is cached per answer.
    */
-  sitemap?: string | URL | ((event: { url: URL }) => string | URL);
+  sitemap?: string | URL | ((event: E) => string | URL);
 }
 
 const tokenPattern = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -79,7 +79,7 @@ function rule(value: unknown, where: string): CrawlerRule {
 }
 
 /** The robots.txt text for a route table and crawler policy. Invalid options throw. */
-export function robotsTxt(options: RobotsOptions): string {
+export function robotsTxt(options: RobotsOptions<never>): string {
   const { routes } = options;
   const sitemap = options.sitemap;
   if (typeof sitemap === 'function') throw new TypeError('robotsTxt needs the sitemap URL itself; use robotsHandler for a function.');
@@ -126,7 +126,7 @@ export function robotsTxt(options: RobotsOptions): string {
  * A SvelteKit GET handler for `src/routes/robots.txt/+server.ts`. With a fixed sitemap URL the text is built once, when
  * the handler is created, so invalid options fail at startup; with a function it is built per distinct answer.
  */
-export function robotsHandler(options: RobotsOptions): (event?: { url: URL }) => Response {
+export function robotsHandler<E extends { url: URL } = { url: URL }>(options: RobotsOptions<E>): (event?: E) => Response {
   const headers = { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=3600' };
   const { sitemap } = options;
   if (typeof sitemap !== 'function') {

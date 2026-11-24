@@ -13,15 +13,18 @@ export interface SitemapEntry {
   locales?: readonly string[];
 }
 
-export interface SitemapOptions {
+/** The request event a handler receives; a SvelteKit `RequestEvent` is one. */
+export type UrlEvent = { url: URL };
+
+export interface SitemapOptions<E extends UrlEvent = UrlEvent> {
   routes: RouteTable;
   /** The configured public origin, or a function of the request that reads it from the configuration. */
-  origin: string | ((event: { url: URL }) => string);
+  origin: string | ((event: E) => string);
   /**
    * Dynamic entries. The list must not change between the requests that serve one sitemap (the index and its parts),
    * because parts are cut by counting.
    */
-  entries?: (event: { url: URL }) => AsyncIterable<SitemapEntry> | Iterable<SitemapEntry>;
+  entries?: (event: E) => AsyncIterable<SitemapEntry> | Iterable<SitemapEntry>;
   /** At most this many `<url>` elements per file. Default and protocol limit: 50,000. */
   maxUrls?: number;
   /** At most this many bytes per file, uncompressed. Default and protocol limit: 52,428,800 (50 MB). */
@@ -78,7 +81,7 @@ interface Built {
   part: string | undefined;
 }
 
-function limitsOf(options: SitemapOptions) {
+function limitsOf(options: SitemapOptions<never>) {
   const maxUrls = options.maxUrls ?? sitemapLimits.urls;
   const maxBytes = options.maxBytes ?? sitemapLimits.bytes;
   if (!Number.isInteger(maxUrls) || maxUrls < 1 || maxUrls > sitemapLimits.urls) throw new TypeError(`maxUrls must be between 1 and ${sitemapLimits.urls}.`);
@@ -86,7 +89,7 @@ function limitsOf(options: SitemapOptions) {
   return { maxUrls, maxBytes };
 }
 
-async function build(options: SitemapOptions, event: { url: URL }, origin: string, wanted: number): Promise<Built> {
+async function build<E extends UrlEvent>(options: SitemapOptions<E>, event: E, origin: string, wanted: number): Promise<Built> {
   const { maxUrls, maxBytes } = limitsOf(options);
   const overhead = bytesOf(header) + bytesOf(footer);
   let index = 0;
@@ -135,7 +138,7 @@ const xmlHeaders = { 'content-type': 'application/xml; charset=utf-8', 'cache-co
  * `?part=1`, `?part=2` and so on; a part out of range answers 404. Entries are re-read per request, so cache the
  * response at the edge. Add the path to `defineRoutes({ assets })` so it carries no `X-Robots-Tag`.
  */
-export function sitemapHandler(options: SitemapOptions): (event: { url: URL }) => Promise<Response> {
+export function sitemapHandler<E extends UrlEvent = UrlEvent>(options: SitemapOptions<E>): (event: E) => Promise<Response> {
   if (!options.routes.public.length && !options.entries) throw new TypeError('A sitemap needs public routes or entries.');
   limitsOf(options);
   return async (event) => {
