@@ -100,3 +100,76 @@ test('an empty answer is undefined and ends the request id', async () => {
   assert.notStrictEqual(new Headers(calls[0]!.init.headers).get('x-app-request-id'), new Headers(calls[1]!.init.headers).get('x-app-request-id'));
   assert.strictEqual(await client.get('/api/ping'), undefined);
 });
+
+const anonymous = (csrf: string) => ({ status: 'anonymous', csrf });
+
+test('operation reads the token from the state, posts under the API base and keeps the token of the answer', async () => {
+  const { calls, fetch } = recorder([
+    Response.json(anonymous('token-1')),
+    Response.json({ state: { status: 'authenticated', csrf: 'token-2' }, value: { status: 'signedIn' } }),
+    Response.json({ state: null, value: { publicKey: {} } }),
+    new Response(null, { status: 204 }),
+  ]);
+  const client = createClient({ fetch });
+  const answer = await client.operation<{ status: string }>('/login/password', { login: 'a', password: 'p' });
+  assert.deepEqual(answer.value, { status: 'signedIn' });
+  assert.strictEqual(calls[0]!.url, '/api/state');
+  assert.strictEqual(calls[1]!.url, '/api/login/password');
+  assert.strictEqual(calls[1]!.init.method, 'POST');
+  assert.strictEqual(new Headers(calls[1]!.init.headers).get('x-app-csrf'), 'token-1');
+  assert.strictEqual(new Headers(calls[1]!.init.headers).get('content-type'), 'application/json');
+  await client.operation('/step-up/passkey');
+  assert.strictEqual(new Headers(calls[2]!.init.headers).get('x-app-csrf'), 'token-2', 'the rotated token of the answer');
+  assert.strictEqual(calls[2]!.init.body, '{}');
+  await client.operation('/factors/remove', { factorId: 'f' }, { method: 'DELETE' });
+  assert.strictEqual(calls[3]!.init.method, 'DELETE');
+  assert.strictEqual(new Headers(calls[3]!.init.headers).get('x-app-csrf'), 'token-2', 'a null state keeps the token');
+});
+
+test('operation keeps its request id across a network failure, a 5xx and OutcomeUnknown, and drops it after a refusal', async () => {
+  const error = (status: number, code: string) => Response.json({ code }, { status });
+  const { calls, fetch } = recorder([
+    Response.json(anonymous('t')),
+    new Error('offline'),
+    error(503, 'Bff.BackendUnavailable'),
+    error(409, 'Bff.OutcomeUnknown'),
+    error(400, 'Authentication.InvalidCredentials'),
+    Response.json({ state: anonymous('t'), value: {} }),
+  ]);
+  const client = createClient({ fetch });
+  await client.state();
+  calls.length = 0;
+  const run = () => client.operation('/login/password', { login: 'a', password: 'p' });
+  assert.isTrue((await rejected(run())).outcomeUnknown);
+  assert.isTrue((await rejected(run())).outcomeUnknown);
+  const unknown = await rejected(run());
+  assert.deepEqual([unknown.code, unknown.outcomeUnknown], ['Bff.OutcomeUnknown', true]);
+  assert.isFalse((await rejected(run())).outcomeUnknown);
+  await run();
+  const ids = calls.map((call) => new Headers(call.init.headers).get('x-app-request-id'));
+  assert.strictEqual(new Set(ids.slice(0, 4)).size, 1, 'one logical call');
+  assert.notStrictEqual(ids[4], ids[0], 'a refusal ends it');
+});
+
+test('a stale token is read again and the same call sent once more', async () => {
+  const { calls, fetch } = recorder([
+    Response.json(anonymous('old')),
+    Response.json({ code: 'Bff.CsrfRejected' }, { status: 403 }),
+    Response.json(anonymous('new')),
+    Response.json({ state: anonymous('new'), value: 1 }),
+    Response.json({ code: 'Bff.CsrfRejected' }, { status: 403 }),
+    Response.json(anonymous('newer')),
+    Response.json({ code: 'Bff.CsrfRejected' }, { status: 403 }),
+  ]);
+  const client = createClient({ fetch, headers: { csrf: 'X-Shop-CSRF', requestId: 'X-Shop-Request' } });
+  assert.deepEqual((await client.operation('/cancel')).value, 1);
+  const headers = calls.map((call) => new Headers(call.init.headers));
+  assert.deepEqual([headers[1]!.get('x-shop-csrf'), headers[3]!.get('x-shop-csrf')], ['old', 'new']);
+  assert.strictEqual(headers[1]!.get('x-shop-request'), headers[3]!.get('x-shop-request'), 'the same call');
+  assert.strictEqual((await rejected(client.operation('/cancel'))).code, 'Bff.CsrfRejected', 'only once');
+});
+
+test('state refuses an answer without a token', async () => {
+  const { fetch } = recorder([Response.json({ status: 'anonymous' })]);
+  assert.strictEqual((await rejected(createClient({ fetch }).state())).code, 'Bff.InvalidResponse');
+});

@@ -66,17 +66,66 @@ export async function requestError(response: Response): Promise<AppRequestError>
   }
   const raw = response.headers.get('retry-after') ?? '';
   const retryAfterSeconds = /^[1-9][0-9]{0,8}$/.test(raw) ? Math.min(300, Number(raw)) : undefined;
+  const code = typeof body.code === 'string' && codePattern.test(body.code) ? body.code : 'Bff.RequestRejected';
   return new AppRequestError(
-    typeof body.code === 'string' && codePattern.test(body.code) ? body.code : 'Bff.RequestRejected',
+    code,
     body.source === 'backend' ? 'backend' : 'bff',
     response.status,
     {
-      outcomeUnknown: response.status >= 500,
+      outcomeUnknown: response.status >= 500 || code === 'Bff.OutcomeUnknown',
       retryAfterSeconds,
       traceId: traceCode(body.traceId) ?? traceCode(response.headers.get('x-trace-id')),
       params: params(body.params),
     },
   );
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The authentication state. It mirrors `CeremonyState` of the BFF package (`/ceremonies`), which this isomorphic
+// package must not import; a type test in the BFF package keeps the two in step.
+
+export type SecondFactorMethod = 'totp' | 'passkey' | 'recovery';
+
+/** The signed-in person (Foundation authentication state version 1, without tenants). */
+export interface AuthIdentity<P = unknown> {
+  userId: string;
+  authority: string;
+  session: {
+    id: string;
+    assurance: string;
+    authenticatedAt: string;
+    absoluteExpiresAt: string;
+    restriction: { kind: string; expiresAt: string | null } | null;
+    elevation: { assurance: string; method: string; expiresAt: string } | null;
+  };
+  degradedRecovery: boolean;
+  factors: { password: boolean; totp: boolean; passkeys: number; recoveryCodes: boolean };
+  mfa: { required: boolean; setupRequired: boolean; enforceFrom: string | null; allowedFactors: string[] };
+  password?: { changeRequired: boolean; policy: { minimumLength: number; maximumLength: number; minimumCharacterClasses: number } };
+  loginMethods: string[];
+  stepUp: { assurance: string; methods: string[] };
+  reauthentication: { password: boolean; providers: string[] };
+  actor?: { userId: string };
+  product: P | null;
+}
+
+/** The BFF state (`<apiBase>/state`, and `state` of every operation answer). */
+export type AuthState<P = unknown> = (
+  | { status: 'authenticated'; identity: AuthIdentity<P> }
+  | { status: 'anonymous'; sessionError?: 'expired-or-revoked' }
+  | { status: 'second-factor-required'; methods: SecondFactorMethod[]; expiresAt: number }
+  | { status: 'unavailable'; error: { code: string; status: number; retryAt?: number } }
+) & {
+  /** The token every write sends in the CSRF header. */
+  csrf: string;
+  /** The code of a flow that failed outside an operation (an OIDC callback). */
+  flowError?: string;
+};
+
+/** The answer of a BFF operation: the state after it (null after a ceremony start) and the value for the browser. */
+export interface OperationAnswer<V = unknown, P = unknown> {
+  state: AuthState<P> | null;
+  value?: V;
 }
 
 /**
@@ -97,6 +146,15 @@ export interface ClientOptions {
 export interface Client {
   /** Reads the BFF session state from `<apiBase>/state`. */
   readState<T>(): Promise<T>;
+  /** Reads the authentication state from `<apiBase>/state` and keeps its CSRF token for `operation`. */
+  state<P = unknown>(): Promise<AuthState<P>>;
+  /**
+   * A BFF operation at `<apiBase><path>` (`/login/password` posts to `/api/login/password`), with the kept CSRF token
+   * (read from the state first when none is kept). The request id stays the same while the same call is retried
+   * after a network failure, a 5xx or 409 `Bff.OutcomeUnknown`; a stale token is read again and the call repeated
+   * once. The token of the answer's state is kept.
+   */
+  operation<V = unknown, P = unknown>(path: string, body?: unknown, options?: { method?: 'POST' | 'DELETE' }): Promise<OperationAnswer<V, P>>;
   /** A JSON read. */
   get<T>(path: string, init?: { signal?: AbortSignal }): Promise<T>;
   /**
@@ -142,8 +200,64 @@ export function createClient(options: ClientOptions = {}): Client {
     }
   }
 
+  let csrf: string | undefined;
+
+  async function state<P>(): Promise<AuthState<P>> {
+    const value = await read<AuthState<P>>(`${apiBase}/state`);
+    if (!value || typeof value !== 'object' || typeof value.csrf !== 'string') throw new AppRequestError('Bff.InvalidResponse', 'bff', 200);
+    csrf = value.csrf;
+    return value;
+  }
+
+  async function operation<V, P>(path: string, body: unknown = {}, request: { method?: 'POST' | 'DELETE' } = {}): Promise<OperationAnswer<V, P>> {
+    const method = request.method ?? 'POST';
+    const serialized = JSON.stringify(body);
+    const key = `${method} ${apiBase}${path}:${await sha256(serialized)}`;
+    const now = Date.now();
+    for (const [entry, value] of pending) if (value.expiresAt <= now) pending.delete(entry);
+    const held = pending.get(key) ?? { id: crypto.randomUUID().replaceAll('-', ''), expiresAt: now + lifetime };
+    pending.set(key, held);
+    if (pending.size > 32) pending.delete(pending.keys().next().value!);
+    for (let attempt = 0; ; attempt++) {
+      const token = csrf ?? (await state()).csrf;
+      let response: Response;
+      try {
+        response = await call(`${apiBase}${path}`, {
+          method,
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json', [csrfHeader]: token, [requestIdHeader]: held.id },
+          body: serialized,
+        });
+      } catch {
+        throw new AppRequestError('Bff.NetworkFailure', 'bff', 0, { outcomeUnknown: true });
+      }
+      if (!response.ok) {
+        const error = await requestError(response);
+        // A refused token was never admitted, so nothing ran: read the current one and send the same call again.
+        if (error.status === 403 && error.code === 'Bff.CsrfRejected' && attempt === 0) {
+          csrf = undefined;
+          continue;
+        }
+        if (!error.outcomeUnknown) pending.delete(key);
+        throw error;
+      }
+      let answer: OperationAnswer<V, P>;
+      try {
+        answer = (await readBody(response)) as OperationAnswer<V, P>;
+      } catch {
+        throw new AppRequestError('Bff.ResponseInterrupted', 'bff', response.status, { outcomeUnknown: true });
+      }
+      pending.delete(key);
+      if (answer?.state && typeof answer.state.csrf === 'string') csrf = answer.state.csrf;
+      return answer;
+    }
+  }
+
   return {
     readState: <T>() => read<T>(`${apiBase}/state`),
+    state,
+    operation,
     get: <T>(path: string, init?: { signal?: AbortSignal }) => read<T>(path, init?.signal),
     async post<T>(path: string, csrf: string, body: unknown = {}): Promise<T> {
       const serialized = JSON.stringify(body);
