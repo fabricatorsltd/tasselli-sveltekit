@@ -1,0 +1,132 @@
+import type { Snippet } from 'svelte';
+import type { HTMLInputAttributes } from 'svelte/elements';
+import type { Toaster } from './toast.js';
+import type { UiConfig } from './context.js';
+
+export interface UiProviderProps extends UiConfig {
+  children: Snippet;
+}
+
+export type DialogCloseReason = 'escape' | 'backdrop' | 'close-button' | 'method' | 'native';
+
+export interface DialogProps {
+  /** Bindable open state. The component keeps it in step with the element, so `Escape` sets it to false. */
+  open?: boolean;
+  title: string;
+  description?: string;
+  /** `alertdialog` for an interruption that needs an answer (the confirmation dialog uses it). Default `dialog`. */
+  role?: 'dialog' | 'alertdialog';
+  /** Escape and a click on the backdrop close the dialog. Default true. A blocking dialog needs its own buttons. */
+  dismissible?: boolean;
+  /** Show the close button in the header. Default true when the dialog is dismissible. */
+  closeButton?: boolean;
+  /** A selector, an element or a function answering the element that takes focus when the dialog opens. Default: the first control in the body, else the dialog. */
+  initialFocus?: string | HTMLElement | (() => HTMLElement | null | undefined);
+  /** Where focus goes when the element focused before opening is gone. */
+  returnFocus?: () => HTMLElement | null | undefined;
+  /** Called after the dialog closed, with the reason. */
+  onclose?: (reason: DialogCloseReason) => void;
+  children?: Snippet;
+  /** Actions row below the body. */
+  footer?: Snippet;
+  /** Extra header content after the title, for example a status badge. */
+  header?: Snippet;
+  class?: string;
+}
+
+export interface DialogApi {
+  show(): void;
+  close(): void;
+}
+
+export interface FieldProps extends Omit<HTMLInputAttributes, 'value' | 'class' | 'children' | 'id' | 'name' | 'type'> {
+  label: string;
+  name: string;
+  type?: 'text' | 'email' | 'password' | 'tel' | 'url' | 'search' | 'number';
+  value?: string;
+  hint?: string;
+  /** The message of a failed validation. It is announced politely when it appears and marks the input invalid. */
+  error?: string;
+  /** Content after the input inside the field, for example a button that reveals a password. */
+  suffix?: Snippet;
+  class?: string;
+}
+
+export interface DataColumn {
+  id: string;
+  /** The visible column title. */
+  header: string;
+  /** Names a column whose header is visually empty (an actions column). */
+  srHeader?: string;
+  align?: 'end';
+  /** How the cell behaves when rows stack on a narrow table: `inline` keeps the cell next to its label, `line` takes the whole line. */
+  mobile?: 'inline' | 'line';
+  /** The cell names its row (`rowheader`). */
+  rowHeader?: boolean;
+}
+
+export interface DataTableProps<Row> {
+  columns: readonly DataColumn[];
+  rows: readonly Row[];
+  /** A stable identity for each row. */
+  key: (row: Row) => string;
+  /** The CSS `grid-template-columns` of the table. Default: equal columns. */
+  template?: string;
+  /** Names the table; or use `labelledby` to point at a visible heading. */
+  label?: string;
+  labelledby?: string;
+  /** Marks the table busy and shows the loading message. */
+  loading?: boolean;
+  cell: Snippet<[Row, DataColumn]>;
+  /** Replaces the empty message. */
+  empty?: Snippet;
+  class?: string;
+}
+
+export interface SelectOption {
+  value: string;
+  label: string;
+  disabled?: boolean;
+}
+
+export interface SelectProps {
+  options: readonly SelectOption[];
+  label: string;
+  name?: string;
+  value?: string;
+  /** Shows the label to assistive technology only; it still labels the control. */
+  hideLabel?: boolean;
+  /** Adds a first, empty, disabled option with this text; `true` uses the catalog message `kit.select.placeholder`. */
+  placeholder?: string | true;
+  hint?: string;
+  error?: string;
+  size?: 'small';
+  /** The control takes the whole width of its container. */
+  fill?: boolean;
+  disabled?: boolean;
+  required?: boolean;
+  onchange?: (value: string) => void;
+  class?: string;
+}
+
+export type NoticeKind = 'info' | 'success' | 'warning' | 'error';
+
+export interface NoticeProps {
+  kind?: NoticeKind;
+  /** The message. Give `text`, `error` or `children`. */
+  text?: string;
+  /** A failure to show: its text comes from the provider's `errorMessage`, and its `traceId` becomes the copyable code. */
+  error?: unknown;
+  /** The error code (the request's trace id), shown with a copy button. */
+  code?: string;
+  children?: Snippet;
+  /** Actions after the message, for example a retry button. */
+  actions?: Snippet;
+  class?: string;
+}
+
+export interface ToastProps {
+  /** The toaster to show. Default: the provider's. */
+  toaster?: Toaster;
+  class?: string;
+}

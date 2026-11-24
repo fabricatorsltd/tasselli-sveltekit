@@ -1,0 +1,120 @@
+{
+  "name": "@fabricatorsltd/tasselli-sveltekit-ui",
+  "version": "0.1.0",
+  "description": "Customizable Svelte 5 primitives for SvelteKit products on the Fabricators Foundation: dialog, confirmation, field, table, toast, select and notice.",
+  "license": "MPL-2.0",
+  "type": "module",
+  "sideEffects": [
+    "**/*.css",
+    "**/*.svelte"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fabricatorsltd/tasselli-sveltekit.git",
+    "directory": "packages/tasselli-sveltekit-ui"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "files": [
+    "dist",
+    "src",
+    "!src/**/*.test.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "exports": {
+    "./context": {
+      "types": "./dist/context.d.ts",
+      "svelte": "./dist/context.js",
+      "default": "./dist/context.js"
+    },
+    "./messages": {
+      "types": "./dist/messages.d.ts",
+      "svelte": "./dist/messages.js",
+      "default": "./dist/messages.js"
+    },
+    "./messages/en.json": "./dist/messages/en.json",
+    "./toast": {
+      "types": "./dist/toast.d.ts",
+      "svelte": "./dist/toast.js",
+      "default": "./dist/toast.js"
+    },
+    "./confirm": {
+      "types": "./dist/confirm.d.ts",
+      "svelte": "./dist/confirm.js",
+      "default": "./dist/confirm.js"
+    },
+    "./focus": {
+      "types": "./dist/focus.d.ts",
+      "svelte": "./dist/focus.js",
+      "default": "./dist/focus.js"
+    },
+    "./theme.css": "./dist/theme.css",
+    "./UiProvider.svelte": {
+      "types": "./dist/UiProvider.svelte.d.ts",
+      "svelte": "./dist/UiProvider.svelte",
+      "default": "./dist/UiProvider.svelte"
+    },
+    "./Dialog.svelte": {
+      "types": "./dist/Dialog.svelte.d.ts",
+      "svelte": "./dist/Dialog.svelte",
+      "default": "./dist/Dialog.svelte"
+    },
+    "./ConfirmDialog.svelte": {
+      "types": "./dist/ConfirmDialog.svelte.d.ts",
+      "svelte": "./dist/ConfirmDialog.svelte",
+      "default": "./dist/ConfirmDialog.svelte"
+    },
+    "./Field.svelte": {
+      "types": "./dist/Field.svelte.d.ts",
+      "svelte": "./dist/Field.svelte",
+      "default": "./dist/Field.svelte"
+    },
+    "./DataTable.svelte": {
+      "types": "./dist/DataTable.svelte.d.ts",
+      "svelte": "./dist/DataTable.svelte",
+      "default": "./dist/DataTable.svelte"
+    },
+    "./Toast.svelte": {
+      "types": "./dist/Toast.svelte.d.ts",
+      "svelte": "./dist/Toast.svelte",
+      "default": "./dist/Toast.svelte"
+    },
+    "./Select.svelte": {
+      "types": "./dist/Select.svelte.d.ts",
+      "svelte": "./dist/Select.svelte",
+      "default": "./dist/Select.svelte"
+    },
+    "./Notice.svelte": {
+      "types": "./dist/Notice.svelte.d.ts",
+      "svelte": "./dist/Notice.svelte",
+      "default": "./dist/Notice.svelte"
+    },
+    "./package.json": "./package.json"
+  },
+  "fabricators": {
+    "runtime": {
+      "./context": "workers-safe",
+      "./messages": "workers-safe",
+      "./toast": "workers-safe",
+      "./confirm": "workers-safe",
+      "./focus": "workers-safe",
+      "./UiProvider.svelte": "workers-safe",
+      "./Dialog.svelte": "workers-safe",
+      "./ConfirmDialog.svelte": "workers-safe",
+      "./Field.svelte": "workers-safe",
+      "./DataTable.svelte": "workers-safe",
+      "./Toast.svelte": "workers-safe",
+      "./Select.svelte": "workers-safe",
+      "./Notice.svelte": "workers-safe"
+    }
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && cp src/*.svelte src/*.svelte.d.ts src/theme.css dist/",
+    "check": "svelte-check --tsconfig ./tsconfig.json"
+  },
+  "peerDependencies": {
+    "svelte": "^5.57.3"
+  }
+}

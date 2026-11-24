@@ -1,0 +1,136 @@
+/*
+ * Neutral defaults of every custom property the Kit components read. Specificity is zero (:where), so any rule of the
+ * product on :root, on a wrapper or on a component wins whatever the order of the stylesheets. The documented list is
+ * docs/content/ui.md; a test keeps the two in step.
+ *
+ * Not defined here, only read: --font-sans and --text-scale belong to the accessibility preferences.
+ */
+:where(:root) {
+  --kit-color-text: #1a1a1a;
+  --kit-color-text-muted: #595959;
+  --kit-color-surface: #ffffff;
+  --kit-color-surface-subtle: #f4f4f5;
+  --kit-color-border: #d4d4d8;
+  --kit-color-border-control: #71717a;
+  --kit-color-accent: #1d4ed8;
+  --kit-color-accent-contrast: #ffffff;
+  --kit-color-danger: #b91c1c;
+  --kit-color-danger-contrast: #ffffff;
+  --kit-color-focus: #1d4ed8;
+  --kit-color-backdrop: rgb(0 0 0 / 0.5);
+  --kit-color-info: #1e40af;
+  --kit-color-info-surface: #eff6ff;
+  --kit-color-success: #166534;
+  --kit-color-success-surface: #f0fdf4;
+  --kit-color-warning: #92400e;
+  --kit-color-warning-surface: #fffbeb;
+  --kit-color-error: #991b1b;
+  --kit-color-error-surface: #fef2f2;
+
+  --kit-font-family: var(--font-sans, system-ui, sans-serif);
+  --kit-font-mono: ui-monospace, monospace;
+  --kit-font-size: 1rem;
+  --kit-font-size-small: 0.875rem;
+  --kit-font-size-title: 1.25rem;
+  --kit-line-height: 1.5;
+  --kit-font-weight-strong: 600;
+
+  --kit-space-1: 0.25rem;
+  --kit-space-2: 0.5rem;
+  --kit-space-3: 0.75rem;
+  --kit-space-4: 1rem;
+  --kit-space-5: 1.5rem;
+
+  --kit-radius: 0.5rem;
+  --kit-radius-small: 0.25rem;
+  --kit-border-width: 1px;
+  --kit-focus-width: 2px;
+  --kit-focus-offset: 2px;
+  --kit-control-height: 2.5rem;
+  --kit-shadow-raised: 0 0.5rem 1.5rem rgb(0 0 0 / 0.2);
+
+  --kit-duration: 150ms;
+  --kit-easing: ease-out;
+
+  --kit-dialog-width: 32rem;
+  --kit-toast-width: 24rem;
+  --kit-z-toast: 1000;
+}
+
+@media (prefers-color-scheme: dark) {
+  :where(:root:not([data-theme='light'], [data-color-scheme='light'])) {
+    --kit-color-text: #f4f4f5;
+    --kit-color-text-muted: #b4b4bb;
+    --kit-color-surface: #18181b;
+    --kit-color-surface-subtle: #27272a;
+    --kit-color-border: #3f3f46;
+    --kit-color-border-control: #8b8b94;
+    --kit-color-accent: #93c5fd;
+    --kit-color-accent-contrast: #0b1220;
+    --kit-color-danger: #fca5a5;
+    --kit-color-danger-contrast: #2a0a0a;
+    --kit-color-focus: #93c5fd;
+    --kit-color-backdrop: rgb(0 0 0 / 0.7);
+    --kit-color-info: #bfdbfe;
+    --kit-color-info-surface: #172554;
+    --kit-color-success: #bbf7d0;
+    --kit-color-success-surface: #14301f;
+    --kit-color-warning: #fde68a;
+    --kit-color-warning-surface: #33270a;
+    --kit-color-error: #fecaca;
+    --kit-color-error-surface: #3b1212;
+    --kit-shadow-raised: 0 0.5rem 1.5rem rgb(0 0 0 / 0.6);
+  }
+}
+
+:where(:root[data-theme='dark'], :root[data-color-scheme='dark']) {
+  --kit-color-text: #f4f4f5;
+  --kit-color-text-muted: #b4b4bb;
+  --kit-color-surface: #18181b;
+  --kit-color-surface-subtle: #27272a;
+  --kit-color-border: #3f3f46;
+  --kit-color-border-control: #8b8b94;
+  --kit-color-accent: #93c5fd;
+  --kit-color-accent-contrast: #0b1220;
+  --kit-color-danger: #fca5a5;
+  --kit-color-danger-contrast: #2a0a0a;
+  --kit-color-focus: #93c5fd;
+  --kit-color-backdrop: rgb(0 0 0 / 0.7);
+  --kit-color-info: #bfdbfe;
+  --kit-color-info-surface: #172554;
+  --kit-color-success: #bbf7d0;
+  --kit-color-success-surface: #14301f;
+  --kit-color-warning: #fde68a;
+  --kit-color-warning-surface: #33270a;
+  --kit-color-error: #fecaca;
+  --kit-color-error-surface: #3b1212;
+  --kit-shadow-raised: 0 0.5rem 1.5rem rgb(0 0 0 / 0.6);
+}
+
+/* More contrast: the accessibility preference (data-contrast) or the system setting. Text and borders reach the extremes of the scheme. */
+@media (prefers-contrast: more) {
+  :where(:root:not([data-contrast='standard'])) {
+    --kit-color-text-muted: var(--kit-color-text);
+    --kit-color-border: var(--kit-color-border-control);
+    --kit-border-width: 2px;
+    --kit-focus-width: 3px;
+  }
+}
+
+:where(:root[data-contrast='high']) {
+  --kit-color-text-muted: var(--kit-color-text);
+  --kit-color-border: var(--kit-color-border-control);
+  --kit-border-width: 2px;
+  --kit-focus-width: 3px;
+}
+
+/* Reduced motion: the system setting or the accessibility preference. */
+@media (prefers-reduced-motion: reduce) {
+  :where(:root) {
+    --kit-duration: 0.01ms;
+  }
+}
+
+:where(:root[data-motion='reduced'], :root[data-motion='none']) {
+  --kit-duration: 0.01ms;
+}

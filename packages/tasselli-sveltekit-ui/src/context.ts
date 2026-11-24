@@ -1,0 +1,100 @@
+import { getContext, setContext, type Component } from 'svelte';
+import { createTranslate, lookupMessage, type KitMessageKey, type MessageParams, type MessageSource, type Translate } from './messages.js';
+import type { Toaster } from './toast.js';
+
+/** The generic glyphs the components draw. A product's resolver may answer its own artwork for any of them. */
+export type UiIconName = 'close' | 'chevron-down' | 'info' | 'success' | 'warning' | 'error';
+
+/** A component that draws one glyph. It receives `class` and must be decorative (`aria-hidden`). */
+export type IconComponent = Component<{ class?: string }>;
+
+/** Answers the product's icon for a glyph, or `undefined` to use the built-in neutral one. */
+export type IconResolver = (name: UiIconName) => IconComponent | undefined;
+
+/** Turns a failure into text for the person. Answer `undefined` for an error the product does not recognize. */
+export type ErrorMessage = (error: unknown) => string | undefined;
+
+/** What a step-up handler is asked to verify: the refusal the action ran into. */
+export interface StepUpRequest {
+  readonly error: unknown;
+}
+
+/**
+ * Runs the product's step-up ceremony. Answer `true` once the person is verified, so the action runs again once;
+ * `false` or `undefined` when the person did not verify.
+ */
+export type StepUpHandler = (request: StepUpRequest) => boolean | void | Promise<boolean | void>;
+
+export interface UiConfig {
+  /** Copy overrides for the reserved `kit` catalog namespace. */
+  messages?: MessageSource;
+  icon?: IconResolver;
+  errorMessage?: ErrorMessage;
+  /** Used by `<ConfirmDialog>` when an action is refused for a missing step-up. */
+  stepUp?: StepUpHandler;
+  /** The toaster `<Toast>` shows; create one per application with `createToaster`. */
+  toaster?: Toaster;
+}
+
+export interface UiContext {
+  readonly t: Translate;
+  /** The product's copy for a key, or `undefined`; `t` adds the English default. */
+  readonly lookup: (key: KitMessageKey, params?: MessageParams) => string | undefined;
+  /** What the product's `errorMessage` callbacks say about an error, or `undefined`. */
+  readonly known: (error: unknown) => string | undefined;
+  readonly icon: IconResolver | undefined;
+  readonly errorMessage: (error: unknown) => string;
+  readonly stepUp: StepUpHandler | undefined;
+  readonly toaster: Toaster | undefined;
+}
+
+const key = Symbol.for('fabricatorsltd.tasselli-sveltekit-ui');
+
+/** The step-up refusal code as the browser sees it: the BFF folds every Foundation refusal into this 409. */
+export const stepUpRequiredCode = 'Bff.StepUpRequired';
+
+/** True for a failure that asks for a step-up: an `AppRequestError` with the BFF's step-up code, read structurally. */
+export function isStepUpRequired(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === stepUpRequiredCode;
+}
+
+function resolve(read: () => UiConfig, parent: UiContext | undefined): UiContext {
+  const own = <K extends keyof UiConfig>(name: K): UiConfig[K] => read()[name];
+  // Each level answers or defers: this provider's value, then the enclosing provider's, then the English default.
+  const lookup = (name: KitMessageKey, params?: MessageParams) => lookupMessage(own('messages'), name, params) ?? parent?.lookup(name, params);
+  const known = (error: unknown) => own('errorMessage')?.(error) ?? parent?.known(error);
+  const t = createTranslate(() => (name, params) => lookup(name, params));
+  return {
+    t,
+    lookup,
+    known,
+    get icon() {
+      return own('icon') ?? parent?.icon;
+    },
+    errorMessage: (error) => known(error) ?? (isStepUpRequired(error) ? t('kit.confirm.step_up_required') : t('kit.error.generic')),
+    get stepUp() {
+      return own('stepUp') ?? parent?.stepUp;
+    },
+    get toaster() {
+      return own('toaster') ?? parent?.toaster;
+    },
+  };
+}
+
+/**
+ * Provides the product's copy, icons, error messages, step-up handler and toaster to every Kit component below the
+ * calling component. Call it while a component initializes (`<UiProvider>` does). Properties of `read()` are read
+ * on use, so a provider can pass getters over its props. A provider inside another one overrides only what it sets.
+ */
+export function setUiContext(read: () => UiConfig): UiContext {
+  const context = resolve(read, getContext<UiContext | undefined>(key));
+  setContext(key, context);
+  return context;
+}
+
+const defaults: UiContext = resolve(() => ({}), undefined);
+
+/** The context a component reads: the nearest provider's, or the neutral English defaults without one. */
+export function getUiContext(): UiContext {
+  return getContext<UiContext | undefined>(key) ?? defaults;
+}
