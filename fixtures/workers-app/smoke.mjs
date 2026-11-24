@@ -41,8 +41,22 @@ await withWorker({ FIXTURE_BFF_SECRET: 'fixture-secret-'.padEnd(40, 'x') }, asyn
   assert.equal(page.status, 200, html);
   assert.match(html, /<html lang="de" data-timezone="Europe\/Berlin" data-saturation="default"/);
   assert.match(html, /data-testid="released">01\.07\.2026, 14:00</, 'formatted in the request zone and locale');
-  assert.equal(page.headers.get('x-robots-tag'), null, 'the public page may be indexed');
-  assert.doesNotMatch(html, /name="robots"/);
+  assert.equal(page.headers.get('x-robots-tag'), 'noindex, nofollow', 'the home page is not declared public');
+  assert.match(html, /<meta name="robots" content="noindex, nofollow">/);
+
+  // A public page renders from its URL alone: the cookies are ignored, nothing varies on them and none is set.
+  const aboutPreferences = encodeURIComponent(JSON.stringify({ textScale: 150, underlineLinks: true }));
+  const about = await request('/about', { headers: { cookie: 'tz=Europe/Berlin; PARAGLIDE_LOCALE=de; a11y=' + aboutPreferences, 'accept-language': 'de' } });
+  const aboutHtml = await about.text();
+  assert.equal(about.status, 200, aboutHtml);
+  assert.match(aboutHtml, /<html lang="en" data-timezone="UTC" data-saturation="default"/);
+  assert.match(aboutHtml, /data-underline-links="false"/, 'the accessibility cookie is not read on a public page');
+  assert.match(aboutHtml, /style="--text-scale: 1; --font-sans: Fixture Sans, system-ui, sans-serif"/);
+  assert.equal(about.headers.get('x-robots-tag'), null, 'the public page may be indexed');
+  assert.doesNotMatch(aboutHtml, /name="robots"/);
+  assert.equal(about.headers.get('vary'), null);
+  assert.equal(about.headers.get('set-cookie'), null);
+  assert.equal(about.headers.get('cache-control'), 'private, max-age=60');
 
   // Accessibility: the preferences of the request are in the first HTML, before any script runs.
   const preferences = encodeURIComponent(JSON.stringify({ textScale: 150, underlineLinks: true, colorScheme: 'dark', contrast: 'standard' }));

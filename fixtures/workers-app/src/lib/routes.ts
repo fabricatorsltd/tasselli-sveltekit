@@ -1,5 +1,6 @@
 import { defineRoutes } from '@fabricatorsltd/tasselli-sveltekit-seo/policy';
 
-// One public page, enough to exercise robots.txt. It does not model a compliant public page: the page reads the
-// locale and zone from cookies, while a real public page takes them from the URL and the configuration.
-export const routes = defineRoutes({ public: ['/'] });
+// One public page, enough to exercise robots.txt and the public response rules in workerd. `/` stays private: it reads
+// the locale and the zone from cookies, which a public page never does. The complete public site is
+// fixtures/public-site.
+export const routes = defineRoutes({ public: ['/about'] });
