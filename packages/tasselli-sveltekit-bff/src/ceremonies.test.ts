@@ -120,7 +120,7 @@ function setup(routes: Record<string, Handler[]>, options: { table?: CeremonyTab
   };
 
   const calls = () => fake.calls.map((request) => `${request.method} ${new URL(request.url).pathname}`);
-  return { ceremonies, send, state, op, withContext, calls, requests: fake.calls, csrf: () => csrf };
+  return { ceremonies, store, send, state, op, withContext, calls, requests: fake.calls, csrf: () => csrf, setCsrf: (value: string) => void (csrf = value) };
 }
 
 function signedIn(context: Ctx) {
@@ -216,25 +216,53 @@ test('a login step keeps its request id across a 5xx and a 409 Conflict and drop
     'GET /auth/session/browser/context': [contextAnswer()],
     'POST /auth/identity/login/browser/password': [
       new Response(null, { status: 503 }),
+      new Response(null, { status: 503 }),
       foundationErrorResponse('Authentication.Conflict', { status: 409 }),
       foundationErrorResponse('Authentication.InvalidCredentials', { status: 400 }),
       foundationErrorResponse('Authentication.InvalidCredentials', { status: 400 }),
     ],
   });
   const body = { login: 'a', password: 'p' };
-  const first = await op('/login/password', body, { requestId: 'browser-request-0001' });
-  assert.strictEqual(first.status, 503);
-  const again = await op('/login/password', body, { requestId: 'browser-request-0001' });
-  assert.deepEqual([again.body.code, again.status], ['Bff.OutcomeUnknown', 409], 'a retry of an unknown outcome is not executed again');
+  assert.strictEqual((await op('/login/password', body, { requestId: 'browser-request-0001' })).status, 503);
+  assert.strictEqual((await op('/login/password', body, { requestId: 'browser-request-0001' })).status, 503, 'the same browser request runs the held step again');
   assert.strictEqual((await op('/login/password', body)).body.code, 'Authentication.Conflict');
   assert.strictEqual((await op('/login/password', body)).body.code, 'Authentication.InvalidCredentials');
-  assert.isUndefined(await withContext((context) => context.loginRetry), 'a refusal ends the step');
+  assert.isUndefined(await withContext((context) => context.loginStep), 'a refusal ends the step');
   await op('/login/password', body);
   const ids = await Promise.all(requests.slice(1).map(async (request) => (await json(request)).requestId));
-  assert.strictEqual(ids.length, 4);
-  assert.strictEqual(ids[1], ids[0], 'kept across the 5xx');
-  assert.strictEqual(ids[2], ids[0], 'kept across 409 Conflict');
-  assert.notStrictEqual(ids[3], ids[0], 'new after a refusal');
+  assert.strictEqual(ids.length, 5);
+  assert.strictEqual(ids[1], ids[0], 'kept across the 5xx, for the same browser request id');
+  assert.strictEqual(ids[2], ids[0], 'and for a new one');
+  assert.strictEqual(ids[3], ids[0], 'kept across 409 Conflict');
+  assert.notStrictEqual(ids[4], ids[0], 'new after a refusal');
+});
+
+test('an unknown outcome is repeated only for a held login step; other writes answer OutcomeUnknown', async () => {
+  const { op, withContext, calls } = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/identity/login/browser/password': [new Response(null, { status: 503 })],
+    'POST /auth/identity/login/browser/email-link': [new Response(null, { status: 503 })],
+  });
+  await op('/login/password', { login: 'a', password: 'p' }, { requestId: 'browser-request-0009' });
+  await withContext((context) => void delete context.loginStep);
+  const lapsed = await op('/login/password', { login: 'a', password: 'p' }, { requestId: 'browser-request-0009' });
+  assert.deepEqual([lapsed.body.code, lapsed.status], ['Bff.OutcomeUnknown', 409], 'without its held step id the write is not sent again');
+  await op('/login/email-link', { login: 'a@b.c' }, { requestId: 'browser-request-0010' });
+  assert.strictEqual((await op('/login/email-link', { login: 'a@b.c' }, { requestId: 'browser-request-0010' })).body.code, 'Bff.OutcomeUnknown');
+  assert.strictEqual(calls().filter((call) => call.startsWith('POST')).length, 2);
+});
+
+test('a login step never replaces a legacy login waiting for completeSession', async () => {
+  const { op, withContext } = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/identity/login/browser/password': [new Response(null, { status: 503 })],
+  });
+  const legacy = { userId: 'u1', proof: 'login-proof', requestId: 'q'.repeat(43), expiresAt: Date.now() + 60_000 };
+  await withContext((context) => void (context.loginRetry = { ...legacy }));
+  await op('/login/password', { login: 'a', password: 'p' });
+  const held = await withContext((context) => ({ retry: context.loginRetry, step: context.loginStep?.key }));
+  assert.deepEqual(held.retry, legacy);
+  assert.match(held.step!, /^\/login\/password:/);
 });
 
 test('a changed input is another step with another request id', async () => {
@@ -563,7 +591,7 @@ test('cancel needs an admitted write and drops the flow in progress', async () =
 test('sign-out ends the session and rotates the token', async () => {
   const { op, withContext, csrf, calls } = setup({ 'POST /auth/session/browser/logout': [foundationSessionResponse(null)] });
   await withContext(signedIn);
-  const before = csrf() ?? (await withContext((context) => context.csrf));
+  const before = csrf();
   const answer = await op('/session/sign-out');
   assert.strictEqual(answer.body.state.status, 'anonymous');
   assert.notStrictEqual(answer.body.state.csrf, before);
@@ -612,4 +640,205 @@ test('createCeremonies refuses unknown operations and incomplete OIDC configurat
   assert.throws(() => createCeremonies({ config, session, elevation, table, providers, returnTarget: () => undefined, oidc: { returnPath: '/login/oidc' } }), /returnTarget/);
   assert.throws(() => createCeremonies({ config, session, elevation, clientHeaders: { requestId: 'bad header' } }), /header name/);
   assert.throws(() => createCeremonies({ config, session, elevation, receipts: { max: 0 } }), /receipts/);
+});
+
+test('cookieless state reads store nothing; the handed-out token admits a write; a token from before a sign-in is refused', async () => {
+  const { ceremonies, store, op, state, setCsrf } = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/identity/login/browser/password': [signedInAnswer()],
+    'POST /auth/identity/login/browser/email-link': [foundationSuccessResponse({}, { status: 202 })],
+    'GET /auth/identity/state': [stateAnswer(), stateAnswer()],
+  });
+  for (let index = 0; index < 10; index++) {
+    const answer = await ceremonies.getState(requestEvent());
+    assert.strictEqual(answer.status, 200);
+  }
+  assert.strictEqual(store.records.size, 0, 'a state read writes no record');
+  const first = await state();
+  assert.strictEqual(store.records.size, 0);
+  assert.strictEqual((await op('/login/email-link', { login: 'a@b.c' })).status, 200, 'the token of a browser without a record is admitted');
+  assert.strictEqual(store.records.size, 1);
+  const login = await op('/login/password', { login: 'a', password: 'p' });
+  assert.notStrictEqual(login.body.state.csrf, first.csrf);
+  setCsrf(first.csrf);
+  const stale = await op('/login/email-link', { login: 'a@b.c' });
+  assert.deepEqual([stale.body.code, stale.status], ['Bff.CsrfRejected', 403]);
+});
+
+test('receipt and step digests are keyed by a per-context salt that a sign-in renews', async () => {
+  const { op, withContext } = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/identity/login/browser/password': [new Response(null, { status: 503 }), signedInAnswer()],
+    'GET /auth/identity/state': [stateAnswer()],
+  });
+  const raw = JSON.stringify({ login: 'a', password: 'p' });
+  await op('/login/password', { login: 'a', password: 'p' });
+  const before = await withContext((context) => ({ salt: context.requestSalt, receipt: context.receipts![0]!.digest as string, step: context.loginStep!.key }));
+  const plain = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw))), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  assert.match(before.salt!, /^[A-Za-z0-9_-]{43}$/);
+  assert.notInclude([before.receipt, before.step.split(':')[1]], plain, 'not a plain hash of the body');
+  await op('/login/password', { login: 'a', password: 'p' });
+  const after = await withContext((context) => context.requestSalt);
+  assert.notStrictEqual(after, before.salt, 'the sign-in rotated the salt');
+});
+
+test('a second-factor passkey keeps its challenge and request id across a 5xx; a refusal spends the challenge', async () => {
+  const { op, requests, withContext } = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/identity/login/browser/password': [foundationSuccessResponse(foundationLoginSecondFactor({ continuation: 'cont-1', methods: ['passkey'] }))],
+    'POST /auth/identity/login/browser/second-factor/passkey': [foundationSuccessResponse({ challengeId: 'ch-2', publicKey: { challenge: 'z' }, expiresAt: in5() })],
+    'POST /auth/identity/login/browser/second-factor/passkey/complete': [new Response(null, { status: 502 }), foundationErrorResponse('Authentication.InvalidProof', { status: 400 })],
+  });
+  await op('/login/password', { login: 'a', password: 'p' });
+  const begin = await op('/login/second-factor/passkey');
+  assert.deepEqual(begin.body, { state: null, value: { publicKey: { challenge: 'z' }, expiresAt: begin.body.value.expiresAt } });
+  assert.deepEqual(await json(requests[2]!), { continuation: 'cont-1' });
+  assert.strictEqual((await op('/login/second-factor/passkey/complete', { credential: { id: 'c' } })).status, 502);
+  assert.strictEqual((await op('/login/second-factor/passkey/complete', { credential: { id: 'c' } })).status, 400);
+  const [first, second] = [await json(requests[3]!), await json(requests[4]!)];
+  assert.deepEqual([first.challengeId, first.continuation, second.challengeId], ['ch-2', 'cont-1', 'ch-2']);
+  assert.strictEqual(second.requestId, first.requestId, 'Foundation replays continuation and request id before it checks the challenge');
+  assert.isUndefined(await withContext((context) => context.enrollment), 'spent by the refusal');
+  assert.strictEqual((await op('/login/second-factor/passkey/complete', { credential: { id: 'c' } })).body.code, 'Bff.ChallengeExpired');
+});
+
+test('a recovery code and an email link complete a login; a reset request and the policy read reach their routes', async () => {
+  const policy = { minimumLength: 12, maximumLength: 128, minimumCharacterClasses: 0, minimumLengthWithSecondFactor: 8 };
+  const { op, requests, send, ceremonies } = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/identity/login/browser/password': [foundationSuccessResponse(foundationLoginSecondFactor({ continuation: 'cont-r', methods: ['recovery'] }))],
+    'POST /auth/identity/login/browser/second-factor/recovery': [signedInAnswer()],
+    'POST /auth/identity/password-reset/browser/request': [foundationSuccessResponse({}, { status: 202 })],
+    'POST /auth/identity/login/browser/email-link/complete': [signedInAnswer()],
+    'GET /auth/identity/state': [stateAnswer(), stateAnswer(), stateAnswer()],
+    'GET /auth/identity/password-policy': [foundationSuccessResponse(policy)],
+  });
+  await op('/login/password', { login: 'a', password: 'p' });
+  assert.strictEqual((await op('/login/second-factor/recovery', { code: 'abcd-efgh' })).body.value.status, 'signedIn');
+  const recovery = await json(requests[2]!);
+  assert.deepEqual([recovery.continuation, recovery.code], ['cont-r', 'abcd-efgh']);
+  assert.strictEqual((await op('/password-reset/request', { login: 'a@b.c' })).status, 200);
+  assert.deepEqual(await json(requests[4]!), { login: 'a@b.c' });
+  const link = await op('/login/email-link/complete', { token: 'link-token', persistent: false });
+  assert.strictEqual(link.body.value.status, 'signedIn');
+  const sent = await json(requests.find((request) => request.url.endsWith('/email-link/complete'))!);
+  assert.deepEqual([sent.token, sent.persistent], ['link-token', false]);
+  assert.match(sent.requestId, /^[A-Za-z0-9_-]{43}$/);
+  const read = await (await send(ceremonies.operation('/password-policy'), {})).json();
+  assert.deepEqual(read.value, policy);
+});
+
+test('a login provider is removed with a held proof in the header', async () => {
+  const { op, withContext, requests } = setup({ 'DELETE /auth/identity/login-providers/google': [new Response(null, { status: 204 })], 'GET /auth/identity/state': [stateAnswer()] });
+  await withContext((context) => {
+    signedIn(context);
+    context.stepUp = { token: 'proof-lp', expiresAt: Date.now() + 60_000 };
+  });
+  assert.strictEqual((await op('/login-providers/remove', { providerId: 'google' }, { method: 'DELETE' })).status, 200);
+  assert.strictEqual(requests[0]!.headers.get('x-fabricators-step-up'), 'proof-lp');
+});
+
+test('a DELETE operation goes through the same admission', async () => {
+  const { op, calls } = setup({});
+  const remove = (body: unknown, options: Parameters<typeof op>[2]) => op('/factors/remove', body, { method: 'DELETE', ...options });
+  assert.strictEqual((await remove({ factorId: 'f' }, { headers: { 'content-type': 'text/plain' } })).body.code, 'Bff.JsonRequired');
+  assert.strictEqual((await remove({ factorId: 'f', extra: 1 }, {})).body.code, 'Bff.InvalidInput');
+  assert.strictEqual((await remove({ factorId: 'f' }, { requestId: 'bad' })).body.code, 'Bff.InvalidRequestId');
+  assert.strictEqual((await remove({ factorId: 'f' }, { headers: { origin: 'https://evil.example' } })).body.code, 'Bff.CsrfRejected');
+  assert.deepEqual(calls(), []);
+});
+
+test('revoke-others replays while signed in; revoke-all ends the session and its replay answers 401', async () => {
+  const { op, withContext, calls } = setup({
+    'POST /auth/session/browser/revoke-others': [foundationSessionResponse(null)],
+    'POST /auth/session/browser/revoke-all': [foundationSessionResponse(null)],
+    'GET /auth/identity/state': [stateAnswer(), stateAnswer()],
+  });
+  await withContext(signedIn);
+  const others = await op('/session/revoke-others', {}, { requestId: 'browser-request-0011' });
+  assert.strictEqual(others.body.state.status, 'authenticated');
+  const replay = await op('/session/revoke-others', {}, { requestId: 'browser-request-0011' });
+  assert.strictEqual(replay.status, 200);
+  const all = await op('/session/revoke-all', {}, { requestId: 'browser-request-0012' });
+  assert.strictEqual(all.body.state.status, 'anonymous');
+  const again = await op('/session/revoke-all', {}, { requestId: 'browser-request-0012' });
+  assert.deepEqual([again.body.code, again.status], ['Bff.SignInRequired', 401], 'not the stored answer');
+  assert.deepEqual(calls(), ['POST /auth/session/browser/revoke-others', 'GET /auth/identity/state', 'GET /auth/identity/state', 'POST /auth/session/browser/revoke-all']);
+});
+
+test('an OIDC begin for a signed-in person sends a held proof in the header', async () => {
+  const table = ceremonyTable({ enable: [], entries: { '/oidc/google/link': oidcBegin({ provider: 'google', path: '/auth/oidc/google/link', access: 'session', stepUp: 'proof' }) } });
+  const { op, withContext, requests, send, ceremonies } = setup({ 'POST /auth/oidc/google/link': [Response.json({ authorizationUrl: authorizeUrl })] }, { table });
+  await withContext((context) => {
+    signedIn(context);
+    context.pending = { kind: 'second-factor', continuation: 'kept', methods: ['totp'], expiresAt: Date.now() + 60_000 };
+    context.stepUp = { token: 'proof-link', expiresAt: Date.now() + 60_000 };
+  });
+  const begin = await op('/oidc/google/link');
+  assert.deepEqual(begin.body, { state: null, value: { navigate: '/api/oidc/navigate' } });
+  assert.strictEqual(requests[0]!.headers.get('x-fabricators-step-up'), 'proof-link');
+  assert.strictEqual((await send(ceremonies.navigate, {})).headers.get('location'), authorizeUrl);
+});
+
+test('navigate after cancel goes to the return page', async () => {
+  const { op, send, ceremonies, csrf } = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/oidc/google/begin': [Response.json({ authorizationUrl: authorizeUrl })],
+  });
+  await op('/oidc/google/begin');
+  await send(ceremonies.cancel, { method: 'POST', headers: { origin: 'https://app.example', 'x-app-csrf': csrf()! } });
+  const after = await send(ceremonies.navigate, {});
+  assert.deepEqual([after.status, after.headers.get('location')], [303, '/login/oidc']);
+});
+
+test('a refused or forged OIDC callback keeps the flow, and a rejected form_post is never sent twice', async () => {
+  const { op, send, ceremonies, state, withContext, calls } = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/oidc/google/begin': [Response.json({ authorizationUrl: authorizeUrl })],
+    'GET /auth/oidc/callback/google': [foundationErrorResponse('Oidc.InvalidState', { status: 400 }), new Response(null, { status: 302, headers: { location: '/login/oidc' } })],
+    'POST /auth/oidc/callback/google': [foundationSessionResponse({ code: 'Authentication.CsrfRejected' }, { status: 403 }), foundationSessionResponse({ code: 'Authentication.ClientRejected' }, { status: 403 })],
+  });
+  await op('/oidc/google/begin');
+  const callback = (init = {}) => send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google?code=x&state=y', ...init });
+  await callback();
+  assert.strictEqual((await state()).flowError, 'Oidc.InvalidState');
+  assert.strictEqual(await withContext((context) => context.pending?.kind), 'oidc', 'a forged callback does not end the flow');
+  const form = { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'code=c&state=s' };
+  await callback(form);
+  await callback(form);
+  assert.strictEqual(calls().filter((call) => call === 'POST /auth/oidc/callback/google').length, 2, 'one send per callback, no rebind and resend');
+  assert.strictEqual(calls().filter((call) => call === 'GET /auth/session/browser/context').length, 1, 'no rebind either');
+  await callback();
+  assert.isUndefined((await state()).flowError, 'the real callback clears it');
+  assert.isUndefined(await withContext((context) => context.pending));
+});
+
+test('a realistic attestation fits the credential limit; a larger body does not', async () => {
+  const { op, withContext } = setup({
+    'POST /auth/identity/factors/passkeys/enrollment/complete': [foundationSuccessResponse({ signInAgainForMfa: false })],
+    'GET /auth/identity/state': [stateAnswer()],
+  });
+  await withContext((context) => {
+    signedIn(context);
+    context.enrollment = { kind: 'passkey-enrollment', challengeId: 'ch', expiresAt: Date.now() + 60_000 };
+  });
+  // A packed attestation with a two-certificate x5c chain and every transport, base64url: about 5 KB.
+  const attestation = {
+    id: 'A'.repeat(86),
+    rawId: 'A'.repeat(86),
+    type: 'public-key',
+    authenticatorAttachment: 'cross-platform',
+    clientExtensionResults: { credProps: { rk: true } },
+    response: {
+      clientDataJSON: 'e'.repeat(320),
+      attestationObject: 'o'.repeat(4400),
+      transports: ['usb', 'nfc', 'ble', 'hybrid', 'internal', 'smart-card'],
+      publicKeyAlgorithm: -7,
+      publicKey: 'p'.repeat(120),
+      authenticatorData: 'd'.repeat(260),
+    },
+  };
+  assert.strictEqual((await op('/factors/passkeys/enrollment/complete', { credential: attestation, name: 'Key' })).status, 200);
+  const large = { ...attestation, response: { ...attestation.response, attestationObject: 'o'.repeat(17_000) } };
+  assert.strictEqual((await op('/factors/passkeys/enrollment/complete', { credential: large, name: 'Key' })).body.code, 'Bff.InvalidInput');
 });

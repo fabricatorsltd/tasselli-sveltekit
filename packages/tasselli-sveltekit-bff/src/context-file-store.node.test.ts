@@ -105,8 +105,8 @@ test('the context layer reads files sealed in the earlier file layout (iv, tag, 
   const body = Buffer.concat([cipher.update(JSON.stringify(record)), cipher.final()]);
   await writeFile(join(directory, `${createHash('sha256').update(id).digest('hex')}.sealed`), Buffer.concat([iv, cipher.getAuthTag(), body]));
   const layer = createContextLayer({ config: configFor(directory), store: fileContextStore({ directory }) });
-  const seen = await layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => ({ csrf: context.csrf, binding: context.cookies['__Host-foundation-client']?.value }));
-  assert.deepEqual(seen, { csrf: 'c'.repeat(43), binding: 'bind' });
+  const seen = await layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => ({ csrf: 'csrf' in context, binding: context.cookies['__Host-foundation-client']?.value }));
+  assert.deepEqual(seen, { csrf: false, binding: 'bind' }, 'the stored token of the earlier layout is dropped; the token now derives from the id');
 });
 
 test('a restart after a crash takes over the lock of its own process id, as process 1 in a container does', async () => {

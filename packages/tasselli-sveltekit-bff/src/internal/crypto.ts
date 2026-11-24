@@ -36,6 +36,31 @@ export function constantTimeEqual(left: string, right: string): boolean {
   return difference === 0;
 }
 
+const hmacKey = (raw: Uint8Array<ArrayBuffer>) => crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+
+/** HMAC-SHA-256 of `value` under a base64url key, as base64url. */
+export async function hmacSha256(key: string, value: string): Promise<string> {
+  return base64url(new Uint8Array(await crypto.subtle.sign('HMAC', await hmacKey(fromBase64url(key)), encoder.encode(value))));
+}
+
+const csrfKeys = new Map<string, Promise<CryptoKey>>();
+
+/**
+ * The synchronizer token of a browser id: HMAC-SHA-256 of the id under a subkey of the state key, so it needs no
+ * storage and changes with the id.
+ */
+export async function csrfTokenFor(stateKey: string, browserId: string): Promise<string> {
+  let pending = csrfKeys.get(stateKey);
+  if (!pending) {
+    pending = (async () => {
+      const derived = new Uint8Array(await crypto.subtle.sign('HMAC', await hmacKey(fromBase64url(stateKey)), encoder.encode('tasselli-sveltekit csrf v1')));
+      return hmacKey(derived);
+    })();
+    csrfKeys.set(stateKey, pending);
+  }
+  return base64url(new Uint8Array(await crypto.subtle.sign('HMAC', await pending, encoder.encode(browserId))));
+}
+
 const keys = new Map<string, Promise<CryptoKey>>();
 
 function aesKey(key: string): Promise<CryptoKey> {

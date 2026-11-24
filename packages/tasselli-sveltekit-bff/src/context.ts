@@ -1,6 +1,6 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import { AppError } from './internal/app-error.ts';
-import { constantTimeEqual, randomToken, seal, unseal } from './internal/crypto.ts';
+import { constantTimeEqual, csrfTokenFor, randomToken, seal, unseal } from './internal/crypto.ts';
 import type { BffConfig } from './internal/settings.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 
@@ -42,8 +42,6 @@ export interface BackendCookie {
 /** Fields the Kit keeps per browser. Strategies and ceremonies use them; product code reads `product`. */
 export interface KitContext<Product = unknown> {
   schema: 1;
-  /** Synchronizer token the browser sends as X-App-CSRF. */
-  csrf: string;
   expiresAt: number;
   /** Backend session cookies, never sent to the browser. */
   cookies: Record<string, BackendCookie>;
@@ -55,6 +53,10 @@ export interface KitContext<Product = unknown> {
   elevatedUntil?: number;
   freshProof?: number;
   loginRetry?: Record<string, unknown> & { expiresAt: number };
+  /** The backend request id of the login step in progress, kept while the same step is repeated. */
+  loginStep?: { key: string; requestId: string; expiresAt: number };
+  /** Random key of the digests the context keeps of request bodies (receipts, login steps); renewed on rotation. */
+  requestSalt?: string;
   refreshRetry?: string;
   flowError?: string;
   receipts?: Array<Record<string, unknown> & { id: string; expiresAt: number }>;
@@ -114,18 +116,24 @@ export interface ContextLayer<Product> {
   /**
    * Opens this browser's context, runs `action`, then seals and stores it when it changed. Calls for the same browser
    * run one after the other in this process; a write that loses to another process answers 409 `Bff.ContextConflict`.
-   * A new browser gets its cookie only once its context is stored: when it changed, or its CSRF token was read. The
-   * cookie is a browser-session cookie while a backend cookie in the context has no expiry.
+   * A new browser gets its cookie once its context is stored, or when its CSRF token is handed out (`csrfToken`),
+   * which stores nothing. The cookie is a browser-session cookie while a backend cookie in the context has no expiry.
    */
   withContext<T>(event: RequestEvent, action: (context: KitContext<Product>) => Promise<T>): Promise<T>;
   /** Stores the context now, before an upstream call whose outcome must survive a crash. */
   checkpoint(event: RequestEvent, context: KitContext<Product>): Promise<void>;
   /**
-   * Moves the context to a new browser id, a new CSRF token and a full lifetime; used on every sign-in. The cookie
-   * is set when the context is stored.
+   * Moves the context to a new browser id, and so a new CSRF token, with a full lifetime; used on every sign-in. The
+   * cookie is set when the context is stored.
    */
   rotateContext(event: RequestEvent, context: KitContext<Product>): void;
-  /** Compares a token the browser sent with the context's CSRF token, in constant time. */
+  /**
+   * The synchronizer token the browser sends as X-App-CSRF: an HMAC of the browser id (after a rotation, the new one)
+   * under a subkey of the state key, so it is never stored. For a new browser it sets the context cookie, without
+   * storing a record.
+   */
+  csrfToken(event: RequestEvent, context: KitContext<Product>): Promise<string>;
+  /** Compares a token the browser sent with the token of the id it presented, in constant time. */
   matchesCsrf(context: KitContext<Product>, candidate: string): boolean;
   /** Applies an identity event: the product hook decides what product state survives. */
   identityEvent(context: KitContext<Product>, event: IdentityEvent, info?: IdentityEventInfo): void;
@@ -145,9 +153,8 @@ interface OpenContext {
   transient: boolean;
   /** The record as last read or stored; a context equal to it is not written again. */
   snapshot: string;
-  /** For a record not stored yet: whether its CSRF token was read, so it may have reached the browser. */
-  csrfRead?: boolean;
-  peekCsrf?: () => string;
+  /** The CSRF token of the id the browser presented; undefined for a new browser. */
+  presentedCsrf: string | undefined;
 }
 
 function failure(event: RequestEvent, operation: string, error: unknown): never {
@@ -191,12 +198,12 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     return { id: randomToken(), known: false };
   };
 
-  const fresh = (): KitContext<Product> => ({ schema: 1, csrf: randomToken(), expiresAt: Date.now() + lifetime, cookies: {}, product: product.initial() });
+  const fresh = (): KitContext<Product> => ({ schema: 1, expiresAt: Date.now() + lifetime, cookies: {}, product: product.initial() });
 
   const rotateContext = (_event: RequestEvent, context: KitContext<Product>) => {
     context.rotation = randomToken();
-    context.csrf = randomToken();
     context.expiresAt = Date.now() + lifetime;
+    delete context.requestSalt;
   };
 
   function validated(value: unknown): Product {
@@ -220,7 +227,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     let value: Partial<KitContext<Product>>;
     try {
       value = (await unseal(storeSettings(event).key, id, stored.sealed)) as Partial<KitContext<Product>>;
-      if (!value || typeof value !== 'object' || value.schema !== 1 || typeof value.csrf !== 'string' || !value.cookies || typeof value.cookies !== 'object' || typeof value.expiresAt !== 'number') {
+      if (!value || typeof value !== 'object' || value.schema !== 1 || !value.cookies || typeof value.cookies !== 'object' || typeof value.expiresAt !== 'number') {
         throw new TypeError('Invalid context shape.');
       }
     } catch (error) {
@@ -230,32 +237,16 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
       console.warn(`[trace ${visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown'}] Unreadable context discarded.`);
       return { context: fresh(), version: stored.version, discarded: true, stored: true };
     }
+    // Records written before the token was derived from the id still carry the stored one.
+    delete (value as { csrf?: unknown }).csrf;
     const context = { ...value, product: validated(value.product) } as KitContext<Product>;
     if (context.expiresAt <= Date.now()) return { context: fresh(), version: stored.version, discarded: false, stored: false };
     return { context, version: stored.version, discarded: false, stored: true };
   }
 
-  // A record nobody stored yet is written only when it changed or its CSRF token was read (and may have been handed
-  // to the browser), so requests that only look (crawlers, health checks) leave no record and get no cookie.
-  function watchCsrf(context: KitContext<Product>, state: OpenContext) {
-    let value = context.csrf;
-    state.peekCsrf = () => value;
-    Object.defineProperty(context, 'csrf', {
-      enumerable: true,
-      configurable: true,
-      get: () => {
-        state.csrfRead = true;
-        return value;
-      },
-      set: (next: string) => {
-        value = next;
-      },
-    });
-  }
-
   function expire(context: KitContext<Product>) {
     const now = Date.now();
-    for (const field of ['pending', 'enrollment', 'stepUp', 'loginRetry'] as const) {
+    for (const field of ['pending', 'enrollment', 'stepUp', 'loginRetry', 'loginStep'] as const) {
       const value = context[field] as { expiresAt?: number } | undefined;
       if (value && (value.expiresAt ?? 0) <= now) delete context[field];
     }
@@ -267,19 +258,19 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     for (const [name, cookie] of Object.entries(context.cookies)) if (cookie.expiresAt !== undefined && cookie.expiresAt <= now) delete context.cookies[name];
   }
 
-  const recordOf = (context: KitContext<Product>, state: OpenContext) => {
-    const record = { ...context, csrf: state.peekCsrf ? state.peekCsrf() : context.csrf };
+  const recordOf = (context: KitContext<Product>) => {
+    const record = { ...context };
     delete record.rotation;
     return record;
   };
 
+  // A record is written only when it changed, so requests that only look (crawlers, health checks, a state read)
+  // leave no record behind.
   async function persist(event: RequestEvent, context: KitContext<Product>, state: OpenContext): Promise<void> {
-    const csrfRead = state.csrfRead === true;
-    const record = recordOf(context, state);
-    state.csrfRead = csrfRead;
+    const record = recordOf(context);
     const snapshot = JSON.stringify(record);
     const target = context.rotation ?? state.id;
-    if (target === state.id && snapshot === state.snapshot && !(!state.stored && csrfRead)) return;
+    if (target === state.id && snapshot === state.snapshot) return;
     let version: number | false;
     try {
       const sealed = await seal(storeSettings(event).key, target, record);
@@ -307,8 +298,8 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
       .then(async () => {
         const loaded = await load(event, id);
         const context = loaded.context;
-        const state: OpenContext = { id, version: loaded.version, known, stored: loaded.stored, transient: transientJar(context), snapshot: JSON.stringify(context) };
-        if (!loaded.stored) watchCsrf(context, state);
+        const presentedCsrf = known ? await csrfTokenFor(storeSettings(event).key, id) : undefined;
+        const state: OpenContext = { id, version: loaded.version, known, stored: loaded.stored, transient: transientJar(context), snapshot: JSON.stringify(context), presentedCsrf };
         if (loaded.discarded) rotateContext(event, context);
         expire(context);
         open.set(context, state);
@@ -333,9 +324,20 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     await persist(event, context, state);
   }
 
-  function matchesCsrf(context: KitContext<Product>, candidate: string): boolean {
+  async function csrfToken(event: RequestEvent, context: KitContext<Product>): Promise<string> {
     const state = open.get(context);
-    return constantTimeEqual(candidate, state?.peekCsrf ? state.peekCsrf() : context.csrf);
+    if (!state) throw new TypeError('csrfToken needs a context opened by withContext.');
+    if (!context.rotation && !state.known) {
+      // The cookie must name the id the token is bound to; the record waits until something real changes.
+      setCookie(event, state.id, state.transient);
+      state.known = true;
+    }
+    return csrfTokenFor(storeSettings(event).key, context.rotation ?? state.id);
+  }
+
+  function matchesCsrf(context: KitContext<Product>, candidate: string): boolean {
+    const expected = open.get(context)?.presentedCsrf;
+    return expected !== undefined && constantTimeEqual(candidate, expected);
   }
 
   function identityEvent(context: KitContext<Product>, event: IdentityEvent, info: IdentityEventInfo = {}) {
@@ -343,5 +345,5 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     context.product = hook ? hook(context.product, info) : product.initial();
   }
 
-  return { withContext, checkpoint, rotateContext, identityEvent, matchesCsrf, product };
+  return { withContext, checkpoint, rotateContext, identityEvent, csrfToken, matchesCsrf, product };
 }

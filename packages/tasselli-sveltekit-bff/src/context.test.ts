@@ -50,7 +50,7 @@ test('a new browser gets an opaque HttpOnly id and a sealed context; the next re
   const first = requestEvent();
   const csrf = await layer.withContext(first, async (context) => {
     context.product.theme = 'dark';
-    return context.csrf;
+    return layer.csrfToken(first, context);
   });
   const cookie = cookieOf(first)!;
   assert.match(cookie.value!, /^[A-Za-z0-9_-]{43}$/);
@@ -59,8 +59,8 @@ test('a new browser gets an opaque HttpOnly id and a sealed context; the next re
   assert.notInclude(new TextDecoder().decode(record.sealed), csrf, 'nothing readable in the stored bytes');
   assert.notInclude(new TextDecoder().decode(record.sealed), 'dark');
   const second = requestEvent({ cookies: { '__Host-app-context': cookie.value! } });
-  const seen = await layer.withContext(second, async (context) => ({ csrf: context.csrf, theme: context.product.theme }));
-  assert.deepEqual(seen, { csrf, theme: 'dark' });
+  const seen = await layer.withContext(second, async (context) => ({ csrf: await layer.csrfToken(second, context), matches: layer.matchesCsrf(context, csrf), theme: context.product.theme }));
+  assert.deepEqual(seen, { csrf, matches: true, theme: 'dark' });
   assert.isUndefined(cookieOf(second), 'an existing id is not set again');
 });
 
@@ -116,7 +116,7 @@ test('expired contexts and expired ceremony state are dropped on read', async ()
   assert.strictEqual(await layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => context.product.theme), null);
 });
 
-test('rotation moves the context to a new id and a new CSRF token; the old id opens nothing', async () => {
+test('rotation moves the context to a new id and a new CSRF token; the old id opens nothing and the old token is refused', async () => {
   const store = memoryContextStore();
   const { layer } = setup(store);
   const first = requestEvent();
@@ -125,18 +125,25 @@ test('rotation moves the context to a new id and a new CSRF token; the old id op
   });
   const old = cookieOf(first)!.value!;
   const event = requestEvent({ cookies: { '__Host-app-context': old } });
-  const before = await layer.withContext(event, async (context) => {
-    const csrf = context.csrf;
+  const [before, rotatedToken] = await layer.withContext(event, async (context) => {
+    context.requestSalt = 'salt';
+    const csrf = await layer.csrfToken(event, context);
     layer.rotateContext(event, context);
-    assert.notStrictEqual(context.csrf, csrf);
-    return csrf;
+    assert.isUndefined(context.requestSalt, 'digests keyed by the old context do not carry over');
+    return [csrf, await layer.csrfToken(event, context)];
   });
+  assert.notStrictEqual(rotatedToken, before);
   const rotated = cookieOf(event)!.value!;
   assert.notStrictEqual(rotated, old);
   assert.isFalse(store.records.has(old));
-  const after = await layer.withContext(requestEvent({ cookies: { '__Host-app-context': rotated } }), async (context) => ({ csrf: context.csrf, theme: context.product.theme }));
-  assert.notStrictEqual(after.csrf, before);
-  assert.strictEqual(after.theme, 'dark');
+  const next = requestEvent({ cookies: { '__Host-app-context': rotated } });
+  const after = await layer.withContext(next, async (context) => ({
+    csrf: await layer.csrfToken(next, context),
+    oldAccepted: layer.matchesCsrf(context, before),
+    newAccepted: layer.matchesCsrf(context, rotatedToken),
+    theme: context.product.theme,
+  }));
+  assert.deepEqual(after, { csrf: rotatedToken, oldAccepted: false, newAccepted: true, theme: 'dark' });
 });
 
 test('a checkpoint stores the context before the action ends', async () => {
@@ -156,7 +163,7 @@ test('a checkpoint stores the context before the action ends', async () => {
 test('calls for one browser run one after the other', async () => {
   const { layer } = setup();
   const first = requestEvent();
-  await layer.withContext(first, async (context) => void context.csrf);
+  await layer.withContext(first, async (context) => void (context.product.theme = 'x'));
   const cookies = { '__Host-app-context': cookieOf(first)!.value! };
   const order: string[] = [];
   await Promise.all([
@@ -179,7 +186,7 @@ test('a write that loses to another writer answers 409; a failing store answers 
   const store = memoryContextStore();
   const { layer } = setup(store);
   const first = requestEvent();
-  await layer.withContext(first, async (context) => void context.csrf);
+  await layer.withContext(first, async (context) => void (context.product.theme = 'x'));
   const id = cookieOf(first)!.value!;
   const conflict = await rejected(
     layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => {
@@ -220,7 +227,7 @@ test('without the store settings the context layer answers 503 Bff.InvalidConfig
   assert.deepEqual([error.code, error.status], ['Bff.InvalidConfiguration', 503]);
 });
 
-test('a new browser whose context did not change gets no record and no cookie; a read CSRF token is stored', async () => {
+test('a new browser that only looks gets no record; a handed-out CSRF token sets the cookie and stores nothing', async () => {
   const store = memoryContextStore();
   const { layer } = setup(store);
   for (let index = 0; index < 20; index++) {
@@ -228,16 +235,27 @@ test('a new browser whose context did not change gets no record and no cookie; a
     await layer.withContext(event, async (context) => context.product.theme);
     assert.isUndefined(cookieOf(event));
   }
-  assert.strictEqual(store.records.size, 0, 'requests that only look leave nothing behind');
+  for (let index = 0; index < 20; index++) {
+    const event = requestEvent();
+    assert.match(await layer.withContext(event, async (context) => layer.csrfToken(event, context)), /^[A-Za-z0-9_-]{43}$/);
+    assert.match(cookieOf(event)!.value!, /^[A-Za-z0-9_-]{43}$/);
+  }
+  assert.strictEqual(store.records.size, 0, 'reading the token stores no record');
   const event = requestEvent();
-  const csrf = await layer.withContext(event, async (context) => context.csrf);
-  assert.strictEqual(store.records.size, 1);
-  const again = await layer.withContext(requestEvent({ cookies: { '__Host-app-context': cookieOf(event)!.value! } }), async (context) => context.csrf);
-  assert.strictEqual(again, csrf, 'the token handed out is the stored one');
+  const csrf = await layer.withContext(event, async (context) => layer.csrfToken(event, context));
   const id = cookieOf(event)!.value!;
+  const back = requestEvent({ cookies: { '__Host-app-context': id } });
+  const seen = await layer.withContext(back, async (context) => ({ token: await layer.csrfToken(back, context), matches: layer.matchesCsrf(context, csrf) }));
+  assert.deepEqual(seen, { token: csrf, matches: true }, 'the token follows the id, without a record');
+  assert.isUndefined(cookieOf(back), 'the cookie is not set again');
+  assert.strictEqual(store.records.size, 0);
+  await layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => void (context.product.theme = 'dark'));
+  assert.strictEqual(store.records.size, 1, 'a real change stores the record under the same id');
   const version = store.records.get(id)!.version;
   await layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => context.product.theme);
   assert.strictEqual(store.records.get(id)!.version, version, 'an unchanged context is not written again');
+  const fresh = await layer.withContext(requestEvent(), async (context) => layer.matchesCsrf(context, csrf));
+  assert.isFalse(fresh, 'a browser without the id has no token to match');
 });
 
 test('rotation renews the context lifetime with the cookie', async () => {

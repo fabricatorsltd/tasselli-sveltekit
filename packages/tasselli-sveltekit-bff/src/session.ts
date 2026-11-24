@@ -542,6 +542,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     // A signed-in answer that left no session credential behind signed nobody in.
     if (!strategy.inspect(event, context).refreshable) invalid();
     delete context.loginRetry;
+    delete context.loginStep;
     delete context.pending;
     delete context.stepUp;
     delete context.elevatedUntil;
@@ -600,6 +601,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
         expiresAt: Math.min(expiresAt, Date.now() + 5 * 60_000),
       };
       delete context.loginRetry;
+      delete context.loginStep;
       context.pending = pending;
       return { status: 'secondFactorRequired', methods: pending.methods, expiresAt: pending.expiresAt };
     }
@@ -711,7 +713,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   function endSession(event: RequestEvent, context: KitContext<Product>, reason: SignOutReason) {
     strategy.forget(event, context, 'all');
     csrf.forget(context);
-    for (const field of ['pending', 'enrollment', 'preferredLocale', 'stepUp', 'elevatedUntil', 'freshProof', 'loginRetry', 'refreshRetry', 'receipts', 'authReturn', 'authReturnExpiresAt'] as const) {
+    for (const field of ['pending', 'enrollment', 'preferredLocale', 'stepUp', 'elevatedUntil', 'freshProof', 'loginRetry', 'loginStep', 'refreshRetry', 'receipts', 'authReturn', 'authReturnExpiresAt'] as const) {
       delete context[field];
     }
     layer.rotateContext(event, context);

@@ -2,7 +2,7 @@ import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
 import type { KitContext } from './context.ts';
 import type { Elevation } from './elevation.ts';
 import { AppError } from './internal/app-error.ts';
-import { randomToken, sha256Hex } from './internal/crypto.ts';
+import { hmacSha256, randomToken } from './internal/crypto.ts';
 import type { BffConfig } from './internal/settings.ts';
 import type { ProviderRegistry } from './providers.ts';
 import { envelopeValue, type SecondFactorPending, type Session, type SessionState } from './session.ts';
@@ -56,7 +56,10 @@ export interface CeremonyEntry {
   readonly holds?: string;
   /** Adds the challenge id kept under this name. */
   readonly uses?: string;
-  /** The challenge is single use: it is dropped before the send, so a failure needs a new start. */
+  /**
+   * The challenge is single use. With `requestId: 'once'` it is dropped before the send, so a failure needs a new
+   * start; with `step` it is kept until a success or a refusal, so a repeated step resends it with the same request id.
+   */
   readonly consume?: boolean;
   /** `proof`: a held step-up proof goes in the step-up header; `begin`: the same, for an enrollment whose completion sends none. */
   readonly stepUp?: 'proof' | 'begin';
@@ -76,7 +79,7 @@ const identity = '/auth/identity';
 const loginInformation = field.object(4096, { optional: true });
 const loginContext = field.object(4096, { optional: true });
 const persistent = field.flag({ optional: true });
-const credential = field.object(60_000);
+const credential = field.object(16_384);
 const code = field.text(64);
 const token = field.text(4096);
 const secret = field.text(4096);
@@ -424,7 +427,7 @@ export interface Ceremonies {
   navigate: RequestHandler;
   /** GET and POST (form_post): forwards the provider callback, then 303 to the OIDC return path. */
   oidcCallback(provider: string): RequestHandler;
-  /** POST: drops the flow in progress (`pending`, `enrollment`, `stepUp`, `loginRetry`, `flowError`). */
+  /** POST: drops the flow in progress (`pending`, `enrollment`, `stepUp`, `loginRetry`, `loginStep`, `flowError`). */
   cancel: RequestHandler;
 }
 
@@ -564,15 +567,18 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
 
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: noStore });
 
-  function browserState(context: KitContext<Product>, state: SessionState<State>): CeremonyState<State> {
-    return { ...state, csrf: context.csrf, ...(context.flowError ? { flowError: context.flowError } : {}) };
+  async function readState(event: RequestEvent, context: KitContext<Product>): Promise<CeremonyState<State>> {
+    const state = await session.readState(event, context);
+    return { ...state, csrf: await layer.csrfToken(event, context), ...(context.flowError ? { flowError: context.flowError } : {}) };
   }
 
-  const readState = async (event: RequestEvent, context: KitContext<Product>) => browserState(context, await session.readState(event, context));
+  // Keyed by a random salt of this context, so a stored digest of a body with a password or a code cannot be
+  // checked against guesses without the context.
+  const digestOf = (context: KitContext<Product>, value: string) => hmacSha256((context.requestSalt ??= randomToken()), value);
 
   async function bindingDigest(event: RequestEvent, context: KitContext<Product>): Promise<string | undefined> {
     const binding = session.strategy.binding?.(event, context);
-    return binding ? sha256Hex(binding) : undefined;
+    return binding ? digestOf(context, binding) : undefined;
   }
 
   function continuationOf(context: KitContext<Product>): string {
@@ -588,10 +594,10 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   }
 
   function stepRequestId(context: KitContext<Product>, key: string): string {
-    const retry = context.loginRetry;
-    if (retry && retry.step === key && typeof retry.requestId === 'string') return retry.requestId;
+    const held = context.loginStep;
+    if (held?.key === key) return held.requestId;
     const requestId = randomToken();
-    context.loginRetry = { step: key, requestId, expiresAt: Date.now() + 5 * 60_000 };
+    context.loginStep = { key, requestId, expiresAt: Date.now() + 5 * 60_000 };
     return requestId;
   }
 
@@ -619,6 +625,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     if (value.access === 'anonymous') {
       delete context.pending;
       delete context.loginRetry;
+      delete context.loginStep;
     }
     delete context.flowError;
     const result = await call(event, context, value, value.path, {});
@@ -654,15 +661,17 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     const body: Record<string, unknown> = {};
     for (const [name, item] of Object.entries(fields)) if (!params.includes(name)) body[name] = item;
     if (value.continuation) body.continuation = continuationOf(context);
+    const spendFirst = value.consume && value.requestId !== 'step';
     if (value.uses) {
       body.challengeId = challengeOf(context, value.uses);
-      if (value.consume) delete context.enrollment;
+      if (spendFirst) delete context.enrollment;
     }
+    const step = `${key}:${digest}`;
     if (value.requestId === 'once') body.requestId = randomToken();
-    else if (value.requestId === 'step') body.requestId = stepRequestId(context, `${key}:${digest}`);
+    else if (value.requestId === 'step') body.requestId = stepRequestId(context, step);
     if (value.kind === 'login') delete context.flowError;
     // Stored before the send: a held request id or a spent challenge must survive a crash during the call.
-    if (value.requestId || value.consume) await layer.checkpoint(event, context);
+    if (value.requestId || spendFirst) await layer.checkpoint(event, context);
 
     let notLinked: Record<string, string> | undefined;
     const onError = (data: unknown) => {
@@ -679,9 +688,11 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     try {
       result = await call(event, context, value, path, body, value.kind === 'login' ? onError : undefined);
     } catch (error) {
+      // A refusal ends the step; a lost answer, a 5xx or a request still in flight keep its request id and challenge.
+      const refused = error instanceof AppError && error.status >= 400 && error.status < 500 && error.code !== 'Authentication.Conflict';
+      if (refused && value.consume && context.enrollment?.kind === value.uses) delete context.enrollment;
       if (value.kind === 'login' && error instanceof AppError) {
-        // A refusal ends the step; a lost answer, a 5xx or a request still in flight keep its request id.
-        if (error.status >= 400 && error.status < 500 && error.code !== 'Authentication.Conflict' && context.loginRetry?.step === `${key}:${digest}`) delete context.loginRetry;
+        if (refused && context.loginStep?.key === step) delete context.loginStep;
         if (value.continuation && error.code === 'Authentication.AccountBlocked') delete context.pending;
         if (error.code === 'Authentication.AccountNotLinked' && notLinked) {
           throw new AppError(error.code, error.status, { source: 'backend', params: notLinked });
@@ -741,11 +752,14 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         }
         if (!isObject(parsed)) badInput();
         const fields = checkedFields(value.fields, parsed);
-        const digest = await sha256Hex(raw);
+        const digest = await digestOf(context, raw);
 
         const now = Date.now();
         const prior = (context.receipts ?? []).find((item) => item.id === id && item.expiresAt > now) as Receipt | undefined;
-        if (prior) {
+        // A login step whose outcome is unknown runs again with the request id it holds: Foundation answers a repeated
+        // step id with the outcome of the first send, so nothing happens twice.
+        const repeatStep = prior?.outcome === 'unknown' && prior.path === key && prior.digest === digest && value.requestId === 'step' && context.loginStep?.key === `${key}:${digest}`;
+        if (prior && !repeatStep) {
           if (prior.path !== key || prior.digest !== digest) throw new AppError('Bff.RequestConflict', 409);
           if (prior.outcome === 'unknown') throw new AppError('Bff.OutcomeUnknown', 409);
           if (prior.outcome === 'once') throw new AppError('Bff.OneTimeResponseAlreadyDelivered', 409);
@@ -758,8 +772,10 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           return reply({ state: startsCeremony ? null : state, ...(prior.value === undefined ? {} : { value: prior.value }) });
         }
 
-        remember(context, { id, path: key, digest, outcome: 'unknown', expiresAt: now + receiptLifetime });
-        await layer.checkpoint(event, context);
+        if (!repeatStep) {
+          remember(context, { id, path: key, digest, outcome: 'unknown', expiresAt: now + receiptLifetime });
+          await layer.checkpoint(event, context);
+        }
         let answer: unknown;
         try {
           answer = await execute(event, context, key, value, fields, digest);
@@ -767,11 +783,12 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           if (error instanceof AppError && error.status < 500) context.receipts = (context.receipts ?? []).filter((item) => item.id !== id);
           throw error;
         }
+        // A sign-in or a sign-out rotated the context and its salt: the receipt is keyed under the new one.
         const binding = await bindingDigest(event, context);
         remember(context, {
           id,
           path: key,
-          digest,
+          digest: await digestOf(context, raw),
           expiresAt: Date.now() + receiptLifetime,
           ...(value.oneTime ? { outcome: 'once' } : { outcome: 'done', ...(answer === undefined ? {} : { value: answer }) }),
           ...(binding ? { binding } : {}),
@@ -786,7 +803,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     respond(event, 'Cancel', async (context) => {
       if (event.request.method !== 'POST') throw new AppError('Bff.MethodNotAllowed', 405);
       session.admitWrite(event, context);
-      for (const name of ['pending', 'enrollment', 'stepUp', 'loginRetry', 'flowError'] as const) delete context[name];
+      for (const name of ['pending', 'enrollment', 'stepUp', 'loginRetry', 'loginStep', 'flowError'] as const) delete context[name];
       await layer.checkpoint(event, context);
       return reply({ state: await readState(event, context) });
     });
@@ -832,7 +849,19 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
               if (type !== 'application/x-www-form-urlencoded') badInput();
               request = { method: 'POST', rawBody: await readLimited(event.request, callbackLimit), contentType: 'application/x-www-form-urlencoded' };
             } else throw new AppError('Bff.MethodNotAllowed', 405);
-            const result = await session.upstream(event, context, path, request);
+            // Straight through the transport, never through the session's rebind-and-retry: the provider's code is
+            // sent at most once.
+            const strategy = session.strategy;
+            const result = await session.transport.upstream(event, path, {
+              ...request,
+              headers: strategy.requestHeaders(event, context, path),
+              onResponse: (answer) => {
+                if (strategy.acceptResponse(event, context, answer, path).bindingChanged) {
+                  session.csrf.forget(context);
+                  delete context.stepUp;
+                }
+              },
+            });
             const origin = options.config(event).publicOrigin;
             const location = result.location;
             let local = false;
@@ -848,8 +877,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
             delete context.pending;
             delete context.flowError;
           } catch (error) {
+            // The flow stays pending until it expires: a request anyone can send (a cross-site GET) must not end it.
             logUnexpected(event, 'OIDC callback', error);
-            delete context.pending;
             context.flowError = error instanceof AppError ? error.code : 'Bff.OidcCallbackRejected';
           }
           return redirect(returnPath);
