@@ -3,13 +3,15 @@ import type { Plugin } from 'vite';
 // Development server hardening: query strings (OIDC codes and state, reset tokens) never reach the dev logs, and a
 // malformed URI answers 400 as the production server does, instead of a 500 from the dev asset middleware.
 
-const requestLine = /\b((?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS) +(?:https?:\/\/[^\s/?#]+)?\/[^?\s]*)\?\S*/g;
-const absoluteUrl = /\b(https?:\/\/[^\s/?#]+\/[^?\s"'<>]*)\?[^\s"'<>]*/g;
+const absoluteUrl = /\b(https?:\/\/[^\s/?#"'<>]+(?:\/[^?\s"'<>]*)?)\?[^\s"'<>]*/g;
+const barePath = /(^|[\s("'=])(\/[^?\s"'<>]*)\?[^\s"'<>]*/gm;
 
-/** Replaces the query of every request line (`GET /path?query`) and absolute URL in a log text with `?[query]`. */
+/** Replaces the query of every absolute URL and path in a log text (`GET /path?query`) with `?[query]`. */
 export function redactQuery(text: string): string {
-  return text.replace(requestLine, '$1?[query]').replace(absoluteUrl, '$1?[query]');
+  return text.replace(absoluteUrl, '$1?[query]').replace(barePath, '$1$2?[query]');
 }
+
+const patched = Symbol.for('kit.harden-dev-server');
 
 export interface HardenDevServerOptions {
   /** Also redact what other code writes to stdout and stderr while the dev server runs. Defaults to true. */
@@ -20,26 +22,26 @@ type Write = typeof process.stdout.write;
 
 /** A Vite plugin for `vite dev` only. */
 export function hardenDevServer(options: HardenDevServerOptions = {}): Plugin {
-  const restore: (() => void)[] = [];
   return {
     name: 'kit-harden-dev-server',
     apply: 'serve',
     configureServer(server) {
-      const logger = server.config.logger;
-      for (const level of ['info', 'warn', 'warnOnce', 'error'] as const) {
-        const original = logger[level].bind(logger);
-        logger[level] = ((message: string, ...rest: unknown[]) => (original as (...args: unknown[]) => void)(redactQuery(message), ...rest)) as never;
-      }
-      if (options.streams ?? true) {
-        for (const stream of [process.stdout, process.stderr]) {
-          const original = stream.write;
-          const write = original.bind(stream) as (...args: unknown[]) => boolean;
-          stream.write = ((chunk: unknown, ...rest: unknown[]) => write(typeof chunk === 'string' ? redactQuery(chunk) : chunk, ...rest)) as Write;
-          restore.push(() => {
-            stream.write = original;
-          });
+      const logger = server.config.logger as typeof server.config.logger & { [patched]?: true };
+      if (!logger[patched]) {
+        logger[patched] = true;
+        for (const level of ['info', 'warn', 'warnOnce', 'error'] as const) {
+          const original = logger[level].bind(logger);
+          logger[level] = ((message: string, ...rest: unknown[]) => (original as (...args: unknown[]) => void)(redactQuery(message), ...rest)) as never;
         }
-        server.httpServer?.once('close', () => restore.splice(0).forEach((undo) => undo()));
+      }
+      // The streams are patched once per process and stay patched: a Vite restart closes the old server after the new
+      // one is configured, so restoring them on close would turn redaction off.
+      if ((options.streams ?? true) && !(process as { [patched]?: true })[patched]) {
+        (process as { [patched]?: true })[patched] = true;
+        for (const stream of [process.stdout, process.stderr]) {
+          const write = stream.write.bind(stream) as (...args: unknown[]) => boolean;
+          stream.write = ((chunk: unknown, ...rest: unknown[]) => write(typeof chunk === 'string' ? redactQuery(chunk) : chunk, ...rest)) as Write;
+        }
       }
       server.middlewares.stack.unshift({
         route: '',

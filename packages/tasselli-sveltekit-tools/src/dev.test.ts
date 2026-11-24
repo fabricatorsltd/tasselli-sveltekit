@@ -9,6 +9,8 @@ test('query strings are cut from request lines and absolute URLs', () => {
   assert.strictEqual(redactQuery('fetch failed: https://api.example/x?secret=1, retrying'), 'fetch failed: https://api.example/x?[query] retrying');
   assert.strictEqual(redactQuery('GET /plain 200'), 'GET /plain 200');
   assert.strictEqual(redactQuery('a?b in prose stays'), 'a?b in prose stays');
+  assert.strictEqual(redactQuery('redirect to https://app.example?code=1'), 'redirect to https://app.example?[query]');
+  assert.strictEqual(redactQuery('opened /reset?token=abc in the browser'), 'opened /reset?[query] in the browser');
 });
 
 test('the dev server answers a malformed URI with 400 and redacts what it logs', async () => {
