@@ -65,3 +65,6 @@ another process took in the meantime is put back, when nothing else took the pat
 This narrows the window for processes starting at the same moment without closing it for three or more; use it for
 a dev server, not for a shared store. A crash during the takeover can leave an `instance.lock.stale-*` file, which
 is safe to delete.
+
+The BFF context file store has its own lock, `store.lock`, with the same `replaceStale` option and a takeover after
+a crash of the same process id; see [the context store](session.md#the-context-store).

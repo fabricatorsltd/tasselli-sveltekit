@@ -37,9 +37,26 @@ its own routes. The configuration needs the store settings (`sealedContext: true
 | `transport` | required | `createTransport` options; the strategy routes are added |
 | `session` | `sealedContext()` | The session strategy |
 | `csrf` | `foundationSession()` | The CSRF strategy (from `/csrf`) |
-| `onUnauthorized(event, context)` | none | Called when a refresh fails and the session ended, before the Kit answers 401 |
+| `onUnauthorized(event, context)` | none | Called when a refresh fails and the session ended, before the Kit answers 401. It can run for an end that is never stored (another process wrote the context first and the request fails with 409 `Bff.ContextConflict`), so keep it free of outside effects |
 | `stateProduct(value)` | the value as it is | Checks the `product` member of the authentication state; `undefined` rejects the answer (502) |
 | `preferredLocale(product)` | none | The saved language from the checked product state: a locale, `null` when unset, `undefined` when not reported. A locale outside the configured ones counts as `null` |
+| `clientHeaders.csrf` | `X-App-CSRF` | The header `admitWrite` reads the context's CSRF token from; the same name as the presentation client's `headers.csrf` |
+
+## The context store
+
+`fileContextStore({ directory, pruneAfterMs, replaceStale })` (`/context/file-store`, Node only) keeps one sealed file
+per browser in a private directory (mode 0700, applied to an existing directory too) and deletes records not written
+for `pruneAfterMs` (31 days), walking the whole directory at most once an hour.
+
+It serves one process. `store.lock` in the directory holds the owner's process id and a random instance token:
+
+- A live process with another id owns the store: the first call answers 503 `Bff.ContextUnavailable` and logs
+  `ESTORELOCKED`.
+- A lock with this process's own id but another token is this process before a crash (a container restarts as
+  process 1 every time); it is taken over.
+- A lock whose process is gone is reported as `ESTORESTALE`. Check that no other process uses the directory, then
+  delete `store.lock` and restart; with `replaceStale: true` the store takes the lock over itself. A crash during a
+  takeover can leave a `store.lock.stale-*` file, which is safe to delete.
 
 ## Call the backend for a signed-in person
 
@@ -61,7 +78,7 @@ export const PUT: RequestHandler = (event) =>
 
 | Function | Does |
 | --- | --- |
-| `admitWrite(event, context)` | Admits a browser write: `Origin` equal to the public origin, `Sec-Fetch-Site` not `cross-site`, and the context's CSRF token in `X-App-CSRF` (compared in constant time). Otherwise 403 `Bff.CsrfRejected`. The context cookie is `SameSite=None`, so every BFF route that changes anything must call it |
+| `admitWrite(event, context)` | Admits a browser write: `Origin` equal to the public origin, `Sec-Fetch-Site` not `cross-site`, and the context's CSRF token in `X-App-CSRF` (`clientHeaders.csrf`, compared in constant time). Otherwise 403 `Bff.CsrfRejected`. The context cookie is `SameSite=None`, so every BFF route that changes anything must call it |
 | `upstream(event, context, path, options)` | The transport call with the backend session (cookies) and, on writes, the CSRF token. A CSRF rejection or an unusable binding (403 `ClientRejected`) binds again and retries once |
 | `ensureBinding(event, context)` | Binds the browser (`GET /auth/session/browser/context`) when it holds no binding or its token is older than 25 minutes |
 | `refresh(event, context)` | Renews the access cookie. The request id is stored before the send, so a retry after a crash or a lost answer reuses it |
@@ -70,10 +87,10 @@ export const PUT: RequestHandler = (event) =>
 | `readState(event, context)` | The authentication state (below); never throws for backend failures |
 | `currentAuth(event, context)` | The signed-in person, or an `AppError` |
 
-A refresh that the backend refuses (400, 401, or 409 `RefreshSuperseded`) ends the session: the access, refresh and context cookies are
-dropped, together with `refreshRetry`, `preferredLocale`, `elevatedUntil` and `freshProof`; the product's
-`sessionExpired` hook runs, then `onUnauthorized`, and the call answers 401 `Bff.SessionExpired`. Calls of one
-browser run one after the other (`withContext`), so two requests that both find an expired access cookie refresh
+A refresh that the backend refuses (400, 401, or 409 `RefreshSuperseded`) ends the session: the access, refresh and
+context cookies are dropped, together with `refreshRetry`, `preferredLocale`, `elevatedUntil` and `freshProof`; the
+product's `sessionExpired` hook runs, then `onUnauthorized`, and the call answers 401 `Bff.SessionExpired`. Calls of
+one browser run one after the other (`withContext`), so two requests that both find an expired access cookie refresh
 once: the second sees the renewed cookie. On Workers this holds per isolate.
 
 Step-up refusals (`StepUpRequired`, `ReauthenticationRequired`, `MfaLoginRequired`) are 401 too, but they never cause
@@ -85,7 +102,8 @@ The ceremonies of a later release call these; a product that runs its own login 
 the value of a Foundation login answer:
 
 ```ts
-const value = envelopeValue((await session.upstream(event, context, '/auth/identity/login/browser/password', { method: 'POST', body })).data);
+const answer = await session.upstream(event, context, '/auth/identity/login/browser/password', { method: 'POST', body });
+const value = envelopeValue(answer.data);
 const outcome = await session.establishSession(event, context, value);
 // { status: 'signedIn', userId } or { status: 'secondFactorRequired', methods, expiresAt }
 ```
@@ -93,6 +111,9 @@ const outcome = await session.establishSession(event, context, value);
 - `establishSession(event, context, value)` takes `{ status: 'signedIn', session, csrfToken }`, a grant without
   status (passkey login), `{ status: 'secondFactorRequired', continuation, methods, expiresAt }` (held as
   `context.pending` with `kind: 'second-factor'` for at most 5 minutes), or a `{ userId, proof }` to exchange.
+- An impersonation grant (`{ session: { ..., actor }, csrfToken }`, no status, with a new binding) is a sign-in as
+  well: pass it to `establishSession`, so the context rotates and the `signIn` hook clears the product state of the
+  staff member. Product code that applied the grant without it would keep that state under the old context id.
 - `completeSession(event, context)` exchanges the held proof at `/auth/session/browser/login`; after a failure it
   repeats with the same request id for 60 seconds, then answers 409 `Bff.LoginExpired`.
 - A sign-in drops the previous session's ceremony state (`loginRetry`, `pending`, `stepUp`, `elevatedUntil`,
@@ -113,7 +134,9 @@ Ending a session (`signOut`, `revokeAll`, `securityResetFinished`) drops every b
 ## The authentication state
 
 `readState` binds the browser and reads `GET /auth/identity/state` (version 1). A lapsed session is refreshed once
-when no login is in progress.
+when no login is in progress. Without an access or refresh cookie it asks nothing: it answers `anonymous` (or
+`second-factor-required` while a second factor is pending), so a visitor that only looks gets no record and no
+cookie.
 
 | Status | Members | When |
 | --- | --- | --- |
@@ -171,14 +194,18 @@ documented in the type declarations.
 
 ```ts
 steps.holdProof(context, envelopeValue(stepUpAnswer.data)); // { proof, expiresAt } of a step-up completion
-const result = await steps.stepUpWrite(event, context, '/settings/security', input, { method: 'PUT', returnView: 'settings/security' });
+const result = await steps.stepUpWrite(event, context, '/settings/security', input, {
+  method: 'PUT',
+  returnView: 'settings/security',
+});
 ```
 
 - `elevation({ header })` (default): a held proof first opens the session's elevation window
-  (`/auth/session/browser/elevate`), and the write goes without a proof. An answer that never arrived or a backend
-  5xx is retried once with the same proof; an answer the Kit rejects (no `elevatedUntil`) is not. `ElevationUnavailable` and 429 send the proof in `header` (default `X-Fabricators-Step-Up`)
-  instead, as do `fresh` writes and writes after a route refused an open window. With `header: null` those cases
-  answer 503 `Bff.InvalidConfiguration` and send nothing.
+  (`/auth/session/browser/elevate`), and the write goes without a proof. An answer that never arrived or a backend 5xx
+  is retried once with the same proof; an answer the Kit rejects (no `elevatedUntil`) is not. `ElevationUnavailable`
+  and 429 send the proof in `header` (default `X-Fabricators-Step-Up`) instead, as do `fresh` writes and writes after
+  a route refused an open window. With `header: null` those cases answer 503 `Bff.InvalidConfiguration` and send
+  nothing.
 - `proofHeader({ header })`: the proof always goes in `header`; no window.
 
 `stepUpWrite(event, context, path, input, { method, returnView, fresh, idempotencyKey })`:
