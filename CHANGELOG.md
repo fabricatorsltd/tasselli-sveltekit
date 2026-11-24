@@ -3,6 +3,20 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## 0.1.0-pre.2 (unreleased)
+
+### @fabricatorsltd/sveltekit-tools
+
+Build time only (Node, dev dependency). Peer dependencies: `svelte`, `vite`.
+
+| Export | Surface |
+| --- | --- |
+| `.` | `requireMessages`, `checkCatalogs`, `checkCatalogDirectory`, `placeholders`, `findUncataloguedText`, `findUncataloguedTextInSource`, `textGuardDefaults`, `wordLists` |
+| bin | `sveltekit-tools text`, `sveltekit-tools catalogs`, options from `sveltekit-tools.config.js` |
+
+`checkCatalogs` requires the same keys in every locale (no partial locales). `findUncataloguedText` reports text in
+any language; word lists (`it` built in) only add a heuristic for other script strings.
+
 ## 0.1.0-pre.1 (unreleased)
 
 First prerelease. Every export condition (`types`, `svelte`, `default`) points at the built

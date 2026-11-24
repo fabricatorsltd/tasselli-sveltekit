@@ -13,7 +13,7 @@ The packages are published to GitHub Packages under the `@fabricatorsltd` scope.
 All Kit packages share one version. Pin it exactly:
 
 ```sh
-npm install --save-exact @fabricatorsltd/sveltekit-bff@0.1.0-pre.1 @fabricatorsltd/sveltekit-presentation@0.1.0-pre.1
+npm install --save-exact @fabricatorsltd/sveltekit-bff@0.1.0-pre.2 @fabricatorsltd/sveltekit-presentation@0.1.0-pre.2
 ```
 
 Requirements: Node 22.17 or later, `svelte` 5.57.3 or later, `@sveltejs/kit` 3.2.0 or later. The packages are ESM

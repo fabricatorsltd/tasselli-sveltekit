@@ -1,5 +1,6 @@
 // Imports every public subpath by package name in plain Node, which resolves the `default` condition, so the built
 // dist (not the source the fixtures compile) is loaded and its exports are listed.
+import { spawnSync } from 'node:child_process';
 import { readFile, readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
@@ -21,4 +22,17 @@ for (const name of await readdir(join(root, 'packages'))) {
     }
   }
 }
+// Every bin starts and prints its usage.
+for (const name of await readdir(join(root, 'packages'))) {
+  const manifest = JSON.parse(await readFile(join(root, 'packages', name, 'package.json'), 'utf8'));
+  for (const [bin, file] of Object.entries(manifest.bin ?? {})) {
+    const result = spawnSync(process.execPath, [join(root, 'packages', name, file), '--help'], { encoding: 'utf8' });
+    if (result.status === 0 && result.stdout.includes('Usage')) console.log(`${bin}: starts`);
+    else {
+      failed = true;
+      console.error(`${bin}: exit ${result.status} ${result.stderr}`);
+    }
+  }
+}
+
 process.exitCode = failed ? 1 : 0;

@@ -1,8 +1,9 @@
+import { requireMessages } from '@fabricatorsltd/sveltekit-tools';
 import adapter from '@sveltejs/adapter-node';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
 import { kitRuntimeGuard } from '../../scripts/runtime-guard.mjs';
 
 export default defineConfig({
-  plugins: [kitRuntimeGuard(), sveltekit({ adapter: adapter() })],
+  plugins: [kitRuntimeGuard(), requireMessages(), sveltekit({ adapter: adapter() })],
 });

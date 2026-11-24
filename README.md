@@ -4,12 +4,12 @@ SvelteKit packages for browser products whose backend runs on the .NET Fabricato
 browser, a session, a signed-in person and the Foundation wire contracts; product concepts (tenants, workspaces,
 roles, branding, navigation) stay in the product and reach the Kit through options and callbacks.
 
-Status: `0.1.0-pre.1`. Not published yet.
+Status: `0.1.0-pre.2`. Not published yet.
 
 ## Documentation
 
 Usage guides live in [docs/content](docs/content/overview.md): getting started, configuration, presentation and
-time, trace, testing and runtimes.
+time, trace, message catalogs, testing and runtimes.
 
 ## Packages
 
@@ -19,12 +19,13 @@ All packages share one version (lockstep). Consumers pin exact versions.
 | --- | --- | --- |
 | `@fabricatorsltd/sveltekit-presentation` | runtime, isomorphic | `/time`, `/locale`, `/presentation` |
 | `@fabricatorsltd/sveltekit-bff` | runtime, server only | `/config`, `/config/node`, `/trace`, `/testing` |
-| `@fabricatorsltd/sveltekit-tools` | dev dependency | nothing yet (private) |
+| `@fabricatorsltd/sveltekit-tools` | dev dependency | catalog checks, catalog text guard, `sveltekit-tools` CLI |
 | `@fabricatorsltd/sveltekit-seo` | runtime, isomorphic | nothing yet (private) |
 
 Each subpath is Workers-safe unless marked Node-only; the marking lives in each `package.json` under
 `fabricators.runtime`, next to the Foundation wire range each concern speaks (`fabricators.foundation`). In this
-release only `@fabricatorsltd/sveltekit-bff/config/node` is Node-only.
+release only `@fabricatorsltd/sveltekit-bff/config/node` is Node-only; `@fabricatorsltd/sveltekit-tools` runs at build
+time only.
 
 ## Rules the code follows
 

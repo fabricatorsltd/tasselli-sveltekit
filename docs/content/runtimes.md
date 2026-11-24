@@ -9,6 +9,7 @@ never call the global `fetch` and read configuration per request. Each `package.
 | `@fabricatorsltd/sveltekit-presentation/time`, `/locale`, `/presentation` | Workers-safe |
 | `@fabricatorsltd/sveltekit-bff/config`, `/trace`, `/testing` | Workers-safe |
 | `@fabricatorsltd/sveltekit-bff/config/node` | Node only (`process.env`) |
+| `@fabricatorsltd/sveltekit-tools` | Build time only (Node, dev dependency); never part of the deployed app |
 
 ## Node
 

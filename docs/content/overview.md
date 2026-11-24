@@ -12,19 +12,21 @@ options and callbacks.
 - Configuration: [read and validate settings per request](configuration.md).
 - Locale and time zone: [resolve the request presentation and format dates](presentation.md).
 - Error references: [propagate W3C traces and show the trace id](trace.md).
+- Message catalogs: [check catalogs and find text outside them](catalogs.md).
 - Unit tests: [fake request events, the send port and Foundation answers](testing.md).
 - Deployment target: [run on Node or on Cloudflare Workers](runtimes.md).
 
 ## Release and scope
 
-This documentation describes **0.1.0-pre.1**:
+This documentation describes **0.1.0-pre.2**:
 
 | Package | Subpaths in this release |
 | --- | --- |
 | `@fabricatorsltd/sveltekit-presentation` | `/time`, `/locale`, `/presentation` |
 | `@fabricatorsltd/sveltekit-bff` | `/config`, `/config/node`, `/trace`, `/testing` |
+| `@fabricatorsltd/sveltekit-tools` (dev dependency) | `requireMessages`, `checkCatalogs`, `checkCatalogDirectory`, `findUncataloguedText`, the `sveltekit-tools` CLI |
 
-`@fabricatorsltd/sveltekit-tools` and `@fabricatorsltd/sveltekit-seo` have no public surface yet. The transport,
+`@fabricatorsltd/sveltekit-seo` has no public surface yet. The transport,
 hooks, sessions, ceremonies and UI components arrive in later prereleases; until then a product keeps its own code
 for them.
 

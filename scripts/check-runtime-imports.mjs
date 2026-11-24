@@ -1,5 +1,6 @@
 // Fails when a runtime module of a Kit package (source or dist) imports a Node built-in, reads process or Buffer, or
-// calls the global fetch. Subpaths marked "node-only" in package.json are exempt from the Node checks.
+// calls the global fetch. Subpaths marked "node-only" in package.json are exempt from the Node checks; packages whose
+// subpaths are all "build-time" (dev dependencies that never ship to production) are skipped.
 import { readFile, readdir } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { isNodeBuiltin, nodeOnlyFiles } from './runtime-guard.mjs';
@@ -16,6 +17,8 @@ const problems = [];
 let checked = 0;
 for (const name of await readdir(join(root, 'packages'))) {
   const directory = join(root, 'packages', name);
+  const runtime = Object.values(JSON.parse(await readFile(join(directory, 'package.json'), 'utf8')).fabricators?.runtime ?? {});
+  if (runtime.length && runtime.every((marking) => marking === 'build-time')) continue;
   for (const folder of ['src', 'dist']) {
     let entries;
     try {

@@ -1,6 +1,6 @@
 {
   "name": "sveltekit-foundation",
-  "version": "0.1.0-pre.1",
+  "version": "0.1.0-pre.2",
   "private": true,
   "license": "MPL-2.0",
   "type": "module",
@@ -16,8 +16,8 @@
     "fixtures/workers-app"
   ],
   "scripts": {
-    "build": "npm run build -w @fabricatorsltd/sveltekit-presentation -w @fabricatorsltd/sveltekit-bff",
-    "check": "npm run check -w @fabricatorsltd/sveltekit-presentation -w @fabricatorsltd/sveltekit-bff",
+    "build": "npm run build -w @fabricatorsltd/sveltekit-presentation -w @fabricatorsltd/sveltekit-bff -w @fabricatorsltd/sveltekit-tools",
+    "check": "npm run check -w @fabricatorsltd/sveltekit-presentation -w @fabricatorsltd/sveltekit-bff -w @fabricatorsltd/sveltekit-tools",
     "test": "vitest run",
     "test:tz": "node scripts/test-time-zones.mjs",
     "test:workers": "node scripts/workers-tests.mjs",
