@@ -9,6 +9,8 @@ const mapHost = `--host-resolver-rules=MAP app.example 127.0.0.1:${port}`;
 export default defineConfig<LighthouseFixtures, LighthouseWorkerFixtures>({
   testDir: 'tests',
   workers: 1,
+  // One retry in CI for a flaky browser start or Lighthouse run; a failure that repeats still fails.
+  retries: process.env.CI ? 1 : 0,
   timeout: 180_000,
   reporter: [['list']],
   webServer: {

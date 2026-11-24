@@ -40,11 +40,11 @@ async function sitemapPaths(): Promise<{ paths: string[]; urls: ReturnType<typeo
 
 test.describe('policy', () => {
   test('an undeclared route stays private, in every variant, and the 421 answer too', async () => {
-    const paths = ['/login', '/account', '/health', '/api/state', '/%61pi/state', '/en/unknown-page', '/de/pricing', '/en/preise', '/xx/pricing', '/en/rechtliches/datenschutz', '/de/blog', '/en/robots.txt'];
+    const paths = ['/login', '/account', '/health', '/api/state', '/%61pi/state', '/en/unknown-page', '/de/pricing', '/en/preise', '/xx/pricing', '/en/rechtliches/datenschutz', '/de/blog', '/en/robots.txt', '/xx/llms.txt'];
     const problems: string[] = [];
     for (const path of paths) {
       const response = await client.get(path);
-      expect(response.status, path).not.toBe(308);
+      expect(response.status >= 300 && response.status < 400, `${path} answered ${response.status}`).toBe(false);
       problems.push(...checkPrivateResponse(response, path));
     }
     const wrongHost = await client.get('/en', { headers: { host: 'evil.example' } });
@@ -67,21 +67,36 @@ test.describe('policy', () => {
 
   test('the slug map has no collisions and no slug starts with a private path', () => {
     expect(slugMapCheck(routes, { reserved: privatePaths })).toEqual([]);
+    // The editor at /blog/new is in the shape of a post: the check names it, and the requests below prove it stays private.
+    expect(slugMapCheck(routes, { reserved: ['/blog/new'] })).toEqual(['Route "blog" (/blog/[slug]) covers the private path /blog/new.']);
   });
 
-  test('a previous slug and an unprefixed path answer 308, privately where they depend on the visitor', async () => {
+  test('a private route more specific than a public pattern stays private under every URL that reaches it', async () => {
+    const problems: string[] = [];
+    for (const path of ['/en/blog/new', '/de/beitraege/new', '/blog/new']) {
+      const anonymous = await client.get(path);
+      expect(anonymous.status, path).toBe(200);
+      expect(anonymous.body, path).toContain('<h1>New post</h1>');
+      problems.push(...checkPrivateResponse(anonymous, path));
+      expect(header(anonymous, 'vary') ?? '', path).toMatch(/cookie/i);
+    }
+    expect(problems).toEqual([]);
+    expect((await client.get('/en/blog/first-post')).body).not.toContain('noindex');
+  });
+
+  test('a previous slug answers 308; an unprefixed path answers 307, privately, since it depends on the visitor', async () => {
     expect(
       await checkRedirects(client, [
         { from: '/de/preisliste', to: '/de/preise' },
         { from: '/de/tarife', to: '/de/preise' },
-        { from: '/pricing', to: '/en/pricing' },
-        { from: '/pricing', to: '/de/preise', headers: { 'accept-language': 'de-AT,de;q=0.9' } },
-        { from: '/', to: '/de', headers: { cookie: 'PARAGLIDE_LOCALE=de', 'accept-language': 'en' } },
-        { from: '/blog/first-post?x=1', to: '/en/blog/first-post?x=1' },
+        { from: '/pricing', to: '/en/pricing', status: 307 },
+        { from: '/pricing', to: '/de/preise', headers: { 'accept-language': 'de-AT,de;q=0.9' }, status: 307 },
+        { from: '/', to: '/de', headers: { cookie: 'PARAGLIDE_LOCALE=de', 'accept-language': 'en' }, status: 307 },
+        { from: '/blog/first-post?x=1', to: '/en/blog/first-post?x=1', status: 307 },
       ]),
     ).toEqual([]);
     const negotiated = await client.get('/pricing', { headers: { 'accept-language': 'de' } });
-    expect(header(negotiated, 'cache-control')).toBe('private');
+    expect(header(negotiated, 'cache-control')).toBe('private, no-cache');
     expect(header(negotiated, 'vary')).toBe('Accept-Language, Cookie');
     expect(header(negotiated, 'x-robots-tag')).toBeUndefined();
     const alias = await client.get('/de/preisliste');
@@ -243,6 +258,9 @@ test.describe('sitemap, robots.txt and llms.txt', () => {
     expect(root.body).toContain(`](${origin}/en/pricing)`);
     expect(german.body).toContain(`](${origin}/de/preise)`);
     expect(llmsPaths(routes)).toEqual(['/llms.txt', '/en/llms.txt', '/de/llms.txt']);
+    const unknown = await client.get('/xx/llms.txt');
+    expect(unknown.status).toBe(404);
+    expect(header(unknown, 'x-robots-tag')).toBe('noindex, nofollow');
     for (const path of llmsPaths(routes)) expect(isPublic(path)).toBe(true);
     expect(`${root.body}${german.body}`).not.toMatch(/\/(login|account|api)\b/);
   });
@@ -252,6 +270,8 @@ test.describe('lighthouse', () => {
   let available = false;
   test.beforeAll(async () => {
     available = await lighthouseAvailable();
+    // Locally a missing Lighthouse skips these tests; in CI it is a failure, so the budgets cannot silently go unchecked.
+    if (!available && process.env.CI) throw new Error('lighthouse could not be imported in CI');
   });
   const needLighthouse = () => test.skip(!available, 'lighthouse is not installed');
 

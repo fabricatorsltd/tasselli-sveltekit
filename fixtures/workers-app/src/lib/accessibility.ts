@@ -1,7 +1,5 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import { accessibilityMarkup, type AccessibilityTheme } from '@fabricatorsltd/tasselli-sveltekit-presentation/accessibility';
-import { routePolicy } from '@fabricatorsltd/tasselli-sveltekit-seo/policy';
-import { routes } from './routes';
 
 // A product theme: the fonts and colors are the product's, resolved here and handed to the Kit.
 const theme: AccessibilityTheme = {
@@ -9,10 +7,9 @@ const theme: AccessibilityTheme = {
   colors: ({ scheme, contrast }) => ({ '--surface': `${scheme}-${contrast}` }),
 };
 
-// The preferences of this request. A product reads them from the person's account; the fixture reads a cookie. A
-// public page renders from its URL alone, so it gets the defaults and reads no cookie.
+// The preferences of this request. A product reads them from the person's account; the fixture reads a cookie. On a
+// public page the handle passes an event without cookies, so the page gets the defaults.
 function overridesOf(event: RequestEvent): unknown {
-  if (routePolicy(routes, event).visibility === 'public') return {};
   try {
     return JSON.parse(event.cookies.get('a11y') ?? '{}');
   } catch {

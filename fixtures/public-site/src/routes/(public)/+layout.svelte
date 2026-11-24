@@ -1,6 +1,7 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { localizedPath } from '@fabricatorsltd/tasselli-sveltekit-seo/head';
+  import { routePolicy } from '@fabricatorsltd/tasselli-sveltekit-seo/policy';
   import { reportWebVitals } from '@fabricatorsltd/tasselli-sveltekit-seo/vitals';
   import { onMount } from 'svelte';
   import { m } from '../../lib/messages';
@@ -12,8 +13,9 @@
   const link = (id: string, params?: Record<string, string>) => localizedPath(routes, id, locale, { params });
   const others = $derived(page.data.seo.alternates.filter((entry: { hreflang: string }) => entry.hreflang !== 'x-default' && entry.hreflang !== locale));
 
-  // Field metrics for the public pages: one request per metric to the product endpoint.
-  onMount(() => void reportWebVitals({ endpoint: '/api/vitals' }));
+  // Field metrics for the public pages: one request per metric to the product endpoint, never for a private page the
+  // visitor navigated to before the metric was sent. The page's route decides, as on the server.
+  onMount(() => void reportWebVitals({ endpoint: '/api/vitals', include: () => routePolicy(routes, { url: page.url, route: page.route }).visibility === 'public' }));
 </script>
 
 <header>
