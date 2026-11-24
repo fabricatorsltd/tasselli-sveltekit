@@ -5,7 +5,7 @@ catalogs", in any language. It is a build-time package: install it as a dev depe
 `svelte` and `vite`.
 
 ```sh
-npm install --save-dev --save-exact @fabricatorsltd/tasselli-sveltekit-tools@0.1.0-pre.2
+npm install --save-dev --save-exact @fabricatorsltd/tasselli-sveltekit-tools@0.1.0-pre.3
 ```
 
 ## Fail the build on a missing message

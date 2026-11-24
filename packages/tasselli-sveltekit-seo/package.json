@@ -1,10 +1,10 @@
 {
   "name": "@fabricatorsltd/tasselli-sveltekit-seo",
-  "version": "0.1.0-pre.2",
-  "private": true,
-  "description": "Route indexing policy, head metadata and crawler rules for SvelteKit products. No public surface yet.",
+  "version": "0.1.0-pre.3",
+  "description": "Route indexing policy and crawler rules for SvelteKit products on the Fabricators Foundation.",
   "license": "MPL-2.0",
   "type": "module",
+  "sideEffects": false,
   "repository": {
     "type": "git",
     "url": "git+https://github.com/fabricatorsltd/tasselli-sveltekit.git",
@@ -13,7 +13,34 @@
   "publishConfig": {
     "registry": "https://npm.pkg.github.com"
   },
+  "files": [
+    "dist",
+    "src",
+    "!src/**/*.test.ts",
+    "README.md",
+    "LICENSE"
+  ],
   "exports": {
+    "./policy": {
+      "types": "./dist/policy.d.ts",
+      "svelte": "./dist/policy.js",
+      "default": "./dist/policy.js"
+    },
+    "./robots": {
+      "types": "./dist/robots.d.ts",
+      "svelte": "./dist/robots.js",
+      "default": "./dist/robots.js"
+    },
     "./package.json": "./package.json"
+  },
+  "fabricators": {
+    "runtime": {
+      "./policy": "workers-safe",
+      "./robots": "workers-safe"
+    }
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "check": "svelte-check --tsconfig ./tsconfig.json"
   }
 }

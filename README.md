@@ -5,12 +5,12 @@ backend runs on the .NET Fabricators Foundation. The Kit models a
 browser, a session, a signed-in person and the Foundation wire contracts; product concepts (tenants, workspaces,
 roles, branding, navigation) stay in the product and reach the Kit through options and callbacks.
 
-Status: `0.1.0-pre.2`. Not published yet.
+Status: `0.1.0-pre.3`. Not published yet.
 
 ## Documentation
 
 Usage guides live in [docs/content](docs/content/overview.md): getting started, configuration, presentation and
-time, trace, message catalogs, testing and runtimes.
+time, trace, message catalogs, indexing, testing and runtimes.
 
 ## Packages
 
@@ -21,7 +21,7 @@ All packages share one version (lockstep). Consumers pin exact versions.
 | `@fabricatorsltd/tasselli-sveltekit-presentation` | runtime, isomorphic | `/time`, `/locale`, `/presentation` |
 | `@fabricatorsltd/tasselli-sveltekit-bff` | runtime, server only | `/config`, `/config/node`, `/trace`, `/testing` |
 | `@fabricatorsltd/tasselli-sveltekit-tools` | dev dependency | catalog checks, catalog text guard, `tasselli-sveltekit-tools` CLI |
-| `@fabricatorsltd/tasselli-sveltekit-seo` | runtime, isomorphic | nothing yet (private) |
+| `@fabricatorsltd/tasselli-sveltekit-seo` | runtime, isomorphic | `/policy`, `/robots` |
 
 Each subpath is Workers-safe unless marked Node-only; the marking lives in each `package.json` under
 `fabricators.runtime`, next to the Foundation wire range each concern speaks (`fabricators.foundation`). In this

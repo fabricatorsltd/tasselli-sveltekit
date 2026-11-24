@@ -1,6 +1,6 @@
 {
   "name": "@fabricatorsltd/tasselli-sveltekit-bff",
-  "version": "0.1.0-pre.2",
+  "version": "0.1.0-pre.3",
   "description": "Runtime-neutral server core for SvelteKit BFF products on the Fabricators Foundation.",
   "license": "MPL-2.0",
   "type": "module",
@@ -60,7 +60,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json"
   },
   "dependencies": {
-    "@fabricatorsltd/tasselli-sveltekit-presentation": "0.1.0-pre.2"
+    "@fabricatorsltd/tasselli-sveltekit-presentation": "0.1.0-pre.3"
   },
   "peerDependencies": {
     "@sveltejs/kit": "^3.2.0",

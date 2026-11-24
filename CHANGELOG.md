@@ -3,6 +3,20 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## 0.1.0-pre.3 (unreleased)
+
+### @fabricatorsltd/tasselli-sveltekit-seo
+
+| Subpath | Runtime | Surface |
+| --- | --- | --- |
+| `/policy` | Workers-safe | `defineRoutes`, `routePolicy`, `robotsHeaders`, `robotsMeta`, `robotsDirective` |
+| `/robots` | Workers-safe | `robotsHandler`, `robotsTxt`, `aiAgents` (checked 2026-11-20), `defaultAiCrawlers` |
+
+Every route is private unless declared public; the API base (`/api`) is always private. `routePolicy` takes the
+route table as its first argument. `robotsMeta` is an addition for pages that render no `<Seo>` component yet.
+General search crawlers (Googlebot, Applebot) are not in `aiAgents`: they follow the `*` group, so the `search`
+category cannot remove a site from web search.
+
 ## 0.1.0-pre.2 (unreleased)
 
 ### @fabricatorsltd/tasselli-sveltekit-tools

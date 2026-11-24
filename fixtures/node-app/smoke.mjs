@@ -39,14 +39,22 @@ await withServer(valid, async (base) => {
   assert.match(html, /<html lang="de" data-timezone="Europe\/Berlin">/);
   assert.match(html, /data-testid="released">01\.07\.2026, 14:00</, 'formatted in the request zone and locale');
   assert.match(page.headers.get('x-trace-id') ?? '', /^[0-9a-f]{32}$/);
+  assert.equal(page.headers.get('x-robots-tag'), 'noindex, nofollow', 'every page is private');
+  assert.match(html, /<meta name="robots" content="noindex, nofollow">/);
 
-  const health = await (await fetch(`${base}/health`, { headers: { cookie: 'tz=Mars/Olympus; PARAGLIDE_LOCALE=fr' } })).json();
+  const healthResponse = await fetch(`${base}/health`, { headers: { cookie: 'tz=Mars/Olympus; PARAGLIDE_LOCALE=fr' } });
+  assert.equal(healthResponse.headers.get('x-robots-tag'), 'noindex, nofollow', 'JSON is covered too');
+  const health = await healthResponse.json();
   assert.deepEqual(health.presentation, { locale: 'en', timeZone: 'UTC', origin: { locale: 'fallback', timeZone: 'fallback' } });
+
+  const robots = await fetch(`${base}/robots.txt`);
+  assert.equal(await robots.text(), 'User-agent: *\nDisallow: /api/\n', 'a private-only product disallows only the API');
 });
 
 await withServer({ ...valid, FIXTURE_BFF_SECRET: 'short' }, async (base) => {
   const response = await fetch(`${base}/health`);
   assert.equal(response.status, 503);
+  assert.equal(response.headers.get('x-robots-tag'), 'noindex, nofollow', 'the 503 answer is private');
   const body = await response.json();
   assert.equal(body.code, 'Bff.InvalidConfiguration');
   assert.doesNotMatch(JSON.stringify(body), /short|FIXTURE_/, 'no configuration detail reaches the client');

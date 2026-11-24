@@ -11,11 +11,12 @@
     "verify": "npm run catalogs && npm run check && npm run build && npm run smoke"
   },
   "dependencies": {
-    "@fabricatorsltd/tasselli-sveltekit-bff": "0.1.0-pre.2",
-    "@fabricatorsltd/tasselli-sveltekit-presentation": "0.1.0-pre.2"
+    "@fabricatorsltd/tasselli-sveltekit-bff": "0.1.0-pre.3",
+    "@fabricatorsltd/tasselli-sveltekit-presentation": "0.1.0-pre.3",
+    "@fabricatorsltd/tasselli-sveltekit-seo": "0.1.0-pre.3"
   },
   "devDependencies": {
-    "@fabricatorsltd/tasselli-sveltekit-tools": "0.1.0-pre.2",
+    "@fabricatorsltd/tasselli-sveltekit-tools": "0.1.0-pre.3",
     "@sveltejs/adapter-node": "6.0.2"
   }
 }

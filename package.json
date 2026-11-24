@@ -1,6 +1,6 @@
 {
   "name": "tasselli-sveltekit",
-  "version": "0.1.0-pre.2",
+  "version": "0.1.0-pre.3",
   "private": true,
   "license": "MPL-2.0",
   "type": "module",
@@ -16,8 +16,8 @@
     "fixtures/workers-app"
   ],
   "scripts": {
-    "build": "npm run build -w @fabricatorsltd/tasselli-sveltekit-presentation -w @fabricatorsltd/tasselli-sveltekit-bff -w @fabricatorsltd/tasselli-sveltekit-tools",
-    "check": "npm run check -w @fabricatorsltd/tasselli-sveltekit-presentation -w @fabricatorsltd/tasselli-sveltekit-bff -w @fabricatorsltd/tasselli-sveltekit-tools",
+    "build": "npm run build -w @fabricatorsltd/tasselli-sveltekit-presentation -w @fabricatorsltd/tasselli-sveltekit-bff -w @fabricatorsltd/tasselli-sveltekit-tools -w @fabricatorsltd/tasselli-sveltekit-seo",
+    "check": "npm run check -w @fabricatorsltd/tasselli-sveltekit-presentation -w @fabricatorsltd/tasselli-sveltekit-bff -w @fabricatorsltd/tasselli-sveltekit-tools -w @fabricatorsltd/tasselli-sveltekit-seo",
     "test": "vitest run",
     "test:tz": "node scripts/test-time-zones.mjs",
     "test:workers": "node scripts/workers-tests.mjs",

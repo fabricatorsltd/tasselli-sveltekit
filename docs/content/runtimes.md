@@ -8,6 +8,7 @@ never call the global `fetch` and read configuration per request. Each `package.
 | --- | --- |
 | `@fabricatorsltd/tasselli-sveltekit-presentation/time`, `/locale`, `/presentation` | Workers-safe |
 | `@fabricatorsltd/tasselli-sveltekit-bff/config`, `/trace`, `/testing` | Workers-safe |
+| `@fabricatorsltd/tasselli-sveltekit-seo/policy`, `/robots` | Workers-safe |
 | `@fabricatorsltd/tasselli-sveltekit-bff/config/node` | Node only (`process.env`) |
 | `@fabricatorsltd/tasselli-sveltekit-tools` | Build time only (Node, dev dependency); never part of the deployed app |
 

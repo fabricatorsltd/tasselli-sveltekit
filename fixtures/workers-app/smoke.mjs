@@ -41,11 +41,19 @@ await withWorker({ FIXTURE_BFF_SECRET: 'fixture-secret-'.padEnd(40, 'x') }, asyn
   assert.equal(page.status, 200, html);
   assert.match(html, /<html lang="de" data-timezone="Europe\/Berlin">/);
   assert.match(html, /data-testid="released">01\.07\.2026, 14:00</, 'formatted in the request zone and locale');
+  assert.equal(page.headers.get('x-robots-tag'), null, 'the public page may be indexed');
+  assert.doesNotMatch(html, /name="robots"/);
 
   const health = await request('/health', { headers: { 'cf-ray': '8e4c2a7b9f1d3e5a-MXP', cookie: 'tz=Mars/Olympus' } });
+  assert.equal(health.headers.get('x-robots-tag'), 'noindex, nofollow', 'an unlisted route is private');
   const body = await health.json();
   assert.equal(body.traceId, '7f4d481d0449352d75dab8efbda06c2e', 'the trusted cf-ray hashed with Web Crypto');
   assert.deepEqual(body.presentation, { locale: 'en', timeZone: 'UTC', origin: { locale: 'fallback', timeZone: 'fallback' } });
+
+  const robots = await (await request('/robots.txt')).text();
+  assert.match(robots, /^User-agent: \*\nDisallow: \/api\/\n/);
+  assert.match(robots, /User-agent: GPTBot\n(?:User-agent: .+\n)*Disallow: \/\n/, 'training crawlers are denied');
+  assert.match(robots, /\nSitemap: https:\/\/app\.example\/sitemap\.xml\n$/);
 });
 
 await withWorker({}, async (request) => {

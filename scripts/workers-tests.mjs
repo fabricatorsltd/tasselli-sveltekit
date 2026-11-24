@@ -9,7 +9,7 @@ import { sourceAliases } from './source-aliases.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, '.artifacts', 'workers-tests');
-const packages = ['tasselli-sveltekit-presentation', 'tasselli-sveltekit-bff'];
+const packages = ['tasselli-sveltekit-presentation', 'tasselli-sveltekit-bff', 'tasselli-sveltekit-seo'];
 
 const files = [];
 for (const name of packages) {
