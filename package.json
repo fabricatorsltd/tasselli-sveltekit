@@ -13,7 +13,8 @@
     "packages/tasselli-sveltekit-tools",
     "packages/tasselli-sveltekit-seo",
     "fixtures/node-app",
-    "fixtures/workers-app"
+    "fixtures/workers-app",
+    "fixtures/public-site"
   ],
   "scripts": {
     "build": "npm run build -w @fabricatorsltd/tasselli-sveltekit-presentation -w @fabricatorsltd/tasselli-sveltekit-seo -w @fabricatorsltd/tasselli-sveltekit-bff -w @fabricatorsltd/tasselli-sveltekit-tools && npm rebuild @fabricatorsltd/tasselli-sveltekit-tools",
@@ -26,8 +27,10 @@
     "lint:text": "node scripts/check-text.mjs",
     "fixture:node": "npm run verify -w fixture-node-app",
     "fixture:workers": "npm run verify -w fixture-workers-app",
-    "verify": "npm run lint:text && npm run build && npm run check && npm run lint:runtime && npm run test:dist && npm test && npm run test:tz && npm run test:workers && npm run fixture:node && npm run fixture:workers",
-    "test:contract": "node scripts/contract.mjs"
+    "verify": "npm run lint:text && npm run build && npm run check && npm run lint:runtime && npm run test:dist && npm test && npm run test:tz && npm run test:workers && npm run fixture:node && npm run fixture:workers && npm run fixture:public && npm run test:seo",
+    "test:contract": "node scripts/contract.mjs",
+    "fixture:public": "npm run verify -w fixture-public-site",
+    "test:seo": "npm run test:seo -w fixture-public-site"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1",

@@ -1,0 +1,22 @@
+{
+  "name": "fixture-public-site",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "build": "vite build",
+    "test:seo": "playwright test",
+    "verify": "npm run check && npm run build"
+  },
+  "dependencies": {
+    "@fabricatorsltd/tasselli-sveltekit-bff": "0.1.0",
+    "@fabricatorsltd/tasselli-sveltekit-presentation": "0.1.0",
+    "@fabricatorsltd/tasselli-sveltekit-seo": "0.1.0",
+    "web-vitals": "6.2.3"
+  },
+  "devDependencies": {
+    "@fabricatorsltd/tasselli-sveltekit-tools": "0.1.0",
+    "@sveltejs/adapter-node": "6.0.2"
+  }
+}

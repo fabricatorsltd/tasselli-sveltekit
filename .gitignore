@@ -8,3 +8,5 @@ build/
 .DS_Store
 contract/foundation-host/bin/
 contract/foundation-host/obj/
+test-results/
+playwright-report/

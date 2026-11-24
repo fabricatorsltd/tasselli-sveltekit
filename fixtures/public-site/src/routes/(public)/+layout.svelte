@@ -1,0 +1,35 @@
+<script lang="ts">
+  import { page } from '$app/state';
+  import { localizedPath } from '@fabricatorsltd/tasselli-sveltekit-seo/head';
+  import { reportWebVitals } from '@fabricatorsltd/tasselli-sveltekit-seo/vitals';
+  import { onMount } from 'svelte';
+  import { m } from '../../lib/messages';
+  import { routes } from '../../lib/routes';
+
+  let { children } = $props();
+
+  const locale = $derived(page.data.seo.locale as string);
+  const link = (id: string, params?: Record<string, string>) => localizedPath(routes, id, locale, { params });
+  const others = $derived(page.data.seo.alternates.filter((entry: { hreflang: string }) => entry.hreflang !== 'x-default' && entry.hreflang !== locale));
+
+  // Field metrics for the public pages: one beacon per metric to the product endpoint.
+  onMount(() => void reportWebVitals({ endpoint: '/api/vitals' }));
+</script>
+
+<header>
+  <a href={link('/')}>{m.site_name(undefined, { locale })}</a>
+  <nav aria-label="Main">
+    <a href={link('pricing')}>{m.nav_pricing(undefined, { locale })}</a>
+    <a href={link('blog', { slug: 'first-post' })}>{m.nav_blog(undefined, { locale })}</a>
+    <a href={link('/docs/[...rest]')}>{m.nav_docs(undefined, { locale })}</a>
+    <a href={link('legal')}>{m.nav_legal(undefined, { locale })}</a>
+    <a href="/login">{m.nav_signin(undefined, { locale })}</a>
+  </nav>
+  <p>
+    {#each others as other (other.hreflang)}
+      <a href={other.href} hreflang={other.hreflang} lang={other.hreflang}>{other.hreflang.toUpperCase()}</a>
+    {/each}
+  </p>
+</header>
+
+{@render children()}
