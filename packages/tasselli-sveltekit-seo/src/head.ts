@@ -1,3 +1,4 @@
+import { error } from '@sveltejs/kit';
 import { alternates, assertOrigin, localizedPath, type Alternate } from './localize.ts';
 import { jsonLd, type JsonLdNode } from './schema.ts';
 import { routePolicy, type MessageFunction, type RouteTable } from './table.ts';
@@ -29,13 +30,14 @@ export interface SeoOptions {
 }
 
 /**
- * Load helper for a public page: reads the route and locale from the URL, so `+page.server.ts` returns
- * `{ seo: seo(routes, event, { origin }) }`. A private URL, an alias and a URL no public route covers throw: those
- * pages carry no canonical and no hreflang.
+ * Load helper for a public page: reads the route and locale from the URL and checks the route that serves it, so
+ * `+page.server.ts` returns `{ seo: seo(routes, event, { origin }) }`. A private URL, an alias, a URL no public route
+ * covers and a request served by another route throw: those pages carry no canonical and no hreflang. A page that does
+ * not exist in the URL's locale (`options.locales`) answers 404.
  */
-export function seo(routes: RouteTable, event: { url: URL }, options: SeoOptions): SeoData {
+export function seo(routes: RouteTable, event: { url: URL; route: { id: string | null } }, options: SeoOptions): SeoData {
   const origin = assertOrigin(options.origin);
-  const policy = routePolicy(routes, event.url);
+  const policy = routePolicy(routes, { url: event.url, route: { id: event.route?.id ?? null } });
   if (policy.visibility !== 'public' || policy.alias || !policy.id || (routes.locales && !policy.locale)) {
     throw new TypeError(`seo() was called for ${event.url.pathname}, which is not a current public page.`);
   }
@@ -46,7 +48,8 @@ export function seo(routes: RouteTable, event: { url: URL }, options: SeoOptions
     .map((segment) => encodeURIComponent(decodeURIComponent(segment)));
   const normalized = rest.length ? `/${rest.join('/')}` : '';
   const locale = policy.locale;
-  if (locale && options.locales && !options.locales.includes(locale)) throw new TypeError(`This page is not available in "${locale}".`);
+  // A post without a German version: the URL is well formed, the page does not exist.
+  if (locale && options.locales && !options.locales.includes(locale)) error(404, `This page is not available in "${locale}".`);
   const canonical = new URL(localizedPath(routes, policy.id, locale, { rest: normalized }), origin).href;
   return {
     origin,
@@ -148,8 +151,10 @@ export function headTags(data: SeoData, input: SeoInput): HeadTag[] {
     tags.push({ tag: 'meta', name: 'twitter:image', content: src }, { tag: 'meta', name: 'twitter:image:alt', content: alt });
   }
   if (input.markdown !== undefined) {
-    if (!input.markdown.startsWith('/')) throw new TypeError('markdown must be a path starting with /.');
-    tags.push({ tag: 'link', rel: 'alternate', type: 'text/markdown', href: new URL(input.markdown, data.origin).href });
+    // A path on the site: `//host/x` and `/\host/x` resolve to another origin, so the result is checked, not the text.
+    const href = input.markdown.startsWith('/') ? new URL(input.markdown, data.origin) : undefined;
+    if (!href || href.origin !== data.origin) throw new TypeError('markdown must be a path on the site, starting with a single /.');
+    tags.push({ tag: 'link', rel: 'alternate', type: 'text/markdown', href: href.href });
   }
   if (input.jsonLd !== undefined) tags.push({ tag: 'json-ld', html: jsonLd(input.jsonLd) });
   return tags;

@@ -1,5 +1,6 @@
 import { assert, test } from 'vitest';
-import { defineRoutes, robotsHeaders, robotsMeta, routePolicy } from './policy.ts';
+import { defineRoutes, matchPublicPath, robotsHeaders, robotsMeta, routePolicy } from './policy.ts';
+import { tailPath } from './table.ts';
 
 const visibility = (routes: ReturnType<typeof defineRoutes>, path: string) => routePolicy(routes, path).visibility;
 
@@ -119,4 +120,19 @@ test('private routes get the robots header and meta tag; public routes get neith
   assert.strictEqual(robotsMeta(routePolicy(routes, '/login')), '<meta name="robots" content="noindex, nofollow">');
   assert.deepEqual(robotsHeaders(routePolicy(routes, '/')), {});
   assert.strictEqual(robotsMeta(routePolicy(routes, '/')), '');
+});
+
+test('a dot segment, raw or percent-encoded in any case, is never public and matches no public path', () => {
+  const routes = defineRoutes({ public: ['/docs/[...rest]', '/blog/[slug]'] });
+  for (const path of ['/docs/../account', '/docs/./x', '/docs/.', '/docs/%2e%2e/login', '/docs/%2E%2E/login', '/docs/.%2e/x', '/docs/%2e/x', '/blog/..', '/blog/%2e%2E']) {
+    assert.strictEqual(visibility(routes, path), 'private', path);
+    assert.isNull(matchPublicPath(routes, path), path);
+  }
+  assert.strictEqual(visibility(routes, '/docs/..x'), 'public', 'two dots inside a segment are a name');
+  const blog = routes.routes.find((route) => route.id === '/blog/[slug]')!;
+  const docs = routes.routes.find((route) => route.id === '/docs/[...rest]')!;
+  for (const value of ['.', '..']) assert.throws(() => tailPath(blog, { slug: value }), /dot segment/, value);
+  assert.throws(() => tailPath(docs, { rest: 'a/../../account' }), /dot segment/);
+  assert.throws(() => tailPath(docs, { rest: ['a', '.'] }), /dot segment/);
+  assert.strictEqual(tailPath(docs, { rest: 'a/..b' }), '/a/..b');
 });

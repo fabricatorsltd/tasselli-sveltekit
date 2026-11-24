@@ -1,6 +1,7 @@
+import { isHttpError } from '@sveltejs/kit';
 import { assert, test } from 'vitest';
 import { headTags, seo, type SeoData } from './head.ts';
-import { defineRoutes } from './policy.ts';
+import { defineRoutes, matchPublicPath, reroute } from './policy.ts';
 import { faqPage } from './schema.ts';
 
 const message = (table: Record<string, string>) => (_inputs?: unknown, options?: { locale?: string }) => table[options?.locale ?? 'en'] ?? '';
@@ -9,7 +10,12 @@ const routes = defineRoutes({
   localized: { locales: ['en', 'de'] },
 });
 const origin = 'https://app.example';
-const at = (path: string, locales?: string[]) => seo(routes, { url: new URL(`${origin}${path}`) }, { origin, locales });
+// The event of a load: the URL and the route SvelteKit chose for it (here, the public pattern the rerouted path matches).
+const event = (table: typeof routes, path: string) => {
+  const url = new URL(`${origin}${path}`);
+  return { url, route: { id: matchPublicPath(table, reroute(table)({ url }) ?? url.pathname)?.route.pattern ?? null } };
+};
+const at = (path: string, locales?: string[]) => seo(routes, event(routes, path), { origin, locales });
 
 test('seo() builds the canonical URL and the hreflang set from the route table and the configured origin', () => {
   const data = at('/de/preise?utm_source=x#frag');
@@ -27,14 +33,23 @@ test('seo() builds the canonical URL and the hreflang set from the route table a
   assert.strictEqual(at('/en/blog/a%61/').canonical, 'https://app.example/en/blog/aa', 'the canonical URL is normalized');
   assert.strictEqual(at('/en/blog/a%2Fb').canonical, 'https://app.example/en/blog/a%2Fb');
   assert.deepEqual(at('/de/blog/x', ['de']).alternates.map((a) => a.hreflang), ['de', 'x-default']);
-  assert.throws(() => at('/en/blog/x', ['de']), /not available in "en"/);
+  let failure: unknown;
+  try {
+    at('/en/blog/x', ['de']);
+  } catch (error) {
+    failure = error;
+  }
+  assert.isTrue(isHttpError(failure, 404), 'a page missing in the locale is a 404, not a server error');
+  assert.match((failure as { body: { message: string } }).body.message, /not available in "en"/);
 });
 
 test('seo() refuses a page that is not a current public page', () => {
   for (const path of ['/login', '/api/state', '/pricing', '/de/pricing', '/en/unknown']) assert.throws(() => at(path), /not a current public page/, path);
   const aliased = defineRoutes({ public: [{ path: '/a', slug: { en: 'a', de: 'b' }, aliases: { de: 'old' } }], localized: { locales: ['en', 'de'] } });
-  assert.throws(() => seo(aliased, { url: new URL(`${origin}/de/old`) }, { origin }), /not a current public page/);
-  assert.throws(() => seo(routes, { url: new URL(`${origin}/en`) }, { origin: 'https://app.example/x' }), /origin/);
+  assert.throws(() => seo(aliased, event(aliased, '/de/old'), { origin }), /not a current public page/);
+  assert.throws(() => seo(routes, event(routes, '/en'), { origin: 'https://app.example/x' }), /origin/);
+  assert.throws(() => seo(routes, { url: new URL(`${origin}/en/blog/new`), route: { id: '/blog/new' } }, { origin }), /not a current public page/, 'served by a private route');
+  assert.throws(() => seo(routes, { url: new URL(`${origin}/en`), route: { id: null } }, { origin }), /not a current public page/, 'unknown route');
 });
 
 const data: SeoData = at('/de/preise');
@@ -62,7 +77,9 @@ test('headTags takes message functions only, and adds a Markdown alternate and J
   assert.throws(() => headTags(data, { ...input, title: 'Pricing' as never }), /message function/);
   assert.throws(() => headTags(data, { ...input, description: message({ en: 'x' }) }), /produced no text/, 'a missing catalog entry is an error');
   assert.throws(() => headTags(data, { ...input, image: { ...input.image, src: 'javascript:alert(1)' } }), /http or https/);
-  assert.throws(() => headTags(data, { ...input, markdown: 'relative.md' }), /starting with \//);
+  for (const markdown of ['relative.md', '//evil.example/x.md', '/\\evil.example/x.md', 'https://evil.example/x.md']) {
+    assert.throws(() => headTags(data, { ...input, markdown }), /path on the site/, markdown);
+  }
   const tags = headTags(data, { ...input, markdown: '/de/preise.md', jsonLd: faqPage([{ question: 'Q', answer: 'A' }]) });
   assert.deepEqual(tags.find((t) => t.tag === 'link' && t.type), { tag: 'link', rel: 'alternate', type: 'text/markdown', href: 'https://app.example/de/preise.md' });
   const block = tags.find((t) => t.tag === 'json-ld') as { html: string };
@@ -71,7 +88,7 @@ test('headTags takes message functions only, and adds a Markdown alternate and J
 
 test('a table without locales has a canonical URL and no hreflang', () => {
   const plain = defineRoutes({ public: ['/', '/about'] });
-  const result = seo(plain, { url: new URL(`${origin}/about`) }, { origin });
+  const result = seo(plain, event(plain, '/about'), { origin });
   assert.deepEqual([result.locale, result.canonical, result.alternates], [null, 'https://app.example/about', []]);
   const tags = headTags(result, { title: () => 'About', description: () => 'About us' });
   assert.isUndefined(tags.find((t) => t.tag === 'meta' && t.property === 'og:locale'));

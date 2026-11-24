@@ -17,7 +17,10 @@ export interface VitalsMetric {
 type Observer = (callback: (metric: VitalsMetric) => void) => void;
 export type WebVitalsModule = Record<`on${VitalsName}`, Observer>;
 
-/** What the endpoint receives. The path has no query string or fragment, and no cookie is sent. */
+/**
+ * What the endpoint receives. The path has no query string or fragment. `sendBeacon` sends the site's cookies with a
+ * same-origin endpoint (only the fetch fallback omits them), so the endpoint must not tie a report to a session.
+ */
 export interface VitalsReport extends VitalsMetric {
   path: string;
 }
@@ -29,6 +32,13 @@ export interface VitalsOptions {
   metrics?: readonly VitalsName[];
   /** The share of page loads that report, from 0 to 1. Decided once per page load. Default 1. */
   sampleRate?: number;
+  /**
+   * Which paths report. A metric such as INP or CLS is sent when the page is hidden, which can be after a client-side
+   * navigation to a private page; pass `() => routePolicy(routes, { url: page.url, route: page.route }).visibility ===
+   * 'public'` (`page` from `$app/state`, read when the metric is sent) so a private path, which can hold an id, never
+   * leaves the page. Default: every path.
+   */
+  include?: (path: string) => boolean;
   /** Replaces the transport (`sendBeacon`, then a keepalive fetch). */
   send?: (endpoint: string, body: string) => void;
   /** Replaces the import of `web-vitals`. */
@@ -45,7 +55,7 @@ const allMetrics: readonly VitalsName[] = ['CLS', 'FCP', 'INP', 'LCP', 'TTFB'];
 function defaultSend(endpoint: string, body: string): void {
   const type = 'application/json';
   if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function' && navigator.sendBeacon(endpoint, new Blob([body], { type }))) return;
-  // Credentials are omitted: a metric never carries a cookie.
+  // The fallback omits credentials; sendBeacon above cannot, and sends same-origin cookies.
   void fetch(endpoint, { method: 'POST', body, headers: { 'content-type': type }, keepalive: true, credentials: 'omit' }).catch(() => undefined); // kit-allow-global-fetch: browser reporter
 }
 
@@ -68,7 +78,9 @@ export async function reportWebVitals(options: VitalsOptions): Promise<boolean> 
       vitals[`on${name}`]((metric) => {
         try {
           const { value, rating, delta, id, navigationType } = metric;
-          const report: VitalsReport = { name: metric.name, value, rating, delta, id, navigationType, path: path() };
+          const current = path();
+          if (options.include && !options.include(current)) return;
+          const report: VitalsReport = { name: metric.name, value, rating, delta, id, navigationType, path: current };
           send(options.endpoint, JSON.stringify(report));
         } catch (error) {
           options.onError?.(error);

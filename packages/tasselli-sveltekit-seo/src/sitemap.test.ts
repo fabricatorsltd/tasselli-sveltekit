@@ -62,6 +62,29 @@ test('entries are escaped and a static route repeated by the callback is listed 
   assert.notInclude(xml, 'xhtml:link', 'no alternates without locales');
 });
 
+test('a dynamic entry repeated by the callback, in any spelling, is listed once', async () => {
+  const entries = () => [{ path: '/blog/first' }, { path: '/blog/first/' }, { path: '/blog/fir%73t' }, { path: '/blog/second' }, { path: '/blog/first', locales: ['de'] }];
+  const xml = await (await sitemapHandler({ routes, origin, entries })(event())).text();
+  assert.deepEqual(locs(xml).filter((loc) => loc.includes('/blog/') || loc.includes('/beitraege/')), [
+    'https://app.example/en/blog/first',
+    'https://app.example/de/beitraege/first',
+    'https://app.example/en/blog/second',
+    'https://app.example/de/beitraege/second',
+  ]);
+});
+
+test('a dot segment cannot turn an entry into a private URL', async () => {
+  const docs = defineRoutes({ public: ['/', '/docs/[...rest]'], localized: { locales: ['en', 'de'] } });
+  for (const path of ['/docs/../../account', '/docs/%2e%2e/%2e%2e/login', '/docs/%2E%2E/login', '/docs/./x', '/docs/.%2e/x']) {
+    const handler = sitemapHandler({ routes: docs, origin, entries: () => [{ path }] });
+    let failure: unknown;
+    await handler(event()).catch((error: unknown) => (failure = error));
+    assert.instanceOf(failure, TypeError, path);
+  }
+  const xml = await (await sitemapHandler({ routes: docs, origin, entries: () => [{ path: '/docs/a/..b' }] })(event())).text();
+  assert.include(locs(xml), 'https://app.example/en/docs/a/..b');
+});
+
 test('above the limits the sitemap is an index and each part holds its share', async () => {
   const entries = () => Array.from({ length: 5 }, (_value, index) => ({ path: `/blog/p${index}` }));
   const handler = sitemapHandler({ routes: defineRoutes({ public: ['/', '/blog/[slug]'] }), origin, entries, maxUrls: 2 });

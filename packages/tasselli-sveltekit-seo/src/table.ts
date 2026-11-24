@@ -37,8 +37,10 @@ export interface RoutesConfig {
   default?: 'private';
   /**
    * Public route patterns in SvelteKit route syntax: `/`, `/pricing`, `/blog/[slug]`, `/docs/[...rest]`,
-   * `/[[optional]]/x`, `/items/[id=int]`, `/x-[a]-[b]`, escapes such as `[x+3a]`. Route groups such as `(public)`
-   * are ignored, so a route id can be pasted as is. Matchers are not run: `[id=int]` matches any segment.
+   * `/[[optional]]/x`, `/items/[id=int]`, `/x-[a]-[b]`, escapes such as `[x+3a]`. Each one is the id of the route
+   * that serves the page; route groups such as `(public)` are ignored on both sides. A request is public only when
+   * SvelteKit serves it with that route (`event.route.id`), so a more specific private route (`/blog/new` next to
+   * `/blog/[slug]`) or a failing matcher (`[id=int]` for `/items/abc`) keeps it private.
    */
   public?: readonly (string | PublicRouteEntry)[];
   /**
@@ -87,7 +89,7 @@ type Matcher = {
   locale: string | null;
   alias: boolean;
   prefix: readonly string[];
-  test: (segments: readonly string[]) => boolean;
+  test: Compiled;
 };
 const matchersOf = new WeakMap<RouteTable, readonly Matcher[]>();
 
@@ -116,6 +118,13 @@ const inlineToken = new RegExp(`\\[(?:(${name})(?:=${name})?|x\\+([0-9a-fA-F]{2}
 
 type Part = { kind: 'segment'; test: (segment: string) => boolean } | { kind: 'optional' } | { kind: 'rest' };
 
+interface Compiled {
+  /** True when the pattern matches exactly these segments. */
+  test: (segments: readonly string[]) => boolean;
+  /** True when the pattern matches some path that starts with these segments. */
+  covers: (segments: readonly string[]) => boolean;
+}
+
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 function segmentPart(pattern: string, segment: string): Part {
@@ -141,7 +150,7 @@ function segmentPart(pattern: string, segment: string): Part {
   return { kind: 'segment', test: (value) => regex.test(value) };
 }
 
-function compile(pattern: string): (segments: readonly string[]) => boolean {
+function compile(pattern: string): Compiled {
   if (!pattern.startsWith('/')) throw new TypeError(`Route pattern "${pattern}" must start with /.`);
   const parts: Part[] = [];
   for (const segment of pattern.split('/').slice(1)) {
@@ -150,20 +159,32 @@ function compile(pattern: string): (segments: readonly string[]) => boolean {
     else if (optionalSegment.test(segment)) parts.push({ kind: 'optional' });
     else parts.push(segmentPart(pattern, segment));
   }
-  const match = (index: number, segments: readonly string[], at: number): boolean => {
+  // With `prefix`, reaching the end of the segments is a match: the rest of the pattern can always be filled.
+  const match = (index: number, segments: readonly string[], at: number, prefix: boolean): boolean => {
+    if (prefix && at === segments.length) return true;
     if (index === parts.length) return at === segments.length;
     const part = parts[index]!;
     switch (part.kind) {
       case 'segment':
-        return at < segments.length && part.test(segments[at]!) && match(index + 1, segments, at + 1);
+        return at < segments.length && part.test(segments[at]!) && match(index + 1, segments, at + 1, prefix);
       case 'optional':
-        return (at < segments.length && match(index + 1, segments, at + 1)) || match(index + 1, segments, at);
+        return (at < segments.length && match(index + 1, segments, at + 1, prefix)) || match(index + 1, segments, at, prefix);
       case 'rest':
-        for (let end = segments.length; end >= at; end--) if (match(index + 1, segments, end)) return true;
+        for (let end = segments.length; end >= at; end--) if (match(index + 1, segments, end, prefix)) return true;
         return false;
     }
   };
-  return (segments) => match(0, segments, 0);
+  return { test: (segments) => match(0, segments, 0, false), covers: (segments) => match(0, segments, 0, true) };
+}
+
+/** A route id without its route groups and empty segments: `/(public)/blog/[slug]` is `/blog/[slug]`, `/(app)` is `/`. */
+export function normalizeRouteId(id: string): string {
+  return `/${id.split('/').filter((segment) => segment !== '' && !groupSegment.test(segment)).join('/')}`;
+}
+
+/** True when the route SvelteKit chose for a request is the declared pattern. Unknown (null) never is. */
+export function servedBy(routeId: string | null | undefined, pattern: string): boolean {
+  return typeof routeId === 'string' && normalizeRouteId(routeId) === normalizeRouteId(pattern);
 }
 
 const localePattern = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/;
@@ -237,6 +258,15 @@ function resolveRoute(entry: string | PublicRouteEntry, locales: readonly string
 /** Problems with the slug map of a route table: collisions per locale and, with `reserved`, private paths. */
 function slugProblems(table: RouteTable, reserved: readonly string[] = []): string[] {
   const problems: string[] = [];
+  const reservedSegments = reserved.map((path) => ({ path, parts: path.split('/').filter(Boolean) })).filter(({ parts }) => parts.length > 0);
+  // In route space (what reroute serves and what an unprefixed URL is): a dynamic pattern such as /[page] or
+  // /blog/[slug] covers /login or /blog/new although no literal segment says so.
+  for (const route of reservedSegments.length ? table.routes : []) {
+    const routeSpace = compile(`/${route.prefix.join('/')}${route.tail}`);
+    for (const { path, parts } of reservedSegments) {
+      if (routeSpace.covers(parts)) problems.push(`Route "${route.id}" (${route.pattern}) covers the private path ${path}.`);
+    }
+  }
   for (const locale of table.locales ?? ['']) {
     const seen = new Map<string, string>();
     const label = locale ? `"${locale}"` : 'the table';
@@ -245,11 +275,11 @@ function slugProblems(table: RouteTable, reserved: readonly string[] = []): stri
       const holder = seen.get(key);
       if (holder !== undefined) problems.push(`${kind} of route "${route.id}" in ${label} (/${segments.join('/')}) collides with ${holder}.`);
       else seen.set(key, `${kind} of route "${route.id}"`);
-      for (const path of reserved) {
-        const parts = path.split('/').filter(Boolean);
-        if (parts.length > 0 && parts.every((part, index) => segments[index] === part)) {
-          problems.push(`${kind} of route "${route.id}" in ${label} (/${segments.join('/')}) matches the private path ${path}.`);
-        }
+      // Untranslated segments were checked in route space above.
+      if (!reservedSegments.length || segments.join('/') === route.prefix.join('/')) return;
+      const localized = compile(`/${segments.join('/')}${route.tail}`);
+      for (const { path, parts } of reservedSegments) {
+        if (localized.covers(parts)) problems.push(`${kind} of route "${route.id}" in ${label} (/${segments.join('/')}) matches the private path ${path}.`);
       }
     };
     for (const route of table.routes) claim(route, route.slugs[locale]!, 'The slug');
@@ -308,8 +338,9 @@ export function defineRoutes(config: RoutesConfig = {}): RouteTable {
 
 /**
  * Checks the slug map of a table again and returns every problem (an empty list means it is sound). The table
- * already refuses collisions when defined; `reserved` adds the product's private path prefixes, such as `login` or
- * `account/settings`, which no public slug may start with.
+ * already refuses collisions when defined; `reserved` adds the product's private path prefixes, such as `/login` or
+ * `/account/settings`, which no public pattern may cover: not a slug, and not a dynamic segment either (`/[page]`
+ * covers `/login`, `/blog/[slug]` covers `/blog/new`).
  */
 export function slugMapCheck(routes: RouteTable, options: { reserved?: readonly string[] } = {}): string[] {
   return slugProblems(routes, options.reserved);
@@ -326,14 +357,43 @@ function decoded(raw: string): string | null {
   }
 }
 
-const pathOf = (event: { url: URL } | URL | string) => (typeof event === 'string' ? event : event instanceof URL ? event.pathname : event.url.pathname);
+/** A request event, or the part of one the policy reads. SvelteKit's `RequestEvent` and load events are one. */
+export interface PolicyEvent {
+  /** Only the path is read, so `page.url` from `$app/state` fits too. */
+  url: { readonly pathname: string };
+  /** The route SvelteKit chose. When the key is present, a public URL is public only if this is its pattern. */
+  route?: { id: string | null };
+}
 
-/** Segments of a path, or null for a path with an empty segment. A trailing slash is ignored. */
+const pathOf = (event: PolicyEvent | URL | string) => (typeof event === 'string' ? event : event instanceof URL ? event.pathname : event.url.pathname);
+const routeOf = (event: PolicyEvent | URL | string) => (typeof event === 'object' && !(event instanceof URL) && 'route' in event ? { id: event.route?.id ?? null } : undefined);
+
+const routeIdTests = new Map<string, Compiled>();
+/** True when the route with this id can serve the asset path and is not a catch-all or optional route. */
+function servesAsset(routeId: string, segments: readonly string[]): boolean {
+  const id = normalizeRouteId(routeId);
+  if (/\[\[|\[\.\.\./.test(id)) return false;
+  let compiled = routeIdTests.get(id);
+  if (!compiled) {
+    try {
+      compiled = compile(id);
+    } catch {
+      return false;
+    }
+    routeIdTests.set(id, compiled);
+  }
+  return compiled.test(segments);
+}
+
+/**
+ * Segments of a path, or null for a path with an empty segment or a dot segment (`.`, `..`), which a URL parser
+ * would resolve into another path. A trailing slash is ignored. Applied to the decoded path, it also refuses `%2e`.
+ */
 function segmentsOf(pathname: string): string[] | null {
   if (!pathname.startsWith('/')) return null;
   const trimmed = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
   const segments = trimmed === '/' ? [] : trimmed.slice(1).split('/');
-  return segments.includes('') ? null : segments;
+  return segments.some((segment) => segment === '' || segment === '.' || segment === '..') ? null : segments;
 }
 
 function matchSegments(routes: RouteTable, segments: readonly string[], locale: string | null) {
@@ -342,25 +402,36 @@ function matchSegments(routes: RouteTable, segments: readonly string[], locale: 
   for (const matcher of matchers) {
     if (matcher.locale !== locale || segments.length < matcher.prefix.length) continue;
     if (!matcher.prefix.every((segment, index) => segments[index] === segment)) continue;
-    if (matcher.test(segments.slice(matcher.prefix.length))) return matcher;
+    if (matcher.test.test(segments.slice(matcher.prefix.length))) return matcher;
   }
   return null;
 }
 
 /**
- * The policy of one request, from its URL path, decoded as SvelteKit decodes it before routing. A path that does not
- * decode, has an empty segment (`//x`) or matches no declared pattern is private. A trailing slash is ignored. In a
- * localized table the path after the locale is matched against that locale's slugs only: `/de/pricing` is private when
- * `pricing` is `preise` in German.
+ * The policy of one request. The URL path is decoded as SvelteKit decodes it before routing; a path that does not
+ * decode, has an empty segment (`//x`) or a dot segment, or matches no declared pattern is private. A trailing slash
+ * is ignored. In a localized table the path after the locale is matched against that locale's slugs only:
+ * `/de/pricing` is private when `pricing` is `preise` in German.
+ *
+ * Pass the request event (or a load event): its `route.id` must then be the matched pattern, groups aside, or the
+ * request is private. That is the route SvelteKit serves after `reroute`, so a private route that is more specific than
+ * a public pattern, or a matcher that refuses the segment, keeps the request private; an unknown route (`null`) is
+ * private too. An asset path is public only when its route can serve that exact path and is not a catch-all. A `URL`
+ * or a path string gives the policy of the URL's shape only, which is what `reroute` and the sitemap need; it is not a
+ * decision about a request.
  */
-export function routePolicy(routes: RouteTable, event: { url: URL } | URL | string): RoutePolicy {
+export function routePolicy(routes: RouteTable, event: PolicyEvent | URL | string): RoutePolicy {
   const raw = pathOf(event);
+  const served = routeOf(event);
   const pathname = decoded(raw);
   if (pathname === null) return privatePolicy;
   if (pathname === routes.apiBase || pathname.startsWith(`${routes.apiBase}/`)) return privatePolicy;
-  if (routes.assets.includes(pathname)) return Object.freeze({ visibility: 'public', route: pathname, id: pathname, locale: null, alias: false, rest: '' });
   let segments = segmentsOf(pathname);
   if (!segments) return privatePolicy;
+  if (routes.assets.includes(pathname)) {
+    if (served && (served.id === null || !servesAsset(served.id, segments))) return privatePolicy;
+    return Object.freeze({ visibility: 'public', route: pathname, id: pathname, locale: null, alias: false, rest: '' });
+  }
   let locale: string | null = null;
   if (routes.locales) {
     if (!segments.length || !routes.locales.includes(segments[0]!)) return privatePolicy;
@@ -369,6 +440,7 @@ export function routePolicy(routes: RouteTable, event: { url: URL } | URL | stri
   }
   const matcher = matchSegments(routes, segments, locale);
   if (!matcher) return privatePolicy;
+  if (served && !servedBy(served.id, matcher.route.pattern)) return privatePolicy;
   // The tail as sent: the same segment count as the decoded path, since decoding never adds a slash.
   const sent = segmentsOf(raw) ?? [];
   const rest = sent.slice(sent.length - (segments.length - matcher.prefix.length));
@@ -382,7 +454,7 @@ export function routePolicy(routes: RouteTable, event: { url: URL } | URL | stri
   };
 }
 
-const tailTests = new WeakMap<PublicRoute, (segments: readonly string[]) => boolean>();
+const tailTests = new WeakMap<PublicRoute, Compiled>();
 const tailTest = (route: PublicRoute) => {
   let test = tailTests.get(route);
   if (!test) tailTests.set(route, (test = compile(route.tail === '' ? '/' : route.tail)));
@@ -391,7 +463,9 @@ const tailTest = (route: PublicRoute) => {
 
 /**
  * Matches a path in route space (no locale prefix, untranslated), the shape of a route pattern and of a sitemap
- * entry. Returns the route and the path after its leading segments, or null for a path no public route covers.
+ * entry. Returns the route and the path after its leading segments, or null for a path no public route covers
+ * (including one with a dot segment). Like `routePolicy` with a URL, this is the URL's shape only: which route serves
+ * the path is known only to SvelteKit, per request.
  */
 export function matchPublicPath(routes: RouteTable, path: string): { route: PublicRoute; rest: string } | null {
   const pathname = decoded(path);
@@ -400,7 +474,7 @@ export function matchPublicPath(routes: RouteTable, path: string): { route: Publ
   const sent = segmentsOf(path) ?? [];
   for (const route of routes.routes) {
     if (segments.length < route.prefix.length || !route.prefix.every((segment, index) => segments[index] === segment)) continue;
-    if (tailTest(route)(segments.slice(route.prefix.length))) {
+    if (tailTest(route).test(segments.slice(route.prefix.length))) {
       const rest = sent.slice(route.prefix.length);
       return { route, rest: rest.length ? `/${rest.join('/')}` : '' };
     }
@@ -428,12 +502,19 @@ const optionalParam = new RegExp(`^\\[\\[(${name})(?:=${name})?\\]\\]$`);
 function oneValue(value: string | readonly string[] | undefined, parameter: string): string | undefined {
   if (value === undefined || value === '') return undefined;
   if (typeof value !== 'string') throw new TypeError(`Parameter "${parameter}" takes one value.`);
+  return notDot(value, parameter);
+}
+
+/** `.` and `..` are kept as is by encodeURIComponent and resolved away by every URL parser. */
+function notDot(value: string, parameter: string): string {
+  if (value === '.' || value === '..') throw new TypeError(`Parameter "${parameter}" cannot be a dot segment ("${value}").`);
   return value;
 }
 
 /**
  * The part of a route's path after its leading literal segments, built from parameter values and percent-encoded;
- * an empty string or a path starting with `/`. A missing required parameter throws.
+ * an empty string or a path starting with `/`. A missing required parameter, and a value (or a segment of a rest
+ * value) that is `.` or `..`, throws.
  */
 export function tailPath(route: PublicRoute, params: PathParams = {}): string {
   const out: string[] = [];
@@ -442,7 +523,7 @@ export function tailPath(route: PublicRoute, params: PathParams = {}): string {
     if (rest) {
       const value = params[rest[1]!];
       const parts = value === undefined ? [] : typeof value === 'string' ? value.split('/') : [...value];
-      out.push(...parts.filter((part) => part !== '').map(encodeURIComponent));
+      out.push(...parts.filter((part) => part !== '').map((part) => encodeURIComponent(notDot(part, rest[1]!))));
       continue;
     }
     const optional = optionalParam.exec(segment);

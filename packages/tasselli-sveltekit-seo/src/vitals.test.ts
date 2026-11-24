@@ -18,6 +18,17 @@ test('each metric is posted as one small document with the path and nothing else
   assert.deepEqual(JSON.parse(sent[0]![1]), { name: 'LCP', value: 1800, rating: 'good', delta: 1800, id: 'v-LCP', navigationType: 'navigate', path: '/de/preise' });
 });
 
+test('include keeps a private path out of the reports, decided when the metric is sent', async () => {
+  const { module, callbacks } = fakeVitals();
+  const sent: string[] = [];
+  let current = '/en/pricing';
+  await reportWebVitals({ endpoint: '/v', load: async () => module, send: (_endpoint, body) => void sent.push(JSON.parse(body).path), path: () => current, include: (path) => path.startsWith('/en/') });
+  callbacks.LCP!(metric('LCP', 1000));
+  current = '/account/orders/42';
+  callbacks.INP!(metric('INP', 80));
+  assert.deepEqual(sent, ['/en/pricing']);
+});
+
 test('only the chosen metrics are observed and a sampled-out load registers nothing', async () => {
   const chosen = fakeVitals();
   await reportWebVitals({ endpoint: '/v', metrics: ['INP', 'LCP', 'CLS'], load: async () => chosen.module, send: () => {}, path: () => '/' });

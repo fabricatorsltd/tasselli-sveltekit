@@ -16,6 +16,12 @@ const routes = defineRoutes({
   assets: ['/robots.txt', '/sitemap.xml'],
 });
 
+// What SvelteKit does for a site whose only routes are the public ones: reroute, then match a route (or none).
+const servedRoute = (table: typeof routes, path: string) => {
+  const url = new URL(`https://app.example${path}`);
+  return { id: matchPublicPath(table, reroute(table)({ url }) ?? url.pathname)?.route.pattern ?? null };
+};
+
 test('localized paths translate the leading segments and keep the rest', () => {
   assert.strictEqual(localizedPath(routes, '/', 'de'), '/de');
   assert.strictEqual(localizedPath(routes, 'pricing', 'en'), '/en/pricing');
@@ -99,7 +105,7 @@ test('reroute maps a localized path to the route that serves it', () => {
   assert.strictEqual(to('/de/beitraege/x'), '/blog/x');
   assert.strictEqual(to('/de/rechtliches/datenschutz'), '/legal/privacy');
   assert.strictEqual(to('/de/docs/a/b'), '/docs/a/b');
-  assert.strictEqual(to('/de/preisliste'), undefined, 'an alias is answered by the redirect, not routed');
+  assert.strictEqual(to('/de/preisliste'), '/pricing', 'an alias is routed too, so its route proves the redirect');
   assert.strictEqual(to('/de/account'), undefined);
   assert.strictEqual(to('/api/state'), undefined);
 });
@@ -119,25 +125,70 @@ test('the locale is negotiated from the cookie, then Accept-Language, then the b
   assert.throws(() => negotiateLocale(defineRoutes(), {}), /not localized/);
 });
 
-test('an unprefixed public path is redirected, privately, to the negotiated locale', () => {
-  const answer = (path: string, choice = {}) => publicRedirect(routes, { url: new URL(`https://app.example${path}`), ...choice });
+test('an unprefixed public path is redirected temporarily and privately to the negotiated locale', () => {
+  const answer = (path: string, choice = {}) => publicRedirect(routes, { url: new URL(`https://app.example${path}`), route: servedRoute(routes, path.split('?')[0]!), ...choice });
   const pricing = answer('/pricing?ref=a', { acceptLanguage: 'de' })!;
-  assert.deepEqual([pricing.status, pricing.headers.get('location')], [308, '/de/preise?ref=a']);
-  assert.strictEqual(pricing.headers.get('cache-control'), 'private');
+  assert.deepEqual([pricing.status, pricing.headers.get('location')], [307, '/de/preise?ref=a']);
+  assert.strictEqual(pricing.headers.get('cache-control'), 'private, no-cache');
   assert.strictEqual(pricing.headers.get('vary'), 'Accept-Language, Cookie');
   assert.strictEqual(answer('/', { cookie: 'fr' })!.headers.get('location'), '/fr');
   assert.strictEqual(answer('/blog/x%20y', {})!.headers.get('location'), '/en/blog/x%20y');
   assert.strictEqual(answer('/docs/a/b', { acceptLanguage: 'de' })!.headers.get('location'), '/de/docs/a/b');
   for (const path of ['/login', '/api/state', '/preise', '/de/preise', '/de/unknown', '//pricing', '/robots.txt', '/de/pricing']) assert.strictEqual(answer(path), null, path);
-  assert.strictEqual(publicRedirect(defineRoutes({ public: ['/'] }), { url: new URL('https://app.example/') }), null, 'not localized');
+  assert.strictEqual(publicRedirect(defineRoutes({ public: ['/'] }), { url: new URL('https://app.example/'), route: { id: '/' } }), null, 'not localized');
+});
+
+test('a redirect needs the route SvelteKit chose to be the public pattern', () => {
+  const at = (table: typeof routes, path: string, id: string | null | undefined) =>
+    publicRedirect(table, { url: new URL(`https://app.example${path}`), route: id === undefined ? undefined : { id }, acceptLanguage: 'de' });
+  // A private route more specific than the public pattern.
+  assert.strictEqual(at(routes, '/blog/new', '/blog/new'), null);
+  assert.strictEqual(at(routes, '/blog/first', '/(public)/blog/[slug]')?.headers.get('location'), '/de/beitraege/first', 'route groups are ignored');
+  // Unknown: no route, or no route given at all.
+  assert.strictEqual(at(routes, '/pricing', null), null);
+  assert.strictEqual(at(routes, '/pricing', undefined), null);
+  // A content-managed catch-all page next to private routes.
+  const cms = defineRoutes({ public: ['/', '/[page]'], localized: { locales: ['en', 'de'] } });
+  for (const [path, id] of [['/login', '/login'], ['/account', '/(app)/account'], ['/health', '/health']] as const) assert.strictEqual(at(cms, path, id), null, path);
+  const about = at(cms, '/about', '/(site)/[page]')!;
+  assert.deepEqual([about.status, about.headers.get('location')], [307, '/de/about']);
+  // A previous slug: proven by the route reroute maps it to.
+  assert.strictEqual(at(routes, '/de/preisliste', '/pricing')?.status, 308);
+  assert.strictEqual(at(routes, '/de/preisliste', '/[locale]/[...rest]'), null);
+  assert.strictEqual(at(routes, '/de/preisliste', null), null);
+});
+
+test('a request is public only when SvelteKit serves it with the matched public pattern', () => {
+  const policy = (path: string, id: string | null) => routePolicy(routes, { url: new URL(`https://app.example${path}`), route: { id } });
+  assert.strictEqual(policy('/en/blog/first', '/(public)/blog/[slug]').visibility, 'public');
+  assert.strictEqual(policy('/en/blog/new', '/blog/new').visibility, 'private', 'reroute sends /en/blog/new to a private route');
+  assert.strictEqual(policy('/en/blog/new', null).visibility, 'private');
+  assert.strictEqual(policy('/de/rechtliches/datenschutz', '/(public)/legal/privacy').visibility, 'public');
+  assert.strictEqual(routePolicy(routes, new URL('https://app.example/en/blog/new')).visibility, 'public', 'a URL alone gives the shape only');
+  const items = defineRoutes({ public: ['/items/[id=int]'], localized: { locales: ['en'] } });
+  assert.strictEqual(reroute(items)({ url: new URL('https://app.example/en/items/abc') }), '/items/abc');
+  assert.strictEqual(routePolicy(items, { url: new URL('https://app.example/en/items/abc'), route: { id: null } }).visibility, 'private', 'the int matcher refused the segment');
+  assert.strictEqual(routePolicy(items, { url: new URL('https://app.example/en/items/42'), route: { id: '/items/[id=int]' } }).visibility, 'public');
+  assert.strictEqual(routePolicy(items, { url: new URL('https://app.example/en/items/42'), route: { id: '/items/[id]' } }).visibility, 'private', 'another route, even if it looks alike');
+});
+
+test('an asset is public only when its route serves that exact path and is not a catch-all', () => {
+  const assets = defineRoutes({ public: ['/'], localized: { locales: ['en', 'de'] }, assets: ['/robots.txt', '/en/llms.txt'] });
+  const policy = (path: string, id: string | null) => routePolicy(assets, { url: new URL(`https://app.example${path}`), route: { id } }).visibility;
+  assert.strictEqual(policy('/robots.txt', '/robots.txt'), 'public');
+  assert.strictEqual(policy('/en/llms.txt', '/[locale]/llms.txt'), 'public');
+  assert.strictEqual(policy('/en/llms.txt', '/[...rest]'), 'private');
+  assert.strictEqual(policy('/en/llms.txt', '/[[locale]]/llms.txt'), 'private');
+  assert.strictEqual(policy('/robots.txt', null), 'private');
+  assert.strictEqual(policy('/robots.txt', '/sitemap.xml'), 'private');
 });
 
 test('a previous slug answers 308 to the current URL, cacheable and independent of the visitor', () => {
-  const answer = publicRedirect(routes, { url: new URL('https://app.example/de/preisliste/?a=1'), cookie: 'fr', acceptLanguage: 'en' })!;
+  const answer = publicRedirect(routes, { url: new URL('https://app.example/de/preisliste/?a=1'), route: { id: '/pricing' }, cookie: 'fr', acceptLanguage: 'en' })!;
   assert.deepEqual([answer.status, answer.headers.get('location')], [308, '/de/preise?a=1']);
   assert.strictEqual(answer.headers.get('cache-control'), 'public, max-age=3600');
   assert.strictEqual(answer.headers.get('vary'), null);
-  assert.strictEqual(publicRedirect(routes, { url: new URL('https://app.example/de/preise') }), null, 'the current URL is not redirected');
+  assert.strictEqual(publicRedirect(routes, { url: new URL('https://app.example/de/preise'), route: { id: '/pricing' } }), null, 'the current URL is not redirected');
 });
 
 test('the slug map is validated at definition', () => {
@@ -187,4 +238,18 @@ test('slugMapCheck also rejects a slug that starts with a private path', () => {
   const problems = slugMapCheck(routes, { reserved: ['/preise', '/rechtliches/datenschutz'] });
   assert.lengthOf(problems, 2);
   assert.match(problems[0]!, /"de".*\/preise.*private path/);
+});
+
+test('slugMapCheck rejects a dynamic segment that covers a private path', () => {
+  const blog = slugMapCheck(routes, { reserved: ['/blog/new', '/docs/internal'] });
+  assert.deepEqual(blog, ['Route "post" (/blog/[slug]) covers the private path /blog/new.', 'Route "/docs/[...rest]" (/docs/[...rest]) covers the private path /docs/internal.']);
+  const cms = defineRoutes({ public: ['/', '/[page]'], localized: { locales: ['en', 'de'] } });
+  assert.deepEqual(slugMapCheck(cms, { reserved: ['/login', '/account', '/health'] }), [
+    'Route "/[page]" (/[page]) covers the private path /login.',
+    'Route "/[page]" (/[page]) covers the private path /account.',
+    'Route "/[page]" (/[page]) covers the private path /health.',
+  ]);
+  assert.lengthOf(slugMapCheck(cms, { reserved: ['/account/settings'] }), 0, '/[page] has one segment');
+  assert.lengthOf(slugMapCheck(defineRoutes({ public: ['/[[lang]]/x'] }), { reserved: ['/login'] }), 1, 'an optional segment covers too');
+  assert.lengthOf(slugMapCheck(defineRoutes({ public: ['/items/[id=int]'] }), { reserved: ['/items/new'] }), 1, 'a matcher is not run, so it is counted as covering');
 });

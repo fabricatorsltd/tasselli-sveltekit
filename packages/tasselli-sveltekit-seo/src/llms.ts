@@ -1,5 +1,5 @@
 import { assertOrigin, localizedPath, routeById } from './localize.ts';
-import type { MessageFunction, PathParams, RouteTable } from './table.ts';
+import { routePolicy, type MessageFunction, type PathParams, type RouteTable } from './table.ts';
 
 // llms.txt: an optional, community-proposed summary of the public site for language models, and Markdown alternates of
 // content pages. Neither is a standard and neither promises ranking; the sitemap and JSON-LD stay the primary signals.
@@ -50,6 +50,9 @@ export function llmsTxt(options: Pick<LlmsOptions<never>, 'routes' | 'outline'>,
     for (const [linkIndex, link] of section.links.entries()) {
       const where = `sections[${sectionIndex}].links[${linkIndex}]`;
       const href = new URL(localizedPath(routes, link.route, locale, { params: link.params }), origin).href;
+      // Checked as emitted: a URL parser must not have turned the link into another page.
+      const policy = routePolicy(routes, new URL(href));
+      if (policy.visibility !== 'public' || policy.alias || policy.id !== link.route) throw new TypeError(`${where} produced ${href}, which is not the public page "${link.route}".`);
       const description = link.description ? `: ${line(link.description, locale, `${where}.description`)}` : '';
       out.push(`- [${escapeLabel(line(link.title, locale, `${where}.title`))}](${href})${description}`);
     }
@@ -67,13 +70,15 @@ export function llmsPaths(routes: RouteTable): string[] {
 
 /**
  * A SvelteKit GET handler for `llms.txt`. Under `/<locale>/llms.txt` it answers in that locale; at `/llms.txt` in the
- * base locale. It never reads a cookie or `Accept-Language`, so the answer is the same for every visitor. Unknown links
- * (a route id that does not exist) throw on the first request.
+ * base locale; at any other path (`/xx/llms.txt` for a locale the table does not have) 404. It never reads a cookie or
+ * `Accept-Language`, so the answer is the same for every visitor. Unknown links (a route id that does not exist) throw
+ * when the handler is created.
  */
 export function llmsHandler<E extends { url: URL } = { url: URL }>(options: LlmsOptions<E>): (event: E) => Response {
   for (const section of options.outline.sections) for (const link of section.links) routeById(options.routes, link.route);
   return (event) => {
     const { routes } = options;
+    if (!llmsPaths(routes).includes(event.url.pathname)) return new Response(null, { status: 404, headers: { 'cache-control': 'private, no-store' } });
     const origin = assertOrigin(typeof options.origin === 'function' ? options.origin(event) : options.origin);
     const first = event.url.pathname.split('/')[1] ?? '';
     const locale = routes.locales ? (routes.locales.includes(first) ? first : (routes.baseLocale ?? routes.locales[0]!)) : null;

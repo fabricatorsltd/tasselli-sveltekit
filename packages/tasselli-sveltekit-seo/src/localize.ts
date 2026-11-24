@@ -1,4 +1,4 @@
-import { matchPublicPath, routePolicy, tailPath, type PathParams, type PublicRoute, type RouteTable } from './table.ts';
+import { matchPublicPath, routePolicy, servedBy, tailPath, type PathParams, type PublicRoute, type RouteTable } from './table.ts';
 
 // Public URL shape: locale prefix, translated leading segments, hreflang sets, locale negotiation and the redirects
 // that keep indexed URLs alive. Everything is a pure function over the route table.
@@ -118,45 +118,52 @@ export function negotiateLocale(routes: RouteTable, choice: LocaleChoice = {}): 
 
 export interface RedirectInput extends LocaleChoice {
   url: URL;
-}
-
-function redirect(location: string, cache: string, vary: boolean): Response {
-  const headers = new Headers({ Location: location, 'Cache-Control': cache });
-  if (vary) headers.set('Vary', 'Accept-Language, Cookie');
-  return new Response(null, { status: 308, headers });
+  /**
+   * The route SvelteKit chose for the request (`event.route`). A redirect is answered only when it is the public
+   * pattern the URL matches; without it, nothing is redirected.
+   */
+  route: { id: string | null } | undefined;
 }
 
 /**
- * The 308 for a URL that is not the current public URL, or null. Two cases, both only in a localized table:
- * - an unprefixed public path (`/pricing`) goes to its localized URL, in the locale chosen from the cookie or
- *   `Accept-Language`. This is the only public response that depends on them, so it is `Cache-Control: private`
- *   and varies on both;
- * - a previous slug (`/de/preisliste`) goes to the current slug, keeping the rest of the path and the query. It does
- *   not depend on the visitor, so it may be cached.
- * A path in another locale's slug, or one no public route covers, is not redirected: it stays private and answers 404.
+ * The redirect for a URL that is not the current public URL, or null. Two cases, both only in a localized table:
+ * - an unprefixed public path (`/pricing`) answers 307 to its localized URL, in the locale chosen from the cookie or
+ *   `Accept-Language`. The target depends on the visitor, so it is temporary, `Cache-Control: private, no-cache` and
+ *   varies on both;
+ * - a previous slug (`/de/preisliste`) answers 308 to the current slug, keeping the rest of the path and the query. It
+ *   does not depend on the visitor, so it may be cached.
+ * Both need proof that the URL is the public page: `input.route.id` must be the matched pattern. The target of either
+ * redirect is served by the same route as the request (`reroute` maps the alias, and the unprefixed path is already in
+ * route space), so a private route at the same path (`/login` next to a public `/[page]`) is never redirected. A path in
+ * another locale's slug, or one no public route covers, is not redirected: it stays private and answers 404.
  */
 export function publicRedirect(routes: RouteTable, input: RedirectInput): Response | null {
   if (!routes.locales) return null;
   const { url } = input;
-  const policy = routePolicy(routes, url);
+  const route = { id: input.route?.id ?? null };
+  const policy = routePolicy(routes, { url, route });
   if (policy.visibility === 'public') {
     if (!policy.alias || !policy.id || !policy.locale) return null;
-    return redirect(`${localizedPath(routes, policy.id, policy.locale, { rest: policy.rest })}${url.search}`, 'public, max-age=3600', false);
+    const location = `${localizedPath(routes, policy.id, policy.locale, { rest: policy.rest })}${url.search}`;
+    return new Response(null, { status: 308, headers: { Location: location, 'Cache-Control': 'public, max-age=3600' } });
   }
   const unprefixed = matchPublicPath(routes, url.pathname);
-  if (!unprefixed) return null;
+  if (!unprefixed || !servedBy(route.id, unprefixed.route.pattern)) return null;
   const locale = negotiateLocale(routes, input);
-  return redirect(`${localizedPath(routes, unprefixed.route.id, locale, { rest: unprefixed.rest })}${url.search}`, 'private', true);
+  const location = `${localizedPath(routes, unprefixed.route.id, locale, { rest: unprefixed.rest })}${url.search}`;
+  return new Response(null, { status: 307, headers: { Location: location, 'Cache-Control': 'private, no-cache', Vary: 'Accept-Language, Cookie' } });
 }
 
 /**
- * A SvelteKit `reroute` hook: maps a localized public path to the route that serves it (`/de/preise/x` to
- * `/pricing/x`), so `src/routes` holds one untranslated tree. Any other path is left alone.
+ * A SvelteKit `reroute` hook: maps a localized public path, current or previous slug, to the route that serves it
+ * (`/de/preise/x` and `/de/preisliste/x` to `/pricing/x`), so `src/routes` holds one untranslated tree. Any other path
+ * is left alone. It decides from the URL alone, as `reroute` must; whether the request is public is decided after
+ * routing, from the route SvelteKit chose.
  */
 export function reroute(routes: RouteTable): (event: { url: URL }) => string | undefined {
   return ({ url }) => {
     const policy = routePolicy(routes, url);
-    if (policy.visibility !== 'public' || !policy.locale || policy.alias || !policy.id) return undefined;
+    if (policy.visibility !== 'public' || !policy.locale || !policy.id) return undefined;
     const route = routeById(routes, policy.id);
     return `/${route.prefix.join('/')}${policy.rest}` || '/';
   };

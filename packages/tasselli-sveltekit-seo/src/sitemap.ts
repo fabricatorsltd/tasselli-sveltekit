@@ -1,5 +1,5 @@
 import { alternates, assertOrigin, localizedPath } from './localize.ts';
-import { matchPublicPath, type RouteTable } from './table.ts';
+import { matchPublicPath, routePolicy, type PublicRoute, type RouteTable } from './table.ts';
 
 // sitemap.xml from the public route table and a product callback for dynamic entries. Every entry is checked against
 // the policy, so a private path cannot be listed.
@@ -54,18 +54,36 @@ function lastmodOf(value: Date | string | undefined, path: string): string | und
   return value;
 }
 
-/** `<url>` blocks of one entry: one per locale, each listing the whole hreflang set. */
-function blocksOf(routes: RouteTable, origin: string, entry: SitemapEntry): string[] {
+/** The route of an entry and the rest of its path, or a TypeError for a path no public route covers. */
+function matchEntry(routes: RouteTable, entry: SitemapEntry): { route: PublicRoute; rest: string } {
   if (typeof entry?.path !== 'string' || !entry.path.startsWith('/') || /[?#]/.test(entry.path)) {
     throw new TypeError(`A sitemap entry needs a path such as /blog/first-post, without query or fragment.`);
   }
   const match = matchPublicPath(routes, entry.path);
   if (!match) throw new TypeError(`Sitemap entry "${entry.path}" is not covered by a public route; private paths cannot be listed.`);
+  return match;
+}
+
+/** One key per page: the route and its rest with every segment decoded and encoded again, so /a%61 and /aa are one. */
+function keyOf(match: { route: PublicRoute; rest: string }): string {
+  return `${match.route.id}\n${match.rest.split('/').filter(Boolean).map((segment) => encodeURIComponent(decodeURIComponent(segment))).join('/')}`;
+}
+
+/** The URL as emitted, checked again: a URL parser must not have turned it into another page. */
+function checked(routes: RouteTable, href: string, id: string, path: string): string {
+  const policy = routePolicy(routes, new URL(href));
+  if (policy.visibility !== 'public' || policy.alias || policy.id !== id) throw new TypeError(`Sitemap entry "${path}" produced ${href}, which is not the public page.`);
+  return href;
+}
+
+/** `<url>` blocks of one entry: one per locale, each listing the whole hreflang set. */
+function blocksOf(routes: RouteTable, origin: string, entry: SitemapEntry, match: { route: PublicRoute; rest: string }): string[] {
   const lastmod = lastmodOf(entry.lastmod, entry.path);
   const modified = lastmod === undefined ? '' : `<lastmod>${escapeXml(lastmod)}</lastmod>`;
   const id = match.route.id;
-  if (!routes.locales) return [`<url><loc>${escapeXml(new URL(localizedPath(routes, id, null, { rest: match.rest }), origin).href)}</loc>${modified}</url>\n`];
+  if (!routes.locales) return [`<url><loc>${escapeXml(checked(routes, new URL(localizedPath(routes, id, null, { rest: match.rest }), origin).href, id, entry.path))}</loc>${modified}</url>\n`];
   const set = alternates(routes, id, { origin, rest: match.rest, locales: entry.locales });
+  for (const alternate of set) checked(routes, alternate.href, id, entry.path);
   const links = set.map((alternate) => `<xhtml:link rel="alternate" hreflang="${escapeXml(alternate.hreflang)}" href="${escapeXml(alternate.href)}"/>`).join('');
   return set.filter((alternate) => alternate.hreflang !== 'x-default').map((alternate) => `<url><loc>${escapeXml(alternate.href)}</loc>${modified}${links}</url>\n`);
 }
@@ -115,17 +133,17 @@ async function build<E extends UrlEvent>(options: SitemapOptions<E>, event: E, o
     size += length;
     if (index === wanted) chunks.push(block);
   };
+  // The first entry for a page wins: a static route, then the first dynamic entry with the same route and path.
   const seen = new Set<string>();
-  for (const path of staticPaths(options.routes)) {
-    seen.add(path);
-    for (const block of blocksOf(options.routes, origin, { path })) add(block);
-  }
-  if (options.entries) {
-    for await (const entry of options.entries(event)) {
-      if (seen.has(entry?.path)) continue;
-      for (const block of blocksOf(options.routes, origin, entry)) add(block);
-    }
-  }
+  const emit = (entry: SitemapEntry) => {
+    const match = matchEntry(options.routes, entry);
+    const key = keyOf(match);
+    if (seen.has(key)) return;
+    seen.add(key);
+    for (const block of blocksOf(options.routes, origin, entry, match)) add(block);
+  };
+  for (const path of staticPaths(options.routes)) emit({ path });
+  if (options.entries) for await (const entry of options.entries(event)) emit(entry);
   if (index > 0) part ??= close();
   return { total: index, part: part === undefined ? undefined : `${header}${part}${footer}` };
 }

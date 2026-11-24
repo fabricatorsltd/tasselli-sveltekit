@@ -40,6 +40,21 @@ test('an outline with an unknown route, or a missing message, fails loudly', asy
   assert.throws(() => llmsHandler({ routes, origin: 'https://app.example', outline: missing })({ url: new URL('https://app.example/de/llms.txt') }), /produced no text/);
 });
 
+test('llms.txt answers 404 at a path that is not one of its paths, such as an unknown locale', async () => {
+  for (const path of ['/xx/llms.txt', '/en/x/llms.txt', '/llms.txt/']) {
+    const response = await get(path);
+    assert.strictEqual(response.status, 404, path);
+    assert.strictEqual(response.headers.get('cache-control'), 'private, no-store');
+  }
+});
+
+test('a link whose parameters hold a dot segment fails instead of naming a private URL', async () => {
+  for (const rest of ['../../account', 'a/..', '.', ['x', '..']]) {
+    const dotted = { ...outline, sections: [{ title: outline.title, links: [{ route: 'doc', params: { rest }, title: outline.title }] }] };
+    assert.throws(() => llmsHandler({ routes, origin: 'https://app.example', outline: dotted })({ url: new URL('https://app.example/llms.txt') }), /dot segment/, String(rest));
+  }
+});
+
 test('markdown alternates name the .md rendition of a page', async () => {
   assert.deepEqual(markdownAlternate('/en/docs/setup'), { rel: 'alternate', type: 'text/markdown', href: '/en/docs/setup.md' });
   assert.strictEqual(markdownAlternate('/en/docs/setup/', 'https://app.example').href, 'https://app.example/en/docs/setup.md');
