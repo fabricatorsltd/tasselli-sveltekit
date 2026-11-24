@@ -193,6 +193,7 @@ backend. Default `cookiePrefix` is `__Host-foundation-`.
 - A cookie is sent only to paths under its `Path`.
 - A changed client binding drops the CSRF token and a held step-up proof. Foundation writes the client cookie anew
   with every grant; only a login rotates the binding in it, so the client cookie of a refresh answer changes nothing.
+  The strategy tracks the binding as a random `bindingId`, renewed only on a real change, and `binding()` returns it.
 - While a backend cookie has no expiry (a login with `persistent: false`), the context cookie is a browser-session
   cookie too, so the session ends with the browser.
 - `paths` renames any of `context`, `login`, `refresh`, `logout`, `revokeAll`, `revokeOthers`, `elevate` and

@@ -116,7 +116,8 @@ guesses), and lives 10 minutes (at most 32 per browser; `receipts: { lifetimeMs,
 - A refusal below 500 removes the receipt, so the same id can run again.
 - A success keeps the answer and the digest of the backend binding. A retry replays it without calling the backend;
   for a signed-in operation only while the person is still signed in (else 401 `Bff.SignInRequired`) and on the same
-  binding (else 409 `Bff.BindingChanged`).
+  binding (else 409 `Bff.BindingChanged`). The binding is the strategy's stable id, so a refresh that reseals the
+  client cookie does not count as a change.
 - One-time answers (TOTP enrollment secrets, recovery codes) are never stored; a retry answers 409
   `Bff.OneTimeResponseAlreadyDelivered`.
 - Sign-in and every end of a session clear the receipts.

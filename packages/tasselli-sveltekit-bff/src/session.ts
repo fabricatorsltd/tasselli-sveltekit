@@ -59,8 +59,8 @@ export interface SessionStrategy {
   bindingRejected(error: AppError): boolean;
   inspect(event: RequestEvent, context: KitContext<unknown>): SessionFacts;
   /**
-   * A value that changes exactly when the backend binding changes (the client cookie for Foundation), or null without
-   * one. The ceremonies keep its digest with a receipt, so a replay under another binding is refused.
+   * A value that changes exactly when the backend binding changes (for Foundation a random id renewed when a login or a
+   * new binding replaces the client cookie, not when a refresh reseals it), or null without one. The ceremonies keep its digest with a receipt, so a replay under another binding is refused.
    */
   binding?(event: RequestEvent, context: KitContext<unknown>): string | null;
   /** Forgets the backend session: its credentials only (an expired session), or everything including the binding. */
@@ -199,7 +199,13 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
       context.cookies = jar;
       // Foundation writes the client cookie anew with every grant, but only a login rotates the binding inside it;
       // a refresh keeps it (SessionHttpTransport.WriteGrant, InteractiveSessionService.RefreshAsync).
-      return { bindingChanged: path !== paths.refresh && before !== jar[names.client]?.value };
+      const after = jar[names.client]?.value;
+      const bindingChanged = path !== paths.refresh && before !== after;
+      if (bindingChanged) {
+        if (after) context.bindingId = randomToken();
+        else delete context.bindingId;
+      }
+      return { bindingChanged };
     },
     bindingRejected(error: AppError) {
       return error.status === 403 && error.code === 'Authentication.ClientRejected';
@@ -209,11 +215,14 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
       return { bound: !!context.cookies[names.client], refreshable: !!context.cookies[names.refresh], accessExpiresAt: access ? (access.expiresAt ?? Infinity) : null };
     },
     binding(_event: RequestEvent, context: KitContext<unknown>) {
-      return context.cookies[names.client]?.value ?? null;
+      // The client cookie value changes with every grant, so the binding is a stable id renewed only on a real change.
+      if (!context.cookies[names.client]) return null;
+      return (context.bindingId ??= randomToken());
     },
     forget(_event: RequestEvent, context: KitContext<unknown>, scope: 'credentials' | 'all') {
       if (scope === 'all') {
         context.cookies = {};
+        delete context.bindingId;
         return;
       }
       for (const name of [names.access, names.refresh, names.context]) delete context.cookies[name];

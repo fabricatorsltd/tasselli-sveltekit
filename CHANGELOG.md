@@ -32,7 +32,8 @@ revocation only through `revokeAll` and `revokeOthers` of `/elevation`. `createT
 The context layer stores a context only when it changed and sets the cookie of a new browser only then, or when its
 CSRF token is handed out. The synchronizer token is no longer stored: `KitContext.csrf` is gone and
 `ContextLayer.csrfToken(event, context)` derives it as an HMAC of the browser id under a subkey of the state key, so
-a state read stores nothing and every rotation changes the token. `KitContext` gains `loginStep` and `requestSalt`.
+a state read stores nothing and every rotation changes the token. `KitContext` gains `loginStep`, `requestSalt` and `bindingId` (the binding a receipt is checked against, kept when a
+refresh reseals the client cookie).
 The layer renews the lifetime on rotation and makes the context cookie a browser-session cookie while a
 backend cookie has no expiry; `ContextLayer.matchesCsrf` is new. The file store walks its whole directory when it
 prunes, keeps an instance token in its lock, takes over the lock of its own process id after a crash, replaces a

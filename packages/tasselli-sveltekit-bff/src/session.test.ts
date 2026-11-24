@@ -235,8 +235,11 @@ test('a changed client binding drops the CSRF token and a held proof', async () 
   await run(async (context, event) => {
     signedInJar(context);
     context.stepUp = { token: 'proof', expiresAt: Date.now() + 60_000 };
+    const before = session.strategy.binding?.(event, context);
+    assert.isString(before);
     await session.upstream(event, context, '/orders', { method: 'POST', body: {} });
     assert.strictEqual(context.cookies[`${prefix}client`]?.value, 'binding-2');
+    assert.notStrictEqual(session.strategy.binding?.(event, context), before);
     assert.isUndefined(context.backendCsrf);
     assert.isUndefined(context.backendCsrfAt);
     assert.isUndefined(context.stepUp);
@@ -751,8 +754,10 @@ test('a refresh rewrites the client cookie but keeps the binding: the CSRF token
   await run(async (context, event) => {
     signedInJar(context, Date.now() - 1);
     context.stepUp = { token: 'proof', expiresAt: Date.now() + 60_000 };
+    const before = session.strategy.binding?.(event, context);
     await session.authenticatedUpstream(event, context, '/orders', { method: 'POST', body: {} });
     assert.strictEqual(context.cookies[`${prefix}client`]?.value, 'binding-rewritten');
+    assert.strictEqual(session.strategy.binding?.(event, context), before, 'the binding id survives the resealed cookie');
     assert.strictEqual(context.stepUp?.token, 'proof');
     assert.strictEqual(context.backendCsrf, 'csrf-r');
   });

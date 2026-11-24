@@ -450,13 +450,30 @@ test('a replay of a signed-in write needs the session and the same binding', asy
   assert.deepEqual(first.body.value, { restrictionLifted: false, otherSessionsRevoked: true });
   const replay = await op('/password/change', body, { requestId: 'browser-request-0005' });
   assert.deepEqual(replay.body.value, first.body.value);
-  await withContext((context) => void (context.cookies[`${prefix}client`]!.value = 'binding-other'));
+  await withContext((context) => void (context.bindingId = 'another-binding'));
   const moved = await op('/password/change', body, { requestId: 'browser-request-0005' });
   assert.deepEqual([moved.body.code, moved.status], ['Bff.BindingChanged', 409]);
   await withContext((context) => void (context.cookies = {}));
   const gone = await op('/password/change', body, { requestId: 'browser-request-0005' });
   assert.deepEqual([gone.body.code, gone.status], ['Bff.SignInRequired', 401]);
   assert.strictEqual(calls().filter((call) => call === 'POST /auth/identity/password').length, 1);
+});
+
+test('a replay after a refresh that rewrites the client cookie answers the stored outcome', async () => {
+  const refreshed = withCookies(foundationSessionGrant({ csrfToken: 'csrf-r' }), foundationGrantCookies({ client: 'binding-resealed' }));
+  const { op, withContext, calls } = setup({
+    'POST /auth/identity/password': [foundationSuccessResponse({ restrictionLifted: false, otherSessionsRevoked: true })],
+    'POST /auth/session/browser/refresh': [refreshed],
+    'GET /auth/identity/state': [stateAnswer(), foundationErrorResponse('Authentication.InvalidSession', { status: 401 }), stateAnswer()],
+  });
+  await withContext(signedIn);
+  const body = { currentPassword: 'old', newPassword: 'new' };
+  const first = await op('/password/change', body, { requestId: 'browser-request-0006' });
+  assert.strictEqual(first.status, 200);
+  const replay = await op('/password/change', body, { requestId: 'browser-request-0006' });
+  assert.deepEqual([replay.status, replay.body.value], [200, first.body.value]);
+  assert.strictEqual(await withContext((context) => context.cookies[`${prefix}client`]?.value), 'binding-resealed');
+  assert.deepEqual(calls(), ['POST /auth/identity/password', 'GET /auth/identity/state', 'GET /auth/identity/state', 'POST /auth/session/browser/refresh', 'GET /auth/identity/state']);
 });
 
 test('reads answer the state and the value', async () => {

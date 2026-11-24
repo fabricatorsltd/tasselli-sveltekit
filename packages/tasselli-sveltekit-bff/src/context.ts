@@ -45,6 +45,8 @@ export interface KitContext<Product = unknown> {
   expiresAt: number;
   /** Backend session cookies, never sent to the browser. */
   cookies: Record<string, BackendCookie>;
+  /** Random id of the backend binding held in `cookies`; renewed when the binding changes, kept across a refresh. */
+  bindingId?: string;
   backendCsrf?: string;
   backendCsrfAt?: number;
   pending?: Record<string, unknown> & { kind: string; expiresAt: number };
