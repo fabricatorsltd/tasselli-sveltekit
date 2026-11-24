@@ -27,7 +27,7 @@ Lighthouse only when `runLighthouse` runs, so importing the checks needs nothing
 | `robots.txt` | Matches the configured `aiCrawlers` for every token in the dated table (`checkRobotsTxt`) | Only `/api/` disallowed, no private route listed |
 | Build check | No page or layout module of a public route sets `ssr = false` (`findSsrDisabledPublicRoutes`) | Not applicable |
 | Crawl | Every public route and sitemap URL is reachable through `<a href>` from `/`, without JavaScript (`crawl`, `checkReachable`) | Not applicable |
-| Redirects | Previous slugs and unprefixed paths answer 308 to the expected URL (`checkRedirects`) | Not applicable |
+| Redirects | Previous slugs answer 308 and unprefixed paths 307 to the expected URL (`checkRedirects`, `status` per redirect, default 308) | Not applicable |
 
 Each check returns a list of problems; an empty list passes. `expectNoProblems(problems)` throws one error with all
 of them for a script that has no test framework. TBT is the lab proxy for INP, which only a field measurement has:
@@ -69,7 +69,9 @@ export default defineConfig<LighthouseFixtures, LighthouseWorkerFixtures>({
 Run the adapter build (`vite build`, then `node build/index.js`), not a dev server: the dev server has different
 caching, CSP and asset behavior. `test` from `/seo-checks/playwright` is Playwright's `test` plus `audit(url)`, which
 runs Lighthouse (SEO and performance, mobile profile) in a Chromium it launches with a debugging port;
-`lighthouseAvailable()` tells a spec to skip when the package is missing.
+`lighthouseAvailable()` tells a spec to skip when the package is missing; in CI, fail instead of skipping (the fixture
+throws when `process.env.CI` is set), so the budgets cannot go unchecked. Playwright needs its Chromium:
+`npx playwright install chromium` once per machine.
 
 Pages are checked at `http://app.example/...` while their canonical URLs say `https://app.example/...`: Lighthouse
 compares the canonical with the page only for the common mistakes (cross-language and root canonicals), not the

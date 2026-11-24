@@ -67,8 +67,9 @@ npm run verify           # all of the above (CI runs test:seo in its own job)
 npm run test:contract    # the BFF against a real Foundation 0.28.0 host (.NET 10 SDK; see docs/content/testing.md)
 ```
 
-`npm run test:seo` drives Chromium through Playwright: run `npx playwright install chromium` once. Lighthouse is
-pinned to 12.8.2 because version 13 needs Node 22.19 and the Kit supports 22.17.
+`npm run test:seo` drives Chromium through Playwright: run `npx playwright install chromium` once per machine before
+`npm run test:seo` or `npm run verify`. Locally a missing Lighthouse skips its tests; in CI it fails them. Lighthouse
+is pinned to 12.8.2 because version 13 needs Node 22.19 and the Kit supports 22.17.
 
 The consumer fixtures compile the built packages (run `npm run build` first) with a Vite plugin (`scripts/runtime-guard.mjs`) that fails the build when a Kit runtime
 module imports a Node built-in.

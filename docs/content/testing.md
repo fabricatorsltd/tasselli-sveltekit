@@ -24,7 +24,8 @@ event.responseHeaders; // headers passed to setHeaders
 ```
 
 `event.fetch` throws unless you pass `fetch`, because backend calls go through the send port. The default client
-address is `203.0.113.10`.
+address is `203.0.113.10`. `event.route.id` is `null` unless you pass `routeId`; the route policy treats an unknown route
+as private, so give a public page's event the id of its route (`routeId: '/(public)/pricing'`).
 
 ## The send port
 

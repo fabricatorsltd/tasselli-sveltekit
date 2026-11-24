@@ -68,7 +68,10 @@ export const handle = createHandle({
 
 `event.locals.accessibility` is the product's: the preferences it read for this request, usually the saved account
 record read in the root layout's server load (the load has finished before the first HTML chunk is transformed, and
-`pageMarkup` runs once per page). `app.html` needs `%kit.attributes%` on `<html>` and `%kit.head%` before
+`pageMarkup` runs once per page). On a public route `pageMarkup` gets a view of the URL alone: `locals` holds only
+`presentation` and `cookies` is empty, so `event.locals.accessibility` is undefined, `accessibilityMarkup` renders the
+defaults and the page is the same for every visitor. The person's preferences reach a public page after hydration,
+from the applier. The second argument, `{ visibility }`, says which case it is. `app.html` needs `%kit.attributes%` on `<html>` and `%kit.head%` before
 `%sveltekit.head%` (see [hooks](hooks.md#what-the-handle-does)).
 
 | Result | Content |

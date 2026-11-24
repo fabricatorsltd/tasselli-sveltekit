@@ -43,24 +43,38 @@ Public routes are matched with the locale prefix and the translated slug of that
 German calls the page `preise`. Slugs are validated at definition (lowercase URL-safe segments, present in every locale,
 no collision per locale, aliases never shadow a route).
 
+A request is public only when SvelteKit serves it with the matched public pattern: `routePolicy(routes, event)` compares
+`event.route.id` (route groups ignored) and treats an unknown route as private, `seo()` takes the load event, and
+`publicRedirect` takes `route`. `reroute` maps aliases too. Dot segments are never public, and the sitemap and
+`llms.txt` check every URL they emit. `slugMapCheck` reports a public pattern that covers a reserved private path
+through a dynamic segment. `reportWebVitals` takes an `include(path)` filter. `llmsHandler` answers 404 outside
+`llmsPaths`.
+
 ### @fabricatorsltd/tasselli-sveltekit-bff
 
 - `createHandle` renders a public route from its URL alone: the locale is the URL prefix, the zone the configured
   default, no cookie or `Accept-Language` is read, and `Vary` carries neither. A public response without its own
   `Cache-Control` gets `publicCacheControl` (default `private, max-age=60`) instead of `private, no-store`; a public
   response that sets a cookie, and every public 4xx and 5xx, stays `private, no-store`.
-- In a localized table the handle answers the public redirects: an unprefixed public path (308, `Cache-Control:
-  private`, `Vary: Accept-Language, Cookie`) and a previous slug (308, cacheable).
+- In a localized table the handle answers the public redirects: an unprefixed public path (307, `Cache-Control:
+  private, no-cache`, `Vary: Accept-Language, Cookie`) and a previous slug (308, cacheable), each only when the route
+  serving the request is the public pattern.
+- `pageMarkup(event, { visibility })`: on a public route the event is a view of the URL alone (no cookies, request
+  headers or platform). With Paraglide, a public route's middleware gets the request without `Cookie` and
+  `Accept-Language`, and an answer of the middleware itself is `private, no-store` and varies on both.
+- A public response with a CSP nonce and a shared-cacheable `Cache-Control` is sent `private, no-store` and logged.
 - The 421, 503 and 500 answers the handle produces itself are `noindex` on every path, public ones included.
 
 Migration note: a route declared public no longer sees the locale cookie, the zone cookie or `Accept-Language`; give such
-a page its locale in the URL (`defineRoutes({ localized })`) or leave it private.
+a page its locale in the URL (`defineRoutes({ localized })`) or leave it private. Declare each public pattern as the id
+of the route that serves it, matcher included (`/items/[id=int]`), and pass the request or load event to `routePolicy`,
+not `event.url`. Unit tests that build events with `requestEvent` set `routeId` for a public page.
 
 ### @fabricatorsltd/tasselli-sveltekit-tools
 
 - `/seo-checks`: `createSiteClient`, `parsePage`, `checkPublicPage`, `checkPrivateResponse`, `checkNoCookie`,
   `checkNoLeak`, `checkRobotsTxt`, `parseSitemap`, `checkSitemap`, `checkHreflangReciprocity`, `crawl`,
-  `checkReachable`, `checkRedirects`, `findSsrDisabledPublicRoutes`, `checkPerformanceBudgets`, `checkLighthousePublic`, `checkLighthousePrivate`,
+  `checkReachable`, `checkRedirects` (with a `status` per redirect, default 308), `findSsrDisabledPublicRoutes`, `checkPerformanceBudgets`, `checkLighthousePublic`, `checkLighthousePrivate`,
   `runLighthouse`, `expectNoProblems`.
 - `/seo-checks/playwright`: `test` with the `audit` fixture and the `lighthouseArgs` option, `lighthouseAvailable`.
 - Optional peers: `@playwright/test`, `lighthouse`.

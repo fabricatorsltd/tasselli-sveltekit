@@ -27,19 +27,25 @@ export const publicRoutes = defineRoutes({
 | Option | Default | Rule |
 | --- | --- | --- |
 | `default` | `'private'` | The only accepted value: an unlisted page is never indexed |
-| `public` | none | Strings or `{ id, path, slug, aliases }` entries (translated slugs are in [public pages](public-pages.md)). Paths use SvelteKit route syntax: literal segments, `[param]`, `[[optional]]`, `[...rest]`, matchers (`[id=int]`, which are not run: any segment matches), parameters inside a segment (`x-[a]-[b]`) and escapes (`[x+3a]`); route groups such as `(marketing)` are ignored, so a route id can be used as is |
-| `localized` | off | `{ locales, baseLocale }`: a public URL must start with one of them; an unprefixed URL is private (and answers 308 through `publicRedirect`). `baseLocale` (default: the first locale) is the `x-default` |
-| `assets` | none | Exact paths of machine-readable files (`/robots.txt`, `/sitemap.xml`, `/llms.txt`): public, never localized, not in the sitemap |
+| `public` | none | Strings or `{ id, path, slug, aliases }` entries (translated slugs are in [public pages](public-pages.md)). Each path is the id of the route that serves the page, in SvelteKit route syntax: literal segments, `[param]`, `[[optional]]`, `[...rest]`, matchers (`[id=int]`), parameters inside a segment (`x-[a]-[b]`) and escapes (`[x+3a]`); route groups such as `(marketing)` are ignored on both sides, so a route id can be used as is |
+| `localized` | off | `{ locales, baseLocale }`: a public URL must start with one of them; an unprefixed URL is private (and answers 307 through `publicRedirect`). `baseLocale` (default: the first locale) is the `x-default` |
+| `assets` | none | Exact paths of machine-readable files (`/robots.txt`, `/sitemap.xml`, `/llms.txt`): public when the route serving them can serve that exact path and is not a catch-all, never localized, not in the sitemap |
 | `apiBase` | `/api` | Always private, even under a catch-all public pattern, and the only path `robots.txt` disallows |
 
 Invalid patterns, duplicate patterns or ids, malformed locales, a bad or colliding slug or an API base throw when
 `defineRoutes` runs, so a mistake fails at startup.
 
-`routePolicy(routes, event)` returns `{ visibility, route, id, locale, alias, rest }` for a request (it also accepts a `URL` or a
-path). The path is decoded the way SvelteKit decodes it before routing, so `/%61pi/state` counts as `/api/state`;
-a path that does not decode is private. Matching is case-sensitive, a trailing slash is ignored, and a path with an
-empty segment (`//pricing`) is private. `matchPublicPath(routes, path)` matches a path in route space (no locale
-prefix, untranslated), which is what a sitemap entry is; `slugMapCheck(routes, { reserved })` re-checks the slug map.
+`routePolicy(routes, event)` returns `{ visibility, route, id, locale, alias, rest }` for a request. The path is
+decoded the way SvelteKit decodes it before routing, so `/%61pi/state` counts as `/api/state`; a path that does not
+decode is private. Matching is case-sensitive, a trailing slash is ignored, and a path with an empty segment
+(`//pricing`) or a dot segment (`.`, `..`, raw or percent-encoded) is private. Then the route decides: the event's
+`route.id`, which SvelteKit sets after `reroute` and before `handle`, must be the matched pattern (groups ignored), or
+the request is private. A private route more specific than a public pattern (`/blog/new` next to `/blog/[slug]`), a
+matcher that refuses the segment and an unknown route (`null`) all give private. A load event carries the route too.
+With a `URL` or a path instead of an event, `routePolicy` describes the URL's shape only, which is what `reroute` and
+the sitemap need; do not use that form to decide a request. `matchPublicPath(routes, path)` matches a path in route
+space (no locale prefix, untranslated), which is what a sitemap entry is; `slugMapCheck(routes, { reserved })`
+re-checks the slug map and reports a public pattern that covers one of the product's private paths.
 
 ## Apply it to every response
 

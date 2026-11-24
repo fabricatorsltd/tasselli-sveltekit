@@ -68,3 +68,12 @@ is safe to delete.
 
 The BFF context file store has its own lock, `store.lock`, with the same `replaceStale` option and a takeover after
 a crash of the same process id; see [the context store](session.md#the-context-store).
+
+## Browser checks
+
+The [SEO checks](seo-checks.md) drive Chromium through Playwright. Install the browser once per machine before running
+them locally, or before `npm run verify` in the Kit repository:
+
+```sh
+npx playwright install chromium
+```

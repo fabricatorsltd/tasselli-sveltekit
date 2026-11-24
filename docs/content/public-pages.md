@@ -45,17 +45,27 @@ export const routes = defineRoutes({
   alive.
 - `assets` names exact paths served to everyone that are not pages: `robots.txt`, the sitemap, `llms.txt` (use
   `llmsPaths(routes)` to list them). They are public, so they carry no `X-Robots-Tag`, and they never appear in the
-  sitemap. Forgetting one only leaves it `noindex`.
+  sitemap. Forgetting one only leaves it `noindex`. An asset request is public only when the route that serves it can
+  serve that exact path and is not a catch-all (`/[locale]/llms.txt` serves `/de/llms.txt`; `/[...rest]` does not).
+- Each pattern is the id of the route that serves the page (route groups ignored on both sides): a request is public
+  only when SvelteKit serves it with that route. A more specific private route keeps its URLs private
+  (`src/routes/blog/new` next to `(public)/blog/[slug]`: `/en/blog/new` is rerouted to `/blog/new` and served by the
+  private page), and so does a matcher that refuses the segment (`/en/items/abc` for `/items/[id=int]` reaches no
+  route). Write the matcher in the pattern as it is in the route id: `/items/[id]` is another route.
 
 The slug rules are checked when `defineRoutes` runs, so a mistake fails at startup: lowercase letters, digits and
 single hyphens; no slug missing in a locale (a catalog that lacks the key returns the key, which is not a slug); no
 two routes with the same slug and the same rest of the path in one locale; no alias that equals a current slug.
-`slugMapCheck(routes, { reserved: ['/login', '/account'] })` runs the check again and adds the product's private
-paths, which no slug may start with; call it from a unit test.
+`slugMapCheck(routes, { reserved: ['/login', '/account', '/blog/new'] })` runs the check again and adds the product's
+private paths, which no public pattern may cover: not a slug, and not a dynamic segment either (`/[page]` covers
+`/login`, `/blog/[slug]` covers `/blog/new`); call it from a unit test. A matcher is not run there, so
+`/items/[id=int]` is reported for `/items/new`. A reported private path still stays private at runtime, because the
+route that serves it decides; the check tells you the URL spaces overlap.
 
 `routePolicy(routes, event)` matches the path after the locale against that locale's slugs only. `/de/pricing` is
 private (and answers 404) when `pricing` is `preise` in German, and an unprefixed `/pricing` is private too: it is
-redirected, not rendered.
+redirected, not rendered. Pass the event, not `event.url`: with the URL alone it describes the URL's shape and does
+not know which route serves the request.
 
 ## Serve one untranslated route tree
 
@@ -66,11 +76,14 @@ Keep `src/routes/(public)/pricing/+page.svelte` untranslated and map the localiz
 import { reroute as rerouteLocalized } from '@fabricatorsltd/tasselli-sveltekit-seo/policy';
 import { routes } from './lib/routes';
 
-export const reroute = rerouteLocalized(routes); // /de/preise to /pricing, /de to /
+export const reroute = rerouteLocalized(routes); // /de/preise and the alias /de/preisliste to /pricing, /de to /
 ```
 
 Paraglide compiles one runtime with one strategy list, so list `url` first, with `urlPatterns` for the public
-paths, then the product's strategies for private routes (cookie, `preferredLanguage`, base locale). If the product
+paths, then the product's strategies for private routes (cookie, `preferredLanguage`, base locale). On a public route
+`createHandle` gives the Paraglide middleware a copy of the request without `Cookie` and `Accept-Language`, so the
+locale Paraglide sets for the render comes from the URL; with another strategy first it falls back to the base locale
+on public pages, while the page itself (`lang`, `Content-Language`, `seo()`) follows the URL prefix. If the product
 runs Paraglide, `reroute` can also be `deLocalizeUrl`; the Kit's function needs no Paraglide and covers translated
 slugs. Hand-writing the `urlPatterns` entries from the route table (`localizedPath(routes, id, locale)` per
 locale) keeps them in step with the table. `event.url` stays the localized URL in `handle` and in loads, which is
@@ -83,16 +96,27 @@ what `seo()` reads.
 - The locale is the URL prefix; the zone is the configured default. Neither the locale cookie nor the zone cookie
   nor `Accept-Language` is read, and `Cookie` and `Accept-Language` are not added to `Vary`, so a shared cache never
   serves one visitor's language to another. The `presentation.sources` option does not apply.
+- With `paraglide`, the middleware gets the request without `Cookie` and `Accept-Language`, and the render gets that
+  request too. An answer the middleware gives itself (a locale redirect) is `private, no-store` and varies on
+  `Cookie` and `Accept-Language`, on a public path as on a private one.
+- `pageMarkup` gets a view of the URL alone: `url`, `params`, `route` and `locals.presentation`. `cookies` is empty,
+  `request` carries no header, `platform` is undefined (on Workers it holds the visitor's `cf` data), and
+  `getClientAddress`, `fetch`, `setHeaders` and cookie writes throw. Its second argument says `{ visibility }`.
 - A response without its own `Cache-Control` gets `publicCacheControl` (default `private, max-age=60`): a dynamic
   page carries a fresh CSP nonce, which a shared cache must not reuse. Prerendered pages are served by the adapter
   before the handle, so give them `public, max-age=..., stale-while-revalidate=...` at the adapter or the proxy.
 - A public response that sets a cookie, and every 4xx and 5xx, is `private, no-store` and logged. The handle does not
   remove the cookie: the leak and cookie tests exist to find the code that set it.
-- An unprefixed public path (`/pricing`) answers 308 to its localized URL, in the locale from the locale cookie or
-  `Accept-Language`, with `Cache-Control: private` and `Vary: Accept-Language, Cookie`. This is the only public
-  response that depends on them. A previous slug (`/de/preisliste`) answers 308 to the current URL, keeping the rest
-  of the path and the query, and may be cached. Both are `publicRedirect(routes, { url, cookie, acceptLanguage })`,
-  which a product without `createHandle` can call itself.
+- A public response whose `Content-Security-Policy` carries a nonce and whose `Cache-Control` would let a shared
+  cache store it (neither `private` nor `no-store`) is sent `private, no-store`, and the downgrade is logged: a stored
+  page would hand every visitor the same nonce.
+- An unprefixed public path (`/pricing`) answers 307 to its localized URL, in the locale from the locale cookie or
+  `Accept-Language`, with `Cache-Control: private, no-cache` and `Vary: Accept-Language, Cookie`. It is temporary
+  because the target depends on the visitor; this is the only public response that depends on them. A previous slug
+  (`/de/preisliste`) answers 308 to the current URL, keeping the rest of the path and the query, and may be cached.
+  Both are `publicRedirect(routes, { url, route, cookie, acceptLanguage })`, which a product without `createHandle`
+  can call itself with `route: event.route`. Neither is answered unless the route that serves the request is the
+  public pattern, so `/login` next to a public `/[page]` is never redirected; without `route` nothing is.
 - 421, 503 and a 500 the handle produces stay `noindex` even on a public path.
 
 A route group does not skip the root layout. A root `+layout.server.ts` that opens the session must return early for
@@ -100,9 +124,9 @@ public routes, or the document carries private data and the cookie is set on eve
 
 ```ts
 // src/routes/+layout.server.ts
-export const load: LayoutServerLoad = ({ locals, url }) => {
-  if (routePolicy(routes, url).visibility === 'public') return {};
-  return { user: locals.user ?? null };
+export const load: LayoutServerLoad = (event) => {
+  if (routePolicy(routes, event).visibility === 'public') return {};
+  return { user: event.locals.user ?? null };
 };
 ```
 
@@ -143,8 +167,10 @@ export const load = (event) => ({ seo: seo(routes, event, { origin: config(event
 `seo()` returns `{ origin, locale, canonical, alternates }`. `canonical` is the page's own localized URL, normalized,
 without query or fragment. `alternates` lists one URL per available locale, the page itself and `x-default`, all
 built from the same function, so every set is reciprocal. `options.locales` restricts the set to the locales the page
-exists in (a post that has no German version lists none); it must include the page's own locale. A private URL, an
-alias or a path no public route covers throws: those pages have no canonical.
+exists in (a post that has no German version lists none); a request in a locale outside it answers 404 (SvelteKit's
+`error(404)`, so `/head` needs `@sveltejs/kit`). A private URL, an alias, a path no public route covers or a request
+served by another route throws: those pages have no canonical. `seo()` takes the load event, which carries the route.
+A Markdown alternate must be a path on the site: `//host/x` or `/\host/x` throws.
 
 `<Seo>` reads `page.data.seo` (or its `data` prop) and renders, in order: `<title>`, `meta description`, canonical,
 one `link rel="alternate" hreflang` per locale and `x-default`, Open Graph (`og:type`, `og:title`,
@@ -186,7 +212,10 @@ export const GET = sitemapHandler<RequestEvent>({
 
 Every route without parameters is listed for every locale; `entries` adds the dynamic ones. An entry `path` is in
 route space (no locale prefix, untranslated), must match a public route (anything else throws, so a private path
-cannot be listed) and may restrict its `locales`. `lastmod` is a W3C date or a `Date`. Each `<url>` lists its whole
+cannot be listed) and may restrict its `locales`. A `.` or `..` segment, raw or percent-encoded, throws, and every URL
+is checked again after it is built, so no URL parser can resolve an entry into another page. The first entry for a
+page wins: a static route, then the first dynamic entry with the same route and path (`/blog/a`, `/blog/a/` and
+`/blog/%61` are one). `lastmod` is a W3C date or a `Date`. Each `<url>` lists its whole
 `hreflang` set as `xhtml:link` elements (`xmlns:xhtml` is declared). Above 50,000 URLs or 50 MB uncompressed
 (`maxUrls`, `maxBytes` lower the limits) the same URL serves a `sitemapindex` and the parts at `?part=1`, `?part=2`;
 a part out of range answers 404. Parts are cut by counting entries, so the callback must return the same list while
@@ -212,8 +241,10 @@ const llms = llmsHandler<RequestEvent>({
 ```
 
 Mount it at `/llms.txt` (base locale) and at `/<locale>/llms.txt` (that locale), for example `src/routes/llms.txt` and
-`src/routes/[locale]/llms.txt`. Links name public route ids with `params`, so a private page cannot be listed, and
-every text is a message function. The answer never depends on a cookie or `Accept-Language`. `llms.txt` is a
+`src/routes/[locale]/llms.txt`. Any other path, such as `/xx/llms.txt` for a locale the table does not have, answers
+404. Links name public route ids with `params`, so a private page cannot be listed; a parameter that is a `.` or `..`
+segment throws, and every link is checked again after it is built. Every text is a message function. The answer never
+depends on a cookie or `Accept-Language`. `llms.txt` is a
 community proposal, not a standard; treat it as optional output with no ranking promise. `markdownAlternate(path,
 origin)` returns the `link rel="alternate" type="text/markdown"` attributes of a page's `.md` rendition and
 `markdownResponse(markdown)` serves it; render both from the same source as the HTML so they cannot drift. Wiring the
@@ -224,13 +255,20 @@ origin)` returns the `link rel="alternate" type="text/markdown"` attributes of a
 ```ts
 // src/routes/(public)/+layout.svelte
 import { onMount } from 'svelte';
+import { page } from '$app/state';
+import { routePolicy } from '@fabricatorsltd/tasselli-sveltekit-seo/policy';
 import { reportWebVitals } from '@fabricatorsltd/tasselli-sveltekit-seo/vitals';
 
-onMount(() => void reportWebVitals({ endpoint: '/api/vitals', sampleRate: 0.25 }));
+const isPublic = () => routePolicy(routes, { url: page.url, route: page.route }).visibility === 'public';
+onMount(() => void reportWebVitals({ endpoint: '/api/vitals', sampleRate: 0.25, include: isPublic }));
 ```
 
 The reporter loads the optional `web-vitals` peer on demand and posts one JSON document per metric (`name`, `value`,
 `rating`, `delta`, `id`, `navigationType`, `path`) with `sendBeacon`, falling back to a keepalive `fetch` without
-credentials. The path has no query string or fragment. Report field LCP, INP and CLS at p75 (targets 2.5 s, 200 ms,
+credentials. The path has no query string or fragment. `sendBeacon` cannot omit credentials: with a same-origin
+endpoint it sends the visitor's cookies, so the endpoint must not tie a report to a session. INP and CLS are sent when
+the page is hidden, which can be after a client-side navigation to a private page, and the path is read then: pass
+`include` so a private path, which can hold an id, is never reported. Decide it from the current page's route, as
+above, not from the path alone: `/en/blog/new` has the shape of a public post and is served by a private page. Report field LCP, INP and CLS at p75 (targets 2.5 s, 200 ms,
 0.1). The Kit does not choose an analytics vendor: the endpoint is the product's, and it must be private and rate
 limited like any write. Failures are passed to `onError` and never thrown into the page.

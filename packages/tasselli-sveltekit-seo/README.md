@@ -7,7 +7,7 @@ Guides: https://github.com/fabricatorsltd/tasselli-sveltekit/blob/main/docs/cont
 https://github.com/fabricatorsltd/tasselli-sveltekit/blob/main/docs/content/public-pages.md
 
 - `/policy`: `defineRoutes` declares the public routes (everything else is private, the API base always);
-  `routePolicy(routes, event)` evaluates a request; `robotsHeaders` and `robotsMeta` give the `X-Robots-Tag` header
+  `routePolicy(routes, event)` evaluates a request, public only when `event.route.id` is the matched pattern; `robotsHeaders` and `robotsMeta` give the `X-Robots-Tag` header
   and the robots meta tag for private routes. Public routes may be `{ id, path, slug, aliases }` entries with
   translated slugs, `localized` adds the locale prefix, `assets` names machine-readable files.
   `localizedPath`, `alternates`, `negotiateLocale`, `publicRedirect` and `reroute` build and serve the localized URLs.
