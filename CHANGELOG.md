@@ -29,8 +29,11 @@ error answers included. `KitContext` gains `authReturnExpiresAt` (30 minutes). N
 revocation only through `revokeAll` and `revokeOthers` of `/elevation`. `createTransport` refuses `set-cookie` in
 `responseHeaders`.
 
-The context layer stores a context only when it changed or its CSRF token was read, sets the cookie of a new
-browser only then, renews the lifetime on rotation and makes the context cookie a browser-session cookie while a
+The context layer stores a context only when it changed and sets the cookie of a new browser only then, or when its
+CSRF token is handed out. The synchronizer token is no longer stored: `KitContext.csrf` is gone and
+`ContextLayer.csrfToken(event, context)` derives it as an HMAC of the browser id under a subkey of the state key, so
+a state read stores nothing and every rotation changes the token. `KitContext` gains `loginStep` and `requestSalt`.
+The layer renews the lifetime on rotation and makes the context cookie a browser-session cookie while a
 backend cookie has no expiry; `ContextLayer.matchesCsrf` is new. The file store walks its whole directory when it
 prunes, keeps an instance token in its lock, takes over the lock of its own process id after a crash, replaces a
 stale lock with `replaceStale` (an unreadable one once it is 10 seconds old), makes an existing directory private,
@@ -42,20 +45,23 @@ The ceremonies serve the Foundation 0.28 identity routes as BFF operations from 
 extend; every Foundation ceremony is on by default. Writes are admitted (Origin, `Sec-Fetch-Site`, `X-App-CSRF`,
 JSON, 64 KB, allowlisted fields, `X-App-Request-ID`) and leave receipts (`Bff.RequestConflict`,
 `Bff.OutcomeUnknown`, `Bff.OneTimeResponseAlreadyDelivered`, `Bff.BindingChanged`). Answers are
-`{ state, value }`; the state adds the synchronizer token `csrf` and `flowError`. New codes: `Bff.InvalidInput`,
+`{ state, value }`; the state adds the synchronizer token `csrf` and `flowError`. A login step keeps its backend
+request id in `loginStep` and runs again with it when its outcome is unknown; receipt and step digests are HMACs under
+a per-context salt. New codes: `Bff.InvalidInput`,
 `Bff.InvalidRequestId` (400), `Bff.MethodNotAllowed` (405), `Bff.FlowExpired`, `Bff.ChallengeExpired`,
 `Bff.ProviderUnavailable` (409), `Bff.InputTooLarge` (413), `Bff.JsonRequired` (415), `Bff.OidcCallbackRejected`
 (502). `createBff` composes the context layer, the session, step-up and the ceremonies and registers the ceremony
 routes. `SessionStrategy` gains the optional `binding`, implemented by `sealedContext`.
 
 Breaking: a backend redirect (3xx) now fails with 502 `Bff.InvalidBackendResponse` unless its route matcher sets
-`redirect: true`; then `UpstreamResult.location` carries the raw `Location`. `UpstreamOptions.onError` lets strategies
+`redirect: true`, before any strategy reads its cookies; then `UpstreamResult.location` carries the raw `Location`. `UpstreamOptions.onError` lets strategies
 read the body of a failure answer.
 
 ### @fabricatorsltd/tasselli-sveltekit-presentation
 
 `/client` adds `AuthState`, `AuthIdentity`, `OperationAnswer`, `SecondFactorMethod`, and `state()` and `operation()`
-on the client. `outcomeUnknown` is also true for 409 `Bff.OutcomeUnknown`.
+on the client; `operation` keeps its request id only across a network failure or a cut-off answer.
+`outcomeUnknown` is also true for 409 `Bff.OutcomeUnknown`.
 
 ## 0.1.0-pre.4 (unreleased)
 

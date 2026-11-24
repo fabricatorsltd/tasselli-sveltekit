@@ -44,6 +44,13 @@ its own routes. The configuration needs the store settings (`sealedContext: true
 
 ## The context store
 
+A context is stored only when it changed, so a request that only looks (a crawler, a health check, a state read)
+leaves no record. The synchronizer token the browser sends as `X-App-CSRF` is not stored at all:
+`layer.csrfToken(event, context)` derives it as an HMAC of the browser id under a subkey of `STATE_KEY`, so it
+changes whenever the id does (every sign-in and sign-out rotates it). For a new browser, handing out the token sets the
+context cookie with a fresh id and still writes no record. `admitWrite` compares the token against the one of the id
+the browser presented.
+
 `fileContextStore({ directory, pruneAfterMs, replaceStale })` (`/context/file-store`, Node only) keeps one sealed file
 per browser in a private directory (mode 0700, applied to an existing directory too) and deletes records not written
 for `pruneAfterMs` (31 days), walking the whole directory at most once an hour.
@@ -129,8 +136,9 @@ const outcome = await session.establishSession(event, context, value);
   staff member. Product code that applied the grant without it would keep that state under the old context id.
 - `completeSession(event, context)` exchanges the held proof at `/auth/session/browser/login`; after a failure it
   repeats with the same request id for 60 seconds, then answers 409 `Bff.LoginExpired`.
-- A sign-in drops the previous session's ceremony state (`loginRetry`, `pending`, `stepUp`, `elevatedUntil`,
-  `freshProof`, `enrollment`, `receipts`), moves the context to a new id and a new synchronizer token, then runs the
+- A sign-in drops the previous session's ceremony state (`loginRetry`, `loginStep`, `pending`, `stepUp`,
+  `elevatedUntil`, `freshProof`, `enrollment`, `receipts`), moves the context to a new id (and so a new synchronizer
+  token and a new digest salt), then runs the
   product's `signIn` hook. `preferredLocale` and `authReturn` stay. A signed-in answer that left no refresh cookie
   signs nobody in and answers 502 `Bff.InvalidBackendResponse`.
 - `signOut(event, context)` logs out upstream when there is a refresh cookie. A 401 or 403 answer means the backend
@@ -140,9 +148,9 @@ const outcome = await session.establishSession(event, context, value);
   a held proof in the step-up header under the same rules as `stepUpWrite`.
 - `endSession(event, context, reason)` forgets a session the backend ended elsewhere (`securityResetFinished`).
 
-Ending a session (`signOut`, `revokeAll`, `securityResetFinished`) drops every backend cookie and the CSRF token,
-`pending`, `enrollment`, `preferredLocale`, `stepUp`, `elevatedUntil`, `freshProof`, `loginRetry`, `refreshRetry`,
-`receipts` and `authReturn`, runs the product hook of the event and rotates the context.
+Ending a session (`signOut`, `revokeAll`, `securityResetFinished`) drops every backend cookie and the backend CSRF
+token, `pending`, `enrollment`, `preferredLocale`, `stepUp`, `elevatedUntil`, `freshProof`, `loginRetry`, `loginStep`,
+`refreshRetry`, `receipts` and `authReturn`, runs the product hook of the event and rotates the context.
 
 ## The authentication state
 

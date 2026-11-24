@@ -78,8 +78,10 @@ export const POST = bff.oidcCallback('google'); // Apple's form_post
 
 `getState` answers the [session state](session.md#the-authentication-state) with two members:
 
-- `csrf`: the context's synchronizer token, sent back as `X-App-CSRF` on every write. Reading the state stores the
-  context and sets its cookie, so the browser can write.
+- `csrf`: the synchronizer token, sent back as `X-App-CSRF` on every write. It is derived from the browser id and
+  never stored ([the context store](session.md#the-context-store)): a new browser that reads the state gets the
+  context cookie and a token, but no record until something real changes. A sign-in or sign-out changes the id and so
+  the token; the answer of that operation carries the new one.
 - `flowError`: the code of a flow that failed outside an operation (an OIDC callback), until the next login step,
   OIDC begin or `cancel`.
 
@@ -99,13 +101,17 @@ Nothing reaches the backend before all four pass.
 
 ### Receipts
 
-A receipt is keyed by the request id, the operation path and the SHA-256 of the raw body, and lives 10 minutes (at
-most 32 per browser; `receipts: { lifetimeMs, max }`).
+A receipt is keyed by the request id, the operation path and an HMAC-SHA-256 of the raw body under a random salt of
+the context (renewed with every rotation, so a stored digest of a body with a password cannot be checked against
+guesses), and lives 10 minutes (at most 32 per browser; `receipts: { lifetimeMs, max }`).
 
 - The same id with another path or body answers 409 `Bff.RequestConflict`.
 - The receipt is stored as unknown before the backend is called. A retry while it is unknown (the BFF stopped or the
-  backend failed with a 5xx) answers 409 `Bff.OutcomeUnknown`: the write may have happened, so the browser reads the
-  state instead of repeating it.
+  backend failed with a 5xx) of a login step that still holds its backend request id runs the step again with that
+  id: Foundation answers a repeated step id with the outcome of the first send, so nothing happens twice. Any other
+  retry while it is unknown answers 409 `Bff.OutcomeUnknown`: the write may have happened, so the browser reads the
+  state instead of repeating it. The presentation client sends a new request id after any answer of the BFF, so
+  after a 5xx the next try of the same login is a new request that reuses the held step id all the same.
 - A refusal below 500 removes the receipt, so the same id can run again.
 - A success keeps the answer and the digest of the backend binding. A retry replays it without calling the backend;
   for a signed-in operation only while the person is still signed in (else 401 `Bff.SignInRequired`) and on the same
@@ -155,10 +161,14 @@ Upstream paths are under `/auth/identity/`. `credential` is the WebAuthn respons
 
 ### Login steps
 
-- Each login step sends a 43-character backend `requestId`. It is kept, and checkpointed before the send, while the
-  same step is repeated (same operation and body): after a 5xx, a lost answer or 409 `Authentication.Conflict`
-  Foundation then replays the same outcome. Any other 4xx ends it. A passkey login completion gets a new id each
-  time and its challenge is spent before the send.
+- Each login step sends a 43-character backend `requestId`, held in `context.loginStep` (5 minutes) apart from the
+  legacy `loginRetry` of `completeSession`. It is kept, and checkpointed before the send, while the same step is
+  repeated (same operation and body): after a 5xx, a lost answer or 409 `Authentication.Conflict` Foundation then
+  replays the same outcome. Any other 4xx ends it. A sign-in, a second-factor answer, `cancel` and every end of a
+  session drop it. A held step does not stop `readState` or `call` from refreshing a lapsed session.
+- A passkey login completion gets a new id each time and its challenge is spent before the send (Foundation answers a
+  repeat with 400 `InvalidProof`). A second-factor passkey completion keeps its challenge with its step id until a
+  success or a refusal, because Foundation replays continuation and request id before it checks the challenge.
 - A second factor sends the continuation of the pending login (`context.pending`, `kind: 'second-factor'`); without
   one it answers 409 `Bff.FlowExpired` and sends nothing. 403 `Authentication.AccountBlocked` ends the pending login.
 - Every answer goes through `session.establishSession`: signed in, or a second factor required.
@@ -173,6 +183,11 @@ reauthentication hand the proof to `elevation.holdProof`: it never reaches the b
 through `elevation.stepUpWrite` with `fresh: true`, so a held proof travels once in the step-up header (Foundation
 accepts no elevation window for enrollment, removal, recovery codes or revocation). An enrollment sends it at begin
 only; its completion sends none.
+
+There is one challenge slot (`context.enrollment`) and one pending slot (`context.pending`, a second factor or an
+OIDC flow): starting a step-up drops an enrollment challenge in progress, and an OIDC login begin drops a pending
+second factor. A WebAuthn `credential` may be at most 16384 bytes of JSON, which holds a packed attestation with a
+certificate chain and every transport (about 5 KB).
 
 ## Restrict and extend the table
 
@@ -224,7 +239,11 @@ table): a GET with its query, or Apple's `application/x-www-form-urlencoded` POS
 cookies of the answer (continuation, intent and nonce deletions) go to the context, whose cookie is `SameSite=None`,
 so the cross-site POST finds it. The backend's redirect must name a local path, and the browser always goes to
 `oidc.returnPath`, never to the backend's `Location`. Any failure (no flow for this provider, a refused answer, a
-foreign location) is kept as `flowError` and the browser goes to `oidc.returnPath` all the same. That page finishes
+foreign location) is kept as `flowError` and the browser goes to `oidc.returnPath` all the same. Only a successful
+callback ends the pending flow; a failed one leaves it until it expires (5 minutes), so a callback request anyone can
+send cannot end a login in progress, and the real callback that follows clears `flowError`. The callback is sent
+straight through the transport with the backend cookies: never through the session's rebind and retry, so the
+provider's code is sent once. That page finishes
 with `/login/oidc/complete`. Add `providers.origins` to SvelteKit's `csrf.trustedOrigins` for the form_post.
 
 ## Errors added by the ceremonies
