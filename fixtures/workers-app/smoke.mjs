@@ -59,6 +59,7 @@ await withWorker({ FIXTURE_BFF_SECRET: 'fixture-secret-'.padEnd(40, 'x') }, asyn
 await withWorker({}, async (request) => {
   const response = await request('/health');
   assert.equal(response.status, 503);
+  assert.equal(response.headers.get('x-robots-tag'), 'noindex, nofollow', 'the 503 answer is private');
   const body = await response.json();
   assert.equal(body.code, 'Bff.InvalidConfiguration');
   assert.doesNotMatch(JSON.stringify(body), /FIXTURE_/, 'no configuration detail reaches the client');

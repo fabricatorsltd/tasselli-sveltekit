@@ -26,7 +26,7 @@ export const publicRoutes = defineRoutes({
 | Option | Default | Rule |
 | --- | --- | --- |
 | `default` | `'private'` | The only accepted value: an unlisted page is never indexed |
-| `public` | none | SvelteKit route syntax: literal segments, `[param]`, `[[optional]]`, `[...rest]`; route groups such as `(marketing)` are ignored, so a route id can be used as is |
+| `public` | none | SvelteKit route syntax: literal segments, `[param]`, `[[optional]]`, `[...rest]`, matchers (`[id=int]`, which are not run: any segment matches), parameters inside a segment (`x-[a]-[b]`) and escapes (`[x+3a]`); route groups such as `(marketing)` are ignored, so a route id can be used as is |
 | `localized` | off | `{ locales }`: a public URL must start with one of them; an unprefixed URL is private |
 | `apiBase` | `/api` | Always private, even under a catch-all public pattern, and the only path `robots.txt` disallows |
 
@@ -34,8 +34,9 @@ Invalid patterns, duplicate patterns, malformed locales or API base throw when `
 fails at startup.
 
 `routePolicy(routes, event)` returns `{ visibility, route, locale }` for a request (it also accepts a `URL` or a
-path). Paths are matched as sent and case-sensitively; a trailing slash is ignored, and a path with an empty segment
-(`//pricing`) is private.
+path). The path is decoded the way SvelteKit decodes it before routing, so `/%61pi/state` counts as `/api/state`;
+a path that does not decode is private. Matching is case-sensitive, a trailing slash is ignored, and a path with an
+empty segment (`//pricing`) is private.
 
 ## Apply it to every response
 
@@ -60,8 +61,9 @@ export const handle: Handle = async ({ event, resolve }) => {
 Put `%robots%` in the `<head>` of `src/app.html`. `robotsHeaders(policy)` returns `{ 'X-Robots-Tag': 'noindex,
 nofollow' }` for a private route and nothing for a public one; `robotsMeta(policy)` returns the meta tag or an empty
 string. The header also covers JSON and other non-HTML responses, which a meta tag cannot. Files in `static/` are
-served before the hook runs; add the header at the proxy if they need it. A later release applies the policy inside
-the Kit's `createHandle`.
+served before the hook runs; add the header at the proxy if they need it. Responses the hook does not produce
+itself, such as a 500 rendered after an unexpected error or `src/error.html`, are not covered by this snippet. A later
+release applies the policy inside the Kit's `createHandle`, including those.
 
 Private routes are deliberately not listed as `Disallow` in `robots.txt`: a crawler that may not fetch a page never
 sees its `noindex` and can still index the bare URL.
@@ -92,11 +94,14 @@ robotsHandler({ routes, aiCrawlers: { training: 'allow' } });                   
 robotsHandler({ routes, aiCrawlers: { overrides: { 'Google-Extended': 'allow', Bytespider: 'deny' } } }); // tokens
 ```
 
-A token override wins over its category and may name a token outside the dated table. Allowed tokens get the same
+A token override wins over its category, matches the table case-insensitively (as crawlers do) and may name a token
+outside the dated table. An unknown setting in `aiCrawlers` throws; `aiCrawlers` has no effect while the product has
+no public route. Allowed tokens get the same
 rules as `*` (only the API disallowed); denied tokens get `Disallow: /`. `sitemap` must be an absolute URL built from
 the configured public origin, never from the request `Host`. The text is built when the handler is created, so
 invalid options fail at startup; the response is `text/plain` with `Cache-Control: public, max-age=3600`.
-`robotsTxt(options)` returns the text without a handler.
+`robotsTxt(options)` returns the text without a handler. `Disallow: /api/` does not cover `/api` itself; the policy
+still marks it private.
 
 ## The AI crawler table
 

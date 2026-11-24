@@ -2,7 +2,10 @@ import { assert, test } from 'vitest';
 import { defineRoutes } from './policy.ts';
 import { aiAgents, robotsHandler, robotsTxt } from './robots.ts';
 
-/** The rule each user agent ends up with: the group that names it, else the * group. */
+/**
+ * The rules each user agent ends up with, as RFC 9309 reads them: tokens match case-insensitively and every group
+ * that names a token is merged.
+ */
 function groups(text: string): Map<string, string[]> {
   const result = new Map<string, string[]>();
   let agents: string[] = [];
@@ -12,9 +15,9 @@ function groups(text: string): Map<string, string[]> {
     const value = rest.join(':').trim();
     if (field === 'User-agent') {
       if (!collecting) agents = [];
-      agents.push(value);
+      agents.push(value.toLowerCase());
       collecting = true;
-      result.set(value, []);
+      if (!result.has(value.toLowerCase())) result.set(value.toLowerCase(), []);
     } else if (field === 'Allow' || field === 'Disallow') {
       collecting = false;
       for (const agent of agents) result.get(agent)!.push(`${field}: ${value}`);
@@ -36,7 +39,7 @@ test('public products get the default AI policy: training denied, search and use
   assert.deepEqual(rules.get('*'), ['Disallow: /api/']);
   for (const agent of aiAgents.agents) {
     const expected = agent.category === 'training' ? ['Disallow: /'] : ['Disallow: /api/'];
-    assert.deepEqual(rules.get(agent.token), expected, agent.token);
+    assert.deepEqual(rules.get(agent.token.toLowerCase()), expected, agent.token);
   }
   assert.include(text, `# AI crawlers, tokens checked on ${aiAgents.checked}`);
   assert.isTrue(text.endsWith('\nSitemap: https://app.example/sitemap.xml\n'));
@@ -50,11 +53,31 @@ test('categories and single tokens can be overridden, including tokens outside t
       aiCrawlers: { training: 'allow', userFetch: 'deny', overrides: { 'Google-Extended': 'deny', Bytespider: 'deny' } },
     }),
   );
-  assert.deepEqual(rules.get('GPTBot'), ['Disallow: /api/']);
-  assert.deepEqual(rules.get('Google-Extended'), ['Disallow: /'], 'a token override wins over its category');
-  assert.deepEqual(rules.get('ChatGPT-User'), ['Disallow: /']);
-  assert.deepEqual(rules.get('Bytespider'), ['Disallow: /']);
-  assert.deepEqual(rules.get('OAI-SearchBot'), ['Disallow: /api/']);
+  assert.deepEqual(rules.get('gptbot'), ['Disallow: /api/']);
+  assert.deepEqual(rules.get('google-extended'), ['Disallow: /'], 'a token override wins over its category');
+  assert.deepEqual(rules.get('chatgpt-user'), ['Disallow: /']);
+  assert.deepEqual(rules.get('bytespider'), ['Disallow: /']);
+  assert.deepEqual(rules.get('oai-searchbot'), ['Disallow: /api/']);
+});
+
+test('every token follows the configured category under any policy', () => {
+  const routes = defineRoutes({ public: ['/'] });
+  const values = ['allow', 'deny'] as const;
+  for (const training of values) for (const search of values) for (const userFetch of values) {
+    const policy = { training, search, userFetch };
+    const rules = groups(robotsTxt({ routes, aiCrawlers: policy }));
+    for (const agent of aiAgents.agents) {
+      const expected = policy[agent.category] === 'deny' ? ['Disallow: /'] : ['Disallow: /api/'];
+      assert.deepEqual(rules.get(agent.token.toLowerCase()), expected, `${agent.token} ${JSON.stringify(policy)}`);
+    }
+  }
+});
+
+test('overrides match the table case-insensitively, so a crawler sees one group', () => {
+  const text = robotsTxt({ routes: defineRoutes({ public: ['/'] }), aiCrawlers: { overrides: { gptbot: 'allow' } } });
+  assert.deepEqual(groups(text).get('gptbot'), ['Disallow: /api/']);
+  assert.strictEqual(text.match(/User-agent: gptbot/gi)?.length, 1);
+  assert.throws(() => robotsTxt({ routes: defineRoutes({ public: ['/'] }), aiCrawlers: { overrides: { GPTBot: 'allow', gptbot: 'deny' } } }), TypeError);
 });
 
 test('invalid options throw when the handler is created', () => {
@@ -63,6 +86,7 @@ test('invalid options throw when the handler is created', () => {
   assert.throws(() => robotsHandler({ routes, sitemap: 'ftp://app.example/s.xml' }), TypeError);
   assert.throws(() => robotsHandler({ routes, aiCrawlers: { training: 'block' as 'deny' } }), TypeError);
   assert.throws(() => robotsHandler({ routes, aiCrawlers: { overrides: { 'Bad Agent': 'deny' } } }), TypeError);
+  assert.throws(() => robotsHandler({ routes, aiCrawlers: { trainig: 'allow' } as never }), TypeError, /trainig/);
 });
 
 test('the handler answers plain text that caches', async () => {

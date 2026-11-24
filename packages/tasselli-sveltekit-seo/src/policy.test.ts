@@ -38,6 +38,46 @@ test('public patterns follow SvelteKit route syntax', () => {
   assert.strictEqual(routePolicy(routes, { url: new URL('https://app.example/pricing') }).route, '/pricing', 'a request event');
 });
 
+test('route ids with matchers, inline parameters, escapes and non-ASCII literals', () => {
+  const routes = defineRoutes({ public: ['/items/[id=int]', '/[[lang=locale]]/home', '/files/[...path=file]', '/x-[a]-[b]', '/a[x+3a]b', '/café'] });
+  const cases: [string, string | null][] = [
+    ['/items/42', '/items/[id=int]'],
+    ['/items/abc', '/items/[id=int]'],
+    ['/de/home', '/[[lang=locale]]/home'],
+    ['/home', '/[[lang=locale]]/home'],
+    ['/files/a/b.txt', '/files/[...path=file]'],
+    ['/x-one-two', '/x-[a]-[b]'],
+    ['/x-one', null],
+    ['/a:b', '/a[x+3a]b'],
+    ['/caf%C3%A9', '/café'],
+    ['/café', '/café'],
+  ];
+  for (const [path, route] of cases) assert.strictEqual(routePolicy(routes, path).route, route, path);
+});
+
+test('paths are decoded as SvelteKit decodes them; a path that does not decode is private', () => {
+  const routes = defineRoutes({ public: ['/[...rest]', '/[first]/state'] });
+  for (const path of ['/%61pi/state', '/%61%70%69', '/%61pi', new URL('http://x/%61pi/state').pathname]) {
+    assert.strictEqual(visibility(routes, path), 'private', path);
+  }
+  assert.strictEqual(visibility(routes, '/%E0%A4%A'), 'private', 'malformed escape');
+  assert.strictEqual(visibility(routes, '/%2561pi/state'), 'public', '%25 stays an escaped percent, as in SvelteKit');
+});
+
+test('no path under the API base and no unlisted path is ever public', () => {
+  const routes = defineRoutes({ public: ['/', '/pricing', '/[[lang]]/docs/[...rest]', '/x-[a]', '/[slug]/state'] });
+  const prefixes = ['/api', '/%61pi', '/%61%70%69', '/api/', '/api//', '/api/%2F', '/API'];
+  const tails = ['', '/', '/state', '/a/b', '/../x', '?x=1'];
+  for (const prefix of prefixes) {
+    for (const tail of tails) {
+      const path = new URL(`https://app.example${prefix}${tail}`).pathname;
+      const decoded = path.split('%25').map(decodeURI).join('%25');
+      if (decoded === '/api' || decoded.startsWith('/api/')) assert.strictEqual(visibility(routes, path), 'private', path);
+    }
+  }
+  for (const path of ['/account', '/pricing/x', '/x', '/x-', '//pricing', '/de/doc', '/state']) assert.strictEqual(visibility(routes, path), 'private', path);
+});
+
 test('the API base is always private, even under a catch-all public route', () => {
   const routes = defineRoutes({ public: ['/[...rest]'] });
   assert.strictEqual(visibility(routes, '/anything'), 'public');
@@ -60,7 +100,8 @@ test('invalid declarations throw at definition', () => {
     { public: ['pricing'] },
     { public: ['/a', '/a'] },
     { public: ['/blog/[slug'] },
-    { public: ['/x/pre[slug]'] },
+    { public: ['/x/[a b]'] },
+    { public: ['/x/(group)x'] },
     { default: 'public' as 'private' },
     { apiBase: 'api' },
     { apiBase: '/api/' },

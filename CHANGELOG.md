@@ -5,6 +5,10 @@ breaking minor release carries a migration note.
 
 ## 0.1.0-pre.3 (unreleased)
 
+Breaking: every package is renamed from `@fabricatorsltd/sveltekit-*` to `@fabricatorsltd/tasselli-sveltekit-*`, and
+the tools CLI from `sveltekit-tools` to `tasselli-sveltekit-tools` (options file
+`tasselli-sveltekit-tools.config.js`). No earlier version was published.
+
 ### @fabricatorsltd/tasselli-sveltekit-seo
 
 | Subpath | Runtime | Surface |
@@ -12,8 +16,10 @@ breaking minor release carries a migration note.
 | `/policy` | Workers-safe | `defineRoutes`, `routePolicy`, `robotsHeaders`, `robotsMeta`, `robotsDirective` |
 | `/robots` | Workers-safe | `robotsHandler`, `robotsTxt`, `aiAgents` (checked 2026-11-20), `defaultAiCrawlers` |
 
-Every route is private unless declared public; the API base (`/api`) is always private. `routePolicy` takes the
-route table as its first argument. `robotsMeta` is an addition for pages that render no `<Seo>` component yet.
+Every route is private unless declared public; the API base (`/api`, option `apiBase`) is always private, and paths
+are decoded as SvelteKit decodes them before matching. `routePolicy` takes the route
+table as its first argument; `localized` takes `{ locales }` instead of `true`; `robotsMeta`, `robotsDirective`,
+`robotsTxt` and `defaultAiCrawlers` are additions.
 General search crawlers (Googlebot, Applebot) are not in `aiAgents`: they follow the `*` group, so the `search`
 category cannot remove a site from web search.
 

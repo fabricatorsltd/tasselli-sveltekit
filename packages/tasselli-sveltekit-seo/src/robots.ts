@@ -45,7 +45,10 @@ export interface AiCrawlerPolicy {
   training?: CrawlerRule;
   search?: CrawlerRule;
   userFetch?: CrawlerRule;
-  /** Per-token rules; they win over the categories and may name tokens outside the dated table. */
+  /**
+   * Per-token rules; they win over the categories and may name tokens outside the dated table. Tokens match the
+   * table case-insensitively, as crawlers match them.
+   */
   overrides?: Readonly<Record<string, CrawlerRule>>;
 }
 
@@ -77,16 +80,24 @@ export function robotsTxt(options: RobotsOptions): string {
   const disallowApi = `Disallow: ${routes.apiBase}/`;
   const lines = ['User-agent: *', disallowApi];
 
+  for (const key of Object.keys(options.aiCrawlers ?? {})) {
+    if (!['training', 'search', 'userFetch', 'overrides'].includes(key)) throw new TypeError(`aiCrawlers.${key} is not a known setting.`);
+  }
   if (routes.public.length > 0) {
     const policy = { ...defaultAiCrawlers, ...options.aiCrawlers };
-    const rules = new Map<string, CrawlerRule>();
-    for (const agent of aiAgents.agents) rules.set(agent.token, rule(policy[agent.category], agent.category));
+    // Keyed by lower case: robots.txt matches user-agent tokens case-insensitively.
+    const rules = new Map<string, { token: string; rule: CrawlerRule }>();
+    for (const agent of aiAgents.agents) rules.set(agent.token.toLowerCase(), { token: agent.token, rule: rule(policy[agent.category], agent.category) });
+    const overridden = new Set<string>();
     for (const [token, value] of Object.entries(options.aiCrawlers?.overrides ?? {})) {
       if (!tokenPattern.test(token)) throw new TypeError(`"${token}" is not a valid user-agent token.`);
-      rules.set(token, rule(value, `overrides.${token}`));
+      const key = token.toLowerCase();
+      if (overridden.has(key)) throw new TypeError(`overrides name "${token}" twice, in different case.`);
+      overridden.add(key);
+      rules.set(key, { token: rules.get(key)?.token ?? token, rule: rule(value, `overrides.${token}`) });
     }
-    const denied = [...rules].filter(([, value]) => value === 'deny').map(([token]) => token).sort();
-    const allowed = [...rules].filter(([, value]) => value === 'allow').map(([token]) => token).sort();
+    const denied = [...rules.values()].filter((entry) => entry.rule === 'deny').map((entry) => entry.token).sort();
+    const allowed = [...rules.values()].filter((entry) => entry.rule === 'allow').map((entry) => entry.token).sort();
     lines.push('', `# AI crawlers, tokens checked on ${aiAgents.checked}`);
     if (allowed.length) lines.push('', ...allowed.map((token) => `User-agent: ${token}`), disallowApi);
     if (denied.length) lines.push('', ...denied.map((token) => `User-agent: ${token}`), 'Disallow: /');
