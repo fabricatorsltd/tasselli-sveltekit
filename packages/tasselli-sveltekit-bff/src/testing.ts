@@ -323,16 +323,19 @@ export interface FoundationCookieInit {
   httpOnly?: boolean;
 }
 
-/** A Set-Cookie line as Foundation writes it: `HttpOnly; Secure; SameSite=Lax; Path=/` unless told otherwise. */
+/**
+ * A Set-Cookie line as Foundation's ASP.NET Core host writes it: lowercase attribute names and SameSite value, in the
+ * order `expires; max-age; domain; path=/; secure; samesite=lax; httponly` unless told otherwise.
+ */
 export function foundationCookie(name: string, value: string, init: FoundationCookieInit = {}): string {
   const parts = [`${name}=${value}`];
-  if (init.expires) parts.push(`Expires=${init.expires.toUTCString()}`);
-  if (init.maxAge !== undefined) parts.push(`Max-Age=${init.maxAge}`);
-  if (init.domain) parts.push(`Domain=${init.domain}`);
-  parts.push(`Path=${init.path ?? '/'}`);
-  if (init.secure !== false) parts.push('Secure');
-  parts.push(`SameSite=${init.sameSite ?? 'Lax'}`);
-  if (init.httpOnly !== false) parts.push('HttpOnly');
+  if (init.expires) parts.push(`expires=${init.expires.toUTCString()}`);
+  if (init.maxAge !== undefined) parts.push(`max-age=${init.maxAge}`);
+  if (init.domain) parts.push(`domain=${init.domain}`);
+  parts.push(`path=${init.path ?? '/'}`);
+  if (init.secure !== false) parts.push('secure');
+  parts.push(`samesite=${(init.sameSite ?? 'Lax').toLowerCase()}`);
+  if (init.httpOnly !== false) parts.push('httponly');
   return parts.join('; ');
 }
 

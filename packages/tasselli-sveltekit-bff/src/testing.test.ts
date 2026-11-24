@@ -118,8 +118,8 @@ test('Foundation success fixtures carry the envelope and the resolved presentati
 
 test('session fixtures write Foundation 0.28.0 wire shapes', async () => {
   assert.strictEqual(foundationContract.version, '0.28.0');
-  assert.strictEqual(foundationCookie('__Host-foundation-access', 'a', { maxAge: 300 }), '__Host-foundation-access=a; Max-Age=300; Path=/; Secure; SameSite=Lax; HttpOnly');
-  assert.match(foundationCookieDeletion('__Host-foundation-client'), /^__Host-foundation-client=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=\//);
+  assert.strictEqual(foundationCookie('__Host-foundation-access', 'a', { maxAge: 300 }), '__Host-foundation-access=a; max-age=300; path=/; secure; samesite=lax; httponly');
+  assert.match(foundationCookieDeletion('__Host-foundation-client'), /^__Host-foundation-client=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=\//);
   assert.deepEqual(foundationGrantCookies({ access: 'a', refresh: 'r', client: 'b' }).map((line) => line.split(';')[0]), ['__Host-foundation-access=a', '__Host-foundation-refresh=r', '__Host-foundation-client=b']);
   assert.strictEqual(foundationGrantCookies({ client: null }).length, 2);
   const response = foundationSessionResponse({ ok: true }, { cookies: foundationGrantCookies() });
