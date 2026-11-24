@@ -3,7 +3,7 @@
 Runtime-neutral server core for SvelteKit BFF products on the Fabricators Foundation. This prerelease ships the
 configuration, trace and testing subpaths; the transport, session and hooks follow in later prereleases.
 
-Full usage guide: https://github.com/fabricatorsltd/sveltekit-foundation/blob/main/docs/content/getting-started.md
+Full usage guide: https://github.com/fabricatorsltd/tasselli-sveltekit/blob/main/docs/content/getting-started.md
 
 ## `/config` (Workers-safe) and `/config/node` (Node-only)
 

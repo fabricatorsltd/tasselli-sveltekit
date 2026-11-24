@@ -3,7 +3,7 @@
 Build-time tools for SvelteKit products on the Fabricators Foundation. Install as a dev dependency; it never ships
 in the deployed app.
 
-Full usage guide: https://github.com/fabricatorsltd/sveltekit-foundation/blob/main/docs/content/catalogs.md
+Full usage guide: https://github.com/fabricatorsltd/tasselli-sveltekit/blob/main/docs/content/catalogs.md
 
 - `requireMessages()`: a Vite plugin that fails the build when code references a message the compiled catalogs do
   not export.

@@ -7,7 +7,7 @@
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/fabricatorsltd/sveltekit-foundation.git",
+    "url": "git+https://github.com/fabricatorsltd/tasselli-sveltekit.git",
     "directory": "packages/sveltekit-seo"
   },
   "publishConfig": {

@@ -2,7 +2,7 @@
 
 Isomorphic time and locale helpers and request presentation resolution. Every subpath is Workers-safe.
 
-Full usage guide: https://github.com/fabricatorsltd/sveltekit-foundation/blob/main/docs/content/presentation.md
+Full usage guide: https://github.com/fabricatorsltd/tasselli-sveltekit/blob/main/docs/content/presentation.md
 
 ## `/presentation`
 

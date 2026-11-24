@@ -1,4 +1,4 @@
-# SvelteKit Foundation (the Kit)
+# Tasselli SvelteKit (the Kit)
 
 SvelteKit packages for browser products whose backend runs on the .NET Fabricators Foundation. The Kit models a
 browser, a session, a signed-in person and the Foundation wire contracts; product concepts (tenants, workspaces,
