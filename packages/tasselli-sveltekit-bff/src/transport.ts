@@ -61,6 +61,11 @@ export interface UpstreamOptions {
   idempotencyKey?: string;
   /** Strategy headers (CSRF, step-up proof, cookies) set by Kit strategies; product code uses `extraHeaders`. */
   headers?: HeadersInit;
+  /**
+   * Called by Kit strategies with the headers and status of every answer, a failure included, before its body is
+   * read (Set-Cookie deletions arrive on error answers too). An AppError it throws fails the call as it is.
+   */
+  onResponse?: (headers: Headers, status: number) => void;
 }
 
 /** The request about to be sent, as `extraHeaders` sees it. */
@@ -244,6 +249,7 @@ export function createTransport(options: TransportOptions): Transport {
     }
 
     try {
+      request.onResponse?.(response.headers, response.status);
       const backendTraceId = [response.headers.get('x-fabricators-traceid')].find(isTraceId);
       const resolvedLocale = response.headers.get('x-resolved-locale');
       const resolvedZone = response.headers.get('x-resolved-timezone');

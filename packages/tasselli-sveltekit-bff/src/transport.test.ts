@@ -309,3 +309,24 @@ test('errorResponse answers the JSON envelope with the visible trace id', async 
   assert.strictEqual(body.code, 'Bff.Unexpected');
   assert.notInclude(JSON.stringify(body), 'secret');
 });
+
+test('onResponse sees the headers of success and failure answers; its AppError fails the call', async () => {
+  const seen: [number, string | null][] = [];
+  const onResponse = (headers: Headers, status: number) => seen.push([status, headers.get('set-cookie')]);
+  const { transport, event } = setup([
+    new Response(null, { status: 204, headers: { 'set-cookie': 'a=1' } }),
+    new Response(null, { status: 410, headers: { 'set-cookie': 'a=; Max-Age=0' } }),
+    new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }),
+  ]);
+  await transport.upstream(event, '/orders/0123abcd', { onResponse });
+  await rejected(transport.upstream(event, '/orders/0123abcd', { onResponse }));
+  assert.deepEqual(seen, [[204, 'a=1'], [410, 'a=; Max-Age=0']]);
+  const error = await rejected(
+    transport.upstream(event, '/orders/0123abcd', {
+      onResponse: () => {
+        throw new AppError('Bff.InvalidBackendResponse', 502);
+      },
+    }),
+  );
+  assert.strictEqual(error.code, 'Bff.InvalidBackendResponse');
+});
