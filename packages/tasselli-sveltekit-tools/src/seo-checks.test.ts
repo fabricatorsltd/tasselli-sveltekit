@@ -1,6 +1,9 @@
 import { aiAgents, defaultAiCrawlers, robotsTxt } from '@fabricatorsltd/tasselli-sveltekit-seo/robots';
 import { alternates, defineRoutes, localizedPath, publicRedirect, routePolicy } from '@fabricatorsltd/tasselli-sveltekit-seo/policy';
 import { sitemapHandler } from '@fabricatorsltd/tasselli-sveltekit-seo/sitemap';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { assert, test } from 'vitest';
 import {
   budgets,
@@ -18,6 +21,7 @@ import {
   checkSitemap,
   crawl,
   expectNoProblems,
+  findSsrDisabledPublicRoutes,
   parsePage,
   parseSitemap,
   type LighthouseResult,
@@ -187,4 +191,27 @@ test('Lighthouse results: 100 for a public page, only is-crawlable failing for a
 test('expectNoProblems lists every problem in one error', () => {
   expectNoProblems([]);
   assert.throws(() => expectNoProblems(['a', 'b'], 'x'), /x failed:\n- a\n- b/);
+});
+
+test('ssr = false is refused on a public route, through its page or any layout above it', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'seo-routes-'));
+  try {
+    const write = async (path: string, source: string) => {
+      await mkdir(join(directory, path, '..'), { recursive: true });
+      await writeFile(join(directory, path), source);
+    };
+    await write('(public)/pricing/+page.ts', 'export const ssr = false;\n');
+    await write('(public)/blog/+layout.server.ts', 'export const ssr = false;\n');
+    await write('(public)/docs/[...rest]/+page.ts', 'export const prerender = true;\n');
+    await write('account/+page.ts', 'export const ssr = false;\n');
+    await write('(public)/about/+page.svelte', '<script module>export const ssr = false;</script>');
+    const publicPatterns = ['/', '/pricing', '/blog/[slug]', '/docs/[...rest]', '/about'];
+    const problems = await findSsrDisabledPublicRoutes({ routesDirectory: directory, publicPatterns });
+    assert.deepEqual(problems.map((problem) => problem.split(':')[0]).sort(), ['(public)/blog/+layout.server.ts', '(public)/pricing/+page.ts']);
+    assert.match(problems.join('\n'), /public route \/blog\/\[slug\]/);
+    await write('+layout.ts', 'export const ssr = false;');
+    assert.lengthOf(await findSsrDisabledPublicRoutes({ routesDirectory: directory, publicPatterns }), 2 + publicPatterns.length, 'the root layout covers every public route');
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

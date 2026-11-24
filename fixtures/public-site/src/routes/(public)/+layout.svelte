@@ -12,7 +12,7 @@
   const link = (id: string, params?: Record<string, string>) => localizedPath(routes, id, locale, { params });
   const others = $derived(page.data.seo.alternates.filter((entry: { hreflang: string }) => entry.hreflang !== 'x-default' && entry.hreflang !== locale));
 
-  // Field metrics for the public pages: one beacon per metric to the product endpoint.
+  // Field metrics for the public pages: one request per metric to the product endpoint.
   onMount(() => void reportWebVitals({ endpoint: '/api/vitals' }));
 </script>
 

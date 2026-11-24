@@ -29,7 +29,7 @@ export interface VitalsOptions {
   metrics?: readonly VitalsName[];
   /** The share of page loads that report, from 0 to 1. Decided once per page load. Default 1. */
   sampleRate?: number;
-  /** Replaces the transport (beacon, then keepalive fetch). */
+  /** Replaces the transport (`sendBeacon`, then a keepalive fetch). */
   send?: (endpoint: string, body: string) => void;
   /** Replaces the import of `web-vitals`. */
   load?: () => Promise<WebVitalsModule>;

@@ -1,3 +1,4 @@
+import { readdir, readFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 
@@ -408,6 +409,37 @@ export async function checkRedirects(client: SiteClient, redirects: readonly { f
     const response = await client.get(from, { headers });
     const location = header(response, 'location');
     if (response.status !== 308 || location !== to) problems.push(`redirect: ${from} answered ${response.status} to ${location ?? 'nowhere'}, expected 308 to ${to}`);
+  }
+  return problems;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Build check
+
+const routeModule = /^\+(layout|page)(?:\.server)?\.(?:ts|js)$/;
+const ssrOff = /\bexport\s+const\s+ssr\s*=\s*false\b/;
+const group = /^\([^()/]+\)$/;
+const segmentsOfPattern = (pattern: string) => pattern.split('/').filter((segment) => segment !== '' && !group.test(segment));
+
+/**
+ * Finds `export const ssr = false` in a page or layout module that serves a public route: a crawler without JavaScript
+ * would get an empty document. A `+page` module covers its own route, a `+layout` module every route below it (the
+ * root layout covers all). `publicPatterns` are the public route patterns in SvelteKit syntax, `routes.public` of the
+ * route table.
+ */
+export async function findSsrDisabledPublicRoutes(options: { routesDirectory: string; publicPatterns: readonly string[] }): Promise<string[]> {
+  const problems: string[] = [];
+  const patterns = options.publicPatterns.map((pattern) => ({ pattern, segments: segmentsOfPattern(pattern) }));
+  for (const entry of await readdir(options.routesDirectory, { recursive: true })) {
+    const parts = entry.split(/[\\/]/);
+    const file = parts.pop()!;
+    const kind = routeModule.exec(file)?.[1];
+    if (!kind || !ssrOff.test(await readFile(`${options.routesDirectory}/${entry}`, 'utf8'))) continue;
+    const directory = parts.filter((segment) => !group.test(segment));
+    for (const { pattern, segments } of patterns) {
+      const covered = kind === 'page' ? segments.length === directory.length && directory.every((segment, index) => segments[index] === segment) : directory.every((segment, index) => segments[index] === segment);
+      if (covered) problems.push(`${entry}: ssr = false on the public route ${pattern}; public pages must render on the server`);
+    }
   }
   return problems;
 }

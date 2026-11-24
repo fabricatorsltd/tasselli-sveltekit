@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { aiAgents, defaultAiCrawlers } from '@fabricatorsltd/tasselli-sveltekit-seo/robots';
 import { llmsPaths } from '@fabricatorsltd/tasselli-sveltekit-seo/llms';
 import { localizedPath, routePolicy, slugMapCheck } from '@fabricatorsltd/tasselli-sveltekit-seo/policy';
@@ -16,6 +17,7 @@ import {
   checkSitemap,
   crawl,
   createSiteClient,
+  findSsrDisabledPublicRoutes,
   header,
   parsePage,
   parseSitemap,
@@ -57,6 +59,10 @@ test.describe('policy', () => {
     expect(anonymous.body).not.toContain('Ada Lovelace');
     expect(visitor.body).toContain('Ada Lovelace');
     expect(checkNoLeak(anonymous, visitor, '/account', ['Ada Lovelace']).length).toBeGreaterThan(0);
+  });
+
+  test('no public route turns server rendering off', async () => {
+    expect(await findSsrDisabledPublicRoutes({ routesDirectory: join(process.cwd(), 'src/routes'), publicPatterns: routes.public })).toEqual([]);
   });
 
   test('the slug map has no collisions and no slug starts with a private path', () => {
