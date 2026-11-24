@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const builtins = new Set(builtinModules);
 
-/** Source and dist files of every subpath marked node-only, per Kit package directory. */
+/** Dist files of every subpath marked node-only, and the source files they are built from. */
 export function nodeOnlyFiles() {
   const files = new Set();
   for (const name of readdirSync(join(root, 'packages'))) {
@@ -17,7 +17,10 @@ export function nodeOnlyFiles() {
     for (const [subpath, runtime] of Object.entries(manifest.fabricators?.runtime ?? {})) {
       if (runtime !== 'node-only') continue;
       const target = manifest.exports?.[subpath];
-      for (const file of Object.values(target ?? {})) files.add(resolve(directory, file));
+      for (const file of Object.values(target ?? {})) {
+        files.add(resolve(directory, file));
+        if (/^\.\/dist\/.+\.js$/.test(file)) files.add(resolve(directory, file.replace('./dist/', 'src/').replace(/\.js$/, '.ts')));
+      }
     }
   }
   return files;

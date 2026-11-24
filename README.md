@@ -38,7 +38,7 @@ npm ci
 npm run build            # tsc build of the runtime packages into dist/
 npm run check            # svelte-check of every runtime package
 npm run lint:runtime     # no node:*, process, Buffer or global fetch in runtime modules (source and dist)
-npm run lint:text        # banned characters, plus the denylist (required in CI; see scripts/check-text.mjs)
+npm run lint:text        # characters the repository does not allow in written files
 npm run test:dist        # import every public subpath from dist in plain Node
 npm test                 # unit tests (Vitest, Node)
 npm run test:tz          # unit tests under five process time zones
@@ -48,13 +48,14 @@ npm run fixture:workers  # adapter-cloudflare consumer: svelte-check, build, smo
 npm run verify           # all of the above, as CI runs them
 ```
 
-The consumer fixtures build with a Vite plugin (`scripts/runtime-guard.mjs`) that fails the build when a Kit runtime
+The consumer fixtures compile the built packages (run `npm run build` first) with a Vite plugin (`scripts/runtime-guard.mjs`) that fails the build when a Kit runtime
 module imports a Node built-in.
 
 ## Packaging
 
-ESM only. Each subpath export carries `types` (from `dist`), `svelte` (the TypeScript source, for hosts that compile
-Svelte libraries from source) and `default` (from `dist`).
+ESM only. Each subpath export carries `types`, `svelte` and `default`, all pointing at the built `dist`, so every host
+runs the artifact the Kit tests. The TypeScript source ships next to it for source maps. The Kit's own tests resolve
+the packages to their source (`scripts/source-aliases.mjs`), so they never run against a stale build.
 
 ## License
 

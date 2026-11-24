@@ -23,22 +23,22 @@
   "exports": {
     "./config": {
       "types": "./dist/config.d.ts",
-      "svelte": "./src/config.ts",
+      "svelte": "./dist/config.js",
       "default": "./dist/config.js"
     },
     "./config/node": {
       "types": "./dist/config-node.d.ts",
-      "svelte": "./src/config-node.ts",
+      "svelte": "./dist/config-node.js",
       "default": "./dist/config-node.js"
     },
     "./trace": {
       "types": "./dist/trace.d.ts",
-      "svelte": "./src/trace.ts",
+      "svelte": "./dist/trace.js",
       "default": "./dist/trace.js"
     },
     "./testing": {
       "types": "./dist/testing.d.ts",
-      "svelte": "./src/testing.ts",
+      "svelte": "./dist/testing.js",
       "default": "./dist/testing.js"
     },
     "./package.json": "./package.json"

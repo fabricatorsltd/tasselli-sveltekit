@@ -23,17 +23,17 @@
   "exports": {
     "./time": {
       "types": "./dist/time.d.ts",
-      "svelte": "./src/time.ts",
+      "svelte": "./dist/time.js",
       "default": "./dist/time.js"
     },
     "./locale": {
       "types": "./dist/locale.d.ts",
-      "svelte": "./src/locale.ts",
+      "svelte": "./dist/locale.js",
       "default": "./dist/locale.js"
     },
     "./presentation": {
       "types": "./dist/presentation.d.ts",
-      "svelte": "./src/presentation.ts",
+      "svelte": "./dist/presentation.js",
       "default": "./dist/presentation.js"
     },
     "./package.json": "./package.json"

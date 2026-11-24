@@ -5,6 +5,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { build } from 'vite';
+import { sourceAliases } from './source-aliases.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, '.artifacts', 'workers-tests');
@@ -41,11 +42,11 @@ await build({
   configFile: false,
   root,
   logLevel: 'warn',
-  resolve: { alias: { vitest: shim } },
+  resolve: { alias: [{ find: /^vitest$/, replacement: shim }, ...sourceAliases()] },
   ssr: {
     target: 'webworker',
     noExternal: true,
-    resolve: { conditions: ['workerd', 'worker', 'svelte', 'import', 'default'], externalConditions: ['workerd', 'worker'] },
+    resolve: { conditions: ['workerd', 'worker', 'import', 'default'], externalConditions: ['workerd', 'worker'] },
   },
   plugins: [
     {

@@ -5,7 +5,8 @@ breaking minor release carries a migration note.
 
 ## 0.1.0-pre.1 (unreleased)
 
-First prerelease.
+First prerelease. Every export condition (`types`, `svelte`, `default`) points at the built
+`dist`; the TypeScript source ships alongside for source maps.
 
 ### @fabricatorsltd/sveltekit-presentation
 
