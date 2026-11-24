@@ -55,3 +55,7 @@ module imports a Node built-in.
 
 ESM only. Each subpath export carries `types` (from `dist`), `svelte` (the TypeScript source, for hosts that compile
 Svelte libraries from source) and `default` (from `dist`).
+
+## License
+
+[Mozilla Public License 2.0](LICENSE).

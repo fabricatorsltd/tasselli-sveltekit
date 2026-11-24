@@ -2,7 +2,7 @@
   "name": "@fabricatorsltd/sveltekit-bff",
   "version": "0.1.0-pre.1",
   "description": "Runtime-neutral server core for SvelteKit BFF products on the Fabricators Foundation.",
-  "license": "UNLICENSED",
+  "license": "MPL-2.0",
   "type": "module",
   "sideEffects": false,
   "repository": {
@@ -17,7 +17,8 @@
     "dist",
     "src",
     "!src/**/*.test.ts",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "exports": {
     "./config": {

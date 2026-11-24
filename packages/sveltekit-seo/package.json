@@ -3,7 +3,7 @@
   "version": "0.1.0-pre.1",
   "private": true,
   "description": "Route indexing policy, head metadata and crawler rules for SvelteKit products. No public surface yet.",
-  "license": "UNLICENSED",
+  "license": "MPL-2.0",
   "type": "module",
   "repository": {
     "type": "git",

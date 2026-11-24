@@ -3,7 +3,7 @@
   "version": "0.1.0-pre.1",
   "private": true,
   "description": "Build-time tools for SvelteKit products on the Fabricators Foundation. No public surface yet.",
-  "license": "UNLICENSED",
+  "license": "MPL-2.0",
   "type": "module",
   "repository": {
     "type": "git",
