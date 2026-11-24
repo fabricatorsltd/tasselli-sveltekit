@@ -1,0 +1,98 @@
+// Runs the Workers-safe unit tests inside workerd (Miniflare) with Node.js compatibility off, so a node:* import in
+// the bundle fails to load. Test files named *.node.test.ts are Node-only and skipped here.
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
+import { build } from 'vite';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const out = join(root, '.artifacts', 'workers-tests');
+const packages = ['sveltekit-presentation', 'sveltekit-bff'];
+
+const files = [];
+for (const name of packages) {
+  const directory = join(root, 'packages', name, 'src');
+  for (const entry of await readdir(directory, { recursive: true })) {
+    if (entry.endsWith('.test.ts') && !entry.endsWith('.node.test.ts')) files.push(join(directory, entry));
+  }
+}
+files.sort();
+
+await rm(out, { recursive: true, force: true });
+await mkdir(out, { recursive: true });
+const shim = join(root, 'scripts', 'workers', 'vitest-shim.mjs');
+const entry = join(out, 'entry.mjs');
+const marker = 'virtual:begin-file?';
+await writeFile(
+  entry,
+  [
+    `import { runAll } from ${JSON.stringify(shim)};`,
+    ...files.flatMap((file) => {
+      const name = relative(root, file);
+      return [`import ${JSON.stringify(marker + encodeURIComponent(name))};`, `import ${JSON.stringify(file)};`];
+    }),
+    'export default { async fetch() { return Response.json(await runAll()); } };',
+    '',
+  ].join('\n'),
+);
+
+await build({
+  configFile: false,
+  root,
+  logLevel: 'warn',
+  resolve: { alias: { vitest: shim } },
+  ssr: {
+    target: 'webworker',
+    noExternal: true,
+    resolve: { conditions: ['workerd', 'worker', 'svelte', 'import', 'default'], externalConditions: ['workerd', 'worker'] },
+  },
+  plugins: [
+    {
+      name: 'begin-file',
+      enforce: 'pre',
+      // The Kit packages declare "sideEffects": false; test files only register tests, so keep them.
+      resolveId: (id) => (id.startsWith(marker) ? `\0${id}` : id.endsWith('.test.ts') ? { id, moduleSideEffects: true } : null),
+      load: (id) =>
+        id.startsWith(`\0${marker}`)
+          ? `import { beginFile } from ${JSON.stringify(shim)}; beginFile(${JSON.stringify(decodeURIComponent(id.slice(marker.length + 1)))});`
+          : null,
+    },
+  ],
+  build: { ssr: entry, outDir: out, emptyOutDir: false, target: 'es2022', minify: false, rolldownOptions: { output: { entryFileNames: 'worker.mjs' } } },
+});
+
+// Since compatibility date 2026-09-01 workerd enables Node.js compatibility by default; both opt-out flags keep
+// node:* modules out of these workers.
+const workerOptions = (options) =>
+  convertV4MiniflareOptions({
+    modules: true,
+    compatibilityDate: '2026-11-01',
+    compatibilityFlags: ['no_nodejs_compat', 'no_nodejs_compat_v2'],
+    ...options,
+  });
+
+// Canary: the same setup must refuse a worker that imports a Node built-in, or the run below proves nothing.
+const canary = new Miniflare(workerOptions({ script: "import 'node:crypto'; export default { fetch: () => new Response('loaded') };" }));
+const canaryLoaded = await canary.dispatchFetch('http://tests.local/').then(() => true, () => false);
+await canary.dispose().catch(() => undefined);
+if (canaryLoaded) throw new Error('workerd loaded a node:* import; the Workers check would not catch one.');
+console.log('workerd: the canary importing node:crypto was refused, as expected');
+
+const miniflare = new Miniflare(workerOptions({ scriptPath: join(out, 'worker.mjs') }));
+let results;
+try {
+  results = await (await miniflare.dispatchFetch('http://tests.local/')).json();
+} finally {
+  await miniflare.dispose();
+}
+
+let failed = 0;
+for (const result of results) {
+  if (result.ok) continue;
+  failed++;
+  console.error(`FAIL ${result.file} > ${result.name}\n${result.error}\n`);
+}
+console.log(`workerd: ${results.length - failed} passed, ${failed} failed, ${files.length} files`);
+if (results.length === 0) throw new Error('No tests ran in workerd.');
+process.exitCode = failed ? 1 : 0;
