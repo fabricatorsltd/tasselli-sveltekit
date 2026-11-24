@@ -33,17 +33,22 @@ function current(): Presentation {
   }
 }
 
-const zonePattern = /^[A-Za-z0-9_+\-/]{1,64}$/;
+// IANA spelling: segments start with an upper-case letter, so offsets (+01) and case variants (utc) are refused.
+const zonePattern = /^(?=.{1,64}$)[A-Z][A-Za-z0-9_+-]*(?:\/[A-Z][A-Za-z0-9_+-]*)*$/;
 
-/** An IANA zone id known to this runtime. Legacy aliases the runtime still accepts (Europe/Kiev) are valid. */
+/**
+ * An IANA zone id known to this runtime, in its canonical spelling. Legacy aliases the runtime still accepts
+ * (Europe/Kiev) are valid; case variants of a zone (EUROPE/ROME) are not, so one zone never has two spellings.
+ */
 export function isTimeZoneId(value: unknown): value is string {
   if (typeof value !== 'string' || !zonePattern.test(value)) return false;
+  let resolved: string;
   try {
-    new Intl.DateTimeFormat('en', { timeZone: value });
-    return true;
+    resolved = new Intl.DateTimeFormat('en', { timeZone: value }).resolvedOptions().timeZone;
   } catch {
     return false;
   }
+  return resolved === value || resolved.toLowerCase() !== value.toLowerCase();
 }
 
 /** The zone the browser reports, unless it is UTC or Etc/*: privacy-hardened browsers report UTC, which says nothing. */

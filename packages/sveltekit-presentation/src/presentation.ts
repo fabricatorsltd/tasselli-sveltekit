@@ -27,7 +27,7 @@ export interface ResolvedPresentation<Name extends string = string> extends Pres
   origin: { locale: Name | 'fallback'; timeZone: Name | 'fallback' };
 }
 
-export const presentationLimits = Object.freeze({ locales: 100, timeZones: 500 });
+const presentationLimits = Object.freeze({ locales: 100, timeZones: 500 });
 
 const localePattern = /^[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8}){0,4}$/;
 
@@ -57,6 +57,7 @@ export function presentationSettingsIssues(settings: PresentationSettings): stri
     if (!Array.isArray(timeZones) || timeZones.length === 0) issues.push('timeZones must be absent or list at least one zone');
     else if (timeZones.length > presentationLimits.timeZones) issues.push(`timeZones lists more than ${presentationLimits.timeZones} entries`);
     else if (timeZones.some((zone) => !isTimeZoneId(zone))) issues.push('timeZones contains a zone unknown to this runtime');
+    else if (isTimeZoneId(defaultTimeZone) && !timeZones.includes(defaultTimeZone)) issues.push('defaultTimeZone must be one of timeZones');
   }
   return issues;
 }

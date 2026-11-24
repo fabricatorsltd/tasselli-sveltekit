@@ -113,7 +113,7 @@ test('zone ids: IANA ids known to the runtime only; the browser zone is never UT
   for (const zone of ['Europe/Rome', 'Asia/Calcutta', 'Europe/Kiev', 'UTC', 'America/Argentina/Buenos_Aires']) {
     assert.isTrue(time.isTimeZoneId(zone), zone);
   }
-  for (const zone of ['Mars/Olympus', 'W. Europe Standard Time', 'Europe/Rome;x', '', 7, 'a'.repeat(65), '../etc']) {
+  for (const zone of ['Mars/Olympus', 'W. Europe Standard Time', 'Europe/Rome;x', '', 7, 'a'.repeat(65), '../etc', '+01', '+0100', '-05', 'europe/rome', 'EUROPE/ROME', 'utc']) {
     assert.isFalse(time.isTimeZoneId(zone), String(zone));
   }
   const browser = time.browserTimeZone();

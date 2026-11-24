@@ -41,6 +41,9 @@ test('a saved preference overwrites a stale UI cookie, marks it and switches the
   assert.include(writes[0], '"secure":true');
   assert.include(writes[0], '"httpOnly":false', 'the client runtime reads the UI cookie');
   assert.include(writes[0], `"maxAge":${localeCookieDefaults.maxAge}`);
+  const plainHttp = jar();
+  syncLocaleCookie(plainHttp.cookies, 'de', { locales, secure: false });
+  assert.include(plainHttp.writes[0], '"secure":false', 'a development host may drop Secure');
   writes.length = 0;
   syncLocaleCookie(cookies, 'de', { locales });
   assert.deepEqual(writes, [], 'already aligned: no Set-Cookie');

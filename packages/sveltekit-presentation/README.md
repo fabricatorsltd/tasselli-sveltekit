@@ -21,8 +21,9 @@ const presentation = presentationFor(settings, [
 ```
 
 Settings are validated once per object. Invalid settings throw `InvalidPresentationSettings`, whose `issues` name
-fields and never echo values. `locales` has no default; `defaultTimeZone` defaults to `UTC`; without `timeZones`
-every IANA zone known to the runtime is allowed.
+fields and never echo values. `locales` has no default; `defaultTimeZone` defaults to `UTC` and must be in
+`timeZones` when that list is set; without `timeZones` every IANA zone known to the runtime is allowed, in its
+canonical spelling only (offsets such as `+01` and case variants such as `europe/rome` are refused).
 
 ## `/time`
 
@@ -50,4 +51,5 @@ The person's saved language drives the UI language cookie (Paraglide's `PARAGLID
 - `localeToApply(preferred, rendered, locales, tried)` and `localeSwitchKey(sessionId, locale)`: switch an already
   rendered page once, without a reload loop.
 
-Cookie names and lifetime are options (`localeCookie`, `localeSourceCookie`, `maxAge`).
+Cookie names, lifetime and the Secure attribute are options (`localeCookie`, `localeSourceCookie`, `maxAge`,
+`secure`).

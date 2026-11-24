@@ -13,6 +13,8 @@ export interface LocaleCookieOptions {
   localeSourceCookie?: string;
   /** Lifetime of both cookies in seconds. Defaults to 400 days, Paraglide's default. */
   maxAge?: number;
+  /** The Secure attribute. Defaults to true; turn it off only for a plain-HTTP development host. */
+  secure?: boolean;
 }
 
 export const localeCookieDefaults = Object.freeze({
@@ -26,10 +28,9 @@ function names(options: LocaleCookieOptions) {
     locale: options.localeCookie ?? localeCookieDefaults.localeCookie,
     source: options.localeSourceCookie ?? localeCookieDefaults.localeSourceCookie,
     maxAge: options.maxAge ?? localeCookieDefaults.maxAge,
+    attributes: { path: '/', httpOnly: false, secure: options.secure ?? true, sameSite: 'lax' } as const,
   };
 }
-
-const cookieAttributes = { path: '/', httpOnly: false, secure: true, sameSite: 'lax' } as const;
 
 /**
  * The language a person chose, to forward as `x-locale`: the saved preference when allowed, else the UI locale
@@ -67,12 +68,12 @@ export function syncLocaleCookie(
     if (allowed) {
       options.apply?.(allowed);
       if (cookies.get(cookie.locale) !== allowed || cookies.get(cookie.source) !== allowed) {
-        cookies.set(cookie.locale, allowed, { ...cookieAttributes, maxAge: cookie.maxAge });
-        cookies.set(cookie.source, allowed, { ...cookieAttributes, maxAge: cookie.maxAge });
+        cookies.set(cookie.locale, allowed, { ...cookie.attributes, maxAge: cookie.maxAge });
+        cookies.set(cookie.source, allowed, { ...cookie.attributes, maxAge: cookie.maxAge });
       }
     } else if (cookies.get(cookie.source) !== undefined) {
-      if (cookies.get(cookie.source) === cookies.get(cookie.locale)) cookies.delete(cookie.locale, cookieAttributes);
-      cookies.delete(cookie.source, cookieAttributes);
+      if (cookies.get(cookie.source) === cookies.get(cookie.locale)) cookies.delete(cookie.locale, cookie.attributes);
+      cookies.delete(cookie.source, cookie.attributes);
     }
   } catch {
     // The response has already started; the browser switches on its own.

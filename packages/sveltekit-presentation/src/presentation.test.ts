@@ -46,6 +46,7 @@ test('absent, malformed and disallowed values fall back to the configured defaul
 test('locales match exactly; without a zone allowlist every valid zone is allowed, with one only listed zones', () => {
   assert.strictEqual(presentationFor(settings, [{ source: 'x', locale: 'EN' }]).locale, 'en', 'no case folding');
   assert.strictEqual(presentationFor(settings, [{ source: 'x', timeZone: 'Asia/Kolkata' }]).timeZone, 'Asia/Kolkata');
+  assert.strictEqual(presentationFor(settings, [{ source: 'x', timeZone: 'europe/rome' }]).timeZone, 'UTC', 'one spelling per zone');
   const limited = { ...settings, timeZones: ['UTC', 'Europe/Berlin'] };
   assert.strictEqual(presentationFor(limited, [{ source: 'x', timeZone: 'Asia/Kolkata' }]).timeZone, 'UTC');
   assert.strictEqual(presentationFor(limited, [{ source: 'x', timeZone: 'Europe/Berlin' }]).timeZone, 'Europe/Berlin');
@@ -61,6 +62,7 @@ test('invalid settings fail closed with issues that never echo values', () => {
     [{ locales: ['en'], baseLocale: 'en', defaultTimeZone: 'Mars/Olympus' }, /defaultTimeZone/],
     [{ locales: ['en'], baseLocale: 'en', timeZones: [] }, /timeZones/],
     [{ locales: ['en'], baseLocale: 'en', timeZones: ['UTC', 'Mars/Olympus'] }, /unknown/],
+    [{ locales: ['en'], baseLocale: 'en', timeZones: ['Europe/Berlin'] }, /defaultTimeZone must be one of timeZones/],
   ];
   for (const [invalid, issue] of cases) {
     const issues = presentationSettingsIssues(invalid);
