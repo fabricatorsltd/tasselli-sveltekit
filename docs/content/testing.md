@@ -80,7 +80,7 @@ envelopes (the fixtures above).
 | `foundationSessionResponse(body, { status, cookies, traceId })` | a JSON answer (200), or no body (204) when `body` is `null`; each Set-Cookie line stays its own header |
 | `foundationSessionErrorResponse(code, init)` | `{ code, traceId }` with the status Foundation maps the code to (`foundationSessionErrorStatus`; any other code is 401) |
 | `foundationCookie(name, value, init)`, `foundationCookieDeletion(name)` | a Set-Cookie line, `Path=/; Secure; SameSite=Lax; HttpOnly` unless told otherwise; `secure: false`, `httpOnly: false` or `domain` write one that breaks the contract |
-| `foundationGrantCookies({ access, refresh, client })` | the cookies of a grant: access (5 minutes), refresh (14 days), the client binding when given |
+| `foundationGrantCookies({ access, refresh, client })` | the cookies of a grant: access (5 minutes), refresh (14 days) and the client binding, which Foundation writes with every grant (`client: null` leaves it out) |
 | `foundationSessionContext()`, `foundationSessionGrant()`, `foundationSessionInfo()` | `{ csrfToken, requestId }`, `{ session, csrfToken }`, the session Info (numeric enums) |
 | `foundationLoginSignedIn()`, `foundationLoginSecondFactor()` | the two login values |
 | `foundationAuthenticationState(overrides)` | the authentication state, version 1; `session` overrides merge into the default session |
@@ -97,8 +97,8 @@ const { send } = fakeSend([
 `assertSignInIsolation(productContext, { state, firstUserId, secondUserId, view })` throws unless a second person
 signing in on the same browser sees exactly what they would see on a new browser. `state` is the product state after
 the first person used the browser; `view(state, userId)` is what a person sees of it, as the product reads it. It
-checks a direct sign-in and sign-ins after each way a session ends, with the state passed through `validate` as a
-stored context is:
+checks a direct sign-in and sign-ins after each way a session ends, each with and without a user id (a thin grant
+may not name the person), with the state passed through `validate` as a stored context is:
 
 ```ts
 assertSignInIsolation(drafts, {

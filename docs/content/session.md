@@ -43,12 +43,14 @@ its own routes. The configuration needs the store settings (`sealedContext: true
 
 ## Call the backend for a signed-in person
 
-Every session function takes the request event and the context opened by `withContext`:
+Every session function takes the request event and the context opened by `withContext`. A BFF route that writes
+admits the browser request first:
 
 ```ts
 export const PUT: RequestHandler = (event) =>
   layer.withContext(event, async (context) => {
     try {
+      session.admitWrite(event, context);
       const result = await session.authenticatedUpstream(event, context, '/orders/42', { method: 'PUT', body: input });
       return json(result.data);
     } catch (error) {
@@ -59,7 +61,8 @@ export const PUT: RequestHandler = (event) =>
 
 | Function | Does |
 | --- | --- |
-| `upstream(event, context, path, options)` | The transport call with the backend session (cookies) and, on writes, the CSRF token. A CSRF rejection rebinds and retries once |
+| `admitWrite(event, context)` | Admits a browser write: `Origin` equal to the public origin, `Sec-Fetch-Site` not `cross-site`, and the context's CSRF token in `X-App-CSRF` (compared in constant time). Otherwise 403 `Bff.CsrfRejected`. The context cookie is `SameSite=None`, so every BFF route that changes anything must call it |
+| `upstream(event, context, path, options)` | The transport call with the backend session (cookies) and, on writes, the CSRF token. A CSRF rejection or an unusable binding (403 `ClientRejected`) binds again and retries once |
 | `ensureBinding(event, context)` | Binds the browser (`GET /auth/session/browser/context`) when it holds no binding or its token is older than 25 minutes |
 | `refresh(event, context)` | Renews the access cookie. The request id is stored before the send, so a retry after a crash or a lost answer reuses it |
 | `authenticatedUpstream(event, context, path, options)` | Refreshes first when the access cookie is missing or expires within 30 seconds, and once after a lapsed session (401 `InvalidSession` or `Unauthorized`); a step-up proof in `options.headers` stays valid across that refresh |
@@ -67,7 +70,7 @@ export const PUT: RequestHandler = (event) =>
 | `readState(event, context)` | The authentication state (below); never throws for backend failures |
 | `currentAuth(event, context)` | The signed-in person, or an `AppError` |
 
-A refresh that the backend refuses (400 or 401) ends the session: the access, refresh and context cookies are
+A refresh that the backend refuses (400, 401, or 409 `RefreshSuperseded`) ends the session: the access, refresh and context cookies are
 dropped, together with `refreshRetry`, `preferredLocale`, `elevatedUntil` and `freshProof`; the product's
 `sessionExpired` hook runs, then `onUnauthorized`, and the call answers 401 `Bff.SessionExpired`. Calls of one
 browser run one after the other (`withContext`), so two requests that both find an expired access cookie refresh
@@ -93,12 +96,14 @@ const outcome = await session.establishSession(event, context, value);
 - `completeSession(event, context)` exchanges the held proof at `/auth/session/browser/login`; after a failure it
   repeats with the same request id for 60 seconds, then answers 409 `Bff.LoginExpired`.
 - A sign-in drops the previous session's ceremony state (`loginRetry`, `pending`, `stepUp`, `elevatedUntil`,
-  `freshProof`, `enrollment`, `receipts`), runs the product's `signIn` hook and moves the context to a new id and a
-  new synchronizer token. `preferredLocale` and `authReturn` stay.
+  `freshProof`, `enrollment`, `receipts`), moves the context to a new id and a new synchronizer token, then runs the
+  product's `signIn` hook. `preferredLocale` and `authReturn` stay. A signed-in answer that left no refresh cookie
+  signs nobody in and answers 502 `Bff.InvalidBackendResponse`.
 - `signOut(event, context)` logs out upstream when there is a refresh cookie. A 401 or 403 answer means the backend
   holds no session for it any more and still signs out; any other failure is thrown and nothing is forgotten.
-- `revokeAll(event, context, { headers })` ends every session of the person, this one included; `headers` carries a
-  step-up proof if the backend asks for one. `revokeOthers` keeps this session.
+- `revokeAll(event, context)` ends every session of the person, this one included; `revokeOthers` keeps this
+  session. When the backend asks for a step-up, call `revokeAll` or `revokeOthers` of `/elevation` instead: they send
+  a held proof in the step-up header under the same rules as `stepUpWrite`.
 - `endSession(event, context, reason)` forgets a session the backend ended elsewhere (`securityResetFinished`).
 
 Ending a session (`signOut`, `revokeAll`, `securityResetFinished`) drops every backend cookie and the CSRF token,
@@ -142,7 +147,10 @@ backend. Default `cookiePrefix` is `__Host-foundation-`.
   or `HttpOnly`, with `Domain`, a `__Host-` cookie with a path other than `/`, an unreadable expiry or value, or more
   than 40 cookies answers 502 `Bff.InvalidBackendResponse` and leaves the held cookies unchanged.
 - A cookie is sent only to paths under its `Path`.
-- A changed client binding drops the CSRF token and a held step-up proof.
+- A changed client binding drops the CSRF token and a held step-up proof. Foundation writes the client cookie anew
+  with every grant; only a login rotates the binding in it, so the client cookie of a refresh answer changes nothing.
+- While a backend cookie has no expiry (a login with `persistent: false`), the context cookie is a browser-session
+  cookie too, so the session ends with the browser.
 - `paths` renames any of `context`, `login`, `refresh`, `logout`, `revokeAll`, `revokeOthers`, `elevate` and
   `state`; the defaults are the Foundation routes (`foundationSessionPaths`).
 
@@ -167,21 +175,26 @@ const result = await steps.stepUpWrite(event, context, '/settings/security', inp
 ```
 
 - `elevation({ header })` (default): a held proof first opens the session's elevation window
-  (`/auth/session/browser/elevate`), and the write goes without a proof. A lost answer (5xx) is retried once with
-  the same proof. `ElevationUnavailable` and 429 send the proof in `header` (default `X-Fabricators-Step-Up`)
+  (`/auth/session/browser/elevate`), and the write goes without a proof. An answer that never arrived or a backend
+  5xx is retried once with the same proof; an answer the Kit rejects (no `elevatedUntil`) is not. `ElevationUnavailable` and 429 send the proof in `header` (default `X-Fabricators-Step-Up`)
   instead, as do `fresh` writes and writes after a route refused an open window. With `header: null` those cases
   answer 503 `Bff.InvalidConfiguration` and send nothing.
 - `proofHeader({ header })`: the proof always goes in `header`; no window.
 
 `stepUpWrite(event, context, path, input, { method, returnView, fresh, idempotencyKey })`:
 
-- A held proof is used at most once: it is marked used and stored before anything is sent, and never sent again.
+- A held proof is redeemed at most once: it is marked used and stored before anything is sent. The same proof is
+  resent only where the backend has not redeemed it: after a lost `/elevate` answer, and after a lapsed session
+  (401 `InvalidSession`) that a refresh renewed. A later `stepUpWrite` never sends it again.
 - `StepUpRequired`, `ReauthenticationRequired` or `InvalidProof` answer 409 `Bff.StepUpRequired`. When `returnView`
   is given and `returnTarget` accepts it, it is kept as `authReturn` for 30 minutes. A refusal under a window that
   was open marks the next proof for the header for 5 minutes (`freshProof`).
 - `SessionRestricted` on `/elevate` keeps the proof unspent; another 400 drops it. `MfaLoginRequired` passes
   through: a step-up cannot raise the session's own assurance.
 - A write that succeeds clears `authReturn`.
+
+`revokeAll(event, context, { returnView })` and `revokeOthers` send a held proof in the header (revocation never
+accepts an elevation window); `revokeAll` then forgets this session as `endSession` does.
 
 `holdProof(context, { proof, expiresAt })` keeps a proof for at most `proofLifetimeMs` (60 seconds).
 `elevate(event, context, proof)` opens the window directly and records its end in `elevatedUntil`.
@@ -192,6 +205,7 @@ const result = await steps.stepUpWrite(event, context, '/settings/security', inp
 | --- | --- |
 | `Bff.SessionExpired`, 401 | A refresh was refused; the session ended |
 | `Bff.SignInRequired`, 401 | `currentAuth` without a session |
+| `Bff.CsrfRejected`, 403 | `admitWrite` refused the browser request |
 | `Bff.LoginExpired`, 409 | `completeSession` without a held proof |
 | `Bff.StepUpRequired`, 409 | The write needs a new verification |
 | `Bff.InvalidBackendResponse`, 502 | A cookie outside the contract, a binding answer without a token, a malformed login or state answer, an elevation answer without `elevatedUntil` |

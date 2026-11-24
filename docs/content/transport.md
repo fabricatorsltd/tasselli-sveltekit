@@ -28,7 +28,7 @@ export const transport = createTransport({
 | `send` | global `fetch` against the configured backend origin | The send port: `(event) => ({ origin, fetch })`, for example a Workers service or VPC binding |
 | `idempotency.header` | `Idempotency-Key` | The header an idempotent route receives |
 | `headers` | Foundation names | Rename `bffSecret`, `clientIp`, `traceSecret`, `traceparent`, `locale`, `timeZone` |
-| `responseHeaders` | `content-type`, `retry-after`, `content-disposition`, `location`, `server-timing` | Upstream headers passed to the browser |
+| `responseHeaders` | `content-type`, `retry-after`, `content-disposition`, `location`, `server-timing` | Upstream headers passed to the browser; `set-cookie` throws `TypeError` at creation, since backend session cookies never reach the browser |
 | `extraHeaders(event, request)` | none | Product headers (a team or mode header); they cannot replace a Kit header |
 | `presentation(event, settings)` | the chosen language and the resolved zone | What to send as `x-locale` and `x-timezone` |
 | `timeoutMs` | 30000 | After it, 503 `Bff.BackendUnavailable` |

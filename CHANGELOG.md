@@ -11,9 +11,9 @@ Written against Foundation 0.28.0; session routes need 0.26.0, the step-up heade
 
 | Subpath | Runtime | Surface |
 | --- | --- | --- |
-| `/session` | Workers-safe | `createSession` (`upstream`, `ensureBinding`, `refresh`, `authenticatedUpstream`, `call`, `establishSession`, `completeSession`, `readState`, `currentAuth`, `signOut`, `revokeAll`, `revokeOthers`, `endSession`), `sealedContext`, `foundationSessionPaths`, `envelopeValue`, `sessionLapsed`, the `SessionStrategy` port |
+| `/session` | Workers-safe | `createSession` (`upstream`, `ensureBinding`, `refresh`, `authenticatedUpstream`, `call`, `establishSession`, `completeSession`, `readState`, `currentAuth`, `signOut`, `revokeAll`, `revokeOthers`, `admitWrite`, `endSession`), `sealedContext`, `foundationSessionPaths`, `envelopeValue`, `sessionLapsed`, the `SessionStrategy` port |
 | `/csrf` | Workers-safe | `foundationSession`, the `CsrfStrategy` port |
-| `/elevation` | Workers-safe | `createElevation` (`elevate`, `stepUpWrite`, `holdProof`), `elevation`, `proofHeader`, `foundationStepUpHeader` |
+| `/elevation` | Workers-safe | `createElevation` (`elevate`, `stepUpWrite`, `holdProof`, `revokeAll`, `revokeOthers`), `elevation`, `proofHeader`, `foundationStepUpHeader` |
 | `/testing` | Workers-safe | Foundation session fixtures (`foundationSessionResponse`, `foundationSessionErrorResponse`, `foundationCookie`, `foundationCookieDeletion`, `foundationGrantCookies`, `foundationSessionContext`, `foundationSessionGrant`, `foundationSessionInfo`, `foundationLoginSignedIn`, `foundationLoginSecondFactor`, `foundationAuthenticationState`, `foundationSessionErrorStatus`), `assertSignInIsolation` |
 
 The session functions are built by `createSession` around the context layer, the transport options and the
@@ -21,8 +21,15 @@ strategies, instead of being exported from `/transport`; `createSession` registe
 strategies live in `/csrf`. The step-up header defaults to Foundation's
 `X-Fabricators-Step-Up` (renamable, or `null` to fail closed). `UpstreamOptions.onResponse` lets strategies read the
 headers of every answer, error answers included. `KitContext` gains `authReturnExpiresAt` (30 minutes). New codes:
-`Bff.SessionExpired` and `Bff.SignInRequired` (401), `Bff.LoginExpired` and `Bff.StepUpRequired` (409).
-`foundationContract.version` is `0.28.0`. `readState` leaves tenants out of the Kit state and reads the product's
+`Bff.SessionExpired` and `Bff.SignInRequired` (401), `Bff.CsrfRejected` (403), `Bff.LoginExpired` and `Bff.StepUpRequired` (409).
+`foundationContract.version` is `0.28.0`. `admitWrite` checks browser writes to BFF routes (exact Origin,
+`Sec-Fetch-Site`, `X-App-CSRF`). A held proof reaches revocation only through `revokeAll` and `revokeOthers` of
+`/elevation`. `createTransport` refuses `set-cookie` in `responseHeaders`.
+
+The context layer stores a context only when it changed or its CSRF token was read, sets the cookie of a new
+browser only then, renews the lifetime on rotation and makes the context cookie a browser-session cookie while a
+backend cookie has no expiry; `ContextLayer.matchesCsrf` is new. The file store walks its whole directory when it
+prunes, keeps an instance token in its lock and makes an existing directory private. `readState` leaves tenants out of the Kit state and reads the product's
 saved language only through the `preferredLocale` hook.
 
 ## 0.1.0-pre.4 (unreleased)
