@@ -19,7 +19,10 @@ parts of the `/transport` API (`ensureBinding`, `refresh`, `authenticatedUpstrea
 arrive with the session strategies. `createHandle` adds `hostCheck: 'url'` for Cloudflare Workers, page placeholders
 `%kit.lang%`, `%kit.timezone%`, `%kit.robots%`, `%kit.attributes%`, `%kit.head%`, and does no response
 compression. `fromRequestInput` takes the not-found message as an option; `requestState` wraps any per-request read.
-`createBff` is not built yet. Depends on `@fabricatorsltd/tasselli-sveltekit-seo` for the policy.
+`createBff` is not built yet. `/providers` does not feed upstream OIDC routes yet; that arrives with the ceremonies.
+`hostCheck` defaults to `'header'`; sub-requests from `event.fetch` skip the check. The runtime lint accepts the
+global `fetch` only on lines marked `kit-allow-global-fetch` (the default send port and the browser client). Depends
+on `@fabricatorsltd/tasselli-sveltekit-seo` for the policy.
 
 ### @fabricatorsltd/tasselli-sveltekit-presentation
 

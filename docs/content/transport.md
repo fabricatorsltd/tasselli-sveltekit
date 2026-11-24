@@ -45,7 +45,7 @@ import { errorResponse } from '@fabricatorsltd/tasselli-sveltekit-bff/transport'
 export const GET: RequestHandler = async (event) => {
   try {
     const result = await transport.upstream<OrderEnvelope>(event, `/orders/${event.params.id}`);
-    return json(result.data.value, { headers: result.headers });
+    return json(result.data.value);
   } catch (error) {
     return errorResponse(error, event);
   }
@@ -54,11 +54,14 @@ export const GET: RequestHandler = async (event) => {
 
 `upstream(event, path, { method, query, body, rawBody, contentType, idempotencyKey })` returns
 `{ status, data, headers, upstreamHeaders }`. `data` is the parsed JSON body (null when empty or not JSON);
-`headers` holds only the allowlisted headers for the browser; `upstreamHeaders` is the raw answer, for Kit strategies
-only, never to be forwarded. A JSON `body` is serialized; `rawBody` is sent as is with `contentType`. An
+`headers` holds only the allowlisted headers for the browser, for a route that passes the upstream body through as is
+(a file download); `upstreamHeaders` is the raw answer, for Kit strategies only, never to be forwarded. A
+`Location` that names the backend origin, or is relative to it, is removed from `headers`. Redirects are not followed.
+A GET with a body throws `TypeError` before anything is sent. A JSON `body` is serialized; `rawBody` is sent as is with `contentType`. An
 `idempotencyKey` (16 to 128 characters of `A-Z a-z 0-9 _ -`) is sent only to routes marked `idempotent`.
 
-Every request carries, and only carries:
+Every request carries these headers, plus the headers of Kit strategies (cookies, CSRF, step-up proof, from the
+session release) and of `extraHeaders`:
 
 | Header | Value |
 | --- | --- |
@@ -72,9 +75,13 @@ Every request carries, and only carries:
 | `Content-Type` | for a body, or any write to a route not marked `bodyless` |
 | `Idempotency-Key` | on idempotent routes, when given |
 
-Browser cookies, `Authorization`, `Host` and forwarding headers never reach the backend. Paths must be absolute,
-without empty or dot segments (also encoded), and the final URL must stay on the send port's origin. Redirects are
-not followed.
+Nothing is copied from the browser request. Neither strategies nor `extraHeaders` may set a header the transport
+owns (every name above, set or not on this request) or a hop-by-hop header (`Host`, `Content-Length`,
+`Transfer-Encoding`, `Connection`, ...); `extraHeaders` may not set `Cookie`, `Authorization`, `Forwarded` or
+`X-Forwarded-*` either, nor replace a strategy header. A violation throws `TypeError` before anything is sent. Paths
+must be absolute, without empty or dot segments, and without an encoded slash, backslash, NUL or percent (`%2F`,
+`%5C`, `%00`, `%25`), which a decoding proxy could turn into traversal; the final URL must stay on the send port's
+origin.
 
 ## Errors
 
@@ -84,10 +91,10 @@ Failures throw `AppError` (`code`, `status`, `source`, `retryAfterSeconds`, `par
 | --- | --- |
 | Route, method or query not registered; unsafe path | `Bff.RouteRejected`, 404 |
 | Malformed idempotency key | `Bff.InvalidRequest`, 400 |
-| Backend error answer | the envelope's `error.code` (or a product's top-level `code`), the backend status, `source: 'backend'` |
-| Backend 429 or 5xx without a code | `Backend.RateLimited` or `Backend.RequestFailed` |
-| Malformed JSON or presentation headers in the answer | `Bff.InvalidBackendResponse`, 502 |
-| Network failure or timeout | `Bff.BackendUnavailable`, 503 |
+| Backend error answer | the envelope's `error.code` (or a product's top-level `code`), the backend status, `source: 'backend'`; a `Bff.*` code is never taken from the backend |
+| Backend error answer without a usable code | `Backend.RateLimited` for 429, `Backend.RequestFailed` otherwise |
+| Malformed JSON, a malformed resolved zone, or a resolved locale that is neither an allowed locale nor a region of one | `Bff.InvalidBackendResponse`, 502 |
+| Network failure, or a timeout before the answer or its body completes | `Bff.BackendUnavailable`, 503 |
 
 A backend error adopts the backend trace id (`X-Fabricators-TraceId`, else the body `traceId`), so the visible id
 matches the backend logs. `Retry-After` on a 429 or 503 becomes `retryAfterSeconds`, capped at 300. Optional

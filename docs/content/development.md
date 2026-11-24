@@ -27,19 +27,25 @@ Active in `vite dev` only:
 import { acquireInstance } from '@fabricatorsltd/tasselli-sveltekit-tools';
 
 const release = await acquireInstance('.dev-state'); // throws when another process owns the directory
-try {
-  await server.listen();
-} finally {
-  await release();
-}
+const server = await createServer({ configFile: 'vite.config.ts' });
+server.httpServer?.once('close', () => void release());
+await server.listen();
 ```
 
 One process per directory: a dev server per checkout, or the single process allowed to own a file-based store. The
-lock is a file (`instance.lock`, option `name`) holding the owner's process id, created exclusively; it is also
-removed when the process exits. A refusal throws `InstanceLockError` with `reason`:
+lock is a file (`instance.lock`, option `name`) holding the owner's process id, created exclusively. Release it when
+the server closes; it is also removed when the process exits, and on SIGINT and SIGTERM (Ctrl+C), since Node runs no
+exit handlers when a signal ends the process. When nothing else handles the signal it is raised again after the
+release, so the process still ends; `releaseOnSignals: false` leaves signals to the host. A refusal throws
+`InstanceLockError` with `reason`:
 
 | Reason | Meaning |
 | --- | --- |
 | `held` | A running process owns the directory |
 | `stale` | The owner is gone; check that no other host shares the directory, remove the file, restart. With `replaceStale: true` the lock is taken over instead |
 | `invalid` | The lock file does not hold a process id |
+
+A second `acquireInstance` for the same directory in the same process is refused as `held`. A lock left by a crash
+can name a process id the system has since reused for another process; it then reads as `held` until removed by hand.
+`replaceStale` removes a stale lock only if it still names the stale process, which narrows but does not remove the
+window in which two processes starting at the same moment could both replace it.

@@ -39,13 +39,17 @@ For every request, in order:
 2. Evaluates the indexing policy of `routes` (default: every route private).
 3. Reads the configuration. When it is invalid, it logs the issues with the trace id and answers 503
    `Bff.InvalidConfiguration`: the JSON envelope under the API base, the error page elsewhere.
-4. Checks the host against the public origin and answers 421 when it differs.
+4. Checks the host against the public origin and answers 421 when it differs. Sub-requests made with
+   `event.fetch` from a load are built by SvelteKit, carry no Host header and are not checked.
 5. Resolves the presentation (`locals.presentation`): the UI locale from Paraglide (or the `PARAGLIDE_LOCALE`
    cookie without Paraglide), the zone from the `tz` cookie, against the configured allowlists.
-6. Renders, filling the page placeholders.
+6. Renders, filling the page placeholders. A failure while resolving the presentation answers 500 with the error
+   page or the JSON envelope.
 7. On the response: `X-Trace-Id`; the trace id added to JSON error bodies under the API base; the security headers;
    `X-Robots-Tag` for private routes; `Cache-Control: private, no-store` (a public route keeps a Cache-Control it
    set); `Content-Language`, `x-resolved-locale`, `x-resolved-timezone` and `Vary: Cookie, Accept-Language`.
+   Answers the Paraglide middleware gives itself (a locale redirect) get the same headers, without the presentation
+   ones.
 
 Page placeholders for `src/app.html`:
 
@@ -87,7 +91,8 @@ proxy.
 
 ## The error hook
 
-`createHandleError({ extend })` gives every error the request's trace id as `id`. Unexpected errors are logged with
+`createHandleError({ extend })` gives every error the request's trace id as `id` (an `id` the product passes to
+`error()` is replaced). Unexpected errors are logged with
 the method, path and trace id, and their message is replaced by the trace id, so no internal detail reaches the page.
 Errors thrown with SvelteKit's `error()` and framework errors such as 404 keep their message. `extend(input, traceId)`
 adds product fields to `App.Error`.
