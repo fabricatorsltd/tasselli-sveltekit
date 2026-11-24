@@ -507,7 +507,7 @@ export interface LighthouseRun {
 
 /**
  * Runs Lighthouse (SEO and performance) against a page in a Chromium that listens on `port`. `lighthouse` is a dev
- * dependency of the product, imported here on first use; it needs Node 18.20 or later (version 12) or 22.19 (version 13).
+ * dependency of the product, imported here on first use; it needs Node 18.16 or later (version 12.8) or 22.19 (version 13).
  */
 export async function runLighthouse(url: string, run: LighthouseRun): Promise<LighthouseResult> {
   const module = (await import('lighthouse')) as unknown as { default: (url: string, flags: object) => Promise<{ lhr: LighthouseResult } | undefined> };

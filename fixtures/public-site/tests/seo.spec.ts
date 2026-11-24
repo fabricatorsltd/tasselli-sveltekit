@@ -104,6 +104,20 @@ test.describe('public pages', () => {
     expect(problems).toEqual([]);
   });
 
+  test('the data request of a client-side navigation is as cookie-free and visitor-independent as the document', async () => {
+    const problems: string[] = [];
+    for (const path of ['/en/__data.json', '/de/preise/__data.json', '/en/blog/first-post/__data.json']) {
+      const anonymous = await client.get(path);
+      const visitor = await client.get(path, { headers: signedIn });
+      expect(anonymous.status, path).toBe(200);
+      expect(header(anonymous, 'x-robots-tag'), path).toBeUndefined();
+      expect(header(anonymous, 'vary') ?? '', path).not.toMatch(/cookie|accept-language/i);
+      expect(anonymous.body, path).toContain('"type":"data"');
+      problems.push(...checkNoLeak(anonymous, visitor, path, ['Ada Lovelace', 'Asia/Tokyo']));
+    }
+    expect(problems).toEqual([]);
+  });
+
   test('unknown or malformed input on a public route answers 404, never 500', async () => {
     for (const path of ['/en/blog/nope', '/de/beitraege/%E0%A4%A', '/en/docs/nope', '/en/blog/a%2Fb']) {
       const status = (await client.get(path)).status;

@@ -10,7 +10,7 @@ npx playwright install chromium
 ```
 
 `@playwright/test` and `lighthouse` are optional peers of the tools package: a product that does not use these
-checks installs neither. Lighthouse 12 runs on Node 18.20 or later; version 13 needs Node 22.19. The module imports
+checks installs neither. Lighthouse 12.8 runs on Node 18.16 or later; version 13 needs Node 22.19. The module imports
 Lighthouse only when `runLighthouse` runs, so importing the checks needs nothing but Node.
 
 ## What is checked
@@ -37,7 +37,7 @@ report the real values with the [web vitals reporter](public-pages.md).
 
 ```ts
 // tests/seo.spec.ts
-import { createSiteClient, checkPublicPage, checkNoLeak, checkRobotsTxt } from '@fabricatorsltd/tasselli-sveltekit-tools/seo-checks';
+import { createSiteClient, checkPublicPage, checkNoLeak, checkLighthousePublic } from '@fabricatorsltd/tasselli-sveltekit-tools/seo-checks';
 import { expect, test } from '@fabricatorsltd/tasselli-sveltekit-tools/seo-checks/playwright';
 
 const client = createSiteClient({ base: 'http://127.0.0.1:4173', host: 'app.example' });
