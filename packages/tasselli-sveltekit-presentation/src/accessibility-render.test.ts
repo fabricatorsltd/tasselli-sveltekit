@@ -147,6 +147,13 @@ test('the preload names the font of the selected family and refuses a href that 
     assert.strictEqual(accessibilityMarkup({}, { fonts: { default: { stack: 'x', preload: href } } }).head, '', href);
   }
   assert.notInclude(accessibilityMarkup({}, { fonts: { default: { stack: 'x', preload: '/f.bin' } } }).head, ' type=');
+  for (const href of ['/fonts/a.constructor', '/fonts/a.toString', '/fonts/a.__proto__']) {
+    assert.strictEqual(
+      accessibilityMarkup({}, { fonts: { default: { stack: 'x', preload: href } } }).head,
+      `<link rel="preload" href="${href}" as="font" crossorigin="anonymous" />`,
+      href,
+    );
+  }
 });
 
 test('a theme value cannot leave its declaration, rule, comment or tag', () => {
@@ -172,6 +179,8 @@ test('a theme value cannot leave its declaration, rule, comment or tag', () => {
       '--bad name': 'red',
       '--': 'red',
       '--number': 5 as never,
+      '--text-scale': '2',
+      '--font-sans': 'serif',
     }),
     { '--ok': '#112233', '--balanced': "var(--a, 'x (y)') [z]" },
   );
@@ -314,6 +323,20 @@ test('the applier follows media queries live, drops the server stylesheet and st
   assert.strictEqual(media.listeners.size, 0);
   media.set({ dark: false });
   assert.strictEqual(dataset.theme, 'hc-dark', 'no more updates');
+});
+
+test('a theme color cannot take over the text scale or the font family the Kit writes', () => {
+  const colliding: AccessibilityTheme = { colors: () => ({ '--text-scale': '3', '--font-sans': 'serif', '--bg': 'white' }) };
+  const markup = accessibilityMarkup({ colorScheme: 'light', contrast: 'standard', textScale: 150 }, colliding);
+  assert.strictEqual(markup.colors, '<style id="kit-accessibility-colors">@media not (forced-colors: active){:root:root{--bg:white}}</style>');
+  const media = fakeMedia();
+  const { root, properties } = fakeRoot();
+  const applier = new AccessibilityApplier(root, media.window, colliding);
+  applier.start({ textScale: 150 });
+  media.set({ dark: true });
+  assert.strictEqual(properties.get('--text-scale'), '1.5');
+  assert.strictEqual(properties.get('--font-sans'), 'system-ui, sans-serif');
+  assert.strictEqual(properties.get('--bg'), 'white');
 });
 
 test('a later theme replaces the earlier palette and a throwing theme leaves no colors behind', () => {

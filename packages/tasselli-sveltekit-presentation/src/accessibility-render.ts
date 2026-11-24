@@ -74,12 +74,15 @@ function wellFormed(value: string): boolean {
   return !quote && closers.length === 0;
 }
 
-/** The custom properties that are safe to write; every other entry is dropped. */
+/** The custom properties the Kit writes itself; a theme color by one of these names is dropped. */
+const reservedCustomProperties: readonly string[] = ['--text-scale', '--font-sans'];
+
+/** The custom properties that are safe to write; every other entry, and every reserved name, is dropped. */
 export function safeCustomProperties(input: Readonly<Record<string, unknown>> | undefined): Record<string, string> {
   const result: Record<string, string> = {};
   if (!input) return result;
   for (const [name, value] of Object.entries(input)) {
-    if (propertyName.test(name) && typeof value === 'string' && wellFormed(value)) result[name] = value;
+    if (propertyName.test(name) && !reservedCustomProperties.includes(name) && typeof value === 'string' && wellFormed(value)) result[name] = value;
   }
   return result;
 }
@@ -217,7 +220,8 @@ export function accessibilityMarkup(
     const href = fontFor(value.fontFamily, theme)?.preload;
     let head = '';
     if (href !== undefined && fileHref.test(href)) {
-      const type = fontTypes[href.split(/[?#]/)[0]!.split('.').pop()!.toLowerCase()];
+      const extension = href.split(/[?#]/)[0]!.split('.').pop()!.toLowerCase();
+      const type = Object.hasOwn(fontTypes, extension) ? fontTypes[extension] : undefined;
       head = `<link rel="preload" href="${escapeAttribute(href)}" as="font"${type ? ` type="${type}"` : ''} crossorigin="anonymous" />`;
     }
     return {
