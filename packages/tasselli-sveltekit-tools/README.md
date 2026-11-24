@@ -11,5 +11,7 @@ Full usage guide: https://github.com/fabricatorsltd/tasselli-sveltekit/blob/main
   valid placeholders that agree across locales, no empty values, plain text.
 - `findUncataloguedText(options)`: user-visible text outside the catalogs, in any language: markup text,
   user-visible attributes and strings passed to UI sinks, with an allowlist, escape comments and optional word lists.
+- `hardenDevServer()`: in `vite dev`, 400 for malformed URIs and query strings cut from logs. `acquireInstance(dir)`:
+  one process per directory. Guide: docs/content/development.md.
 - `tasselli-sveltekit-tools text` and `tasselli-sveltekit-tools catalogs`: the same checks from the command line, configured by
   `tasselli-sveltekit-tools.config.js`.

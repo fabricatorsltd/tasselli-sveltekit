@@ -17,3 +17,5 @@ export {
   type Sink,
   type TextGuardOptions,
 } from './text.ts';
+export { hardenDevServer, redactQuery, type HardenDevServerOptions } from './dev.ts';
+export { acquireInstance, InstanceLockError, type InstanceOptions } from './instance.ts';
