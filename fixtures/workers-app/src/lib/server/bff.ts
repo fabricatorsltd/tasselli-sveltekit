@@ -1,5 +1,7 @@
 import { env } from 'cloudflare:workers';
+import { createBff } from '@fabricatorsltd/tasselli-sveltekit-bff';
 import { bffConfigFromBindings } from '@fabricatorsltd/tasselli-sveltekit-bff/config';
+import { memoryContextStore } from '@fabricatorsltd/tasselli-sveltekit-bff/testing';
 import { createTransport } from '@fabricatorsltd/tasselli-sveltekit-bff/transport';
 import { providers } from '../providers';
 import { fakeBackend } from './backend';
@@ -12,3 +14,7 @@ export const transport = createTransport({
   send: fakeBackend,
   routes: [{ method: 'GET', path: /^\/orders\/[0-9]{1,6}$/ }],
 });
+
+// Workers has no shared context store yet: createBff loads and composes here, and every session route answers 503
+// Bff.InvalidConfiguration, since this configuration has no store settings.
+export const bff = createBff({ config, store: memoryContextStore(), send: fakeBackend, providers });

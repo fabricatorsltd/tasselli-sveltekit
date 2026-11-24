@@ -3,24 +3,31 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 
+const stateDirectory = await mkdtemp(join(tmpdir(), 'fixture-node-app-'));
 const valid = {
   FIXTURE_PUBLIC_ORIGIN: 'https://app.example',
   FIXTURE_BACKEND_ORIGIN: 'https://api.example',
   FIXTURE_BFF_SECRET: 'fixture-secret-'.padEnd(40, 'x'),
+  FIXTURE_STATE_DIRECTORY: join(stateDirectory, 'contexts'),
+  FIXTURE_STATE_KEY: 'k'.repeat(43),
+  FIXTURE_SINGLE_NODE: 'true',
 };
 
-function get(base, path, headers = {}) {
+function get(base, path, headers = {}, method = 'GET', body = undefined) {
   return new Promise((resolve, reject) => {
-    const request = httpRequest(new URL(path, base), { headers: { host: 'app.example', ...headers } }, (response) => {
+    const request = httpRequest(new URL(path, base), { method, headers: { host: 'app.example', ...headers } }, (response) => {
       let body = '';
       response.setEncoding('utf8');
       response.on('data', (chunk) => (body += chunk));
       response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, body, json: () => JSON.parse(body) }));
     });
     request.on('error', reject);
-    request.end();
+    request.end(body);
   });
 }
 
@@ -88,6 +95,35 @@ await withServer(valid, async (base) => {
 
   const robots = await get(base, '/robots.txt');
   assert.equal(robots.body, 'User-agent: *\nDisallow: /api/\n', 'a private-only product disallows only the API');
+
+  // createBff with the file store: the state, an anonymous ceremony and a password login against the fixture backend.
+  const state = await get(base, '/api/state');
+  assert.equal(state.status, 200, state.body);
+  assert.equal(state.json().status, 'anonymous');
+  assert.equal(state.headers['cache-control'], 'private, no-store');
+  const contextCookie = (state.headers['set-cookie'] ?? []).find((line) => line.startsWith('__Host-app-context='));
+  assert.match(contextCookie ?? '', /HttpOnly/i);
+  assert.match(contextCookie, /SameSite=None/i);
+  let cookie = contextCookie.split(';')[0];
+  const write = (path, body, csrf) =>
+    get(base, path, { cookie, origin: 'https://app.example', 'content-type': 'application/json', 'x-app-csrf': csrf, 'x-app-request-id': `smoke-${path.replace(/\W/g, '')}-0001`.padEnd(24, 'x') }, 'POST', JSON.stringify(body));
+  const refused = await write('/api/login/email-link', { login: 'ada@example.com' }, 'x'.repeat(43));
+  assert.deepEqual([refused.status, refused.json().code], [403, 'Bff.CsrfRejected']);
+  const link = await write('/api/login/email-link', { login: 'ada@example.com' }, state.json().csrf);
+  assert.equal(link.status, 200, link.body);
+  assert.equal(link.json().state.status, 'anonymous');
+  const login = await write('/api/login/password', { login: 'ada@example.com', password: 'correct horse' }, link.json().state.csrf);
+  assert.equal(login.status, 200, login.body);
+  assert.deepEqual(login.json().value, { status: 'signedIn', userId: 'u1' });
+  assert.equal(login.json().state.status, 'authenticated');
+  assert.notEqual(login.json().state.csrf, state.json().csrf, 'the sign-in rotated the token');
+  assert.doesNotMatch(login.body + JSON.stringify(login.headers), /backend-csrf|binding-|__Host-foundation/, 'backend cookies and tokens stay in the BFF');
+  cookie = (login.headers['set-cookie'] ?? []).find((line) => line.startsWith('__Host-app-context=')).split(';')[0];
+  const signedIn = await get(base, '/api/state', { cookie });
+  assert.equal(signedIn.json().status, 'authenticated');
+  assert.equal(signedIn.json().identity.userId, 'u1');
+  const files = await readdir(valid.FIXTURE_STATE_DIRECTORY);
+  assert.ok(files.includes('store.lock'), 'the file store holds its directory');
 });
 
 await withServer({ ...valid, FIXTURE_BFF_SECRET: 'short' }, async (base) => {
@@ -102,4 +138,5 @@ await withServer({ ...valid, FIXTURE_BFF_SECRET: 'short' }, async (base) => {
   assert.match(page.body, /<code>[0-9a-f]{32}<\/code>/, 'the error page shows the trace id');
 });
 
+await rm(stateDirectory, { recursive: true, force: true });
 console.log('node fixture: smoke checks passed');
