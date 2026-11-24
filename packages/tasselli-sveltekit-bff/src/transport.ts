@@ -260,6 +260,9 @@ export function createTransport(options: TransportOptions): Transport {
     }
 
     try {
+      const redirected = response.status >= 300 && response.status < 400;
+      // Refused before any strategy reads the answer, so a refused redirect changes no held cookie.
+      if (redirected && !route.redirect) throw new AppError('Bff.InvalidBackendResponse', 502);
       request.onResponse?.(response.headers, response.status);
       const backendTraceId = [response.headers.get('x-fabricators-traceid')].find(isTraceId);
       const resolvedLocale = response.headers.get('x-resolved-locale');
@@ -293,8 +296,6 @@ export function createTransport(options: TransportOptions): Transport {
         const wait = response.status === 429 || response.status === 503 ? retryAfter(response) : undefined;
         throw new AppError(code, response.status, { source: 'backend', retryAfterSeconds: wait, params: errorParams(body.params) });
       }
-      const redirected = response.status >= 300;
-      if (redirected && !route.redirect) throw new AppError('Bff.InvalidBackendResponse', 502);
       const browser = new Headers();
       for (const [name, value] of response.headers) if (passed.has(name)) browser.set(name, value);
       // A Location naming the backend would disclose its origin to the browser; it stays in upstreamHeaders only.

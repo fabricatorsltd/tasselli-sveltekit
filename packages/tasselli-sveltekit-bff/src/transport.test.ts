@@ -213,7 +213,7 @@ test('a redirect fails closed unless the route allows one, and is never followed
     const seen: number[] = [];
     const error = await rejected(transport.upstream(event, '/orders/0123abcd', { onResponse: (_headers, answered) => seen.push(answered) }));
     assert.deepEqual([error.code, error.status], ['Bff.InvalidBackendResponse', 502]);
-    assert.deepEqual(seen, [status], 'strategies still read the answer');
+    assert.deepEqual(seen, [], 'refused before a strategy reads the answer, so no cookie is taken');
     assert.strictEqual(calls.length, 1);
     assert.strictEqual(calls[0]!.redirect, 'manual');
   }
