@@ -57,7 +57,7 @@ async function withServer(env, run) {
 await withServer(valid, async (base) => {
   const page = await get(base, '/', { cookie: 'tz=Europe/Berlin; PARAGLIDE_LOCALE=de' });
   assert.equal(page.status, 200);
-  assert.match(page.body, /<html lang="de" data-timezone="Europe\/Berlin" >/);
+  assert.match(page.body, /<html lang="de" data-timezone="Europe\/Berlin" data-saturation="default"/);
   assert.match(page.body, /data-testid="released">01\.07\.2026, 14:00</, 'formatted in the request zone and locale');
   assert.match(page.headers['x-trace-id'] ?? '', /^[0-9a-f]{32}$/);
   assert.equal(page.headers['x-robots-tag'], 'noindex, nofollow', 'every page is private');
@@ -65,6 +65,22 @@ await withServer(valid, async (base) => {
   assert.equal(page.headers['x-frame-options'], 'DENY');
   assert.equal(page.headers['content-language'], 'de');
   assert.match(page.body, /<meta name="robots" content="noindex, nofollow">/);
+
+  // Accessibility: the preferences of the request are in the first HTML, before any script runs.
+  const preferences = encodeURIComponent(JSON.stringify({ textScale: 150, underlineLinks: true, colorScheme: 'dark', contrast: 'standard' }));
+  const styled = await get(base, '/', { cookie: 'tz=Europe/Berlin; PARAGLIDE_LOCALE=de; a11y=' + preferences });
+  const first = styled.body;
+  assert.match(first, /<html lang="de" data-timezone="Europe\/Berlin" data-saturation="default"/);
+  assert.match(first, /data-underline-links="true"/);
+  assert.match(first, /data-color-scheme="dark" data-contrast="standard" data-theme="dark"/);
+  assert.match(first, /style="--text-scale: 1\.5; --font-sans: Fixture Sans, system-ui, sans-serif"/);
+  assert.match(first, /<link rel="preload" href="\/fonts\/fixture\.woff2" as="font" type="font\/woff2"/);
+  const colors = first.indexOf('<style id="kit-accessibility-colors">');
+  assert.ok(colors > 0 && colors < first.indexOf('</head>'), 'the colors are in the head, in the first HTML');
+  assert.match(first, /:root:root\{--surface:dark-standard\}/);
+  assert.doesNotMatch(first, /data-timezone="Europe\/Berlin" >/);
+  const broken = await get(base, '/', { cookie: 'tz=Europe/Berlin; PARAGLIDE_LOCALE=de; a11y=' + encodeURIComponent('{"textScale":130}') });
+  assert.doesNotMatch(broken.body, /data-saturation|kit-accessibility-colors/, 'invalid preferences leave the markup out; the browser applies them');
 
   const health = await get(base, '/health', { cookie: 'tz=Mars/Olympus; PARAGLIDE_LOCALE=fr' });
   assert.equal(health.headers['x-robots-tag'], 'noindex, nofollow', 'JSON is covered too');

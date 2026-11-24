@@ -39,10 +39,26 @@ await withWorker({ FIXTURE_BFF_SECRET: 'fixture-secret-'.padEnd(40, 'x') }, asyn
   const page = await request('/', { headers: { cookie: 'tz=Europe/Berlin; PARAGLIDE_LOCALE=de' } });
   const html = await page.text();
   assert.equal(page.status, 200, html);
-  assert.match(html, /<html lang="de" data-timezone="Europe\/Berlin" >/);
+  assert.match(html, /<html lang="de" data-timezone="Europe\/Berlin" data-saturation="default"/);
   assert.match(html, /data-testid="released">01\.07\.2026, 14:00</, 'formatted in the request zone and locale');
   assert.equal(page.headers.get('x-robots-tag'), null, 'the public page may be indexed');
   assert.doesNotMatch(html, /name="robots"/);
+
+  // Accessibility: the preferences of the request are in the first HTML, before any script runs.
+  const preferences = encodeURIComponent(JSON.stringify({ textScale: 150, underlineLinks: true, colorScheme: 'dark', contrast: 'standard' }));
+  const styled = await request('/', { headers: { cookie: 'tz=Europe/Berlin; PARAGLIDE_LOCALE=de; a11y=' + preferences } });
+  const first = await styled.text();
+  assert.match(first, /<html lang="de" data-timezone="Europe\/Berlin" data-saturation="default"/);
+  assert.match(first, /data-underline-links="true"/);
+  assert.match(first, /data-color-scheme="dark" data-contrast="standard" data-theme="dark"/);
+  assert.match(first, /style="--text-scale: 1\.5; --font-sans: Fixture Sans, system-ui, sans-serif"/);
+  assert.match(first, /<link rel="preload" href="\/fonts\/fixture\.woff2" as="font" type="font\/woff2"/);
+  const colors = first.indexOf('<style id="kit-accessibility-colors">');
+  assert.ok(colors > 0 && colors < first.indexOf('</head>'), 'the colors are in the head, in the first HTML');
+  assert.match(first, /:root:root\{--surface:dark-standard\}/);
+  assert.doesNotMatch(first, /data-timezone="Europe\/Berlin" >/);
+  const broken = await request('/', { headers: { cookie: 'tz=Europe/Berlin; PARAGLIDE_LOCALE=de; a11y=' + encodeURIComponent('{"textScale":130}') } });
+  assert.doesNotMatch(await broken.text(), /data-saturation|kit-accessibility-colors/, 'invalid preferences leave the markup out; the browser applies them');
 
   const health = await request('/health', { headers: { 'cf-ray': '8e4c2a7b9f1d3e5a-MXP', cookie: 'tz=Mars/Olympus' } });
   assert.equal(health.headers.get('x-robots-tag'), 'noindex, nofollow', 'an unlisted route is private');
