@@ -1,5 +1,5 @@
 import type { Cookies, RequestEvent } from '@sveltejs/kit';
-import type { ContextStore, StoredContext } from './context.ts';
+import type { ContextStore, IdentityEvent, IdentityEventInfo, ProductContextDefinition, StoredContext } from './context.ts';
 import type { Send, Upstream } from './internal/send.ts';
 
 export type { Send, Upstream };
@@ -184,7 +184,7 @@ export function memoryContextStore(): MemoryContextStore {
 // captured from a running host; `foundationContract.version` names the release they describe.
 
 export const foundationContract = Object.freeze({
-  version: '0.27.0',
+  version: '0.28.0',
   headers: Object.freeze({
     traceId: 'X-Fabricators-TraceId',
     traceSecret: 'X-Fabricators-Trace-Secret',
@@ -290,4 +290,227 @@ export function foundationSuccessResponse(value: unknown, init: FoundationSucces
     headers.append('vary', 'x-locale, x-timezone, Accept-Language');
   }
   return new Response(JSON.stringify({ isSuccess: true, value, error: null }), { status: init.status ?? 200, headers });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Foundation session answers (0.28.0). `/auth/session/browser/*` answers flat bodies and flat errors `{ code, traceId }`;
+// `/auth/identity/*` answers result envelopes (`foundationSuccessResponse`, `foundationErrorResponse`).
+
+/** Statuses of the flat session errors (`SessionEndpoints`); every other code answers 401. */
+export const foundationSessionErrorStatus: Readonly<Record<string, number>> = Object.freeze({
+  'Authentication.InvalidLoginInformation': 400,
+  'Authentication.InvalidProof': 400,
+  'Authentication.InvalidInput': 400,
+  'Authentication.RefreshConflict': 409,
+  'Authentication.RefreshSuperseded': 409,
+  'Impersonation.ActorRefused': 409,
+  'Authentication.ClientRejected': 403,
+  'Authentication.CsrfRejected': 403,
+  'Authentication.ElevationUnavailable': 403,
+  'Authentication.RevocationDenied': 403,
+  'Authentication.SessionRestricted': 403,
+});
+
+export interface FoundationCookieInit {
+  /** Seconds; 0 deletes. */
+  maxAge?: number;
+  expires?: Date;
+  path?: string;
+  domain?: string;
+  sameSite?: 'Lax' | 'Strict' | 'None';
+  /** Defaults to true; false writes a cookie that breaks the transport contract. */
+  secure?: boolean;
+  httpOnly?: boolean;
+}
+
+/** A Set-Cookie line as Foundation writes it: `HttpOnly; Secure; SameSite=Lax; Path=/` unless told otherwise. */
+export function foundationCookie(name: string, value: string, init: FoundationCookieInit = {}): string {
+  const parts = [`${name}=${value}`];
+  if (init.expires) parts.push(`Expires=${init.expires.toUTCString()}`);
+  if (init.maxAge !== undefined) parts.push(`Max-Age=${init.maxAge}`);
+  if (init.domain) parts.push(`Domain=${init.domain}`);
+  parts.push(`Path=${init.path ?? '/'}`);
+  if (init.secure !== false) parts.push('Secure');
+  parts.push(`SameSite=${init.sameSite ?? 'Lax'}`);
+  if (init.httpOnly !== false) parts.push('HttpOnly');
+  return parts.join('; ');
+}
+
+/** The deletion ASP.NET Core writes: an empty value expired in 1970. */
+export function foundationCookieDeletion(name: string, init: FoundationCookieInit = {}): string {
+  return foundationCookie(name, '', { ...init, expires: new Date(0) });
+}
+
+export interface FoundationGrantCookiesInit {
+  prefix?: string;
+  access?: string;
+  refresh?: string;
+  /** The client binding; omitted unless given (refresh keeps the binding, login rotates it). */
+  client?: string;
+  accessMaxAge?: number;
+  refreshMaxAge?: number;
+}
+
+/** The Set-Cookie lines of a session grant: access (5 minutes), refresh (14 days) and, when given, the client binding. */
+export function foundationGrantCookies(init: FoundationGrantCookiesInit = {}): string[] {
+  const prefix = init.prefix ?? '__Host-foundation-';
+  const lines = [
+    foundationCookie(`${prefix}access`, init.access ?? randomValue(), { maxAge: init.accessMaxAge ?? 300 }),
+    foundationCookie(`${prefix}refresh`, init.refresh ?? randomValue(), { maxAge: init.refreshMaxAge ?? 14 * 86_400 }),
+  ];
+  if (init.client !== undefined) lines.push(foundationCookie(`${prefix}client`, init.client, { maxAge: 30 * 86_400 }));
+  return lines;
+}
+
+function randomValue(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(24)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/** `/auth/session/browser/context`: `{ csrfToken, requestId }`. */
+export function foundationSessionContext(init: { csrfToken?: string; requestId?: string } = {}): { csrfToken: string; requestId: string } {
+  return { csrfToken: init.csrfToken ?? randomValue(), requestId: init.requestId ?? randomValue().slice(0, 43) };
+}
+
+/** The session Info of a grant, with numeric enums (assurance 1 Primary). */
+export function foundationSessionInfo(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  const now = Date.now();
+  return {
+    id: '8f0c1e2a-0000-4000-8000-000000000001',
+    userId: 'u1',
+    authority: 'app',
+    assurance: 1,
+    authenticatedAt: new Date(now).toISOString(),
+    absoluteExpiresAt: new Date(now + 30 * 86_400_000).toISOString(),
+    loginInformation: null,
+    restriction: null,
+    elevatedUntil: null,
+    elevatedAssurance: null,
+    ...overrides,
+  };
+}
+
+/** A session grant (login, refresh, passkey login): `{ session, csrfToken }`. */
+export function foundationSessionGrant(init: { session?: Record<string, unknown>; csrfToken?: string } = {}): { session: Record<string, unknown>; csrfToken: string } {
+  return { session: foundationSessionInfo(init.session), csrfToken: init.csrfToken ?? randomValue() };
+}
+
+/** A Foundation login value that signed the person in. */
+export function foundationLoginSignedIn(init: { session?: Record<string, unknown>; csrfToken?: string } = {}): Record<string, unknown> {
+  return { status: 'signedIn', ...foundationSessionGrant(init) };
+}
+
+/** A Foundation login value waiting for a second factor. */
+export function foundationLoginSecondFactor(init: { continuation?: string; methods?: string[]; expiresAt?: string } = {}): Record<string, unknown> {
+  return {
+    status: 'secondFactorRequired',
+    continuation: init.continuation ?? randomValue(),
+    methods: init.methods ?? ['totp', 'recovery'],
+    expiresAt: init.expiresAt ?? new Date(Date.now() + 5 * 60_000).toISOString(),
+  };
+}
+
+/** The authentication state, version 1 (`GET /auth/identity/state` value), with camelCase string enums. */
+export function foundationAuthenticationState(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  const now = Date.now();
+  const { session, ...rest } = overrides;
+  return {
+    version: 1,
+    userId: 'u1',
+    authority: 'app',
+    session: {
+      id: '8f0c1e2a-0000-4000-8000-000000000001',
+      assurance: 'primary',
+      authenticatedAt: new Date(now).toISOString(),
+      absoluteExpiresAt: new Date(now + 30 * 86_400_000).toISOString(),
+      restriction: null,
+      elevation: null,
+      ...(session as Record<string, unknown> | undefined),
+    },
+    degradedRecovery: false,
+    factors: { password: true, totp: false, passkeys: 0, recoveryCodes: false },
+    mfa: { required: false, setupRequired: false, enforceFrom: null, allowedFactors: ['totp', 'passkey'] },
+    password: { changeRequired: false, policy: { minimumLength: 12, maximumLength: 128, minimumCharacterClasses: 0 } },
+    loginMethods: ['password', 'passkey'],
+    stepUp: { assurance: 'primary', methods: ['primary'] },
+    reauthentication: { password: true, providers: [] },
+    tenants: [],
+    tenantsTruncated: false,
+    product: null,
+    ...rest,
+  };
+}
+
+export interface FoundationSessionResponseInit {
+  status?: number;
+  /** Set-Cookie lines, each kept as its own header. */
+  cookies?: readonly string[];
+  traceId?: string | null;
+}
+
+/** A flat session answer: JSON `body`, or no body (204) when `body` is null. */
+export function foundationSessionResponse(body: unknown, init: FoundationSessionResponseInit = {}): Response {
+  const headers = new Headers();
+  for (const line of init.cookies ?? []) headers.append('set-cookie', line);
+  const traceId = init.traceId === undefined ? randomTraceId() : init.traceId;
+  if (traceId) headers.set(foundationContract.headers.traceId, traceId);
+  if (body === null) return new Response(null, { status: init.status ?? 204, headers });
+  headers.set('content-type', 'application/json; charset=utf-8');
+  return new Response(JSON.stringify(body), { status: init.status ?? 200, headers });
+}
+
+/** A flat session error `{ code, traceId }`, with the status Foundation maps the code to unless given. */
+export function foundationSessionErrorResponse(code: string, init: FoundationSessionResponseInit = {}): Response {
+  const traceId = init.traceId === undefined ? randomTraceId() : init.traceId;
+  return foundationSessionResponse(traceId ? { code, traceId } : { code }, { ...init, traceId, status: init.status ?? foundationSessionErrorStatus[code] ?? 401 });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Product state isolation
+
+export interface SignInIsolationScenario<T> {
+  /** Product state after the first person used the browser. */
+  state: T;
+  firstUserId: string;
+  secondUserId: string;
+  /** What `userId` sees of the state, as the product reads it. */
+  view: (state: T, userId: string) => unknown;
+}
+
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value)
+      .sort()
+      .filter((key) => (value as Record<string, unknown>)[key] !== undefined)
+      .map((key) => `${JSON.stringify(key)}:${canonical((value as Record<string, unknown>)[key])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'undefined';
+}
+
+/**
+ * Throws unless a second person signing in on the same browser sees exactly what they would see on a new browser:
+ * none of the first person's unscoped state. Checks a direct sign-in and sign-ins after each way a session ends,
+ * with the stored state passed through `validate` as a stored context is.
+ */
+export function assertSignInIsolation<T>(product: Readonly<ProductContextDefinition<T>>, scenario: SignInIsolationScenario<T>): void {
+  const apply = (state: T, event: IdentityEvent, info: IdentityEventInfo = {}) => {
+    const hook = product.on?.[event];
+    return hook ? hook(state, info) : product.initial();
+  };
+  const stored = (state: T) => {
+    const validated = product.validate(JSON.parse(JSON.stringify(state)));
+    return validated === undefined ? product.initial() : validated;
+  };
+  const expected = canonical(scenario.view(product.initial(), scenario.secondUserId));
+  const paths: IdentityEvent[][] = [[], ['signOut'], ['revokeAll'], ['sessionExpired'], ['sessionExpired', 'noSession'], ['noSession'], ['securityResetFinished']];
+  for (const path of paths) {
+    let state = stored(scenario.state);
+    for (const event of path) state = stored(apply(state, event));
+    state = stored(apply(state, 'signIn', { userId: scenario.secondUserId }));
+    const seen = canonical(scenario.view(state, scenario.secondUserId));
+    if (seen !== expected) {
+      throw new Error(`After ${[...path, 'signIn'].join(' then ')}, ${scenario.secondUserId} sees state of ${scenario.firstUserId}: ${seen} instead of ${expected}`);
+    }
+  }
 }

@@ -71,6 +71,21 @@
       "svelte": "./dist/context-file-store.js",
       "default": "./dist/context-file-store.js"
     },
+    "./session": {
+      "types": "./dist/session.d.ts",
+      "svelte": "./dist/session.js",
+      "default": "./dist/session.js"
+    },
+    "./csrf": {
+      "types": "./dist/csrf.d.ts",
+      "svelte": "./dist/csrf.js",
+      "default": "./dist/csrf.js"
+    },
+    "./elevation": {
+      "types": "./dist/elevation.d.ts",
+      "svelte": "./dist/elevation.js",
+      "default": "./dist/elevation.js"
+    },
     "./package.json": "./package.json"
   },
   "fabricators": {
@@ -84,11 +99,16 @@
       "./input": "workers-safe",
       "./hooks": "workers-safe",
       "./context": "workers-safe",
-      "./context/file-store": "node-only"
+      "./context/file-store": "node-only",
+      "./session": "workers-safe",
+      "./csrf": "workers-safe",
+      "./elevation": "workers-safe"
     },
     "foundation": {
       "trace": ">=0.22.0",
-      "presentation": ">=0.22.0"
+      "presentation": ">=0.22.0",
+      "session": ">=0.26.0",
+      "stepUp": ">=0.25.0"
     }
   },
   "scripts": {

@@ -1,11 +1,21 @@
 import { assert, test } from 'vitest';
+import { defineProductContext } from './context.ts';
 import {
+  assertSignInIsolation,
   errorType,
   fakeSend,
   foundationContract,
   foundationErrorBody,
   foundationErrorResponse,
   foundationSuccessResponse,
+  foundationAuthenticationState,
+  foundationCookie,
+  foundationCookieDeletion,
+  foundationGrantCookies,
+  foundationLoginSecondFactor,
+  foundationLoginSignedIn,
+  foundationSessionErrorResponse,
+  foundationSessionResponse,
   requestEvent,
 } from './testing.ts';
 
@@ -104,4 +114,53 @@ test('Foundation success fixtures carry the envelope and the resolved presentati
   assert.strictEqual(response.headers.get('x-resolved-locale'), 'de-DE');
   assert.strictEqual(response.headers.get('x-resolved-timezone'), 'Europe/Berlin');
   assert.strictEqual(response.headers.get('content-language'), 'de-DE');
+});
+
+test('session fixtures write Foundation 0.28.0 wire shapes', async () => {
+  assert.strictEqual(foundationContract.version, '0.28.0');
+  assert.strictEqual(foundationCookie('__Host-foundation-access', 'a', { maxAge: 300 }), '__Host-foundation-access=a; Max-Age=300; Path=/; Secure; SameSite=Lax; HttpOnly');
+  assert.match(foundationCookieDeletion('__Host-foundation-client'), /^__Host-foundation-client=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=\//);
+  assert.deepEqual(foundationGrantCookies({ access: 'a', refresh: 'r' }).map((line) => line.split(';')[0]), ['__Host-foundation-access=a', '__Host-foundation-refresh=r']);
+  const response = foundationSessionResponse({ ok: true }, { cookies: foundationGrantCookies({ client: 'b' }) });
+  assert.strictEqual(response.headers.getSetCookie().length, 3, 'each Set-Cookie stays its own header');
+  const empty = foundationSessionResponse(null);
+  assert.strictEqual(empty.status, 204);
+  const rejected = foundationSessionErrorResponse('Authentication.CsrfRejected', { traceId: null });
+  assert.strictEqual(rejected.status, 403);
+  assert.deepEqual(await rejected.json(), { code: 'Authentication.CsrfRejected' });
+  assert.strictEqual(foundationSessionErrorResponse('Authentication.StepUpRequired').status, 401, 'every other code is 401');
+  assert.strictEqual(foundationLoginSignedIn().status, 'signedIn');
+  assert.strictEqual(foundationLoginSecondFactor().status, 'secondFactorRequired');
+  const state = foundationAuthenticationState({ session: { assurance: 'multiFactor' } }) as { version: number; session: { assurance: string; id: string } };
+  assert.strictEqual(state.version, 1);
+  assert.strictEqual(state.session.assurance, 'multiFactor');
+  assert.isString(state.session.id, 'overriding one session member keeps the others');
+});
+
+type Notes = { mine: { userId: string; text: string }[]; theme: string | null };
+const notesView = (state: Notes, userId: string) => ({ mine: state.mine.filter((note) => note.userId === userId), theme: state.theme });
+const used: Notes = { mine: [{ userId: 'u1', text: 'first' }], theme: 'dark' };
+
+test('assertSignInIsolation accepts a product that drops unscoped state on sign-in', () => {
+  const product = defineProductContext<Notes>({
+    initial: () => ({ mine: [], theme: null }),
+    validate: (value) => value as Notes,
+    on: { signIn: (state) => ({ mine: state.mine, theme: null }), signOut: (state) => ({ mine: state.mine, theme: null }) },
+  });
+  assertSignInIsolation(product, { state: used, firstUserId: 'u1', secondUserId: 'u2', view: notesView });
+});
+
+test('assertSignInIsolation catches unscoped state that survives a sign-in', () => {
+  const leaky = defineProductContext<Notes>({
+    initial: () => ({ mine: [], theme: null }),
+    validate: (value) => value as Notes,
+    on: { signIn: (state) => state, signOut: (state) => state },
+  });
+  assert.throws(() => assertSignInIsolation(leaky, { state: used, firstUserId: 'u1', secondUserId: 'u2', view: notesView }), /u2 sees state of u1/);
+  const unfiltered = defineProductContext<Notes>({
+    initial: () => ({ mine: [], theme: null }),
+    validate: (value) => value as Notes,
+    on: { signIn: (state) => ({ mine: state.mine, theme: null }) },
+  });
+  assert.throws(() => assertSignInIsolation(unfiltered, { state: used, firstUserId: 'u1', secondUserId: 'u2', view: (state) => state }), /sees state of u1/);
 });

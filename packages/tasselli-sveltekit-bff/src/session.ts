@@ -1,0 +1,716 @@
+import type { RequestEvent } from '@sveltejs/kit';
+import type { BackendCookie, ContextLayer, IdentityEvent, IdentityEventInfo, KitContext } from './context.ts';
+import { foundationSession, type CsrfStrategy } from './csrf.ts';
+import { AppError } from './internal/app-error.ts';
+import { randomToken } from './internal/crypto.ts';
+import { createTransport, type RouteMatcher, type Transport, type TransportOptions, type UpstreamOptions, type UpstreamResult } from './transport.ts';
+
+// The browser session against the backend: the session strategy carries the backend session (cookies held in the
+// sealed context for Foundation), the CSRF strategy proves writes, and the session functions bind, refresh, sign in,
+// read the authentication state and sign out. Every function runs inside `withContext`, whose per-browser queue makes
+// a refresh single-flight per browser in one process (one isolate on Workers).
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The session strategy port
+
+/** Backend paths of the session operations. */
+export interface SessionPaths {
+  /** GET: binds the browser and answers `{ csrfToken }`. */
+  context: string;
+  /** POST `{ userId, proof, requestId }`: exchanges a login proof for a session grant. */
+  login: string;
+  /** POST `{ requestId }`: renews the access credential; answers a grant. */
+  refresh: string;
+  /** POST, no body: ends this session. */
+  logout: string;
+  /** POST, no body: ends every session of the person, this one included. */
+  revokeAll: string;
+  /** POST, no body: ends every other session of the person. */
+  revokeOthers: string;
+  /** POST `{ proof }`: opens an elevation window on the session. */
+  elevate: string;
+  /** GET: the authentication state, version 1, in a result envelope. */
+  state: string;
+}
+
+/** What a strategy knows about the backend session without asking the backend. */
+export interface SessionFacts {
+  /** The browser holds a backend client binding. */
+  bound: boolean;
+  /** The browser holds a credential that `refresh` can renew. */
+  refreshable: boolean;
+  /** When the access credential expires (ms), Infinity when unknown, null when there is none. */
+  accessExpiresAt: number | null;
+}
+
+export interface SessionStrategy {
+  readonly paths: Readonly<SessionPaths>;
+  /** The upstream routes the strategy owns; `createSession` registers them with the transport. */
+  readonly routes: readonly RouteMatcher[];
+  /** Headers that carry the backend session on an upstream call to `path` (the Cookie header). */
+  requestHeaders(event: RequestEvent, context: KitContext<unknown>, path: string): HeadersInit | undefined;
+  /**
+   * Takes the session state an answer carries (Set-Cookie), on success and failure answers alike. A contract
+   * violation throws 502 `Bff.InvalidBackendResponse` and leaves the held state as it was. `bindingChanged` tells the
+   * session functions to drop everything bound to the previous binding (the CSRF token and a held proof).
+   */
+  acceptResponse(event: RequestEvent, context: KitContext<unknown>, headers: Headers): { bindingChanged: boolean };
+  inspect(event: RequestEvent, context: KitContext<unknown>): SessionFacts;
+  /** Forgets the backend session: its credentials only (an expired session), or everything including the binding. */
+  forget(event: RequestEvent, context: KitContext<unknown>, scope: 'credentials' | 'all'): void;
+  /** Called on every identity event, after the Kit's own clears. */
+  identityEvent?(event: RequestEvent, context: KitContext<unknown>, name: IdentityEvent): void;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// sealedContext(): Foundation cookies kept in the context
+
+export interface SealedContextOptions {
+  /** The Foundation `CookiePrefix`. Defaults to `__Host-foundation-`. */
+  cookiePrefix?: string;
+  /** Paths of the Foundation session and identity routes; each defaults to the Foundation route. */
+  paths?: Partial<SessionPaths>;
+}
+
+export const foundationSessionPaths: Readonly<SessionPaths> = Object.freeze({
+  context: '/auth/session/browser/context',
+  login: '/auth/session/browser/login',
+  refresh: '/auth/session/browser/refresh',
+  logout: '/auth/session/browser/logout',
+  revokeAll: '/auth/session/browser/revoke-all',
+  revokeOthers: '/auth/session/browser/revoke-others',
+  elevate: '/auth/session/browser/elevate',
+  state: '/auth/identity/state',
+});
+
+const maxCookies = 40;
+const prefixPattern = /^__Host-[A-Za-z0-9_.]{1,40}-$/;
+const pathPattern = /^\/(?:[A-Za-z0-9._~-]+\/?)*$/;
+// RFC 6265 cookie-octet: no whitespace, double quote, comma, semicolon or backslash.
+const cookieValue = /^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]{0,4096}$/;
+
+const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+
+function invalid(): never {
+  throw new AppError('Bff.InvalidBackendResponse', 502);
+}
+
+function parseSetCookie(line: string, now: number, allowed: (name: string) => boolean): { name: string; cookie: BackendCookie | null } | undefined {
+  const [pair = '', ...attributes] = line.split(';');
+  const split = pair.indexOf('=');
+  if (split < 1) return undefined;
+  const name = pair.slice(0, split).trim();
+  const value = pair.slice(split + 1).trim();
+  if (!allowed(name)) return undefined;
+  if (!cookieValue.test(value)) invalid();
+  const attrs = new Map<string, string | true>();
+  for (const attribute of attributes) {
+    const index = attribute.indexOf('=');
+    const key = (index < 0 ? attribute : attribute.slice(0, index)).trim().toLowerCase();
+    if (key) attrs.set(key, index < 0 ? true : attribute.slice(index + 1).trim());
+  }
+  const rawPath = attrs.get('path');
+  const path = typeof rawPath === 'string' && rawPath.startsWith('/') ? rawPath : '/';
+  if (!attrs.has('secure') || !attrs.has('httponly') || attrs.has('domain') || (name.startsWith('__Host-') && rawPath !== '/')) invalid();
+  let expiresAt: number | undefined;
+  const expires = attrs.get('expires');
+  if (expires !== undefined) {
+    expiresAt = typeof expires === 'string' ? Date.parse(expires) : NaN;
+    if (!Number.isFinite(expiresAt)) invalid();
+  }
+  const maxAge = attrs.get('max-age');
+  if (maxAge !== undefined) {
+    if (typeof maxAge !== 'string' || !/^-?[0-9]{1,10}$/.test(maxAge)) invalid();
+    expiresAt = now + Number(maxAge) * 1000;
+  }
+  if (!value || (expiresAt !== undefined && expiresAt <= now)) return { name, cookie: null };
+  return { name, cookie: expiresAt === undefined ? { value, path } : { value, expiresAt, path } };
+}
+
+/**
+ * Keeps the Foundation session cookies in the sealed context: the browser never sees them. Accepts access, refresh,
+ * client, context and continuation, the OIDC and runtime bridge cookies (`__Host-foundation.oidc.*`,
+ * `__Host-foundation.external.*`) and the ASP.NET Core correlation and nonce cookies; any other Set-Cookie is ignored.
+ * Owns the `/auth/session/browser/*` routes and the authentication state route. Needs the context store settings
+ * (`sealedContext: true` in the configuration).
+ */
+export function sealedContext(options: SealedContextOptions = {}): SessionStrategy {
+  const prefix = options.cookiePrefix ?? '__Host-foundation-';
+  if (!prefixPattern.test(prefix)) throw new TypeError('cookiePrefix must start with __Host- and end with a hyphen.');
+  const paths = Object.freeze({ ...foundationSessionPaths, ...options.paths });
+  for (const [key, path] of Object.entries(paths)) {
+    if (typeof path !== 'string' || !pathPattern.test(path) || path.includes('//')) throw new TypeError(`Session path ${key} must be an absolute path.`);
+  }
+  const names = { access: `${prefix}access`, refresh: `${prefix}refresh`, client: `${prefix}client`, context: `${prefix}context`, continuation: `${prefix}continuation` };
+  const fixed = new Set(Object.values(names));
+  const dotted = new RegExp(`^${escape(prefix.slice(0, -1))}\\.(?:oidc|external)\\.[A-Za-z0-9_.-]{1,200}$`);
+  const aspNet = /^\.AspNetCore\.(?:OpenIdConnect\.Nonce|Correlation)\.[A-Za-z0-9_.-]{1,200}$/;
+  const allowed = (name: string) => fixed.has(name) || dotted.test(name) || aspNet.test(name);
+  const exact = (path: string) => new RegExp(`^${escape(path)}$`);
+  const routes: RouteMatcher[] = [
+    { method: 'GET', path: exact(paths.context) },
+    { method: 'POST', path: exact(paths.login) },
+    { method: 'POST', path: exact(paths.refresh) },
+    { method: 'POST', path: exact(paths.logout), bodyless: true },
+    { method: 'POST', path: exact(paths.revokeAll), bodyless: true },
+    { method: 'POST', path: exact(paths.revokeOthers), bodyless: true },
+    { method: 'POST', path: exact(paths.elevate) },
+    { method: 'GET', path: exact(paths.state) },
+  ];
+
+  return Object.freeze({
+    paths,
+    routes: Object.freeze(routes),
+    requestHeaders(_event: RequestEvent, context: KitContext<unknown>, path: string) {
+      const now = Date.now();
+      const value = Object.entries(context.cookies)
+        .filter(([name, cookie]) => {
+          if (!allowed(name) || (cookie.expiresAt !== undefined && cookie.expiresAt <= now)) return false;
+          const scope = cookie.path ?? '/';
+          return scope === '/' || path === scope || path.startsWith(`${scope.replace(/\/$/, '')}/`);
+        })
+        .map(([name, cookie]) => `${name}=${cookie.value}`)
+        .join('; ');
+      return value ? { Cookie: value } : undefined;
+    },
+    acceptResponse(_event: RequestEvent, context: KitContext<unknown>, headers: Headers) {
+      const lines = headers.getSetCookie();
+      if (!lines.length) return { bindingChanged: false };
+      const now = Date.now();
+      // Applied to a copy, so a rejected answer leaves the jar (and the binding) exactly as it was.
+      const jar = { ...context.cookies };
+      for (const line of lines) {
+        const parsed = parseSetCookie(line, now, allowed);
+        if (!parsed) continue;
+        if (parsed.cookie) jar[parsed.name] = parsed.cookie;
+        else delete jar[parsed.name];
+      }
+      for (const [name, cookie] of Object.entries(jar)) if (cookie.expiresAt !== undefined && cookie.expiresAt <= now) delete jar[name];
+      if (Object.keys(jar).length > maxCookies) invalid();
+      const before = context.cookies[names.client]?.value;
+      context.cookies = jar;
+      return { bindingChanged: before !== jar[names.client]?.value };
+    },
+    inspect(_event: RequestEvent, context: KitContext<unknown>): SessionFacts {
+      const access = context.cookies[names.access];
+      return { bound: !!context.cookies[names.client], refreshable: !!context.cookies[names.refresh], accessExpiresAt: access ? (access.expiresAt ?? Infinity) : null };
+    },
+    forget(_event: RequestEvent, context: KitContext<unknown>, scope: 'credentials' | 'all') {
+      if (scope === 'all') {
+        context.cookies = {};
+        return;
+      }
+      for (const name of [names.access, names.refresh, names.context]) delete context.cookies[name];
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The authentication state
+
+export type SecondFactorMethod = 'totp' | 'passkey' | 'recovery';
+
+/** `context.pending` while a login waits for its second factor. */
+export interface SecondFactorPending {
+  kind: 'second-factor';
+  /** The Foundation continuation, sent with the second-factor step. */
+  continuation: string;
+  methods: SecondFactorMethod[];
+  expiresAt: number;
+  [member: string]: unknown;
+}
+
+/** The signed-in person as the authentication state (Foundation state version 1) reports it, without tenants. */
+export interface AuthenticationState<P = unknown> {
+  userId: string;
+  authority: string;
+  session: {
+    id: string;
+    assurance: string;
+    authenticatedAt: string;
+    absoluteExpiresAt: string;
+    restriction: { kind: string; expiresAt: string | null } | null;
+    elevation: { assurance: string; method: string; expiresAt: string } | null;
+  };
+  degradedRecovery: boolean;
+  factors: { password: boolean; totp: boolean; passkeys: number; recoveryCodes: boolean };
+  mfa: { required: boolean; setupRequired: boolean; enforceFrom: string | null; allowedFactors: string[] };
+  password?: { changeRequired: boolean; policy: { minimumLength: number; maximumLength: number; minimumCharacterClasses: number } };
+  loginMethods: string[];
+  stepUp: { assurance: string; methods: string[] };
+  reauthentication: { password: boolean; providers: string[] };
+  /** The staff member acting, in an impersonation session. */
+  actor?: { userId: string };
+  /** The product slot, after the product validator. */
+  product: P | null;
+}
+
+export type SessionState<P = unknown> =
+  | { status: 'authenticated'; identity: AuthenticationState<P> }
+  | { status: 'anonymous'; sessionError?: 'expired-or-revoked' }
+  | { status: 'second-factor-required'; methods: SecondFactorMethod[]; expiresAt: number }
+  | { status: 'unavailable'; error: { code: string; status: number; retryAt?: number } };
+
+export type LoginOutcome = { status: 'signedIn'; userId?: string } | { status: 'secondFactorRequired'; methods: SecondFactorMethod[]; expiresAt: number };
+
+const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+const instantPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+const enumName = /^[a-z][A-Za-z0-9]{0,39}$/;
+
+function text(value: unknown, max = 200): string {
+  if (typeof value !== 'string' || !value || value.length > max) invalid();
+  return value;
+}
+function instant(value: unknown): string {
+  if (typeof value !== 'string' || !instantPattern.test(value) || !Number.isFinite(Date.parse(value))) invalid();
+  return value;
+}
+const nullableInstant = (value: unknown) => (value === null || value === undefined ? null : instant(value));
+function flag(value: unknown): boolean {
+  if (typeof value !== 'boolean') invalid();
+  return value;
+}
+function name(value: unknown): string {
+  if (typeof value !== 'string' || !enumName.test(value)) invalid();
+  return value;
+}
+function count(value: unknown, max = 100_000): number {
+  if (!Number.isSafeInteger(value) || (value as number) < 0 || (value as number) > max) invalid();
+  return value as number;
+}
+function list<T>(value: unknown, item: (value: unknown) => T, max = 32): T[] {
+  if (!Array.isArray(value) || value.length > max) invalid();
+  return value.map(item);
+}
+function object(value: unknown): Record<string, unknown> {
+  if (!isObject(value)) invalid();
+  return value;
+}
+
+function parseState(value: unknown): Omit<AuthenticationState, 'product'> & { product: unknown } {
+  const state = object(value);
+  if (state.version !== 1) invalid();
+  const session = object(state.session);
+  const factors = object(state.factors);
+  const mfa = object(state.mfa);
+  const stepUp = object(state.stepUp);
+  const reauthentication = object(state.reauthentication);
+  const restriction = session.restriction == null ? null : object(session.restriction);
+  const elevation = session.elevation == null ? null : object(session.elevation);
+  const password = state.password === undefined ? undefined : object(state.password);
+  const policy = password ? object(password.policy) : undefined;
+  return {
+    userId: text(state.userId),
+    authority: text(state.authority),
+    session: {
+      id: text(session.id),
+      assurance: name(session.assurance),
+      authenticatedAt: instant(session.authenticatedAt),
+      absoluteExpiresAt: instant(session.absoluteExpiresAt),
+      restriction: restriction ? { kind: name(restriction.kind), expiresAt: nullableInstant(restriction.expiresAt) } : null,
+      elevation: elevation ? { assurance: name(elevation.assurance), method: name(elevation.method), expiresAt: instant(elevation.expiresAt) } : null,
+    },
+    degradedRecovery: flag(state.degradedRecovery),
+    factors: { password: flag(factors.password), totp: flag(factors.totp), passkeys: count(factors.passkeys), recoveryCodes: flag(factors.recoveryCodes) },
+    mfa: { required: flag(mfa.required), setupRequired: flag(mfa.setupRequired), enforceFrom: nullableInstant(mfa.enforceFrom), allowedFactors: list(mfa.allowedFactors ?? [], name) },
+    ...(password && policy
+      ? {
+          password: {
+            changeRequired: flag(password.changeRequired),
+            policy: { minimumLength: count(policy.minimumLength, 4096), maximumLength: count(policy.maximumLength, 4096), minimumCharacterClasses: count(policy.minimumCharacterClasses, 16) },
+          },
+        }
+      : {}),
+    loginMethods: list(state.loginMethods, name),
+    stepUp: { assurance: name(stepUp.assurance), methods: list(stepUp.methods, name) },
+    reauthentication: { password: flag(reauthentication.password), providers: list(reauthentication.providers, (item) => text(item, 64), 64) },
+    ...(state.actor === undefined ? {} : { actor: { userId: text(object(state.actor).userId) } }),
+    product: state.product ?? null,
+  };
+}
+
+/** The value of a Foundation result envelope; anything else is a backend fault (502). */
+export function envelopeValue(data: unknown): unknown {
+  if (!isObject(data) || data.isSuccess !== true || !('value' in data)) invalid();
+  return data.value;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The session functions
+
+export interface SessionOptions<Product, State = unknown> {
+  layer: ContextLayer<Product>;
+  /** The product's transport options; the session strategy's routes are added to `routes`. */
+  transport: TransportOptions;
+  /** Defaults to `sealedContext()`. */
+  session?: SessionStrategy;
+  /** Defaults to `foundationSession()`. */
+  csrf?: CsrfStrategy;
+  /** Called when a refresh fails and the session ended, before the Kit answers 401; the product may record it. */
+  onUnauthorized?: (event: RequestEvent, context: KitContext<Product>) => void | Promise<void>;
+  /** Checks the `product` member of the authentication state; undefined rejects the answer (502). */
+  stateProduct?: (value: unknown) => State | undefined;
+  /**
+   * The person's saved language, read from the checked `product` of the state: a locale, null when unset, undefined
+   * when the backend reports none. A locale outside the configured ones counts as null.
+   */
+  preferredLocale?: (product: State | null) => string | null | undefined;
+}
+
+export type SignOutReason = 'signOut' | 'revokeAll' | 'securityResetFinished';
+
+export interface Session<Product, State = unknown> {
+  readonly layer: ContextLayer<Product>;
+  readonly transport: Transport;
+  readonly strategy: SessionStrategy;
+  readonly csrf: CsrfStrategy;
+  /** An upstream call carrying the backend session, and the CSRF token on writes; a CSRF rejection rebinds and retries once. */
+  upstream<T = unknown>(event: RequestEvent, context: KitContext<Product>, path: string, options?: UpstreamOptions): Promise<UpstreamResult<T>>;
+  /** Makes sure the browser is bound and holds a fresh CSRF token. */
+  ensureBinding(event: RequestEvent, context: KitContext<Product>): Promise<void>;
+  /** Renews the access credential with a request id checkpointed before the send, so a retry after a crash reuses it. */
+  refresh(event: RequestEvent, context: KitContext<Product>): Promise<void>;
+  /**
+   * An upstream call for a signed-in person: refreshes first when the access credential is missing or expires within
+   * 30 seconds, and once after a lapsed session (401 InvalidSession or Unauthorized). A refresh that fails ends the
+   * session (`sessionExpired`, `onUnauthorized`) and answers 401 `Bff.SessionExpired`.
+   */
+  authenticatedUpstream<T = unknown>(event: RequestEvent, context: KitContext<Product>, path: string, options?: UpstreamOptions): Promise<UpstreamResult<T>>;
+  /** A bound GET that refreshes a lapsed session once and repeats the read. */
+  call<T = unknown>(event: RequestEvent, context: KitContext<Product>, path: string, options?: { query?: string }): Promise<UpstreamResult<T>>;
+  /** Takes a login answer value: signed in, second factor required, or a legacy `{ userId, proof }` to exchange. */
+  establishSession(event: RequestEvent, context: KitContext<Product>, login: unknown): Promise<LoginOutcome>;
+  /** Exchanges the held `{ userId, proof }` for a session; repeated with the same request id after a failure. */
+  completeSession(event: RequestEvent, context: KitContext<Product>): Promise<LoginOutcome>;
+  /** The authentication state; never throws for backend failures, which answer `unavailable`. */
+  readState(event: RequestEvent, context: KitContext<Product>): Promise<SessionState<State>>;
+  /** The signed-in person, or 401 `Bff.SignInRequired` / `Bff.SessionExpired`, 429, or 503 `Bff.BackendUnavailable`. */
+  currentAuth(event: RequestEvent, context: KitContext<Product>): Promise<AuthenticationState<State>>;
+  signOut(event: RequestEvent, context: KitContext<Product>): Promise<void>;
+  /** Ends every session of the person; `headers` carries a step-up proof when the backend asks for one. */
+  revokeAll(event: RequestEvent, context: KitContext<Product>, options?: { headers?: HeadersInit }): Promise<void>;
+  revokeOthers(event: RequestEvent, context: KitContext<Product>, options?: { headers?: HeadersInit }): Promise<void>;
+  /** Forgets the session after the backend ended it (sign-out, revoke-all, a finished security reset) and rotates the context. */
+  endSession(event: RequestEvent, context: KitContext<Product>, reason: SignOutReason): void;
+}
+
+const secondFactorMethods: readonly SecondFactorMethod[] = ['totp', 'passkey', 'recovery'];
+const lapsedCodes = new Set(['Authentication.InvalidSession', 'Authentication.Unauthorized']);
+
+/** A 401 that means the access credential lapsed; StepUpRequired and the other 401 codes are not. */
+export const sessionLapsed = (error: unknown): error is AppError => error instanceof AppError && error.status === 401 && lapsedCodes.has(error.code);
+
+const refreshRefused = (error: unknown): error is AppError => error instanceof AppError && (error.status === 400 || error.status === 401);
+
+export function createSession<Product = null, State = unknown>(options: SessionOptions<Product, State>): Session<Product, State> {
+  const { layer } = options;
+  const strategy = options.session ?? sealedContext();
+  const csrf = options.csrf ?? foundationSession();
+  const transport = createTransport({ ...options.transport, routes: [...options.transport.routes, ...strategy.routes] });
+  const paths = strategy.paths;
+
+  function emit(event: RequestEvent, context: KitContext<Product>, name: IdentityEvent, info?: IdentityEventInfo) {
+    layer.identityEvent(context, name, info);
+    strategy.identityEvent?.(event, context, name);
+    csrf.identityEvent?.(context, name);
+  }
+
+  async function upstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: UpstreamOptions = {}, retried = false): Promise<UpstreamResult<T>> {
+    const write = (request.method ?? 'GET') !== 'GET';
+    const headers = new Headers(request.headers);
+    for (const [name, value] of new Headers(strategy.requestHeaders(event, context, path))) headers.set(name, value);
+    if (write) for (const [name, value] of new Headers(csrf.writeHeaders(context))) headers.set(name, value);
+    const onResponse = (answer: Headers, status: number) => {
+      if (strategy.acceptResponse(event, context, answer).bindingChanged) {
+        csrf.forget(context);
+        delete context.stepUp;
+      }
+      request.onResponse?.(answer, status);
+    };
+    try {
+      return await transport.upstream<T>(event, path, { ...request, headers, onResponse });
+    } catch (error) {
+      if (!write || retried || !(error instanceof AppError) || !csrf.rejected(error)) throw error;
+      csrf.forget(context);
+      await ensureBinding(event, context);
+      return upstream<T>(event, context, path, request, true);
+    }
+  }
+
+  async function ensureBinding(event: RequestEvent, context: KitContext<Product>) {
+    if (strategy.inspect(event, context).bound && csrf.current(context)) return;
+    const result = await upstream(event, context, paths.context);
+    csrf.adopt(context, result.data, { required: true });
+  }
+
+  async function refresh(event: RequestEvent, context: KitContext<Product>) {
+    await ensureBinding(event, context);
+    context.refreshRetry ??= randomToken();
+    await layer.checkpoint(event, context);
+    const result = await upstream(event, context, paths.refresh, { method: 'POST', body: { requestId: context.refreshRetry } });
+    // The session already renewed: a missing token is only dropped, so the next call binds again.
+    csrf.adopt(context, result.data, { required: false });
+    delete context.refreshRetry;
+  }
+
+  async function sessionExpired(event: RequestEvent, context: KitContext<Product>) {
+    strategy.forget(event, context, 'credentials');
+    delete context.refreshRetry;
+    delete context.preferredLocale;
+    delete context.elevatedUntil;
+    delete context.freshProof;
+    emit(event, context, 'sessionExpired');
+    await options.onUnauthorized?.(event, context);
+  }
+
+  async function renew(event: RequestEvent, context: KitContext<Product>) {
+    try {
+      await refresh(event, context);
+    } catch (error) {
+      if (!refreshRefused(error)) throw error;
+      await sessionExpired(event, context);
+      throw new AppError('Bff.SessionExpired', 401);
+    }
+  }
+
+  async function authenticatedUpstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: UpstreamOptions = {}): Promise<UpstreamResult<T>> {
+    await ensureBinding(event, context);
+    let renewed = false;
+    const facts = strategy.inspect(event, context);
+    if (facts.refreshable && (facts.accessExpiresAt === null || facts.accessExpiresAt <= Date.now() + 30_000)) {
+      await renew(event, context);
+      renewed = true;
+    }
+    try {
+      return await upstream<T>(event, context, path, request);
+    } catch (error) {
+      if (renewed || !sessionLapsed(error) || !strategy.inspect(event, context).refreshable) throw error;
+      // A step-up proof in the headers stays valid: it was not redeemed by a request the session did not admit.
+      await renew(event, context);
+      return upstream<T>(event, context, path, request);
+    }
+  }
+
+  async function call<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: { query?: string } = {}): Promise<UpstreamResult<T>> {
+    await ensureBinding(event, context);
+    try {
+      return await upstream<T>(event, context, path, { query: request.query });
+    } catch (error) {
+      if (!sessionLapsed(error) || !strategy.inspect(event, context).refreshable || context.pending || context.loginRetry) throw error;
+      await renew(event, context);
+      return upstream<T>(event, context, path, { query: request.query });
+    }
+  }
+
+  function signedIn(event: RequestEvent, context: KitContext<Product>, userId: string | undefined): LoginOutcome {
+    delete context.loginRetry;
+    delete context.pending;
+    delete context.stepUp;
+    delete context.elevatedUntil;
+    delete context.freshProof;
+    delete context.enrollment;
+    delete context.receipts;
+    emit(event, context, 'signIn', userId === undefined ? {} : { userId });
+    layer.rotateContext(event, context);
+    return userId === undefined ? { status: 'signedIn' } : { status: 'signedIn', userId };
+  }
+
+  const grantUser = (grant: Record<string, unknown>) => {
+    const session = grant.session;
+    const userId = isObject(session) ? session.userId : undefined;
+    return typeof userId === 'string' && userId.length <= 200 ? userId : undefined;
+  };
+
+  async function completeSession(event: RequestEvent, context: KitContext<Product>): Promise<LoginOutcome> {
+    const retry = context.loginRetry;
+    if (!retry || typeof retry.userId !== 'string' || typeof retry.proof !== 'string' || typeof retry.requestId !== 'string') throw new AppError('Bff.LoginExpired', 409);
+    await ensureBinding(event, context);
+    await layer.checkpoint(event, context);
+    const result = await upstream(event, context, paths.login, { method: 'POST', body: { userId: retry.userId, proof: retry.proof, requestId: retry.requestId } });
+    csrf.adopt(context, result.data, { required: false });
+    return signedIn(event, context, isObject(result.data) ? (grantUser(result.data) ?? retry.userId) : retry.userId);
+  }
+
+  async function establishSession(event: RequestEvent, context: KitContext<Product>, login: unknown): Promise<LoginOutcome> {
+    if (!isObject(login)) invalid();
+    // The grant's cookies are already applied: a signed-in answer always completes the sign-in, even when its body is thin.
+    if (login.status === 'signedIn' || (login.status === undefined && isObject(login.session))) {
+      csrf.adopt(context, login, { required: false });
+      return signedIn(event, context, grantUser(login));
+    }
+    if (login.status === 'secondFactorRequired') {
+      const methods = login.methods;
+      const expiresAt = typeof login.expiresAt === 'string' && instantPattern.test(login.expiresAt) ? Date.parse(login.expiresAt) : NaN;
+      if (
+        typeof login.continuation !== 'string' ||
+        !login.continuation ||
+        login.continuation.length > 4096 ||
+        !Number.isFinite(expiresAt) ||
+        expiresAt <= Date.now() ||
+        !Array.isArray(methods) ||
+        methods.length === 0 ||
+        methods.some((method) => !secondFactorMethods.includes(method)) ||
+        new Set(methods).size !== methods.length
+      ) {
+        invalid();
+      }
+      const pending: SecondFactorPending = {
+        kind: 'second-factor',
+        continuation: login.continuation,
+        methods: [...(methods as SecondFactorMethod[])],
+        expiresAt: Math.min(expiresAt, Date.now() + 5 * 60_000),
+      };
+      delete context.loginRetry;
+      context.pending = pending;
+      return { status: 'secondFactorRequired', methods: pending.methods, expiresAt: pending.expiresAt };
+    }
+    if (login.status === undefined && typeof login.userId === 'string' && login.userId && typeof login.proof === 'string' && login.proof) {
+      delete context.pending;
+      context.loginRetry = { userId: login.userId, proof: login.proof, requestId: randomToken(), expiresAt: Date.now() + 60_000 };
+      return completeSession(event, context);
+    }
+    invalid();
+  }
+
+  function noSession(event: RequestEvent, context: KitContext<Product>) {
+    delete context.preferredLocale;
+    delete context.elevatedUntil;
+    delete context.freshProof;
+    emit(event, context, 'noSession');
+  }
+
+  function authenticated(event: RequestEvent, context: KitContext<Product>, value: unknown): SessionState<State> {
+    const parsed = parseState(value);
+    let product: State | null = null;
+    if (parsed.product !== null) {
+      if (!options.stateProduct) product = parsed.product as State;
+      else {
+        let checked: State | undefined;
+        try {
+          checked = options.stateProduct(parsed.product);
+        } catch {
+          checked = undefined;
+        }
+        if (checked === undefined) invalid();
+        product = checked;
+      }
+    }
+    const identity: AuthenticationState<State> = { ...parsed, product };
+    const window = identity.session.elevation ? Date.parse(identity.session.elevation.expiresAt) : undefined;
+    if (window === undefined) delete context.elevatedUntil;
+    else context.elevatedUntil = window;
+    if (options.preferredLocale) {
+      const locale = options.preferredLocale(product);
+      const locales = options.transport.config(event).presentation.locales;
+      if (locale === undefined) delete context.preferredLocale;
+      else context.preferredLocale = typeof locale === 'string' && locales.includes(locale) ? locale : null;
+    }
+    return { status: 'authenticated', identity };
+  }
+
+  async function readState(event: RequestEvent, context: KitContext<Product>): Promise<SessionState<State>> {
+    try {
+      await ensureBinding(event, context);
+      const read = async () => envelopeValue((await upstream(event, context, paths.state)).data);
+      let value: unknown;
+      let signedIn = false;
+      try {
+        value = await read();
+        signedIn = true;
+      } catch (error) {
+        if (!sessionLapsed(error)) throw error;
+        if (strategy.inspect(event, context).refreshable && !context.loginRetry && !context.pending) {
+          try {
+            await refresh(event, context);
+          } catch (refreshError) {
+            if (!refreshRefused(refreshError)) throw refreshError;
+            await sessionExpired(event, context);
+            return { status: 'anonymous', sessionError: 'expired-or-revoked' };
+          }
+          try {
+            value = await read();
+            signedIn = true;
+          } catch (again) {
+            if (!sessionLapsed(again)) throw again;
+          }
+        }
+      }
+      if (signedIn) return authenticated(event, context, value);
+      noSession(event, context);
+      const pending = context.pending;
+      if (pending?.kind === 'second-factor') {
+        return { status: 'second-factor-required', methods: [...(pending as SecondFactorPending).methods], expiresAt: pending.expiresAt };
+      }
+      return { status: 'anonymous' };
+    } catch (error) {
+      if (!(error instanceof AppError)) throw error;
+      const retryAt = error.status === 429 && error.retryAfterSeconds !== undefined ? Date.now() + error.retryAfterSeconds * 1000 : undefined;
+      return { status: 'unavailable', error: retryAt === undefined ? { code: error.code, status: error.status } : { code: error.code, status: error.status, retryAt } };
+    }
+  }
+
+  async function currentAuth(event: RequestEvent, context: KitContext<Product>): Promise<AuthenticationState<State>> {
+    const state = await readState(event, context);
+    if (state.status === 'authenticated') return state.identity;
+    if (state.status === 'unavailable') {
+      if (state.error.status === 429) {
+        const wait = state.error.retryAt === undefined ? undefined : Math.min(300, Math.max(1, Math.ceil((state.error.retryAt - Date.now()) / 1000)));
+        throw new AppError(state.error.code, 429, { source: 'backend', retryAfterSeconds: wait });
+      }
+      throw new AppError('Bff.BackendUnavailable', 503);
+    }
+    throw new AppError(state.status === 'anonymous' && state.sessionError ? 'Bff.SessionExpired' : 'Bff.SignInRequired', 401);
+  }
+
+  function endSession(event: RequestEvent, context: KitContext<Product>, reason: SignOutReason) {
+    strategy.forget(event, context, 'all');
+    csrf.forget(context);
+    for (const field of ['pending', 'enrollment', 'preferredLocale', 'stepUp', 'elevatedUntil', 'freshProof', 'loginRetry', 'refreshRetry', 'receipts', 'authReturn', 'authReturnExpiresAt'] as const) {
+      delete context[field];
+    }
+    emit(event, context, reason);
+    layer.rotateContext(event, context);
+  }
+
+  async function signOut(event: RequestEvent, context: KitContext<Product>) {
+    if (strategy.inspect(event, context).refreshable) {
+      try {
+        await ensureBinding(event, context);
+        await upstream(event, context, paths.logout, { method: 'POST' });
+      } catch (error) {
+        // 401 and 403 mean the backend holds no session for these credentials any more; anything else is retried by the person.
+        if (!(error instanceof AppError) || (error.status !== 401 && error.status !== 403)) throw error;
+      }
+    }
+    endSession(event, context, 'signOut');
+  }
+
+  async function revokeAll(event: RequestEvent, context: KitContext<Product>, request: { headers?: HeadersInit } = {}) {
+    await authenticatedUpstream(event, context, paths.revokeAll, { method: 'POST', headers: request.headers });
+    endSession(event, context, 'revokeAll');
+  }
+
+  async function revokeOthers(event: RequestEvent, context: KitContext<Product>, request: { headers?: HeadersInit } = {}) {
+    await authenticatedUpstream(event, context, paths.revokeOthers, { method: 'POST', headers: request.headers });
+  }
+
+  return {
+    layer,
+    transport,
+    strategy,
+    csrf,
+    upstream: (event, context, path, request) => upstream(event, context, path, request),
+    ensureBinding,
+    refresh,
+    authenticatedUpstream,
+    call,
+    establishSession,
+    completeSession,
+    readState,
+    currentAuth,
+    signOut,
+    revokeAll,
+    revokeOthers,
+    endSession,
+  };
+}

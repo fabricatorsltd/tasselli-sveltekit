@@ -62,6 +62,8 @@ export interface KitContext<Product = unknown> {
   preferredLocale?: string | null;
   /** Where a login returns to, validated by the product's returnTarget. */
   authReturn?: string;
+  /** When `authReturn` lapses; both are dropped on read after it. */
+  authReturnExpiresAt?: number;
   /** Set by rotateContext; the record moves to this id when the request ends. */
   rotation?: string;
   product: Product;
@@ -201,6 +203,10 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     for (const field of ['pending', 'enrollment', 'stepUp', 'loginRetry'] as const) {
       const value = context[field] as { expiresAt?: number } | undefined;
       if (value && (value.expiresAt ?? 0) <= now) delete context[field];
+    }
+    if (context.authReturnExpiresAt !== undefined && context.authReturnExpiresAt <= now) {
+      delete context.authReturn;
+      delete context.authReturnExpiresAt;
     }
     if (context.receipts) context.receipts = context.receipts.filter((receipt) => receipt.expiresAt > now);
     for (const [name, cookie] of Object.entries(context.cookies)) if (cookie.expiresAt !== undefined && cookie.expiresAt <= now) delete context.cookies[name];
