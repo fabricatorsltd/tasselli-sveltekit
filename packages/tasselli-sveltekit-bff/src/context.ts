@@ -1,6 +1,6 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import { AppError } from './internal/app-error.ts';
-import { randomToken, seal, unseal } from './internal/crypto.ts';
+import { constantTimeEqual, randomToken, seal, unseal } from './internal/crypto.ts';
 import type { BffConfig } from './internal/settings.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 
@@ -112,14 +112,21 @@ export interface ContextOptions<Product> {
 
 export interface ContextLayer<Product> {
   /**
-   * Opens this browser's context, runs `action`, then seals and stores it. Calls for the same browser run one after
-   * the other in this process; a write that loses to another process answers 409 `Bff.ContextConflict`.
+   * Opens this browser's context, runs `action`, then seals and stores it when it changed. Calls for the same browser
+   * run one after the other in this process; a write that loses to another process answers 409 `Bff.ContextConflict`.
+   * A new browser gets its cookie only once its context is stored: when it changed, or its CSRF token was read. The
+   * cookie is a browser-session cookie while a backend cookie in the context has no expiry.
    */
   withContext<T>(event: RequestEvent, action: (context: KitContext<Product>) => Promise<T>): Promise<T>;
   /** Stores the context now, before an upstream call whose outcome must survive a crash. */
   checkpoint(event: RequestEvent, context: KitContext<Product>): Promise<void>;
-  /** Moves the context to a new browser id and a new CSRF token; used on every sign-in. */
+  /**
+   * Moves the context to a new browser id, a new CSRF token and a full lifetime; used on every sign-in. The cookie
+   * is set when the context is stored.
+   */
   rotateContext(event: RequestEvent, context: KitContext<Product>): void;
+  /** Compares a token the browser sent with the context's CSRF token, in constant time. */
+  matchesCsrf(context: KitContext<Product>, candidate: string): boolean;
   /** Applies an identity event: the product hook decides what product state survives. */
   identityEvent(context: KitContext<Product>, event: IdentityEvent, info?: IdentityEventInfo): void;
   readonly product: Readonly<ProductContextDefinition<Product>>;
@@ -130,6 +137,17 @@ const browserIdPattern = /^[A-Za-z0-9_-]{43}$/;
 interface OpenContext {
   id: string;
   version: number | null;
+  /** The browser holds a cookie naming `id`. */
+  known: boolean;
+  /** The record in the store is this context (not a missing or expired one). */
+  stored: boolean;
+  /** Whether the cookie the browser holds is a browser-session cookie, as far as this layer knows. */
+  transient: boolean;
+  /** The record as last read or stored; a context equal to it is not written again. */
+  snapshot: string;
+  /** For a record not stored yet: whether its CSRF token was read, so it may have reached the browser. */
+  csrfRead?: boolean;
+  peekCsrf?: () => string;
 }
 
 function failure(event: RequestEvent, operation: string, error: unknown): never {
@@ -138,6 +156,10 @@ function failure(event: RequestEvent, operation: string, error: unknown): never 
   console.error(`[trace ${traceId}] Context ${operation} failed: ${String(name)}`);
   throw new AppError('Bff.ContextUnavailable', 503);
 }
+
+// A backend cookie without an expiry lives for the browser session (a login without "remember me"); the context
+// cookie that leads to it must not outlive that session either.
+const transientJar = (context: KitContext<unknown>) => Object.values(context.cookies).some((cookie) => cookie.expiresAt === undefined);
 
 export function createContextLayer<Product = null>(options: ContextOptions<Product>): ContextLayer<Product> {
   const product = (options.product ?? noProduct) as Readonly<ProductContextDefinition<Product>>;
@@ -151,51 +173,84 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     return store;
   };
 
-  const setCookie = (event: RequestEvent, id: string) => {
+  const setCookie = (event: RequestEvent, id: string, transient: boolean) => {
     // SameSite=None lets an OIDC form_post return to the same context; every write also needs an exact Origin and
     // the synchronizer token, so the cookie alone authorizes nothing.
-    event.cookies.set(storeSettings(event).contextCookie, id, { path: '/', secure: true, httpOnly: true, sameSite: 'none', maxAge: Math.floor(lifetime / 1000) });
+    event.cookies.set(storeSettings(event).contextCookie, id, {
+      path: '/',
+      secure: true,
+      httpOnly: true,
+      sameSite: 'none',
+      ...(transient ? {} : { maxAge: Math.floor(lifetime / 1000) }),
+    });
   };
 
-  const browserId = (event: RequestEvent): string => {
+  const browserId = (event: RequestEvent): { id: string; known: boolean } => {
     const current = event.cookies.get(storeSettings(event).contextCookie);
-    if (current && browserIdPattern.test(current)) return current;
-    const id = randomToken();
-    setCookie(event, id);
-    return id;
+    if (current && browserIdPattern.test(current)) return { id: current, known: true };
+    return { id: randomToken(), known: false };
   };
 
   const fresh = (): KitContext<Product> => ({ schema: 1, csrf: randomToken(), expiresAt: Date.now() + lifetime, cookies: {}, product: product.initial() });
 
-  const rotateContext = (event: RequestEvent, context: KitContext<Product>) => {
+  const rotateContext = (_event: RequestEvent, context: KitContext<Product>) => {
     context.rotation = randomToken();
     context.csrf = randomToken();
-    setCookie(event, context.rotation);
+    context.expiresAt = Date.now() + lifetime;
   };
 
-  async function load(event: RequestEvent, id: string): Promise<{ context: KitContext<Product>; version: number | null; discarded: boolean }> {
+  function validated(value: unknown): Product {
+    try {
+      const checked = product.validate(value);
+      return checked === undefined ? product.initial() : checked;
+    } catch {
+      // A product validator that throws resets only the product slot, never the backend session.
+      return product.initial();
+    }
+  }
+
+  async function load(event: RequestEvent, id: string): Promise<{ context: KitContext<Product>; version: number | null; discarded: boolean; stored: boolean }> {
     let stored: StoredContext | null;
     try {
       stored = await options.store.read(id);
     } catch (error) {
       failure(event, 'read', error);
     }
-    if (!stored) return { context: fresh(), version: null, discarded: false };
+    if (!stored) return { context: fresh(), version: null, discarded: false, stored: false };
+    let value: Partial<KitContext<Product>>;
     try {
-      const value = (await unseal(storeSettings(event).key, id, stored.sealed)) as Partial<KitContext<Product>>;
+      value = (await unseal(storeSettings(event).key, id, stored.sealed)) as Partial<KitContext<Product>>;
       if (!value || typeof value !== 'object' || value.schema !== 1 || typeof value.csrf !== 'string' || !value.cookies || typeof value.cookies !== 'object' || typeof value.expiresAt !== 'number') {
         throw new TypeError('Invalid context shape.');
       }
-      const validated = product.validate(value.product);
-      const context = { ...value, product: validated === undefined ? product.initial() : validated } as KitContext<Product>;
-      return { context: context.expiresAt <= Date.now() ? fresh() : context, version: stored.version, discarded: false };
     } catch (error) {
       if (error instanceof AppError) throw error;
       // A record that cannot be unsealed or parsed (a changed key, a damaged file) is never used: the browser goes on
       // as a new visitor under a new id.
       console.warn(`[trace ${visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown'}] Unreadable context discarded.`);
-      return { context: fresh(), version: stored.version, discarded: true };
+      return { context: fresh(), version: stored.version, discarded: true, stored: true };
     }
+    const context = { ...value, product: validated(value.product) } as KitContext<Product>;
+    if (context.expiresAt <= Date.now()) return { context: fresh(), version: stored.version, discarded: false, stored: false };
+    return { context, version: stored.version, discarded: false, stored: true };
+  }
+
+  // A record nobody stored yet is written only when it changed or its CSRF token was read (and may have been handed
+  // to the browser), so requests that only look (crawlers, health checks) leave no record and get no cookie.
+  function watchCsrf(context: KitContext<Product>, state: OpenContext) {
+    let value = context.csrf;
+    state.peekCsrf = () => value;
+    Object.defineProperty(context, 'csrf', {
+      enumerable: true,
+      configurable: true,
+      get: () => {
+        state.csrfRead = true;
+        return value;
+      },
+      set: (next: string) => {
+        value = next;
+      },
+    });
   }
 
   function expire(context: KitContext<Product>) {
@@ -212,10 +267,19 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     for (const [name, cookie] of Object.entries(context.cookies)) if (cookie.expiresAt !== undefined && cookie.expiresAt <= now) delete context.cookies[name];
   }
 
-  async function persist(event: RequestEvent, context: KitContext<Product>, state: OpenContext): Promise<void> {
-    const target = context.rotation ?? state.id;
-    const record = { ...context };
+  const recordOf = (context: KitContext<Product>, state: OpenContext) => {
+    const record = { ...context, csrf: state.peekCsrf ? state.peekCsrf() : context.csrf };
     delete record.rotation;
+    return record;
+  };
+
+  async function persist(event: RequestEvent, context: KitContext<Product>, state: OpenContext): Promise<void> {
+    const csrfRead = state.csrfRead === true;
+    const record = recordOf(context, state);
+    state.csrfRead = csrfRead;
+    const snapshot = JSON.stringify(record);
+    const target = context.rotation ?? state.id;
+    if (target === state.id && snapshot === state.snapshot && !(!state.stored && csrfRead)) return;
     let version: number | false;
     try {
       const sealed = await seal(storeSettings(event).key, target, record);
@@ -224,20 +288,27 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
       failure(event, 'write', error);
     }
     if (version === false) throw new AppError('Bff.ContextConflict', 409);
+    const transient = transientJar(context);
+    if (target !== state.id || !state.known || transient !== state.transient) setCookie(event, target, transient);
     state.id = target;
     state.version = version;
+    state.known = true;
+    state.stored = true;
+    state.transient = transient;
+    state.snapshot = snapshot;
     delete context.rotation;
   }
 
   async function withContext<T>(event: RequestEvent, action: (context: KitContext<Product>) => Promise<T>): Promise<T> {
-    const id = browserId(event);
+    const { id, known } = browserId(event);
     const previous = queues.get(id) ?? Promise.resolve();
     const run = previous
       .catch(() => undefined)
       .then(async () => {
         const loaded = await load(event, id);
-        const state: OpenContext = { id, version: loaded.version };
         const context = loaded.context;
+        const state: OpenContext = { id, version: loaded.version, known, stored: loaded.stored, transient: transientJar(context), snapshot: JSON.stringify(context) };
+        if (!loaded.stored) watchCsrf(context, state);
         if (loaded.discarded) rotateContext(event, context);
         expire(context);
         open.set(context, state);
@@ -262,10 +333,15 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     await persist(event, context, state);
   }
 
+  function matchesCsrf(context: KitContext<Product>, candidate: string): boolean {
+    const state = open.get(context);
+    return constantTimeEqual(candidate, state?.peekCsrf ? state.peekCsrf() : context.csrf);
+  }
+
   function identityEvent(context: KitContext<Product>, event: IdentityEvent, info: IdentityEventInfo = {}) {
     const hook = product.on?.[event];
     context.product = hook ? hook(context.product, info) : product.initial();
   }
 
-  return { withContext, checkpoint, rotateContext, identityEvent, product };
+  return { withContext, checkpoint, rotateContext, identityEvent, matchesCsrf, product };
 }

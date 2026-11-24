@@ -156,7 +156,7 @@ test('a checkpoint stores the context before the action ends', async () => {
 test('calls for one browser run one after the other', async () => {
   const { layer } = setup();
   const first = requestEvent();
-  await layer.withContext(first, async () => undefined);
+  await layer.withContext(first, async (context) => void context.csrf);
   const cookies = { '__Host-app-context': cookieOf(first)!.value! };
   const order: string[] = [];
   await Promise.all([
@@ -179,10 +179,11 @@ test('a write that loses to another writer answers 409; a failing store answers 
   const store = memoryContextStore();
   const { layer } = setup(store);
   const first = requestEvent();
-  await layer.withContext(first, async () => undefined);
+  await layer.withContext(first, async (context) => void context.csrf);
   const id = cookieOf(first)!.value!;
   const conflict = await rejected(
-    layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async () => {
+    layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => {
+      context.product.theme = 'changed';
       const record = store.records.get(id)!;
       await store.write(id, record.sealed, record.version);
     }),
@@ -217,4 +218,72 @@ test('without the store settings the context layer answers 503 Bff.InvalidConfig
   const plain = defineBffConfig(() => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en' }));
   const error = await rejected(createContextLayer({ config: plain, store: memoryContextStore() }).withContext(requestEvent(), async () => undefined));
   assert.deepEqual([error.code, error.status], ['Bff.InvalidConfiguration', 503]);
+});
+
+test('a new browser whose context did not change gets no record and no cookie; a read CSRF token is stored', async () => {
+  const store = memoryContextStore();
+  const { layer } = setup(store);
+  for (let index = 0; index < 20; index++) {
+    const event = requestEvent();
+    await layer.withContext(event, async (context) => context.product.theme);
+    assert.isUndefined(cookieOf(event));
+  }
+  assert.strictEqual(store.records.size, 0, 'requests that only look leave nothing behind');
+  const event = requestEvent();
+  const csrf = await layer.withContext(event, async (context) => context.csrf);
+  assert.strictEqual(store.records.size, 1);
+  const again = await layer.withContext(requestEvent({ cookies: { '__Host-app-context': cookieOf(event)!.value! } }), async (context) => context.csrf);
+  assert.strictEqual(again, csrf, 'the token handed out is the stored one');
+  const id = cookieOf(event)!.value!;
+  const version = store.records.get(id)!.version;
+  await layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => context.product.theme);
+  assert.strictEqual(store.records.get(id)!.version, version, 'an unchanged context is not written again');
+});
+
+test('rotation renews the context lifetime with the cookie', async () => {
+  const { layer } = setup();
+  const first = requestEvent();
+  await layer.withContext(first, async (context) => {
+    context.expiresAt = Date.now() + 1_000;
+    layer.rotateContext(first, context);
+    assert.approximately(context.expiresAt, Date.now() + 30 * 86_400_000, 5_000);
+  });
+  assert.strictEqual(cookieOf(first)!.options!.maxAge, 2_592_000);
+});
+
+test('while a backend cookie has no expiry the context cookie lives for the browser session only', async () => {
+  const { layer } = setup();
+  const event = requestEvent();
+  await layer.withContext(event, async (context) => {
+    context.cookies['__Host-foundation-refresh'] = { value: 'r', path: '/' };
+    layer.rotateContext(event, context);
+  });
+  const transient = cookieOf(event)!;
+  assert.notProperty(transient.options!, 'maxAge');
+  const next = requestEvent({ cookies: { '__Host-app-context': transient.value! } });
+  await layer.withContext(next, async (context) => {
+    context.cookies['__Host-foundation-refresh'] = { value: 'r', path: '/', expiresAt: Date.now() + 86_400_000 };
+  });
+  assert.strictEqual(cookieOf(next)!.options!.maxAge, 2_592_000, 'a persistent session gets the persistent cookie back');
+});
+
+test('a product validator that throws resets only the product state', async () => {
+  const store = memoryContextStore();
+  let explode = false;
+  const touchy = defineProductContext<Drafts>({
+    initial: () => ({ mine: [], theme: null }),
+    validate: (value) => {
+      if (explode) throw new Error('bad state');
+      return value as Drafts;
+    },
+  });
+  const layer = createContextLayer({ config, store, product: touchy });
+  const first = requestEvent();
+  await layer.withContext(first, async (context) => {
+    context.cookies.kept = { value: 'v' };
+    context.product.theme = 'dark';
+  });
+  explode = true;
+  const seen = await layer.withContext(requestEvent({ cookies: { '__Host-app-context': cookieOf(first)!.value! } }), async (context) => ({ cookies: Object.keys(context.cookies), theme: context.product.theme }));
+  assert.deepEqual(seen, { cookies: ['kept'], theme: null });
 });
