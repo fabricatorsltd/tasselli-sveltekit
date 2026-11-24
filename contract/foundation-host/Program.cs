@@ -10,6 +10,8 @@ using Fabricators.Application.Security.StrongAuthentication;
 using Fabricators.Authentication;
 using Fabricators.Authentication.AspNetCore;
 using Fabricators.Authentication.EntityFrameworkCore;
+using Fabricators.Authentication.OpenIdConnect;
+using Fabricators.Application.Security.OpenIdConnect;
 using Fabricators.Infrastructure.Security;
 using Fabricators.Kernel.AspNetCore;
 using Microsoft.EntityFrameworkCore;
@@ -65,7 +67,14 @@ services.AddInteractiveSessions(options =>
 services.AddAuthentication(InteractiveSessionDefaults.Scheme);
 services.AddAuthorization();
 services.AddFoundationSessionHttp(options => options.BrowserOrigins = [publicOrigin]);
-services.AddFoundationIdentity(options => options.ElevationLifetime = TimeSpan.FromMinutes(5));
+services.AddFoundationIdentity(options =>
+{
+    options.ElevationLifetime = TimeSpan.FromMinutes(5);
+    options.LoginMethods |= LoginMethods.ExternalProvider;
+});
+var idp = new StubIdentityProvider();
+OidcProvider provider = ContractOidc.Provider(publicOrigin);
+ContractOidc.AddServices(services, provider, idp, subject);
 
 WebApplication app = builder.Build();
 
@@ -87,6 +96,23 @@ app.Use((http, next) =>
     http.Request.Scheme = "https";
     return next(http);
 });
+// Only the BFF reaches the identity routes: it proves itself with the shared secret, which UseBffClientIp then
+// removes. The test control routes are called by the test directly.
+app.UseWhen(
+    http => !http.Request.Path.StartsWithSegments("/contract/test"),
+    branch =>
+        branch.UseFoundationOidcBff(
+            new OidcBffOptions(new Uri(publicOrigin)),
+            (http, _) =>
+                ValueTask.FromResult(
+                    http.Request.Headers["X-Bff-Secret"] is [{ } sent]
+                        && CryptographicOperations.FixedTimeEquals(
+                            System.Text.Encoding.UTF8.GetBytes(sent),
+                            System.Text.Encoding.UTF8.GetBytes(bffSecret)
+                        )
+                )
+        )
+);
 app.UseBffClientIp(
     new BffClientIpOptions { TrustBffClientIpHeader = true, BffClientIpSecret = bffSecret }
 );
@@ -101,11 +127,33 @@ app.MapFoundationPasswordRoutes();
 
 // Test control: moves this host's clock forward, so an access token lapses or a sign-in grows old without waiting.
 app.MapPost(
-    "/contract/clock",
+    "/contract/test/clock",
     (ClockShift shift, ShiftedClock shifted) =>
     {
         shifted.Advance(TimeSpan.FromSeconds(shift.AdvanceSeconds));
         return Results.Ok(new { now = shifted.GetUtcNow() });
+    }
+);
+
+// Test control: the person signs in at the stub provider, which answers the code for the authorization request.
+app.MapPost("/contract/test/idp/authorize", (IdpSignIn signIn) => Results.Ok(new { code = idp.Authorize(new Uri(signIn.Url)) }));
+
+// The product's OIDC begin route, called by the BFF with the session's CSRF token.
+app.MapPost(
+    "/contract/oidc/begin",
+    async (HttpContext http, OidcLoginBridge bridge) =>
+    {
+        OidcLoginContext context;
+        try
+        {
+            context = FoundationOidcLogin.CreateContext(http, "/done");
+        }
+        catch (StrongAuthenticationException)
+        {
+            http.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+        await bridge.BeginAsync(http, provider, context);
     }
 );
 
@@ -129,6 +177,8 @@ internal static class ContractDefaults
 }
 
 internal sealed record ClockShift(int AdvanceSeconds);
+
+internal sealed record IdpSignIn(string Url);
 
 internal static class Envelope
 {

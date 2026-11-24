@@ -3,9 +3,11 @@
 import { randomBytes } from 'node:crypto';
 import { afterEach, assert, test, vi } from 'vitest';
 import { createBff } from '@fabricatorsltd/tasselli-sveltekit-bff';
+import { ceremonyTable, oidcBegin } from '@fabricatorsltd/tasselli-sveltekit-bff/ceremonies';
 import { defineBffConfig } from '@fabricatorsltd/tasselli-sveltekit-bff/config';
 import type { KitContext } from '@fabricatorsltd/tasselli-sveltekit-bff/context';
 import { AppError } from '@fabricatorsltd/tasselli-sveltekit-bff/transport';
+import { defineProvider } from '@fabricatorsltd/tasselli-sveltekit-bff/providers';
 import { memoryContextStore, requestEvent } from '@fabricatorsltd/tasselli-sveltekit-bff/testing';
 
 function setting(name: string): string {
@@ -31,6 +33,7 @@ const config = defineBffConfig(
     bffSecret,
     locales: ['en'],
     baseLocale: 'en',
+    providers: ['stub'],
     stateDirectory: '/var/lib/contract',
     stateKey,
     singleNode: 'true',
@@ -40,7 +43,7 @@ const config = defineBffConfig(
 
 // Moves the host's clock; the Kit's clock stays real, as when a backend token lapses before the BFF expects it.
 async function advanceHostClock(seconds: number) {
-  const response = await fetch(`${backend}/contract/clock`, {
+  const response = await fetch(`${backend}/contract/test/clock`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ advanceSeconds: seconds }),
@@ -63,6 +66,10 @@ function browser() {
       { method: 'GET', path: /^\/contract\/orders$/ },
       { method: 'POST', path: /^\/contract\/orders\/(?:approve|cancel)$/ },
     ],
+    // The host's stub provider; its authorization endpoint is never opened, the test signs in there itself.
+    providers: [defineProvider({ id: 'stub', authorizeHosts: ['idp.contract.test'] })],
+    ceremonies: ceremonyTable({ entries: { '/oidc/stub/begin': oidcBegin({ provider: 'stub', path: '/contract/oidc/begin' }) } }),
+    oidc: { returnPath: '/login/oidc' },
   });
   let id: string | undefined;
   let csrf: string | undefined;
@@ -138,7 +145,7 @@ function browser() {
     return answer;
   }
 
-  return { bff, store, state, op, within, context, signIn, id: () => id, csrf: () => csrf, writes, exchanges };
+  return { bff, store, send, state, op, within, context, signIn, id: () => id, csrf: () => csrf, writes, exchanges };
 }
 
 async function failure(action: Promise<unknown>): Promise<AppError> {
@@ -300,4 +307,58 @@ test('a sign-out drops the backend cookies, reads anonymous and rotates the cont
     headers: { cookie: `${prefix}access=${access}`, origin: publicOrigin, 'x-bff-secret': bffSecret, 'x-bff-client-ip': '203.0.113.10' },
   });
   assert.equal(replay.status, 401);
+});
+
+test('an oidc login runs through the begin route, navigate, the callback and the completion', async () => {
+  const b = browser();
+  await b.state();
+
+  const begin = await b.op('/oidc/stub/begin');
+  assert.equal(begin.status, 200, JSON.stringify(begin.body));
+  assert.deepEqual(begin.body.value, { navigate: '/api/oidc/navigate' });
+  assert.equal(begin.body.state, null);
+  const pending = await b.context();
+  assert.equal(pending.pending?.kind, 'oidc');
+  assert.ok(Object.keys(pending.cookies).some((name) => name.startsWith('.AspNetCore.Correlation.') || name.startsWith('__Host-foundation.')), `the flow cookies are held: ${Object.keys(pending.cookies).join(', ')}`);
+
+  const navigate = await b.send(b.bff.navigate, { url: `${publicOrigin}/api/oidc/navigate` });
+  assert.equal(navigate.status, 303);
+  const authorization = new URL(navigate.headers.get('location')!);
+  assert.equal(authorization.origin, 'https://idp.contract.test');
+  assert.equal(authorization.searchParams.get('redirect_uri'), `${publicOrigin}/auth/oidc/callback/stub`);
+  const again = await b.send(b.bff.navigate, { url: `${publicOrigin}/api/oidc/navigate` });
+  assert.equal(new URL(again.headers.get('location')!, publicOrigin).pathname, '/login/oidc', 'the URL is handed out once');
+
+  // The person signs in at the provider, which sends the browser back to the callback with a code.
+  const signedIn = await fetch(`${backend}/contract/test/idp/authorize`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ url: authorization.href }),
+  });
+  assert.equal(signedIn.status, 200);
+  const { code } = await signedIn.json();
+  const callbackUrl = new URL(`${publicOrigin}/auth/oidc/callback/stub`);
+  callbackUrl.searchParams.set('code', code);
+  callbackUrl.searchParams.set('state', authorization.searchParams.get('state')!);
+  const callback = await b.send(b.bff.oidcCallback('stub'), { url: callbackUrl.href });
+  assert.equal(callback.status, 303);
+  assert.equal(new URL(callback.headers.get('location')!, publicOrigin).pathname, '/login/oidc');
+  const returned = await b.state();
+  assert.isNotOk(returned.flowError, `the callback succeeded: ${returned.flowError}`);
+  assert.equal(returned.status, 'anonymous');
+
+  const complete = await b.op('/login/oidc/complete');
+  assert.equal(complete.status, 200, JSON.stringify(complete.body));
+  assert.equal(complete.body.state.status, 'authenticated');
+  assert.equal(complete.body.state.identity.userId, 'user-1');
+  const after = await b.context();
+  assert.isUndefined(after.pending);
+  assert.deepEqual(b.exchanges, [
+    'GET /auth/session/browser/context 200',
+    'POST /contract/oidc/begin 302',
+    'GET /auth/oidc/callback/stub 302',
+    'POST /auth/identity/login/browser/oidc/complete 200',
+    'GET /auth/identity/state 200',
+  ]);
+  assert.ok(b.writes.every((name) => name === contextCookie), `the browser got only the context cookie: ${b.writes.join(', ')}`);
 });

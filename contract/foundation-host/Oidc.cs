@@ -1,0 +1,203 @@
+// The OIDC side of the contract host: a stub identity provider answered in process (discovery, keys and the token
+// endpoint through the OpenID Connect handler's backchannel), the product ports Foundation OIDC login needs, and the
+// product's begin route.
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
+using Fabricators.Application.Security;
+using Fabricators.Application.Security.OpenIdConnect;
+using Fabricators.Application.Security.Passwords;
+using Fabricators.Application.Security.StrongAuthentication;
+using Fabricators.Authentication.AspNetCore;
+using Fabricators.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
+
+internal sealed class StubIdentityProvider
+{
+    public const string Issuer = "https://idp.contract.test";
+    public const string ClientId = "contract-client";
+    public const string ClientSecret = "contract-client-secret";
+    public const string ExternalSubject = "external-person-1";
+
+    private readonly RSA _signing = RSA.Create(2048);
+    private readonly ConcurrentDictionary<string, IssuedCode> _codes = new();
+
+    public HttpMessageHandler Handler => new Backchannel(this);
+
+    // What the provider does when the person signs in: checks the authorization request and issues a code for it.
+    public string Authorize(Uri authorization)
+    {
+        Dictionary<string, Microsoft.Extensions.Primitives.StringValues> query = QueryHelpers.ParseQuery(authorization.Query);
+        if (
+            authorization.GetLeftPart(UriPartial.Path) != Issuer + "/authorize"
+            || query["client_id"] != ClientId
+            || query["response_type"] != "code"
+            || query["code_challenge_method"] != "S256"
+        )
+        {
+            throw new InvalidOperationException("Not an authorization request of this client.");
+        }
+        string code = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+        _codes[code] = new(query["nonce"].ToString(), query["code_challenge"].ToString(), query["redirect_uri"].ToString());
+        return code;
+    }
+
+    private HttpResponseMessage Token(Dictionary<string, Microsoft.Extensions.Primitives.StringValues> form)
+    {
+        string verifier = form["code_verifier"].ToString();
+        if (
+            !_codes.TryRemove(form["code"].ToString(), out IssuedCode? code)
+            || form["grant_type"] != "authorization_code"
+            || form["client_id"] != ClientId
+            || form["client_secret"] != ClientSecret
+            || form["redirect_uri"] != code.RedirectUri
+            || Base64UrlEncoder.Encode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier))) != code.Challenge
+        )
+        {
+            return new(HttpStatusCode.BadRequest) { Content = JsonContent.Create(new { error = "invalid_grant" }) };
+        }
+        DateTime now = DateTime.UtcNow;
+        string token = new JsonWebTokenHandler().CreateToken(
+            new SecurityTokenDescriptor
+            {
+                Issuer = Issuer,
+                Audience = ClientId,
+                Claims = new Dictionary<string, object>
+                {
+                    ["sub"] = ExternalSubject,
+                    ["nonce"] = code.Nonce,
+                    ["email"] = "person@contract.test",
+                    ["email_verified"] = true,
+                    ["auth_time"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                },
+                IssuedAt = now,
+                NotBefore = now,
+                Expires = now.AddMinutes(5),
+                SigningCredentials = new SigningCredentials(new RsaSecurityKey(_signing) { KeyId = "contract-key" }, SecurityAlgorithms.RsaSha256),
+            }
+        );
+        return Json(new { id_token = token, access_token = "provider-access-token", token_type = "Bearer", expires_in = 300 });
+    }
+
+    private object Discovery() =>
+        new
+        {
+            issuer = Issuer,
+            authorization_endpoint = Issuer + "/authorize",
+            token_endpoint = Issuer + "/token",
+            jwks_uri = Issuer + "/keys",
+            response_types_supported = new[] { "code" },
+            subject_types_supported = new[] { "public" },
+            id_token_signing_alg_values_supported = new[] { "RS256" },
+        };
+
+    private object Keys()
+    {
+        JsonWebKey key = JsonWebKeyConverter.ConvertFromRSASecurityKey(
+            new RsaSecurityKey(_signing.ExportParameters(false)) { KeyId = "contract-key" }
+        );
+        return new { keys = new[] { new { kty = key.Kty, kid = key.Kid, use = "sig", alg = "RS256", n = key.N, e = key.E } } };
+    }
+
+    private static HttpResponseMessage Json(object value) => new(HttpStatusCode.OK) { Content = JsonContent.Create(value) };
+
+    private sealed record IssuedCode(string Nonce, string Challenge, string RedirectUri);
+
+    private sealed class Backchannel(StubIdentityProvider provider) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            string? path = request.RequestUri?.GetLeftPart(UriPartial.Path);
+            if (path == Issuer + "/.well-known/openid-configuration")
+            {
+                return Json(provider.Discovery());
+            }
+            if (path == Issuer + "/keys")
+            {
+                return Json(provider.Keys());
+            }
+            if (path == Issuer + "/token" && request.Method == HttpMethod.Post && request.Content is not null)
+            {
+                string body = await request.Content.ReadAsStringAsync(cancellationToken);
+                return provider.Token(QueryHelpers.ParseQuery(body));
+            }
+            return new(HttpStatusCode.NotFound);
+        }
+    }
+}
+
+internal static class ContractOidc
+{
+    public static OidcProvider Provider(string publicOrigin) =>
+        new("stub", OidcProviderProfile.Google, StubIdentityProvider.ClientId, new Uri(publicOrigin));
+
+    public static void AddServices(IServiceCollection services, OidcProvider provider, StubIdentityProvider idp, AuthenticationSubject subject)
+    {
+        services.AddSingleton<IOidcLoginIntentStore, ContractIntents>();
+        services.AddSingleton<IOidcClientSecretSource, ContractSecrets>();
+        services.AddSingleton<ILoginProviderLinks>(new ContractLinks(subject));
+        services.AddFoundationOidc(provider);
+        services.Configure<OpenIdConnectOptions>(
+            provider.Scheme,
+            options =>
+            {
+                options.Authority = StubIdentityProvider.Issuer;
+                options.MetadataAddress = StubIdentityProvider.Issuer + "/.well-known/openid-configuration";
+                options.TokenValidationParameters.ValidIssuer = StubIdentityProvider.Issuer;
+                options.Backchannel = new HttpClient(idp.Handler);
+            }
+        );
+        services.AddFoundationIdentityOidcLogin();
+    }
+}
+
+internal sealed class ContractIntents : IOidcLoginIntentStore
+{
+    private readonly ConcurrentDictionary<string, OidcLoginIntent> _intents = new();
+
+    public Task CreateAsync(OidcLoginIntent intent, CancellationToken cancellationToken) =>
+        _intents.TryAdd(intent.Id, intent) ? Task.CompletedTask : throw new InvalidOperationException("Duplicate intent.");
+
+    public Task<OidcLoginIntent?> TryConsumeAsync(
+        string intentId,
+        string providerId,
+        string browserBindingHash,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    ) =>
+        Task.FromResult(
+            _intents.TryGetValue(intentId, out OidcLoginIntent? intent)
+            && intent.ProviderId == providerId
+            && intent.BrowserBindingHash == browserBindingHash
+            && intent.CreatedAt <= now
+            && intent.ExpiresAt > now
+            && _intents.TryRemove(new KeyValuePair<string, OidcLoginIntent>(intentId, intent))
+                ? intent
+                : null
+        );
+}
+
+internal sealed class ContractSecrets : IOidcClientSecretSource
+{
+    public Task<string> GetAsync(string providerId, CancellationToken cancellationToken) =>
+        Task.FromResult(StubIdentityProvider.ClientSecret);
+}
+
+internal sealed class ContractLinks(AuthenticationSubject subject) : ILoginProviderLinks
+{
+    public Task<ImmutableArray<string>> ListLinkedProvidersAsync(AuthenticationSubject value, CancellationToken cancellationToken) =>
+        Task.FromResult<ImmutableArray<string>>(value == subject ? ["stub"] : []);
+
+    public Task<AccountResolution?> ResolveAsync(OidcExternalIdentity identity, CancellationToken cancellationToken) =>
+        Task.FromResult<AccountResolution?>(
+            identity.ProviderId == "stub" && identity.Subject == StubIdentityProvider.ExternalSubject
+                ? new(subject, AccountResolutionStatus.Active)
+                : null
+        );
+}

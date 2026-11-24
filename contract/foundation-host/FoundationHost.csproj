@@ -10,6 +10,7 @@
   <ItemGroup>
     <PackageReference Include="Fabricators.Authentication.AspNetCore" Version="0.28.0" />
     <PackageReference Include="Fabricators.Authentication.EntityFrameworkCore" Version="0.28.0" />
+    <PackageReference Include="Fabricators.Authentication.OpenIdConnect" Version="0.28.0" />
     <PackageReference Include="Fabricators.Infrastructure" Version="0.28.0" />
     <PackageReference Include="Fabricators.Kernel.AspNetCore" Version="0.28.0" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />
