@@ -1,7 +1,7 @@
 {
   "name": "@fabricatorsltd/tasselli-sveltekit-seo",
   "version": "0.1.0",
-  "description": "Route indexing policy and crawler rules for SvelteKit products on the Fabricators Foundation.",
+  "description": "Route indexing policy, public-page SEO (head, structured data, sitemap, llms.txt) and crawler rules for SvelteKit products on the Fabricators Foundation.",
   "license": "MPL-2.0",
   "type": "module",
   "sideEffects": false,
@@ -26,21 +26,73 @@
       "svelte": "./dist/policy.js",
       "default": "./dist/policy.js"
     },
+    "./head": {
+      "types": "./dist/head.d.ts",
+      "svelte": "./dist/head.js",
+      "default": "./dist/head.js"
+    },
+    "./schema": {
+      "types": "./dist/schema.d.ts",
+      "svelte": "./dist/schema.js",
+      "default": "./dist/schema.js"
+    },
+    "./sitemap": {
+      "types": "./dist/sitemap.d.ts",
+      "svelte": "./dist/sitemap.js",
+      "default": "./dist/sitemap.js"
+    },
     "./robots": {
       "types": "./dist/robots.d.ts",
       "svelte": "./dist/robots.js",
       "default": "./dist/robots.js"
+    },
+    "./llms": {
+      "types": "./dist/llms.d.ts",
+      "svelte": "./dist/llms.js",
+      "default": "./dist/llms.js"
+    },
+    "./vitals": {
+      "types": "./dist/vitals.d.ts",
+      "svelte": "./dist/vitals.js",
+      "default": "./dist/vitals.js"
+    },
+    "./Seo.svelte": {
+      "types": "./dist/Seo.svelte.d.ts",
+      "svelte": "./dist/Seo.svelte",
+      "default": "./dist/Seo.svelte"
     },
     "./package.json": "./package.json"
   },
   "fabricators": {
     "runtime": {
       "./policy": "workers-safe",
-      "./robots": "workers-safe"
+      "./head": "workers-safe",
+      "./schema": "workers-safe",
+      "./sitemap": "workers-safe",
+      "./robots": "workers-safe",
+      "./llms": "workers-safe",
+      "./vitals": "workers-safe",
+      "./Seo.svelte": "workers-safe"
     }
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && cp src/Seo.svelte src/Seo.svelte.d.ts dist/",
     "check": "svelte-check --tsconfig ./tsconfig.json"
+  },
+  "peerDependencies": {
+    "@sveltejs/kit": "^3.2.0",
+    "svelte": "^5.57.3",
+    "web-vitals": "^6.2.3"
+  },
+  "peerDependenciesMeta": {
+    "@sveltejs/kit": {
+      "optional": true
+    },
+    "svelte": {
+      "optional": true
+    },
+    "web-vitals": {
+      "optional": true
+    }
   }
 }

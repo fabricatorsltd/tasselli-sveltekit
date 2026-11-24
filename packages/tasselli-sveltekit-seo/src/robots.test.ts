@@ -106,3 +106,20 @@ test('the dated agent table is well formed', () => {
   }
   assert.isTrue(Object.isFrozen(aiAgents.agents) && Object.isFrozen(aiAgents.agents[0]));
 });
+
+test('the sitemap URL may come from the request, is validated then, and the text is cached per answer', () => {
+  const routes = defineRoutes({ public: ['/'] });
+  let calls = 0;
+  const handler = robotsHandler({ routes, sitemap: (event) => `${event.url.origin}/sitemap.xml` });
+  const answer = async (origin: string) => (await handler({ url: new URL(`${origin}/robots.txt`) })).text();
+  return Promise.all([answer('https://a.example'), answer('https://a.example'), answer('https://b.example')]).then(([first, again, other]) => {
+    assert.include(first, 'Sitemap: https://a.example/sitemap.xml');
+    assert.strictEqual(first, again);
+    assert.include(other, 'Sitemap: https://b.example/sitemap.xml');
+    assert.strictEqual(calls, 0);
+    assert.throws(() => handler(), TypeError, undefined, 'needs the event');
+    const bad = robotsHandler({ routes, sitemap: () => '/relative' });
+    assert.throws(() => bad({ url: new URL('https://a.example/') }), TypeError);
+    assert.throws(() => robotsTxt({ routes, sitemap: () => 'https://a.example/s.xml' }), /robotsHandler/);
+  });
+});

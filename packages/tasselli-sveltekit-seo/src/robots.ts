@@ -63,8 +63,12 @@ export interface RobotsOptions {
   routes: RouteTable;
   /** Applied only when the product has public routes; a private-only product needs no AI rules. */
   aiCrawlers?: AiCrawlerPolicy;
-  /** Absolute URL of the sitemap, built from the configured public origin (never the request Host). */
-  sitemap?: string | URL;
+  /**
+   * Absolute URL of the sitemap, built from the configured public origin (never the request Host). A function reads
+   * the origin from the configuration per request (on Workers the bindings only exist per request); its answer is
+   * validated then, and the text is cached per answer.
+   */
+  sitemap?: string | URL | ((event: { url: URL }) => string | URL);
 }
 
 const tokenPattern = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -77,6 +81,8 @@ function rule(value: unknown, where: string): CrawlerRule {
 /** The robots.txt text for a route table and crawler policy. Invalid options throw. */
 export function robotsTxt(options: RobotsOptions): string {
   const { routes } = options;
+  const sitemap = options.sitemap;
+  if (typeof sitemap === 'function') throw new TypeError('robotsTxt needs the sitemap URL itself; use robotsHandler for a function.');
   const disallowApi = `Disallow: ${routes.apiBase}/`;
   const lines = ['User-agent: *', disallowApi];
 
@@ -103,10 +109,10 @@ export function robotsTxt(options: RobotsOptions): string {
     if (denied.length) lines.push('', ...denied.map((token) => `User-agent: ${token}`), 'Disallow: /');
   }
 
-  if (options.sitemap !== undefined) {
+  if (sitemap !== undefined) {
     let url: URL;
     try {
-      url = new URL(options.sitemap);
+      url = new URL(sitemap);
     } catch {
       throw new TypeError('sitemap must be an absolute URL.');
     }
@@ -117,13 +123,28 @@ export function robotsTxt(options: RobotsOptions): string {
 }
 
 /**
- * A SvelteKit GET handler for `src/routes/robots.txt/+server.ts`. The text is built once, when the handler is
- * created, so invalid options fail at startup.
+ * A SvelteKit GET handler for `src/routes/robots.txt/+server.ts`. With a fixed sitemap URL the text is built once, when
+ * the handler is created, so invalid options fail at startup; with a function it is built per distinct answer.
  */
-export function robotsHandler(options: RobotsOptions): () => Response {
-  const body = robotsTxt(options);
-  return () =>
-    new Response(body, {
-      headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=3600' },
-    });
+export function robotsHandler(options: RobotsOptions): (event?: { url: URL }) => Response {
+  const headers = { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=3600' };
+  const { sitemap } = options;
+  if (typeof sitemap !== 'function') {
+    const body = robotsTxt({ ...options, sitemap });
+    return () => new Response(body, { headers });
+  }
+  // Validates every option except the sitemap now.
+  robotsTxt({ ...options, sitemap: undefined });
+  const cache = new Map<string, string>();
+  return (event) => {
+    if (!event) throw new TypeError('This robots handler reads the sitemap URL from the request event.');
+    const href = String(sitemap(event));
+    let body = cache.get(href);
+    if (body === undefined) {
+      body = robotsTxt({ ...options, sitemap: href });
+      if (cache.size >= 8) cache.clear();
+      cache.set(href, body);
+    }
+    return new Response(body, { headers });
+  };
 }
