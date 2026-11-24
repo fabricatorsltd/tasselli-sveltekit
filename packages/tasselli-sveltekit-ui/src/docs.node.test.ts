@@ -1,0 +1,31 @@
+import { readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { kitMessageKeys } from './messages.js';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const doc = await readFile(join(root, '../../docs/content/ui.md'), 'utf8');
+const css = await readFile(join(root, 'src/theme.css'), 'utf8');
+
+describe('docs/content/ui.md', () => {
+  it('documents every theme property of theme.css in its table, and only those', () => {
+    const open = css.indexOf('{', css.indexOf(':where(:root) {'));
+    const defined = [...css.slice(open + 1, css.indexOf('}', open)).matchAll(/(--kit-[\w-]+):/g)].map((match) => match[1]);
+    const documented = [...doc.matchAll(/^\| `(--kit-[\w-]+)` \|/gm)].map((match) => match[1]);
+    expect(documented).toEqual(defined);
+  });
+
+  it('documents the default of each theme property', () => {
+    for (const [, name, value] of css.slice(css.indexOf('{'), css.indexOf('}')).matchAll(/(--kit-[\w-]+):\s*([^;]+);/g)) {
+      expect(doc, name).toContain(`| \`${name}\` | \`${value!.trim()}\` |`);
+    }
+  });
+
+  it('lists every catalog key', () => {
+    for (const key of kitMessageKeys) {
+      const short = key.startsWith('kit.notice.') && /\.(info|success|warning|error)$/.test(key) ? '`kit.notice.info`, `.success`' : `\`${key}\``;
+      expect(doc, key).toContain(short);
+    }
+  });
+});

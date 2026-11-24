@@ -1,0 +1,417 @@
+# Build screens with the UI primitives
+
+`@fabricatorsltd/tasselli-sveltekit-ui` holds the Svelte 5 primitives every product screen needs: `Dialog`,
+`ConfirmDialog`, `Field`, `DataTable`, `Toast`, `Select` and `Notice`. They carry no product concept, no brand and no
+copy of their own: the theme is a table of CSS custom properties with neutral defaults, the text is the reserved `kit`
+catalog namespace with product overrides, and icons and error messages come from callbacks the product passes. The
+ceremony screens (step-up, sign-in, security and accessibility panels) come in a later release; `ConfirmDialog` already
+has the hook the step-up dialog plugs into.
+
+```sh
+npm install --save-exact @fabricatorsltd/tasselli-sveltekit-ui@0.1.0
+```
+
+Peer dependency: `svelte` ^5.57.3. Every subpath is Workers-safe; the components render on the server (no `window` or
+`document` at module scope) and take their browser behavior from `onMount`, effects and event handlers. Components ship
+as Svelte source in `dist`, so a product's Vite compiles them.
+
+## Set up once
+
+```svelte
+<!-- src/routes/+layout.svelte -->
+<script lang="ts">
+  import UiProvider from '@fabricatorsltd/tasselli-sveltekit-ui/UiProvider.svelte';
+  import Toast from '@fabricatorsltd/tasselli-sveltekit-ui/Toast.svelte';
+  import { createToaster } from '@fabricatorsltd/tasselli-sveltekit-ui/toast';
+  import { afterNavigate } from '$app/navigation';
+  import { m } from '$lib/paraglide/messages.js';
+  import { productIcons } from '$lib/icons';
+  import { messageForError } from '$lib/errors';
+  import { stepUp } from '$lib/step-up';
+
+  let { children } = $props();
+  const toaster = createToaster(); // one per application instance, never at module scope
+  afterNavigate(() => toaster.clearOnNavigation());
+</script>
+
+<UiProvider
+  {toaster}
+  messages={(key, params) => m[key]?.(params)}
+  icon={productIcons}
+  errorMessage={messageForError}
+  {stepUp}
+>
+  {@render children()}
+  <Toast />
+</UiProvider>
+```
+
+| `UiProvider` prop | Purpose |
+| --- | --- |
+| `messages` | Copy for the `kit` namespace: a table of overrides by key, or a function `(key, params) => string \| undefined` (a Paraglide lookup). A key it does not answer reads the English default. |
+| `icon` | `(name) => Component \| undefined`. The component receives `class` and must be decorative. `undefined` keeps the neutral built-in drawing. Names: `close`, `chevron-down`, `info`, `success`, `warning`, `error`. |
+| `errorMessage` | `(error) => string \| undefined`: the text for a failure. `undefined` falls back to the generic `kit.error.generic` message, or `kit.confirm.step_up_required` for a step-up refusal. A raw `error.message` is never shown. |
+| `stepUp` | `(request) => boolean \| void \| Promise<...>`: runs the product's step-up ceremony; see [ConfirmDialog](#confirmdialog). |
+| `toaster` | The toaster `<Toast>` shows. |
+
+A provider inside another one overrides only what it sets. Without any provider the components use the English
+defaults, no custom icons and no toaster. `getUiContext()` (from `/context`) is for component initialization only, as
+any Svelte context.
+
+Import the stylesheet once if you want the defaults to load before your own CSS (each component imports it anyway,
+and its rules have zero specificity, so yours win in any order):
+
+```ts
+import '@fabricatorsltd/tasselli-sveltekit-ui/theme.css';
+```
+
+## Copy: the `kit` catalog
+
+The package ships its English strings as `@fabricatorsltd/tasselli-sveltekit-ui/messages/en.json`, flat inlang keys under
+the reserved `kit` namespace. Copy the file into the product's message directory (or merge it), translate it, and the
+catalog check of `@fabricatorsltd/tasselli-sveltekit-tools` validates it like any other (`namespace: 'kit'` next to the
+product's own). `kitMessages` and `kitMessageKeys` (from `/messages`) expose the same table in code.
+
+| Key | English default | Read by |
+| --- | --- | --- |
+| `kit.dialog.close` | Close | `Dialog` close button |
+| `kit.confirm.confirm` | Confirm | `ConfirmDialog` |
+| `kit.confirm.cancel` | Cancel | `ConfirmDialog` |
+| `kit.confirm.working` | Working | `ConfirmDialog` (announced while the action runs) |
+| `kit.confirm.shift_skip` | Hold Shift to skip this confirmation. | `ConfirmDialog` hint with `shiftSkip` |
+| `kit.confirm.typed_label` | Type {phrase} to confirm | `ConfirmDialog` typed confirmation |
+| `kit.confirm.step_up_required` | Verify your identity to continue. | default text of a step-up refusal |
+| `kit.error.generic` | Something went wrong. Try again. | default text of any other failure |
+| `kit.table.empty` | Nothing to show. | `DataTable` |
+| `kit.table.loading` | Loading | `DataTable` |
+| `kit.toast.dismiss` | Dismiss | `Toast` |
+| `kit.toast.region` | Notifications | `Toast` |
+| `kit.select.placeholder` | Select an option | `Select` with `placeholder` |
+| `kit.notice.info`, `.success`, `.warning`, `.error` | Information, Success, Warning, Error | `Notice` (the kind, for assistive technology) |
+| `kit.notice.code_label` | Error code | `Notice` error code |
+| `kit.notice.copy` | Copy | `Notice` error code |
+| `kit.notice.copy_label` | Copy error code {code} | `Notice` copy button name |
+| `kit.notice.copied` | Copied | `Notice` |
+| `kit.notice.copy_failed` | Copy failed. Select the code and copy it by hand. | `Notice` |
+
+Every component also takes its visible text as props (`label`, `confirmLabel`, `hint`, `placeholder`, ...), so a
+screen can say something specific without a catalog key.
+
+## Theme
+
+Every color, radius, spacing, type and motion value is a custom property named `--kit-*`, defined with the neutral
+default below on `:root` at zero specificity (`:where(:root)`). A product sets the ones it wants on `:root`, on a
+wrapper or on one component; its rule wins whatever the stylesheet order.
+
+```css
+:root {
+  --kit-color-accent: #0a5c36;
+  --kit-radius: 0.25rem;
+}
+```
+
+The defaults follow the system color scheme and the accessibility attributes of [the preferences](accessibility.md):
+dark values apply under `prefers-color-scheme: dark` unless `data-theme` or `data-color-scheme` says `light`, and
+always under `dark`. A product that sets its own colors per scheme and contrast through `AccessibilityTheme.colors()`
+can name these properties there (they match `--[A-Za-z0-9_-]{1,64}`). The Kit reads `--font-sans` (through
+`--kit-font-family`) and sizes in `rem`, so the accessibility font and text scale apply; it never defines `--font-sans`
+or `--text-scale`, which the preferences own.
+
+Default contrast is tested: body and muted text reach 4.5:1 on every surface, status text on its tint and button text
+on its fill reach 4.5:1, and control borders and the focus ring reach 3:1, in light and dark.
+
+| Property | Light | Dark | Used for |
+| --- | --- | --- | --- |
+| `--kit-color-text` | `#1a1a1a` | `#f4f4f5` | Body text |
+| `--kit-color-text-muted` | `#595959` | `#b4b4bb` | Secondary text: descriptions, hints, table headers |
+| `--kit-color-surface` | `#ffffff` | `#18181b` | Dialog, field, select, table and toast background |
+| `--kit-color-surface-subtle` | `#f4f4f5` | `#27272a` | Hover and secondary backgrounds |
+| `--kit-color-border` | `#d4d4d8` | `#3f3f46` | Decorative separators: table rows, dialog footer |
+| `--kit-color-border-control` | `#71717a` | `#8b8b94` | Borders of controls (needs 3:1 against the surface) |
+| `--kit-color-accent` | `#1d4ed8` | `#93c5fd` | Primary button |
+| `--kit-color-accent-contrast` | `#ffffff` | `#0b1220` | Text on the primary button |
+| `--kit-color-danger` | `#b91c1c` | `#fca5a5` | Destructive button |
+| `--kit-color-danger-contrast` | `#ffffff` | `#2a0a0a` | Text on the destructive button |
+| `--kit-color-focus` | `#1d4ed8` | `#93c5fd` | Focus ring |
+| `--kit-color-backdrop` | `rgb(0 0 0 / 0.5)` | `rgb(0 0 0 / 0.7)` | Behind a modal dialog |
+| `--kit-color-info` | `#1e40af` | `#bfdbfe` | Info notice text and border |
+| `--kit-color-info-surface` | `#eff6ff` | `#172554` | Info notice background |
+| `--kit-color-success` | `#166534` | `#bbf7d0` | Success notice text and border |
+| `--kit-color-success-surface` | `#f0fdf4` | `#14301f` | Success notice background |
+| `--kit-color-warning` | `#92400e` | `#fde68a` | Warning notice text and border |
+| `--kit-color-warning-surface` | `#fffbeb` | `#33270a` | Warning notice background |
+| `--kit-color-error` | `#991b1b` | `#fecaca` | Error notice and field error text, invalid borders |
+| `--kit-color-error-surface` | `#fef2f2` | `#3b1212` | Error notice background |
+| `--kit-font-family` | `var(--font-sans, system-ui, sans-serif)` | same | Every component; reads the accessibility `--font-sans` |
+| `--kit-font-mono` | `ui-monospace, monospace` | same | Error codes |
+| `--kit-font-size` | `1rem` | same | Body size |
+| `--kit-font-size-small` | `0.875rem` | same | Hints, errors, table headers, small buttons |
+| `--kit-font-size-title` | `1.25rem` | same | Dialog title |
+| `--kit-line-height` | `1.5` | same | Body line height |
+| `--kit-font-weight-strong` | `600` | same | Titles, labels, table headers |
+| `--kit-space-1` | `0.25rem` | same | Smallest gap |
+| `--kit-space-2` | `0.5rem` | same | Small gap |
+| `--kit-space-3` | `0.75rem` | same | Medium gap |
+| `--kit-space-4` | `1rem` | same | Large gap |
+| `--kit-space-5` | `1.5rem` | same | Dialog padding |
+| `--kit-radius` | `0.5rem` | same | Dialogs, controls, notices |
+| `--kit-radius-small` | `0.25rem` | same | Hint bubble |
+| `--kit-border-width` | `1px` | same | Control and notice borders (2px under more contrast) |
+| `--kit-focus-width` | `2px` | same | Focus ring width (3px under more contrast) |
+| `--kit-focus-offset` | `2px` | same | Focus ring offset |
+| `--kit-control-height` | `2.5rem` | same | Minimum height of buttons, fields and selects |
+| `--kit-shadow-raised` | `0 0.5rem 1.5rem rgb(0 0 0 / 0.2)` | `0 0.5rem 1.5rem rgb(0 0 0 / 0.6)` | Dialog, toast and hint shadow |
+| `--kit-duration` | `150ms` | same | Every transition and animation (about 0 under reduced motion) |
+| `--kit-easing` | `ease-out` | same | Timing function |
+| `--kit-dialog-width` | `32rem` | same | Dialog width, capped to the viewport |
+| `--kit-toast-width` | `24rem` | same | Toast width, capped to the viewport |
+| `--kit-z-toast` | `1000` | same | Stacking order of the toast region |
+
+More contrast (`prefers-contrast: more` or `data-contrast="high"`): muted text takes the text color, decorative
+borders take the control border color, borders are 2px and the focus ring 3px. Reduced motion (`prefers-reduced-motion:
+reduce`, or `data-motion="reduced"` or `"none"`): `--kit-duration` becomes about zero, so no animation or transition
+plays. Forced colors (`forced-colors: active`): components use system colors (`CanvasText`, `ButtonText`, `FieldText`,
+`GrayText`) and keep their borders, so nothing depends on a background color.
+
+## Dialog
+
+A modal dialog on the native `<dialog>` element: the browser makes the rest of the page inert and routes Escape; the
+component adds the wiring around it.
+
+```svelte
+<script lang="ts">
+  import Dialog from '@fabricatorsltd/tasselli-sveltekit-ui/Dialog.svelte';
+  let open = $state(false);
+</script>
+
+<button type="button" onclick={() => (open = true)}>Rename</button>
+<Dialog bind:open title="Rename project" description="The name shows in every list.">
+  <input aria-label="Name" />
+  {#snippet footer()}
+    <button type="button" onclick={() => (open = false)}>Done</button>
+  {/snippet}
+</Dialog>
+```
+
+| Prop | Default | Purpose |
+| --- | --- | --- |
+| `open` | `false` | Bindable. Set it to open or close; Escape, the backdrop and the buttons set it to `false` at once. |
+| `title` | required | The heading; it labels the dialog (`aria-labelledby`). |
+| `description` | none | Text under the title; it describes the dialog (`aria-describedby`). |
+| `role` | `dialog` | `alertdialog` for an interruption that needs an answer. |
+| `dismissible` | `true` | Escape and a click on the backdrop close it. `false` for a blocking dialog: Escape is cancelled (a second press too) and the close button is hidden, so give it its own buttons. |
+| `closeButton` | the value of `dismissible` | The close button in the header. |
+| `initialFocus` | first control of the body, then of the footer, then the dialog | A selector, an element or a function answering the element that takes focus. Focus the least destructive control first. |
+| `returnFocus` | none | Where focus goes when the element focused before opening is gone (a row that was deleted). |
+| `onclose(reason)` | none | After closing: `escape`, `backdrop`, `close-button`, `method` (the prop or `close()`), or `native`. |
+| `class` | none | On the `<dialog>` root. |
+
+Snippets: `children` (body), `footer` (actions row, right aligned), `header` (extra content after the title). Methods:
+`show()` and `close()`.
+
+Behavior: focus moves into the dialog when it opens, Tab and Shift+Tab wrap inside it (the browser's inert page is the
+first line, the wrap the second), and focus returns to the element that had it. A click that starts inside the dialog
+and ends on the backdrop (a text selection) does not close it. The page behind does not scroll while a dialog is open.
+Without `showModal` (an old browser) the dialog opens non-modally and stays labelled and closable.
+
+## ConfirmDialog
+
+Wraps the trigger and the action it confirms. A plain press opens a dialog with Cancel and Confirm; Confirm runs
+`action`, closes the dialog on success and calls `onDone(value)`.
+
+```svelte
+<ConfirmDialog
+  title="Delete invoice 1042?"
+  description="This cannot be undone."
+  label="Delete"
+  confirmLabel="Delete invoice"
+  tone="danger"
+  action={() => client.post('/api/invoices/1042/delete', csrf)}
+  onDone={() => toaster.show('Invoice deleted')}
+/>
+```
+
+| Prop | Default | Purpose |
+| --- | --- | --- |
+| `title`, `description` | title required | As in `Dialog` (the dialog is an `alertdialog`). |
+| `action` | required | `() => unknown \| Promise<unknown>`. A rejection keeps the dialog open (or opens it) and shows the error. |
+| `label` | none | Text of the default trigger button. Without `label` and `trigger` no trigger is rendered: open it with `open` or `show()`. |
+| `trigger` | default button | A snippet that receives the props to spread onto your own element: `{#snippet trigger(props)}<MyButton {...props}>Delete</MyButton>{/snippet}`. The element must forward the handlers (`onclick`, `onkeydown`, `onkeyup`, `onpointerdown`) and `aria-*`. |
+| `confirmLabel`, `cancelLabel` | catalog | Button texts. |
+| `tone` | `neutral` | `danger` styles Confirm as destructive and focuses Cancel first; `neutral` focuses Confirm. |
+| `shiftSkip` | off | See below. |
+| `typed` | none | `{ phrase, label?, caseSensitive? }`: the person must type the phrase before Confirm works (Enter in the input confirms). Excludes `shiftSkip`. |
+| `requiresStepUp` | `false` | The action needs a step-up: Shift never skips the dialog. |
+| `stepUp` | the provider's | The step-up handler for this action. |
+| `isStepUp` | `isStepUpRequired` | Which failures are step-up refusals. |
+| `onDone(value)`, `onError(error)` | none | `onError` takes a failure that is not a step-up refusal; without it the dialog shows the message. |
+| `hint` | catalog `kit.confirm.shift_skip` | The hint under the trigger with `shiftSkip`. |
+| `open` | `false` | Bindable, to open it from elsewhere (a menu item). |
+| `returnFocus`, `disabled`, `class`, `dialogClass` | none | `class` is on the wrapper of the trigger; `dialogClass` on the dialog. |
+
+While the action runs, Confirm and Cancel ignore presses, the dialog cannot be dismissed, a polite status says
+`kit.confirm.working`, and the action cannot start twice.
+
+### Shift to skip
+
+`shiftSkip` is off by default. With it on:
+
+| Press | Result |
+| --- | --- |
+| Click, Enter or Space on the trigger | The dialog opens and focus moves into it. |
+| Shift+click | The action runs at once, no dialog. |
+| Shift+Enter or Shift+Space on the focused trigger | The same. The component decides on `keydown`, cancels the browser's own activation (and the `keyup` of Space) and ignores the click that follows, so the action runs once in every browser. A held, repeating key runs it once. |
+| Touch | Always the dialog, with or without Shift. |
+| Any press on an action with `requiresStepUp` | The dialog; Shift is ignored and the hint is not shown. |
+| Any press on a `typed` confirmation | The dialog. |
+
+With `shiftSkip` on, the trigger is described (`aria-describedby`) by a hint from `kit.confirm.shift_skip`, shown on
+hover and keyboard focus and dismissed with Escape. The `typed` and `shiftSkip` props exclude each other in the types:
+
+```svelte
+<ConfirmDialog title="Delete Acme?" action={remove} typed={{ phrase: 'Acme' }} shiftSkip />
+<!--                                                                             ~~~~~~~~~ type error -->
+```
+
+(a JavaScript caller that passes both gets the dialog). `activation()` and `isSkipKey()` from `/confirm` hold the
+rule, so a product that builds its own trigger can reuse it.
+
+### Failures and the step-up hook
+
+A failure is never silent. After a skip, the dialog is closed, so:
+
+| Failure | Result |
+| --- | --- |
+| A step-up refusal and a step-up handler (prop, else provider) | `await stepUp({ error })`. `true`: the action runs again once. Anything else, or a second refusal: the dialog opens and shows `kit.confirm.step_up_required` (or the product's `errorMessage`). |
+| A step-up refusal and no handler | The dialog opens with that message. |
+| Any other failure with `onError` | `onError(error)`; the dialog stays closed after a skip. |
+| Any other failure without `onError` | The dialog opens (or stays open) with `errorMessage(error)`, Confirm retries. |
+
+The same table applies when the action fails from inside the dialog (`onError` is also called, and the message stays in
+the dialog). A step-up refusal is an `AppRequestError` with the code `Bff.StepUpRequired` (409): the BFF's `stepUpWrite`
+answers it for every Foundation refusal (`StepUpRequired`, `ReauthenticationRequired`, `InvalidProof`).
+`isStepUpRequired(error)` reads the code structurally, without importing the presentation package. A step-up handler is
+the plug of the step-up dialog of a later release:
+
+```ts
+const stepUp: StepUpHandler = async ({ error }) => (await openStepUpDialog()) === 'verified';
+```
+
+`runAction(action, { isStepUp, stepUp })` from `/confirm` is the same flow without the component.
+
+## Field
+
+A labelled text input.
+
+```svelte
+<Field label="Email" name="email" type="email" bind:value={email} hint="We send the receipt here." error={emailError} required autocomplete="email" />
+```
+
+The label is a real `<label for>` with an id generated per instance (two fields named alike never collide). `hint` and
+`error` are tied to the input with `aria-describedby`; the error region is always in the page and `aria-live="polite"`,
+so an error that appears is announced, and `aria-invalid` is set while it exists. `required` sets the native attribute and
+adds a decorative `*`. Other native input attributes pass through (`autocomplete`, `inputmode`, `maxlength`,
+`pattern`, `disabled`, handlers). `suffix` is a snippet after the input (a reveal button for a password). `class` is on
+the root.
+
+## Select
+
+A native `<select>`: the platform supplies the keyboard behavior, the picker and the touch UI.
+
+```svelte
+<Select label="Role" options={[{ value: 'a', label: 'Admin' }, { value: 'm', label: 'Member', disabled: true }]} bind:value={role} placeholder />
+```
+
+Props: `options` (`{ value, label, disabled? }`), `label`, `name`, `value` (bindable), `hideLabel` (the real label stays,
+visually hidden), `placeholder` (`true` for the catalog text, or a string: a first, empty, disabled option), `hint`,
+`error`, `size="small"`, `fill`, `disabled`, `required`, `onchange(value)`, `class`.
+
+## DataTable
+
+A list as a grid with ARIA table roles; the cell content is yours.
+
+```svelte
+<DataTable {columns} {rows} key={(row) => row.id} label="People" template="2fr 1fr auto">
+  {#snippet cell(row, column)}
+    {#if column.id === 'name'}{row.name}{:else if column.id === 'actions'}<RowMenu {row} />{:else}{row.role}{/if}
+  {/snippet}
+  {#snippet empty()}<p>No people yet.</p>{/snippet}
+</DataTable>
+```
+
+`columns` are `{ id, header, srHeader?, align?, mobile?, rowHeader? }`: `srHeader` names a column whose header is visually
+empty, `align: 'end'` right-aligns, `rowHeader` makes the cell the row's name (`rowheader`), and `mobile` (`inline` or
+`line`) says how the cell behaves when rows stack. `template` is the CSS `grid-template-columns` (default equal
+columns). `label` or `labelledby` names the table. `loading` sets `aria-busy` and shows `kit.table.loading` politely;
+an empty `rows` shows `kit.table.empty` or your `empty` snippet. When the table's own container is narrower than 34rem
+(a container query, not the viewport) its header row is hidden visually and each row stacks. The component is generic
+over the row type. It does not sort, page or select: the product owns those.
+
+## Notice
+
+An inline message: `kind` is `info` (default), `success`, `warning` or `error`.
+
+```svelte
+<Notice kind="error" error={failure} />            <!-- text from errorMessage(failure), code from failure.traceId -->
+<Notice kind="success" text="Saved." />
+<Notice kind="warning">{#snippet children()}Check the <a href="/billing">billing</a> page.{/snippet}{#snippet actions()}<button type="button">Retry</button>{/snippet}</Notice>
+```
+
+An error is `role="alert"`, the other kinds `role="status"`. The kind is also written for assistive technology
+(`kit.notice.*`) and drawn as a glyph, so it never rests on color. `code` (or the `traceId` of `error`) shows the
+error code with a copy button; when the clipboard is refused the code is selected and the message says to copy it by
+hand. Both roles announce reliably for a notice that is added to the page; to announce changes of one that stays
+mounted, keep it mounted and change its text.
+
+## Toast
+
+The host of one transient message; mount `<Toast />` once near the root.
+
+```ts
+toaster.show('Invoice deleted', { action: { label: 'Undo', run: undoDelete }, duration: 8000 });
+toaster.show('Could not save', { kind: 'alert' });
+```
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| `duration` | `6000` | Milliseconds; `0` keeps the toast until it is replaced or dismissed. |
+| `kind` | `status` | `alert` is announced at once (assertive), `status` politely. |
+| `action` | none | `{ label, run, pending? }`. While `pending`, the button ignores presses and Escape does not dismiss. |
+| `keepOnNavigation` | `false` | Survives exactly one `toaster.clearOnNavigation()`. |
+| `restoreFocus` | the element focused before | Where focus goes when the person dismisses the toast from inside it. |
+
+Two live regions (polite and assertive) stay in the page from the first render, so the first message is announced.
+The deadline pauses while the pointer is over the toast or focus is inside it (WCAG 2.2.1); there is a dismiss button,
+and Escape dismisses from inside. A new `show` replaces the message, and an identical text is announced again.
+The toaster is a value: create one per application with `createToaster()` and hand it to `UiProvider` (or `<Toast
+{toaster} />`). A module-level toaster would be shared by every request on the server, so the package exports none.
+
+## Class and snippets
+
+Every component accepts `class` on its root. The parts a product changes are snippets: `Dialog` (`children`, `footer`,
+`header`), `ConfirmDialog` (`trigger`, `children`), `Field` (`suffix`), `DataTable` (`cell`, `empty`), `Notice`
+(`children`, `actions`). Types are exported from each component's module:
+`import type { DataColumn } from '@fabricatorsltd/tasselli-sveltekit-ui/DataTable.svelte'`,
+`import type { ConfirmDialogProps } from '@fabricatorsltd/tasselli-sveltekit-ui/ConfirmDialog.svelte'`.
+
+## Subpaths
+
+| Subpath | Runtime | Surface |
+| --- | --- | --- |
+| `/UiProvider.svelte`, `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte` | Workers-safe (render on the server, behave in the browser) | the components |
+| `/context` | Workers-safe | `setUiContext`, `getUiContext`, `isStepUpRequired`, `stepUpRequiredCode`, and the `UiConfig`, `IconResolver`, `ErrorMessage`, `StepUpHandler` types |
+| `/messages` | Workers-safe | `kitMessages`, `kitMessageKeys`, `createTranslate`, `lookupMessage`, `formatMessage` |
+| `/messages/en.json` | file | the English `kit` catalog |
+| `/toast` | Workers-safe | `createToaster`, `PausableTimer`, `defaultToastDuration` |
+| `/confirm` | Workers-safe | `activation`, `isSkipKey`, `phraseMatches`, `runAction`, `isStepUpRequired` |
+| `/focus` | Workers-safe | `tabbables`, `wrapTab`, `restoreFocus` |
+| `/theme.css` | file | the default theme |
+
+## Test screens that use the components
+
+The components need a browser-like DOM. In Vitest add `jsdom`, `@testing-library/svelte` and its Vite plugin
+(`svelteTesting()` from `@testing-library/svelte/vite`) and resolve the `browser` condition; jsdom has no
+`HTMLDialogElement.showModal`, so stand in for it with `open` and `close` (the Kit's own test setup is
+`packages/tasselli-sveltekit-ui/test/setup.ts`). Do not rely on the stand-in for modal behavior (inert page, Escape,
+focus return, top layer): prove those in a real browser. The Kit does so in `fixtures/ui-site` with Playwright
+(`npm run test:ui`).

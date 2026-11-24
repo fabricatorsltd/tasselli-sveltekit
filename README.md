@@ -11,7 +11,7 @@ Status: `0.2.0` in progress. Not published yet.
 
 Usage guides live in [docs/content](docs/content/overview.md): getting started, configuration, presentation and
 time, accessibility preferences, server hooks, transport, session, ceremonies, trace, message catalogs, indexing,
-public pages, SEO checks, testing, development and runtimes.
+public pages, SEO checks, the UI primitives, testing, development and runtimes.
 
 ## Packages
 
@@ -23,6 +23,7 @@ All packages share one version (lockstep). Consumers pin exact versions.
 | `@fabricatorsltd/tasselli-sveltekit-bff` | runtime, server only | `.` (`createBff`), `/config`, `/config/node`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/context/file-store`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing` |
 | `@fabricatorsltd/tasselli-sveltekit-tools` | dev dependency | catalog checks, catalog text guard, dev server hardening, instance lock, `tasselli-sveltekit-tools` CLI; 0.2.0: `/seo-checks`, `/seo-checks/playwright` |
 | `@fabricatorsltd/tasselli-sveltekit-seo` | runtime, isomorphic | `/policy`, `/robots`; 0.2.0: `/head`, `/schema`, `/sitemap`, `/llms`, `/vitals`, `/Seo.svelte` |
+| `@fabricatorsltd/tasselli-sveltekit-ui` | runtime, isomorphic (Svelte 5) | 0.2.0: `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/UiProvider.svelte`, `/context`, `/messages`, `/messages/en.json`, `/toast`, `/confirm`, `/focus`, `/theme.css` |
 
 Each subpath is Workers-safe unless marked Node-only; the marking lives in each `package.json` under
 `fabricators.runtime`, next to the Foundation wire range each concern speaks (`fabricators.foundation`). In this
@@ -56,19 +57,21 @@ npm run check            # svelte-check of every runtime package
 npm run lint:runtime     # no node:*, process, Buffer or global fetch in runtime modules (source and dist)
 npm run lint:text        # characters the repository does not allow in written files
 npm run test:dist        # import every public subpath from dist in plain Node
-npm test                 # unit tests (Vitest, Node)
+npm test                 # unit tests (Vitest: Node, server rendering of the components, jsdom component tests)
 npm run test:tz          # unit tests under five process time zones
 npm run test:workers     # Workers-safe unit tests inside workerd (Miniflare), Node.js compatibility off
 npm run fixture:node     # adapter-node consumer: svelte-check, build, start and smoke requests
 npm run fixture:workers  # adapter-cloudflare consumer: svelte-check, build, smoke requests in workerd
 npm run fixture:public   # public site fixture: svelte-check and build
+npm run fixture:ui       # UI fixture page built from the packages' dist: svelte-check and build
 npm run test:seo         # SEO checks and Lighthouse budgets against the built public site (needs Chromium)
-npm run verify           # all of the above (CI runs test:seo in its own job)
+npm run test:ui          # modal dialog and shift skip behavior of the UI package in Chromium
+npm run verify           # all of the above (CI runs test:seo and test:ui in their own jobs)
 npm run test:contract    # the BFF against a real Foundation 0.28.0 host (.NET 10 SDK; see docs/content/testing.md)
 ```
 
-`npm run test:seo` drives Chromium through Playwright: run `npx playwright install chromium` once per machine before
-`npm run test:seo` or `npm run verify`. Locally a missing Lighthouse skips its tests; in CI it fails them. Lighthouse
+`npm run test:seo` and `npm run test:ui` drive Chromium through Playwright: run `npx playwright install chromium` once per
+machine before them or `npm run verify`. Locally a missing Lighthouse skips its tests; in CI it fails them. Lighthouse
 is pinned to 12.8.2 because version 13 needs Node 22.19 and the Kit supports 22.17.
 
 The consumer fixtures compile the built packages (run `npm run build` first) with a Vite plugin (`scripts/runtime-guard.mjs`) that fails the build when a Kit runtime

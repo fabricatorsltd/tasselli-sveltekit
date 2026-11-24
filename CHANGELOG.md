@@ -5,8 +5,6 @@ breaking minor release carries a migration note.
 
 ## 0.2.0 (unreleased)
 
-Written against Foundation 0.28.0; the new subpaths speak no Foundation contract. Package versions stay at 0.1.0 until
-the release.
 
 ### @fabricatorsltd/tasselli-sveltekit-presentation
 
@@ -22,6 +20,29 @@ through an `AccountPreferences` port; without it the preferences stay on the dev
 `pageMarkup` option of the server handle, built by the same function the applier uses, so the first paint and the
 hydrated page agree. Theme output is validated before it reaches a `style` attribute or a `<style>` element. Preferences
 kept only on the device and `/prefs` values never reach the server; see [the guide](docs/content/accessibility.md).
+
+### @fabricatorsltd/tasselli-sveltekit-ui (new)
+
+| Subpath | Runtime | Surface |
+| --- | --- | --- |
+| `/Dialog.svelte` | Workers-safe | `<Dialog>`: modal on the native `<dialog>`, labelled and described, first focus, Tab wrap, focus return, backdrop click, `dismissible` |
+| `/ConfirmDialog.svelte` | Workers-safe | `<ConfirmDialog>`: confirm an action; `shiftSkip` (Shift+click, Shift+Enter, Shift+Space), `requiresStepUp`, typed confirmation, a step-up hook, failures never silent |
+| `/Field.svelte`, `/Select.svelte` | Workers-safe | labelled input and native select with hint and live error |
+| `/DataTable.svelte` | Workers-safe | generic grid with ARIA table roles, stacking rows, empty and loading states |
+| `/Notice.svelte` | Workers-safe | inline message with `status` or `alert` role and a copyable error code |
+| `/Toast.svelte`, `/toast` | Workers-safe | `<Toast>` host with polite and assertive live regions, `createToaster` (per application, never a module singleton) |
+| `/UiProvider.svelte`, `/context` | Workers-safe | one provider for copy overrides, the icon resolver, the error-message callback, the step-up handler and the toaster |
+| `/messages`, `/messages/en.json` | Workers-safe | the English `kit` catalog (22 keys) and its helpers |
+| `/confirm`, `/focus` | Workers-safe | `activation`, `isSkipKey`, `phraseMatches`, `runAction`, `isStepUpRequired`; `tabbables`, `wrapTab`, `restoreFocus` |
+| `/theme.css` | file | neutral defaults of every `--kit-*` custom property: light, dark, more contrast, reduced motion |
+
+Peer dependency: `svelte` ^5.57.3. The components follow the accessibility preferences (`data-contrast`, `data-motion`,
+`--font-sans`, rem sizes), the system settings (`prefers-color-scheme`, `prefers-contrast`, `prefers-reduced-motion`,
+`forced-colors`) and ship no product token, font, icon or key. A step-up refusal is the BFF's 409 `Bff.StepUpRequired`.
+`ConfirmDialog` calls an injected step-up handler for it, which the step-up dialog fills. The
+repository gains a jsdom and Testing Library setup (dev dependencies `jsdom`, `@testing-library/svelte`,
+`@testing-library/dom`, `@testing-library/user-event`), a server-rendering test project, and a Chromium fixture
+(`fixtures/ui-site`, `npm run test:ui`) for the behavior jsdom cannot simulate. See [the guide](docs/content/ui.md).
 
 ### @fabricatorsltd/tasselli-sveltekit-seo
 
@@ -88,6 +109,14 @@ not `event.url`. Unit tests that build events with `requestEvent` set `routeId` 
   cookie tests, the private-by-default checks, a JavaScript-free crawl and render, and Lighthouse budgets.
 - CI runs the fixture build in the matrix job and the SEO checks in a separate Ubuntu job on Node 24.
 - Dev dependencies: `lighthouse` 12.8.2, `@playwright/test` 1.65.1, `web-vitals` 6.2.3.
+- `fixtures/ui-site`: a Vite and Svelte page built against the UI package's `dist`, with the Playwright specs behind
+  `npm run test:ui` (Chromium): modal behavior, the shift skip with real key events, touch, reduced motion and forced
+  colors. CI builds it in the matrix job and runs the specs in a separate Ubuntu job on Node 24.
+- Vitest runs three projects: `unit` (Node; the Workers-safe files also run in workerd), `ssr` (the components rendered
+  on the server, `*.ssr.test.ts`) and `components` (jsdom, `*.component.test.ts`). `check-dist` accepts a stylesheet or a
+  JSON file as a package export.
+- Dev dependencies: `jsdom` 31.0.1, `@testing-library/svelte` 5.4.2, `@testing-library/dom` 10.4.2,
+  `@testing-library/user-event` 14.6.13.
 
 ## 0.1.0 (unreleased)
 
