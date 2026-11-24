@@ -109,13 +109,16 @@ app.MapPost(
     }
 );
 
-// Product writes behind a step-up: one also takes the session's elevation window, the other only a proof.
+// A product read, and product writes behind a step-up younger than two minutes: one also takes the session's
+// elevation window, the other only a proof.
+app.MapGet("/contract/orders", () => Results.Ok(Envelope.Of(new { orders = Array.Empty<object>() })))
+    .RequireAuthorization();
 app.MapPost("/contract/orders/approve", () => Results.Ok(Envelope.Of(new { approved = true })))
     .RequireAuthorization()
-    .RequireFoundationAssurance(AuthenticationAssurance.Primary, TimeSpan.FromSeconds(10), allowElevation: true);
+    .RequireFoundationAssurance(AuthenticationAssurance.Primary, TimeSpan.FromMinutes(2), allowElevation: true);
 app.MapPost("/contract/orders/cancel", () => Results.Ok(Envelope.Of(new { cancelled = true })))
     .RequireAuthorization()
-    .RequireFoundationAssurance(AuthenticationAssurance.Primary, TimeSpan.FromSeconds(10), allowElevation: false);
+    .RequireFoundationAssurance(AuthenticationAssurance.Primary, TimeSpan.FromMinutes(2), allowElevation: false);
 
 app.Run();
 

@@ -26,7 +26,8 @@
     "lint:text": "node scripts/check-text.mjs",
     "fixture:node": "npm run verify -w fixture-node-app",
     "fixture:workers": "npm run verify -w fixture-workers-app",
-    "verify": "npm run lint:text && npm run build && npm run check && npm run lint:runtime && npm run test:dist && npm test && npm run test:tz && npm run test:workers && npm run fixture:node && npm run fixture:workers"
+    "verify": "npm run lint:text && npm run build && npm run check && npm run lint:runtime && npm run test:dist && npm test && npm run test:tz && npm run test:workers && npm run fixture:node && npm run fixture:workers",
+    "test:contract": "node scripts/contract.mjs"
   },
   "devDependencies": {
     "@sveltejs/kit": "3.2.0",

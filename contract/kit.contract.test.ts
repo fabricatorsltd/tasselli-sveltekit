@@ -1,0 +1,303 @@
+// The Kit's BFF, composed with createBff as a product composes it, against a running Foundation 0.28.0 host
+// (contract/foundation-host). Started by `npm run test:contract`, which sets the CONTRACT_* variables.
+import { randomBytes } from 'node:crypto';
+import { afterEach, assert, test, vi } from 'vitest';
+import { createBff } from '@fabricatorsltd/tasselli-sveltekit-bff';
+import { defineBffConfig } from '@fabricatorsltd/tasselli-sveltekit-bff/config';
+import type { KitContext } from '@fabricatorsltd/tasselli-sveltekit-bff/context';
+import { AppError } from '@fabricatorsltd/tasselli-sveltekit-bff/transport';
+import { memoryContextStore, requestEvent } from '@fabricatorsltd/tasselli-sveltekit-bff/testing';
+
+function setting(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is not set; run the contract test with npm run test:contract.`);
+  return value;
+}
+
+const backend = setting('CONTRACT_BACKEND');
+const publicOrigin = setting('CONTRACT_PUBLIC_ORIGIN');
+const bffSecret = setting('CONTRACT_BFF_SECRET');
+const login = setting('CONTRACT_LOGIN');
+const password = setting('CONTRACT_PASSWORD');
+const contextCookie = '__Host-app-context';
+const prefix = '__Host-foundation-';
+const stateKey = randomBytes(32).toString('base64url');
+
+const config = defineBffConfig(
+  () => ({
+    publicOrigin,
+    // The Kit requires an HTTPS backend origin; the send port below reaches the host on the loopback address.
+    backendOrigin: 'https://api.contract.test',
+    bffSecret,
+    locales: ['en'],
+    baseLocale: 'en',
+    stateDirectory: '/var/lib/contract',
+    stateKey,
+    singleNode: 'true',
+  }),
+  { sealedContext: true },
+);
+
+// Moves the host's clock; the Kit's clock stays real, as when a backend token lapses before the BFF expects it.
+async function advanceHostClock(seconds: number) {
+  const response = await fetch(`${backend}/contract/clock`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ advanceSeconds: seconds }),
+  });
+  assert.equal(response.status, 200);
+}
+
+let counter = 0;
+let exchanged: string[] = [];
+const requestId = () => `contract-${Date.now()}-${String(++counter).padStart(6, '0')}`;
+
+// One browser: the BFF with its own store, the context cookie and the synchronizer token it was handed.
+function browser() {
+  const store = memoryContextStore();
+  const bff = createBff({
+    config,
+    store,
+    send: () => ({ origin: backend, fetch: traced }),
+    routes: [
+      { method: 'GET', path: /^\/contract\/orders$/ },
+      { method: 'POST', path: /^\/contract\/orders\/(?:approve|cancel)$/ },
+    ],
+  });
+  let id: string | undefined;
+  let csrf: string | undefined;
+  const writes: string[] = [];
+  // Every upstream exchange, for failure messages: method, path, status and the backend code of a refusal.
+  const exchanges: string[] = [];
+  exchanged = exchanges;
+
+  async function traced(input: RequestInfo | URL, init?: RequestInit) {
+    const response = await fetch(input, init);
+    const path = new URL(input instanceof Request ? input.url : input).pathname;
+    let line = `${init?.method ?? 'GET'} ${path} ${response.status}`;
+    if (new Headers(init?.headers).has('x-fabricators-step-up')) line = `${line} (proof)`;
+    if (response.status >= 400) {
+      const text = await response.clone().text();
+      line += ` ${/"code":"([^"]+)"/.exec(text)?.[1] ?? ''}`;
+    }
+    exchanges.push(line);
+    return response;
+  }
+
+  function event(init: { url?: string; method?: string; headers?: Record<string, string>; body?: string } = {}) {
+    return requestEvent({ url: init.url ?? `${publicOrigin}/api/state`, method: init.method ?? 'GET', headers: init.headers, body: init.body, cookies: id ? { [contextCookie]: id } : {} });
+  }
+
+  async function send(handler: (event: any) => Response | Promise<Response>, init: Parameters<typeof event>[0] = {}) {
+    const request = event(init);
+    const response = await handler(request);
+    for (const write of request.cookieWrites) writes.push(write.name);
+    const context = request.cookieWrites.filter((write) => write.name === contextCookie).at(-1);
+    if (context?.value) id = context.value;
+    return response;
+  }
+
+  async function state() {
+    const response = await send(bff.getState);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    csrf = body.csrf;
+    return body;
+  }
+
+  async function op(path: string, body: unknown = {}, options: { requestId?: string } = {}) {
+    if (!csrf) await state();
+    const response = await send(bff.operation(path), {
+      method: 'POST',
+      url: `${publicOrigin}/api${path}`,
+      headers: { origin: publicOrigin, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'x-app-csrf': csrf!, 'x-app-request-id': options.requestId ?? requestId() },
+      body: JSON.stringify(body),
+    });
+    const json = await response.json();
+    if (json?.state?.csrf) csrf = json.state.csrf;
+    return { status: response.status, body: json };
+  }
+
+  // Runs product code inside the browser's context, as a BFF route does.
+  async function within<T>(action: (event: any, context: KitContext<null>) => Promise<T>): Promise<T> {
+    if (!id) await state();
+    const request = event({ method: 'POST', url: `${publicOrigin}/api/orders` });
+    const result = await bff.layer.withContext(request, (context) => action(request, context));
+    for (const write of request.cookieWrites) writes.push(write.name);
+    const context = request.cookieWrites.filter((write) => write.name === contextCookie).at(-1);
+    if (context?.value) id = context.value;
+    return result;
+  }
+
+  const context = () => within(async (_event, context) => structuredClone(context));
+
+  async function signIn() {
+    const answer = await op('/login/password', { login, password });
+    assert.equal(answer.status, 200, JSON.stringify(answer.body));
+    assert.equal(answer.body.state.status, 'authenticated');
+    return answer;
+  }
+
+  return { bff, store, state, op, within, context, signIn, id: () => id, csrf: () => csrf, writes, exchanges };
+}
+
+async function failure(action: Promise<unknown>): Promise<AppError> {
+  try {
+    await action;
+  } catch (error) {
+    if (error instanceof AppError) return error;
+    throw error;
+  }
+  assert.fail('expected an AppError');
+}
+
+afterEach((context) => {
+  vi.useRealTimers();
+  if (context.task.result?.state === 'fail') console.error(`upstream exchanges:\n${exchanged.join('\n')}`);
+});
+
+test('a password login signs in and the state reads version 1 through getState', async () => {
+  const b = browser();
+  const anonymous = await b.state();
+  assert.equal(anonymous.status, 'anonymous');
+  assert.match(anonymous.csrf, /^[A-Za-z0-9_-]{20,}$/);
+
+  const refused = await b.op('/login/password', { login, password: `${password}-wrong` });
+  assert.equal(refused.status, 400);
+  assert.equal(refused.body.code, 'Authentication.InvalidCredentials');
+  assert.equal(refused.body.source, 'backend');
+
+  const before = b.id();
+  const answer = await b.signIn();
+  assert.notEqual(b.id(), before, 'a sign-in moves the context to a new id');
+  assert.notEqual(answer.body.state.csrf, anonymous.csrf, 'a sign-in changes the synchronizer token');
+
+  const state = await b.state();
+  assert.equal(state.status, 'authenticated');
+  const identity = state.identity;
+  assert.equal(identity.userId, 'user-1');
+  assert.equal(identity.authority, 'contract');
+  assert.equal(identity.session.assurance, 'primary');
+  assert.match(identity.session.id, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(identity.factors, { password: true, totp: false, passkeys: 0, recoveryCodes: false });
+  assert.deepEqual(identity.stepUp, { assurance: 'primary', methods: ['primary'] });
+  assert.equal(identity.reauthentication.password, true);
+
+  const context = await b.context();
+  assert.sameMembers(Object.keys(context.cookies), [`${prefix}access`, `${prefix}refresh`, `${prefix}client`]);
+  assert.ok(context.bindingId);
+  assert.ok(b.writes.every((name) => name === contextCookie), `the browser got only the context cookie: ${b.writes.join(', ')}`);
+});
+
+test('a refresh renews the access cookie and keeps the binding, ahead of expiry and after a lapse', async () => {
+  const b = browser();
+  await b.signIn();
+  const first = await b.context();
+
+  // The receipt of a signed-in write, replayed after the refreshes below.
+  const revokeId = requestId();
+  const revoked = await b.op('/session/revoke-others', {}, { requestId: revokeId });
+  assert.equal(revoked.status, 200, JSON.stringify(revoked.body));
+
+  // Ahead of expiry: the Kit sees the access cookie expire within its margin and refreshes first.
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 45_000 });
+  const ahead = await b.within((event, context) => b.bff.session.authenticatedUpstream(event, context, '/contract/orders'));
+  assert.equal(ahead.status, 200);
+  assert.deepEqual(b.exchanges.slice(-2), ['POST /auth/session/browser/refresh 200', 'GET /contract/orders 200']);
+  vi.useRealTimers();
+  const second = await b.context();
+  assert.notEqual(second.cookies[`${prefix}access`].value, first.cookies[`${prefix}access`].value);
+  assert.notEqual(second.cookies[`${prefix}refresh`].value, first.cookies[`${prefix}refresh`].value);
+  assert.equal(second.bindingId, first.bindingId, 'a refresh keeps the binding');
+
+  // After a lapse: the host's token lapsed before the Kit expected it; the state read refreshes once.
+  await advanceHostClock(90);
+  const state = await b.state();
+  assert.equal(state.status, 'authenticated');
+  assert.deepEqual(b.exchanges.slice(-3), ['GET /auth/identity/state 401 Authentication.InvalidSession', 'POST /auth/session/browser/refresh 200', 'GET /auth/identity/state 200']);
+  const third = await b.context();
+  assert.notEqual(third.cookies[`${prefix}access`].value, second.cookies[`${prefix}access`].value);
+  assert.equal(third.bindingId, first.bindingId, 'a refresh keeps the binding');
+
+  const replay = await b.op('/session/revoke-others', {}, { requestId: revokeId });
+  assert.equal(replay.status, 200, `the receipt replays across refreshes: ${JSON.stringify(replay.body)}`);
+  assert.equal(b.exchanges.filter((line) => line.includes('/revoke-others')).length, 1, 'a replay never reaches the backend');
+});
+
+test('a step-up write needs a proof; a held proof opens the window, survives a refresh and is spent once', async () => {
+  const b = browser();
+  await b.signIn();
+  // The sign-in grows older than the routes' two minutes, and the access token lapses: the write refreshes first.
+  await advanceHostClock(150);
+
+  const none = await failure(b.within((event, context) => b.bff.elevation.stepUpWrite(event, context, '/contract/orders/approve', {}, { method: 'POST' })));
+  assert.equal(none.code, 'Bff.StepUpRequired');
+  assert.equal(none.status, 409);
+
+  const proof = await b.op('/reauthentication/password', { password });
+  assert.equal(proof.status, 200, JSON.stringify(proof.body));
+  assert.notProperty(proof.body.value ?? {}, 'proof', 'the proof never reaches the browser');
+  const held = await b.context();
+  assert.ok(held.stepUp && !held.stepUp.used);
+
+  // The access token lapses at the host while the proof is held: /elevate answers 401, the Kit refreshes and resends
+  // the same proof, which the host never redeemed.
+  await advanceHostClock(65);
+  const approved = await b.within((event, context) => b.bff.elevation.stepUpWrite<{ value: { approved: boolean } }>(event, context, '/contract/orders/approve', {}, { method: 'POST' }));
+  assert.equal(approved.status, 200);
+  assert.deepEqual(approved.data.value, { approved: true });
+  assert.deepEqual(b.exchanges.slice(-4), [
+    'POST /auth/session/browser/elevate 401 Authentication.InvalidSession',
+    'POST /auth/session/browser/refresh 200',
+    'POST /auth/session/browser/elevate 200',
+    'POST /contract/orders/approve 200',
+  ]);
+  const elevated = await b.context();
+  assert.ok(elevated.elevatedUntil && elevated.elevatedUntil > Date.now(), 'the elevation window is recorded');
+  assert.isUndefined(elevated.stepUp, 'the redeemed proof is dropped');
+  const state = await b.state();
+  assert.ok(state.identity.session.elevation, 'the state reports the window');
+
+  // The window covers the next write on a route that takes it, without a proof.
+  const again = await b.within((event, context) => b.bff.elevation.stepUpWrite<{ value: { approved: boolean } }>(event, context, '/contract/orders/approve', {}, { method: 'POST' }));
+  assert.deepEqual(again.data.value, { approved: true });
+
+  // A route that refuses the window needs a proof in the header.
+  const refused = await failure(b.within((event, context) => b.bff.elevation.stepUpWrite(event, context, '/contract/orders/cancel', {}, { method: 'POST' })));
+  assert.equal(refused.code, 'Bff.StepUpRequired');
+  assert.ok((await b.context()).freshProof, 'the next proof goes in the header');
+
+  await b.op('/reauthentication/password', { password });
+  const cancelled = await b.within((event, context) => b.bff.elevation.stepUpWrite<{ value: { cancelled: boolean } }>(event, context, '/contract/orders/cancel', {}, { method: 'POST' }));
+  assert.deepEqual(cancelled.data.value, { cancelled: true });
+  assert.equal(b.exchanges.at(-1), 'POST /contract/orders/cancel 200 (proof)');
+
+  const spent = await failure(b.within((event, context) => b.bff.elevation.stepUpWrite(event, context, '/contract/orders/cancel', {}, { method: 'POST' })));
+  assert.equal(spent.code, 'Bff.StepUpRequired', 'a proof is redeemed once');
+});
+
+test('a sign-out drops the backend cookies, reads anonymous and rotates the context', async () => {
+  const b = browser();
+  await b.signIn();
+  const signedIn = await b.context();
+  const access = signedIn.cookies[`${prefix}access`].value;
+  const before = b.id();
+  const csrf = b.csrf();
+
+  const answer = await b.op('/session/sign-out');
+  assert.equal(answer.status, 200, JSON.stringify(answer.body));
+  assert.equal(answer.body.state.status, 'anonymous');
+  assert.notEqual(b.id(), before, 'the context moves to a new id');
+  assert.notEqual(answer.body.state.csrf, csrf);
+  assert.isFalse(b.store.records.has(before!), 'the old context id holds no record');
+
+  const after = await b.context();
+  assert.deepEqual(Object.keys(after.cookies).filter((name) => name !== `${prefix}client`), []);
+  assert.equal((await b.state()).status, 'anonymous');
+
+  // The host ended the session: its old access cookie no longer reads a state.
+  const replay = await fetch(`${backend}/auth/identity/state`, {
+    headers: { cookie: `${prefix}access=${access}`, origin: publicOrigin, 'x-bff-secret': bffSecret, 'x-bff-client-ip': '203.0.113.10' },
+  });
+  assert.equal(replay.status, 401);
+});
