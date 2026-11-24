@@ -1,4 +1,4 @@
-// Checked by svelte-check (npm run check), not at run time: every `@ts-expect-error` below is an error TypeScript must
+// Node-only (Vitest features the Workers shim lacks). Checked by svelte-check (npm run check), not at run time: every `@ts-expect-error` below is an error TypeScript must
 // report, and an unused directive is itself an error (TS2578), so a weaker union fails the check.
 import { describe, expect, it } from 'vitest';
 import type { ComponentProps } from 'svelte';
