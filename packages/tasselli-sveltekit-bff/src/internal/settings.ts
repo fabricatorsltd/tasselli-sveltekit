@@ -1,4 +1,5 @@
 import type { RequestEvent } from '@sveltejs/kit';
+import { AppError } from './app-error.ts';
 import {
   presentationSettingsIssues,
   type PresentationSettings,
@@ -61,13 +62,14 @@ export interface BffConfigOptions {
 export type BffConfig = (event: Pick<RequestEvent, 'platform'>) => Readonly<BffSettings>;
 
 /** Configuration that cannot be used. The host answers 503 `Bff.InvalidConfiguration` and logs `issues`. */
-export class BffConfigurationError extends Error {
-  readonly code = 'Bff.InvalidConfiguration';
-  readonly status = 503;
+export class BffConfigurationError extends AppError {
+  declare readonly code: 'Bff.InvalidConfiguration';
+  declare readonly status: 503;
   readonly issues: readonly string[];
 
   constructor(issues: readonly string[]) {
-    super(`Invalid BFF configuration: ${issues.join('; ')}`);
+    super('Bff.InvalidConfiguration', 503);
+    this.message = `Invalid BFF configuration: ${issues.join('; ')}`;
     this.name = 'BffConfigurationError';
     this.issues = issues;
   }

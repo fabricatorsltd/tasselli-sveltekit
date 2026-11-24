@@ -1,0 +1,221 @@
+import { assert, test } from 'vitest';
+import { defineBffConfig } from './config.ts';
+import { fakeSend, foundationErrorResponse, foundationSuccessResponse, requestEvent } from './testing.ts';
+import { AppError, createTransport, errorResponse, type RouteMatcher, type TransportOptions } from './transport.ts';
+import type { Trace } from './trace.ts';
+
+const config = defineBffConfig(() => ({
+  publicOrigin: 'https://app.example',
+  backendOrigin: 'https://api.example',
+  bffSecret: 's'.repeat(40),
+  traceSecret: 't'.repeat(40),
+  locales: ['en', 'de'],
+  baseLocale: 'en',
+}));
+
+const routes: RouteMatcher[] = [
+  { method: 'GET', path: /^\/orders$/, query: /^\?page=[0-9]{1,3}$/ },
+  { method: 'GET', path: /^\/orders\/[0-9a-f]{8}$/ },
+  { method: 'POST', path: /^\/orders$/, idempotent: true },
+  { method: 'POST', path: /^\/orders\/[0-9a-f]{8}\/cancel$/, bodyless: true },
+];
+
+const trace: Trace = { traceId: '4bf92f3577b34da6a3ce929d0e0e4736', spanId: '00f067aa0ba902b7' };
+
+function setup(respond: Parameters<typeof fakeSend>[0], extra: Partial<TransportOptions> = {}) {
+  const fake = fakeSend(respond);
+  const transport = createTransport({ config, send: fake.send, routes, ...extra });
+  const event = requestEvent({
+    url: 'https://app.example/api/orders',
+    headers: { authorization: 'Bearer browser', cookie: 'session=browser', 'x-forwarded-for': '1.2.3.4', traceparent: '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01' },
+    cookies: { PARAGLIDE_LOCALE: 'de' },
+    locals: { trace: { ...trace }, presentation: { locale: 'de', timeZone: 'Europe/Berlin' } },
+    clientAddress: '198.51.100.7',
+  });
+  return { ...fake, transport, event };
+}
+
+async function rejected(promise: Promise<unknown>): Promise<AppError> {
+  try {
+    await promise;
+  } catch (error) {
+    assert.instanceOf(error, AppError);
+    return error as AppError;
+  }
+  assert.fail('expected a rejection');
+}
+
+test('requests are built from scratch: provenance, trace and presentation headers, never browser authority', async () => {
+  const { transport, event, calls } = setup([foundationSuccessResponse([{ id: 1 }])]);
+  const result = await transport.upstream(event, '/orders', { query: '?page=2' });
+  assert.deepEqual(result.data, { isSuccess: true, value: [{ id: 1 }], error: null });
+  const sent = calls[0]!;
+  assert.strictEqual(sent.url, 'https://backend.test/orders?page=2');
+  assert.strictEqual(sent.method, 'GET');
+  const headers = Object.fromEntries(sent.headers);
+  assert.deepEqual(Object.keys(headers).sort(), ['accept', 'origin', 'traceparent', 'x-bff-client-ip', 'x-bff-secret', 'x-fabricators-trace-secret', 'x-locale', 'x-timezone']);
+  assert.strictEqual(headers.origin, 'https://app.example');
+  assert.strictEqual(headers['x-bff-client-ip'], '198.51.100.7');
+  assert.strictEqual(headers['x-bff-secret'], 's'.repeat(40));
+  assert.strictEqual(headers['x-fabricators-trace-secret'], 't'.repeat(40));
+  assert.match(headers.traceparent!, new RegExp(`^00-${trace.traceId}-[0-9a-f]{16}-01$`), 'the request trace, never the browser one');
+  assert.strictEqual(headers['x-locale'], 'de', 'the chosen UI language');
+  assert.strictEqual(headers['x-timezone'], 'Europe/Berlin', 'the resolved zone');
+});
+
+test('without a chosen language no x-locale is sent; the zone falls back to the configured default', async () => {
+  const { transport, calls } = setup([new Response(null, { status: 204 })]);
+  const event = requestEvent({ url: 'https://app.example/x' });
+  await transport.upstream(event, '/orders/0123abcd');
+  assert.isNull(calls[0]!.headers.get('x-locale'));
+  assert.strictEqual(calls[0]!.headers.get('x-timezone'), 'UTC');
+  assert.match((event.locals as { trace?: Trace }).trace!.traceId, /^[0-9a-f]{32}$/, 'a trace is started when the request has none');
+});
+
+test('only registered method, path and query combinations reach the backend', async () => {
+  const { transport, event, calls } = setup(() => new Response(null, { status: 204 }));
+  for (const [path, options] of [
+    ['/orders', { method: 'DELETE' }],
+    ['/orders', { query: '?page=abc' }],
+    ['/orders/0123abcd', { query: '?x=1' }],
+    ['/orders/0123ABCD', {}],
+    ['/admin', {}],
+    ['/orders/../admin', {}],
+    ['/orders/%2e%2e/admin', {}],
+    ['//evil.example/orders', {}],
+    ['orders', {}],
+    ['/orders?page=1', {}],
+    ['/orders', { query: 'page=1' }],
+    ['/orders', { query: '?page=1#x' }],
+    ['/orders', { method: 'TRACE' }],
+  ] as const) {
+    const error = await rejected(transport.upstream(event, path, options as never));
+    assert.strictEqual(error.code, 'Bff.RouteRejected', `${path} ${JSON.stringify(options)}`);
+    assert.strictEqual(error.status, 404);
+  }
+  assert.strictEqual(calls.length, 0, 'nothing was sent');
+});
+
+test('route matchers must be anchored', () => {
+  for (const path of [/\/orders/, /^\/orders/, /\/orders$/, /^\/orders$/g]) {
+    assert.throws(() => createTransport({ config, routes: [{ method: 'GET', path }] }), TypeError, undefined, String(path));
+  }
+  assert.throws(() => createTransport({ config, routes: [{ method: 'GET', path: /^\/x$/, query: /page/ }] }), TypeError);
+  assert.throws(() => createTransport({ config, routes: [{ method: 'HEAD' as 'GET', path: /^\/x$/ }] }), TypeError);
+});
+
+test('bodies, content type and idempotency keys follow the route', async () => {
+  const { transport, event, calls } = setup(() => new Response(null, { status: 204 }));
+  await transport.upstream(event, '/orders', { method: 'POST', body: { item: 1 }, idempotencyKey: 'k'.repeat(24) });
+  assert.strictEqual(calls[0]!.headers.get('content-type'), 'application/json');
+  assert.strictEqual(calls[0]!.headers.get('idempotency-key'), 'k'.repeat(24));
+  assert.strictEqual(await calls[0]!.text(), '{"item":1}');
+  await transport.upstream(event, '/orders/0123abcd/cancel', { method: 'POST', idempotencyKey: 'k'.repeat(24) });
+  assert.isNull(calls[1]!.headers.get('content-type'), 'a bodyless route sends no content type');
+  assert.isNull(calls[1]!.headers.get('idempotency-key'), 'the key goes only to idempotent routes');
+  const error = await rejected(transport.upstream(event, '/orders', { method: 'POST', body: {}, idempotencyKey: 'short' }));
+  assert.strictEqual(error.code, 'Bff.InvalidRequest');
+  await transport.upstream(event, '/orders', { method: 'POST', rawBody: 'a=1', contentType: 'application/x-www-form-urlencoded' });
+  assert.strictEqual(calls[2]!.headers.get('content-type'), 'application/x-www-form-urlencoded');
+});
+
+test('product headers come after the Kit headers and cannot replace them', async () => {
+  const { transport, event, calls } = setup(() => new Response(null, { status: 204 }), {
+    extraHeaders: (_event, request) => ({ 'X-Team': request.path === '/orders' ? 'red' : 'blue' }),
+  });
+  await transport.upstream(event, '/orders', { query: '?page=1' });
+  assert.strictEqual(calls[0]!.headers.get('x-team'), 'red');
+  const hostile = setup(() => new Response(null, { status: 204 }), { extraHeaders: () => ({ 'X-Bff-Secret': 'forged' }) });
+  try {
+    await hostile.transport.upstream(hostile.event, '/orders/0123abcd');
+    assert.fail('must throw');
+  } catch (error) {
+    assert.instanceOf(error, TypeError);
+  }
+  assert.strictEqual(hostile.calls.length, 0);
+});
+
+test('header names can be renamed', async () => {
+  const { transport, event, calls } = setup(() => new Response(null, { status: 204 }), { headers: { bffSecret: 'x-shop-bff-secret', clientIp: 'x-shop-client-ip' } });
+  await transport.upstream(event, '/orders/0123abcd');
+  assert.strictEqual(calls[0]!.headers.get('x-shop-bff-secret'), 's'.repeat(40));
+  assert.strictEqual(calls[0]!.headers.get('x-shop-client-ip'), '198.51.100.7');
+  assert.isNull(calls[0]!.headers.get('x-bff-secret'));
+  assert.throws(() => createTransport({ config, routes, headers: { bffSecret: 'bad header' } }), TypeError);
+});
+
+test('only allowlisted response headers are passed to the browser', async () => {
+  const upstream = new Response('{}', {
+    headers: { 'content-type': 'application/json', 'set-cookie': 'a=1', 'x-internal': 'y', 'server-timing': 'db;dur=3', etag: '"1"' },
+  });
+  const { transport, event } = setup([upstream]);
+  const result = await transport.upstream(event, '/orders/0123abcd');
+  assert.deepEqual([...result.headers.keys()].sort(), ['content-type', 'server-timing']);
+  assert.strictEqual(result.upstreamHeaders.get('set-cookie'), 'a=1', 'strategies still see the raw answer');
+  const custom = setup([new Response('{}', { headers: { etag: '"1"' } })], { responseHeaders: ['etag'] });
+  assert.deepEqual([...(await custom.transport.upstream(custom.event, '/orders/0123abcd')).headers.keys()], ['etag']);
+});
+
+test('Foundation errors keep their code, the backend trace id and the retry time', async () => {
+  const { transport, event } = setup([
+    foundationErrorResponse('Orders.Locked', { status: 409, traceId: '0af7651916cd43dd8448eb211c80319c' }),
+    foundationErrorResponse('Integrations.RateLimited', { status: 429, retryAfterSeconds: 9999 }),
+    foundationErrorResponse('Orders.Limit', { status: 422, extension: { code: 'Orders.LimitReached', params: { limit: 3, '<bad>': 1, note: 'x'.repeat(101) } }, traceId: null }),
+    new Response('oops', { status: 500 }),
+    new Response(null, { status: 429 }),
+  ]);
+  let error = await rejected(transport.upstream(event, '/orders/0123abcd'));
+  assert.deepEqual([error.code, error.status, error.source], ['Orders.Locked', 409, 'backend']);
+  assert.strictEqual((event.locals as { trace: Trace }).trace.backendTraceId, '0af7651916cd43dd8448eb211c80319c');
+  error = await rejected(transport.upstream(event, '/orders/0123abcd'));
+  assert.deepEqual([error.code, error.status, error.retryAfterSeconds], ['Integrations.RateLimited', 429, 300], 'capped at 300 seconds');
+  error = await rejected(transport.upstream(event, '/orders/0123abcd'));
+  assert.strictEqual(error.code, 'Orders.LimitReached', 'a product top-level code wins');
+  assert.deepEqual(error.params, { limit: 3 });
+  error = await rejected(transport.upstream(event, '/orders/0123abcd'));
+  assert.deepEqual([error.code, error.status], ['Backend.RequestFailed', 500]);
+  error = await rejected(transport.upstream(event, '/orders/0123abcd'));
+  assert.strictEqual(error.code, 'Backend.RateLimited');
+});
+
+test('malformed answers fail closed with 502; an unreachable backend answers 503', async () => {
+  const { transport, event } = setup([
+    new Response('{not json', { headers: { 'content-type': 'application/json' } }),
+    new Response('{}', { headers: { 'content-type': 'application/json', 'x-resolved-timezone': 'Europe/Rome;x' } }),
+  ]);
+  for (let i = 0; i < 2; i++) {
+    const error = await rejected(transport.upstream(event, '/orders/0123abcd'));
+    assert.deepEqual([error.code, error.status], ['Bff.InvalidBackendResponse', 502]);
+  }
+  const down = setup(() => Promise.reject(new TypeError('connection refused')));
+  const error = await rejected(down.transport.upstream(down.event, '/orders/0123abcd'));
+  assert.deepEqual([error.code, error.status], ['Bff.BackendUnavailable', 503]);
+  const slow = setup(() => new Promise<Response>(() => undefined), { timeoutMs: 20 });
+  const timeout = await rejected(
+    slow.transport.upstream(slow.event, '/orders/0123abcd').catch((failure) => {
+      throw failure;
+    }),
+  );
+  assert.strictEqual(timeout.code, 'Bff.BackendUnavailable');
+});
+
+test('errorResponse answers the JSON envelope with the visible trace id', async () => {
+  const event = requestEvent({ locals: { trace: { ...trace, backendTraceId: '0af7651916cd43dd8448eb211c80319c' } } });
+  const response = errorResponse(new AppError('Integrations.RateLimited', 429, { source: 'backend', retryAfterSeconds: 7, params: { limit: 2 } }), event);
+  assert.strictEqual(response.status, 429);
+  assert.strictEqual(response.headers.get('retry-after'), '7');
+  assert.strictEqual(response.headers.get('cache-control'), 'private, no-store');
+  assert.deepEqual(await response.json(), {
+    code: 'Integrations.RateLimited',
+    source: 'backend',
+    status: 429,
+    traceId: '0af7651916cd43dd8448eb211c80319c',
+    retryAfterSeconds: 7,
+    params: { limit: 2 },
+  });
+  const unknown = errorResponse(new Error('secret detail'), event);
+  const body = await unknown.json();
+  assert.strictEqual(unknown.status, 500);
+  assert.strictEqual(body.code, 'Bff.Unexpected');
+  assert.notInclude(JSON.stringify(body), 'secret');
+});

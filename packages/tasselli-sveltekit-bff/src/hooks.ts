@@ -1,0 +1,199 @@
+import type { RequestEvent } from '@sveltejs/kit';
+import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
+import { presentationFor, type PresentationSource, type ResolvedPresentation } from '@fabricatorsltd/tasselli-sveltekit-presentation/presentation';
+import { defineRoutes, robotsHeaders, robotsMeta, routePolicy, type RoutePolicy, type RouteTable } from '@fabricatorsltd/tasselli-sveltekit-seo/policy';
+import { AppError } from './internal/app-error.ts';
+import { BffConfigurationError, type BffConfig, type BffSettings } from './internal/settings.ts';
+import { traceFromRequest, visibleTraceId, type TraceLocals, type TraceTrust } from './trace.ts';
+import { errorResponse } from './transport.ts';
+
+/** Headers set on every response the handle produces. */
+export const securityHeaders: Readonly<Record<string, string>> = Object.freeze({
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'X-Frame-Options': 'DENY',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+});
+
+/** Locals the handle writes. Hosts add this to `App.Locals`. */
+export interface HandleLocals extends TraceLocals {
+  presentation?: ResolvedPresentation;
+}
+
+/** The host's Paraglide server middleware, passed in so the host keeps one runtime. */
+export type ParaglideMiddleware = (
+  request: Request,
+  resolve: (args: { request: Request; locale: string }) => Promise<Response>,
+) => Promise<Response>;
+
+export interface PageMarkup {
+  /** Attributes added to `<html>` through `%kit.attributes%`, for example theme data attributes. */
+  attributes?: string;
+  /** Markup added through `%kit.head%`. */
+  head?: string;
+}
+
+export interface HandleOptions {
+  config: BffConfig;
+  /** The indexing policy from `@fabricatorsltd/tasselli-sveltekit-seo/policy`. Defaults to every route private. */
+  routes?: RouteTable;
+  trace?: { trust?: TraceTrust };
+  paraglide?: { middleware: ParaglideMiddleware };
+  presentation?: {
+    /** The cookie the browser writes its zone into. Defaults to `tz`. */
+    timeZoneCookie?: string;
+    /** Without Paraglide, the cookie that holds the UI locale. Defaults to Paraglide's `PARAGLIDE_LOCALE`. */
+    localeCookie?: string;
+    /**
+     * Where locale and zone come from, in order. Defaults to the UI locale (Paraglide's, else the locale cookie) and
+     * the zone cookie. A saved preference read before the handle runs can go first.
+     */
+    sources?: (event: RequestEvent, context: { uiLocale: string | undefined; settings: Readonly<BffSettings> }) => PresentationSource[];
+  };
+  /** Product markup for the page, for example theme attributes. Called once per rendered page. */
+  pageMarkup?: (event: RequestEvent) => PageMarkup | undefined;
+  /** The HTML answered for a page when the configuration is invalid. Defaults to the status and the trace id. */
+  errorPage?: (status: number, traceId: string) => string;
+  /**
+   * Where the host compared with the public origin comes from: the `Host` header (default), or the request URL. On
+   * Node the URL may be built from the adapter's ORIGIN setting, so only the header proves what the browser sent; on
+   * Cloudflare Workers the URL carries the Host the edge received.
+   */
+  hostCheck?: 'header' | 'url';
+  /** Headers added to or (with null) removed from `securityHeaders`. */
+  securityHeaders?: Readonly<Record<string, string | null>>;
+}
+
+const defaultErrorPage = (status: number, traceId: string) =>
+  `<!doctype html><html><head><meta charset="utf-8"><meta name="robots" content="noindex, nofollow"><title>${status}</title></head><body><p>${status}</p><p><code>${traceId}</code></p></body></html>`;
+
+function mutable(response: Response): Response {
+  try {
+    response.headers.set('x-kit-probe', '1');
+    response.headers.delete('x-kit-probe');
+    return response;
+  } catch {
+    return new Response(response.body, response);
+  }
+}
+
+/**
+ * The server handle: trace, configuration check (503 `Bff.InvalidConfiguration`), host check (421), presentation,
+ * robots policy, security headers and the trace id on every response. Compose product hooks after it with
+ * `sequence(handle, productHandle)`.
+ */
+export function createHandle(options: HandleOptions): Handle {
+  const routes = options.routes ?? defineRoutes();
+  const security = Object.entries({ ...securityHeaders, ...options.securityHeaders });
+  const timeZoneCookie = options.presentation?.timeZoneCookie ?? 'tz';
+  const localeCookie = options.presentation?.localeCookie ?? 'PARAGLIDE_LOCALE';
+  const errorPage = options.errorPage ?? defaultErrorPage;
+  const isApi = (pathname: string) => pathname === routes.apiBase || pathname.startsWith(`${routes.apiBase}/`);
+
+  async function finish(event: RequestEvent, policy: RoutePolicy, source: Response, presentation?: ResolvedPresentation): Promise<Response> {
+    let response = mutable(source);
+    const traceId = visibleTraceId((event.locals as HandleLocals).trace) ?? 'unknown';
+    if (response.status >= 400 && isApi(event.url.pathname) && /^application\/json\b/.test(response.headers.get('content-type') ?? '')) {
+      try {
+        const body: unknown = await response.clone().json();
+        if (body && typeof body === 'object' && !Array.isArray(body) && !('traceId' in body)) {
+          const headers = new Headers(response.headers);
+          headers.delete('content-length');
+          response = new Response(JSON.stringify({ ...body, traceId }), { status: response.status, statusText: response.statusText, headers });
+        }
+      } catch {
+        // Not JSON after all: sent as is.
+      }
+    }
+    const headers = response.headers;
+    headers.set('X-Trace-Id', traceId);
+    for (const [name, value] of security) {
+      if (value === null) headers.delete(name);
+      else headers.set(name, value);
+    }
+    for (const [name, value] of Object.entries(robotsHeaders(policy))) headers.set(name, value);
+    // Private routes are never stored. Public routes keep a Cache-Control they set themselves.
+    if (policy.visibility === 'private' || !headers.has('Cache-Control')) {
+      headers.set('Cache-Control', 'private, no-store');
+      headers.set('Pragma', 'no-cache');
+    }
+    if (presentation) {
+      headers.set('Content-Language', presentation.locale);
+      headers.set('x-resolved-locale', presentation.locale);
+      headers.set('x-resolved-timezone', presentation.timeZone);
+      const vary = new Set((headers.get('Vary') ?? '').split(',').map((field) => field.trim()).filter(Boolean));
+      for (const field of ['Cookie', 'Accept-Language']) vary.add(field);
+      headers.set('Vary', [...vary].join(', '));
+    }
+    return response;
+  }
+
+  return async ({ event, resolve }) => {
+    const locals = event.locals as HandleLocals;
+    locals.trace = await traceFromRequest(event.request.headers, { trust: options.trace?.trust });
+    const policy = routePolicy(routes, event);
+
+    let settings: Readonly<BffSettings>;
+    try {
+      settings = options.config(event);
+    } catch (failure) {
+      if (!(failure instanceof BffConfigurationError)) throw failure;
+      const traceId = visibleTraceId(locals.trace) ?? 'unknown';
+      console.error(`[trace ${traceId}] Invalid configuration: ${failure.issues.join('; ')}`);
+      const answer = isApi(event.url.pathname)
+        ? errorResponse(new AppError(failure.code, failure.status), event)
+        : new Response(errorPage(503, traceId), { status: 503, headers: { 'content-type': 'text/html; charset=utf-8' } });
+      return finish(event, policy, answer);
+    }
+
+    const host = options.hostCheck === 'url' ? new URL(event.request.url).host : event.request.headers.get('host');
+    if (host !== new URL(settings.publicOrigin).host) {
+      return finish(event, policy, new Response(null, { status: 421 }));
+    }
+
+    const render = async (request: Request, uiLocale: string | undefined) => {
+      const sources = options.presentation?.sources?.(event, { uiLocale, settings }) ?? [
+        { source: 'ui', locale: uiLocale },
+        { source: 'browser', timeZone: event.cookies.get(timeZoneCookie) },
+      ];
+      const presentation = presentationFor(settings.presentation, sources);
+      locals.presentation = presentation;
+      let markup: PageMarkup | undefined;
+      const response = await resolve(request === event.request ? event : { ...event, request }, {
+        transformPageChunk: ({ html }) => {
+          markup ??= options.pageMarkup?.(event) ?? {};
+          return html
+            .replace('%kit.lang%', () => presentation.locale)
+            .replace('%kit.timezone%', () => presentation.timeZone)
+            .replace('%kit.robots%', () => robotsMeta(policy))
+            .replace('%kit.attributes%', () => markup?.attributes ?? '')
+            .replace('%kit.head%', () => markup?.head ?? '');
+        },
+      });
+      return finish(event, policy, response, presentation);
+    };
+
+    if (options.paraglide) return options.paraglide.middleware(event.request, ({ request, locale }) => render(request, locale));
+    return render(event.request, event.cookies.get(localeCookie));
+  };
+}
+
+export interface HandleErrorOptions {
+  /** Extra fields for the product's `App.Error`. */
+  extend?: (input: Parameters<HandleServerError>[0], traceId: string) => Record<string, unknown>;
+}
+
+/**
+ * The server error hook. Every error carries the request's trace id as `id` (declare `id?: string` in `App.Error`).
+ * Unexpected errors are logged with it and their message is replaced by it, so no internal detail reaches the page.
+ */
+export function createHandleError(options: HandleErrorOptions = {}): HandleServerError {
+  return (input) => {
+    const { event } = input;
+    const traceId = visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown';
+    const known = input.kind === 'app' || input.kind === 'framework' || input.kind === 'validation';
+    if (!known) console.error(`[trace ${traceId}] ${event.request.method} ${event.url.pathname}`, input.error);
+    const message = known ? (input.error as { message?: string }).message ?? traceId : traceId;
+    return { message, id: traceId, ...options.extend?.(input, traceId) } as ReturnType<HandleServerError> & {};
+  };
+}

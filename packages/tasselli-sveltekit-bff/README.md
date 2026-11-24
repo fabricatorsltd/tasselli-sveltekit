@@ -1,7 +1,8 @@
 # @fabricatorsltd/tasselli-sveltekit-bff
 
 Runtime-neutral server core for SvelteKit BFF products on the Fabricators Foundation. This prerelease ships the
-configuration, trace and testing subpaths; the transport, session and hooks follow in later prereleases.
+configuration, trace, transport, providers, request input, hooks and testing subpaths; the sealed context, session,
+CSRF and step-up strategies follow in a later prerelease.
 
 Full usage guide: https://github.com/fabricatorsltd/tasselli-sveltekit/blob/main/docs/content/getting-started.md
 
@@ -32,6 +33,19 @@ characters (surrounding spaces not counted), trace secret distinct from the BFF 
 `knownProviders`, only registered ones), and for the store an absolute directory, a 32-byte base64url key, a valid
 `__Host-` cookie name and the single-node flag. A list with no entries counts as absent. `defineBffConfig(read,
 options)` accepts any other source; a source that throws or returns nothing is a configuration error too.
+
+## `/hooks`, `/transport`, `/providers`, `/input` (Workers-safe)
+
+- `createHandle({ config, routes, paraglide, presentation, pageMarkup, errorPage, hostCheck })` and
+  `createHandleError()`: trace, 503 on invalid configuration, 421 on a wrong host, presentation, robots policy,
+  security headers and the trace id on every response. Guide: docs/content/hooks.md.
+- `createTransport({ config, send, routes, ... }).upstream(event, path, options)`: requests built from scratch,
+  anchored route allowlist, header allowlists both ways, Foundation error envelope, `AppError` and `errorResponse`.
+- `providerRegistry([google(), microsoft()])`: ids for configuration, origins for `csrf.trustedOrigins` and CSP,
+  redirect validation.
+- `fromRequestInput`, `requestState`, `quietEvent`: malformed input answers 404, one read per request.
+
+Guide for the last three: docs/content/transport.md.
 
 ## `/trace` (Workers-safe)
 

@@ -1,0 +1,286 @@
+import type { RequestEvent } from '@sveltejs/kit';
+import { chosenLocale } from '@fabricatorsltd/tasselli-sveltekit-presentation/locale';
+import { AppError } from './internal/app-error.ts';
+import type { BffConfig, BffSettings } from './internal/settings.ts';
+import type { Send, Upstream } from './internal/send.ts';
+import { childTraceparent, isTraceId, traceFromRequest, visibleTraceId, type Trace, type TraceLocals } from './trace.ts';
+
+export { AppError, type AppErrorDetails, type ErrorSource } from './internal/app-error.ts';
+export type { Send, Upstream };
+
+// The runtime-neutral transport core. Every backend request is built from scratch: browser headers, cookies and
+// Authorization never become backend authority. A request reaches the backend only when a registered route matcher
+// accepts its method, path and query, and only through the send port.
+
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
+/** One upstream route the product calls. `path` must be anchored (`^...$`). */
+export interface RouteMatcher {
+  method: HttpMethod;
+  path: RegExp;
+  /** Accepted query strings, including the leading `?`. Without it, a request with a query is rejected. */
+  query?: RegExp;
+  /** The route honors the idempotency header; a key passed for any other route is not sent. */
+  idempotent?: boolean;
+  /** The route takes no body, so no Content-Type is sent when none is given. */
+  bodyless?: boolean;
+}
+
+export interface TransportHeaderNames {
+  bffSecret: string;
+  clientIp: string;
+  traceSecret: string;
+  traceparent: string;
+  locale: string;
+  timeZone: string;
+}
+
+/** Foundation header names. */
+export const foundationHeaders: Readonly<TransportHeaderNames> = Object.freeze({
+  bffSecret: 'X-Bff-Secret',
+  clientIp: 'X-Bff-Client-IP',
+  traceSecret: 'X-Fabricators-Trace-Secret',
+  traceparent: 'traceparent',
+  locale: 'x-locale',
+  timeZone: 'x-timezone',
+});
+
+/** Upstream response headers passed to the browser by default; everything else is dropped. */
+export const defaultResponseHeaders: readonly string[] = Object.freeze(['content-type', 'retry-after', 'content-disposition', 'location', 'server-timing']);
+
+export interface UpstreamOptions {
+  method?: HttpMethod;
+  /** The query string, with its leading `?`. */
+  query?: string;
+  /** A JSON body. */
+  body?: unknown;
+  /** A body sent as is, with `contentType`. */
+  rawBody?: string;
+  contentType?: string;
+  /** Sent in the idempotency header when the route is marked idempotent. */
+  idempotencyKey?: string;
+  /** Strategy headers (CSRF, step-up proof, cookies) set by Kit strategies; product code uses `extraHeaders`. */
+  headers?: HeadersInit;
+}
+
+/** The request about to be sent, as `extraHeaders` sees it. */
+export interface UpstreamRequest {
+  method: HttpMethod;
+  path: string;
+  query: string;
+  route: RouteMatcher;
+}
+
+export interface UpstreamResult<T = unknown> {
+  status: number;
+  /** The parsed JSON body, or null for an empty or non-JSON body. */
+  data: T;
+  /** The allowlisted headers to pass to the browser. */
+  headers: Headers;
+  /** The raw upstream response headers, for Kit strategies (Set-Cookie). Never forward them as they are. */
+  upstreamHeaders: Headers;
+}
+
+export interface TransportOptions {
+  config: BffConfig;
+  /** The send port. Defaults to the global fetch against the configured backend origin. */
+  send?: Send;
+  /** The upstream routes the product calls; anything else answers 404 `Bff.RouteRejected`. */
+  routes: readonly RouteMatcher[];
+  idempotency?: { header?: string };
+  headers?: Partial<TransportHeaderNames>;
+  responseHeaders?: readonly string[];
+  /** Product headers added after the Kit's own; they cannot replace a header the Kit set. */
+  extraHeaders?: (event: RequestEvent, request: UpstreamRequest) => HeadersInit | undefined;
+  /**
+   * The presentation to forward. Defaults to the zone the request resolved (`locals.presentation`) and, as
+   * `x-locale`, the language the person chose (`chosenLocale`); without a choice the backend applies its default.
+   */
+  presentation?: (event: RequestEvent, settings: Readonly<BffSettings>) => { locale?: string | undefined; timeZone?: string | undefined };
+  /** Milliseconds before an upstream call is abandoned with 503 `Bff.BackendUnavailable`. Defaults to 30000. */
+  timeoutMs?: number;
+}
+
+export interface Transport {
+  upstream<T = unknown>(event: RequestEvent, path: string, options?: UpstreamOptions): Promise<UpstreamResult<T>>;
+}
+
+const methods = new Set<HttpMethod>(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
+const pathPattern = /^\/(?:[A-Za-z0-9._~!$&'()*+,;=:@%-]+\/?)*$/;
+const headerName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+const codePattern = /^[A-Za-z][A-Za-z0-9]*\.[A-Za-z][A-Za-z0-9]*$/;
+const localePattern = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,4}$/;
+const zonePattern = /^[A-Za-z0-9_+\-/]{1,64}$/;
+const idempotencyKeyPattern = /^[A-Za-z0-9_-]{16,128}$/;
+
+/** Whether a path is safe to append to the backend origin: absolute, no empty or dot segments, no query. */
+function safePath(path: string): boolean {
+  if (!pathPattern.test(path) || path.includes('//')) return false;
+  return !path.split('/').some((segment) => /^(?:\.|%2e){1,2}$/i.test(segment));
+}
+
+function defaultSend(config: BffConfig): Send {
+  return (event) => ({ origin: config(event).backendOrigin, fetch: (input, init) => globalThis.fetch(input, init) }); // kit-allow-global-fetch: the default send port
+}
+
+function retryAfter(response: Response): number | undefined {
+  const raw = response.headers.get('retry-after');
+  if (raw === null || !/^[1-9][0-9]{0,8}$/.test(raw)) return undefined;
+  return Math.min(300, Number(raw));
+}
+
+function errorParams(value: unknown): Record<string, string | number> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([name, item]) => /^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(name) && ((typeof item === 'number' && Number.isFinite(item)) || (typeof item === 'string' && item.length <= 100)))
+    .slice(0, 8);
+  return entries.length ? (Object.fromEntries(entries) as Record<string, string | number>) : undefined;
+}
+
+/** Builds the transport for the product's routes. Invalid route matchers throw at creation. */
+export function createTransport(options: TransportOptions): Transport {
+  const names: TransportHeaderNames = { ...foundationHeaders, ...options.headers };
+  const idempotencyHeader = options.idempotency?.header ?? 'Idempotency-Key';
+  for (const value of [...Object.values(names), idempotencyHeader]) {
+    if (!headerName.test(value)) throw new TypeError(`"${value}" is not a valid header name.`);
+  }
+  for (const route of options.routes) {
+    if (!methods.has(route.method)) throw new TypeError(`Route method "${route.method}" is not supported.`);
+    if (!route.path.source.startsWith('^') || !route.path.source.endsWith('$') || route.path.global || route.path.sticky) {
+      throw new TypeError(`Route path ${route.path} must be anchored with ^ and $ and have no g or y flag.`);
+    }
+    if (route.query && (!route.query.source.startsWith('^') || !route.query.source.endsWith('$') || route.query.global || route.query.sticky)) {
+      throw new TypeError(`Route query ${route.query} must be anchored with ^ and $ and have no g or y flag.`);
+    }
+  }
+  const passed = new Set((options.responseHeaders ?? defaultResponseHeaders).map((name) => name.toLowerCase()));
+  const send = options.send ?? defaultSend(options.config);
+  const timeoutMs = options.timeoutMs ?? 30_000;
+  const presentation =
+    options.presentation ??
+    ((event: RequestEvent, settings: Readonly<BffSettings>) => ({
+      locale: chosenLocale(event.cookies, { locales: settings.presentation.locales }),
+      timeZone: (event.locals as { presentation?: { timeZone?: string } }).presentation?.timeZone ?? settings.presentation.defaultTimeZone,
+    }));
+
+  async function upstream<T>(event: RequestEvent, path: string, request: UpstreamOptions = {}): Promise<UpstreamResult<T>> {
+    const method = request.method ?? 'GET';
+    const query = request.query ?? '';
+    if (!methods.has(method) || !safePath(path) || (query !== '' && (!query.startsWith('?') || /[#\s]/.test(query)))) {
+      throw new AppError('Bff.RouteRejected', 404);
+    }
+    const route = options.routes.find(
+      (candidate) => candidate.method === method && candidate.path.test(path) && (query === '' || candidate.query?.test(query) === true),
+    );
+    if (!route) throw new AppError('Bff.RouteRejected', 404);
+
+    const settings = options.config(event);
+    const locals = event.locals as TraceLocals | undefined;
+    if (locals && !locals.trace) locals.trace = await traceFromRequest(new Headers());
+    const trace: Trace = locals?.trace ?? (await traceFromRequest(new Headers()));
+
+    const headers = new Headers({ Accept: 'application/json', Origin: settings.publicOrigin });
+    headers.set(names.clientIp, event.getClientAddress());
+    headers.set(names.bffSecret, settings.bffSecret);
+    headers.set(names.traceparent, childTraceparent(trace));
+    if (settings.traceSecret) headers.set(names.traceSecret, settings.traceSecret);
+    const { locale, timeZone } = presentation(event, settings);
+    if (locale && localePattern.test(locale)) headers.set(names.locale, locale);
+    if (timeZone && zonePattern.test(timeZone)) headers.set(names.timeZone, timeZone);
+    const hasBody = request.body !== undefined || request.rawBody !== undefined;
+    if (hasBody || (method !== 'GET' && !route.bodyless)) headers.set('Content-Type', request.contentType ?? 'application/json');
+    if (request.idempotencyKey !== undefined && route.idempotent) {
+      if (!idempotencyKeyPattern.test(request.idempotencyKey)) throw new AppError('Bff.InvalidRequest', 400);
+      headers.set(idempotencyHeader, request.idempotencyKey);
+    }
+    const kitHeaders = new Set([...headers.keys()]);
+    for (const [name, value] of new Headers(request.headers)) {
+      if (kitHeaders.has(name)) throw new TypeError(`Strategy header "${name}" would replace a Kit header.`);
+      headers.set(name, value);
+    }
+    const reserved = new Set([...headers.keys()]);
+    for (const [name, value] of new Headers(options.extraHeaders?.(event, { method, path, query, route }) ?? undefined)) {
+      if (reserved.has(name)) throw new TypeError(`extraHeaders cannot replace the header "${name}".`);
+      headers.set(name, value);
+    }
+
+    let target: Upstream;
+    let response: Response;
+    try {
+      target = send(event);
+      const url = new URL(path + query, target.origin);
+      if (url.origin !== new URL(target.origin).origin || url.pathname !== path) throw new AppError('Bff.RouteRejected', 404);
+      const signal = AbortSignal.timeout(timeoutMs);
+      // Raced with the timeout too, so a send port that ignores the signal cannot hold the request.
+      const aborted = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+      aborted.catch(() => undefined);
+      response = await Promise.race([
+        target.fetch(url, {
+          method,
+          headers,
+          body: request.rawBody ?? (request.body === undefined ? undefined : JSON.stringify(request.body)),
+          redirect: 'manual',
+          cache: 'no-store',
+          signal,
+        }),
+        aborted,
+      ]);
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      throw new AppError('Bff.BackendUnavailable', 503);
+    }
+
+    try {
+      const backendTraceId = [response.headers.get('x-fabricators-traceid')].find(isTraceId);
+      const resolvedLocale = response.headers.get('x-resolved-locale');
+      const resolvedZone = response.headers.get('x-resolved-timezone');
+      if ((resolvedLocale !== null && !localePattern.test(resolvedLocale)) || (resolvedZone !== null && !zonePattern.test(resolvedZone))) {
+        throw new AppError('Bff.InvalidBackendResponse', 502);
+      }
+      const text = await response.text();
+      let data: unknown = null;
+      if (text && /^application\/(?:[\w.+-]+\+)?json\b/i.test(response.headers.get('content-type') ?? '')) {
+        try {
+          data = JSON.parse(text);
+        } catch {
+          throw new AppError('Bff.InvalidBackendResponse', 502);
+        }
+      }
+      if (response.status >= 400) {
+        const body = (data && typeof data === 'object' ? data : {}) as { code?: unknown; isSuccess?: unknown; error?: { code?: unknown }; traceId?: unknown; params?: unknown };
+        const named = (value: unknown) => (typeof value === 'string' && codePattern.test(value) ? value : undefined);
+        const code =
+          named(body.code) ??
+          (body.isSuccess === false ? named(body.error?.code) : undefined) ??
+          (response.status === 429 ? 'Backend.RateLimited' : 'Backend.RequestFailed');
+        const traceId = backendTraceId ?? (isTraceId(body.traceId) ? body.traceId : undefined);
+        if (traceId && locals?.trace) locals.trace.backendTraceId = traceId;
+        const wait = response.status === 429 || response.status === 503 ? retryAfter(response) : undefined;
+        throw new AppError(code, response.status, { source: 'backend', retryAfterSeconds: wait, params: errorParams(body.params) });
+      }
+      const browser = new Headers();
+      for (const [name, value] of response.headers) if (passed.has(name)) browser.set(name, value);
+      return { status: response.status, data: data as T, headers: browser, upstreamHeaders: response.headers };
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      throw new AppError('Bff.BackendUnavailable', 503);
+    }
+  }
+
+  return { upstream };
+}
+
+/**
+ * The JSON answer for an error: `{ code, source, status, traceId }`, plus `retryAfterSeconds` and `params` when set,
+ * with Retry-After. Unknown errors answer 500 `Bff.Unexpected` without detail.
+ */
+export function errorResponse(error: unknown, event: Pick<RequestEvent, 'locals'>): Response {
+  const known = error instanceof AppError ? error : new AppError('Bff.Unexpected', 500);
+  const traceId = visibleTraceId((event.locals as TraceLocals).trace);
+  const body: Record<string, unknown> = { code: known.code, source: known.source, status: known.status, traceId };
+  if (known.retryAfterSeconds !== undefined) body.retryAfterSeconds = known.retryAfterSeconds;
+  if (known.params) body.params = known.params;
+  const headers = new Headers({ 'content-type': 'application/json', 'cache-control': 'private, no-store' });
+  if (known.retryAfterSeconds !== undefined) headers.set('retry-after', String(known.retryAfterSeconds));
+  return new Response(JSON.stringify(body), { status: known.status, headers });
+}
