@@ -119,10 +119,10 @@ test('the device copy round-trips and a corrupt value reads as absent', () => {
   assert.isUndefined(store.loadDevice());
   assert.isTrue(store.saveDevice({ textScale: 150 }, new Date('2026-11-01T10:00:00Z')));
   assert.deepEqual(store.loadDevice(), { schemaVersion: 1, overrides: { textScale: 150 }, updatedAt: '2026-11-01T10:00:00.000Z' });
-  assert.isTrue(values.has('fab.a11y.device.v1'));
-  values.set('fab.a11y.device.v1', '{not json');
+  assert.isTrue(values.has('tasselli.a11y.device.v1'));
+  values.set('tasselli.a11y.device.v1', '{not json');
   assert.isUndefined(store.loadDevice());
-  values.set('fab.a11y.device.v1', JSON.stringify({ schemaVersion: 1, overrides: { fontFamily: 'company' }, updatedAt: '2026-11-01T10:00:00Z' }));
+  values.set('tasselli.a11y.device.v1', JSON.stringify({ schemaVersion: 1, overrides: { fontFamily: 'company' }, updatedAt: '2026-11-01T10:00:00Z' }));
   assert.isUndefined(store.loadDevice(), 'a value the schema no longer allows is dropped');
   assert.instanceOf(thrown(() => store.saveDevice({ textScale: 130 } as never)), AccessibilityPreferenceError);
 });

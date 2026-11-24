@@ -41,7 +41,7 @@ export interface AccessibilityHydration {
 }
 
 export interface AccessibilityStorageOptions {
-  /** Prefix of every key, which becomes `<prefix>.device.v1`, `<prefix>.account.v1` and so on. Default `fab.a11y`. */
+  /** Prefix of every key, which becomes `<prefix>.device.v1`, `<prefix>.account.v1` and so on. Default `tasselli.a11y`. */
   keyPrefix?: string;
 }
 
@@ -136,7 +136,7 @@ export interface AccessibilityStorage {
  * Rendering never depends on the store.
  */
 export function createAccessibilityStorage(storage: AccessibilityStorageLike, options: AccessibilityStorageOptions = {}): AccessibilityStorage {
-  const prefix = options.keyPrefix ?? 'fab.a11y';
+  const prefix = options.keyPrefix ?? 'tasselli.a11y';
   const keys = Object.freeze({
     device: `${prefix}.device.v1`,
     account: `${prefix}.account.v1`,
