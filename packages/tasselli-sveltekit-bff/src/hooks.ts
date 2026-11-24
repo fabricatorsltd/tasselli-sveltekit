@@ -47,6 +47,10 @@ export interface HandleOptions {
    * `Cache-Control` for a successful public response that sets none, which means a dynamic page (prerendered pages are
    * served by the adapter before the handle). Default `private, max-age=60`: a shared cache must not reuse the CSP nonce
    * of a dynamic page. A response that sets a cookie, and every 4xx and 5xx, stays `private, no-store`.
+   *
+   * Warning: the handle keeps cookies out of the presentation and `pageMarkup` only. The product's loads and `+server`
+   * endpoints on public routes still receive the full event; with a shared-cacheable value here, such code must never
+   * read cookies, the session or other per-visitor input, or a shared cache serves one visitor's answer to everyone.
    */
   publicCacheControl?: string;
   trace?: { trust?: TraceTrust };
