@@ -186,9 +186,11 @@ function colorStyle(value: EffectiveAccessibility, theme: AccessibilityTheme | u
       const properties = Object.entries(accessibilityColors(theme, { scheme, contrast, saturation: value.saturation }));
       if (!properties.length) continue;
       const block = `${selector}{${properties.map(([name, color]) => `${name}:${color}`).join(';')}}`;
+      // One block per combination, each excluding the others, so a property one combination sets never stays active
+      // under another: the same set of properties the applier writes for that media state.
       const media = [
-        schemes.length > 1 && scheme === 'dark' ? '(prefers-color-scheme: dark)' : '',
-        contrasts.length > 1 && contrast === 'high' ? '(prefers-contrast: more)' : '',
+        schemes.length > 1 ? (scheme === 'dark' ? '(prefers-color-scheme: dark)' : '(not (prefers-color-scheme: dark))') : '',
+        contrasts.length > 1 ? (contrast === 'high' ? '(prefers-contrast: more)' : '(not (prefers-contrast: more))') : '',
       ].filter(Boolean);
       css += media.length ? `@media ${media.join(' and ')}{${block}}` : block;
     }

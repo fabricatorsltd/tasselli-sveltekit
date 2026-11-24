@@ -122,9 +122,9 @@ test('the colors come as one block per media query the preferences leave open, a
   assert.match(css, /^<style id="kit-accessibility-colors">@media not \(forced-colors: active\)\{/);
   const blocks = [...css.matchAll(/(?:@media ([^{]+)\{)?:root:root\{([^}]*)\}/g)].map((match) => [match[1] ?? '', match[2]]);
   assert.deepEqual(blocks, [
-    ['not (forced-colors: active)', '--bg:light-standard-bg;--accent:light-default-accent'],
-    ['(prefers-contrast: more)', '--bg:light-high-bg;--accent:light-default-accent'],
-    ['(prefers-color-scheme: dark)', '--bg:dark-standard-bg;--accent:dark-default-accent'],
+    ['(not (prefers-color-scheme: dark)) and (not (prefers-contrast: more))', '--bg:light-standard-bg;--accent:light-default-accent'],
+    ['(not (prefers-color-scheme: dark)) and (prefers-contrast: more)', '--bg:light-high-bg;--accent:light-default-accent'],
+    ['(prefers-color-scheme: dark) and (not (prefers-contrast: more))', '--bg:dark-standard-bg;--accent:dark-default-accent'],
     ['(prefers-color-scheme: dark) and (prefers-contrast: more)', '--bg:dark-high-bg;--accent:dark-default-accent'],
   ]);
   assert.strictEqual(
@@ -195,7 +195,7 @@ test('a value that would swallow the next block is dropped and the next block su
   const css = accessibilityMarkup({ colorScheme: 'light' }, swallowing).colors;
   assert.strictEqual(
     css,
-    '<style id="kit-accessibility-colors">@media not (forced-colors: active){:root:root{--ok:black}@media (prefers-contrast: more){:root:root{--ok:white}}}</style>',
+    '<style id="kit-accessibility-colors">@media not (forced-colors: active){@media (not (prefers-contrast: more)){:root:root{--ok:black}}@media (prefers-contrast: more){:root:root{--ok:white}}}</style>',
   );
   assert.strictEqual(accessibilityMarkup({}, { fonts: { default: { stack: "'open, serif" } } }).attributes.includes("'open"), false, 'an unbalanced font stack falls back');
   assert.strictEqual(accessibilityMarkup({}, swallowing, { colorSelector: 'html[data-x' }).colors, '', 'an unbalanced selector fails the markup');
@@ -213,6 +213,26 @@ test('a failure leaves the markup empty and is reported, never thrown into the r
   assert.strictEqual(markup.colors, '', 'a throwing theme leaves the product stylesheet in charge');
   assert.match(markup.attributes, /data-line-spacing="default"/);
   assert.deepEqual(accessibilityMarkup(undefined), accessibilityMarkup({}), 'no preferences means the defaults');
+});
+
+test('a property one scheme and contrast sets never stays active under another, as in the applier', async () => {
+  const uneven: AccessibilityTheme = {
+    colors: ({ scheme, contrast }): Record<string, string> =>
+      scheme === 'dark' && contrast === 'standard' ? { '--bg': 'black', '--shadow': 'grey' } : { '--bg': `${scheme}-${contrast}` },
+  };
+  const css = accessibilityMarkup({}, uneven).colors;
+  const blocks = [...css.matchAll(/@media ([^{]+)\{:root:root\{([^}]*)\}/g)].map((match) => [match[1], match[2]]);
+  const shadow = blocks.filter(([, body]) => body!.includes('--shadow'));
+  assert.deepEqual(shadow, [['(prefers-color-scheme: dark) and (not (prefers-contrast: more))', '--bg:black;--shadow:grey']]);
+  assert.lengthOf(blocks, 4);
+  const media = fakeMedia({ dark: true });
+  const { root, properties } = fakeRoot();
+  const applier = new AccessibilityApplier(root, media.window, uneven);
+  applier.start({});
+  assert.strictEqual(properties.get('--shadow'), 'grey');
+  media.set({ contrast: true });
+  assert.isFalse(properties.has('--shadow'), 'the applier drops it under dark and more contrast, like the media queries');
+  assert.strictEqual(properties.get('--bg'), 'dark-high');
 });
 
 test('a font stack with double-quoted families reaches the server markup and the applier alike', async () => {
