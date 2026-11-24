@@ -126,11 +126,12 @@ test('operation reads the token from the state, posts under the API base and kee
   assert.strictEqual(new Headers(calls[3]!.init.headers).get('x-app-csrf'), 'token-2', 'a null state keeps the token');
 });
 
-test('operation keeps its request id across a network failure, a 5xx and OutcomeUnknown, and drops it after a refusal', async () => {
+test('operation keeps its request id only across a network failure or a cut-off answer; any BFF answer ends it', async () => {
   const error = (status: number, code: string) => Response.json({ code }, { status });
   const { calls, fetch } = recorder([
     Response.json(anonymous('t')),
     new Error('offline'),
+    new Response('{"state":', { status: 200 }),
     error(503, 'Bff.BackendUnavailable'),
     error(409, 'Bff.OutcomeUnknown'),
     error(400, 'Authentication.InvalidCredentials'),
@@ -140,15 +141,18 @@ test('operation keeps its request id across a network failure, a 5xx and Outcome
   await client.state();
   calls.length = 0;
   const run = () => client.operation('/login/password', { login: 'a', password: 'p' });
-  assert.isTrue((await rejected(run())).outcomeUnknown);
-  assert.isTrue((await rejected(run())).outcomeUnknown);
+  assert.strictEqual((await rejected(run())).code, 'Bff.NetworkFailure');
+  assert.strictEqual((await rejected(run())).code, 'Bff.ResponseInterrupted');
+  const unavailable = await rejected(run());
+  assert.deepEqual([unavailable.code, unavailable.outcomeUnknown], ['Bff.BackendUnavailable', true]);
   const unknown = await rejected(run());
   assert.deepEqual([unknown.code, unknown.outcomeUnknown], ['Bff.OutcomeUnknown', true]);
   assert.isFalse((await rejected(run())).outcomeUnknown);
   await run();
   const ids = calls.map((call) => new Headers(call.init.headers).get('x-app-request-id'));
-  assert.strictEqual(new Set(ids.slice(0, 4)).size, 1, 'one logical call');
-  assert.notStrictEqual(ids[4], ids[0], 'a refusal ends it');
+  assert.strictEqual(ids[1], ids[0], 'kept after a network failure');
+  assert.strictEqual(ids[2], ids[0], 'kept after a cut-off answer');
+  assert.strictEqual(new Set(ids).size, 4, 'each BFF answer ended the id: the 503, the 409 and the 400');
 });
 
 test('a stale token is read again and the same call sent once more', async () => {
