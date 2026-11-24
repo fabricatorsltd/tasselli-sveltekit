@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import { createCipheriv, createHash, randomBytes } from 'node:crypto';
-import { mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, assert, test } from 'vitest';
@@ -84,4 +84,40 @@ test('the context layer reads files sealed in the earlier file layout (iv, tag, 
   const layer = createContextLayer({ config: configFor(directory), store: fileContextStore({ directory }) });
   const seen = await layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => ({ csrf: context.csrf, binding: context.cookies['__Host-foundation-client']?.value }));
   assert.deepEqual(seen, { csrf: 'c'.repeat(43), binding: 'bind' });
+});
+
+test('a lock with this process id but another instance token is another container: reported, never shared', async () => {
+  directory = await mkdtemp(join(tmpdir(), 'kit-store-'));
+  await writeFile(join(directory, 'store.lock'), `${process.pid} other-instance`);
+  try {
+    await fileContextStore({ directory }).read('b'.repeat(43));
+    assert.fail('a lock of the same pid from another instance must be refused');
+  } catch (error) {
+    assert.strictEqual((error as { code?: string }).code, 'ESTORESTALE');
+  }
+});
+
+test('an existing directory open to others is made private', async () => {
+  directory = await mkdtemp(join(tmpdir(), 'kit-store-'));
+  const inner = join(directory, 'state');
+  await mkdir(inner, { mode: 0o755 });
+  await chmod(inner, 0o755);
+  await fileContextStore({ directory: inner }).read('b'.repeat(43));
+  assert.strictEqual((await stat(inner)).mode & 0o777, 0o700);
+});
+
+test('pruning walks the whole directory, not only its first entries', async () => {
+  directory = await mkdtemp(join(tmpdir(), 'kit-store-'));
+  const store = fileContextStore({ directory, pruneAfterMs: 60_000 });
+  const live = 'e'.repeat(43);
+  await store.write(live, new Uint8Array([1]), null);
+  const old = new Date(Date.now() - 3_600_000);
+  for (let index = 0; index < 1_500; index++) {
+    const path = join(directory, `${createHash('sha256').update(String(index)).digest('hex')}.sealed`);
+    await writeFile(path, 'x');
+    await utimes(path, old, old);
+  }
+  await store.read(live);
+  for (let attempt = 0; attempt < 200 && (await readdir(directory)).length > 2; attempt++) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual((await readdir(directory)).sort(), [`${createHash('sha256').update(live).digest('hex')}.sealed`, 'store.lock'].sort());
 });
