@@ -1,6 +1,7 @@
 # @fabricatorsltd/tasselli-sveltekit-presentation
 
-Isomorphic time and locale helpers and request presentation resolution. Every subpath is Workers-safe.
+Isomorphic time and locale helpers, request presentation resolution and browser helpers for calls to the BFF. Every
+subpath is Workers-safe.
 
 Full usage guide: https://github.com/fabricatorsltd/tasselli-sveltekit/blob/main/docs/content/presentation.md
 
@@ -55,3 +56,8 @@ The person's saved language drives the UI language cookie (Paraglide's `PARAGLID
 
 Cookie names, lifetime and the Secure attribute are options (`localeCookie`, `localeSourceCookie`, `maxAge`,
 `secure`).
+
+## `/client`
+
+Browser helpers for calls to the BFF: `createClient()` gives `readState`, `get` and `post` (with `X-App-CSRF` and a
+request id reused across retries of the same write), and failures throw `AppRequestError` with the trace id.

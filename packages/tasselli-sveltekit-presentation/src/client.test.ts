@@ -1,0 +1,93 @@
+import { assert, test } from 'vitest';
+import { AppRequestError, createClient, errorReference, requestError, traceCode } from './client.ts';
+
+function recorder(responses: (Response | Error)[]) {
+  const calls: { url: string; init: RequestInit }[] = [];
+  const fetch = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    const next = responses.shift();
+    if (!next) throw new Error('unexpected call');
+    if (next instanceof Error) throw next;
+    return next;
+  }) as unknown as typeof globalThis.fetch;
+  return { calls, fetch };
+}
+
+async function rejected(promise: Promise<unknown>): Promise<AppRequestError> {
+  try {
+    await promise;
+  } catch (error) {
+    assert.instanceOf(error, AppRequestError);
+    return error as AppRequestError;
+  }
+  assert.fail('expected a rejection');
+}
+
+test('readState and get read JSON with credentials and no cache', async () => {
+  const { calls, fetch } = recorder([Response.json({ csrf: 'c', status: 'anonymous' }), Response.json([1])]);
+  const client = createClient({ fetch, apiBase: '/bff' });
+  assert.deepEqual(await client.readState(), { csrf: 'c', status: 'anonymous' });
+  assert.deepEqual(await client.get('/bff/orders'), [1]);
+  assert.strictEqual(calls[0]!.url, '/bff/state');
+  assert.strictEqual(calls[0]!.init.credentials, 'same-origin');
+  assert.strictEqual(calls[0]!.init.cache, 'no-store');
+});
+
+test('a write sends the CSRF token and a request id that a retry of the same write reuses', async () => {
+  const { calls, fetch } = recorder([
+    new Error('offline'),
+    new Response('{"code":"Bff.BackendUnavailable"}', { status: 503, headers: { 'content-type': 'application/json' } }),
+    Response.json({ ok: true }),
+    Response.json({ ok: true }),
+  ]);
+  const client = createClient({ fetch });
+  const offline = await rejected(client.post('/api/orders', 'token', { item: 1 }));
+  assert.deepEqual([offline.code, offline.status, offline.outcomeUnknown], ['Bff.NetworkFailure', 0, true]);
+  const unavailable = await rejected(client.post('/api/orders', 'token', { item: 1 }));
+  assert.isTrue(unavailable.outcomeUnknown);
+  assert.deepEqual(await client.post('/api/orders', 'token', { item: 1 }), { ok: true });
+  await client.post('/api/orders', 'token', { item: 1 });
+  const ids = calls.map((call) => new Headers(call.init.headers).get('x-app-request-id'));
+  assert.strictEqual(ids[0], ids[1]);
+  assert.strictEqual(ids[1], ids[2], 'the same write keeps its id until a definitive answer');
+  assert.notStrictEqual(ids[2], ids[3], 'after success the next write is a new one');
+  assert.match(ids[0]!, /^[0-9a-f]{32}$/);
+  assert.strictEqual(new Headers(calls[0]!.init.headers).get('x-app-csrf'), 'token');
+});
+
+test('a refusal ends the id; header names are options', async () => {
+  const { calls, fetch } = recorder([Response.json({ code: 'Orders.Locked' }, { status: 409 }), Response.json({})]);
+  const client = createClient({ fetch, headers: { csrf: 'X-Shop-CSRF', requestId: 'X-Shop-Request' } });
+  await rejected(client.post('/api/orders', 't', {}));
+  await client.post('/api/orders', 't', {});
+  const first = new Headers(calls[0]!.init.headers);
+  const second = new Headers(calls[1]!.init.headers);
+  assert.strictEqual(first.get('x-shop-csrf'), 't');
+  assert.notStrictEqual(first.get('x-shop-request'), second.get('x-shop-request'));
+});
+
+test('error envelopes become typed errors with the trace id, retry time and params', async () => {
+  const error = await requestError(
+    Response.json(
+      { code: 'Integrations.RateLimited', source: 'backend', traceId: '0af7651916cd43dd8448eb211c80319c', params: { limit: 3, '<x>': 1 } },
+      { status: 429, headers: { 'retry-after': '9999' } },
+    ),
+  );
+  assert.deepEqual(
+    [error.code, error.source, error.status, error.retryAfterSeconds, error.traceId, error.params, error.outcomeUnknown],
+    ['Integrations.RateLimited', 'backend', 429, 300, '0af7651916cd43dd8448eb211c80319c', { limit: 3 }, false],
+  );
+  const bare = await requestError(new Response('<html>', { status: 502, headers: { 'x-trace-id': '4bf92f3577b34da6a3ce929d0e0e4736' } }));
+  assert.deepEqual([bare.code, bare.source, bare.traceId, bare.outcomeUnknown], ['Bff.RequestRejected', 'bff', '4bf92f3577b34da6a3ce929d0e0e4736', true]);
+  const hostile = await requestError(Response.json({ code: '<script>', source: 'x' }, { status: 400 }));
+  assert.deepEqual([hostile.code, hostile.source], ['Bff.RequestRejected', 'bff']);
+  assert.strictEqual(errorReference(error), '0af7651916cd43dd8448eb211c80319c');
+  assert.strictEqual(errorReference(new Error('x')), undefined);
+  assert.strictEqual(traceCode('0'.repeat(32)), undefined);
+});
+
+test('a cut-off answer to a write is an unknown outcome', async () => {
+  const { fetch } = recorder([new Response('{"ok":', { status: 200 })]);
+  const error = await rejected(createClient({ fetch }).post('/api/orders', 't'));
+  assert.deepEqual([error.code, error.outcomeUnknown], ['Bff.ResponseInterrupted', true]);
+});
