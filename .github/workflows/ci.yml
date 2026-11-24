@@ -1,0 +1,48 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22.17', '24']
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - name: Text rules
+        run: npm run lint:text
+        env:
+          TEXT_DENYLIST: ${{ vars.TEXT_DENYLIST }}
+      - name: Build
+        run: npm run build
+      - name: svelte-check
+        run: npm run check
+      - name: Runtime imports
+        run: npm run lint:runtime
+      - name: Unit tests
+        run: npm test
+      - name: Unit tests under several process zones
+        run: npm run test:tz
+      - name: Unit tests in workerd
+        run: npm run test:workers
+      - name: Node consumer fixture
+        run: npm run fixture:node
+      - name: Workers consumer fixture
+        run: npm run fixture:workers
