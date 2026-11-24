@@ -2,6 +2,8 @@
 
 Isomorphic time and locale helpers and request presentation resolution. Every subpath is Workers-safe.
 
+Full usage guide: https://github.com/fabricatorsltd/sveltekit-foundation/blob/main/docs/content/presentation.md
+
 ## `/presentation`
 
 Resolves the locale and time zone of one request against the host's allowlists. Sources are read in the order the

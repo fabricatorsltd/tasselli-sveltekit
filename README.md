@@ -6,6 +6,11 @@ roles, branding, navigation) stay in the product and reach the Kit through optio
 
 Status: `0.1.0-pre.1`. Not published yet.
 
+## Documentation
+
+Usage guides live in [docs/content](docs/content/overview.md): getting started, configuration, presentation and
+time, trace, testing and runtimes.
+
 ## Packages
 
 All packages share one version (lockstep). Consumers pin exact versions.

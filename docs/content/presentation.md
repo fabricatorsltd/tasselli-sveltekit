@@ -1,0 +1,83 @@
+# Resolve the request presentation and format dates
+
+`@fabricatorsltd/sveltekit-presentation` decides which locale and time zone a request uses, formats dates with them
+on the server and in the browser, and keeps the UI locale cookie aligned with the person's saved language. Every
+subpath is isomorphic and Workers-safe.
+
+## Resolve locale and zone: `/presentation`
+
+```ts
+import { presentationFor } from '@fabricatorsltd/sveltekit-presentation/presentation';
+
+const presentation = presentationFor(settings, [
+  { source: 'account', locale: saved?.locale, timeZone: saved?.timeZone },
+  { source: 'browser', locale: paraglideLocale, timeZone: event.cookies.get('tz') },
+]);
+// { locale: 'de', timeZone: 'Europe/Berlin', origin: { locale: 'account', timeZone: 'browser' } }
+```
+
+- Sources are read in the order you list them; the first allowed value wins, separately for locale and zone. The
+  order is the product's policy, for example the saved preference before the cookie.
+- Absent, malformed and disallowed values are skipped. When no source offers an allowed value, `baseLocale` and
+  `defaultTimeZone` apply and `origin` says `fallback`.
+- The result is always an allowed locale and zone, so it can be forwarded to Foundation as `x-locale` and
+  `x-timezone` and written to `<html lang>`.
+
+`settings` is `{ locales, baseLocale, timeZones?, defaultTimeZone? }`; with the Kit configuration use
+`config(event).presentation`. Locales match exactly as written (no case folding, no language fallback). Zones must
+be IANA ids in canonical spelling: offsets such as `+01` and case variants such as `europe/rome` are refused, so one
+zone never reaches the backend under two names. Without `timeZones` every zone the runtime knows is allowed.
+
+Settings are validated once per settings object; reuse the same object across requests. Invalid settings throw
+`InvalidPresentationSettings` with `issues`. `presentationSettingsIssues(settings)` returns the issues without
+throwing.
+
+## Format dates and times: `/time`
+
+| Function | Purpose |
+| --- | --- |
+| `parseInstant(value)` | Epoch ms of a wire instant (ISO 8601 with `Z` or `+hh:mm`), or undefined. Offset-less values and impossible dates are refused. |
+| `isInstant(value)`, `compareInstants(a, b)` | Validation, and ordering by time rather than as strings. |
+| `formatInstant(value, style?, presentation?)` | An instant (string, epoch ms or `Date`) in the presentation zone and locale. Invalid input gives `''`. |
+| `formatTime(value, presentation?)` | Hours and minutes. |
+| `formatDay(day, style?, presentation?)` | A calendar day (`YYYY-MM-DD`), never shifted by the zone. |
+| `formatWallClock(day, time, zone, presentation?)` | A wall-clock time of a given zone, shown as is with the zone label. |
+| `formatUtc(value)` | `YYYY-MM-DD HH:mm:ss` in UTC, for references people copy into a report. |
+| `isTimeZoneId(value)`, `browserTimeZone()` | Zone validation, and the zone the browser reports (never `UTC` or `Etc/*`). |
+
+When `presentation` is omitted, the functions read the source registered with `usePresentation`: on the server a
+reader of the current request, in the browser the page data (see [getting started](getting-started.md)). The source
+is a function, so concurrent server requests never share a zone. Without a source the Foundation defaults apply
+(`en-US`, `UTC`); change them with `usePresentation(read, { fallback })`.
+
+A zone unknown to the runtime formats in UTC with a ` UTC` suffix and logs one warning per zone.
+
+To send the browser zone to the server, have the client write it into a cookie (for example `tz`) from
+`browserTimeZone()`, and list that cookie as a source in `presentationFor`.
+
+## Keep the UI language in sync: `/locale`
+
+A person's saved language drives the UI language on every device. The UI locale lives in a cookie (Paraglide's
+`PARAGLIDE_LOCALE` by default); a source cookie (`app-locale-source`) marks values the server wrote from the saved
+preference, so they are not mistaken for a choice made on the device.
+
+- `chosenLocale(cookies, { locales, preferred })`: the language to forward as `x-locale`. The saved preference when
+  allowed, else the cookie when it is a device choice, else undefined so the backend applies its own default.
+- `syncLocaleCookie(cookies, preferred, { locales, apply })`: call it after reading the saved preference during a
+  request. An allowed preference overwrites a stale cookie and calls `apply(locale)` so the current render can switch
+  too. `null` (no preference) removes a cookie the server wrote earlier and keeps a device choice. `undefined`
+  (unknown) changes nothing.
+- `localeToApply(preferred, rendered, locales, tried)` with `localeSwitchKey(sessionId, locale)`: in the browser,
+  switch an already rendered page to the saved language once per session, without a reload loop:
+
+```ts
+const key = localeSwitchKey(sessionId, preferred);
+const next = localeToApply(preferred, getLocale(), locales, sessionStorage.getItem(key) === '1');
+if (next) {
+  sessionStorage.setItem(key, '1');
+  setLocale(next);
+}
+```
+
+Options for every cookie helper: `localeCookie`, `localeSourceCookie`, `maxAge` (default 400 days) and `secure`
+(default `true`; turn it off only on a plain-HTTP development host).

@@ -1,0 +1,34 @@
+# Build a SvelteKit product on Foundation
+
+The Kit is a family of SvelteKit packages for browser products whose backend runs on the .NET Fabricators
+Foundation. It gives the frontend server the behavior every such product needs: per-request configuration, trace
+propagation, request presentation (locale and time zone) and, in later releases, the BFF transport, sessions and
+step-up. The product keeps its domain: tenants, roles, navigation, branding and product routes reach the Kit through
+options and callbacks.
+
+## Choose your path
+
+- First integration: [install the packages and wire the hooks](getting-started.md).
+- Configuration: [read and validate settings per request](configuration.md).
+- Locale and time zone: [resolve the request presentation and format dates](presentation.md).
+- Error references: [propagate W3C traces and show the trace id](trace.md).
+- Unit tests: [fake request events, the send port and Foundation answers](testing.md).
+- Deployment target: [run on Node or on Cloudflare Workers](runtimes.md).
+
+## Release and scope
+
+This documentation describes **0.1.0-pre.1**:
+
+| Package | Subpaths in this release |
+| --- | --- |
+| `@fabricatorsltd/sveltekit-presentation` | `/time`, `/locale`, `/presentation` |
+| `@fabricatorsltd/sveltekit-bff` | `/config`, `/config/node`, `/trace`, `/testing` |
+
+`@fabricatorsltd/sveltekit-tools` and `@fabricatorsltd/sveltekit-seo` have no public surface yet. The transport,
+hooks, sessions, ceremonies and UI components arrive in later prereleases; until then a product keeps its own code
+for them.
+
+## What the Kit does not model
+
+Tenancy, organizations, workspaces, roles and invitations; drafts and other pending product work; navigation and
+application shells; where theme values come from; product API routes and error codes; login return rules.

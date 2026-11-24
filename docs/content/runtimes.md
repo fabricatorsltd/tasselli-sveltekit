@@ -1,0 +1,41 @@
+# Run on Node or on Cloudflare Workers
+
+Every Kit subpath runs on both runtimes unless it is marked Node-only. Runtime modules import no `node:*` module,
+never call the global `fetch` and read configuration per request. Each `package.json` lists the marking under
+`fabricators.runtime`.
+
+| Subpath | Runtime |
+| --- | --- |
+| `@fabricatorsltd/sveltekit-presentation/time`, `/locale`, `/presentation` | Workers-safe |
+| `@fabricatorsltd/sveltekit-bff/config`, `/trace`, `/testing` | Workers-safe |
+| `@fabricatorsltd/sveltekit-bff/config/node` | Node only (`process.env`) |
+
+## Node
+
+Use `bffConfigFromEnv` from `/config/node`. Any SvelteKit Node adapter works; the Kit is tested with
+`@sveltejs/adapter-node` 6.
+
+## Cloudflare Workers
+
+Use `bffConfigFromBindings` with the `env` from `cloudflare:workers`. With SvelteKit 3 and
+`@sveltejs/adapter-cloudflare` 8 or later there is no `event.platform`; bindings, secrets and `waitUntil` come from
+that module.
+
+The Kit itself needs no Node.js compatibility. Since compatibility date 2026-09-01 workerd enables it by default; to
+keep Node built-ins out of a Worker, set both opt-out flags in the Wrangler configuration:
+
+```jsonc
+{
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["no_nodejs_compat", "no_nodejs_compat_v2"]
+}
+```
+
+`@sveltejs/adapter-cloudflare` adds `nodejs_als` for SvelteKit's own request context; that flag does not enable
+other Node modules.
+
+## Versions of Foundation
+
+Each package declares the Foundation range each concern speaks under `fabricators.foundation`. In this release:
+presentation `>=0.22.0` (`x-locale`, `x-timezone`, `x-resolved-*`) and trace `>=0.22.0` (`traceparent`,
+`X-Fabricators-TraceId`, `X-Fabricators-Trace-Secret`).

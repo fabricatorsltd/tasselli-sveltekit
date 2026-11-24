@@ -1,0 +1,90 @@
+# Read and validate settings per request
+
+Every Kit module receives its settings through one function of the request, `config(event)`, instead of reading
+`process.env`. The same core therefore runs on Node and on Cloudflare Workers.
+
+## Choose a source
+
+| Factory | Subpath | Runtime | Reads |
+| --- | --- | --- | --- |
+| `bffConfigFromEnv(options)` | `@fabricatorsltd/sveltekit-bff/config/node` | Node only | `process.env`, on every call |
+| `bffConfigFromBindings(options)` | `@fabricatorsltd/sveltekit-bff/config` | Workers-safe | the object `options.bindings(event)` returns |
+| `defineBffConfig(read, options)` | `@fabricatorsltd/sveltekit-bff/config` | Workers-safe | any source: `read(event)` returns the raw settings |
+
+```ts
+// Node
+const config = bffConfigFromEnv({ envPrefix: 'APP_' });
+
+// Cloudflare Workers
+import { env } from 'cloudflare:workers';
+const config = bffConfigFromBindings({ envPrefix: 'APP_', bindings: () => env });
+
+// Any other source, for example settings resolved by the host
+const config = defineBffConfig(() => ({
+  publicOrigin: 'https://app.example',
+  backendOrigin: 'https://api.example',
+  bffSecret: secrets.bff,
+  locales: ['en', 'de'],
+  baseLocale: 'en',
+}));
+```
+
+`config(event)` returns frozen settings. Each distinct set of values is validated once and cached, so calling it on
+every request is cheap, and the `presentation` object it returns stays the same object across requests.
+
+## Variables
+
+Names below follow the prefix, `APP_` by default (`envPrefix` must be upper case and end with `_`).
+
+| Variable | Setting | Required | Rule |
+| --- | --- | --- | --- |
+| `PUBLIC_ORIGIN` | `publicOrigin` | yes | HTTPS origin, no path, no credentials |
+| `BACKEND_ORIGIN` | `backendOrigin` | yes | HTTPS origin, different from the public origin |
+| `BFF_SECRET` | `bffSecret` | yes | 32 to 4096 characters, surrounding spaces not counted |
+| `TRACE_SECRET` | `traceSecret` | no | same length rule, different from the BFF secret |
+| `SUPPORTED_LOCALES` | `presentation.locales` | yes | comma-separated, at most 100, no duplicates |
+| `DEFAULT_LOCALE` | `presentation.baseLocale` | yes | one of the locales |
+| `SUPPORTED_TIMEZONES` | `presentation.timeZones` | no | comma-separated IANA zones, at most 500; absent allows every zone |
+| `DEFAULT_TIMEZONE` | `presentation.defaultTimeZone` | no | IANA zone, default `UTC`; must be listed when `SUPPORTED_TIMEZONES` is set |
+| `PROVIDERS` | `providers` | no | comma-separated provider ids (`[a-z][a-z0-9-]*`) |
+
+Read only with `sealedContext: true` (the sealed context store, a later release):
+
+| Variable | Setting | Rule |
+| --- | --- | --- |
+| `STATE_DIRECTORY` | `store.directory` | absolute path |
+| `STATE_KEY` | `store.key` | 32 bytes as unpadded base64url (43 characters) |
+| `CONTEXT_COOKIE` | `store.contextCookie` | a valid `__Host-` cookie name, default `__Host-app-context` |
+| `SINGLE_NODE` | `store.singleNode` | must be `true`: the file store serves a single node |
+
+A list with no entries (an empty or blank value) counts as absent.
+
+## Options
+
+| Option | Effect |
+| --- | --- |
+| `envPrefix` | Variable prefix (environment factories only). |
+| `defaults` | Values used when the source has none, for example the locales the host compiles: `{ locales: ['en', 'de'], baseLocale: 'en' }`. The source wins when it sets a value. |
+| `knownProviders` | Provider ids the host registered. Any other configured id becomes a configuration error instead of being ignored. |
+| `sealedContext` | Require and validate the store variables. |
+| `bindings` | `bffConfigFromBindings` only, required: returns the bindings for a request. |
+| `env` | `bffConfigFromEnv` only: a record to read instead of `process.env`, for tests. |
+
+## Handle an invalid configuration
+
+An invalid configuration throws `BffConfigurationError` on every request: `code` is `Bff.InvalidConfiguration`,
+`status` is `503`, and `issues` lists every problem by variable name without echoing any value. A source that throws
+or returns nothing produces the same error. Log `issues` with the trace id and answer 503; never send `issues` to
+the browser:
+
+```ts
+try {
+  settings = config(event);
+} catch (error) {
+  if (!(error instanceof BffConfigurationError)) throw error;
+  console.error(`[trace ${traceId}] ${error.issues.join('; ')}`);
+  return Response.json({ code: error.code, traceId }, { status: 503 });
+}
+```
+
+A later release moves this into the Kit's `createHandle`.
