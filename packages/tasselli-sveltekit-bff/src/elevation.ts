@@ -144,8 +144,9 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
           else {
             if (error instanceof AppError && error.code === 'Authentication.SessionRestricted') {
               if (context.stepUp?.token === live.token) context.stepUp.used = false;
+            } else if (error instanceof AppError && error.status === 400 && error.code !== 'Authentication.InvalidProof') {
+              delete context.stepUp;
             }
-            else if (error instanceof AppError && error.status === 400 && error.code !== 'Authentication.InvalidProof') delete context.stepUp;
             await checkpoint(event, context);
             throw error;
           }

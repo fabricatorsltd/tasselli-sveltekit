@@ -16,6 +16,7 @@ import {
   foundationSessionContext,
   foundationSessionErrorResponse,
   foundationSessionGrant,
+  foundationSessionInfo,
   foundationSessionResponse,
   foundationSuccessResponse,
   memoryContextStore,
@@ -104,6 +105,11 @@ function signedInJar(context: Ctx, accessExpiresAt = Date.now() + 300_000) {
   };
   context.backendCsrf = 'csrf-1';
   context.backendCsrfAt = Date.now();
+}
+
+function accessOnlyJar(context: Ctx) {
+  signedInJar(context);
+  delete context.cookies[`${prefix}refresh`];
 }
 
 test('ensureBinding mints a CSRF token once, keeps the backend cookies server-side and re-mints after 25 minutes', async () => {
@@ -443,6 +449,7 @@ test('readState parses the authentication state, the product slot and the elevat
     },
   );
   await run(async (context, event) => {
+    signedInJar(context);
     const state = await session.readState(event, context);
     assert.strictEqual(state.status, 'authenticated');
     if (state.status !== 'authenticated') return;
@@ -461,6 +468,7 @@ test('a locale outside the configured ones counts as null; an unreported one is 
     { preferredLocale: (product) => (product as { locale?: string }).locale },
   );
   await run(async (context, event) => {
+    signedInJar(context);
     await session.readState(event, context);
     assert.isNull(context.preferredLocale);
     await session.readState(event, context);
@@ -479,6 +487,7 @@ test('readState fails closed on a malformed state, a product the validator refus
   ]) {
     const { session, run } = setup({ 'GET /auth/session/browser/context': [contextAnswer()], 'GET /auth/identity/state': [answer] }, { stateProduct: () => undefined });
     await run(async (context, event) => {
+      signedInJar(context);
       const state = await session.readState(event, context);
       assert.deepEqual(state, { status: 'unavailable', error: { code: 'Bff.InvalidBackendResponse', status: 502 } });
     });
@@ -486,11 +495,9 @@ test('readState fails closed on a malformed state, a product the validator refus
 });
 
 test('without a session readState answers anonymous and applies noSession', async () => {
-  const { session, run, calls } = setup({
-    'GET /auth/session/browser/context': [contextAnswer()],
-    'GET /auth/identity/state': [foundationErrorResponse('Authentication.Unauthorized', { status: 401 })],
-  });
+  const { session, run, calls } = setup({ 'GET /auth/identity/state': [foundationErrorResponse('Authentication.Unauthorized', { status: 401 })] });
   await run(async (context, event) => {
+    accessOnlyJar(context);
     context.product = { mine: [{ userId: 'u1', text: 't' }], theme: 'dark' };
     context.preferredLocale = 'de';
     context.freshProof = Date.now() + 60_000;
@@ -499,7 +506,17 @@ test('without a session readState answers anonymous and applies noSession', asyn
     assert.isUndefined(context.preferredLocale);
     assert.isUndefined(context.freshProof);
   });
-  assert.deepEqual(calls(), ['GET /auth/session/browser/context', 'GET /auth/identity/state']);
+  assert.deepEqual(calls(), ['GET /auth/identity/state']);
+});
+
+test('a visitor without session cookies reads anonymous without a backend call, a record or a cookie', async () => {
+  const { session, run, calls, store, events } = setup({});
+  for (let index = 0; index < 5; index++) {
+    assert.deepEqual(await run((context, event) => session.readState(event, context)), { status: 'anonymous' });
+  }
+  assert.deepEqual(calls(), []);
+  assert.strictEqual((store as ReturnType<typeof memoryContextStore>).records.size, 0);
+  assert.deepEqual(events.flatMap((event) => event.cookieWrites), []);
 });
 
 test('readState refreshes a lapsed session once; a revoked one answers anonymous with expired-or-revoked', async () => {
@@ -524,6 +541,7 @@ test('readState reports a backend failure as unavailable, with the retry deadlin
     'GET /auth/identity/state': [foundationErrorResponse('Authentication.AttemptsExceeded', { status: 429, retryAfterSeconds: 30 }), new Response('down', { status: 503 })],
   });
   await run(async (context, event) => {
+    signedInJar(context);
     const limited = await session.readState(event, context);
     assert.strictEqual(limited.status, 'unavailable');
     if (limited.status === 'unavailable') {
@@ -542,6 +560,7 @@ test('currentAuth answers the signed-in person, or 401 and 429 errors', async ()
     'GET /auth/identity/state': [stateAnswer(), foundationErrorResponse('Authentication.Unauthorized', { status: 401 }), foundationErrorResponse('Authentication.AttemptsExceeded', { status: 429, retryAfterSeconds: 12 })],
   });
   await run(async (context, event) => {
+    accessOnlyJar(context);
     assert.strictEqual((await session.currentAuth(event, context)).userId, 'u1');
     const anonymous = await rejected(session.currentAuth(event, context));
     assert.deepEqual([anonymous.code, anonymous.status], ['Bff.SignInRequired', 401]);
@@ -819,4 +838,35 @@ test('admitWrite takes only same-origin writes that carry the context CSRF token
   const size = (store as ReturnType<typeof memoryContextStore>).records.size;
   await rejected(write({ origin: 'https://app.example', 'x-app-csrf': 'y'.repeat(43) }, {}));
   assert.strictEqual((store as ReturnType<typeof memoryContextStore>).records.size, size, 'a refused write of a new browser stores nothing');
+});
+
+test('an impersonation grant goes through establishSession: a new context and the product signIn hook', async () => {
+  const { session, run, browserId } = setup({});
+  await run(async (context) => {
+    context.product = { mine: [{ userId: 'staff', text: 't' }], theme: 'dark' };
+    void context.csrf;
+  });
+  const before = browserId();
+  const outcome = await run(async (context, event) => {
+    signedInJar(context);
+    const grant = { session: foundationSessionInfo({ userId: 'u7', actor: { userId: 'staff' } }), csrfToken: 'csrf-imp' };
+    const result = await session.establishSession(event, context, grant);
+    assert.strictEqual(context.backendCsrf, 'csrf-imp');
+    assert.deepEqual(context.product, { mine: [], theme: null });
+    return result;
+  });
+  assert.deepEqual(outcome, { status: 'signedIn', userId: 'u7' });
+  assert.notStrictEqual(browserId(), before);
+});
+
+test('the browser CSRF header of admitWrite is configurable', async () => {
+  const { session, layer } = setup({}, { clientHeaders: { csrf: 'X-Acme-CSRF' } });
+  const first = requestEvent();
+  const token = await layer.withContext(first, async (context) => context.csrf);
+  const cookies = { '__Host-app-context': first.cookieWrites.at(-1)!.value! };
+  const event = requestEvent({ method: 'POST', cookies, headers: { origin: 'https://app.example', 'x-acme-csrf': token } });
+  await layer.withContext(event, async (context) => session.admitWrite(event, context));
+  const other = requestEvent({ method: 'POST', cookies, headers: { origin: 'https://app.example', 'x-app-csrf': token } });
+  assert.strictEqual((await rejected(layer.withContext(other, async (context) => session.admitWrite(other, context)))).code, 'Bff.CsrfRejected');
+  assert.throws(() => setup({}, { clientHeaders: { csrf: 'bad header' } }), /header name/);
 });

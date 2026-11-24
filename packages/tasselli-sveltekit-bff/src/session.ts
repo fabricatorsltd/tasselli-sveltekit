@@ -354,7 +354,11 @@ export interface SessionOptions<Product, State = unknown> {
   session?: SessionStrategy;
   /** Defaults to `foundationSession()`. */
   csrf?: CsrfStrategy;
-  /** Called when a refresh fails and the session ended, before the Kit answers 401; the product may record it. */
+  /**
+   * Called when a refresh fails and the session ended, before the Kit answers 401; the product may record it. It can
+   * run for an end that is never stored: when another process wrote the context first (a superseded refresh raced
+   * across processes), the request then fails with 409 `Bff.ContextConflict`, so keep it free of outside effects.
+   */
   onUnauthorized?: (event: RequestEvent, context: KitContext<Product>) => void | Promise<void>;
   /** Checks the `product` member of the authentication state; undefined rejects the answer (502). */
   stateProduct?: (value: unknown) => State | undefined;
@@ -363,6 +367,8 @@ export interface SessionOptions<Product, State = unknown> {
    * when the backend reports none. A locale outside the configured ones counts as null.
    */
   preferredLocale?: (product: State | null) => string | null | undefined;
+  /** Headers between the browser and the BFF, as the presentation client sends them. `csrf` defaults to `X-App-CSRF`. */
+  clientHeaders?: { csrf?: string };
 }
 
 export type SignOutReason = 'signOut' | 'revokeAll' | 'securityResetFinished';
@@ -404,14 +410,13 @@ export interface Session<Product, State = unknown> {
   revokeOthers(event: RequestEvent, context: KitContext<Product>): Promise<void>;
   /**
    * Admits a browser write to a BFF route: an Origin equal to the public origin, no cross-site Sec-Fetch-Site, and the
-   * context's CSRF token in `X-App-CSRF`. Throws 403 `Bff.CsrfRejected` otherwise.
+   * context's CSRF token in the `clientHeaders.csrf` header. Throws 403 `Bff.CsrfRejected` otherwise.
    */
   admitWrite(event: RequestEvent, context: KitContext<Product>): void;
   /** Forgets the session after the backend ended it (sign-out, revoke-all, a finished security reset) and rotates the context. */
   endSession(event: RequestEvent, context: KitContext<Product>, reason: SignOutReason): void;
 }
 
-const clientCsrfHeader = 'X-App-CSRF';
 const clientTokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const secondFactorMethods: readonly SecondFactorMethod[] = ['totp', 'passkey', 'recovery'];
 const lapsedCodes = new Set(['Authentication.InvalidSession', 'Authentication.Unauthorized']);
@@ -429,6 +434,8 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   const csrf = options.csrf ?? foundationSession();
   const transport = createTransport({ ...options.transport, routes: [...options.transport.routes, ...strategy.routes] });
   const paths = strategy.paths;
+  const clientCsrfHeader = options.clientHeaders?.csrf ?? 'X-App-CSRF';
+  if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(clientCsrfHeader)) throw new TypeError(`"${clientCsrfHeader}" is not a valid header name.`);
 
   function emit(event: RequestEvent, context: KitContext<Product>, name: IdentityEvent, info?: IdentityEventInfo) {
     layer.identityEvent(context, name, info);
@@ -632,7 +639,19 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     return { status: 'authenticated', identity };
   }
 
+  function withoutSession(event: RequestEvent, context: KitContext<Product>): SessionState<State> {
+    noSession(event, context);
+    const pending = context.pending;
+    if (pending?.kind === 'second-factor') {
+      return { status: 'second-factor-required', methods: [...(pending as SecondFactorPending).methods], expiresAt: pending.expiresAt };
+    }
+    return { status: 'anonymous' };
+  }
+
   async function readState(event: RequestEvent, context: KitContext<Product>): Promise<SessionState<State>> {
+    const facts = strategy.inspect(event, context);
+    // No credential, no session: asking the backend would only bind the browser and store a context for nothing.
+    if (!facts.refreshable && facts.accessExpiresAt === null) return withoutSession(event, context);
     try {
       await ensureBinding(event, context);
       const read = async () => envelopeValue((await upstream(event, context, paths.state)).data);
@@ -660,12 +679,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
         }
       }
       if (signedIn) return authenticated(event, context, value);
-      noSession(event, context);
-      const pending = context.pending;
-      if (pending?.kind === 'second-factor') {
-        return { status: 'second-factor-required', methods: [...(pending as SecondFactorPending).methods], expiresAt: pending.expiresAt };
-      }
-      return { status: 'anonymous' };
+      return withoutSession(event, context);
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
       const retryAt = error.status === 429 && error.retryAfterSeconds !== undefined ? Date.now() + error.retryAfterSeconds * 1000 : undefined;
