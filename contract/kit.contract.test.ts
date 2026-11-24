@@ -148,6 +148,12 @@ function browser() {
   return { bff, store, send, state, op, within, context, signIn, id: () => id, csrf: () => csrf, writes, exchanges };
 }
 
+function held(context: KitContext<null>, name: string): string {
+  const cookie = context.cookies[`${prefix}${name}`];
+  if (!cookie) assert.fail(`no ${name} cookie is held`);
+  return cookie.value;
+}
+
 async function failure(action: Promise<unknown>): Promise<AppError> {
   try {
     await action;
@@ -213,8 +219,8 @@ test('a refresh renews the access cookie and keeps the binding, ahead of expiry 
   assert.deepEqual(b.exchanges.slice(-2), ['POST /auth/session/browser/refresh 200', 'GET /contract/orders 200']);
   vi.useRealTimers();
   const second = await b.context();
-  assert.notEqual(second.cookies[`${prefix}access`].value, first.cookies[`${prefix}access`].value);
-  assert.notEqual(second.cookies[`${prefix}refresh`].value, first.cookies[`${prefix}refresh`].value);
+  assert.notEqual(held(second, 'access'), held(first, 'access'));
+  assert.notEqual(held(second, 'refresh'), held(first, 'refresh'));
   assert.equal(second.bindingId, first.bindingId, 'a refresh keeps the binding');
 
   // After a lapse: the host's token lapsed before the Kit expected it; the state read refreshes once.
@@ -223,7 +229,7 @@ test('a refresh renews the access cookie and keeps the binding, ahead of expiry 
   assert.equal(state.status, 'authenticated');
   assert.deepEqual(b.exchanges.slice(-3), ['GET /auth/identity/state 401 Authentication.InvalidSession', 'POST /auth/session/browser/refresh 200', 'GET /auth/identity/state 200']);
   const third = await b.context();
-  assert.notEqual(third.cookies[`${prefix}access`].value, second.cookies[`${prefix}access`].value);
+  assert.notEqual(held(third, 'access'), held(second, 'access'));
   assert.equal(third.bindingId, first.bindingId, 'a refresh keeps the binding');
 
   const replay = await b.op('/session/revoke-others', {}, { requestId: revokeId });
@@ -287,7 +293,7 @@ test('a sign-out drops the backend cookies, reads anonymous and rotates the cont
   const b = browser();
   await b.signIn();
   const signedIn = await b.context();
-  const access = signedIn.cookies[`${prefix}access`].value;
+  const access = held(signedIn, 'access');
   const before = b.id();
   const csrf = b.csrf();
 

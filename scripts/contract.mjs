@@ -23,6 +23,9 @@ function run(command, args, hint) {
   if (result.status !== 0) fail(hint);
 }
 
+const typecheck = spawnSync(process.execPath, [join(root, 'node_modules', 'typescript', 'bin', 'tsc'), '-p', join(root, 'contract', 'tsconfig.json')], { cwd: root, stdio: 'inherit' });
+if (typecheck.status !== 0) fail('the contract test does not type-check (it reads the built packages: run npm run build first).');
+
 let configFile = join(host, 'nuget.config');
 if (process.env.FOUNDATION_FEED) {
   const feed = resolve(process.env.FOUNDATION_FEED);
