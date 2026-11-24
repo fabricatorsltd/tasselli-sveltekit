@@ -211,6 +211,19 @@ describe('ConfirmDialog: shiftSkip on', () => {
     expect(action).not.toHaveBeenCalled();
   });
 
+  it('ignores on Confirm the keyboard click of a key still held from the trigger', async () => {
+    const { trigger, action } = mount({});
+    trigger.focus();
+    await fireEvent.keyDown(trigger, { key: 'Enter' });
+    await fireEvent.click(trigger, { detail: 0 });
+    const confirm = within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirm' });
+    await fireEvent.click(confirm, { detail: 0 });
+    expect(action).not.toHaveBeenCalled();
+    await fireEvent.keyUp(window, { key: 'Enter' });
+    await fireEvent.click(confirm, { detail: 0 });
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+  });
+
   it('runs once for a held, repeating key', async () => {
     const { trigger, action } = mount({ shiftSkip: true });
     trigger.focus();

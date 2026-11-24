@@ -23,7 +23,7 @@ test.describe('live regions', () => {
       return false;
     });
     expect(empty).toBe(true);
-    for (const selector of ['.kit-field__error', '.kit-select__error', '.kit-confirm__error', '.kit-confirm__status', '.kit-table__state']) {
+    for (const selector of ['.kit-field__error', '.kit-select__error', '.kit-confirm__error', '.kit-confirm__status', '.kit-table__state', '.kit-code__feedback']) {
       for (const style of await rendered(page, selector)) expect(style, selector).toEqual({ display: expect.not.stringMatching(/^none$/), visibility: 'visible' });
     }
   });

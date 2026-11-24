@@ -240,7 +240,7 @@ Wraps the trigger and the action it confirms. A plain press opens a dialog with 
 | `title`, `description` | title required | As in `Dialog` (the dialog is an `alertdialog`). |
 | `action` | required | `() => unknown \| Promise<unknown>`. A rejection keeps the dialog open (or opens it) and shows the error. |
 | `label` | none | Text of the default trigger button. Without `label` and `trigger` no trigger is rendered: open it with `open` or `show()`. |
-| `trigger` | default button | A snippet that receives the props to spread onto your own element: `{#snippet trigger(props)}<MyButton {...props}>Delete</MyButton>{/snippet}`. The element must forward the handlers (`onclick`, `onkeydown`, `onkeyup`, `onpointerdown`) and `aria-*`. |
+| `trigger` | default button | A snippet that receives the props to spread onto your own element: `{#snippet trigger(props)}<MyButton {...props}>Delete</MyButton>{/snippet}`. The element must forward the handlers (`onclick`, `onkeydown`, `onkeyup`, `onpointerdown`, `onblur`) and `aria-*`: spread all of them. |
 | `confirmLabel`, `cancelLabel` | catalog | Button texts. |
 | `tone` | `neutral` | `danger` styles Confirm as destructive and focuses Cancel first; `neutral` focuses Confirm. |
 | `shiftSkip` | off | See below. |

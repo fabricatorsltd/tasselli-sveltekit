@@ -117,11 +117,35 @@ test.describe('after a keyboard skip', () => {
   });
 });
 
+test.describe('select', () => {
+  test('keeps the chevron inside the control, centered', async ({ page }) => {
+    const select = await page.getByRole('combobox', { name: 'Role' }).boundingBox();
+    const icon = await page.locator('.kit-select__icon').boundingBox();
+    expect(icon!.x).toBeGreaterThan(select!.x);
+    expect(icon!.x + icon!.width).toBeLessThan(select!.x + select!.width);
+    expect(Math.abs(icon!.y + icon!.height / 2 - (select!.y + select!.height / 2))).toBeLessThan(2);
+  });
+});
+
 test.describe('clicks on the skip path', () => {
   test('Shift+double click runs the action once', async ({ page }) => {
     await page.getByRole('button', { name: 'Skippable' }).dblclick({ modifiers: ['Shift'] });
     await page.waitForTimeout(150);
     expect((await counts(page)).skip).toBe(1);
+    await expect(dialog(page)).toBeHidden();
+  });
+
+  test('a pen with Shift skips, like a mouse', async ({ page }) => {
+    // Chromium only: the DevTools protocol sends a trusted pen press with Shift (modifier 8).
+    const cdp = await page.context().newCDPSession(page);
+    const trigger = page.getByRole('button', { name: 'Skippable' });
+    await trigger.evaluate((element) => element.addEventListener('pointerdown', (event) => ((window as unknown as { seen: string }).seen = (event as PointerEvent).pointerType)));
+    const box = (await trigger.boundingBox())!;
+    for (const type of ['mousePressed', 'mouseReleased'] as const) {
+      await cdp.send('Input.dispatchMouseEvent', { type, x: box.x + box.width / 2, y: box.y + box.height / 2, button: 'left', clickCount: 1, modifiers: 8, pointerType: 'pen' });
+    }
+    expect(await page.evaluate(() => (window as unknown as { seen: string }).seen)).toBe('pen');
+    await expect.poll(async () => (await counts(page)).skip).toBe(1);
     await expect(dialog(page)).toBeHidden();
   });
 
