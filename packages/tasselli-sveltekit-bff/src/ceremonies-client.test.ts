@@ -1,7 +1,7 @@
 import { createClient } from '@fabricatorsltd/tasselli-sveltekit-presentation/client';
 import type { RequestHandler } from '@sveltejs/kit';
 import { assert, test } from 'vitest';
-import { ceremonyTable, createCeremonies } from './ceremonies.ts';
+import { ceremonyTable, createCeremonies, field } from './ceremonies.ts';
 import { defineBffConfig } from './config.ts';
 import { createContextLayer } from './context.ts';
 import { createElevation } from './elevation.ts';
@@ -35,42 +35,36 @@ const config = defineBffConfig(
   { sealedContext: true },
 );
 
-test('a password login that met a backend 5xx succeeds on retry with the outcome Foundation replays', async () => {
-  const sentIds: string[] = [];
-  const grant = () => {
-    const headers = new Headers();
-    for (const line of foundationGrantCookies({ client: 'binding-2' })) headers.append('set-cookie', line);
-    return foundationSuccessResponse(foundationLoginSignedIn(), { headers });
-  };
+function harness(backend: (path: string, request: Request) => Promise<Response | undefined>) {
   const fake = fakeSend(async (request) => {
     const path = new URL(request.url).pathname;
     if (path === '/auth/session/browser/context') {
       return foundationSessionResponse(foundationSessionContext({ csrfToken: 'csrf-1' }), { cookies: [foundationCookie('__Host-foundation-client', 'binding-1')] });
     }
-    if (path === '/auth/identity/login/browser/password') {
-      sentIds.push(((await request.json()) as { requestId: string }).requestId);
-      // The first send reached the backend but its answer failed; Foundation answers the same step id with the grant.
-      return sentIds.length === 1 ? new Response(null, { status: 502 }) : grant();
-    }
     if (path === '/auth/identity/state') return foundationSuccessResponse(foundationAuthenticationState());
-    throw new Error(`unexpected ${path}`);
+    const answer = await backend(path, request);
+    if (!answer) throw new Error(`unexpected ${path}`);
+    return answer;
   });
-  const table = ceremonyTable({ enable: ['/login/password'] });
+  const table = ceremonyTable({
+    enable: ['/login/password'],
+    entries: { '/orders/create': { kind: 'write', access: 'anonymous', method: 'POST', path: '/orders', fields: { item: field.text(64) }, answer: 'value' } },
+  });
   const layer = createContextLayer({ config, store: memoryContextStore() });
   const session = createSession({ layer, transport: { config, send: fake.send, routes: table.routes } });
   const ceremonies = createCeremonies({ config, session, elevation: createElevation({ session }), table });
-  const routes: Record<string, RequestHandler> = { '/api/state': ceremonies.getState, '/api/login/password': ceremonies.operation('/login/password') };
-
+  const routes: Record<string, RequestHandler> = {
+    '/api/state': ceremonies.getState,
+    '/api/login/password': ceremonies.operation('/login/password'),
+    '/api/orders/create': ceremonies.operation('/orders/create'),
+  };
   const jar = new Map<string, string>();
+  const browserIds: (string | null)[] = [];
   const browserFetch = (async (input: string, init: RequestInit = {}) => {
     const method = init.method ?? 'GET';
-    const event = requestEvent({
-      url: `https://app.example${input}`,
-      method,
-      headers: { ...(init.headers as Record<string, string>), ...(method === 'GET' ? {} : { origin: 'https://app.example' }) },
-      body: init.body as string | undefined,
-      cookies: Object.fromEntries(jar),
-    });
+    const headers = { ...(init.headers as Record<string, string>), ...(method === 'GET' ? {} : { origin: 'https://app.example' }) };
+    if (method !== 'GET') browserIds.push(new Headers(headers).get('x-app-request-id'));
+    const event = requestEvent({ url: `https://app.example${input}`, method, headers, body: init.body as string | undefined, cookies: Object.fromEntries(jar) });
     const response = await routes[input]!(event);
     for (const write of event.cookieWrites) {
       if (write.value === undefined) jar.delete(write.name);
@@ -78,14 +72,43 @@ test('a password login that met a backend 5xx succeeds on retry with the outcome
     }
     return response;
   }) as unknown as typeof fetch;
+  return { client: createClient({ fetch: browserFetch }), browserIds };
+}
 
-  const client = createClient({ fetch: browserFetch });
+const failure = (promise: Promise<unknown>) => promise.then(() => assert.fail('expected a rejection'), (error: { code: string; status: number }) => [error.code, error.status]);
+
+test('a password login that met a backend 5xx succeeds on retry with the outcome Foundation replays', async () => {
+  const sentIds: string[] = [];
+  const { client, browserIds } = harness(async (path, request) => {
+    if (path !== '/auth/identity/login/browser/password') return undefined;
+    sentIds.push(((await request.json()) as { requestId: string }).requestId);
+    if (sentIds.length === 1) return new Response(null, { status: 502 });
+    // The first send reached the backend but its answer failed; Foundation answers the same step id with the grant.
+    const headers = new Headers();
+    for (const line of foundationGrantCookies({ client: 'binding-2' })) headers.append('set-cookie', line);
+    return foundationSuccessResponse(foundationLoginSignedIn(), { headers });
+  });
   const body = { login: 'ada@example.com', password: 'correct horse' };
-  const failed = await client.operation('/login/password', body).catch((error: unknown) => error as { code: string; status: number });
-  assert.deepEqual([(failed as { code: string }).code, (failed as { status: number }).status], ['Backend.RequestFailed', 502]);
+  assert.deepEqual(await failure(client.operation('/login/password', body)), ['Backend.RequestFailed', 502]);
   const answer = await client.operation<{ status: string }>('/login/password', body);
   assert.strictEqual(answer.value?.status, 'signedIn');
   assert.strictEqual(answer.state?.status, 'authenticated');
-  assert.strictEqual(sentIds.length, 2);
-  assert.strictEqual(sentIds[1], sentIds[0], 'the backend saw the same step id, so it replayed instead of signing in twice');
+  assert.strictEqual(browserIds[1], browserIds[0], 'the client retried the same call');
+  assert.deepEqual([sentIds.length, sentIds[1]], [2, sentIds[0]], 'the backend saw the same step id, so it replayed instead of signing in twice');
+});
+
+test('a product write that met a 5xx is never sent again by a retry: one OutcomeUnknown, then a new call', async () => {
+  let sends = 0;
+  const { client, browserIds } = harness(async (path) => {
+    if (path !== '/orders') return undefined;
+    sends++;
+    return sends === 1 ? new Response(null, { status: 503 }) : foundationSuccessResponse({ id: 'o-2' });
+  });
+  assert.deepEqual(await failure(client.operation('/orders/create', { item: 'book' })), ['Backend.RequestFailed', 503]);
+  assert.deepEqual(await failure(client.operation('/orders/create', { item: 'book' })), ['Bff.OutcomeUnknown', 409]);
+  assert.strictEqual(sends, 1, 'the retry did not run the write again');
+  assert.strictEqual(browserIds[1], browserIds[0]);
+  assert.deepEqual((await client.operation('/orders/create', { item: 'book' })).value, { id: 'o-2' });
+  assert.notStrictEqual(browserIds[2], browserIds[0], 'after OutcomeUnknown the next click is a new call');
+  assert.strictEqual(sends, 2);
 });

@@ -126,7 +126,7 @@ test('operation reads the token from the state, posts under the API base and kee
   assert.strictEqual(new Headers(calls[3]!.init.headers).get('x-app-csrf'), 'token-2', 'a null state keeps the token');
 });
 
-test('operation keeps its request id only across a network failure or a cut-off answer; any BFF answer ends it', async () => {
+test('operation keeps its request id across a network failure, a cut-off answer and a 5xx; a 4xx or success ends it', async () => {
   const error = (status: number, code: string) => Response.json({ code }, { status });
   const { calls, fetch } = recorder([
     Response.json(anonymous('t')),
@@ -150,9 +150,9 @@ test('operation keeps its request id only across a network failure or a cut-off 
   assert.isFalse((await rejected(run())).outcomeUnknown);
   await run();
   const ids = calls.map((call) => new Headers(call.init.headers).get('x-app-request-id'));
-  assert.strictEqual(ids[1], ids[0], 'kept after a network failure');
-  assert.strictEqual(ids[2], ids[0], 'kept after a cut-off answer');
-  assert.strictEqual(new Set(ids).size, 4, 'each BFF answer ended the id: the 503, the 409 and the 400');
+  assert.strictEqual(new Set(ids.slice(0, 4)).size, 1, 'kept across the network failure, the cut-off answer and the 5xx, up to OutcomeUnknown');
+  assert.notStrictEqual(ids[4], ids[3], 'OutcomeUnknown ended it');
+  assert.notStrictEqual(ids[5], ids[4], 'the refusal ended it');
 });
 
 test('a stale token is read again and the same call sent once more', async () => {

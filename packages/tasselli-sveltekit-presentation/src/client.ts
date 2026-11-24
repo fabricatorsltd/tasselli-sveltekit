@@ -150,9 +150,9 @@ export interface Client {
   state<P = unknown>(): Promise<AuthState<P>>;
   /**
    * A BFF operation at `<apiBase><path>` (`/login/password` posts to `/api/login/password`), with the kept CSRF token
-   * (read from the state first when none is kept). The request id stays the same only while the same call is retried
-   * after a network failure or a cut-off answer; any answer of the BFF ends it. A stale token is read again and the
-   * call repeated once. The token of the answer's state is kept.
+   * (read from the state first when none is kept). The request id stays the same while the same call is retried after
+   * a network failure, a cut-off answer or a 5xx; a 4xx (409 `Bff.OutcomeUnknown` included) or a success ends it. A
+   * stale token is read again and the call repeated once. The token of the answer's state is kept.
    */
   operation<V = unknown, P = unknown>(path: string, body?: unknown, options?: { method?: 'POST' | 'DELETE' }): Promise<OperationAnswer<V, P>>;
   /** A JSON read. */
@@ -239,9 +239,9 @@ export function createClient(options: ClientOptions = {}): Client {
           csrf = undefined;
           continue;
         }
-        // Any answer of the BFF settles the id: a write it could not finish is told apart by its own receipt and step
-        // ids, so the next try is a new call. Only a call that may never have reached it keeps the id.
-        pending.delete(key);
+        // A 5xx keeps the id: the BFF holds an unknown receipt and answers the retry from it (a login step runs again
+        // with its held step id; any other write answers OutcomeUnknown once). A 4xx, OutcomeUnknown included, ends it.
+        if (response.status < 500) pending.delete(key);
         throw error;
       }
       let answer: OperationAnswer<V, P>;
