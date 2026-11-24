@@ -26,11 +26,16 @@ const characters = [
   ['\u2019', 'curly quote'],
 ];
 const denylistFile = resolve(root, '.text-denylist');
-const denylist = (process.env.TEXT_DENYLIST ?? (existsSync(denylistFile) ? readFileSync(denylistFile, 'utf8') : ''))
+const denylist = (process.env.TEXT_DENYLIST || (existsSync(denylistFile) ? readFileSync(denylistFile, 'utf8') : ''))
   .split('\n')
   .map((line) => line.trim())
   .filter((line) => line && !line.startsWith('#'))
   .map((line) => (line.startsWith('(?-i)') ? new RegExp(line.slice(5)) : new RegExp(line, 'i')));
+
+if (process.env.CI && denylist.length === 0) {
+  console.error('text: no denylist configured; set the TEXT_DENYLIST repository variable.');
+  process.exit(1);
+}
 
 const problems = [];
 for (const file of files) {

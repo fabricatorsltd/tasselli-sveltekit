@@ -6,9 +6,11 @@ import { isNodeBuiltin, nodeOnlyFiles } from './runtime-guard.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const nodeOnly = nodeOnlyFiles();
-const specifier = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)(['"])([^'"]+)\1/g;
-const nodeGlobals = /(?<![.\w$])(?:process|Buffer|__dirname|__filename)\s*[.[(]/;
-const globalFetch = /(?<![.\w$])fetch\s*\(/;
+const specifier = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)(['"`])([^'"`]+)\1/g;
+const nodeGlobals = /(?<![.\w$])(?:process|Buffer|__dirname|__filename)\b(?!\s*:)|\b(?:globalThis|self|global)\s*\.\s*(?:process|Buffer)\b/;
+// Checked on JavaScript only: in TypeScript `typeof fetch` names the type of the send port. Property access
+// (upstream.fetch) and object keys (fetch: ...) are allowed; any other reference to the global is not.
+const globalFetch = /(?<![.\w$])fetch\b(?!\s*:)|\b(?:globalThis|self|window)\s*\.\s*fetch\b/;
 
 const problems = [];
 let checked = 0;
@@ -24,7 +26,8 @@ for (const name of await readdir(join(root, 'packages'))) {
     for (const entry of entries) {
       if (!/\.(?:ts|js|mjs|svelte)$/.test(entry) || entry.endsWith('.d.ts') || /\.test\.ts$/.test(entry)) continue;
       const file = join(directory, folder, entry);
-      const source = (await readFile(file, 'utf8')).replace(/\/\*[\s\S]*?\*\/|(?<!:)\/\/.*$/gm, '');
+      // Only whole-line and block comments are dropped, so a '//' inside a string never hides code after it.
+      const source = (await readFile(file, 'utf8')).replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '');
       checked++;
       const where = relative(root, file);
       const exempt = nodeOnly.has(file);
@@ -32,7 +35,7 @@ for (const name of await readdir(join(root, 'packages'))) {
         if (!exempt && isNodeBuiltin(id)) problems.push(`${where}: imports the Node built-in "${id}"`);
       }
       if (!exempt && nodeGlobals.test(source)) problems.push(`${where}: uses a Node global`);
-      if (globalFetch.test(source)) problems.push(`${where}: calls the global fetch; use the send port`);
+      if (/\.m?js$/.test(entry) && globalFetch.test(source)) problems.push(`${where}: uses the global fetch; use the send port`);
     }
   }
 }

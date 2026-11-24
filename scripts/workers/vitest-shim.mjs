@@ -42,7 +42,7 @@ export async function runAll() {
           await hook();
         } catch (error) {
           result.ok = false;
-          result.error = `afterEach: ${String(error)}`;
+          result.error = [result.error, `afterEach: ${String(error)}`].filter(Boolean).join('\n');
         }
       }
       results.push(result);

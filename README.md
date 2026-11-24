@@ -38,7 +38,8 @@ npm ci
 npm run build            # tsc build of the runtime packages into dist/
 npm run check            # svelte-check of every runtime package
 npm run lint:runtime     # no node:*, process, Buffer or global fetch in runtime modules (source and dist)
-npm run lint:text        # banned characters, plus the denylist when configured (see scripts/check-text.mjs)
+npm run lint:text        # banned characters, plus the denylist (required in CI; see scripts/check-text.mjs)
+npm run test:dist        # import every public subpath from dist in plain Node
 npm test                 # unit tests (Vitest, Node)
 npm run test:tz          # unit tests under five process time zones
 npm run test:workers     # Workers-safe unit tests inside workerd (Miniflare), Node.js compatibility off

@@ -11,7 +11,7 @@ First prerelease.
 
 | Subpath | Runtime | Surface |
 | --- | --- | --- |
-| `/time` | Workers-safe | `parseInstant`, `isInstant`, `compareInstants`, `formatInstant`, `formatTime`, `formatDay`, `formatWallClock`, `formatUtc`, `isTimeZoneId`, `browserTimeZone`, `usePresentation`, `defaultPresentation` |
+| `/time` | Workers-safe | `parseInstant`, `isInstant`, `compareInstants`, `formatInstant`, `formatTime`, `formatDay`, `formatWallClock`, `formatUtc`, `isTimeZoneId`, `browserTimeZone`, `usePresentation`, `defaultPresentation`, `dateTimeStyle`, `timeStyle` |
 | `/locale` | Workers-safe | `chosenLocale`, `syncLocaleCookie`, `localeToApply`, `localeSwitchKey`, `localeCookieDefaults` |
 | `/presentation` | Workers-safe | `presentationFor`, `presentationSettingsIssues`, `assertPresentationSettings`, `InvalidPresentationSettings` |
 
@@ -21,10 +21,14 @@ Foundation wire range: presentation `>=0.22.0` (`x-locale`, `x-timezone`).
 
 | Subpath | Runtime | Surface |
 | --- | --- | --- |
-| `/config` | Workers-safe | `defineBffConfig`, `bffConfigFromPlatform`, `BffConfigurationError`, `environmentNames`, `defaultContextCookie` |
+| `/config` | Workers-safe | `defineBffConfig`, `bffConfigFromPlatform`, `BffConfigurationError` |
 | `/config/node` | Node-only | `bffConfigFromEnv` |
 | `/trace` | Workers-safe | `traceFromRequest`, `childTraceparent`, `visibleTraceId`, `quietly`, `isTraceId` |
-| `/testing` | Workers-safe | `requestEvent`, `fakeSend`, `foundationContract`, `foundationErrorBody`, `foundationErrorResponse`, `foundationSuccessResponse`, `errorType`, `randomTraceId` |
+| `/testing` | Workers-safe | `requestEvent`, `fakeSend`, `foundationContract`, `foundationErrorBody`, `foundationErrorResponse`, `foundationSuccessResponse`, `errorType` |
+
+`bffConfigFromPlatform` reads `event.platform.env` by default; SvelteKit 3 on Cloudflare no longer sets
+`event.platform`, so such hosts pass `bindings: () => env` with `env` from `cloudflare:workers`.
+`traceFromRequest` is async because it hashes `cf-ray` with Web Crypto.
 
 Foundation wire ranges: trace `>=0.22.0` (`traceparent`, `X-Fabricators-TraceId`), presentation `>=0.22.0`. The
 `/testing` contract fixtures describe Foundation 0.27.0 and were written from its documentation and serializer

@@ -9,21 +9,30 @@ const valid = {
   FIXTURE_BFF_SECRET: 'fixture-secret-'.padEnd(40, 'x'),
 };
 
-async function withServer(env, port, run) {
+// Port 0 lets the system pick a free port; the server prints the one it got.
+async function withServer(env, run) {
   const server = spawn(process.execPath, ['build/index.js'], {
-    env: { ...process.env, ...env, HOST: '127.0.0.1', PORT: String(port), ORIGIN: 'https://app.example' },
+    env: { ...process.env, ...env, HOST: '127.0.0.1', PORT: '0', ORIGIN: 'https://app.example' },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   try {
-    for await (const chunk of server.stdout) if (String(chunk).includes('Listening')) break;
-    await run(`http://127.0.0.1:${port}`);
+    const base = await new Promise((resolve, reject) => {
+      let output = '';
+      server.stdout.on('data', (chunk) => {
+        output += chunk;
+        const match = /Listening on (http:\/\/\S+)/.exec(output);
+        if (match) resolve(match[1]);
+      });
+      server.once('exit', (code) => reject(new Error(`the server exited with ${code}: ${output}`)));
+    });
+    await run(base);
   } finally {
     server.kill();
     await once(server, 'exit');
   }
 }
 
-await withServer(valid, 43_101, async (base) => {
+await withServer(valid, async (base) => {
   const page = await fetch(`${base}/`, { headers: { cookie: 'tz=Europe/Berlin; PARAGLIDE_LOCALE=de' } });
   const html = await page.text();
   assert.equal(page.status, 200);
@@ -35,7 +44,7 @@ await withServer(valid, 43_101, async (base) => {
   assert.deepEqual(health.presentation, { locale: 'en', timeZone: 'UTC', origin: { locale: 'fallback', timeZone: 'fallback' } });
 });
 
-await withServer({ ...valid, FIXTURE_BFF_SECRET: 'short' }, 43_102, async (base) => {
+await withServer({ ...valid, FIXTURE_BFF_SECRET: 'short' }, async (base) => {
   const response = await fetch(`${base}/health`);
   assert.equal(response.status, 503);
   const body = await response.json();

@@ -36,6 +36,8 @@ jobs:
         run: npm run check
       - name: Runtime imports
         run: npm run lint:runtime
+      - name: Import every subpath from dist
+        run: npm run test:dist
       - name: Unit tests
         run: npm test
       - name: Unit tests under several process zones
