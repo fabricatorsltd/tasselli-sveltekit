@@ -16,5 +16,6 @@ export const transport = createTransport({
 });
 
 // Workers has no shared context store yet: createBff loads and composes here, and every session route answers 503
-// Bff.InvalidConfiguration, since this configuration has no store settings.
+// Bff.InvalidConfiguration, since this configuration has no store settings. The memory store from /testing lives in
+// one isolate and loses everything on eviction: it is for this fixture only, never for production.
 export const bff = createBff({ config, store: memoryContextStore(), send: fakeBackend, providers });
