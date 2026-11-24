@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import { createCipheriv, createHash, randomBytes } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, assert, test } from 'vitest';
@@ -86,15 +87,35 @@ test('the context layer reads files sealed in the earlier file layout (iv, tag, 
   assert.deepEqual(seen, { csrf: 'c'.repeat(43), binding: 'bind' });
 });
 
-test('a lock with this process id but another instance token is another container: reported, never shared', async () => {
+test('a restart after a crash takes over the lock of its own process id, as process 1 in a container does', async () => {
   directory = await mkdtemp(join(tmpdir(), 'kit-store-'));
-  await writeFile(join(directory, 'store.lock'), `${process.pid} other-instance`);
+  await writeFile(join(directory, 'store.lock'), `${process.pid} instance-before-the-crash`);
+  const store = fileContextStore({ directory });
+  assert.isNull(await store.read('b'.repeat(43)));
+  const lock = await readFile(join(directory, 'store.lock'), 'utf8');
+  assert.match(lock, new RegExp(`^${process.pid} `));
+  assert.notInclude(lock, 'instance-before-the-crash');
   try {
     await fileContextStore({ directory }).read('b'.repeat(43));
-    assert.fail('a lock of the same pid from another instance must be refused');
+    assert.fail('a second store in the same process must be refused');
+  } catch (error) {
+    assert.strictEqual((error as { code?: string }).code, 'ESTORELOCKED');
+  }
+});
+
+test('the stale lock of another process id is reported, or replaced with replaceStale', async () => {
+  directory = await mkdtemp(join(tmpdir(), 'kit-store-'));
+  const gone = spawnSync(process.execPath, ['-e', '']).pid!;
+  await writeFile(join(directory, 'store.lock'), `${gone} other`);
+  try {
+    await fileContextStore({ directory }).read('b'.repeat(43));
+    assert.fail('a stale lock must be reported');
   } catch (error) {
     assert.strictEqual((error as { code?: string }).code, 'ESTORESTALE');
   }
+  assert.isNull(await fileContextStore({ directory, replaceStale: true }).read('b'.repeat(43)));
+  assert.match(await readFile(join(directory, 'store.lock'), 'utf8'), new RegExp(`^${process.pid} `));
+  assert.deepEqual((await readdir(directory)).filter((name) => name.includes('.stale-')), [], 'nothing left aside');
 });
 
 test('an existing directory open to others is made private', async () => {
