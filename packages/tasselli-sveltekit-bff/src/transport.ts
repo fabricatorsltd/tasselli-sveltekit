@@ -24,6 +24,11 @@ export interface RouteMatcher {
   idempotent?: boolean;
   /** The route takes no body, so no Content-Type is sent when none is given. */
   bodyless?: boolean;
+  /**
+   * The route may answer a redirect (3xx), which reaches the caller with its status and `location`; it is never
+   * followed. On any other route a 3xx answers 502 `Bff.InvalidBackendResponse`.
+   */
+  redirect?: boolean;
 }
 
 export interface TransportHeaderNames {
@@ -66,6 +71,8 @@ export interface UpstreamOptions {
    * read (Set-Cookie deletions arrive on error answers too). An AppError it throws fails the call as it is.
    */
   onResponse?: (headers: Headers, status: number) => void;
+  /** Called by Kit strategies with the parsed JSON body of a failure answer (or null), before the AppError is thrown. */
+  onError?: (data: unknown, status: number) => void;
 }
 
 /** The request about to be sent, as `extraHeaders` sees it. */
@@ -84,6 +91,8 @@ export interface UpstreamResult<T = unknown> {
   headers: Headers;
   /** The raw upstream response headers, for Kit strategies (Set-Cookie). Never forward them as they are. */
   upstreamHeaders: Headers;
+  /** The raw Location of a redirect on a route that allows one, else null. Validate it before any use. */
+  location: string | null;
 }
 
 export interface TransportOptions {
@@ -271,6 +280,7 @@ export function createTransport(options: TransportOptions): Transport {
         }
       }
       if (response.status >= 400) {
+        request.onError?.(data, response.status);
         const body = (data && typeof data === 'object' ? data : {}) as { code?: unknown; isSuccess?: unknown; error?: { code?: unknown }; traceId?: unknown; params?: unknown };
         // Bff.* codes are decisions of the BFF itself; a backend cannot answer with one.
         const named = (value: unknown) => (typeof value === 'string' && codePattern.test(value) && !value.startsWith('Bff.') ? value : undefined);
@@ -283,6 +293,8 @@ export function createTransport(options: TransportOptions): Transport {
         const wait = response.status === 429 || response.status === 503 ? retryAfter(response) : undefined;
         throw new AppError(code, response.status, { source: 'backend', retryAfterSeconds: wait, params: errorParams(body.params) });
       }
+      const redirected = response.status >= 300;
+      if (redirected && !route.redirect) throw new AppError('Bff.InvalidBackendResponse', 502);
       const browser = new Headers();
       for (const [name, value] of response.headers) if (passed.has(name)) browser.set(name, value);
       // A Location naming the backend would disclose its origin to the browser; it stays in upstreamHeaders only.
@@ -295,7 +307,7 @@ export function createTransport(options: TransportOptions): Transport {
           browser.delete('location');
         }
       }
-      return { status: response.status, data: data as T, headers: browser, upstreamHeaders: response.headers };
+      return { status: response.status, data: data as T, headers: browser, upstreamHeaders: response.headers, location: redirected ? response.headers.get('location') : null };
     } catch (error) {
       if (error instanceof AppError) throw error;
       throw new AppError('Bff.BackendUnavailable', 503);

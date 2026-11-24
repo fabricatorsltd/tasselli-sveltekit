@@ -186,19 +186,50 @@ test('a GET cannot carry a body', async () => {
 });
 
 test('a Location naming the backend never reaches the browser', async () => {
-  const { transport, event } = setup([
-    new Response(null, { status: 302, headers: { location: 'https://backend.test/internal' } }),
-    new Response(null, { status: 201, headers: { location: '/orders/1' } }),
-    new Response(null, { status: 302, headers: { location: 'https://accounts.google.com/o/oauth2/auth' } }),
-    new Response(null, { status: 302, headers: { location: 'https://api.example/real-backend' } }),
-  ]);
+  const { transport, event } = setup(
+    [
+      new Response(null, { status: 302, headers: { location: 'https://backend.test/internal' } }),
+      new Response(null, { status: 201, headers: { location: '/orders/1' } }),
+      new Response(null, { status: 302, headers: { location: 'https://accounts.google.com/o/oauth2/auth' } }),
+      new Response(null, { status: 302, headers: { location: 'https://api.example/real-backend' } }),
+    ],
+    { routes: [{ method: 'GET', path: /^\/orders\/[0-9a-f]{8}$/, redirect: true }] },
+  );
   const internal = await transport.upstream(event, '/orders/0123abcd');
   assert.strictEqual(internal.status, 302);
   assert.isNull(internal.headers.get('location'));
   assert.strictEqual(internal.upstreamHeaders.get('location'), 'https://backend.test/internal', 'strategies still see it');
-  assert.isNull((await transport.upstream(event, '/orders/0123abcd')).headers.get('location'), 'a backend-relative location');
+  assert.strictEqual(internal.location, 'https://backend.test/internal', 'the caller of a redirect route sees it');
+  const created = await transport.upstream(event, '/orders/0123abcd');
+  assert.isNull(created.headers.get('location'), 'a backend-relative location');
+  assert.isNull(created.location, 'only a redirect carries location');
   assert.strictEqual((await transport.upstream(event, '/orders/0123abcd')).headers.get('location'), 'https://accounts.google.com/o/oauth2/auth');
   assert.isNull((await transport.upstream(event, '/orders/0123abcd')).headers.get('location'), 'the configured backend origin, behind a binding');
+});
+
+test('a redirect fails closed unless the route allows one, and is never followed', async () => {
+  for (const status of [301, 302, 303, 304, 307, 308]) {
+    const { transport, event, calls } = setup([new Response(null, { status, headers: { location: '/elsewhere', 'set-cookie': 'a=1' } })]);
+    const seen: number[] = [];
+    const error = await rejected(transport.upstream(event, '/orders/0123abcd', { onResponse: (_headers, answered) => seen.push(answered) }));
+    assert.deepEqual([error.code, error.status], ['Bff.InvalidBackendResponse', 502]);
+    assert.deepEqual(seen, [status], 'strategies still read the answer');
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(calls[0]!.redirect, 'manual');
+  }
+  const { transport, event } = setup([new Response(null, { status: 303, headers: { location: 'https://idp.example/authorize?x=1' } })], {
+    routes: [{ method: 'POST', path: /^\/orders$/, redirect: true }],
+  });
+  const result = await transport.upstream(event, '/orders', { method: 'POST', body: {} });
+  assert.deepEqual([result.status, result.location], [303, 'https://idp.example/authorize?x=1']);
+});
+
+test('onError sees the body of a failure before the error is thrown', async () => {
+  const { transport, event } = setup([foundationErrorResponse('Authentication.AccountNotLinked', { status: 403, error: { registration: 'h'.repeat(43) } })]);
+  let seen: unknown;
+  const error = await rejected(transport.upstream(event, '/orders/0123abcd', { onError: (data) => (seen = data) }));
+  assert.strictEqual(error.code, 'Authentication.AccountNotLinked');
+  assert.strictEqual((seen as { error: { registration: string } }).error.registration, 'h'.repeat(43));
 });
 
 test('header names can be renamed', async () => {

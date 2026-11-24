@@ -33,7 +33,7 @@ export const transport = createTransport({
 | `presentation(event, settings)` | the chosen language and the resolved zone | What to send as `x-locale` and `x-timezone` |
 | `timeoutMs` | 30000 | After it, 503 `Bff.BackendUnavailable` |
 
-A route matcher is `{ method, path, query?, idempotent?, bodyless? }`. `path` and `query` must be anchored (`^...$`),
+A route matcher is `{ method, path, query?, idempotent?, bodyless?, redirect? }`. `path` and `query` must be anchored (`^...$`),
 or `createTransport` throws. Without `query`, a request with a query string is rejected. Methods are `GET`, `POST`,
 `PUT`, `PATCH` and `DELETE`.
 
@@ -52,15 +52,22 @@ export const GET: RequestHandler = async (event) => {
 };
 ```
 
-`upstream(event, path, { method, query, body, rawBody, contentType, idempotencyKey, headers, onResponse })` returns
-`{ status, data, headers, upstreamHeaders }`. `data` is the parsed JSON body (null when empty or not JSON);
-`headers` holds only the allowlisted headers for the browser, for a route that passes the upstream body through as is
-(a file download); `upstreamHeaders` is the raw answer, for Kit strategies only, never to be forwarded. A
+`upstream(event, path, { method, query, body, rawBody, contentType, idempotencyKey, headers, onResponse, onError })`
+returns `{ status, data, headers, upstreamHeaders, location }`. `data` is the parsed JSON body (null when empty or not
+JSON); `headers` holds only the allowlisted headers for the browser, for a route that passes the upstream body through
+as is (a file download); `upstreamHeaders` is the raw answer, for Kit strategies only, never to be forwarded. A
 `Location` that names the send port's origin or the configured backend origin, or is relative to them, is removed
-from `headers`. Redirects are not followed.
-`headers` and `onResponse` are for Kit strategies: `onResponse(headers, status)` sees every answer, a failure
-included, before its body is read, so cookie deletions on an error answer are applied; an `AppError` it throws fails
-the call. Product code calls the session functions of [`/session`](session.md) instead, which use both.
+from `headers`.
+`headers`, `onResponse` and `onError` are for Kit strategies: `onResponse(headers, status)` sees every answer, a
+failure included, before its body is read, so cookie deletions on an error answer are applied; an `AppError` it
+throws fails the call. `onError(data, status)` sees the parsed body of a failure before the `AppError` is thrown, for
+members the error does not carry (the registration handle of `AccountNotLinked`). Product code calls the session
+functions of [`/session`](session.md) instead, which use them.
+
+Redirects are never followed (`redirect: 'manual'`). A 3xx answer fails closed with 502 `Bff.InvalidBackendResponse`
+unless its route is marked `redirect: true`; then the result carries the status and the raw `Location` in
+`location` (null on any other answer). Validate it before use: it is the backend's word, and the ceremonies accept
+one only from an OIDC begin route (checked against the provider's hosts) and an OIDC callback (a local path).
 A GET with a body throws `TypeError` before anything is sent. A JSON `body` is serialized; `rawBody` is sent as is with `contentType`. An
 `idempotencyKey` (16 to 128 characters of `A-Z a-z 0-9 _ -`) is sent only to routes marked `idempotent`.
 
@@ -98,7 +105,7 @@ Failures throw `AppError` (`code`, `status`, `source`, `retryAfterSeconds`, `par
 | Malformed idempotency key | `Bff.InvalidRequest`, 400 |
 | Backend error answer | the envelope's `error.code` (or a product's top-level `code`), the backend status, `source: 'backend'`; a `Bff.*` code is never taken from the backend |
 | Backend error answer without a usable code | `Backend.RateLimited` for 429, `Backend.RequestFailed` otherwise |
-| Malformed JSON, a malformed resolved zone, or a resolved locale that is neither an allowed locale nor a region of one | `Bff.InvalidBackendResponse`, 502 |
+| Malformed JSON, a malformed resolved zone, a resolved locale that is neither an allowed locale nor a region of one, or a redirect on a route not marked `redirect` | `Bff.InvalidBackendResponse`, 502 |
 | Network failure, or a timeout before the answer or its body completes | `Bff.BackendUnavailable`, 503 |
 
 A backend error adopts the backend trace id (`X-Fabricators-TraceId`, else the body `traceId`), so the visible id
