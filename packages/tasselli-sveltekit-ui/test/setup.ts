@@ -11,7 +11,8 @@ dialog.showModal = function showModal(this: HTMLDialogElement) {
 dialog.close = function close(this: HTMLDialogElement) {
   if (!this.hasAttribute('open')) return;
   this.removeAttribute('open');
-  this.dispatchEvent(new Event('close'));
+  // Like a browser, the event is queued, not dispatched before close() returns.
+  queueMicrotask(() => this.dispatchEvent(new Event('close')));
 };
 
 afterEach(() => cleanup());

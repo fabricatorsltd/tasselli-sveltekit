@@ -55,12 +55,14 @@
 
   function dismiss(why: DialogCloseReason) {
     if (!element?.open) return;
-    reason = why;
+    reason ??= why;
     if (typeof element.close === 'function') element.close();
     else {
       element.removeAttribute('open');
       element.dispatchEvent(new Event('close'));
     }
+    // The element is closed now but its `close` event is queued: without this a prop set to true right after would be a no-op.
+    if (open) open = false;
   }
 
   function focusFirst() {
@@ -91,8 +93,13 @@
   }
 
   function cancelled(event: Event) {
-    if (!dismissible) event.preventDefault();
-    else reason = 'escape';
+    if (!dismissible) {
+      event.preventDefault();
+      return;
+    }
+    reason ??= 'escape';
+    // The browser closes the element right after this event; the prop follows at once, not when `close` arrives.
+    if (open) open = false;
   }
 
   function keydown(event: KeyboardEvent) {

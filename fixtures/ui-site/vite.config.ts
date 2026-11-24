@@ -1,0 +1,5 @@
+import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { defineConfig } from 'vite';
+
+// A plain Vite and Svelte page that mounts the UI package from its built dist, the artifact a product installs.
+export default defineConfig({ plugins: [svelte()], build: { target: 'es2022' } });
