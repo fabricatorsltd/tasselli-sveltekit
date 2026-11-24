@@ -402,13 +402,16 @@ export function checkReachable(reached: ReadonlySet<string>, expected: readonly 
   return expected.filter((path) => !reached.has(path)).map((path) => `crawl: ${path} is not reachable through <a href> from the start page`);
 }
 
-/** Every redirect answers 308 to the expected location. */
-export async function checkRedirects(client: SiteClient, redirects: readonly { from: string; to: string; headers?: Record<string, string> }[]): Promise<string[]> {
+/**
+ * Every redirect answers its status (default 308, a previous slug; 307 for the negotiated redirect of an unprefixed
+ * path) to the expected location.
+ */
+export async function checkRedirects(client: SiteClient, redirects: readonly { from: string; to: string; headers?: Record<string, string>; status?: 307 | 308 }[]): Promise<string[]> {
   const problems: string[] = [];
-  for (const { from, to, headers } of redirects) {
+  for (const { from, to, headers, status = 308 } of redirects) {
     const response = await client.get(from, { headers });
     const location = header(response, 'location');
-    if (response.status !== 308 || location !== to) problems.push(`redirect: ${from} answered ${response.status} to ${location ?? 'nowhere'}, expected 308 to ${to}`);
+    if (response.status !== status || location !== to) problems.push(`redirect: ${from} answered ${response.status} to ${location ?? 'nowhere'}, expected ${status} to ${to}`);
   }
   return problems;
 }

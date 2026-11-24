@@ -1,5 +1,5 @@
 import { aiAgents, defaultAiCrawlers, robotsTxt } from '@fabricatorsltd/tasselli-sveltekit-seo/robots';
-import { alternates, defineRoutes, localizedPath, publicRedirect, routePolicy } from '@fabricatorsltd/tasselli-sveltekit-seo/policy';
+import { alternates, defineRoutes, localizedPath, matchPublicPath, publicRedirect, reroute, routePolicy } from '@fabricatorsltd/tasselli-sveltekit-seo/policy';
 import { sitemapHandler } from '@fabricatorsltd/tasselli-sveltekit-seo/sitemap';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -132,8 +132,11 @@ test('sitemap: parsed, restricted to public URLs, and every hreflang pair recipr
 function site(overrides: Record<string, SiteResponse> = {}): SiteClient {
   const page = (path: string): SiteResponse => {
     const policy = routePolicy(routes, path);
-    const redirect = publicRedirect(routes, { url: new URL(path, origin) });
-    if (redirect) return { status: 308, headers: { location: redirect.headers.get('location')! }, body: '' };
+    // The site has the public routes only: SvelteKit would serve a path with the pattern its rerouted path matches.
+    const url = new URL(path, origin);
+    const route = { id: matchPublicPath(routes, reroute(routes)({ url }) ?? url.pathname)?.route.pattern ?? null };
+    const redirect = publicRedirect(routes, { url, route });
+    if (redirect) return { status: redirect.status, headers: { location: redirect.headers.get('location')! }, body: '' };
     if (policy.visibility !== 'public' || !policy.id) return { status: 404, headers: {}, body: '' };
     const links = routes.routes.map((route) => `<a href="${localizedPath(routes, route.id, policy.locale)}">${route.id}</a>`).join('');
     const set = alternates(routes, policy.id, { origin });
@@ -157,9 +160,10 @@ test('the crawler follows redirects and <a href> links, and reports routes it ca
 
 test('redirects are checked for status and target', async () => {
   const client = site();
-  assert.deepEqual(await checkRedirects(client, [{ from: '/pricing', to: '/en/pricing', headers: {} }, { from: '/de/preisliste', to: '/de/preise' }]), []);
-  const problems = await checkRedirects(client, [{ from: '/de/preisliste', to: '/de/tarife' }, { from: '/en/pricing', to: '/en/pricing' }]);
-  assert.lengthOf(problems, 2);
+  assert.deepEqual(await checkRedirects(client, [{ from: '/pricing', to: '/en/pricing', headers: {}, status: 307 }, { from: '/de/preisliste', to: '/de/preise' }]), []);
+  const problems = await checkRedirects(client, [{ from: '/de/preisliste', to: '/de/tarife' }, { from: '/en/pricing', to: '/en/pricing' }, { from: '/pricing', to: '/en/pricing' }]);
+  assert.lengthOf(problems, 3);
+  assert.include(problems[2], 'answered 307 to /en/pricing, expected 308');
 });
 
 const lighthouse = (overrides: Partial<Record<string, { score: number | null; scoreDisplayMode?: string; numericValue?: number }>> = {}, seo = 1): LighthouseResult => ({
