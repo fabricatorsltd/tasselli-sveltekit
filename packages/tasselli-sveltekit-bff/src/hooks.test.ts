@@ -121,6 +121,26 @@ test('an unprefixed public path is redirected, privately, by the cookie or Accep
   assert.strictEqual(wrongHost.status, 421, 'the host check comes first');
 });
 
+test('a refusal the handle produces is noindex even on a public path: 421 for another host, 503 for a bad configuration', async () => {
+  const routes = defineRoutes({ public: ['/', '/pricing'] });
+  const wrongHost = await run({ routes }, { url: 'https://app.example/pricing', headers: { host: 'evil.example' } }).response;
+  assert.strictEqual(wrongHost.status, 421);
+  assert.strictEqual(wrongHost.headers.get('x-robots-tag'), 'noindex, nofollow');
+  assert.strictEqual(wrongHost.headers.get('cache-control'), 'private, no-store');
+  const before = settings;
+  settings = { ...settings, bffSecret: 'short' };
+  const original = console.error;
+  console.error = () => undefined;
+  try {
+    const broken = await run({ routes }, { url: 'https://app.example/pricing' }).response;
+    assert.strictEqual(broken.status, 503);
+    assert.strictEqual(broken.headers.get('x-robots-tag'), 'noindex, nofollow');
+  } finally {
+    settings = before;
+    console.error = original;
+  }
+});
+
 test('a public response that sets a cookie, and a public error, are never shared', async () => {
   const routes = defineRoutes({ public: ['/'] });
   const original = console.error;

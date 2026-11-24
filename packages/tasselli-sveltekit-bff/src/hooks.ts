@@ -78,6 +78,9 @@ export interface HandleOptions {
   securityHeaders?: Readonly<Record<string, string | null>>;
 }
 
+// Answers the handle produces itself (421, 503, 500) are never indexed, whatever the path: they say nothing about a page.
+const refusalPolicy: RoutePolicy = Object.freeze({ visibility: 'private', route: null, id: null, locale: null, alias: false, rest: '' });
+
 // A redirect from a public path to another is not a private page: it carries no robots directive.
 const redirectPolicy: RoutePolicy = Object.freeze({ visibility: 'public', route: null, id: null, locale: null, alias: false, rest: '' });
 
@@ -172,13 +175,13 @@ export function createHandle(options: HandleOptions): Handle {
       const answer = isApi(event.url.pathname)
         ? errorResponse(new AppError(failure.code, failure.status), event)
         : new Response(errorPage(503, traceId), { status: 503, headers: { 'content-type': 'text/html; charset=utf-8' } });
-      return finish(event, policy, answer);
+      return finish(event, refusalPolicy, answer);
     }
 
     // Sub-requests (event.fetch from a load) are built by SvelteKit itself and carry no Host header.
     const host = options.hostCheck === 'url' ? new URL(event.request.url).host : event.request.headers.get('host');
     if (!event.isSubRequest && host !== new URL(settings.publicOrigin).host) {
-      return finish(event, policy, new Response(null, { status: 421 }));
+      return finish(event, refusalPolicy, new Response(null, { status: 421 }));
     }
 
     if (routes.locales && (policy.visibility === 'private' || policy.alias)) {
@@ -210,7 +213,7 @@ export function createHandle(options: HandleOptions): Handle {
         const answer = isApi(event.url.pathname)
           ? errorResponse(failure, event)
           : new Response(errorPage(500, traceId), { status: 500, headers: { 'content-type': 'text/html; charset=utf-8' } });
-        return finish(event, policy, answer);
+        return finish(event, refusalPolicy, answer);
       }
       locals.presentation = presentation;
       let markup: PageMarkup | undefined;
@@ -239,7 +242,7 @@ export function createHandle(options: HandleOptions): Handle {
         const answer = isApi(event.url.pathname)
           ? errorResponse(failure, event)
           : new Response(errorPage(500, traceId), { status: 500, headers: { 'content-type': 'text/html; charset=utf-8' } });
-        return finish(event, policy, answer);
+        return finish(event, refusalPolicy, answer);
       }
       // The middleware answers some requests itself (a locale redirect); they get the same headers.
       return rendered ? response : finish(event, policy, response);
