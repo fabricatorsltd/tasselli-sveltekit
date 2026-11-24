@@ -1,5 +1,5 @@
 import { readFileSync, unlinkSync } from 'node:fs';
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 // One process per directory: a dev server per checkout, or the single process allowed to own a file-based store.
@@ -14,9 +14,10 @@ export interface InstanceOptions {
    */
   replaceStale?: boolean;
   /**
-   * Release the lock on SIGINT and SIGTERM. Node runs no exit handlers when a signal ends the process, so without
-   * this Ctrl+C leaves a stale lock. When nothing else handles the signal, it is raised again after the release, so
-   * the process still ends. Defaults to true.
+   * For SIGINT and SIGTERM that nothing else handles: release the lock and raise the signal again, so the process ends
+   * at once as it would have, without a stale lock (Node runs no exit handlers when a signal ends the process). When
+   * the host or a tool handles the signal, the lock is left alone: the host's shutdown path calls the release
+   * function after its own cleanup, so the lock never disappears while the process still writes. Defaults to true.
    */
   releaseOnSignals?: boolean;
 }
@@ -49,11 +50,15 @@ export async function acquireInstance(directory: string, options: InstanceOption
       };
       process.once('exit', releaseOnExit);
       const signals: NodeJS.Signals[] = options.releaseOnSignals === false ? [] : ['SIGINT', 'SIGTERM'];
+      // Handlers registered before the lock (Node removes a once handler before calling it, so they cannot be counted
+      // when the signal arrives) and after it both mean someone else owns the shutdown.
+      const othersAtInstall = new Map(signals.map((signal) => [signal, process.listenerCount(signal)]));
       const onSignal = (signal: NodeJS.Signals) => {
+        const othersNow = process.listenerCount(signal) - 1;
+        if ((othersAtInstall.get(signal) ?? 0) > 0 || othersNow > 0) return;
         releaseOnExit();
         for (const name of signals) process.off(name, onSignal);
-        // Alone, the handler would swallow the signal; raise it again so the default action ends the process.
-        if (process.listenerCount(signal) === 0) process.kill(process.pid, signal);
+        process.kill(process.pid, signal);
       };
       for (const signal of signals) process.on(signal, onSignal);
       return async () => {
@@ -78,9 +83,21 @@ export async function acquireInstance(directory: string, options: InstanceOption
         if ((failure as NodeJS.ErrnoException).code === 'EPERM') throw new InstanceLockError('held', `Process ${pid} already owns ${directory}.`);
         if ((failure as NodeJS.ErrnoException).code !== 'ESRCH') throw failure;
         if (options.replaceStale && attempt === 0) {
-          // Removed only if it still names the stale process, so a lock another process just took is kept.
-          if ((await readFile(path, 'utf8').catch(() => '')) === content) await unlink(path).catch(() => undefined);
-          continue;
+          // Moved aside atomically, then checked: only the stale lock is discarded. A fresh lock another process took
+          // in the meantime is put back, and this attempt reports it as held.
+          const aside = `${path}.stale-${process.pid}-${Date.now()}`;
+          try {
+            await rename(path, aside);
+          } catch {
+            continue;
+          }
+          if ((await readFile(aside, 'utf8').catch(() => '')) === content) {
+            await unlink(aside).catch(() => undefined);
+            continue;
+          }
+          await link(aside, path).catch(() => undefined);
+          await unlink(aside).catch(() => undefined);
+          throw new InstanceLockError('held', `Another process took ${directory} while its stale lock was replaced.`);
         }
         throw new InstanceLockError('stale', `Stale instance lock ${path} (process ${pid} is gone); verify and remove it before restarting.`);
       }

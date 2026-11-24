@@ -66,18 +66,41 @@ test('the lock is released on SIGINT and SIGTERM unless turned off, and a second
   await quiet();
 });
 
-test('a child process killed with SIGINT leaves no lock behind', async () => {
-  directory = await mkdtemp(join(tmpdir(), 'kit-instance-'));
-  const module = new URL('./instance.ts', import.meta.url).href;
-  // Node strips TypeScript by default from 22.18; 22.17 needs the flag.
+function lockScript(module: string, directory: string, before: string, after = '') {
+  return `const { acquireInstance } = await import(${JSON.stringify(module)}); ${before} const release = await acquireInstance(${JSON.stringify(directory)}); ${after} console.log('locked'); setInterval(() => {}, 1000);`;
+}
+
+async function runChild(script: string, signal: NodeJS.Signals) {
   const [major, minor] = process.versions.node.split('.').map(Number) as [number, number];
   const strip = major === 22 && minor < 18 ? ['--experimental-strip-types'] : [];
-  const child = spawn(process.execPath, [...strip, '--input-type=module', '-e', `const { acquireInstance } = await import(${JSON.stringify(module)}); await acquireInstance(${JSON.stringify(directory)}); console.log('locked'); setInterval(() => {}, 1000);`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const child = spawn(process.execPath, [...strip, '--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'inherit'] });
+  let output = '';
+  child.stdout.on('data', (chunk) => (output += chunk));
   await new Promise<void>((resolve) => child.stdout.once('data', () => resolve()));
-  child.kill('SIGINT');
-  const [code, signal] = (await once(child, 'exit')) as [number | null, string | null];
-  assert.strictEqual(signal, 'SIGINT', 'the process still ends by the signal');
-  assert.strictEqual(code, null);
+  child.kill(signal);
+  const [code, endedBy] = (await once(child, 'exit')) as [number | null, string | null];
+  return { code, endedBy, output };
+}
+
+test('a host that handles the signal keeps the lock until its own shutdown releases it', async () => {
+  directory = await mkdtemp(join(tmpdir(), 'kit-instance-'));
+  const module = new URL('./instance.ts', import.meta.url).href;
+  const lock = join(directory, 'instance.lock');
+  // A once handler registered before the lock, as Vite registers its SIGTERM handler.
+  const before = `const { existsSync } = await import('node:fs'); process.once('SIGTERM', () => { console.log(' held=' + existsSync(${JSON.stringify(lock)})); setTimeout(() => process.exit(3), 50); });`;
+  const result = await runChild(lockScript(module, directory, before), 'SIGTERM');
+  assert.strictEqual(result.code, 3, 'the host decided how the process ends');
+  assert.include(result.output, 'held=true', 'the lock was still there during the host shutdown');
+  const left = await readFile(lock, 'utf8').then(() => true, () => false);
+  assert.isFalse(left, 'process.exit released it');
+});
+
+test('a child process killed with SIGINT that nothing else handles leaves no lock behind', async () => {
+  directory = await mkdtemp(join(tmpdir(), 'kit-instance-'));
+  const module = new URL('./instance.ts', import.meta.url).href;
+  const result = await runChild(lockScript(module, directory, ''), 'SIGINT');
+  assert.strictEqual(result.endedBy, 'SIGINT', 'the process still ends by the signal');
+  assert.strictEqual(result.code, null);
   const left = await readFile(join(directory, 'instance.lock'), 'utf8').then(() => true, () => false);
   assert.isFalse(left, 'the lock file is gone');
 });
