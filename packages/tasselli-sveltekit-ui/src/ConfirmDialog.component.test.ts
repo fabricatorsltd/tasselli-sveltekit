@@ -20,6 +20,12 @@ const shifted = async (user: ReturnType<typeof userEvent.setup>, run: () => Prom
   await run();
   await user.keyboard('{/Shift}');
 };
+// jsdom clicks are untrusted, and an untrusted click never skips: the skip flows here use Shift+Enter. A real
+// Shift+click is proven in Chromium by fixtures/ui-site.
+const skip = async (user: ReturnType<typeof userEvent.setup>, trigger: HTMLElement) => {
+  trigger.focus();
+  await user.keyboard('{Shift>}{Enter}{/Shift}');
+};
 
 describe('ConfirmDialog: the default', () => {
   it('opens the dialog on a click, labelled and described, and focuses into it', async () => {
@@ -135,13 +141,32 @@ describe('ConfirmDialog: shiftSkip on', () => {
     expect(action).not.toHaveBeenCalled();
   });
 
-  it('runs the action at once on Shift+click, without a dialog', async () => {
+  it('runs the action at once on a skip, without a dialog, and reports the result', async () => {
     const onDone = vi.fn();
     const { user, trigger, action } = mount({ shiftSkip: true, onDone });
-    await shifted(user, () => user.click(trigger));
+    await skip(user, trigger);
     await waitFor(() => expect(onDone).toHaveBeenCalledWith('result'));
     expect(action).toHaveBeenCalledTimes(1);
     expect(dialogOf()).toBeNull();
+  });
+
+  it('opens the dialog for a Shift+click a script dispatches', async () => {
+    const { trigger, action } = mount({ shiftSkip: true });
+    await fireEvent.click(trigger, { shiftKey: true, detail: 1 });
+    expect(dialogOf()).not.toBeNull();
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it('takes a key press again after the skip key was released away from the trigger', async () => {
+    const { user, trigger, action } = mount({ shiftSkip: true });
+    trigger.focus();
+    await fireEvent.keyDown(trigger, { key: ' ', shiftKey: true });
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+    trigger.blur();
+    trigger.focus();
+    await user.keyboard('[Space]');
+    expect(dialogOf()).not.toBeNull();
+    expect(action).toHaveBeenCalledTimes(1);
   });
 
   it('opens the dialog on a plain Enter and a plain Space', async () => {
@@ -174,6 +199,16 @@ describe('ConfirmDialog: shiftSkip on', () => {
     await user.keyboard('{Shift>}[Space]{/Shift}');
     await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
     expect(dialogOf()).toBeNull();
+  });
+
+  it('ignores a repeated Enter on the trigger, so a held key opens the dialog once', async () => {
+    const { trigger, action } = mount({});
+    trigger.focus();
+    const repeated = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true });
+    trigger.dispatchEvent(repeated);
+    expect(repeated.defaultPrevented).toBe(true);
+    expect(dialogOf()).toBeNull();
+    expect(action).not.toHaveBeenCalled();
   });
 
   it('runs once for a held, repeating key', async () => {
@@ -262,7 +297,7 @@ describe('ConfirmDialog: step-up wins', () => {
     const stepUp = vi.fn(async () => true);
     const onDone = vi.fn();
     const { user, trigger } = mount({ shiftSkip: true, action, stepUp, onDone });
-    await shifted(user, () => user.click(trigger));
+    await skip(user, trigger);
     await waitFor(() => expect(onDone).toHaveBeenCalledWith('later'));
     expect(stepUp).toHaveBeenCalledWith({ error: refusal });
     expect(action).toHaveBeenCalledTimes(2);
@@ -274,7 +309,7 @@ describe('ConfirmDialog: step-up wins', () => {
     const stepUp = vi.fn(async () => true);
     const onDone = vi.fn();
     const { user, trigger } = mount({ shiftSkip: true, action, onDone }, { stepUp });
-    await shifted(user, () => user.click(trigger));
+    await skip(user, trigger);
     await waitFor(() => expect(onDone).toHaveBeenCalled());
     expect(stepUp).toHaveBeenCalledTimes(1);
   });
@@ -282,7 +317,7 @@ describe('ConfirmDialog: step-up wins', () => {
   it('opens the dialog with the step-up message when the person does not verify', async () => {
     const action = vi.fn().mockRejectedValue(refusal);
     const { user, trigger } = mount({ shiftSkip: true, action, stepUp: async () => false });
-    await shifted(user, () => user.click(trigger));
+    await skip(user, trigger);
     const dialog = await screen.findByRole('alertdialog');
     expect(within(dialog).getByRole('alert').textContent).toBe('Verify your identity to continue.');
   });
@@ -290,7 +325,7 @@ describe('ConfirmDialog: step-up wins', () => {
   it('opens the dialog with the step-up message when no handler exists, never failing silently', async () => {
     const action = vi.fn().mockRejectedValue(refusal);
     const { user, trigger } = mount({ shiftSkip: true, action });
-    await shifted(user, () => user.click(trigger));
+    await skip(user, trigger);
     const dialog = await screen.findByRole('alertdialog');
     expect(within(dialog).getByRole('alert').textContent).toBe('Verify your identity to continue.');
     expect(action).toHaveBeenCalledTimes(1);
@@ -312,9 +347,12 @@ describe('ConfirmDialog: failures are never silent', () => {
   it('opens the dialog with the mapped message after a failed skip', async () => {
     const failure = new Error('db down');
     const { user, trigger } = mount({ shiftSkip: true, action: () => Promise.reject(failure) }, { errorMessage: (error) => (error === failure ? 'Could not delete it.' : undefined) });
-    await shifted(user, () => user.click(trigger));
+    await skip(user, trigger);
     const dialog = await screen.findByRole('alertdialog');
-    expect(within(dialog).getByRole('alert').textContent).toBe('Could not delete it.');
+    const alert = within(dialog).getByRole('alert');
+    expect(alert.textContent).toBe('Could not delete it.');
+    // The dialog and its message appear together: the message is part of the description read on open.
+    expect(dialog.getAttribute('aria-describedby')?.split(' ')).toContain(alert.id);
   });
 
   it('shows the generic message for an unrecognized error and never the raw one', async () => {
@@ -341,7 +379,7 @@ describe('ConfirmDialog: failures are never silent', () => {
     const failure = new Error('x');
     const onError = vi.fn();
     const { user, trigger } = mount({ shiftSkip: true, action: () => Promise.reject(failure), onError });
-    await shifted(user, () => user.click(trigger));
+    await skip(user, trigger);
     await waitFor(() => expect(onError).toHaveBeenCalledWith(failure));
     expect(dialogOf()).toBeNull();
   });

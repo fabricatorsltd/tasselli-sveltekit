@@ -14,6 +14,8 @@ export interface DialogProps {
   open?: boolean;
   title: string;
   description?: string;
+  /** More ids that describe the dialog, after the description, for example a message shown in the body. */
+  describedby?: string;
   /** `alertdialog` for an interruption that needs an answer (the confirmation dialog uses it). Default `dialog`. */
   role?: 'dialog' | 'alertdialog';
   /** Escape and a click on the backdrop close the dialog. Default true. A blocking dialog needs its own buttons. */

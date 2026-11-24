@@ -20,6 +20,25 @@ describe('Dialog', () => {
     expect(document.getElementById(dialog.getAttribute('aria-describedby')!)?.textContent).toBe('Pick a new name.');
   });
 
+  it('adds the ids of describedby after the description', async () => {
+    render(DialogHost, { props: { open: true, describedby: 'extra' } });
+    const dialog = await screen.findByRole('dialog', { name: 'Rename' });
+    const ids = dialog.getAttribute('aria-describedby')!.split(' ');
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).toBe('extra');
+  });
+
+  it('ignores a repeated Enter or Space on a button inside, and leaves text entry alone', async () => {
+    render(DialogHost, { props: { open: true } });
+    const button = await screen.findByRole('button', { name: 'Inside' });
+    const held = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true });
+    button.dispatchEvent(held);
+    expect(held.defaultPrevented).toBe(true);
+    const typing = new KeyboardEvent('keydown', { key: ' ', repeat: true, bubbles: true, cancelable: true });
+    screen.getByLabelText('Name').dispatchEvent(typing);
+    expect(typing.defaultPrevented).toBe(false);
+  });
+
   it('can be an alertdialog', async () => {
     render(DialogHost, { props: { open: true, role: 'alertdialog' } });
     expect(await screen.findByRole('alertdialog', { name: 'Rename' })).toBeTruthy();

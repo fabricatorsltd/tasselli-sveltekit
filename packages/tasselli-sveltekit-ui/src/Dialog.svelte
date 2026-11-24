@@ -14,6 +14,7 @@
     open = $bindable(false),
     title,
     description,
+    describedby,
     role = 'dialog',
     dismissible = true,
     closeButton,
@@ -35,6 +36,7 @@
   let backdropPress = false;
 
   const showClose = $derived(closeButton ?? dismissible);
+  const describedbyIds = $derived([description ? `${id}-description` : undefined, describedby].filter(Boolean).join(' ') || undefined);
 
   export function show() {
     open = true;
@@ -104,7 +106,16 @@
 
   function keydown(event: KeyboardEvent) {
     if (event.key === 'Escape' && !dismissible) event.preventDefault();
+    else if (event.repeat && (event.key === 'Enter' || event.key === ' ') && pressable(event.target)) event.preventDefault();
     else if (element) wrapTab(event, element);
+  }
+
+  // A held Enter or Space repeats; on a button only the first press counts. Text entry keeps its own repeat.
+  function pressable(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    if (target.localName === 'button' || target.localName === 'a' || target.localName === 'summary') return true;
+    if (target instanceof HTMLInputElement) return ['button', 'submit', 'reset', 'checkbox', 'radio', 'image'].includes(target.type);
+    return ['button', 'link', 'checkbox', 'radio', 'switch', 'menuitem', 'tab', 'option'].includes(target.getAttribute('role') ?? '');
   }
 
   function press(event: PointerEvent) {
@@ -125,7 +136,7 @@
   {role}
   aria-modal="true"
   aria-labelledby="{id}-title"
-  aria-describedby={description ? `${id}-description` : undefined}
+  aria-describedby={describedbyIds}
   tabindex="-1"
   onclose={closed}
   oncancel={cancelled}

@@ -23,6 +23,7 @@ export interface ConfirmTriggerProps {
   title: string | undefined;
   onpointerdown: (event: PointerEvent) => void;
   onclick: (event: MouseEvent) => void;
+  onblur: (event: FocusEvent) => void;
   onkeydown: (event: KeyboardEvent) => void;
   onkeyup: (event: KeyboardEvent) => void;
 }

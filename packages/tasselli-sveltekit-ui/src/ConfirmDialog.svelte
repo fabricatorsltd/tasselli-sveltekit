@@ -43,6 +43,8 @@
   let hintHidden = $state(false);
   let pointerType: string | undefined;
   let consumedKey: string | undefined;
+  // Enter or Space pressed on the trigger and not released yet: the dialog it opens ignores the click it may still cause.
+  let heldKey: string | undefined;
 
   // A typed confirmation is never skipped, whatever a JavaScript caller passes.
   const skipping = $derived(shiftSkip === true && !typed);
@@ -56,6 +58,7 @@
   }
 
   function begin() {
+    consumedKey = undefined;
     failure = undefined;
     phrase = '';
     open = true;
@@ -107,10 +110,27 @@
       }
       const type = pointerType;
       pointerType = undefined;
-      press(event.detail === 0 ? 'keyboard' : 'pointer', event.shiftKey, type);
+      const source: ActivationSource = event.detail === 0 ? 'keyboard' : 'pointer';
+      // A click a script dispatches is never a skip.
+      const shiftKey = event.shiftKey && event.isTrusted;
+      // The second click of a Shift double click is not a second skip.
+      if (event.detail > 1 && activation({ shiftSkip: skipping, typed: !!typed, requiresStepUp, shiftKey, source, pointerType: type }) === 'run') return;
+      press(source, shiftKey, type);
+    },
+    onblur: () => {
+      // A key released after focus left never reaches the trigger's keyup.
+      consumedKey = undefined;
     },
     onkeydown: (event) => {
       if (event.key === 'Escape') hintHidden = true;
+      if (event.key === 'Enter' || event.key === ' ') {
+        // A held key repeats: only its first press counts, so it cannot open, confirm and reopen in a loop.
+        if (event.repeat) {
+          event.preventDefault();
+          return;
+        }
+        heldKey = event.key;
+      }
       if (!isSkipKey(event)) return;
       // The browser's own activation could be a click without Shift (Safari), so a skip is decided here.
       if (activation({ shiftSkip: skipping, typed: !!typed, requiresStepUp, shiftKey: true, source: 'keyboard' }) !== 'run') return;
@@ -120,6 +140,7 @@
       press('keyboard', true);
     },
     onkeyup: (event) => {
+      if (event.key === heldKey) heldKey = undefined;
       if (consumedKey === undefined || event.key !== consumedKey) return;
       event.preventDefault();
       // An engine that still sends the activation click does so right after this handler returns, in the same task.
@@ -143,7 +164,9 @@
   {/if}
 </span>
 
-<Dialog bind:open {title} {description} role="alertdialog" dismissible={!pending} closeButton={!pending} initialFocus={initial} {returnFocus} class={dialogClass}>
+<svelte:window onkeyup={(event) => event.key === heldKey && (heldKey = undefined)} onblur={() => (heldKey = undefined)} />
+
+<Dialog bind:open {title} {description} describedby="{id}-error" role="alertdialog" dismissible={!pending} closeButton={!pending} initialFocus={initial} {returnFocus} class={dialogClass}>
   {#if typed}
     <Field
       label={typed.label ?? ui.t('kit.confirm.typed_label', { phrase: typed.phrase })}
@@ -156,17 +179,26 @@
       onkeydown={(event) => {
         if (event.key === 'Enter') {
           event.preventDefault();
-          if (typedOk) void execute(true);
+          if (typedOk && !event.repeat) void execute(true);
         }
       }}
     />
   {/if}
   {#if children}{@render children()}{/if}
-  <p class="kit-confirm__error" role="alert">{errorText}</p>
+  <p id="{id}-error" class="kit-confirm__error" role="alert">{errorText}</p>
   <p class="kit-confirm__status" role="status">{pending ? ui.t('kit.confirm.working') : ''}</p>
   {#snippet footer()}
     <Button data-kit-cancel aria-disabled={pending} onclick={() => !pending && (open = false)}>{cancelLabel ?? ui.t('kit.confirm.cancel')}</Button>
-    <Button data-kit-confirm tone={tone === 'danger' ? 'danger' : 'primary'} aria-disabled={pending || !typedOk} onclick={() => typedOk && void execute(true)}>{confirmLabel ?? ui.t('kit.confirm.confirm')}</Button>
+    <Button
+      data-kit-confirm
+      tone={tone === 'danger' ? 'danger' : 'primary'}
+      aria-disabled={pending || !typedOk}
+      onclick={(event: MouseEvent) => {
+        // Confirm takes a press that started in the dialog, not the click of a key still held from the trigger.
+        if (event.detail === 0 && heldKey !== undefined) return;
+        if (typedOk) void execute(true);
+      }}
+    >{confirmLabel ?? ui.t('kit.confirm.confirm')}</Button>
   {/snippet}
 </Dialog>
 
@@ -189,7 +221,9 @@
     font-family: var(--kit-font-family);
     font-size: var(--kit-font-size-small);
     line-height: var(--kit-line-height);
-    white-space: nowrap;
+    inline-size: max-content;
+    max-inline-size: min(16rem, calc(100vw - 2 * var(--kit-space-4)));
+    overflow-wrap: anywhere;
     box-shadow: var(--kit-shadow-raised);
     visibility: hidden;
     opacity: 0;
@@ -197,18 +231,30 @@
       opacity var(--kit-duration) var(--kit-easing),
       visibility var(--kit-duration) var(--kit-easing);
   }
-  .kit-confirm:hover > .kit-confirm__hint:not(.kit-confirm__hint--hidden),
-  .kit-confirm:focus-within > .kit-confirm__hint:not(.kit-confirm__hint--hidden) {
+  /* Shown to a keyboard (focus-visible) and to a pointer that hovers; a touch-only device has no Shift to hold. */
+  .kit-confirm:has(:global(:focus-visible)) > .kit-confirm__hint:not(.kit-confirm__hint--hidden) {
     visibility: visible;
     opacity: 1;
+  }
+  @media (hover: hover) {
+    .kit-confirm:hover > .kit-confirm__hint:not(.kit-confirm__hint--hidden) {
+      visibility: visible;
+      opacity: 1;
+    }
   }
   .kit-confirm__error {
     margin: var(--kit-space-3) 0 0;
     color: var(--kit-color-error);
   }
+  /* An empty live region stays in the accessibility tree, so the text that arrives later is announced. */
   .kit-confirm__error:empty,
   .kit-confirm__status:empty {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   .kit-confirm__status {
     margin: var(--kit-space-3) 0 0;
