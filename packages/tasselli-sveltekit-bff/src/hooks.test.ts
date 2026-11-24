@@ -51,20 +51,20 @@ test('pages get presentation, robots, security and trace headers, and the page p
 
 test('public routes carry no robots restriction and keep their own caching', async () => {
   const routes = defineRoutes({ public: ['/', '/cached'] });
-  const plain = await run({ routes }, {}).response;
+  const plain = await run({ routes }, { routeId: '/' }).response;
   assert.isNull(plain.headers.get('x-robots-tag'));
   assert.strictEqual(plain.headers.get('cache-control'), 'private, max-age=60', 'a short private cache unless the route sets its own');
   assert.notInclude(await plain.text(), 'name="robots"');
-  const cached = await run({ routes }, { url: 'https://app.example/cached' }, () => new Response('x', { headers: { 'cache-control': 'public, max-age=60' } })).response;
+  const cached = await run({ routes }, { url: 'https://app.example/cached', routeId: '/(public)/cached' }, () => new Response('x', { headers: { 'cache-control': 'public, max-age=60' } })).response;
   assert.strictEqual(cached.headers.get('cache-control'), 'public, max-age=60');
-  const forced = await run({ routes }, { url: 'https://app.example/account' }, () => new Response('x', { headers: { 'cache-control': 'public, max-age=60' } })).response;
+  const forced = await run({ routes }, { url: 'https://app.example/account', routeId: '/account' }, () => new Response('x', { headers: { 'cache-control': 'public, max-age=60' } })).response;
   assert.strictEqual(forced.headers.get('cache-control'), 'private, no-store', 'a private route is never stored');
 });
 
 test('a public page depends on its URL alone: no cookie is read, nothing varies on a cookie, the locale is the prefix', async () => {
   const routes = defineRoutes({ public: ['/', { id: 'pricing', path: '/pricing', slug: { en: 'pricing', de: 'preise' } }], localized: { locales: ['en', 'de'] } });
   const visitor = { cookies: { tz: 'Europe/Berlin', PARAGLIDE_LOCALE: 'de' }, headers: { 'accept-language': 'de' } };
-  const { response, event } = run({ routes }, { url: 'https://app.example/en/pricing', ...visitor });
+  const { response, event } = run({ routes }, { url: 'https://app.example/en/pricing', routeId: '/pricing', ...visitor });
   const answer = await response;
   assert.strictEqual(await answer.text(), '<html lang="en" data-timezone="UTC" ><head></head></html>');
   assert.deepEqual((event.locals as { presentation: unknown }).presentation, { locale: 'en', timeZone: 'UTC', origin: { locale: 'ui', timeZone: 'fallback' } });
@@ -72,18 +72,18 @@ test('a public page depends on its URL alone: no cookie is read, nothing varies 
   assert.isNull(answer.headers.get('vary'), 'no Cookie or Accept-Language key');
   assert.isNull(answer.headers.get('x-robots-tag'));
   assert.strictEqual(answer.headers.get('cache-control'), 'private, max-age=60');
-  const custom = await run({ routes, publicCacheControl: 'private, max-age=300' }, { url: 'https://app.example/de/preise' }).response;
+  const custom = await run({ routes, publicCacheControl: 'private, max-age=300' }, { url: 'https://app.example/de/preise', routeId: '/pricing' }).response;
   assert.strictEqual(custom.headers.get('cache-control'), 'private, max-age=300');
   assert.strictEqual(custom.headers.get('content-language'), 'de');
   // A private page of the same product still varies on both.
-  const login = await run({ routes }, { url: 'https://app.example/login', ...visitor }).response;
+  const login = await run({ routes }, { url: 'https://app.example/login', routeId: '/login', ...visitor }).response;
   assert.strictEqual(login.headers.get('vary'), 'Cookie, Accept-Language');
   assert.strictEqual(login.headers.get('content-language'), 'de');
 });
 
 test('no cookie is read for a public page, even without Paraglide; a private page reads both', async () => {
   const cookiesRead = async (routes: ReturnType<typeof defineRoutes>) => {
-    const event = requestEvent({ url: 'https://app.example/', cookies: { PARAGLIDE_LOCALE: 'de', tz: 'Asia/Tokyo' } });
+    const event = requestEvent({ url: 'https://app.example/', routeId: '/', cookies: { PARAGLIDE_LOCALE: 'de', tz: 'Asia/Tokyo' } });
     const reads: string[] = [];
     const get = event.cookies.get.bind(event.cookies);
     event.cookies.get = (name: string, opts?: Parameters<typeof get>[1]) => (reads.push(name), get(name, opts));
@@ -94,7 +94,7 @@ test('no cookie is read for a public page, even without Paraglide; a private pag
   assert.deepEqual(await cookiesRead(defineRoutes()), ['PARAGLIDE_LOCALE', 'tz']);
 });
 
-test('an unprefixed public path is redirected, privately, by the cookie or Accept-Language; a previous slug by the current one', async () => {
+test('an unprefixed public path is redirected, temporarily and privately, by the cookie or Accept-Language; a previous slug by the current one', async () => {
   const routes = defineRoutes({
     public: ['/', { id: 'pricing', path: '/pricing', slug: { en: 'pricing', de: 'preise' }, aliases: { de: 'preisliste' } }],
     localized: { locales: ['en', 'de'] },
@@ -102,18 +102,18 @@ test('an unprefixed public path is redirected, privately, by the cookie or Accep
   let resolved = false;
   const ask = (path: string, init: TestRequestEventInit = {}) =>
     run({ routes }, { url: `https://app.example${path}`, ...init }, () => ((resolved = true), new Response('x'))).response;
-  const unprefixed = await ask('/pricing?a=1', { headers: { 'accept-language': 'de' } });
-  assert.deepEqual([unprefixed.status, unprefixed.headers.get('location')], [308, '/de/preise?a=1']);
-  assert.strictEqual(unprefixed.headers.get('cache-control'), 'private');
+  const unprefixed = await ask('/pricing?a=1', { routeId: '/pricing', headers: { 'accept-language': 'de' } });
+  assert.deepEqual([unprefixed.status, unprefixed.headers.get('location')], [307, '/de/preise?a=1']);
+  assert.strictEqual(unprefixed.headers.get('cache-control'), 'private, no-cache');
   assert.strictEqual(unprefixed.headers.get('vary'), 'Accept-Language, Cookie');
   assert.isNull(unprefixed.headers.get('x-robots-tag'), 'a redirect between public URLs is not noindex');
   assert.match(unprefixed.headers.get('x-trace-id') ?? '', /^[0-9a-f]{32}$/);
-  assert.strictEqual((await ask('/', { cookies: { PARAGLIDE_LOCALE: 'de' }, headers: { 'accept-language': 'en' } })).headers.get('location'), '/de');
-  const alias = await ask('/de/preisliste');
+  assert.strictEqual((await ask('/', { routeId: '/', cookies: { PARAGLIDE_LOCALE: 'de' }, headers: { 'accept-language': 'en' } })).headers.get('location'), '/de');
+  const alias = await ask('/de/preisliste', { routeId: '/pricing' });
   assert.deepEqual([alias.status, alias.headers.get('location'), alias.headers.get('cache-control')], [308, '/de/preise', 'public, max-age=3600']);
   assert.isFalse(resolved, 'the page was never rendered');
   // Not a public path: rendered, private.
-  const login = await ask('/login');
+  const login = await ask('/login', { routeId: '/login' });
   assert.isTrue(resolved);
   assert.strictEqual(login.status, 200);
   assert.strictEqual(login.headers.get('x-robots-tag'), 'noindex, nofollow');
@@ -147,14 +147,14 @@ test('a public response that sets a cookie, and a public error, are never shared
   const logged: string[] = [];
   console.error = (message: string) => void logged.push(String(message));
   try {
-    const leaky = await run({ routes }, {}, () => new Response('x', { headers: { 'set-cookie': 'a=b', 'cache-control': 'public, max-age=60' } })).response;
+    const leaky = await run({ routes }, { routeId: '/' }, () => new Response('x', { headers: { 'set-cookie': 'a=b', 'cache-control': 'public, max-age=60' } })).response;
     assert.strictEqual(leaky.headers.get('cache-control'), 'private, no-store');
     assert.include(leaky.headers.get('vary') ?? '', 'Cookie');
     assert.match(logged.join('\n'), /A public route set a cookie: \//);
   } finally {
     console.error = original;
   }
-  const missing = await run({ routes }, {}, () => new Response('x', { status: 404, headers: { 'cache-control': 'public, max-age=60' } })).response;
+  const missing = await run({ routes }, { routeId: '/' }, () => new Response('x', { status: 404, headers: { 'cache-control': 'public, max-age=60' } })).response;
   assert.strictEqual(missing.headers.get('cache-control'), 'private, no-store');
 });
 
@@ -295,6 +295,125 @@ test('handleError: every error carries the trace id; unexpected ones are logged 
     const app = handleError({ kind: 'app', error: { status: 409, message: 'Locked', id: 'order-7' }, event } as never) as unknown as Record<string, unknown>;
     assert.deepEqual([app.id, app.traceId, app.message], ['order-7', '4bf92f3577b34da6a3ce929d0e0e4736', 'Locked'], 'a product id is kept');
     assert.strictEqual(logs.length, 1, 'expected errors are not logged');
+  } finally {
+    console.error = original;
+  }
+});
+
+test('a public URL served by another route is private: no public presentation, noindex, no-store, Vary', async () => {
+  const routes = defineRoutes({ public: ['/', { id: 'post', path: '/blog/[slug]' }, '/items/[id=int]'], localized: { locales: ['en', 'de'] } });
+  const visitor = { cookies: { tz: 'Europe/Berlin', PARAGLIDE_LOCALE: 'de' }, headers: { 'accept-language': 'de' } };
+  let markupVisibility: string | undefined;
+  const options = { routes, pageMarkup: (_event: RequestEvent, context: { visibility: string }) => ((markupVisibility = context.visibility), undefined) };
+  // reroute maps /en/blog/new to /blog/new, which SvelteKit serves with the private route.
+  const draft = await run(options, { url: 'https://app.example/en/blog/new', routeId: '/blog/new', ...visitor }).response;
+  assert.strictEqual(draft.headers.get('x-robots-tag'), 'noindex, nofollow');
+  assert.strictEqual(draft.headers.get('cache-control'), 'private, no-store');
+  assert.strictEqual(draft.headers.get('vary'), 'Cookie, Accept-Language');
+  assert.strictEqual(draft.headers.get('x-resolved-timezone'), 'Europe/Berlin', 'the visitor presentation of a private page');
+  assert.include(await draft.text(), 'name="robots"');
+  assert.strictEqual(markupVisibility, 'private');
+  const post = await run(options, { url: 'https://app.example/en/blog/first', routeId: '/(public)/blog/[slug]', ...visitor }).response;
+  assert.isNull(post.headers.get('x-robots-tag'));
+  assert.strictEqual(markupVisibility, 'public');
+  // The int matcher refused abc: no route, a 404 that is private.
+  const item = await run({ routes }, { url: 'https://app.example/en/items/abc', routeId: null }, () => new Response('x', { status: 404 })).response;
+  assert.strictEqual(item.headers.get('x-robots-tag'), 'noindex, nofollow');
+});
+
+test('an unprefixed path served by a private route is rendered, not redirected', async () => {
+  const blog = defineRoutes({ public: ['/', { id: 'post', path: '/blog/[slug]' }], localized: { locales: ['en', 'de'] } });
+  const cms = defineRoutes({ public: ['/', '/[page]'], localized: { locales: ['en', 'de'] } });
+  const cases: [ReturnType<typeof defineRoutes>, string, string | null][] = [
+    [blog, '/blog/new', '/blog/new'],
+    [cms, '/login', '/login'],
+    [cms, '/account', '/(app)/account'],
+    [cms, '/health', '/health'],
+    [cms, '/unknown/deep', null],
+  ];
+  for (const [routes, path, routeId] of cases) {
+    const answer = await run({ routes }, { url: `https://app.example${path}`, routeId }, () => new Response('x')).response;
+    assert.strictEqual(answer.status, 200, path);
+    assert.isNull(answer.headers.get('location'), path);
+    assert.strictEqual(answer.headers.get('x-robots-tag'), 'noindex, nofollow', path);
+  }
+  const page = await run({ routes: cms }, { url: 'https://app.example/about', routeId: '/(site)/[page]' }).response;
+  assert.deepEqual([page.status, page.headers.get('location')], [307, '/en/about']);
+});
+
+test('pageMarkup on a public route sees the URL and the presentation, nothing from the visitor', async () => {
+  const routes = defineRoutes({ public: ['/'] });
+  let seen: RequestEvent | undefined;
+  const failures: string[] = [];
+  const pageMarkup = (event: RequestEvent) => {
+    seen = event;
+    for (const use of [() => event.getClientAddress(), () => event.fetch('/x'), () => event.setHeaders({ a: 'b' }), () => event.cookies.set('a', 'b', { path: '/' })]) {
+      try {
+        use();
+      } catch (error) {
+        failures.push((error as Error).message);
+      }
+    }
+    return { attributes: `data-a11y="${event.cookies.get('a11y') ?? 'default'}"` };
+  };
+  const answer = await run({ routes, pageMarkup }, { routeId: '/', cookies: { a11y: 'large' }, headers: { 'accept-language': 'de', 'user-agent': 'Visitor' }, locals: { user: 'Ada' } }).response;
+  assert.include(await answer.text(), 'data-a11y="default"');
+  assert.deepEqual(seen!.cookies.getAll(), []);
+  assert.deepEqual([...seen!.request.headers], []);
+  assert.deepEqual(Object.keys(seen!.locals), ['presentation']);
+  assert.isUndefined(seen!.platform);
+  assert.strictEqual(seen!.route.id, '/');
+  assert.lengthOf(failures, 4);
+  for (const failure of failures) assert.match(failure, /public route/);
+  // A private page gets the event itself.
+  const own = await run({ routes, pageMarkup: (event) => ({ attributes: `data-a11y="${event.cookies.get('a11y')}"` }) }, { url: 'https://app.example/account', routeId: '/account', cookies: { a11y: 'large' } }).response;
+  assert.include(await own.text(), 'data-a11y="large"');
+});
+
+test('with Paraglide, a public route hands the middleware no cookie or language, and its own answer is never stored', async () => {
+  const routes = defineRoutes({ public: ['/', { id: 'pricing', path: '/pricing', slug: { en: 'pricing', de: 'preise' } }], localized: { locales: ['en', 'de'] } });
+  const visitor = { cookies: { PARAGLIDE_LOCALE: 'de', tz: 'Asia/Tokyo' }, headers: { 'accept-language': 'de' } };
+  const seenHeaders: [string | null, string | null][] = [];
+  const rendering = async (request: Request, resolve: (args: { request: Request; locale: string }) => Promise<Response>) => {
+    seenHeaders.push([request.headers.get('cookie'), request.headers.get('accept-language')]);
+    return resolve({ request, locale: request.headers.get('cookie') ? 'de' : 'en' });
+  };
+  const { response, seen } = run({ routes, paraglide: { middleware: rendering } }, { url: 'https://app.example/en/pricing', routeId: '/pricing', ...visitor });
+  const page = await response;
+  assert.deepEqual(seenHeaders, [[null, null]]);
+  assert.isNull(seen()!.request.headers.get('cookie'), 'the render gets the request without the visitor headers');
+  assert.strictEqual(page.headers.get('content-language'), 'en');
+  assert.strictEqual(page.headers.get('cache-control'), 'private, max-age=60');
+  assert.isNull(page.headers.get('vary'));
+  // A private route still gets the visitor's request.
+  await run({ routes, paraglide: { middleware: rendering } }, { url: 'https://app.example/account', routeId: '/account', ...visitor }).response;
+  assert.deepEqual(seenHeaders[1], ['PARAGLIDE_LOCALE=de; tz=Asia%2FTokyo', 'de']);
+  // An answer of the middleware itself on a public path.
+  const redirecting = async () => new Response(null, { status: 307, headers: { location: '/de/preise', 'cache-control': 'public, max-age=600' } });
+  const answer = await run({ routes, paraglide: { middleware: redirecting } }, { url: 'https://app.example/en/pricing', routeId: '/pricing', ...visitor }).response;
+  assert.strictEqual(answer.status, 307);
+  assert.strictEqual(answer.headers.get('cache-control'), 'private, no-store');
+  assert.strictEqual(answer.headers.get('vary'), 'Cookie, Accept-Language');
+});
+
+test('a public response with a CSP nonce is never shared-cacheable, and the downgrade is logged', async () => {
+  const routes = defineRoutes({ public: ['/'] });
+  const original = console.error;
+  const logged: string[] = [];
+  console.error = (message: string) => void logged.push(String(message));
+  const nonce = { 'content-security-policy': "script-src 'self' 'nonce-abc'" };
+  try {
+    const shared = await run({ routes, publicCacheControl: 'public, max-age=300' }, { routeId: '/' }, () => new Response('x', { headers: nonce })).response;
+    assert.strictEqual(shared.headers.get('cache-control'), 'private, no-store');
+    assert.match(logged.join('\n'), /CSP nonce was shared-cacheable \(public, max-age=300\)/);
+    const own = await run({ routes }, { routeId: '/' }, () => new Response('x', { headers: { ...nonce, 'cache-control': 's-maxage=60' } })).response;
+    assert.strictEqual(own.headers.get('cache-control'), 'private, no-store');
+    logged.length = 0;
+    const fine = await run({ routes }, { routeId: '/' }, () => new Response('x', { headers: nonce })).response;
+    assert.strictEqual(fine.headers.get('cache-control'), 'private, max-age=60');
+    const hashed = await run({ routes, publicCacheControl: 'public, max-age=300' }, { routeId: '/' }, () => new Response('x', { headers: { 'content-security-policy': "script-src 'self' 'sha256-x'" } })).response;
+    assert.strictEqual(hashed.headers.get('cache-control'), 'public, max-age=300', 'a hash is the same for every visitor');
+    assert.deepEqual(logged, []);
   } finally {
     console.error = original;
   }

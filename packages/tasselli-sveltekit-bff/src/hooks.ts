@@ -1,7 +1,7 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
 import { presentationFor, type PresentationSource, type ResolvedPresentation } from '@fabricatorsltd/tasselli-sveltekit-presentation/presentation';
-import { defineRoutes, publicRedirect, robotsHeaders, robotsMeta, routePolicy, type RoutePolicy, type RouteTable } from '@fabricatorsltd/tasselli-sveltekit-seo/policy';
+import { defineRoutes, publicRedirect, robotsHeaders, robotsMeta, routePolicy, type RoutePolicy, type RouteTable, type Visibility } from '@fabricatorsltd/tasselli-sveltekit-seo/policy';
 import { AppError } from './internal/app-error.ts';
 import { BffConfigurationError, type BffConfig, type BffSettings } from './internal/settings.ts';
 import { traceFromRequest, visibleTraceId, type TraceLocals, type TraceTrust } from './trace.ts';
@@ -36,10 +36,11 @@ export interface PageMarkup {
 export interface HandleOptions {
   config: BffConfig;
   /**
-   * The indexing policy from `@fabricatorsltd/tasselli-sveltekit-seo/policy`. Defaults to every route private. A public
+   * The indexing policy from `@fabricatorsltd/tasselli-sveltekit-seo/policy`. Defaults to every route private. A request
+   * is public when its URL matches a public pattern and SvelteKit serves it with that route (`event.route.id`). A public
    * route is rendered from its URL alone: its locale is the URL prefix (the base locale when there is none), its zone the
    * configured default, and neither cookie nor `Accept-Language` is read or added to `Vary`. In a localized table the
-   * handle also answers the 308s of `publicRedirect`: an unprefixed public path and a previous slug.
+   * handle also answers the redirects of `publicRedirect`: 307 for an unprefixed public path, 308 for a previous slug.
    */
   routes?: RouteTable;
   /**
@@ -49,6 +50,11 @@ export interface HandleOptions {
    */
   publicCacheControl?: string;
   trace?: { trust?: TraceTrust };
+  /**
+   * The host's Paraglide middleware. On a public route it is called with a copy of the request without `Cookie` and
+   * `Accept-Language`, so its locale comes from the URL; list `url` first in the Paraglide strategy. An answer the
+   * middleware gives itself (a locale redirect) is `private, no-store` and varies on `Cookie` and `Accept-Language`.
+   */
   paraglide?: { middleware: ParaglideMiddleware };
   presentation?: {
     /** The cookie the browser writes its zone into. Defaults to `tz`. */
@@ -61,8 +67,13 @@ export interface HandleOptions {
      */
     sources?: (event: RequestEvent, context: { uiLocale: string | undefined; settings: Readonly<BffSettings> }) => PresentationSource[];
   };
-  /** Product markup for the page, for example theme attributes. Called once per rendered page. */
-  pageMarkup?: (event: RequestEvent) => PageMarkup | undefined;
+  /**
+   * Product markup for the page, for example theme attributes. Called once per rendered page. On a public route the
+   * event is a view of the URL alone: `url`, `params`, `route` and `locals.presentation`; `cookies` is empty, `request`
+   * carries no header, there is no `platform`, and `getClientAddress`, `fetch` and `setHeaders` throw. A public page is
+   * the same for every visitor, so its markup cannot come from the visitor.
+   */
+  pageMarkup?: (event: RequestEvent, context: { visibility: Visibility }) => PageMarkup | undefined;
   /**
    * The HTML answered for a page the handle itself fails: 503 for an invalid configuration, 500 when the presentation
    * or the Paraglide middleware fails. Defaults to the status and the trace id.
@@ -86,6 +97,45 @@ const redirectPolicy: RoutePolicy = Object.freeze({ visibility: 'public', route:
 
 const defaultErrorPage = (status: number, traceId: string) =>
   `<!doctype html><html><head><meta charset="utf-8"><meta name="robots" content="noindex, nofollow"><title>${status}</title></head><body><p>${status}</p><p><code>${traceId}</code></p></body></html>`;
+
+/** The event `pageMarkup` gets on a public route: the URL and the presentation, nothing from the visitor. */
+function publicView(event: RequestEvent, presentation: ResolvedPresentation): RequestEvent {
+  const refuse = (what: string) => () => {
+    throw new Error(`pageMarkup cannot use ${what} on a public route: a public page renders from its URL alone.`);
+  };
+  const cookies = { get: () => undefined, getAll: () => [], set: refuse('event.cookies.set'), delete: refuse('event.cookies.delete'), serialize: refuse('event.cookies.serialize') };
+  return Object.freeze({
+    url: new URL(event.url),
+    params: Object.freeze({ ...event.params }),
+    route: Object.freeze({ id: event.route.id }),
+    request: new Request(event.url, { method: event.request.method === 'HEAD' ? 'HEAD' : 'GET' }),
+    cookies: Object.freeze(cookies),
+    locals: Object.freeze({ presentation }),
+    platform: undefined,
+    getClientAddress: refuse('event.getClientAddress'),
+    fetch: refuse('event.fetch'),
+    setHeaders: refuse('event.setHeaders'),
+    isDataRequest: event.isDataRequest,
+    isSubRequest: event.isSubRequest,
+    isRemoteRequest: event.isRemoteRequest,
+  }) as unknown as RequestEvent;
+}
+
+/** A copy of the request without the headers that differ per visitor and choose a locale. */
+function withoutVisitorHeaders(request: Request): Request {
+  const headers = new Headers(request.headers);
+  headers.delete('cookie');
+  headers.delete('accept-language');
+  return new Request(request, { headers });
+}
+
+function addVary(headers: Headers, fields: readonly string[]): void {
+  const vary = new Set((headers.get('Vary') ?? '').split(',').map((field) => field.trim()).filter(Boolean));
+  for (const field of fields) vary.add(field);
+  headers.set('Vary', [...vary].join(', '));
+}
+
+const sharedCacheable = (cacheControl: string) => !/(?:^|[\s,])(?:private|no-store)(?:$|[\s,=])/i.test(cacheControl);
 
 function mutable(response: Response): Response {
   try {
@@ -111,7 +161,8 @@ export function createHandle(options: HandleOptions): Handle {
   const publicCache = options.publicCacheControl ?? 'private, max-age=60';
   const isApi = (pathname: string) => pathname === routes.apiBase || pathname.startsWith(`${routes.apiBase}/`);
 
-  async function finish(event: RequestEvent, policy: RoutePolicy, source: Response, presentation?: ResolvedPresentation): Promise<Response> {
+  /** `visitorDependent`: an answer chosen from the visitor's cookie or language, never stored and keyed on both. */
+  async function finish(event: RequestEvent, policy: RoutePolicy, source: Response, presentation?: ResolvedPresentation, visitorDependent = false): Promise<Response> {
     let response = mutable(source);
     const traceId = visibleTraceId((event.locals as HandleLocals).trace) ?? 'unknown';
     if (response.status >= 400 && isApi(event.url.pathname) && /^application\/json\b/.test(response.headers.get('content-type') ?? '')) {
@@ -140,11 +191,18 @@ export function createHandle(options: HandleOptions): Handle {
       console.error(`[trace ${traceId}] A public route set a cookie: ${event.url.pathname}`);
       headers.append('Vary', 'Cookie');
     }
-    if (policy.visibility === 'private' || cookie || response.status >= 400) {
+    if (policy.visibility === 'private' || cookie || response.status >= 400 || visitorDependent) {
       headers.set('Cache-Control', 'private, no-store');
       headers.set('Pragma', 'no-cache');
     } else if (!headers.has('Cache-Control')) {
       headers.set('Cache-Control', publicCache);
+    }
+    // A CSP nonce is per response: a shared cache that stores the page hands every visitor the same nonce.
+    const csp = `${headers.get('Content-Security-Policy') ?? ''} ${headers.get('Content-Security-Policy-Report-Only') ?? ''}`;
+    if (policy.visibility === 'public' && csp.includes("'nonce-") && sharedCacheable(headers.get('Cache-Control') ?? '')) {
+      console.error(`[trace ${traceId}] A public response with a CSP nonce was shared-cacheable (${headers.get('Cache-Control')}); sent as private, no-store: ${event.url.pathname}`);
+      headers.set('Cache-Control', 'private, no-store');
+      headers.set('Pragma', 'no-cache');
     }
     if (presentation) {
       headers.set('Content-Language', presentation.locale);
@@ -152,11 +210,7 @@ export function createHandle(options: HandleOptions): Handle {
       headers.set('x-resolved-timezone', presentation.timeZone);
     }
     // A public page depends on its URL alone, so a shared cache needs no Cookie or Accept-Language key for it.
-    if (presentation && policy.visibility === 'private') {
-      const vary = new Set((headers.get('Vary') ?? '').split(',').map((field) => field.trim()).filter(Boolean));
-      for (const field of ['Cookie', 'Accept-Language']) vary.add(field);
-      headers.set('Vary', [...vary].join(', '));
-    }
+    if ((presentation && policy.visibility === 'private') || visitorDependent) addVary(headers, ['Cookie', 'Accept-Language']);
     return response;
   }
 
@@ -187,6 +241,7 @@ export function createHandle(options: HandleOptions): Handle {
     if (routes.locales && (policy.visibility === 'private' || policy.alias)) {
       const redirected = publicRedirect(routes, {
         url: event.url,
+        route: event.route,
         cookie: policy.alias ? undefined : event.cookies.get(localeCookie),
         acceptLanguage: event.request.headers.get('accept-language'),
       });
@@ -219,7 +274,7 @@ export function createHandle(options: HandleOptions): Handle {
       let markup: PageMarkup | undefined;
       const response = await resolve(request === event.request ? event : { ...event, request }, {
         transformPageChunk: ({ html }) => {
-          markup ??= options.pageMarkup?.(event) ?? {};
+          markup ??= options.pageMarkup?.(isPublic ? publicView(event, presentation) : event, { visibility: policy.visibility }) ?? {};
           return html
             .replace('%kit.lang%', () => presentation.locale)
             .replace('%kit.timezone%', () => presentation.timeZone)
@@ -234,7 +289,8 @@ export function createHandle(options: HandleOptions): Handle {
     if (options.paraglide) {
       let response: Response;
       try {
-        response = await options.paraglide.middleware(event.request, ({ request, locale }) => render(request, locale));
+        // On a public route the middleware sees the URL only, so it cannot pick or redirect by cookie or language.
+        response = await options.paraglide.middleware(isPublic ? withoutVisitorHeaders(event.request) : event.request, ({ request, locale }) => render(request, locale));
       } catch (failure) {
         if (rendered) throw failure;
         const traceId = visibleTraceId(locals.trace) ?? 'unknown';
@@ -244,8 +300,9 @@ export function createHandle(options: HandleOptions): Handle {
           : new Response(errorPage(500, traceId), { status: 500, headers: { 'content-type': 'text/html; charset=utf-8' } });
         return finish(event, refusalPolicy, answer);
       }
-      // The middleware answers some requests itself (a locale redirect); they get the same headers.
-      return rendered ? response : finish(event, policy, response);
+      // The middleware answers some requests itself (a locale redirect); they get the same headers, and since the answer
+      // may come from the visitor's cookie or language, they are never stored and vary on both.
+      return rendered ? response : finish(event, policy, response, undefined, true);
     }
     return render(event.request, isPublic ? undefined : event.cookies.get(localeCookie));
   };
