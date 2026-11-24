@@ -1,5 +1,5 @@
 import { assert, test } from 'vitest';
-import { BffConfigurationError, bffConfigFromPlatform, defineBffConfig, type BffConfig } from './config.ts';
+import { BffConfigurationError, bffConfigFromBindings, defineBffConfig, type BffConfig, type BindingsConfigOptions } from './config.ts';
 import { requestEvent } from './testing.ts';
 
 const valid = {
@@ -9,6 +9,10 @@ const valid = {
   APP_SUPPORTED_LOCALES: 'en, de',
   APP_DEFAULT_LOCALE: 'en',
 };
+
+// The tests carry the bindings on event.platform; hosts pass their own reader.
+const fromBindings = (options: Partial<BindingsConfigOptions> = {}) =>
+  bffConfigFromBindings({ bindings: (event) => (event.platform as { env?: unknown } | undefined)?.env, ...options });
 
 const onPlatform = (env: Record<string, unknown> | undefined) => requestEvent({ platform: (env === undefined ? undefined : { env }) as App.Platform });
 
@@ -26,7 +30,7 @@ function issues(config: BffConfig, env: Record<string, unknown> | undefined): st
 }
 
 test('platform bindings with the default APP_ prefix produce frozen settings with Kit defaults', () => {
-  const settings = bffConfigFromPlatform()(onPlatform(valid));
+  const settings = fromBindings()(onPlatform(valid));
   assert.strictEqual(settings.publicOrigin, 'https://app.example');
   assert.strictEqual(settings.backendOrigin, 'https://api.example');
   assert.strictEqual(settings.traceSecret, undefined);
@@ -39,31 +43,32 @@ test('platform bindings with the default APP_ prefix produce frozen settings wit
 });
 
 test('the same values validate once: every request gets the same settings object', () => {
-  const config = bffConfigFromPlatform();
+  const config = fromBindings();
   const first = config(onPlatform(valid));
   assert.strictEqual(config(onPlatform({ ...valid })), first);
   assert.strictEqual(config(onPlatform(valid)).presentation, first.presentation, 'stable for presentationFor caching');
   assert.notStrictEqual(config(onPlatform({ ...valid, APP_DEFAULT_TIMEZONE: 'Europe/Berlin' })), first);
 });
 
-test('bindings can come from a host-supplied reader instead of event.platform', () => {
+test('the bindings reader runs per request and needs no event.platform', () => {
   let bindings: Record<string, unknown> = valid;
-  const config = bffConfigFromPlatform({ bindings: () => bindings });
+  const config = fromBindings({ bindings: () => bindings });
   assert.strictEqual(config(requestEvent()).publicOrigin, 'https://app.example', 'no event.platform needed');
   bindings = { ...valid, APP_BFF_SECRET: 'short' };
   assert.throws(() => config(requestEvent()), BffConfigurationError);
-  assert.throws(() => bffConfigFromPlatform({ bindings: () => 'not an object' })(requestEvent()), BffConfigurationError);
+  assert.throws(() => fromBindings({ bindings: () => 'not an object' })(requestEvent()), BffConfigurationError);
 });
 
 test('the prefix is an option and is validated', () => {
   const env = Object.fromEntries(Object.entries(valid).map(([name, value]) => [name.replace('APP_', 'SHOP_'), value]));
-  assert.strictEqual(bffConfigFromPlatform({ envPrefix: 'SHOP_' })(onPlatform(env)).publicOrigin, 'https://app.example');
-  for (const envPrefix of ['app_', 'APP', '', '1_']) assert.throws(() => bffConfigFromPlatform({ envPrefix }), TypeError);
+  assert.strictEqual(fromBindings({ envPrefix: 'SHOP_' })(onPlatform(env)).publicOrigin, 'https://app.example');
+  for (const envPrefix of ['app_', 'APP', '', '1_']) assert.throws(() => fromBindings({ envPrefix }), TypeError);
+  assert.throws(() => bffConfigFromBindings({} as BindingsConfigOptions), TypeError, /bindings must be a function/);
 });
 
 test('defaults fill values the source does not set; the source wins', () => {
   const { APP_SUPPORTED_LOCALES: _locales, APP_DEFAULT_LOCALE: _base, ...rest } = valid;
-  const config = bffConfigFromPlatform({ defaults: { locales: ['en', 'fr'], baseLocale: 'fr', defaultTimeZone: 'Europe/Paris' } });
+  const config = fromBindings({ defaults: { locales: ['en', 'fr'], baseLocale: 'fr', defaultTimeZone: 'Europe/Paris' } });
   const settings = config(onPlatform(rest));
   assert.deepEqual([...settings.presentation.locales], ['en', 'fr']);
   assert.strictEqual(settings.presentation.baseLocale, 'fr');
@@ -72,7 +77,7 @@ test('defaults fill values the source does not set; the source wins', () => {
 });
 
 test('invalid values fail closed, name the variable and never echo a value', () => {
-  const config = bffConfigFromPlatform();
+  const config = fromBindings();
   const cases: [Record<string, unknown>, RegExp][] = [
     [{ APP_PUBLIC_ORIGIN: 'http://app.example' }, /APP_PUBLIC_ORIGIN must be an HTTPS origin/],
     [{ APP_PUBLIC_ORIGIN: 'https://app.example/' }, /APP_PUBLIC_ORIGIN/],
@@ -105,13 +110,13 @@ test('invalid values fail closed, name the variable and never echo a value', () 
 });
 
 test('known providers turn an unregistered id into a configuration error', () => {
-  const config = bffConfigFromPlatform({ knownProviders: ['google', 'microsoft'] });
+  const config = fromBindings({ knownProviders: ['google', 'microsoft'] });
   assert.deepEqual([...config(onPlatform({ ...valid, APP_PROVIDERS: 'google' })).providers], ['google']);
   assert.match(issues(config, { ...valid, APP_PROVIDERS: 'google,okta' }).join(), /did not register/);
 });
 
 test('with sealedContext the store variables are required and validated', () => {
-  const config = bffConfigFromPlatform({ sealedContext: true });
+  const config = fromBindings({ sealedContext: true });
   const store = { APP_STATE_DIRECTORY: '/var/lib/app', APP_STATE_KEY: 'k'.repeat(43), APP_SINGLE_NODE: 'true' };
   const settings = config(onPlatform({ ...valid, ...store }));
   assert.deepEqual({ ...settings.store }, { directory: '/var/lib/app', key: 'k'.repeat(43), contextCookie: '__Host-app-context', singleNode: true });
@@ -149,7 +154,7 @@ test('defineBffConfig accepts any source, including arrays and booleans', () => 
 });
 
 test('an invalid configuration keeps failing on every request, with a fresh error each time', () => {
-  const config = bffConfigFromPlatform();
+  const config = fromBindings();
   const env = { ...valid, APP_BFF_SECRET: 'x' };
   const errors: unknown[] = [];
   for (let i = 0; i < 2; i++) {
@@ -165,7 +170,7 @@ test('an invalid configuration keeps failing on every request, with a fresh erro
 });
 
 test('an empty list is treated as absent', () => {
-  const settings = bffConfigFromPlatform()(onPlatform({ ...valid, APP_SUPPORTED_TIMEZONES: ' , ', APP_PROVIDERS: '' }));
+  const settings = fromBindings()(onPlatform({ ...valid, APP_SUPPORTED_TIMEZONES: ' , ', APP_PROVIDERS: '' }));
   assert.strictEqual(settings.presentation.timeZones, undefined);
   assert.deepEqual([...settings.providers], []);
 });

@@ -1,4 +1,4 @@
-// Node-only: reads process.env. Workers products use bffConfigFromPlatform from '@fabricatorsltd/sveltekit-bff/config'.
+// Node-only: reads process.env. Workers products use bffConfigFromBindings from '@fabricatorsltd/sveltekit-bff/config'.
 import { environmentConfig, type BffConfig, type EnvironmentConfigOptions } from './internal/settings.ts';
 
 declare const process: { env: Record<string, string | undefined> };

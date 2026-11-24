@@ -14,10 +14,10 @@ on every request; its `issues` name the variables and never echo values, for the
 import { bffConfigFromEnv } from '@fabricatorsltd/sveltekit-bff/config/node';
 export const config = bffConfigFromEnv({ envPrefix: 'APP_', defaults: { locales: ['en', 'de'], baseLocale: 'en' } });
 
-// Cloudflare Workers with SvelteKit 3 (the adapter no longer sets event.platform)
+// Cloudflare Workers (SvelteKit 3 has no event.platform there; bindings come from cloudflare:workers)
 import { env } from 'cloudflare:workers';
-import { bffConfigFromPlatform } from '@fabricatorsltd/sveltekit-bff/config';
-export const config = bffConfigFromPlatform({ envPrefix: 'APP_', bindings: () => env });
+import { bffConfigFromBindings } from '@fabricatorsltd/sveltekit-bff/config';
+export const config = bffConfigFromBindings({ envPrefix: 'APP_', bindings: () => env });
 ```
 
 Variables (after the prefix, `APP_` by default): `PUBLIC_ORIGIN`, `BACKEND_ORIGIN`, `BFF_SECRET`, `TRACE_SECRET`,

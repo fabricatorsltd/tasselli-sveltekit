@@ -13,23 +13,23 @@ export {
   type EnvironmentConfigOptions,
 } from './internal/settings.ts';
 
-export interface PlatformConfigOptions extends EnvironmentConfigOptions {
+export interface BindingsConfigOptions extends EnvironmentConfigOptions {
   /**
-   * Returns the platform bindings. Defaults to `event.platform.env`. With SvelteKit 3 on Cloudflare the adapter no
-   * longer sets `event.platform`; pass the `env` the host imports from `cloudflare:workers` instead:
-   * `bffConfigFromPlatform({ bindings: () => env })`.
+   * Returns the platform bindings and secrets of a request. On Cloudflare with SvelteKit 3 that is the `env` the host
+   * imports from `cloudflare:workers`: `bffConfigFromBindings({ bindings: () => env })`.
    */
-  bindings?: (event: Pick<RequestEvent, 'platform'>) => unknown;
+  bindings: (event: Pick<RequestEvent, 'platform'>) => unknown;
 }
 
 /**
  * Reads the configuration from platform bindings and secrets (Cloudflare Workers). Workers-safe.
  * The store variables are read only with `sealedContext: true`.
  */
-export function bffConfigFromPlatform(options: PlatformConfigOptions = {}): BffConfig {
-  const { bindings: read = (event) => (event.platform as { env?: unknown } | undefined)?.env, ...rest } = options;
+export function bffConfigFromBindings(options: BindingsConfigOptions): BffConfig {
+  const { bindings, ...rest } = options;
+  if (typeof bindings !== 'function') throw new TypeError('bindings must be a function that returns the platform bindings.');
   return environmentConfig((event) => {
-    const env = read(event);
+    const env = bindings(event);
     return env && typeof env === 'object' ? (env as Record<string, unknown>) : undefined;
   }, rest);
 }

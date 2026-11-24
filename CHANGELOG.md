@@ -21,13 +21,13 @@ Foundation wire range: presentation `>=0.22.0` (`x-locale`, `x-timezone`).
 
 | Subpath | Runtime | Surface |
 | --- | --- | --- |
-| `/config` | Workers-safe | `defineBffConfig`, `bffConfigFromPlatform`, `BffConfigurationError` |
+| `/config` | Workers-safe | `defineBffConfig`, `bffConfigFromBindings`, `BffConfigurationError` |
 | `/config/node` | Node-only | `bffConfigFromEnv` |
 | `/trace` | Workers-safe | `traceFromRequest`, `childTraceparent`, `visibleTraceId`, `quietly`, `isTraceId` |
 | `/testing` | Workers-safe | `requestEvent`, `fakeSend`, `foundationContract`, `foundationErrorBody`, `foundationErrorResponse`, `foundationSuccessResponse`, `errorType` |
 
-`bffConfigFromPlatform` reads `event.platform.env` by default; SvelteKit 3 on Cloudflare no longer sets
-`event.platform`, so such hosts pass `bindings: () => env` with `env` from `cloudflare:workers`.
+`bffConfigFromBindings` takes a required `bindings` reader: SvelteKit 3 on Cloudflare no longer sets `event.platform`,
+so hosts pass `bindings: () => env` with `env` from `cloudflare:workers`.
 `traceFromRequest` is async because it hashes `cf-ray` with Web Crypto.
 
 Foundation wire ranges: trace `>=0.22.0` (`traceparent`, `X-Fabricators-TraceId`), presentation `>=0.22.0`. The
