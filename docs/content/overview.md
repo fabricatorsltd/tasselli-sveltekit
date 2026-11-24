@@ -2,7 +2,7 @@
 
 Tasselli (the Kit) is a family of SvelteKit packages for browser products whose backend runs on the .NET Fabricators
 Foundation. It gives the frontend server the behavior every such product needs: per-request configuration, trace
-propagation, request presentation (locale and time zone) and, in later releases, the BFF transport, sessions and
+propagation, request presentation (locale and time zone), the BFF transport, the sealed context, sessions and
 step-up. The product keeps its domain: tenants, roles, navigation, branding and product routes reach the Kit through
 options and callbacks.
 
@@ -11,6 +11,7 @@ options and callbacks.
 - First integration: [install the packages and wire the hooks](getting-started.md).
 - Server hooks: [trace, configuration, host, presentation and security headers on every response](hooks.md).
 - Backend calls: [the transport, identity providers and request input](transport.md).
+- Sessions: [bind, refresh, sign in and out, read the authentication state and step up](session.md).
 - Configuration: [read and validate settings per request](configuration.md).
 - Locale and time zone: [resolve the request presentation and format dates](presentation.md).
 - Error references: [propagate W3C traces and show the trace id](trace.md).
@@ -22,19 +23,17 @@ options and callbacks.
 
 ## Release and scope
 
-This documentation describes **0.1.0-pre.4**:
+This documentation describes **0.1.0** (in progress):
 
 | Package | Subpaths in this release |
 | --- | --- |
 | `@fabricatorsltd/tasselli-sveltekit-presentation` | `/time`, `/locale`, `/presentation`, `/client` |
-| `@fabricatorsltd/tasselli-sveltekit-bff` | `/config`, `/config/node`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/testing` |
+| `@fabricatorsltd/tasselli-sveltekit-bff` | `/config`, `/config/node`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/context/file-store`, `/session`, `/csrf`, `/elevation`, `/testing` |
 | `@fabricatorsltd/tasselli-sveltekit-seo` | `/policy`, `/robots` |
 | `@fabricatorsltd/tasselli-sveltekit-tools` (dev dependency) | `requireMessages`, `checkCatalogs`, `checkCatalogDirectory`, `findUncataloguedText`, `hardenDevServer`, `acquireInstance`, the `tasselli-sveltekit-tools` CLI |
 
 The public-page features of `@fabricatorsltd/tasselli-sveltekit-seo` (head metadata, sitemap, structured data,
-llms.txt), the sealed context, sessions, CSRF and step-up strategies, ceremonies and UI components arrive in later
-prereleases; until then a product keeps its own code
-for them.
+llms.txt), ceremonies and UI components arrive in later releases; until then a product keeps its own code for them.
 
 ## What the Kit does not model
 

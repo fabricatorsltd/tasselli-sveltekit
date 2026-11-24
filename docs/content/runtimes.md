@@ -7,9 +7,10 @@ never call the global `fetch` and read configuration per request. Each `package.
 | Subpath | Runtime |
 | --- | --- |
 | `@fabricatorsltd/tasselli-sveltekit-presentation/time`, `/locale`, `/presentation`, `/client` | Workers-safe |
-| `@fabricatorsltd/tasselli-sveltekit-bff/config`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/testing` | Workers-safe |
+| `@fabricatorsltd/tasselli-sveltekit-bff/config`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/session`, `/csrf`, `/elevation`, `/testing` | Workers-safe |
 | `@fabricatorsltd/tasselli-sveltekit-seo/policy`, `/robots` | Workers-safe |
 | `@fabricatorsltd/tasselli-sveltekit-bff/config/node` | Node only (`process.env`) |
+| `@fabricatorsltd/tasselli-sveltekit-bff/context/file-store` | Node only (sealed files) |
 | `@fabricatorsltd/tasselli-sveltekit-tools` | Build time only (Node, dev dependency); never part of the deployed app |
 
 ## Node
@@ -39,5 +40,10 @@ other Node modules.
 ## Versions of Foundation
 
 Each package declares the Foundation range each concern speaks under `fabricators.foundation`. In this release:
-presentation `>=0.22.0` (`x-locale`, `x-timezone`, `x-resolved-*`) and trace `>=0.22.0` (`traceparent`,
-`X-Fabricators-TraceId`, `X-Fabricators-Trace-Secret`).
+presentation `>=0.22.0` (`x-locale`, `x-timezone`, `x-resolved-*`), trace `>=0.22.0` (`traceparent`,
+`X-Fabricators-TraceId`, `X-Fabricators-Trace-Secret`), session `>=0.26.0` (`/auth/session/browser/*`, the
+authentication state, login values, the context and continuation cookies) and stepUp `>=0.25.0`
+(`X-Fabricators-Step-Up`; the elevation window needs 0.24.0). The fixtures and tests describe Foundation 0.28.0.
+
+`sealedContext()`, `/context` and `elevation()` run on Workers too, but need a context store; 0.1 ships only the
+Node file store, so on Workers they wait for a shared store.

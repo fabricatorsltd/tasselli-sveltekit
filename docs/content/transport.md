@@ -52,17 +52,20 @@ export const GET: RequestHandler = async (event) => {
 };
 ```
 
-`upstream(event, path, { method, query, body, rawBody, contentType, idempotencyKey })` returns
+`upstream(event, path, { method, query, body, rawBody, contentType, idempotencyKey, headers, onResponse })` returns
 `{ status, data, headers, upstreamHeaders }`. `data` is the parsed JSON body (null when empty or not JSON);
 `headers` holds only the allowlisted headers for the browser, for a route that passes the upstream body through as is
 (a file download); `upstreamHeaders` is the raw answer, for Kit strategies only, never to be forwarded. A
 `Location` that names the send port's origin or the configured backend origin, or is relative to them, is removed
 from `headers`. Redirects are not followed.
+`headers` and `onResponse` are for Kit strategies: `onResponse(headers, status)` sees every answer, a failure
+included, before its body is read, so cookie deletions on an error answer are applied; an `AppError` it throws fails
+the call. Product code calls the session functions of [`/session`](session.md) instead, which use both.
 A GET with a body throws `TypeError` before anything is sent. A JSON `body` is serialized; `rawBody` is sent as is with `contentType`. An
 `idempotencyKey` (16 to 128 characters of `A-Z a-z 0-9 _ -`) is sent only to routes marked `idempotent`.
 
-Every request carries these headers, plus the headers of Kit strategies (cookies, CSRF, step-up proof, from the
-session release) and of `extraHeaders`:
+Every request carries these headers, plus the headers of Kit strategies (cookies, CSRF, step-up proof) and of
+`extraHeaders`:
 
 | Header | Value |
 | --- | --- |

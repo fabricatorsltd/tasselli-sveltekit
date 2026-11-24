@@ -3,6 +3,28 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## 0.1.0 (unreleased)
+
+Written against Foundation 0.28.0; session routes need 0.26.0, the step-up header 0.25.0.
+
+### @fabricatorsltd/tasselli-sveltekit-bff
+
+| Subpath | Runtime | Surface |
+| --- | --- | --- |
+| `/session` | Workers-safe | `createSession` (`upstream`, `ensureBinding`, `refresh`, `authenticatedUpstream`, `call`, `establishSession`, `completeSession`, `readState`, `currentAuth`, `signOut`, `revokeAll`, `revokeOthers`, `endSession`), `sealedContext`, `foundationSessionPaths`, `envelopeValue`, `sessionLapsed`, the `SessionStrategy` port |
+| `/csrf` | Workers-safe | `foundationSession`, the `CsrfStrategy` port |
+| `/elevation` | Workers-safe | `createElevation` (`elevate`, `stepUpWrite`, `holdProof`), `elevation`, `proofHeader`, `foundationStepUpHeader` |
+| `/testing` | Workers-safe | Foundation session fixtures (`foundationSessionResponse`, `foundationSessionErrorResponse`, `foundationCookie`, `foundationCookieDeletion`, `foundationGrantCookies`, `foundationSessionContext`, `foundationSessionGrant`, `foundationSessionInfo`, `foundationLoginSignedIn`, `foundationLoginSecondFactor`, `foundationAuthenticationState`, `foundationSessionErrorStatus`), `assertSignInIsolation` |
+
+The session functions are built by `createSession` around the context layer, the transport options and the
+strategies, instead of being exported from `/transport`; `createSession` registers the strategy's routes. The CSRF
+strategies live in `/csrf`. The step-up header defaults to Foundation's
+`X-Fabricators-Step-Up` (renamable, or `null` to fail closed). `UpstreamOptions.onResponse` lets strategies read the
+headers of every answer, error answers included. `KitContext` gains `authReturnExpiresAt` (30 minutes). New codes:
+`Bff.SessionExpired` and `Bff.SignInRequired` (401), `Bff.LoginExpired` and `Bff.StepUpRequired` (409).
+`foundationContract.version` is `0.28.0`. `readState` leaves tenants out of the Kit state and reads the product's
+saved language only through the `preferredLocale` hook.
+
 ## 0.1.0-pre.4 (unreleased)
 
 ### @fabricatorsltd/tasselli-sveltekit-bff

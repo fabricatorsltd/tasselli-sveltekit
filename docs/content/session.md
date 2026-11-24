@@ -1,0 +1,204 @@
+# Keep the browser session and step up for sensitive writes
+
+`@fabricatorsltd/tasselli-sveltekit-bff/session` binds the browser to the backend, keeps its session, refreshes it,
+signs people in and out and reads the authentication state. `/csrf` proves writes, `/elevation` handles step-up.
+Each concern is a strategy; 0.1 ships the Foundation strategies, written against Foundation 0.28.0 (session routes
+from 0.26.0, the step-up header from 0.25.0). All three subpaths are runtime-neutral; the Foundation session strategy
+keeps cookies in the sealed context, so it needs a context store.
+
+## Create the session
+
+```ts
+// src/lib/server/session.ts
+import { createContextLayer } from '@fabricatorsltd/tasselli-sveltekit-bff/context';
+import { fileContextStore } from '@fabricatorsltd/tasselli-sveltekit-bff/context/file-store';
+import { createSession } from '@fabricatorsltd/tasselli-sveltekit-bff/session';
+import { createElevation } from '@fabricatorsltd/tasselli-sveltekit-bff/elevation';
+
+export const layer = createContextLayer({ config, store: fileContextStore({ directory }), product: productContext });
+
+export const session = createSession({
+  layer,
+  transport: { config, routes: productRoutes }, // the options of createTransport
+  onUnauthorized: (event, context) => { /* the session ended; mark it for the UI */ },
+  stateProduct: parseProductState, // checks the `product` member of the authentication state
+  preferredLocale: (product) => product?.locale, // the saved language, if the product reports one
+});
+
+export const steps = createElevation({ session, returnTarget: (view) => (knownViews.has(view) ? view : undefined) });
+```
+
+`createSession` builds the transport itself and adds the routes the session strategy owns, so the product lists only
+its own routes. The configuration needs the store settings (`sealedContext: true`).
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| `layer` | required | The context layer from `/context` |
+| `transport` | required | `createTransport` options; the strategy routes are added |
+| `session` | `sealedContext()` | The session strategy |
+| `csrf` | `foundationSession()` | The CSRF strategy (from `/csrf`) |
+| `onUnauthorized(event, context)` | none | Called when a refresh fails and the session ended, before the Kit answers 401 |
+| `stateProduct(value)` | the value as it is | Checks the `product` member of the authentication state; `undefined` rejects the answer (502) |
+| `preferredLocale(product)` | none | The saved language from the checked product state: a locale, `null` when unset, `undefined` when not reported. A locale outside the configured ones counts as `null` |
+
+## Call the backend for a signed-in person
+
+Every session function takes the request event and the context opened by `withContext`:
+
+```ts
+export const PUT: RequestHandler = (event) =>
+  layer.withContext(event, async (context) => {
+    try {
+      const result = await session.authenticatedUpstream(event, context, '/orders/42', { method: 'PUT', body: input });
+      return json(result.data);
+    } catch (error) {
+      return errorResponse(error, event);
+    }
+  });
+```
+
+| Function | Does |
+| --- | --- |
+| `upstream(event, context, path, options)` | The transport call with the backend session (cookies) and, on writes, the CSRF token. A CSRF rejection rebinds and retries once |
+| `ensureBinding(event, context)` | Binds the browser (`GET /auth/session/browser/context`) when it holds no binding or its token is older than 25 minutes |
+| `refresh(event, context)` | Renews the access cookie. The request id is stored before the send, so a retry after a crash or a lost answer reuses it |
+| `authenticatedUpstream(event, context, path, options)` | Refreshes first when the access cookie is missing or expires within 30 seconds, and once after a lapsed session (401 `InvalidSession` or `Unauthorized`); a step-up proof in `options.headers` stays valid across that refresh |
+| `call(event, context, path, { query })` | A bound GET that refreshes a lapsed session once, unless a login is in progress |
+| `readState(event, context)` | The authentication state (below); never throws for backend failures |
+| `currentAuth(event, context)` | The signed-in person, or an `AppError` |
+
+A refresh that the backend refuses (400 or 401) ends the session: the access, refresh and context cookies are
+dropped, together with `refreshRetry`, `preferredLocale`, `elevatedUntil` and `freshProof`; the product's
+`sessionExpired` hook runs, then `onUnauthorized`, and the call answers 401 `Bff.SessionExpired`. Calls of one
+browser run one after the other (`withContext`), so two requests that both find an expired access cookie refresh
+once: the second sees the renewed cookie. On Workers this holds per isolate.
+
+Step-up refusals (`StepUpRequired`, `ReauthenticationRequired`, `MfaLoginRequired`) are 401 too, but they never cause
+a refresh; they reach the caller or `/elevation`.
+
+## Sign in and out
+
+The ceremonies of a later release call these; a product that runs its own login routes can call them directly with
+the value of a Foundation login answer:
+
+```ts
+const value = envelopeValue((await session.upstream(event, context, '/auth/identity/login/browser/password', { method: 'POST', body })).data);
+const outcome = await session.establishSession(event, context, value);
+// { status: 'signedIn', userId } or { status: 'secondFactorRequired', methods, expiresAt }
+```
+
+- `establishSession(event, context, value)` takes `{ status: 'signedIn', session, csrfToken }`, a grant without
+  status (passkey login), `{ status: 'secondFactorRequired', continuation, methods, expiresAt }` (held as
+  `context.pending` with `kind: 'second-factor'` for at most 5 minutes), or a `{ userId, proof }` to exchange.
+- `completeSession(event, context)` exchanges the held proof at `/auth/session/browser/login`; after a failure it
+  repeats with the same request id for 60 seconds, then answers 409 `Bff.LoginExpired`.
+- A sign-in drops the previous session's ceremony state (`loginRetry`, `pending`, `stepUp`, `elevatedUntil`,
+  `freshProof`, `enrollment`, `receipts`), runs the product's `signIn` hook and moves the context to a new id and a
+  new synchronizer token. `preferredLocale` and `authReturn` stay.
+- `signOut(event, context)` logs out upstream when there is a refresh cookie. A 401 or 403 answer means the backend
+  holds no session for it any more and still signs out; any other failure is thrown and nothing is forgotten.
+- `revokeAll(event, context, { headers })` ends every session of the person, this one included; `headers` carries a
+  step-up proof if the backend asks for one. `revokeOthers` keeps this session.
+- `endSession(event, context, reason)` forgets a session the backend ended elsewhere (`securityResetFinished`).
+
+Ending a session (`signOut`, `revokeAll`, `securityResetFinished`) drops every backend cookie and the CSRF token,
+`pending`, `enrollment`, `preferredLocale`, `stepUp`, `elevatedUntil`, `freshProof`, `loginRetry`, `refreshRetry`,
+`receipts` and `authReturn`, runs the product hook of the event and rotates the context.
+
+## The authentication state
+
+`readState` binds the browser and reads `GET /auth/identity/state` (version 1). A lapsed session is refreshed once
+when no login is in progress.
+
+| Status | Members | When |
+| --- | --- | --- |
+| `authenticated` | `identity` | The state read succeeded |
+| `anonymous` | `sessionError: 'expired-or-revoked'` when a refresh was refused | No session |
+| `second-factor-required` | `methods`, `expiresAt` | No session and a login waits for its second factor |
+| `unavailable` | `error: { code, status, retryAt? }` | Any other failure; `retryAt` (ms) on a 429 with Retry-After |
+
+`identity` carries `userId`, `authority`, `session` (`id`, `assurance`, `authenticatedAt`, `absoluteExpiresAt`,
+`restriction`, `elevation`), `degradedRecovery`, `factors`, `mfa`, `password` (when reported), `loginMethods`,
+`stepUp`, `reauthentication`, `actor` (in an impersonation) and `product`. Enumerations are the camelCase names the
+state uses; tenants are not part of the Kit state. A malformed answer is `unavailable` with
+`Bff.InvalidBackendResponse` (502). Without a session the product's `noSession` hook runs and `preferredLocale`,
+`elevatedUntil` and `freshProof` are dropped; with one, `elevatedUntil` follows `session.elevation`.
+
+`currentAuth` answers the `identity`, or throws 401 `Bff.SignInRequired` (no session), 401 `Bff.SessionExpired`
+(refresh refused), the 429 of the backend with `retryAfterSeconds`, or 503 `Bff.BackendUnavailable`. It applies no
+product policy: restrictions, recovery sessions and setup are the product's decision.
+
+## Strategies
+
+### `sealedContext({ cookiePrefix, paths })`
+
+Keeps the Foundation cookies in the sealed context; the browser never sees them, and no browser cookie reaches the
+backend. Default `cookiePrefix` is `__Host-foundation-`.
+
+- Accepted: `access`, `refresh`, `client`, `context`, `continuation` under the prefix; `__Host-foundation.oidc.*` and
+  `__Host-foundation.external.*`; `.AspNetCore.Correlation.*` and `.AspNetCore.OpenIdConnect.Nonce.*`. Any other
+  Set-Cookie is ignored.
+- Each Set-Cookie is applied on its own, deletions included, on success and error answers. A cookie without `Secure`
+  or `HttpOnly`, with `Domain`, a `__Host-` cookie with a path other than `/`, an unreadable expiry or value, or more
+  than 40 cookies answers 502 `Bff.InvalidBackendResponse` and leaves the held cookies unchanged.
+- A cookie is sent only to paths under its `Path`.
+- A changed client binding drops the CSRF token and a held step-up proof.
+- `paths` renames any of `context`, `login`, `refresh`, `logout`, `revokeAll`, `revokeOthers`, `elevate` and
+  `state`; the defaults are the Foundation routes (`foundationSessionPaths`).
+
+### `foundationSession({ header, maxAgeMs })` (`/csrf`)
+
+The token of `/context` and of every grant, sent on writes in `X-Session-CSRF` (renamable) and re-minted after
+`maxAgeMs` (25 minutes). A 403 `Authentication.CsrfRejected` rebinds and repeats the write once; a 401 on a
+signed-in route is a lapsed session and goes through refresh instead.
+
+### Ports
+
+`SessionStrategy` (`paths`, `routes`, `requestHeaders`, `acceptResponse`, `inspect`, `forget`, `identityEvent`) and
+`CsrfStrategy` (`writeHeaders`, `current`, `adopt`, `rejected`, `forget`, `identityEvent`) are fixed in 0.1, so the
+strategies of later releases (`passthroughCookies`, `aspnetAntiforgery`) add no breaking change. Each member is
+documented in the type declarations.
+
+## Step-up: `/elevation`
+
+```ts
+steps.holdProof(context, envelopeValue(stepUpAnswer.data)); // { proof, expiresAt } of a step-up completion
+const result = await steps.stepUpWrite(event, context, '/settings/security', input, { method: 'PUT', returnView: 'settings/security' });
+```
+
+- `elevation({ header })` (default): a held proof first opens the session's elevation window
+  (`/auth/session/browser/elevate`), and the write goes without a proof. A lost answer (5xx) is retried once with
+  the same proof. `ElevationUnavailable` and 429 send the proof in `header` (default `X-Fabricators-Step-Up`)
+  instead, as do `fresh` writes and writes after a route refused an open window. With `header: null` those cases
+  answer 503 `Bff.InvalidConfiguration` and send nothing.
+- `proofHeader({ header })`: the proof always goes in `header`; no window.
+
+`stepUpWrite(event, context, path, input, { method, returnView, fresh, idempotencyKey })`:
+
+- A held proof is used at most once: it is marked used and stored before anything is sent, and never sent again.
+- `StepUpRequired`, `ReauthenticationRequired` or `InvalidProof` answer 409 `Bff.StepUpRequired`. When `returnView`
+  is given and `returnTarget` accepts it, it is kept as `authReturn` for 30 minutes. A refusal under a window that
+  was open marks the next proof for the header for 5 minutes (`freshProof`).
+- `SessionRestricted` on `/elevate` keeps the proof unspent; another 400 drops it. `MfaLoginRequired` passes
+  through: a step-up cannot raise the session's own assurance.
+- A write that succeeds clears `authReturn`.
+
+`holdProof(context, { proof, expiresAt })` keeps a proof for at most `proofLifetimeMs` (60 seconds).
+`elevate(event, context, proof)` opens the window directly and records its end in `elevatedUntil`.
+
+## Errors added by the session
+
+| Code and status | When |
+| --- | --- |
+| `Bff.SessionExpired`, 401 | A refresh was refused; the session ended |
+| `Bff.SignInRequired`, 401 | `currentAuth` without a session |
+| `Bff.LoginExpired`, 409 | `completeSession` without a held proof |
+| `Bff.StepUpRequired`, 409 | The write needs a new verification |
+| `Bff.InvalidBackendResponse`, 502 | A cookie outside the contract, a binding answer without a token, a malformed login or state answer, an elevation answer without `elevatedUntil` |
+| `Bff.InvalidConfiguration`, 503 | A proof must go in a header and the strategy has none |
+
+## Test it
+
+`/testing` has the Foundation session answers (`foundationSessionResponse`, `foundationSessionErrorResponse`,
+`foundationGrantCookies`, `foundationAuthenticationState`, ...) and `assertSignInIsolation`; see
+[Test product code](testing.md).
