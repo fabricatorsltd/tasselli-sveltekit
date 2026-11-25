@@ -66,11 +66,15 @@
     void reload();
   });
 
-  // What the BFF delivered once does not outlive the panel.
+  // What the BFF delivered once does not outlive the panel, nor does an enrollment left half way: its challenge is
+  // dropped as Cancel drops it (best effort).
   onDestroy(() => {
+    const dropping = enrolment !== undefined;
+    const target = api;
     codes = undefined;
     enrolment = undefined;
     code = '';
+    if (dropping) void target?.operation('/cancel').catch(() => {});
   });
 
   async function reload() {
@@ -425,7 +429,7 @@
       <p class="kit-security__text"><strong>{ui.t('kit.security.codes_shown')}</strong></p>
       <CopyValue name={ui.t('kit.security.codes_name')} value={codes.join('\n')}>
         <ul class="kit-security__codes" aria-label={ui.t('kit.security.codes_list')}>
-          {#each codes as item (item)}<li><code>{item}</code></li>{/each}
+          {#each codes as item, index (index)}<li><code>{item}</code></li>{/each}
         </ul>
       </CopyValue>
       <div class="kit-security__actions"><Button tone="primary" onclick={savedCodes}>{ui.t('kit.security.codes_saved')}</Button></div>

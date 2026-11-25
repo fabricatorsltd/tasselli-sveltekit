@@ -183,7 +183,8 @@ is delivered and nothing is retried silently.
 
 Secrets the BFF delivers once are treated as such. The authenticator key and the recovery codes are held in the panel only
 while they are shown: the key leaves the page when the enrollment ends or is cancelled (which also calls `/cancel` to
-drop the BFF's challenge), the codes when the person presses "I saved them", and both when the panel is destroyed. A
+drop the BFF's challenge), the codes when the person presses "I saved them", and both when the panel is destroyed
+(an enrollment still running then calls `/cancel` too, best effort). A
 one-time answer is never requested again by the panel: a retry would answer 409
 `Bff.OneTimeResponseAlreadyDelivered`, which the panel reports. The key and, when there is no QR, the provisioning
 address are plain text with a copy button (announced), so a person who cannot scan can still enter it.

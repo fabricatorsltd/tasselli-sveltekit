@@ -214,6 +214,24 @@ describe('SecurityPanel: authenticator app', () => {
     expect(screen.getByRole('button', { name: 'Add an authenticator app' })).toBeTruthy();
   });
 
+  it('drops the challenge when the panel goes away half way through', async () => {
+    const client = fakeClient({ '/factors/totp/enrollment': enrollment, '/cancel': { state: null } }, plain, { '/api/factors': { state: null, value: [] } });
+    const view = render(SecurityHost, { props: { config: { client } } });
+    await begin(userEvent.setup());
+    await screen.findByLabelText('Authenticator code');
+    view.unmount();
+    await waitFor(() => expect(client.count('/cancel')).toBe(1));
+  });
+
+  it('calls nothing when the panel goes away with no enrollment running', async () => {
+    const client = fakeClient({ '/cancel': { state: null } }, plain, { '/api/factors': { state: null, value: [] } });
+    const view = render(SecurityHost, { props: { config: { client } } });
+    await screen.findByRole('button', { name: 'Add an authenticator app' });
+    view.unmount();
+    await Promise.resolve();
+    expect(client.count('/cancel')).toBe(0);
+  });
+
   it('reports a one-time key that was already delivered', async () => {
     const { user } = mount({ handlers: { '/factors/totp/enrollment': () => Promise.reject(failure('Bff.OneTimeResponseAlreadyDelivered', { status: 409 })) } });
     await begin(user);
@@ -337,6 +355,16 @@ describe('SecurityPanel: recovery codes', () => {
     expect(document.body.textContent).not.toContain('aaaa-1111');
     await waitFor(() => expect(document.activeElement?.textContent).toBe('Recovery codes'));
     expect(screen.getByRole('button', { name: 'Generate recovery codes' })).toBeTruthy();
+  });
+
+  it('shows every code, even when two are the same', async () => {
+    const client = fakeClient({ '/factors/recovery-codes': { state: null, value: { codes: ['aaaa-1111', 'aaaa-1111', 'cccc-3333'] } } }, withFactors(), { '/api/factors': { state: null, value: factorList } });
+    render(SecurityHost, { props: { config: { client } } });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Generate recovery codes' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Generate' }));
+    const list = await screen.findByRole('list', { name: 'Your recovery codes' });
+    expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['aaaa-1111', 'aaaa-1111', 'cccc-3333']);
   });
 
   it('warns that existing codes stop working when some exist', async () => {
