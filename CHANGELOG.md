@@ -31,11 +31,11 @@ Migration note: upgrade the backend to Tasselli 0.29.0 and the Kit in the same d
 backend, or the reverse, loses the trace id, the step-up proof and the OIDC and external login cookies. Replace each
 `foundation*` / `Foundation*` import from the Kit with its `tasselli*` / `Tasselli*` name. A backend that sets
 `StepUpHeader` to the old value needs `elevation({ header: 'X-Fabricators-Step-Up' })` in the Kit. A backend that
-sets `CookiePrefix` to `__Host-foundation-` keeps browser sessions across the cutover with
-`sealedContext({ cookiePrefix: '__Host-foundation-' })`, but the Kit derives the OIDC and external login cookies it
-keeps from that prefix (`__Host-foundation.oidc.*`), while Tasselli 0.29 always writes `__Host-tasselli.oidc.*` and
-`__Host-tasselli.external.*`: with that pin, OIDC and external logins fail. Pin the old prefix only in a product
-without them. Without a pin, every browser user signs in again after the cutover.
+sets `CookiePrefix` to `__Host-foundation-` keeps its browser cookies across the cutover with
+`sealedContext({ cookiePrefix: '__Host-foundation-' })`. The OIDC and external login cookies are kept under their fixed
+names `__Host-tasselli.oidc.*` and `__Host-tasselli.external.*` whatever the prefix, so those logins keep working with
+the pin. Access tokens issued before the cutover still carry the old claim types and are rejected. Without a pin,
+every browser user signs in again after the cutover.
 
 ### @fabricatorsltd/tasselli-sveltekit-presentation
 

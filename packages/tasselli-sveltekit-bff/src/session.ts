@@ -150,7 +150,8 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
   }
   const names = { access: `${prefix}access`, refresh: `${prefix}refresh`, client: `${prefix}client`, context: `${prefix}context`, continuation: `${prefix}continuation` };
   const fixed = new Set(Object.values(names));
-  const dotted = new RegExp(`^${escape(prefix.slice(0, -1))}\\.(?:oidc|external)\\.[A-Za-z0-9_.-]{1,1024}$`);
+  // Tasselli writes the OIDC and external bridge cookies under fixed names, whatever its CookiePrefix.
+  const dotted = /^__Host-tasselli\.(?:oidc|external)\.[A-Za-z0-9_.-]{1,1024}$/;
   // Nonce cookie names end in the data-protected nonce, a few hundred base64url characters.
   const aspNet = /^\.AspNetCore\.(?:OpenIdConnect\.Nonce|Correlation)\.[A-Za-z0-9_.-]{1,1024}$/;
   const allowed = (name: string) => fixed.has(name) || dotted.test(name) || aspNet.test(name);

@@ -218,12 +218,12 @@ test('the cookie prefix and the session paths are configurable', async () => {
   assert.strictEqual(strategy.paths.context, '/session/context');
   assert.strictEqual(strategy.paths.refresh, '/auth/session/browser/refresh');
   const { session, run } = setup(
-    { 'GET /session/context': [tasselliSessionResponse(tasselliSessionContext({ csrfToken: 't' }), { cookies: [tasselliCookie('__Host-acme-client', 'b'), client('ignored')] })] },
+    { 'GET /session/context': [tasselliSessionResponse(tasselliSessionContext({ csrfToken: 't' }), { cookies: [tasselliCookie('__Host-acme-client', 'b'), client('ignored'), tasselliCookie('__Host-tasselli.oidc.intent1', 'i'), tasselliCookie('__Host-tasselli.external.correlation.abc', 'c'), tasselliCookie('__Host-acme.oidc.intent1', 'ignored')] })] },
     { session: strategy },
   );
   await run(async (context, event) => {
     await session.ensureBinding(event, context);
-    assert.deepEqual(Object.keys(context.cookies), ['__Host-acme-client']);
+    assert.sameMembers(Object.keys(context.cookies), ['__Host-acme-client', '__Host-tasselli.oidc.intent1', '__Host-tasselli.external.correlation.abc'], 'the bridge cookies keep their fixed names under any prefix');
   });
   assert.throws(() => sealedContext({ cookiePrefix: 'tasselli-' }), /__Host-/);
   assert.throws(() => sealedContext({ paths: { refresh: 'refresh' } }), /absolute path/);

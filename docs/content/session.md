@@ -185,8 +185,8 @@ Keeps the Tasselli cookies in the sealed context; the browser never sees them, a
 backend. Default `cookiePrefix` is `__Host-tasselli-`.
 
 - Accepted: `access`, `refresh`, `client`, `context`, `continuation` under the prefix; `__Host-tasselli.oidc.*` and
-  `__Host-tasselli.external.*`; `.AspNetCore.Correlation.*` and `.AspNetCore.OpenIdConnect.Nonce.*`. Any other
-  Set-Cookie is ignored.
+  `__Host-tasselli.external.*` whatever the prefix, since Tasselli writes those bridge cookies under fixed names;
+  `.AspNetCore.Correlation.*` and `.AspNetCore.OpenIdConnect.Nonce.*`. Any other Set-Cookie is ignored.
 - Each Set-Cookie is applied on its own, deletions included, on success and error answers. A cookie without `Secure`
   or `HttpOnly`, with `Domain`, a `__Host-` cookie with a path other than `/`, an unreadable expiry or value, or more
   than 40 cookies answers 502 `Bff.InvalidBackendResponse` and leaves the held cookies unchanged.
