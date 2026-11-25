@@ -95,7 +95,7 @@ password reset, as one component that moves between its own screens.
   providers={['google', 'microsoft']}
   providerLabel={(id) => ({ google: 'Google', microsoft: 'Microsoft' })[id] ?? id}
   onSignedIn={() => goto('/app')}
-  onAccountNotLinked={(params) => goto(`/sign-up?handle=${params?.registration}`)}
+  onAccountNotLinked={(params) => goto('/sign-up', { state: { registration: params?.registration } })}
 >
   {#snippet header()}<Logo />{/snippet}
   {#snippet footer()}<p>No account? <a href="/sign-up">Create one</a></p>{/snippet}
@@ -126,7 +126,7 @@ The screens (`mode`, bindable) and what each calls:
 | `headingLevel` | `1` | The level of the heading. |
 | `navigate(url)` | `location.assign` | Opens the provider's address. Only a path of this site (starting with one `/`) is followed. |
 | `onSignedIn(state)` | none | Called once the state is `authenticated`; the product navigates. |
-| `onAccountNotLinked(params)` | none | Called with `{ registration, registrationExpiresAt }` of `Authentication.AccountNotLinked`. |
+| `onAccountNotLinked(params)` | none | Called with `{ registration, registrationExpiresAt }` of `Authentication.AccountNotLinked`. The handle is a credential for the sign-up route: pass it in navigation state, not in the URL (a URL reaches logs and referrers). |
 | `header`, `footer`, `providerRow` | none | Snippets: `header(context)` and `footer(context)` get `{ screen, title, busy }`; `providerRow({ provider, label, start, disabled })` replaces one provider's button. |
 
 Behavior worth knowing:
@@ -396,7 +396,7 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.security.load_failed` | Your methods could not be loaded. | `SecurityPanel` |
 | `kit.security.retry` | Try again | `SecurityPanel` |
 | `kit.security.none` | You have no second sign-in method yet. | `SecurityPanel` |
-| `kit.security.added_on` | Added {date} | `SecurityPanel` |
+| `kit.security.factor_meta` | {method}, added {date} | `SecurityPanel` |
 | `kit.security.remove` | Remove | `SecurityPanel` |
 | `kit.security.remove_label` | Remove {name} | `SecurityPanel` |
 | `kit.security.remove_title` | Remove {name}? | `SecurityPanel` |
@@ -476,6 +476,7 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.a11y.option_normal` | Normal | `AccessibilityPanel` |
 | `kit.a11y.option_system` | System | `AccessibilityPanel` |
 | `kit.a11y.option_none` | None | `AccessibilityPanel` |
+| `kit.a11y.percent` | {value}% | `AccessibilityPanel` |
 | `kit.a11y.spacing_wide` | Wide | `AccessibilityPanel` |
 | `kit.a11y.spacing_wider` | Wider | `AccessibilityPanel` |
 | `kit.a11y.weight_bold` | Bold | `AccessibilityPanel` |

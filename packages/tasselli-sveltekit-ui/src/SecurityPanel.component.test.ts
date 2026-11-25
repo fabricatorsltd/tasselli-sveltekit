@@ -58,7 +58,7 @@ describe('SecurityPanel: what the person has', () => {
     expect(within(methods).getByText('Passkey', { selector: 'strong' })).toBeTruthy();
     // The date is shown in the browser's zone, so the expectation is built the same way.
     const added = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(Date.parse('2026-03-01T10:00:00Z'));
-    expect(within(methods).getByText(new RegExp(`Added ${added}`))).toBeTruthy();
+    expect(within(methods).getByText(new RegExp(`added ${added}`))).toBeTruthy();
     expect(client.reads).toEqual(['/api/factors']);
   });
 

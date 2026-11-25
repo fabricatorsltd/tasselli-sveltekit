@@ -1,5 +1,5 @@
 import type { Component } from 'svelte';
-import type { AccessibilityPanelProps } from './props.js';
+import type { AccessibilityPanelProps } from './accessibility-props.js';
 
 export type { AccessibilityPanelProps };
 declare const AccessibilityPanel: Component<AccessibilityPanelProps>;

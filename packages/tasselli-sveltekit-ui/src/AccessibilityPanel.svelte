@@ -21,7 +21,7 @@
   import Button from './Button.svelte';
   import Choice from './Choice.svelte';
   import LinkButton from './LinkButton.svelte';
-  import type { AccessibilityPanelProps } from './props.js';
+  import type { AccessibilityPanelProps } from './accessibility-props.js';
 
   // Edits the accessibility preferences: presets, text, colors, highlights, motion and keyboard. Every change applies
   // at once (through the applier) and is kept on the device, or saved to the person's account after a short wait.
@@ -146,7 +146,7 @@
   });
   const normal = $derived(ui.t('kit.a11y.option_normal'));
   const choices = $derived({
-    textScale: [100, 125, 150, 175, 200].map((value) => ({ value: String(value), label: `${value}%` })),
+    textScale: [100, 125, 150, 175, 200].map((value) => ({ value: String(value), label: ui.t('kit.a11y.percent', { value }) })),
     lineSpacing: [
       { value: 'default', label: normal },
       { value: 'wide', label: ui.t('kit.a11y.spacing_wide') },

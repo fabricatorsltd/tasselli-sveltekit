@@ -245,6 +245,26 @@ describe('security', () => {
     assert.deepEqual([sent.name, sent.credential.id], ['Laptop', 'new']);
   });
 
+  test('cancelling an enrollment drops the challenge and keeps the person signed in', async () => {
+    const { client } = browser({
+      ...signIn,
+      'POST /auth/identity/factors/totp/enrollment': foundationSuccessResponse({ challengeId: 'ch-1', sharedSecret: 'KEY', provisioningUri: 'otpauth://totp/x', expiresAt: in5() }),
+      'POST /auth/identity/factors/totp/enrollment/complete': foundationSuccessResponse({ signInAgainForMfa: false }),
+    });
+    await client.operation('/login/password', { login: 'ada', password: 'pw' });
+    await client.operation('/factors/totp/enrollment', { name: 'Phone' });
+    const cancelled = await client.operation('/cancel');
+    assert.equal(cancelled.state?.status, 'authenticated');
+    // The challenge is gone: a completion without a new begin is refused before it reaches the backend.
+    let code = '';
+    try {
+      await client.operation('/factors/totp/enrollment/complete', { code: '123456' });
+    } catch (error) {
+      code = (error as { code: string }).code;
+    }
+    assert.equal(code, 'Bff.ChallengeExpired');
+  });
+
   test('removal, recovery codes and revocation use the documented operations and answers', async () => {
     const { client } = browser({
       ...signIn,

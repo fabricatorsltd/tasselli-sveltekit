@@ -335,7 +335,7 @@
           <li class="kit-security__factor">
             <div>
               <strong>{label}</strong>
-              <span class="kit-security__meta">{methodNames[factor.method] ?? factor.method} · {ui.t('kit.security.added_on', { date: dateText(factor.createdAt) })}</span>
+              <span class="kit-security__meta">{ui.t('kit.security.factor_meta', { method: methodNames[factor.method] ?? factor.method, date: dateText(factor.createdAt) })}</span>
             </div>
             <ConfirmDialog
               title={ui.t('kit.security.remove_title', { name: label })}
@@ -580,9 +580,8 @@
   .kit-security__form > :global(.kit-field) {
     align-self: stretch;
   }
+  /* The renderer draws the code on its own light background: a code on a dark surface cannot be read. */
   .kit-security__qr {
-    background: #fff;
-    padding: var(--kit-space-2);
     border-radius: var(--kit-radius-small);
   }
   .kit-security__codes {
