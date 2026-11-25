@@ -126,21 +126,23 @@ copied link or a shared screen:
 ```svelte
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { goto } from '$app/navigation';
-  import { page } from '$app/state';
 
   let mode = $state('email-link-complete'); // or 'reset-complete'
   let token = $state('');
 
   onMount(() => {
-    token = new URLSearchParams(page.url.hash.slice(1)).get('token') ?? '';
-    // Without SvelteKit: history.replaceState(history.state, '', location.pathname + location.search)
-    if (token) void goto(page.url.pathname + page.url.search, { replace: true, shallow: true });
+    token = new URLSearchParams(location.hash.slice(1)).get('token') ?? '';
+    // Same entry, same history state (SvelteKit keeps its own data there), no fragment.
+    if (token) history.replaceState(history.state, '', location.pathname + location.search);
   });
 </script>
 
 <AuthFlow bind:mode bind:token />
 ```
+
+SvelteKit's `goto(url, { replace: true, shallow: true })` cannot run here: on the first page `onMount` runs before the
+router has started, and Kit 3 throws for a navigation before start. Kit may log a development warning for the direct
+History API call; the call keeps `history.state`, so the router's data stays intact.
 
 | Prop | Default | Purpose |
 | --- | --- | --- |
