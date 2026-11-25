@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { AccountPreferencesError, createAccessibilityStorage, type AccessibilityOverrides, type AccessibilityRecord, type AccountPreferences } from '@fabricatorsltd/tasselli-sveltekit-presentation/accessibility';
 import { describe, expect, it, vi } from 'vitest';
 import AccessibilityPanel from './AccessibilityPanel.svelte';
-import type { AccessibilityPanelProps } from './props.js';
+import type { AccessibilityPanelProps } from './accessibility-props.js';
 
 const owner = { userId: 'u1', sessionId: 's1' };
 const record = (overrides: AccessibilityOverrides = {}, revision = 1): AccessibilityRecord => ({ schemaVersion: 1, overrides, revision, updatedAt: null });
