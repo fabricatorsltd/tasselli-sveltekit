@@ -74,7 +74,8 @@ Methods: `run()` opens the dialog and answers `true` after a verification, `fals
 
 Accessibility: the dialog is a `Dialog` (labelled, described by the failure line, focus moves in and back), focus
 follows the step (the first control, then the code field), the failure (`alert`) and progress (`status`) regions stay
-mounted, Cancel and the close button are unavailable while a verification runs, and an empty field is reported beside it
+mounted, Cancel and the close button are unavailable while a verification runs (the method radios stay focusable and
+keep their choice), and an empty field is reported beside it
 instead of being sent. A stacked dialog is the platform's: the confirmation behind it is inert and Escape closes only
 the top one (proven in Chromium by `fixtures/ui-site`).
 
@@ -143,8 +144,9 @@ Behavior worth knowing:
 - The pending second step lapses at the state's `expiresAt` (epoch milliseconds): the screen says so and offers to start
   again, which calls `/cancel`. The time it shows (`kit.auth.valid_until`) is formatted in the browser, after mount.
 - A new screen takes focus on its heading; the first screen never does (a page does not take focus on load). The `alert`
-  and `status` regions stay mounted. While a provider login leaves the page the controls stay locked, and they unlock
-  when the browser restores the page from its back/forward cache.
+  and `status` regions stay mounted. While a request runs the buttons, links and method radios are `aria-disabled`, not
+  `disabled`: they keep focus and ignore activation, so focus never falls to the page. While a provider login leaves
+  the page the controls stay locked, and they unlock when the browser restores the page from its back/forward cache.
 - A person who is already signed in sees the status line `kit.auth.signed_in` and no form.
 - Server rendering shows the screen of `initialState` (or the login) without the passkey button or the time, which need
   the browser; nothing differs after hydration except that they appear.

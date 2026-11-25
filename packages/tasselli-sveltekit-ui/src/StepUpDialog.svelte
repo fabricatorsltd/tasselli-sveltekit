@@ -183,7 +183,7 @@
           {#if !failure}<p class="kit-stepup__none">{ui.t('kit.stepup.no_methods')}</p>{/if}
         {:else}
           {#if methods.length > 1}
-            <Choice legend={ui.t('kit.stepup.method_legend')} options={methods.map((value) => ({ value, label: labels[value] }))} bind:value={method} disabled={pending} />
+            <Choice legend={ui.t('kit.stepup.method_legend')} options={methods.map((value) => ({ value, label: labels[value] }))} bind:value={method} locked={pending} />
           {/if}
           {#if method === 'password'}
             <Field label={ui.t('kit.auth.password')} name="{id}-password" type="password" bind:value={password} autocomplete="current-password" error={missing ? ui.t('kit.error.required') : undefined} data-kit-initial />

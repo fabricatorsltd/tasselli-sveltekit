@@ -2,18 +2,19 @@
   import './theme.css';
 
   // A group of native radio buttons under a legend. Not exported: the ceremony components and the accessibility panel
-  // share it. The name is per instance, so two groups on a page never merge.
+  // share it. The name is per instance, so two groups on a page never merge. `locked` refuses a change but keeps the
+  // radios focusable (aria-disabled), for a group that is busy for a moment: focus never falls to the page.
   interface Option {
     value: string;
     label: string;
     description?: string | undefined;
   }
-  let { legend, options, value = $bindable(''), disabled = false, inline = false, describedby, onchange }: { legend: string; options: readonly Option[]; value?: string; disabled?: boolean; inline?: boolean; describedby?: string | undefined; onchange?: (value: string) => void } = $props();
+  let { legend, options, value = $bindable(''), disabled = false, locked = false, inline = false, describedby, onchange }: { legend: string; options: readonly Option[]; value?: string; disabled?: boolean; locked?: boolean; inline?: boolean; describedby?: string | undefined; onchange?: (value: string) => void } = $props();
 
   const id = $props.id();
 </script>
 
-<fieldset class="kit-choice" {disabled} aria-describedby={describedby}>
+<fieldset class="kit-choice" {disabled} aria-disabled={locked || undefined} aria-describedby={describedby}>
   <legend class="kit-choice__legend">{legend}</legend>
   <div class={['kit-choice__options', inline && 'kit-choice__options--inline']}>
     {#each options as option (option.value)}
@@ -23,7 +24,13 @@
           name="{id}-choice"
           value={option.value}
           checked={value === option.value}
-          onchange={() => {
+          aria-disabled={locked || undefined}
+          onchange={(event) => {
+            if (locked) {
+              // A click or an arrow key checked another radio: put the check back where the value is.
+              for (const input of event.currentTarget.closest('fieldset')?.querySelectorAll('input') ?? []) input.checked = input.value === value;
+              return;
+            }
             value = option.value;
             onchange?.(option.value);
           }}
@@ -85,7 +92,11 @@
     color: var(--kit-color-text-muted);
     font-size: var(--kit-font-size-small);
   }
-  .kit-choice:disabled {
+  .kit-choice:disabled,
+  .kit-choice[aria-disabled='true'] {
     opacity: 0.6;
+  }
+  .kit-choice[aria-disabled='true'] .kit-choice__option {
+    cursor: not-allowed;
   }
 </style>

@@ -458,3 +458,47 @@ describe('AuthFlow: returning from a provider', () => {
     await waitFor(() => expect(heading().textContent).toBe('Confirm it is you'));
   });
 });
+
+describe('AuthFlow: while a request runs', () => {
+  function deferred() {
+    let settle!: (value: unknown) => void;
+    const promise = new Promise((resolve) => (settle = resolve));
+    return { promise, settle };
+  }
+
+  it('keeps the links focusable and ignores them, so focus never falls to the page', async () => {
+    const answer = deferred();
+    const client = fakeClient({ '/login/password': () => answer.promise as never });
+    const user = mount(client);
+    await user.type(screen.getByLabelText('Username or email'), 'ada');
+    await user.type(screen.getByLabelText('Password'), 'pw{Enter}');
+    const forgot = screen.getByRole('button', { name: 'Forgot your password?' });
+    expect(forgot.getAttribute('aria-disabled')).toBe('true');
+    expect(forgot.hasAttribute('disabled')).toBe(false);
+    await user.click(forgot);
+    expect(document.activeElement).toBe(forgot);
+    expect(heading().textContent).toBe('Sign in');
+    answer.settle(signedIn);
+    await waitFor(() => expect(status()).toBe('You are signed in.'));
+  });
+
+  it('keeps the method radios focusable and does not change the method', async () => {
+    const answer = deferred();
+    const client = fakeClient({ '/login/password': { state: secondFactor(['totp', 'recovery']) }, '/login/second-factor/totp': () => answer.promise as never });
+    const user = mount(client);
+    await user.type(screen.getByLabelText('Username or email'), 'ada');
+    await user.type(screen.getByLabelText('Password'), 'pw{Enter}');
+    await user.type(await screen.findByLabelText('Authenticator code'), '123456{Enter}');
+    const group = screen.getByRole('group', { name: 'Second step' });
+    expect(group.getAttribute('aria-disabled')).toBe('true');
+    expect(group.hasAttribute('disabled')).toBe(false);
+    const recovery = within(group).getByRole('radio', { name: 'Recovery code' }) as HTMLInputElement;
+    await user.click(recovery);
+    expect(document.activeElement).toBe(recovery);
+    expect(recovery.checked).toBe(false);
+    expect((within(group).getByRole('radio', { name: 'Authenticator app' }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByLabelText('Authenticator code')).toBeTruthy();
+    answer.settle(signedIn);
+    await waitFor(() => expect(status()).toBe('You are signed in.'));
+  });
+});

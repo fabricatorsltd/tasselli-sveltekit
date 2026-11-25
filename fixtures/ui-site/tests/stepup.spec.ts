@@ -59,3 +59,33 @@ test('Escape closes only the step-up dialog; the confirmation stays with the ste
   expect(await confirm(page).evaluate((element) => element.contains(document.activeElement))).toBe(true);
   await expect(page.getByTestId('result')).toHaveText('none');
 });
+
+test('while a verification runs the method radios keep focus and an arrow key does not change the method', async ({ page }) => {
+  const strong = authenticated({ stepUp: { assurance: 'strong', methods: ['totp'] }, factors: { password: true, totp: true, passkeys: 0, recoveryCodes: false } });
+  await bff(page, { 'GET /state': { body: strong }, 'POST /protected': refusal('Bff.StepUpRequired') });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/api/reauthentication/password', async (route) => {
+    await gate;
+    await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ code: 'Authentication.InvalidProof', source: 'backend' }) });
+  });
+  await page.goto('/ceremonies.html?scene=stepup');
+  await page.getByRole('button', { name: 'Protected delete' }).click();
+  await confirm(page).getByRole('button', { name: 'Confirm' }).click();
+  const password = stepUp(page).locator('input[type="password"]');
+  await expect(password).toBeFocused();
+  await password.fill('pw');
+  await password.press('Enter');
+  const group = stepUp(page).getByRole('group', { name: 'Verification method' });
+  await expect(group).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Shift+Tab');
+  const chosen = group.getByRole('radio', { name: 'Password' });
+  await expect(chosen).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(chosen).toBeChecked();
+  await expect(group.getByRole('radio', { name: 'Authenticator app' })).not.toBeChecked();
+  await expect(password).toBeVisible();
+  expect(await page.evaluate(() => document.activeElement !== document.body)).toBe(true);
+  release();
+  await expect(stepUp(page).getByRole('alert')).toContainText('That code was not accepted');
+});

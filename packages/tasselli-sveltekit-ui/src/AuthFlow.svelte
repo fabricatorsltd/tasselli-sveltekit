@@ -339,11 +339,11 @@
       <Button tone="primary" onclick={startOver}>{ui.t('kit.auth.start_over')}</Button>
     {:else if methods.length === 0}
       <p class="kit-auth__text">{ui.t('kit.auth.no_second_factor')}</p>
-      <LinkButton disabled={pending} onclick={startOver}>{ui.t('kit.auth.cancel')}</LinkButton>
+      <LinkButton aria-disabled={pending} onclick={() => !pending && startOver()}>{ui.t('kit.auth.cancel')}</LinkButton>
     {:else}
       <form class="kit-auth__form" onsubmit={secondStep}>
         {#if methods.length > 1}
-          <Choice legend={ui.t('kit.auth.second_factor_legend')} options={methods.map((value) => ({ value, label: labels[value] ?? value }))} value={factor} onchange={(value) => ((picked = value), (code = ''), (missing = {}))} disabled={pending} />
+          <Choice legend={ui.t('kit.auth.second_factor_legend')} options={methods.map((value) => ({ value, label: labels[value] ?? value }))} value={factor} onchange={(value) => ((picked = value), (code = ''), (missing = {}))} locked={pending} />
         {/if}
         {#if factor === 'passkey'}
           <p class="kit-auth__text">{ui.t('kit.stepup.passkey_hint')}</p>
@@ -360,7 +360,7 @@
         {/if}
         <Button type="submit" tone="primary" aria-disabled={locked}>{factor === 'passkey' ? ui.t('kit.auth.use_passkey') : ui.t('kit.auth.verify')}</Button>
         {#if clock}<p class="kit-auth__note">{ui.t('kit.auth.valid_until', { time: clock })}</p>{/if}
-        <LinkButton disabled={pending} onclick={startOver}>{ui.t('kit.auth.cancel')}</LinkButton>
+        <LinkButton aria-disabled={pending} onclick={() => !pending && startOver()}>{ui.t('kit.auth.cancel')}</LinkButton>
       </form>
     {/if}
   {:else if screen === 'login'}
@@ -383,8 +383,8 @@
     {/if}
     {#if passwordReset || emailLink}
       <div class="kit-auth__links">
-        {#if passwordReset}<LinkButton disabled={pending} onclick={() => go('reset-request')}>{ui.t('kit.auth.forgot_password')}</LinkButton>{/if}
-        {#if emailLink}<LinkButton disabled={pending} onclick={() => go('email-link')}>{ui.t('kit.auth.email_link_option')}</LinkButton>{/if}
+        {#if passwordReset}<LinkButton aria-disabled={pending} onclick={() => !pending && go('reset-request')}>{ui.t('kit.auth.forgot_password')}</LinkButton>{/if}
+        {#if emailLink}<LinkButton aria-disabled={pending} onclick={() => !pending && go('email-link')}>{ui.t('kit.auth.email_link_option')}</LinkButton>{/if}
       </div>
     {/if}
   {:else if screen === 'email-link'}
@@ -395,7 +395,7 @@
     </form>
     <div class="kit-auth__links">
       {#if sent}<LinkButton onclick={() => go('email-link-complete')}>{ui.t('kit.auth.have_code')}</LinkButton>{/if}
-      <LinkButton disabled={pending} onclick={() => go('login')}>{ui.t('kit.auth.back_to_login')}</LinkButton>
+      <LinkButton aria-disabled={pending} onclick={() => !pending && go('login')}>{ui.t('kit.auth.back_to_login')}</LinkButton>
     </div>
   {:else if screen === 'email-link-complete'}
     <form class="kit-auth__form" onsubmit={completeLink}>
@@ -403,8 +403,8 @@
       <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.auth.complete_link')}</Button>
     </form>
     <div class="kit-auth__links">
-      <LinkButton disabled={pending} onclick={() => go('email-link')}>{ui.t('kit.auth.request_new_link')}</LinkButton>
-      <LinkButton disabled={pending} onclick={() => go('login')}>{ui.t('kit.auth.back_to_login')}</LinkButton>
+      <LinkButton aria-disabled={pending} onclick={() => !pending && go('email-link')}>{ui.t('kit.auth.request_new_link')}</LinkButton>
+      <LinkButton aria-disabled={pending} onclick={() => !pending && go('login')}>{ui.t('kit.auth.back_to_login')}</LinkButton>
     </div>
   {:else if screen === 'reset-request'}
     <form class="kit-auth__form" onsubmit={requestReset}>
@@ -414,7 +414,7 @@
     </form>
     <div class="kit-auth__links">
       {#if sent}<LinkButton onclick={() => go('reset-complete')}>{ui.t('kit.auth.have_code')}</LinkButton>{/if}
-      <LinkButton disabled={pending} onclick={() => go('login')}>{ui.t('kit.auth.back_to_login')}</LinkButton>
+      <LinkButton aria-disabled={pending} onclick={() => !pending && go('login')}>{ui.t('kit.auth.back_to_login')}</LinkButton>
     </div>
   {:else if screen === 'reset-complete'}
     {#if sent}
@@ -435,8 +435,8 @@
         <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.auth.complete_reset')}</Button>
       </form>
       <div class="kit-auth__links">
-        <LinkButton disabled={pending} onclick={() => go('reset-request')}>{ui.t('kit.auth.request_new_instructions')}</LinkButton>
-        <LinkButton disabled={pending} onclick={() => go('login')}>{ui.t('kit.auth.back_to_login')}</LinkButton>
+        <LinkButton aria-disabled={pending} onclick={() => !pending && go('reset-request')}>{ui.t('kit.auth.request_new_instructions')}</LinkButton>
+        <LinkButton aria-disabled={pending} onclick={() => !pending && go('login')}>{ui.t('kit.auth.back_to_login')}</LinkButton>
       </div>
     {/if}
   {:else if screen === 'oidc-return'}
