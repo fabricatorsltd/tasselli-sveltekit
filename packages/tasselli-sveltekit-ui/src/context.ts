@@ -29,7 +29,8 @@ export type StepUpHandler = (request: StepUpRequest) => boolean | void | Promise
 /**
  * Draws a QR code for an address (the provisioning URI of an authenticator app) and answers an image source, a
  * `data:image/...` URL such as `QRCode.toDataURL(uri)` of the `qrcode` package. The Kit ships no encoder: without a
- * renderer the secret and the address are shown as text, which is also what a person who cannot scan needs.
+ * renderer the secret and the address are shown as text, which is also what a person who cannot scan needs. The URI
+ * carries the shared secret: encode it locally, never with a remote QR service, and never log it.
  */
 export type QrRenderer = (uri: string) => string | Promise<string>;
 

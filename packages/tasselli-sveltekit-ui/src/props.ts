@@ -190,7 +190,7 @@ export interface AuthFlowProps {
   mode?: AuthFlowMode;
   /** The authentication state the server read, so the first paint shows the right screen. The component reads the current one when it mounts. */
   initialState?: CeremonyAuthState;
-  /** The code from an emailed link (`email-link-complete`, `reset-complete`), which the product reads from its URL. Bindable. */
+  /** The code from an emailed link (`email-link-complete`, `reset-complete`), which the product reads from its URL fragment and then removes from the address bar. Bindable. */
   token?: string;
   /** The OIDC providers to offer, by id. */
   providers?: readonly string[];

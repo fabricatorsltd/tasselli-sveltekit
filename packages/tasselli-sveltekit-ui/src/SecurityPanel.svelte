@@ -14,10 +14,11 @@
   import type { SecurityFactor, SecurityPanelProps } from './props.js';
 
   // The person's sign-in methods: what they have (from the authentication state), the list of factors, adding an
-  // authenticator app or a passkey, removing a factor, replacing the recovery codes, and ending sessions. Every write
-  // is gated by a step-up: the BFF refuses it with 409 `Bff.StepUpRequired`, the provider's step-up handler (a mounted
-  // `StepUpDialog`) verifies the person, and the write runs again once. Secrets the BFF delivers once (the
-  // authenticator key, the recovery codes) live in this component only until the person is done with them.
+  // authenticator app or a passkey, removing a factor, replacing the recovery codes, and ending sessions. The BFF table
+  // decides which writes need a step-up (by default removal and codes; an enrollment at its begin; not the sessions).
+  // When the BFF refuses one with 409 `Bff.StepUpRequired`, the provider's step-up handler (a mounted `StepUpDialog`)
+  // verifies the person and the write runs again once. Secrets the BFF delivers once (the authenticator key, the
+  // recovery codes) live in this component only until the person is done with them.
   let { client, initialState, qr, onSignedOut, onChanged, sessions = true, headingLevel = 2, empty, factorRow, actions, extra, class: className }: SecurityPanelProps = $props();
 
   const ui = getUiContext();

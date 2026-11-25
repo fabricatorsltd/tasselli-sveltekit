@@ -118,6 +118,30 @@ The screens (`mode`, bindable) and what each calls:
 | `reset-complete` | `/password-reset/complete`; reads `GET <apiBase>/password-policy` for the hint | The hint appears only when the read answers `minimumLength` and `maximumLength`. |
 | `oidc-return` | `/login/oidc/complete`, once, when the page mounts | The page `oidc.returnPath` points at. A `flowError` in the state is shown instead and sends nothing. |
 
+**The code of an emailed link.** AuthFlow never reads the address: the product reads the code and binds it to
+`token`. Put the code in the link's fragment (`#token=...`), which the browser does not send to the server. Once it is
+read, remove it from the address bar without adding a history entry, so it does not stay in the history, a bookmark, a
+copied link or a shared screen:
+
+```svelte
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { goto } from '$app/navigation';
+  import { page } from '$app/state';
+
+  let mode = $state('email-link-complete'); // or 'reset-complete'
+  let token = $state('');
+
+  onMount(() => {
+    token = new URLSearchParams(page.url.hash.slice(1)).get('token') ?? '';
+    // Without SvelteKit: history.replaceState(history.state, '', location.pathname + location.search)
+    if (token) void goto(page.url.pathname + page.url.search, { replace: true, shallow: true });
+  });
+</script>
+
+<AuthFlow bind:mode bind:token />
+```
+
 | Prop | Default | Purpose |
 | --- | --- | --- |
 | `client` | the provider's | The BFF client. |
@@ -179,10 +203,18 @@ app or a passkey, removing a factor, replacing the recovery codes, and ending se
 | Recovery codes | `/factors/recovery-codes` (one-time `{ codes }`), behind a confirmation that warns when codes exist. Needs an authenticator or a passkey. |
 | Sessions | `/session/revoke-others`, `/session/revoke-all` (then `onSignedOut`), each behind a confirmation. |
 
-Every write is gated by a step-up. The BFF refuses it with 409 `Bff.StepUpRequired`; the panel runs it through `runAction`
-with the provider's step-up handler (a mounted [`StepUpDialog`](#stepupdialog)), and runs it again once when the person
-verified. With no handler, or when the person does not verify, the panel shows `kit.confirm.step_up_required`; nothing
-is delivered and nothing is retried silently.
+Which writes ask for a step-up is the BFF table's choice (`stepUp` on an entry), not the panel's. With the default
+table:
+
+- Removing a factor and replacing the recovery codes send a held proof (`stepUp: 'proof'`).
+- Adding an authenticator app or a passkey asks at the begin (`stepUp: 'begin'`); the completion sends no proof.
+- Signing out the other sessions or every session carries no step-up: the BFF never refuses them for one.
+  `requiresStepUp` on their confirmations only turns off the Shift skip and its hint; it asks for no verification.
+
+When the BFF does refuse with 409 `Bff.StepUpRequired`, the panel (for an enrollment begin) or the confirmation (for the
+rest) calls the provider's step-up handler (a mounted [`StepUpDialog`](#stepupdialog)) and runs the write again once when
+the person verified. With no handler, or when the person does not verify, it shows `kit.confirm.step_up_required`;
+nothing is delivered and nothing is retried silently.
 
 Secrets the BFF delivers once are treated as such. The authenticator key and the recovery codes are held in the panel only
 while they are shown: the key leaves the page when the enrollment ends or is cancelled (which also calls `/cancel` to
@@ -195,7 +227,9 @@ address are plain text with a copy button (announced), so a person who cannot sc
 **The QR code.** The spec named the `qrcode` package; the Kit adds no dependency. `qr` (a prop, or `UiProvider`'s) is
 `(uri) => string | Promise<string>` answering a `data:image/(png|gif|jpeg|webp|svg+xml)` URL, which `QRCode.toDataURL`
 does; any other answer, or a throw, falls back to the text. The image is an `<img>` with a text alternative, never
-markup the Kit inserts.
+markup the Kit inserts. The address the renderer receives is the `otpauth://` URI, and it carries the shared secret
+(`secret=`): whoever reads it can generate the person's codes. Encode it in the browser with a local library; never
+send it to a remote QR service or put it in an image URL, a log or analytics.
 
 **Passkeys and the browser's own press.** A passkey ceremony may be refused by Safari and iOS unless it follows the
 person's own press. When the enrollment began after a step-up dialog (a long gap), the panel stops after the BFF
