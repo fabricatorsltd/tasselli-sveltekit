@@ -41,3 +41,15 @@ test('a provider login follows the BFF navigate path and locks the controls whil
   await page.getByRole('button', { name: 'Continue with Google' }).click();
   await request;
 });
+
+test('the live regions of the sign-in stay rendered while empty, so a failure that arrives is announced', async ({ page }) => {
+  await bff(page, { 'GET /state': { body: anonymous() } });
+  await page.goto('/ceremonies.html?scene=auth');
+  for (const selector of ['.kit-feedback__error', '.kit-feedback__status']) {
+    const style = await page.locator(selector).first().evaluate((element) => {
+      const computed = getComputedStyle(element);
+      return { text: element.textContent, display: computed.display, visibility: computed.visibility };
+    });
+    expect(style, selector).toEqual({ text: '', display: expect.not.stringMatching(/^none$/), visibility: 'visible' });
+  }
+});

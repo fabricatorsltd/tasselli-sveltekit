@@ -56,7 +56,9 @@ describe('SecurityPanel: what the person has', () => {
     expect(summary).toEqual(['PasswordSet up', 'Authenticator appSet up', 'Passkeys2 registered', 'Recovery codesSet up']);
     // An unnamed factor is called by its method; the method and the date are shown.
     expect(within(methods).getByText('Passkey', { selector: 'strong' })).toBeTruthy();
-    expect(within(methods).getByText(/Added Mar 1, 2026/)).toBeTruthy();
+    // The date is shown in the browser's zone, so the expectation is built the same way.
+    const added = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(Date.parse('2026-03-01T10:00:00Z'));
+    expect(within(methods).getByText(new RegExp(`Added ${added}`))).toBeTruthy();
     expect(client.reads).toEqual(['/api/factors']);
   });
 
