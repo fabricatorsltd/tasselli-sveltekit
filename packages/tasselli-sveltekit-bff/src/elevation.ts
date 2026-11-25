@@ -5,7 +5,7 @@ import type { Session } from './session.ts';
 import type { HttpMethod, UpstreamResult } from './transport.ts';
 
 // Step-up for sensitive writes. A held proof (from a TOTP, passkey or password step-up) either opens the session's
-// elevation window (`elevation()`, Foundation 0.24 and later) or travels in the step-up header of one request
+// elevation window (`elevation()`, Tasselli 0.24 and later) or travels in the step-up header of one request
 // (`proofHeader()`, and the fallback of `elevation()`). A proof is spent at most once: it is marked used and
 // checkpointed before anything is sent, and redeemed at most once (a resend after a lost answer or a lapsed session
 // carries the same proof, which the backend has not redeemed).
@@ -21,8 +21,8 @@ const headerName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const proofPattern = /^[\x21-\x7e]{1,128}$/;
 const instantPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
-/** Foundation's step-up header since 0.25. */
-export const foundationStepUpHeader = 'X-Fabricators-Step-Up';
+/** Tasselli's step-up header (0.29 and later). */
+export const tasselliStepUpHeader = 'X-Tasselli-Step-Up';
 
 function checkedHeader(header: string | null): string | null {
   if (header !== null && !headerName.test(header)) throw new TypeError(`"${header}" is not a valid header name.`);
@@ -30,17 +30,17 @@ function checkedHeader(header: string | null): string | null {
 }
 
 /**
- * The Foundation elevation window: a proof opens it through `/auth/session/browser/elevate` and the write goes
+ * The Tasselli elevation window: a proof opens it through `/auth/session/browser/elevate` and the write goes
  * without a proof. `fresh` writes, a refused window, `ElevationUnavailable` and 429 send the proof in `header`
  * instead; with `header: null` those cases fail closed with 503 `Bff.InvalidConfiguration` and send nothing.
  */
 export function elevation(options: { header?: string | null } = {}): StepUpStrategy {
-  return Object.freeze({ header: checkedHeader(options.header === undefined ? foundationStepUpHeader : options.header), opensWindow: true });
+  return Object.freeze({ header: checkedHeader(options.header === undefined ? tasselliStepUpHeader : options.header), opensWindow: true });
 }
 
 /** Sends a held proof in `header` on every step-up write; no elevation window. */
 export function proofHeader(options: { header?: string } = {}): StepUpStrategy {
-  const header = options.header ?? foundationStepUpHeader;
+  const header = options.header ?? tasselliStepUpHeader;
   if (typeof header !== 'string') throw new TypeError('proofHeader needs a header name.');
   return Object.freeze({ header: checkedHeader(header), opensWindow: false });
 }
@@ -51,7 +51,7 @@ export interface ElevationOptions<Product> {
   strategy?: StepUpStrategy;
   /** Validates a `returnView` and returns the value to keep as the return target, or undefined to keep none. */
   returnTarget?: (view: string) => string | undefined;
-  /** Upper bound of a held proof's life. Defaults to 60 seconds; Foundation proofs live one minute. */
+  /** Upper bound of a held proof's life. Defaults to 60 seconds; Tasselli proofs live one minute. */
   proofLifetimeMs?: number;
 }
 

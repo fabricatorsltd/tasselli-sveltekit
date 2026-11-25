@@ -1,19 +1,19 @@
-// A minimal Foundation 0.28.0 host for the Kit's contract test: the browser session routes, the identity, login and
+// A minimal Tasselli 0.29.0 host for the Kit's contract test: the browser session routes, the identity, login and
 // password routes, one seeded person, and two product writes that need a step-up. It listens on plain HTTP on the
-// loopback address and stands in for a TLS-terminating proxy itself, because Foundation's browser routes require
+// loopback address and stands in for a TLS-terminating proxy itself, because Tasselli's browser routes require
 // HTTPS. Never deploy it: the clock route moves its time for everyone.
 using System.Collections.Immutable;
 using System.Security.Cryptography;
-using Fabricators.Application.Security;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Authentication.EntityFrameworkCore;
-using Fabricators.Authentication.OpenIdConnect;
-using Fabricators.Application.Security.OpenIdConnect;
-using Fabricators.Infrastructure.Security;
-using Fabricators.Kernel.AspNetCore;
+using Tasselli.Application.Security;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Authentication.OpenIdConnect;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Infrastructure.Security;
+using Tasselli.Kernel.AspNetCore;
 using Microsoft.EntityFrameworkCore;
 
 string Setting(string name) =>
@@ -54,10 +54,10 @@ services.AddStrongAuthentication(options =>
     options.CompletionLifetime = TimeSpan.FromMinutes(3);
 });
 services.AddStrongAuthenticationStore<ContractContext>();
-services.AddFoundationActionLimiter<ContractContext>(options =>
+services.AddTasselliActionLimiter<ContractContext>(options =>
     options.PartitionKey = [.. RandomNumberGenerator.GetBytes(32)]
 );
-services.AddFoundationPasswordStore<ContractContext>();
+services.AddTasselliPasswordStore<ContractContext>();
 services.AddInteractiveSessions(options =>
 {
     options.Authority = ContractDefaults.Authority;
@@ -66,8 +66,8 @@ services.AddInteractiveSessions(options =>
 });
 services.AddAuthentication(InteractiveSessionDefaults.Scheme);
 services.AddAuthorization();
-services.AddFoundationSessionHttp(options => options.BrowserOrigins = [publicOrigin]);
-services.AddFoundationIdentity(options =>
+services.AddTasselliSessionHttp(options => options.BrowserOrigins = [publicOrigin]);
+services.AddTasselliIdentity(options =>
 {
     options.ElevationLifetime = TimeSpan.FromMinutes(5);
     options.LoginMethods |= LoginMethods.ExternalProvider;
@@ -101,7 +101,7 @@ app.Use((http, next) =>
 app.UseWhen(
     http => !http.Request.Path.StartsWithSegments("/contract/test"),
     branch =>
-        branch.UseFoundationOidcBff(
+        branch.UseTasselliOidcBff(
             new OidcBffOptions(new Uri(publicOrigin)),
             (http, _) =>
                 ValueTask.FromResult(
@@ -120,10 +120,10 @@ app.UseRouting();
 app.UseCors();
 app.UseAuthentication();
 app.UseAuthorization();
-app.MapFoundationSessions();
-app.MapFoundationIdentity();
-app.MapFoundationLogin();
-app.MapFoundationPasswordRoutes();
+app.MapTasselliSessions();
+app.MapTasselliIdentity();
+app.MapTasselliLogin();
+app.MapTasselliPasswordRoutes();
 
 // Test control: moves this host's clock forward, so an access token lapses or a sign-in grows old without waiting.
 app.MapPost(
@@ -146,7 +146,7 @@ app.MapPost(
         OidcLoginContext context;
         try
         {
-            context = FoundationOidcLogin.CreateContext(http, "/done");
+            context = TasselliOidcLogin.CreateContext(http, "/done");
         }
         catch (StrongAuthenticationException)
         {
@@ -163,10 +163,10 @@ app.MapGet("/contract/orders", () => Results.Ok(Envelope.Of(new { orders = Array
     .RequireAuthorization();
 app.MapPost("/contract/orders/approve", () => Results.Ok(Envelope.Of(new { approved = true })))
     .RequireAuthorization()
-    .RequireFoundationAssurance(AuthenticationAssurance.Primary, TimeSpan.FromMinutes(2), allowElevation: true);
+    .RequireTasselliAssurance(AuthenticationAssurance.Primary, TimeSpan.FromMinutes(2), allowElevation: true);
 app.MapPost("/contract/orders/cancel", () => Results.Ok(Envelope.Of(new { cancelled = true })))
     .RequireAuthorization()
-    .RequireFoundationAssurance(AuthenticationAssurance.Primary, TimeSpan.FromMinutes(2), allowElevation: false);
+    .RequireTasselliAssurance(AuthenticationAssurance.Primary, TimeSpan.FromMinutes(2), allowElevation: false);
 
 app.Run();
 

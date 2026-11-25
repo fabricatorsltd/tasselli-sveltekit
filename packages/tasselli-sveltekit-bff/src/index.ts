@@ -25,7 +25,7 @@ export interface BffOptions<Product, State = unknown> extends Omit<TransportOpti
   providers?: readonly Provider[] | ProviderRegistry;
   /** Defaults to `sealedContext()`. */
   session?: SessionStrategy;
-  /** Defaults to `foundationSession()`. */
+  /** Defaults to `tasselliSession()`. */
   csrf?: CsrfStrategy;
   onUnauthorized?: SessionOptions<Product, State>['onUnauthorized'];
   stateProduct?: SessionOptions<Product, State>['stateProduct'];
@@ -36,7 +36,7 @@ export interface BffOptions<Product, State = unknown> extends Omit<TransportOpti
   stepUp?: { strategy?: StepUpStrategy; proofLifetimeMs?: number };
   /** Validates where a login or a step-up returns to. */
   returnTarget?: (view: string) => string | undefined;
-  /** The ceremony table. Defaults to `ceremonyTable()`: every Foundation ceremony. */
+  /** The ceremony table. Defaults to `ceremonyTable()`: every Tasselli ceremony. */
   ceremonies?: CeremonyTable;
   oidc?: CeremoniesOptions<Product, State>['oidc'];
   receipts?: CeremoniesOptions<Product, State>['receipts'];

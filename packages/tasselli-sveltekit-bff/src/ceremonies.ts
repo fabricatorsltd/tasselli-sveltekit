@@ -69,7 +69,7 @@ export interface CeremonyEntry {
   readonly oneTime?: boolean;
   /** The answer members passed to the browser as `value`, or `value` for the whole answer; none by default. */
   readonly answer?: readonly string[] | 'value';
-  /** The answer is a Foundation result envelope. Defaults to true, and to false for `oidc-begin`. */
+  /** The answer is a Tasselli result envelope. Defaults to true, and to false for `oidc-begin`. */
   readonly envelope?: boolean;
   /** The provider an `oidc-begin` entry starts. */
   readonly provider?: string;
@@ -87,8 +87,8 @@ const segment = /^[A-Za-z0-9._~-]{1,512}$/;
 
 const entry = (value: CeremonyEntry): CeremonyEntry => Object.freeze({ ...value, fields: Object.freeze({ ...value.fields }) });
 
-/** The Foundation 0.28 identity routes (`/auth/identity/*`, state excluded) and the session functions, by operation path. */
-export const foundationCeremonies: Readonly<Record<string, CeremonyEntry>> = Object.freeze({
+/** The Tasselli 0.29 identity routes (`/auth/identity/*`, state excluded) and the session functions, by operation path. */
+export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Object.freeze({
   '/login/password': entry({
     kind: 'login',
     access: 'anonymous',
@@ -275,7 +275,7 @@ export const foundationCeremonies: Readonly<Record<string, CeremonyEntry>> = Obj
   '/session/revoke-others': entry({ kind: 'revoke-others', access: 'session', method: 'POST', path: '', fields: {} }),
 });
 
-/** An entry for a product route that starts an OIDC login for `provider` (Foundation's `OidcLoginBridge.BeginAsync`). */
+/** An entry for a product route that starts an OIDC login for `provider` (Tasselli's `OidcLoginBridge.BeginAsync`). */
 export function oidcBegin(options: { provider: string; path: string; access?: 'anonymous' | 'session'; stepUp?: 'proof' }): CeremonyEntry {
   return entry({ kind: 'oidc-begin', access: options.access ?? 'anonymous', method: 'POST', path: options.path, fields: {}, provider: options.provider, ...(options.stepUp ? { stepUp: options.stepUp } : {}) });
 }
@@ -289,7 +289,7 @@ export interface CeremonyTable {
 }
 
 export interface CeremonyTableOptions {
-  /** The Foundation operations to keep. Defaults to all of them. */
+  /** The Tasselli operations to keep. Defaults to all of them. */
   enable?: readonly string[];
   /** Product entries, added to the kept ones or replacing an entry of the same path. */
   entries?: Readonly<Record<string, CeremonyEntry>>;
@@ -352,12 +352,12 @@ function checkEntry(key: string, value: CeremonyEntry) {
   if (value.kind === 'oidc-begin' && value.answer !== undefined) fail('an oidc-begin entry answers the navigation');
 }
 
-/** The ceremonies a product serves: the Foundation table, restricted with `enable` and extended with `entries`. */
+/** The ceremonies a product serves: the Tasselli table, restricted with `enable` and extended with `entries`. */
 export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable {
   const entries: Record<string, CeremonyEntry> = {};
-  for (const key of options.enable ?? Object.keys(foundationCeremonies)) {
-    const found = foundationCeremonies[key];
-    if (!found) throw new TypeError(`Ceremony ${key} is not a Foundation ceremony.`);
+  for (const key of options.enable ?? Object.keys(tasselliCeremonies)) {
+    const found = tasselliCeremonies[key];
+    if (!found) throw new TypeError(`Ceremony ${key} is not a Tasselli ceremony.`);
     entries[key] = found;
   }
   for (const [key, value] of Object.entries(options.entries ?? {})) entries[key] = entry(value);
@@ -399,7 +399,7 @@ export interface CeremoniesOptions<Product, State = unknown> {
   config: BffConfig;
   session: Session<Product, State>;
   elevation: Elevation<Product>;
-  /** Defaults to `ceremonyTable()`: every Foundation ceremony. */
+  /** Defaults to `ceremonyTable()`: every Tasselli ceremony. */
   table?: CeremonyTable;
   /** Validates the OIDC return path; it must accept `oidc.returnPath`. */
   returnTarget?: (view: string) => string | undefined;
@@ -695,7 +695,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       if (value.kind === 'login' && error instanceof AppError) {
         if (refused && context.loginStep?.key === step) delete context.loginStep;
         if (value.continuation && error.code === 'Authentication.AccountBlocked') delete context.pending;
-        // A repeat outside Foundation's replay window (30 seconds by default) finds the continuation spent: the login
+        // A repeat outside Tasselli's replay window (30 seconds by default) finds the continuation spent: the login
         // starts over instead of waiting at a second factor that can no longer complete.
         if (value.continuation && repeat && error.code === 'Authentication.InvalidProof') {
           delete context.pending;
@@ -763,7 +763,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
 
         const now = Date.now();
         const prior = (context.receipts ?? []).find((item) => item.id === id && item.expiresAt > now) as Receipt | undefined;
-        // A login step whose outcome is unknown runs again with the request id it holds: Foundation answers a repeated
+        // A login step whose outcome is unknown runs again with the request id it holds: Tasselli answers a repeated
         // step id with the outcome of the first send, so nothing happens twice.
         const repeatStep = prior?.outcome === 'unknown' && prior.path === key && prior.digest === digest && value.requestId === 'step' && context.loginStep?.key === `${key}:${digest}`;
         if (prior && !repeatStep) {

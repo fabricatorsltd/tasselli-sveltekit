@@ -1,12 +1,12 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import type { BackendCookie, ContextLayer, IdentityEvent, IdentityEventInfo, KitContext } from './context.ts';
-import { foundationSession, type CsrfStrategy } from './csrf.ts';
+import { tasselliSession, type CsrfStrategy } from './csrf.ts';
 import { AppError } from './internal/app-error.ts';
 import { randomToken } from './internal/crypto.ts';
 import { createTransport, type RouteMatcher, type Transport, type TransportOptions, type UpstreamOptions, type UpstreamResult } from './transport.ts';
 
 // The browser session against the backend: the session strategy carries the backend session (cookies held in the
-// sealed context for Foundation), the CSRF strategy proves writes, and the session functions bind, refresh, sign in,
+// sealed context for Tasselli), the CSRF strategy proves writes, and the session functions bind, refresh, sign in,
 // read the authentication state and sign out. Every function runs inside `withContext`, whose per-browser queue makes
 // a refresh single-flight per browser in one process (one isolate on Workers).
 
@@ -59,7 +59,7 @@ export interface SessionStrategy {
   bindingRejected(error: AppError): boolean;
   inspect(event: RequestEvent, context: KitContext<unknown>): SessionFacts;
   /**
-   * A value that changes exactly when the backend binding changes (for Foundation a random id renewed when a login or a
+   * A value that changes exactly when the backend binding changes (for Tasselli a random id renewed when a login or a
    * new binding replaces the client cookie, not when a refresh reseals it), or null without one. The ceremonies keep its digest with a receipt, so a replay under another binding is refused.
    */
   binding?(event: RequestEvent, context: KitContext<unknown>): string | null;
@@ -70,16 +70,16 @@ export interface SessionStrategy {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// sealedContext(): Foundation cookies kept in the context
+// sealedContext(): Tasselli cookies kept in the context
 
 export interface SealedContextOptions {
-  /** The Foundation `CookiePrefix`. Defaults to `__Host-foundation-`. */
+  /** The Tasselli `CookiePrefix`. Defaults to `__Host-tasselli-`. */
   cookiePrefix?: string;
-  /** Paths of the Foundation session and identity routes; each defaults to the Foundation route. */
+  /** Paths of the Tasselli session and identity routes; each defaults to the Tasselli route. */
   paths?: Partial<SessionPaths>;
 }
 
-export const foundationSessionPaths: Readonly<SessionPaths> = Object.freeze({
+export const tasselliSessionPaths: Readonly<SessionPaths> = Object.freeze({
   context: '/auth/session/browser/context',
   login: '/auth/session/browser/login',
   refresh: '/auth/session/browser/refresh',
@@ -135,16 +135,16 @@ function parseSetCookie(line: string, now: number, allowed: (name: string) => bo
 }
 
 /**
- * Keeps the Foundation session cookies in the sealed context: the browser never sees them. Accepts access, refresh,
- * client, context and continuation, the OIDC and runtime bridge cookies (`__Host-foundation.oidc.*`,
- * `__Host-foundation.external.*`) and the ASP.NET Core correlation and nonce cookies; any other Set-Cookie is ignored.
+ * Keeps the Tasselli session cookies in the sealed context: the browser never sees them. Accepts access, refresh,
+ * client, context and continuation, the OIDC and runtime bridge cookies (`__Host-tasselli.oidc.*`,
+ * `__Host-tasselli.external.*`) and the ASP.NET Core correlation and nonce cookies; any other Set-Cookie is ignored.
  * Owns the `/auth/session/browser/*` routes and the authentication state route. Needs the context store settings
  * (`sealedContext: true` in the configuration).
  */
 export function sealedContext(options: SealedContextOptions = {}): SessionStrategy {
-  const prefix = options.cookiePrefix ?? '__Host-foundation-';
+  const prefix = options.cookiePrefix ?? '__Host-tasselli-';
   if (!prefixPattern.test(prefix)) throw new TypeError('cookiePrefix must start with __Host- and end with a hyphen.');
-  const paths = Object.freeze({ ...foundationSessionPaths, ...options.paths });
+  const paths = Object.freeze({ ...tasselliSessionPaths, ...options.paths });
   for (const [key, path] of Object.entries(paths)) {
     if (typeof path !== 'string' || !pathPattern.test(path) || path.includes('//')) throw new TypeError(`Session path ${key} must be an absolute path.`);
   }
@@ -197,7 +197,7 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
       if (Object.keys(jar).length > maxCookies) invalid();
       const before = context.cookies[names.client]?.value;
       context.cookies = jar;
-      // Foundation writes the client cookie anew with every grant, but only a login rotates the binding inside it;
+      // Tasselli writes the client cookie anew with every grant, but only a login rotates the binding inside it;
       // a refresh keeps it (SessionHttpTransport.WriteGrant, InteractiveSessionService.RefreshAsync).
       const after = jar[names.client]?.value;
       const bindingChanged = path !== paths.refresh && before !== after;
@@ -238,14 +238,14 @@ export type SecondFactorMethod = 'totp' | 'passkey' | 'recovery';
 /** `context.pending` while a login waits for its second factor. */
 export interface SecondFactorPending {
   kind: 'second-factor';
-  /** The Foundation continuation, sent with the second-factor step. */
+  /** The Tasselli continuation, sent with the second-factor step. */
   continuation: string;
   methods: SecondFactorMethod[];
   expiresAt: number;
   [member: string]: unknown;
 }
 
-/** The signed-in person as the authentication state (Foundation state version 1) reports it, without tenants. */
+/** The signed-in person as the authentication state (Tasselli state version 1) reports it, without tenants. */
 export interface AuthenticationState<P = unknown> {
   userId: string;
   authority: string;
@@ -354,7 +354,7 @@ function parseState(value: unknown): Omit<AuthenticationState, 'product'> & { pr
   };
 }
 
-/** The value of a Foundation result envelope; anything else is a backend fault (502). */
+/** The value of a Tasselli result envelope; anything else is a backend fault (502). */
 export function envelopeValue(data: unknown): unknown {
   if (!isObject(data) || data.isSuccess !== true || !('value' in data)) invalid();
   return data.value;
@@ -369,7 +369,7 @@ export interface SessionOptions<Product, State = unknown> {
   transport: TransportOptions;
   /** Defaults to `sealedContext()`. */
   session?: SessionStrategy;
-  /** Defaults to `foundationSession()`. */
+  /** Defaults to `tasselliSession()`. */
   csrf?: CsrfStrategy;
   /**
    * Called when a refresh fails and the session ended, before the Kit answers 401; the product may record it. It can
@@ -448,7 +448,7 @@ const refreshRefused = (error: unknown): error is AppError =>
 export function createSession<Product = null, State = unknown>(options: SessionOptions<Product, State>): Session<Product, State> {
   const { layer } = options;
   const strategy = options.session ?? sealedContext();
-  const csrf = options.csrf ?? foundationSession();
+  const csrf = options.csrf ?? tasselliSession();
   const transport = createTransport({ ...options.transport, routes: [...options.transport.routes, ...strategy.routes] });
   const paths = strategy.paths;
   const clientCsrfHeader = options.clientHeaders?.csrf ?? 'X-App-CSRF';

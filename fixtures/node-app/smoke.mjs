@@ -133,7 +133,7 @@ await withServer(valid, async (base) => {
   assert.deepEqual(login.json().value, { status: 'signedIn', userId: 'u1' });
   assert.equal(login.json().state.status, 'authenticated');
   assert.notEqual(login.json().state.csrf, state.json().csrf, 'the sign-in rotated the token');
-  assert.doesNotMatch(login.body + JSON.stringify(login.headers), /backend-csrf|binding-|__Host-foundation/, 'backend cookies and tokens stay in the BFF');
+  assert.doesNotMatch(login.body + JSON.stringify(login.headers), /backend-csrf|binding-|__Host-tasselli/, 'backend cookies and tokens stay in the BFF');
   cookie = (login.headers['set-cookie'] ?? []).find((line) => line.startsWith('__Host-app-context=')).split(';')[0];
   const signedIn = await get(base, '/api/state', { cookie });
   assert.equal(signedIn.json().status, 'authenticated');

@@ -129,7 +129,7 @@ test('the presentation source is read per call, so concurrent requests keep thei
   time.usePresentation(() => {
     throw new Error('outside a request');
   });
-  assert.strictEqual(time.formatInstant('2026-07-01T12:00:00Z', { timeStyle: 'short', hour12: false }), '12:00', 'Foundation default: UTC');
+  assert.strictEqual(time.formatInstant('2026-07-01T12:00:00Z', { timeStyle: 'short', hour12: false }), '12:00', 'Tasselli default: UTC');
   time.usePresentation(() => undefined, { fallback: rome });
   assert.strictEqual(time.formatTime('2026-07-01T12:00:00Z'), '14:00', 'a host fallback');
   assert.deepEqual({ ...time.defaultPresentation }, { locale: 'en-US', timeZone: 'UTC' });

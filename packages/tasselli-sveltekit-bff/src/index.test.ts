@@ -3,7 +3,7 @@ import { ceremonyTable, oidcBegin } from './ceremonies.ts';
 import { defineBffConfig } from './config.ts';
 import { createBff } from './index.ts';
 import { google } from './providers.ts';
-import { fakeSend, foundationSessionContext, foundationSessionResponse, foundationSuccessResponse, memoryContextStore, requestEvent } from './testing.ts';
+import { fakeSend, tasselliSessionContext, tasselliSessionResponse, tasselliSuccessResponse, memoryContextStore, requestEvent } from './testing.ts';
 
 const settings = {
   publicOrigin: 'https://app.example',
@@ -21,9 +21,9 @@ const config = defineBffConfig(() => settings, { sealedContext: true });
 test('createBff composes the context, the session, step-up and the ceremonies from one object', async () => {
   const fake = fakeSend(async (request) => {
     const path = new URL(request.url).pathname;
-    if (path === '/orders') return foundationSuccessResponse([]);
-    if (path === '/auth/session/browser/context') return foundationSessionResponse(foundationSessionContext({ csrfToken: 'csrf-1' }));
-    if (path === '/auth/identity/login/browser/email-link') return foundationSuccessResponse({}, { status: 202 });
+    if (path === '/orders') return tasselliSuccessResponse([]);
+    if (path === '/auth/session/browser/context') return tasselliSessionResponse(tasselliSessionContext({ csrfToken: 'csrf-1' }));
+    if (path === '/auth/identity/login/browser/email-link') return tasselliSuccessResponse({}, { status: 202 });
     throw new Error(`unexpected ${path}`);
   });
   const bff = createBff({

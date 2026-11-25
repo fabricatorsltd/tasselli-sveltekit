@@ -1,5 +1,5 @@
 import { assert, test } from 'vitest';
-import { ceremonyTable, createCeremonies, field, foundationCeremonies, oidcBegin, type CeremonyTable } from './ceremonies.ts';
+import { ceremonyTable, createCeremonies, field, tasselliCeremonies, oidcBegin, type CeremonyTable } from './ceremonies.ts';
 import { defineBffConfig } from './config.ts';
 import { createContextLayer, type KitContext } from './context.ts';
 import { createElevation } from './elevation.ts';
@@ -7,16 +7,16 @@ import { google, providerRegistry } from './providers.ts';
 import { createSession } from './session.ts';
 import {
   fakeSend,
-  foundationAuthenticationState,
-  foundationCookie,
-  foundationErrorResponse,
-  foundationGrantCookies,
-  foundationLoginSecondFactor,
-  foundationLoginSignedIn,
-  foundationSessionContext,
-  foundationSessionGrant,
-  foundationSessionResponse,
-  foundationSuccessResponse,
+  tasselliAuthenticationState,
+  tasselliCookie,
+  tasselliErrorResponse,
+  tasselliGrantCookies,
+  tasselliLoginSecondFactor,
+  tasselliLoginSignedIn,
+  tasselliSessionContext,
+  tasselliSessionGrant,
+  tasselliSessionResponse,
+  tasselliSuccessResponse,
   memoryContextStore,
   requestEvent,
 } from './testing.ts';
@@ -41,19 +41,19 @@ type Ctx = KitContext<null>;
 type Handler = Response | ((request: Request) => Response | Promise<Response>);
 type Answer = { status: number; body: any; response: Response };
 
-const prefix = '__Host-foundation-';
+const prefix = '__Host-tasselli-';
 const providers = providerRegistry([google()]);
 const authorizeUrl = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=x&state=y';
 const in5 = () => new Date(Date.now() + 300_000).toISOString();
-const client = (value = 'binding-1') => foundationCookie(`${prefix}client`, value, { maxAge: 30 * 86_400 });
-const contextAnswer = () => foundationSessionResponse(foundationSessionContext({ csrfToken: 'csrf-1' }), { cookies: [client()] });
-const stateAnswer = () => foundationSuccessResponse(foundationAuthenticationState());
+const client = (value = 'binding-1') => tasselliCookie(`${prefix}client`, value, { maxAge: 30 * 86_400 });
+const contextAnswer = () => tasselliSessionResponse(tasselliSessionContext({ csrfToken: 'csrf-1' }), { cookies: [client()] });
+const stateAnswer = () => tasselliSuccessResponse(tasselliAuthenticationState());
 const withCookies = (value: unknown, cookies: string[]) => {
   const headers = new Headers();
   for (const line of cookies) headers.append('set-cookie', line);
-  return foundationSuccessResponse(value, { headers });
+  return tasselliSuccessResponse(value, { headers });
 };
-const signedInAnswer = () => withCookies(foundationLoginSignedIn({ csrfToken: 'csrf-2' }), foundationGrantCookies({ client: 'binding-2' }));
+const signedInAnswer = () => withCookies(tasselliLoginSignedIn({ csrfToken: 'csrf-2' }), tasselliGrantCookies({ client: 'binding-2' }));
 let counter = 0;
 const newId = () => `request-${String(++counter).padStart(12, '0')}`;
 
@@ -217,9 +217,9 @@ test('a login step keeps its request id across a 5xx and a 409 Conflict and drop
     'POST /auth/identity/login/browser/password': [
       new Response(null, { status: 503 }),
       new Response(null, { status: 503 }),
-      foundationErrorResponse('Authentication.Conflict', { status: 409 }),
-      foundationErrorResponse('Authentication.InvalidCredentials', { status: 400 }),
-      foundationErrorResponse('Authentication.InvalidCredentials', { status: 400 }),
+      tasselliErrorResponse('Authentication.Conflict', { status: 409 }),
+      tasselliErrorResponse('Authentication.InvalidCredentials', { status: 400 }),
+      tasselliErrorResponse('Authentication.InvalidCredentials', { status: 400 }),
     ],
   });
   const body = { login: 'a', password: 'p' };
@@ -278,7 +278,7 @@ test('a changed input is another step with another request id', async () => {
 test('a second factor continues with the pending continuation and signs in', async () => {
   const { op, requests, calls, withContext } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],
-    'POST /auth/identity/login/browser/password': [foundationSuccessResponse(foundationLoginSecondFactor({ continuation: 'cont-1', methods: ['totp'] }))],
+    'POST /auth/identity/login/browser/password': [tasselliSuccessResponse(tasselliLoginSecondFactor({ continuation: 'cont-1', methods: ['totp'] }))],
     'POST /auth/identity/login/browser/second-factor/totp': [signedInAnswer()],
     'GET /auth/identity/state': [stateAnswer()],
   });
@@ -305,7 +305,7 @@ test('a passkey login holds the challenge, never sends the completion twice and 
   const challenge = { challengeId: 'ch-1', publicKey: { challenge: 'abc' }, expiresAt: in5() };
   const { op, requests, calls } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],
-    'POST /auth/identity/passkey-login/browser/begin': [foundationSuccessResponse(challenge)],
+    'POST /auth/identity/passkey-login/browser/begin': [tasselliSuccessResponse(challenge)],
     'POST /auth/identity/passkey-login/browser/complete': [new Response(null, { status: 502 })],
   });
   const begin = await op('/login/passkey');
@@ -322,10 +322,10 @@ test('a passkey login holds the challenge, never sends the completion twice and 
 });
 
 test('a passkey login grant without status signs in', async () => {
-  const grant = withCookies(foundationSessionGrant(), foundationGrantCookies({ client: 'binding-2' }));
+  const grant = withCookies(tasselliSessionGrant(), tasselliGrantCookies({ client: 'binding-2' }));
   const { op } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],
-    'POST /auth/identity/passkey-login/browser/begin': [foundationSuccessResponse({ challengeId: 'ch-1', publicKey: {}, expiresAt: in5() })],
+    'POST /auth/identity/passkey-login/browser/begin': [tasselliSuccessResponse({ challengeId: 'ch-1', publicKey: {}, expiresAt: in5() })],
     'POST /auth/identity/passkey-login/browser/complete': [grant],
     'GET /auth/identity/state': [stateAnswer()],
   });
@@ -337,7 +337,7 @@ test('a passkey login grant without status signs in', async () => {
 test('a receipt replays the answer of the same request and refuses another body or path under its id', async () => {
   const { op, calls } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],
-    'POST /auth/identity/login/browser/email-link': [foundationSuccessResponse({}, { status: 202 })],
+    'POST /auth/identity/login/browser/email-link': [tasselliSuccessResponse({}, { status: 202 })],
   });
   const first = await op('/login/email-link', { login: 'a@b.c' }, { requestId: 'browser-request-0002' });
   const replay = await op('/login/email-link', { login: 'a@b.c' }, { requestId: 'browser-request-0002' });
@@ -352,7 +352,7 @@ test('a receipt replays the answer of the same request and refuses another body 
 test('a refusal below 500 removes the receipt, so the same request id runs again', async () => {
   const { op } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],
-    'POST /auth/identity/password-reset/browser/complete': [foundationErrorResponse('Authentication.PasswordPolicy', { status: 422 }), foundationSuccessResponse({})],
+    'POST /auth/identity/password-reset/browser/complete': [tasselliErrorResponse('Authentication.PasswordPolicy', { status: 422 }), tasselliSuccessResponse({})],
   });
   const body = { token: 't', newPassword: 'n' };
   assert.strictEqual((await op('/password-reset/complete', body, { requestId: 'browser-request-0003' })).status, 422);
@@ -362,7 +362,7 @@ test('a refusal below 500 removes the receipt, so the same request id runs again
 test('receipts are capped and lapse', async () => {
   const { op, withContext } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],
-    'POST /auth/identity/login/browser/email-link': Array.from({ length: 34 }, () => foundationSuccessResponse({}, { status: 202 })),
+    'POST /auth/identity/login/browser/email-link': Array.from({ length: 34 }, () => tasselliSuccessResponse({}, { status: 202 })),
   });
   for (let index = 0; index < 33; index++) await op('/login/email-link', { login: 'a@b.c' });
   assert.strictEqual(await withContext((context) => context.receipts!.length), 32);
@@ -377,8 +377,8 @@ test('receipts are capped and lapse', async () => {
 test('a one-time answer is delivered once, never stored, and a step-up proof goes with the begin only', async () => {
   const enrollment = { challengeId: 'ch-1', sharedSecret: 'SECRETBASE32', provisioningUri: 'otpauth://totp/x', expiresAt: in5() };
   const { op, withContext, requests, calls } = setup({
-    'POST /auth/identity/factors/totp/enrollment': [foundationSuccessResponse(enrollment)],
-    'POST /auth/identity/factors/totp/enrollment/complete': [foundationSuccessResponse({ signInAgainForMfa: false })],
+    'POST /auth/identity/factors/totp/enrollment': [tasselliSuccessResponse(enrollment)],
+    'POST /auth/identity/factors/totp/enrollment/complete': [tasselliSuccessResponse({ signInAgainForMfa: false })],
     'GET /auth/identity/state': [stateAnswer()],
   });
   await withContext((context) => {
@@ -387,23 +387,23 @@ test('a one-time answer is delivered once, never stored, and a step-up proof goe
   });
   const begin = await op('/factors/totp/enrollment', { name: 'Phone' }, { requestId: 'browser-request-0004' });
   assert.deepEqual(begin.body, { state: null, value: { sharedSecret: 'SECRETBASE32', provisioningUri: 'otpauth://totp/x', expiresAt: enrollment.expiresAt } });
-  assert.strictEqual(requests[0]!.headers.get('x-fabricators-step-up'), 'proof-1');
+  assert.strictEqual(requests[0]!.headers.get('x-tasselli-step-up'), 'proof-1');
   const replay = await op('/factors/totp/enrollment', { name: 'Phone' }, { requestId: 'browser-request-0004' });
   assert.deepEqual([replay.body.code, replay.status], ['Bff.OneTimeResponseAlreadyDelivered', 409]);
   assert.notInclude(await withContext((context) => JSON.stringify(context)), 'SECRETBASE32');
   const complete = await op('/factors/totp/enrollment/complete', { code: '123456' });
   assert.deepEqual(complete.body.value, { signInAgainForMfa: false });
   assert.deepEqual(await json(requests[1]!), { code: '123456', challengeId: 'ch-1' });
-  assert.isNull(requests[1]!.headers.get('x-fabricators-step-up'), 'the completion sends no proof');
+  assert.isNull(requests[1]!.headers.get('x-tasselli-step-up'), 'the completion sends no proof');
   assert.deepEqual(calls(), ['POST /auth/identity/factors/totp/enrollment', 'POST /auth/identity/factors/totp/enrollment/complete', 'GET /auth/identity/state']);
 });
 
 test('a step-up proof stays in the context, is never sent to the browser and is spent once', async () => {
   const { op, withContext, requests, calls } = setup({
-    'POST /auth/identity/step-up/totp': [foundationSuccessResponse({ challengeId: 'ch-9', expiresAt: in5() })],
-    'POST /auth/identity/step-up/totp/complete': [foundationSuccessResponse({ proof: 'proof-secret-1', assurance: 'multiFactor', expiresAt: in5() })],
+    'POST /auth/identity/step-up/totp': [tasselliSuccessResponse({ challengeId: 'ch-9', expiresAt: in5() })],
+    'POST /auth/identity/step-up/totp/complete': [tasselliSuccessResponse({ proof: 'proof-secret-1', assurance: 'multiFactor', expiresAt: in5() })],
     'DELETE /auth/identity/factors/f-1': [new Response(null, { status: 204 })],
-    'DELETE /auth/identity/factors/f-2': [foundationErrorResponse('Authentication.StepUpRequired', { status: 401 })],
+    'DELETE /auth/identity/factors/f-2': [tasselliErrorResponse('Authentication.StepUpRequired', { status: 401 })],
     'GET /auth/identity/state': [stateAnswer(), stateAnswer()],
   });
   await withContext(signedIn);
@@ -426,9 +426,9 @@ test('a step-up proof stays in the context, is never sent to the browser and is 
     'DELETE /auth/identity/factors/f-2',
   ]);
   assert.deepEqual(await json(requests[1]!), { code: '123456', challengeId: 'ch-9' });
-  assert.strictEqual(requests[3]!.headers.get('x-fabricators-step-up'), 'proof-secret-1');
+  assert.strictEqual(requests[3]!.headers.get('x-tasselli-step-up'), 'proof-secret-1');
   assert.isNull(requests[3]!.headers.get('content-type'), 'a DELETE carries no body');
-  assert.isNull(requests[5]!.headers.get('x-fabricators-step-up'), 'never twice');
+  assert.isNull(requests[5]!.headers.get('x-tasselli-step-up'), 'never twice');
 });
 
 test('a path parameter outside its pattern is refused', async () => {
@@ -441,7 +441,7 @@ test('a path parameter outside its pattern is refused', async () => {
 
 test('a replay of a signed-in write needs the session and the same binding', async () => {
   const { op, withContext, calls } = setup({
-    'POST /auth/identity/password': [foundationSuccessResponse({ restrictionLifted: false, otherSessionsRevoked: true })],
+    'POST /auth/identity/password': [tasselliSuccessResponse({ restrictionLifted: false, otherSessionsRevoked: true })],
     'GET /auth/identity/state': [stateAnswer(), stateAnswer(), stateAnswer()],
   });
   await withContext(signedIn);
@@ -460,11 +460,11 @@ test('a replay of a signed-in write needs the session and the same binding', asy
 });
 
 test('a replay after a refresh that rewrites the client cookie answers the stored outcome', async () => {
-  const refreshed = withCookies(foundationSessionGrant({ csrfToken: 'csrf-r' }), foundationGrantCookies({ client: 'binding-resealed' }));
+  const refreshed = withCookies(tasselliSessionGrant({ csrfToken: 'csrf-r' }), tasselliGrantCookies({ client: 'binding-resealed' }));
   const { op, withContext, calls } = setup({
-    'POST /auth/identity/password': [foundationSuccessResponse({ restrictionLifted: false, otherSessionsRevoked: true })],
+    'POST /auth/identity/password': [tasselliSuccessResponse({ restrictionLifted: false, otherSessionsRevoked: true })],
     'POST /auth/session/browser/refresh': [refreshed],
-    'GET /auth/identity/state': [stateAnswer(), foundationErrorResponse('Authentication.InvalidSession', { status: 401 }), stateAnswer()],
+    'GET /auth/identity/state': [stateAnswer(), tasselliErrorResponse('Authentication.InvalidSession', { status: 401 }), stateAnswer()],
   });
   await withContext(signedIn);
   const body = { currentPassword: 'old', newPassword: 'new' };
@@ -478,7 +478,7 @@ test('a replay after a refresh that rewrites the client cookie answers the store
 
 test('reads answer the state and the value', async () => {
   const factors = [{ id: 'f-1', name: 'Phone', method: 'totp', createdAt: in5() }];
-  const { send, ceremonies, withContext } = setup({ 'GET /auth/identity/factors': [foundationSuccessResponse(factors)], 'GET /auth/identity/state': [stateAnswer()] });
+  const { send, ceremonies, withContext } = setup({ 'GET /auth/identity/factors': [tasselliSuccessResponse(factors)], 'GET /auth/identity/state': [stateAnswer()] });
   await withContext(signedIn);
   const answer = await (await send(ceremonies.operation('/factors'), {})).json();
   assert.deepEqual(answer.value, factors);
@@ -488,13 +488,13 @@ test('reads answer the state and the value', async () => {
 test('an OIDC begin keeps a checked authorization URL and navigate sends the browser there once', async () => {
   const { op, send, ceremonies, requests, withContext } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],
-    'POST /auth/oidc/google/begin': [Response.json({ authorizationUrl: authorizeUrl }, { headers: { 'set-cookie': foundationCookie('__Host-foundation.oidc.i1', 'v', { sameSite: 'None' }) } })],
+    'POST /auth/oidc/google/begin': [Response.json({ authorizationUrl: authorizeUrl }, { headers: { 'set-cookie': tasselliCookie('__Host-tasselli.oidc.i1', 'v', { sameSite: 'None' }) } })],
   });
   const begin = await op('/oidc/google/begin');
   assert.deepEqual(begin.body, { state: null, value: { navigate: '/api/oidc/navigate' } });
   assert.notInclude(JSON.stringify(begin.body), 'accounts.google.com');
   assert.strictEqual(requests[1]!.headers.get('x-session-csrf'), 'csrf-1');
-  assert.property(await withContext((context) => context.cookies), '__Host-foundation.oidc.i1');
+  assert.property(await withContext((context) => context.cookies), '__Host-tasselli.oidc.i1');
   const first = await send(ceremonies.navigate, {});
   assert.deepEqual([first.status, first.headers.get('location')], [303, authorizeUrl]);
   const second = await send(ceremonies.navigate, {});
@@ -526,7 +526,7 @@ test('an OIDC provider missing from the configuration is unavailable', async () 
 });
 
 test('the OIDC callback forwards GET and form_post, keeps the cookies and returns to the pinned page', async () => {
-  const continuation = foundationCookie(`${prefix}continuation`, 'sealed', { maxAge: 300 });
+  const continuation = tasselliCookie(`${prefix}continuation`, 'sealed', { maxAge: 300 });
   const { op, send, ceremonies, requests, state, withContext } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],
     'POST /auth/oidc/google/begin': [Response.json({ authorizationUrl: authorizeUrl }), Response.json({ authorizationUrl: authorizeUrl })],
@@ -582,7 +582,7 @@ test('AccountNotLinked reaches the browser with the registration handle', async 
   const { op } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],
     'POST /auth/identity/login/browser/oidc/complete': [
-      foundationErrorResponse('Authentication.AccountNotLinked', { status: 403, error: { registration: 'h'.repeat(43), registrationExpiresAt: '2026-11-23T10:10:00+00:00' } }),
+      tasselliErrorResponse('Authentication.AccountNotLinked', { status: 403, error: { registration: 'h'.repeat(43), registrationExpiresAt: '2026-11-23T10:10:00+00:00' } }),
     ],
   });
   const answer = await op('/login/oidc/complete');
@@ -606,7 +606,7 @@ test('cancel needs an admitted write and drops the flow in progress', async () =
 });
 
 test('sign-out ends the session and rotates the token', async () => {
-  const { op, withContext, csrf, calls } = setup({ 'POST /auth/session/browser/logout': [foundationSessionResponse(null)] });
+  const { op, withContext, csrf, calls } = setup({ 'POST /auth/session/browser/logout': [tasselliSessionResponse(null)] });
   await withContext(signedIn);
   const before = csrf();
   const answer = await op('/session/sign-out');
@@ -624,10 +624,10 @@ test('the table is restricted, extended and checked at construction', () => {
   assert.isTrue(full.routes.some((route) => route.method === 'POST' && route.path.test('/auth/oidc/callback/google') && route.redirect));
   assert.isTrue(full.routes.some((route) => route.method === 'DELETE' && route.path.test('/auth/identity/factors/f-1') && route.bodyless));
   assert.isFalse(full.routes.some((route) => route.path.test('/auth/identity/factors/a/b')));
-  assert.strictEqual(Object.keys(foundationCeremonies).length, 30);
+  assert.strictEqual(Object.keys(tasselliCeremonies).length, 30);
 
   const bad: [string, () => unknown][] = [
-    ['unknown Foundation ceremony', () => ceremonyTable({ enable: ['/nope'] })],
+    ['unknown Tasselli ceremony', () => ceremonyTable({ enable: ['/nope'] })],
     ['upper-case operation', () => ceremonyTable({ entries: { '/Bad': { kind: 'write', access: 'session', method: 'POST', path: '/x', fields: {} } } })],
     ['relative path', () => ceremonyTable({ entries: { '/x': { kind: 'write', access: 'session', method: 'POST', path: 'x', fields: {} } } })],
     ['GET write', () => ceremonyTable({ entries: { '/x': { kind: 'write', access: 'session', method: 'GET', path: '/x', fields: {} } } })],
@@ -663,7 +663,7 @@ test('cookieless state reads store nothing; the handed-out token admits a write;
   const { ceremonies, store, op, state, setCsrf } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],
     'POST /auth/identity/login/browser/password': [signedInAnswer()],
-    'POST /auth/identity/login/browser/email-link': [foundationSuccessResponse({}, { status: 202 })],
+    'POST /auth/identity/login/browser/email-link': [tasselliSuccessResponse({}, { status: 202 })],
     'GET /auth/identity/state': [stateAnswer(), stateAnswer()],
   });
   for (let index = 0; index < 10; index++) {
@@ -702,9 +702,9 @@ test('receipt and step digests are keyed by a per-context salt that a sign-in re
 test('a second-factor passkey keeps its challenge and request id across a 5xx; a refusal spends the challenge', async () => {
   const { op, requests, withContext } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],
-    'POST /auth/identity/login/browser/password': [foundationSuccessResponse(foundationLoginSecondFactor({ continuation: 'cont-1', methods: ['passkey'] }))],
-    'POST /auth/identity/login/browser/second-factor/passkey': [foundationSuccessResponse({ challengeId: 'ch-2', publicKey: { challenge: 'z' }, expiresAt: in5() })],
-    'POST /auth/identity/login/browser/second-factor/passkey/complete': [new Response(null, { status: 502 }), foundationErrorResponse('Authentication.InvalidProof', { status: 400 })],
+    'POST /auth/identity/login/browser/password': [tasselliSuccessResponse(tasselliLoginSecondFactor({ continuation: 'cont-1', methods: ['passkey'] }))],
+    'POST /auth/identity/login/browser/second-factor/passkey': [tasselliSuccessResponse({ challengeId: 'ch-2', publicKey: { challenge: 'z' }, expiresAt: in5() })],
+    'POST /auth/identity/login/browser/second-factor/passkey/complete': [new Response(null, { status: 502 }), tasselliErrorResponse('Authentication.InvalidProof', { status: 400 })],
   });
   await op('/login/password', { login: 'a', password: 'p' });
   const begin = await op('/login/second-factor/passkey');
@@ -714,7 +714,7 @@ test('a second-factor passkey keeps its challenge and request id across a 5xx; a
   assert.strictEqual((await op('/login/second-factor/passkey/complete', { credential: { id: 'c' } })).status, 400);
   const [first, second] = [await json(requests[3]!), await json(requests[4]!)];
   assert.deepEqual([first.challengeId, first.continuation, second.challengeId], ['ch-2', 'cont-1', 'ch-2']);
-  assert.strictEqual(second.requestId, first.requestId, 'Foundation replays continuation and request id before it checks the challenge');
+  assert.strictEqual(second.requestId, first.requestId, 'Tasselli replays continuation and request id before it checks the challenge');
   assert.isUndefined(await withContext((context) => context.enrollment), 'spent by the refusal');
   assert.strictEqual((await op('/login/second-factor/passkey/complete', { credential: { id: 'c' } })).body.code, 'Bff.FlowExpired', 'an InvalidProof on a repeat also ended the spent login');
 });
@@ -723,12 +723,12 @@ test('a recovery code and an email link complete a login; a reset request and th
   const policy = { minimumLength: 12, maximumLength: 128, minimumCharacterClasses: 0, minimumLengthWithSecondFactor: 8 };
   const { op, requests, send, ceremonies } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],
-    'POST /auth/identity/login/browser/password': [foundationSuccessResponse(foundationLoginSecondFactor({ continuation: 'cont-r', methods: ['recovery'] }))],
+    'POST /auth/identity/login/browser/password': [tasselliSuccessResponse(tasselliLoginSecondFactor({ continuation: 'cont-r', methods: ['recovery'] }))],
     'POST /auth/identity/login/browser/second-factor/recovery': [signedInAnswer()],
-    'POST /auth/identity/password-reset/browser/request': [foundationSuccessResponse({}, { status: 202 })],
+    'POST /auth/identity/password-reset/browser/request': [tasselliSuccessResponse({}, { status: 202 })],
     'POST /auth/identity/login/browser/email-link/complete': [signedInAnswer()],
     'GET /auth/identity/state': [stateAnswer(), stateAnswer(), stateAnswer()],
-    'GET /auth/identity/password-policy': [foundationSuccessResponse(policy)],
+    'GET /auth/identity/password-policy': [tasselliSuccessResponse(policy)],
   });
   await op('/login/password', { login: 'a', password: 'p' });
   assert.strictEqual((await op('/login/second-factor/recovery', { code: 'abcd-efgh' })).body.value.status, 'signedIn');
@@ -752,7 +752,7 @@ test('a login provider is removed with a held proof in the header', async () => 
     context.stepUp = { token: 'proof-lp', expiresAt: Date.now() + 60_000 };
   });
   assert.strictEqual((await op('/login-providers/remove', { providerId: 'google' }, { method: 'DELETE' })).status, 200);
-  assert.strictEqual(requests[0]!.headers.get('x-fabricators-step-up'), 'proof-lp');
+  assert.strictEqual(requests[0]!.headers.get('x-tasselli-step-up'), 'proof-lp');
 });
 
 test('a DELETE operation goes through the same admission', async () => {
@@ -767,8 +767,8 @@ test('a DELETE operation goes through the same admission', async () => {
 
 test('revoke-others replays while signed in; revoke-all ends the session and its replay answers 401', async () => {
   const { op, withContext, calls } = setup({
-    'POST /auth/session/browser/revoke-others': [foundationSessionResponse(null)],
-    'POST /auth/session/browser/revoke-all': [foundationSessionResponse(null)],
+    'POST /auth/session/browser/revoke-others': [tasselliSessionResponse(null)],
+    'POST /auth/session/browser/revoke-all': [tasselliSessionResponse(null)],
     'GET /auth/identity/state': [stateAnswer(), stateAnswer()],
   });
   await withContext(signedIn);
@@ -793,7 +793,7 @@ test('an OIDC begin for a signed-in person sends a held proof in the header', as
   });
   const begin = await op('/oidc/google/link');
   assert.deepEqual(begin.body, { state: null, value: { navigate: '/api/oidc/navigate' } });
-  assert.strictEqual(requests[0]!.headers.get('x-fabricators-step-up'), 'proof-link');
+  assert.strictEqual(requests[0]!.headers.get('x-tasselli-step-up'), 'proof-link');
   assert.strictEqual((await send(ceremonies.navigate, {})).headers.get('location'), authorizeUrl);
 });
 
@@ -812,8 +812,8 @@ test('a refused or forged OIDC callback keeps the flow, and a rejected form_post
   const { op, send, ceremonies, state, withContext, calls } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],
     'POST /auth/oidc/google/begin': [Response.json({ authorizationUrl: authorizeUrl })],
-    'GET /auth/oidc/callback/google': [foundationErrorResponse('Oidc.InvalidState', { status: 400 }), new Response(null, { status: 302, headers: { location: '/login/oidc' } })],
-    'POST /auth/oidc/callback/google': [foundationSessionResponse({ code: 'Authentication.CsrfRejected' }, { status: 403 }), foundationSessionResponse({ code: 'Authentication.ClientRejected' }, { status: 403 })],
+    'GET /auth/oidc/callback/google': [tasselliErrorResponse('Oidc.InvalidState', { status: 400 }), new Response(null, { status: 302, headers: { location: '/login/oidc' } })],
+    'POST /auth/oidc/callback/google': [tasselliSessionResponse({ code: 'Authentication.CsrfRejected' }, { status: 403 }), tasselliSessionResponse({ code: 'Authentication.ClientRejected' }, { status: 403 })],
   });
   await op('/oidc/google/begin');
   const callback = (init = {}) => send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google?code=x&state=y', ...init });
@@ -832,7 +832,7 @@ test('a refused or forged OIDC callback keeps the flow, and a rejected form_post
 
 test('a realistic attestation fits the credential limit; a larger body does not', async () => {
   const { op, withContext } = setup({
-    'POST /auth/identity/factors/passkeys/enrollment/complete': [foundationSuccessResponse({ signInAgainForMfa: false })],
+    'POST /auth/identity/factors/passkeys/enrollment/complete': [tasselliSuccessResponse({ signInAgainForMfa: false })],
     'GET /auth/identity/state': [stateAnswer()],
   });
   await withContext((context) => {
@@ -863,18 +863,18 @@ test('a realistic attestation fits the credential limit; a larger body does not'
 test('a repeated second factor refused with InvalidProof ends the spent login; a first wrong code keeps it', async () => {
   const { op, withContext, state } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],
-    'POST /auth/identity/login/browser/password': [foundationSuccessResponse(foundationLoginSecondFactor({ continuation: 'cont-1', methods: ['totp'] }))],
+    'POST /auth/identity/login/browser/password': [tasselliSuccessResponse(tasselliLoginSecondFactor({ continuation: 'cont-1', methods: ['totp'] }))],
     'POST /auth/identity/login/browser/second-factor/totp': [
-      foundationErrorResponse('Authentication.InvalidProof', { status: 400 }),
+      tasselliErrorResponse('Authentication.InvalidProof', { status: 400 }),
       new Response(null, { status: 502 }),
-      foundationErrorResponse('Authentication.InvalidProof', { status: 400 }),
+      tasselliErrorResponse('Authentication.InvalidProof', { status: 400 }),
     ],
   });
   await op('/login/password', { login: 'a', password: 'p' });
   assert.strictEqual((await op('/login/second-factor/totp', { code: '111111' })).status, 400);
   assert.strictEqual((await state()).status, 'second-factor-required', 'a wrong code may be tried again');
   assert.strictEqual((await op('/login/second-factor/totp', { code: '222222' })).status, 502);
-  // The answer was lost and the repeat comes after Foundation's replay window: the continuation is spent.
+  // The answer was lost and the repeat comes after Tasselli's replay window: the continuation is spent.
   assert.strictEqual((await op('/login/second-factor/totp', { code: '222222' })).body.code, 'Authentication.InvalidProof');
   const after = await state();
   assert.deepEqual([after.status, after.flowError], ['anonymous', 'Authentication.InvalidProof']);

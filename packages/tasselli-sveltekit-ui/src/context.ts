@@ -74,7 +74,7 @@ export interface UiContext {
 
 const key = Symbol.for('fabricatorsltd.tasselli-sveltekit-ui');
 
-/** The step-up refusal code as the browser sees it: the BFF folds every Foundation refusal into this 409. */
+/** The step-up refusal code as the browser sees it: the BFF folds every Tasselli refusal into this 409. */
 export const stepUpRequiredCode = 'Bff.StepUpRequired';
 
 /** True for a failure that asks for a step-up: an `AppRequestError` with the BFF's step-up code, read structurally. */

@@ -1,5 +1,5 @@
-// The Kit's BFF, composed with createBff as a product composes it, against a running Foundation 0.28.0 host
-// (contract/foundation-host). Started by `npm run test:contract`, which sets the CONTRACT_* variables.
+// The Kit's BFF, composed with createBff as a product composes it, against a running Tasselli 0.29.0 host
+// (contract/tasselli-host). Started by `npm run test:contract`, which sets the CONTRACT_* variables.
 import { randomBytes } from 'node:crypto';
 import { afterEach, assert, test, vi } from 'vitest';
 import { createBff } from '@fabricatorsltd/tasselli-sveltekit-bff';
@@ -9,12 +9,12 @@ import type { KitContext } from '@fabricatorsltd/tasselli-sveltekit-bff/context'
 import { AppError } from '@fabricatorsltd/tasselli-sveltekit-bff/transport';
 import { defineProvider } from '@fabricatorsltd/tasselli-sveltekit-bff/providers';
 import {
-  foundationAuthenticationState,
-  foundationErrorBody,
-  foundationGrantCookies,
-  foundationLoginSignedIn,
-  foundationSessionContext,
-  foundationSessionErrorResponse,
+  tasselliAuthenticationState,
+  tasselliErrorBody,
+  tasselliGrantCookies,
+  tasselliLoginSignedIn,
+  tasselliSessionContext,
+  tasselliSessionErrorResponse,
   memoryContextStore,
   requestEvent,
 } from '@fabricatorsltd/tasselli-sveltekit-bff/testing';
@@ -31,7 +31,7 @@ const bffSecret = setting('CONTRACT_BFF_SECRET');
 const login = setting('CONTRACT_LOGIN');
 const password = setting('CONTRACT_PASSWORD');
 const contextCookie = '__Host-app-context';
-const prefix = '__Host-foundation-';
+const prefix = '__Host-tasselli-';
 const stateKey = randomBytes(32).toString('base64url');
 
 const config = defineBffConfig(
@@ -94,7 +94,7 @@ function browser() {
     const path = new URL(input instanceof Request ? input.url : input).pathname;
     answers.push({ method: init?.method ?? 'GET', path, status: response.status, headers: response.headers, text: await response.clone().text() });
     let line = `${init?.method ?? 'GET'} ${path} ${response.status}`;
-    if (new Headers(init?.headers).has('x-fabricators-step-up')) line = `${line} (proof)`;
+    if (new Headers(init?.headers).has('x-tasselli-step-up')) line = `${line} (proof)`;
     if (response.status >= 400) {
       const text = await response.clone().text();
       line += ` ${/"code":"([^"]+)"/.exec(text)?.[1] ?? ''}`;
@@ -363,7 +363,7 @@ test('an oidc login runs through the begin route, navigate, the callback and the
   assert.equal(begin.body.state, null);
   const pending = await b.context();
   assert.equal(pending.pending?.kind, 'oidc');
-  assert.ok(Object.keys(pending.cookies).some((name) => name.startsWith('.AspNetCore.Correlation.') || name.startsWith('__Host-foundation.')), `the flow cookies are held: ${Object.keys(pending.cookies).join(', ')}`);
+  assert.ok(Object.keys(pending.cookies).some((name) => name.startsWith('.AspNetCore.Correlation.') || name.startsWith('__Host-tasselli.')), `the flow cookies are held: ${Object.keys(pending.cookies).join(', ')}`);
 
   const navigate = await b.send(b.bff.navigate, { url: `${publicOrigin}/api/oidc/navigate` });
   assert.equal(navigate.status, 303);
@@ -419,26 +419,26 @@ test('the /testing session fixtures have the shape of the host\'s answers', asyn
   };
 
   const context = answer('GET', '/auth/session/browser/context', 200);
-  assertSameShape(JSON.parse(context.text), foundationSessionContext());
+  assertSameShape(JSON.parse(context.text), tasselliSessionContext());
 
   const refused = answer('POST', '/auth/identity/login/browser/password', 400);
-  assertSameShape(JSON.parse(refused.text), foundationErrorBody('Authentication.InvalidCredentials'));
+  assertSameShape(JSON.parse(refused.text), tasselliErrorBody('Authentication.InvalidCredentials'));
 
   const signedIn = answer('POST', '/auth/identity/login/browser/password', 200);
-  assertSameShape(JSON.parse(signedIn.text), { isSuccess: true, value: foundationLoginSignedIn(), error: null });
+  assertSameShape(JSON.parse(signedIn.text), { isSuccess: true, value: tasselliLoginSignedIn(), error: null });
   const grant = signedIn.headers.getSetCookie();
-  const fixture = foundationGrantCookies();
+  const fixture = tasselliGrantCookies();
   assert.deepEqual(grant.map((line) => line.split('=')[0]), fixture.map((line) => line.split('=')[0]));
   grant.forEach((line, index) => assert.deepEqual(attributes(fixture[index]!), attributes(line), `the attributes of ${line.split('=')[0]}`));
 
   const state = answer('GET', '/auth/identity/state', 200);
-  assertSameShape(JSON.parse(state.text), { isSuccess: true, value: foundationAuthenticationState(), error: null });
+  assertSameShape(JSON.parse(state.text), { isSuccess: true, value: tasselliAuthenticationState(), error: null });
 
   // A flat session error: /elevate with a lapsed access token.
   await advanceHostClock(90);
   await failure(b.within((event, context) => b.bff.elevation.elevate(event, context, 'not-a-proof')));
   const lapsed = answer('POST', '/auth/session/browser/elevate', 401);
-  const flat = foundationSessionErrorResponse('Authentication.InvalidSession');
+  const flat = tasselliSessionErrorResponse('Authentication.InvalidSession');
   assert.equal(flat.status, lapsed.status);
   assertSameShape(JSON.parse(lapsed.text), await flat.json());
 });

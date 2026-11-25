@@ -23,10 +23,10 @@ export interface CsrfStrategy {
   identityEvent?(context: KitContext<unknown>, event: IdentityEvent): void;
 }
 
-export interface FoundationSessionOptions {
+export interface TasselliSessionOptions {
   /** The header the token travels in. Defaults to `X-Session-CSRF`. */
   header?: string;
-  /** Milliseconds a token is used before a new one is minted. Defaults to 25 minutes, under Foundation's 30. */
+  /** Milliseconds a token is used before a new one is minted. Defaults to 25 minutes, under Tasselli's 30. */
   maxAgeMs?: number;
 }
 
@@ -34,12 +34,12 @@ const headerName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const tokenPattern = /^[\x21-\x7e]{1,512}$/;
 
 /**
- * The Foundation session CSRF token: `csrfToken` of `/auth/session/browser/context` and of every grant, bound to the
+ * The Tasselli session CSRF token: `csrfToken` of `/auth/session/browser/context` and of every grant, bound to the
  * client binding, sent on writes. A 403 `Authentication.CsrfRejected` (login, refresh, logout and the anonymous login
  * routes) is recovered once; a 401 `Authentication.InvalidSession` on a signed-in route is a lapsed session, which the
  * session functions refresh instead.
  */
-export function foundationSession(options: FoundationSessionOptions = {}): CsrfStrategy {
+export function tasselliSession(options: TasselliSessionOptions = {}): CsrfStrategy {
   const header = options.header ?? 'X-Session-CSRF';
   const maxAge = options.maxAgeMs ?? 25 * 60_000;
   if (!headerName.test(header)) throw new TypeError(`"${header}" is not a valid header name.`);

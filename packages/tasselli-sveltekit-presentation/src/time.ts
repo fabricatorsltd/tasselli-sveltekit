@@ -7,7 +7,7 @@ export interface Presentation {
   timeZone: string;
 }
 
-/** Used when no presentation source is registered or the source fails: the Foundation defaults. */
+/** Used when no presentation source is registered or the source fails: the Tasselli defaults. */
 export const defaultPresentation: Readonly<Presentation> = Object.freeze({ locale: 'en-US', timeZone: 'UTC' });
 
 type PresentationSource = () => Presentation | undefined;

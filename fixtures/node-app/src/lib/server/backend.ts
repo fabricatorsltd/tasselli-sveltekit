@@ -1,11 +1,11 @@
 import type { Send } from '@fabricatorsltd/tasselli-sveltekit-bff/transport';
 
-// An in-process backend behind the send port, as a service binding would be. It answers Foundation envelopes and
+// An in-process backend behind the send port, as a service binding would be. It answers Tasselli envelopes and
 // echoes what the BFF sent, so the smoke test can check the request the transport built. The session routes answer as
-// Foundation 0.28 does: a binding with its CSRF token, an email link, a password login and the authentication state.
+// Tasselli 0.29 does: a binding with its CSRF token, an email link, a password login and the authentication state.
 
 const BFF_SECRET = 'fixture-secret-'.padEnd(40, 'x');
-const cookie = (name: string, value: string) => `__Host-foundation-${name}=${value}; expires=${new Date(Date.now() + 3_600_000).toUTCString()}; path=/; secure; samesite=lax; httponly`;
+const cookie = (name: string, value: string) => `__Host-tasselli-${name}=${value}; expires=${new Date(Date.now() + 3_600_000).toUTCString()}; path=/; secure; samesite=lax; httponly`;
 
 function envelope(value: unknown, status = 200, cookies: string[] = []): Response {
   const headers = new Headers({ 'content-type': 'application/json' });
@@ -21,7 +21,7 @@ function session(request: Request, path: string): Response | undefined {
     headers.append('set-cookie', cookie('client', 'binding-1'));
     return new Response(JSON.stringify({ csrfToken: 'backend-csrf-1', requestId: 'r'.repeat(43) }), { headers });
   }
-  if (path.startsWith('/auth/identity/login/') && (csrf !== 'backend-csrf-1' || !sent.includes('__Host-foundation-client=binding-1'))) {
+  if (path.startsWith('/auth/identity/login/') && (csrf !== 'backend-csrf-1' || !sent.includes('__Host-tasselli-client=binding-1'))) {
     return Response.json({ isSuccess: false, value: null, error: { code: 'Authentication.CsrfRejected', description: '', type: 9 } }, { status: 403 });
   }
   if (path === '/auth/identity/login/browser/email-link') return envelope({}, 202);
@@ -31,7 +31,7 @@ function session(request: Request, path: string): Response | undefined {
     return envelope(grant, 200, [cookie('access', 'a1'), cookie('refresh', 'r1'), cookie('client', 'binding-2')]);
   }
   if (path === '/auth/identity/state') {
-    if (!sent.includes('__Host-foundation-access=a1')) return Response.json({ isSuccess: false, value: null, error: { code: 'Authentication.InvalidSession', description: '', type: 10 } }, { status: 401 });
+    if (!sent.includes('__Host-tasselli-access=a1')) return Response.json({ isSuccess: false, value: null, error: { code: 'Authentication.InvalidSession', description: '', type: 10 } }, { status: 401 });
     const now = Date.now();
     return envelope({
       version: 1,
@@ -64,7 +64,7 @@ export const fakeBackend: Send = () => ({
     if (url.pathname === '/orders/404') {
       return Response.json(
         { isSuccess: false, value: null, error: { code: 'Orders.NotFound', description: '', type: 3 }, traceId },
-        { status: 404, headers: { 'X-Fabricators-TraceId': traceId } },
+        { status: 404, headers: { 'X-Tasselli-TraceId': traceId } },
       );
     }
     const value = {

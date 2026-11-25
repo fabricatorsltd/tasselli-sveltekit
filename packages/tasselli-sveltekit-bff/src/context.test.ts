@@ -273,14 +273,14 @@ test('while a backend cookie has no expiry the context cookie lives for the brow
   const { layer } = setup();
   const event = requestEvent();
   await layer.withContext(event, async (context) => {
-    context.cookies['__Host-foundation-refresh'] = { value: 'r', path: '/' };
+    context.cookies['__Host-tasselli-refresh'] = { value: 'r', path: '/' };
     layer.rotateContext(event, context);
   });
   const transient = cookieOf(event)!;
   assert.notProperty(transient.options!, 'maxAge');
   const next = requestEvent({ cookies: { '__Host-app-context': transient.value! } });
   await layer.withContext(next, async (context) => {
-    context.cookies['__Host-foundation-refresh'] = { value: 'r', path: '/', expiresAt: Date.now() + 86_400_000 };
+    context.cookies['__Host-tasselli-refresh'] = { value: 'r', path: '/', expiresAt: Date.now() + 86_400_000 };
   });
   assert.strictEqual(cookieOf(next)!.options!.maxAge, 2_592_000, 'a persistent session gets the persistent cookie back');
 });

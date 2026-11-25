@@ -98,14 +98,14 @@ test('a second process on the same directory is refused; a stale lock is reporte
 test('the context layer reads files sealed in the earlier file layout (iv, tag, ciphertext; id as AAD)', async () => {
   directory = await mkdtemp(join(tmpdir(), 'kit-store-'));
   const id = 'd'.repeat(43);
-  const record = { schema: 1, csrf: 'c'.repeat(43), expiresAt: Date.now() + 60_000, cookies: { '__Host-foundation-client': { value: 'bind' } }, product: null };
+  const record = { schema: 1, csrf: 'c'.repeat(43), expiresAt: Date.now() + 60_000, cookies: { '__Host-tasselli-client': { value: 'bind' } }, product: null };
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', Buffer.from(key, 'base64url'), iv);
   cipher.setAAD(Buffer.from(id));
   const body = Buffer.concat([cipher.update(JSON.stringify(record)), cipher.final()]);
   await writeFile(join(directory, `${createHash('sha256').update(id).digest('hex')}.sealed`), Buffer.concat([iv, cipher.getAuthTag(), body]));
   const layer = createContextLayer({ config: configFor(directory), store: fileContextStore({ directory }) });
-  const seen = await layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => ({ csrf: 'csrf' in context, binding: context.cookies['__Host-foundation-client']?.value }));
+  const seen = await layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => ({ csrf: 'csrf' in context, binding: context.cookies['__Host-tasselli-client']?.value }));
   assert.deepEqual(seen, { csrf: false, binding: 'bind' }, 'the stored token of the earlier layout is dropped; the token now derives from the id');
 });
 

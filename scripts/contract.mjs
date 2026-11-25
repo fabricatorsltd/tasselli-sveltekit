@@ -1,6 +1,6 @@
-// Runs the contract test: builds the Foundation host in contract/foundation-host, starts it on a free loopback port
-// with a fresh SQLite database, runs contract/*.contract.test.ts against it and stops it. Foundation packages come
-// from GitHub Packages (contract/foundation-host/nuget.config); FOUNDATION_FEED names a local folder of .nupkg files
+// Runs the contract test: builds the Tasselli host in contract/tasselli-host, starts it on a free loopback port
+// with a fresh SQLite database, runs contract/*.contract.test.ts against it and stops it. Tasselli packages come
+// from GitHub Packages (contract/tasselli-host/nuget.config); TASSELLI_FEED names a local folder of .nupkg files
 // instead, restored into the host's obj/ so they never mix with the global NuGet cache.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
-const host = join(root, 'contract', 'foundation-host');
+const host = join(root, 'contract', 'tasselli-host');
 const env = { ...process.env, DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_NOLOGO: '1' };
 
 function fail(message) {
@@ -27,8 +27,8 @@ const typecheck = spawnSync(process.execPath, [join(root, 'node_modules', 'types
 if (typecheck.status !== 0) fail('the contract test does not type-check (it reads the built packages: run npm run build first).');
 
 let configFile = join(host, 'nuget.config');
-if (process.env.FOUNDATION_FEED) {
-  const feed = resolve(process.env.FOUNDATION_FEED);
+if (process.env.TASSELLI_FEED) {
+  const feed = resolve(process.env.TASSELLI_FEED);
   configFile = join(host, 'obj', 'nuget.local.config');
   mkdirSync(join(host, 'obj'), { recursive: true });
   writeFileSync(
@@ -37,7 +37,7 @@ if (process.env.FOUNDATION_FEED) {
 <configuration>
   <packageSources><clear /><add key="fabricators" value="${feed}" /><add key="nuget" value="https://api.nuget.org/v3/index.json" /></packageSources>
   <packageSourceMapping>
-    <packageSource key="fabricators"><package pattern="Fabricators.*" /></packageSource>
+    <packageSource key="fabricators"><package pattern="Tasselli.*" /></packageSource>
     <packageSource key="nuget"><package pattern="*" /></packageSource>
   </packageSourceMapping>
 </configuration>
@@ -49,22 +49,22 @@ if (process.env.FOUNDATION_FEED) {
 run(
   'dotnet',
   ['restore', '--configfile', configFile],
-  'restoring the Foundation packages failed. The feed https://nuget.pkg.github.com/fabricatorsltd/index.json needs a ' +
-    'credential with read:packages; locally, set FOUNDATION_FEED to a folder of Foundation .nupkg files.',
+  'restoring the Tasselli packages failed. The feed https://nuget.pkg.github.com/fabricatorsltd/index.json needs a ' +
+    'credential with read:packages; locally, set TASSELLI_FEED to a folder of Tasselli .nupkg files.',
 );
-run('dotnet', ['build', '--no-restore', '-c', 'Release', '-nologo', '-v', 'quiet'], 'building the Foundation host failed.');
+run('dotnet', ['build', '--no-restore', '-c', 'Release', '-nologo', '-v', 'quiet'], 'building the Tasselli host failed.');
 
 const work = mkdtempSync(join(tmpdir(), 'tasselli-contract-'));
 const settings = {
   CONTRACT_PUBLIC_ORIGIN: 'https://app.contract.test',
   CONTRACT_BFF_SECRET: randomBytes(32).toString('base64url'),
-  CONTRACT_DATABASE: join(work, 'foundation.db'),
+  CONTRACT_DATABASE: join(work, 'tasselli.db'),
   CONTRACT_LOGIN: 'person@contract.test',
   CONTRACT_PASSWORD: randomBytes(18).toString('base64url'),
 };
 
 const log = [];
-const server = spawn('dotnet', [join(host, 'bin', 'Release', 'net10.0', 'FoundationHost.dll')], {
+const server = spawn('dotnet', [join(host, 'bin', 'Release', 'net10.0', 'TasselliHost.dll')], {
   cwd: host,
   env: { ...env, ...settings, ASPNETCORE_URLS: 'http://127.0.0.1:0' },
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -76,7 +76,7 @@ const stop = () => {
 process.on('exit', stop);
 
 const backend = await new Promise((done, reject) => {
-  const timer = setTimeout(() => reject(new Error('the Foundation host did not start within 60 seconds')), 60_000);
+  const timer = setTimeout(() => reject(new Error('the Tasselli host did not start within 60 seconds')), 60_000);
   const read = (chunk) => {
     const text = chunk.toString();
     log.push(text);
@@ -88,7 +88,7 @@ const backend = await new Promise((done, reject) => {
   };
   server.stdout.on('data', read);
   server.stderr.on('data', read);
-  server.on('exit', (code) => reject(new Error(`the Foundation host exited with ${code}`)));
+  server.on('exit', (code) => reject(new Error(`the Tasselli host exited with ${code}`)));
 }).catch((error) => {
   console.error(log.join(''));
   fail(error.message);
@@ -100,7 +100,7 @@ const vitest = spawnSync(
   { cwd: root, env: { ...process.env, ...settings, CONTRACT_BACKEND: backend }, stdio: 'inherit' },
 );
 if (vitest.status !== 0) {
-  console.error('contract: the contract test failed; Foundation host log:');
+  console.error('contract: the contract test failed; Tasselli host log:');
   console.error(log.join(''));
   process.exitCode = 1;
 }

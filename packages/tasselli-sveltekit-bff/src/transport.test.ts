@@ -1,6 +1,6 @@
 import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
-import { fakeSend, foundationErrorResponse, foundationSuccessResponse, requestEvent } from './testing.ts';
+import { fakeSend, tasselliErrorResponse, tasselliSuccessResponse, requestEvent } from './testing.ts';
 import { AppError, createTransport, errorResponse, type RouteMatcher, type TransportOptions } from './transport.ts';
 import type { Trace } from './trace.ts';
 
@@ -46,18 +46,18 @@ async function rejected(promise: Promise<unknown>): Promise<AppError> {
 }
 
 test('requests are built from scratch: provenance, trace and presentation headers, never browser authority', async () => {
-  const { transport, event, calls } = setup([foundationSuccessResponse([{ id: 1 }])]);
+  const { transport, event, calls } = setup([tasselliSuccessResponse([{ id: 1 }])]);
   const result = await transport.upstream(event, '/orders', { query: '?page=2' });
   assert.deepEqual(result.data, { isSuccess: true, value: [{ id: 1 }], error: null });
   const sent = calls[0]!;
   assert.strictEqual(sent.url, 'https://backend.test/orders?page=2');
   assert.strictEqual(sent.method, 'GET');
   const headers = Object.fromEntries(sent.headers);
-  assert.deepEqual(Object.keys(headers).sort(), ['accept', 'origin', 'traceparent', 'x-bff-client-ip', 'x-bff-secret', 'x-fabricators-trace-secret', 'x-locale', 'x-timezone']);
+  assert.deepEqual(Object.keys(headers).sort(), ['accept', 'origin', 'traceparent', 'x-bff-client-ip', 'x-bff-secret', 'x-locale', 'x-tasselli-trace-secret', 'x-timezone']);
   assert.strictEqual(headers.origin, 'https://app.example');
   assert.strictEqual(headers['x-bff-client-ip'], '198.51.100.7');
   assert.strictEqual(headers['x-bff-secret'], 's'.repeat(40));
-  assert.strictEqual(headers['x-fabricators-trace-secret'], 't'.repeat(40));
+  assert.strictEqual(headers['x-tasselli-trace-secret'], 't'.repeat(40));
   assert.match(headers.traceparent!, new RegExp(`^00-${trace.traceId}-[0-9a-f]{16}-01$`), 'the request trace, never the browser one');
   assert.strictEqual(headers['x-locale'], 'de', 'the chosen UI language');
   assert.strictEqual(headers['x-timezone'], 'Europe/Berlin', 'the resolved zone');
@@ -140,7 +140,7 @@ test('product headers come after the Kit headers and cannot replace them', async
 });
 
 test('product headers cannot set Kit-owned, authority or hop-by-hop headers, even when the Kit leaves them unset', async () => {
-  for (const name of ['Idempotency-Key', 'x-locale', 'X-Fabricators-Trace-Secret', 'Content-Type', 'Cookie', 'Authorization', 'Host', 'X-Forwarded-For', 'Forwarded', 'Transfer-Encoding', 'Connection', 'X-HTTP-Method-Override', 'X-Original-URL']) {
+  for (const name of ['Idempotency-Key', 'x-locale', 'X-Tasselli-Trace-Secret', 'Content-Type', 'Cookie', 'Authorization', 'Host', 'X-Forwarded-For', 'Forwarded', 'Transfer-Encoding', 'Connection', 'X-HTTP-Method-Override', 'X-Original-URL']) {
     const { transport, event, calls } = setup(() => new Response(null, { status: 204 }), { extraHeaders: () => ({ [name]: 'x' }) });
     try {
       await transport.upstream(requestEvent({ url: event.url.href }), '/orders/0123abcd');
@@ -154,8 +154,8 @@ test('product headers cannot set Kit-owned, authority or hop-by-hop headers, eve
 
 test('strategy headers may carry cookies but never replace a Kit header or a hop-by-hop header', async () => {
   const { transport, event, calls } = setup(() => new Response(null, { status: 204 }), { extraHeaders: () => ({ 'X-Team': 'red' }) });
-  await transport.upstream(event, '/orders/0123abcd', { headers: { Cookie: '__Host-foundation-access=a', 'X-Session-CSRF': 'c' } });
-  assert.strictEqual(calls[0]!.headers.get('cookie'), '__Host-foundation-access=a');
+  await transport.upstream(event, '/orders/0123abcd', { headers: { Cookie: '__Host-tasselli-access=a', 'X-Session-CSRF': 'c' } });
+  assert.strictEqual(calls[0]!.headers.get('cookie'), '__Host-tasselli-access=a');
   assert.strictEqual(calls[0]!.headers.get('x-session-csrf'), 'c');
   for (const name of ['X-Bff-Secret', 'traceparent', 'Content-Length', 'Host']) {
     try {
@@ -225,7 +225,7 @@ test('a redirect fails closed unless the route allows one, and is never followed
 });
 
 test('onError sees the body of a failure before the error is thrown', async () => {
-  const { transport, event } = setup([foundationErrorResponse('Authentication.AccountNotLinked', { status: 403, error: { registration: 'h'.repeat(43) } })]);
+  const { transport, event } = setup([tasselliErrorResponse('Authentication.AccountNotLinked', { status: 403, error: { registration: 'h'.repeat(43) } })]);
   let seen: unknown;
   const error = await rejected(transport.upstream(event, '/orders/0123abcd', { onError: (data) => (seen = data) }));
   assert.strictEqual(error.code, 'Authentication.AccountNotLinked');
@@ -253,11 +253,11 @@ test('only allowlisted response headers are passed to the browser', async () => 
   assert.deepEqual([...(await custom.transport.upstream(custom.event, '/orders/0123abcd')).headers.keys()], ['etag']);
 });
 
-test('Foundation errors keep their code, the backend trace id and the retry time', async () => {
+test('Tasselli errors keep their code, the backend trace id and the retry time', async () => {
   const { transport, event } = setup([
-    foundationErrorResponse('Orders.Locked', { status: 409, traceId: '0af7651916cd43dd8448eb211c80319c' }),
-    foundationErrorResponse('Integrations.RateLimited', { status: 429, retryAfterSeconds: 9999 }),
-    foundationErrorResponse('Orders.Limit', { status: 422, extension: { code: 'Orders.LimitReached', params: { limit: 3, '<bad>': 1, note: 'x'.repeat(101) } }, traceId: null }),
+    tasselliErrorResponse('Orders.Locked', { status: 409, traceId: '0af7651916cd43dd8448eb211c80319c' }),
+    tasselliErrorResponse('Integrations.RateLimited', { status: 429, retryAfterSeconds: 9999 }),
+    tasselliErrorResponse('Orders.Limit', { status: 422, extension: { code: 'Orders.LimitReached', params: { limit: 3, '<bad>': 1, note: 'x'.repeat(101) } }, traceId: null }),
     new Response('oops', { status: 500 }),
     new Response(null, { status: 429 }),
   ]);

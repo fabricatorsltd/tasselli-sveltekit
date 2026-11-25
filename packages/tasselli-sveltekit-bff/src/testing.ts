@@ -180,14 +180,14 @@ export function memoryContextStore(): MemoryContextStore {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Foundation contract fixtures. Written from the Foundation wire documentation and its serializer types, not
-// captured from a running host; `foundationContract.version` names the release they describe.
+// Tasselli contract fixtures. Written from the Tasselli wire documentation and its serializer types, not
+// captured from a running host; `tasselliContract.version` names the release they describe.
 
-export const foundationContract = Object.freeze({
-  version: '0.28.0',
+export const tasselliContract = Object.freeze({
+  version: '0.29.0',
   headers: Object.freeze({
-    traceId: 'X-Fabricators-TraceId',
-    traceSecret: 'X-Fabricators-Trace-Secret',
+    traceId: 'X-Tasselli-TraceId',
+    traceSecret: 'X-Tasselli-Trace-Secret',
     traceparent: 'traceparent',
     bffSecret: 'X-Bff-Secret',
     bffClientIp: 'X-Bff-Client-IP',
@@ -198,7 +198,7 @@ export const foundationContract = Object.freeze({
   }),
 });
 
-/** `Fabricators.Kernel.Common.ErrorType` (dotnet-foundation `src/Fabricators.Kernel/Common/ErrorType.cs`), serialized as a number. */
+/** `Tasselli.Kernel.Common.ErrorType` (tasselli-dotnet `src/Tasselli.Kernel/Common/ErrorType.cs`), serialized as a number. */
 export const errorType = Object.freeze({
   Failure: 0,
   Validation: 1,
@@ -210,7 +210,7 @@ export const errorType = Object.freeze({
   Unauthorized: 10,
 });
 
-export interface FoundationErrorBody {
+export interface TasselliErrorBody {
   isSuccess: false;
   value: null;
   error: { code: string; description: string; type: number } & Record<string, unknown>;
@@ -218,13 +218,13 @@ export interface FoundationErrorBody {
   [extension: string]: unknown;
 }
 
-export interface FoundationErrorInit<Extension extends Record<string, unknown> = Record<string, unknown>> {
+export interface TasselliErrorInit<Extension extends Record<string, unknown> = Record<string, unknown>> {
   status?: number;
   description?: string;
   type?: number;
   /** Defaults to a fresh trace id; `null` omits it from the body and the header. */
   traceId?: string | null;
-  /** Writes `error.retryAfterSeconds` and the Retry-After header, as Foundation does for a RetryAfterError. */
+  /** Writes `error.retryAfterSeconds` and the Retry-After header, as Tasselli does for a RetryAfterError. */
   retryAfterSeconds?: number;
   /** Members of a product error subtype, written inside `error`. */
   error?: Record<string, unknown>;
@@ -237,13 +237,13 @@ function randomTraceId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-/** The body of a Foundation failure (`ResultEnvelope` with `traceId`). */
-export function foundationErrorBody<Extension extends Record<string, unknown>>(
+/** The body of a Tasselli failure (`ResultEnvelope` with `traceId`). */
+export function tasselliErrorBody<Extension extends Record<string, unknown>>(
   code: string,
-  init: FoundationErrorInit<Extension> = {},
-): FoundationErrorBody & Extension {
+  init: TasselliErrorInit<Extension> = {},
+): TasselliErrorBody & Extension {
   const traceId = init.traceId === undefined ? randomTraceId() : init.traceId;
-  const error: FoundationErrorBody['error'] = {
+  const error: TasselliErrorBody['error'] = {
     ...(init.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: init.retryAfterSeconds }),
     ...init.error,
     code,
@@ -256,20 +256,20 @@ export function foundationErrorBody<Extension extends Record<string, unknown>>(
     value: null,
     error,
     ...(traceId === null ? {} : { traceId }),
-  } as FoundationErrorBody & Extension;
+  } as TasselliErrorBody & Extension;
 }
 
-/** A Foundation failure response: the envelope, `X-Fabricators-TraceId` and, when asked, Retry-After. */
-export function foundationErrorResponse(code: string, init: FoundationErrorInit = {}): Response {
-  const body = foundationErrorBody(code, init);
+/** A Tasselli failure response: the envelope, `X-Tasselli-TraceId` and, when asked, Retry-After. */
+export function tasselliErrorResponse(code: string, init: TasselliErrorInit = {}): Response {
+  const body = tasselliErrorBody(code, init);
   const headers = new Headers(init.headers);
   headers.set('content-type', 'application/json; charset=utf-8');
-  if (body.traceId) headers.set(foundationContract.headers.traceId, body.traceId);
+  if (body.traceId) headers.set(tasselliContract.headers.traceId, body.traceId);
   if (init.retryAfterSeconds !== undefined) headers.set('retry-after', String(init.retryAfterSeconds));
   return new Response(JSON.stringify(body), { status: init.status ?? 400, headers });
 }
 
-export interface FoundationSuccessInit {
+export interface TasselliSuccessInit {
   status?: number;
   traceId?: string | null;
   /** The resolved presentation, written as `Content-Language`, `x-resolved-locale` and `x-resolved-timezone`. */
@@ -277,27 +277,27 @@ export interface FoundationSuccessInit {
   headers?: HeadersInit;
 }
 
-/** A Foundation success response (`ResultEnvelope` with `isSuccess: true`). */
-export function foundationSuccessResponse(value: unknown, init: FoundationSuccessInit = {}): Response {
+/** A Tasselli success response (`ResultEnvelope` with `isSuccess: true`). */
+export function tasselliSuccessResponse(value: unknown, init: TasselliSuccessInit = {}): Response {
   const headers = new Headers(init.headers);
   headers.set('content-type', 'application/json; charset=utf-8');
   const traceId = init.traceId === undefined ? randomTraceId() : init.traceId;
-  if (traceId) headers.set(foundationContract.headers.traceId, traceId);
+  if (traceId) headers.set(tasselliContract.headers.traceId, traceId);
   if (init.presentation) {
     headers.set('content-language', init.presentation.locale);
-    headers.set(foundationContract.headers.resolvedLocale, init.presentation.locale);
-    headers.set(foundationContract.headers.resolvedTimeZone, init.presentation.timeZone);
+    headers.set(tasselliContract.headers.resolvedLocale, init.presentation.locale);
+    headers.set(tasselliContract.headers.resolvedTimeZone, init.presentation.timeZone);
     headers.append('vary', 'x-locale, x-timezone, Accept-Language');
   }
   return new Response(JSON.stringify({ isSuccess: true, value, error: null }), { status: init.status ?? 200, headers });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Foundation session answers (0.28.0). `/auth/session/browser/*` answers flat bodies and flat errors `{ code, traceId }`;
-// `/auth/identity/*` answers result envelopes (`foundationSuccessResponse`, `foundationErrorResponse`).
+// Tasselli session answers (0.29.0). `/auth/session/browser/*` answers flat bodies and flat errors `{ code, traceId }`;
+// `/auth/identity/*` answers result envelopes (`tasselliSuccessResponse`, `tasselliErrorResponse`).
 
 /** Statuses of the flat session errors (`SessionEndpoints`); every other code answers 401. */
-export const foundationSessionErrorStatus: Readonly<Record<string, number>> = Object.freeze({
+export const tasselliSessionErrorStatus: Readonly<Record<string, number>> = Object.freeze({
   'Authentication.InvalidLoginInformation': 400,
   'Authentication.InvalidProof': 400,
   'Authentication.InvalidInput': 400,
@@ -311,7 +311,7 @@ export const foundationSessionErrorStatus: Readonly<Record<string, number>> = Ob
   'Authentication.SessionRestricted': 403,
 });
 
-export interface FoundationCookieInit {
+export interface TasselliCookieInit {
   /** Seconds; 0 deletes. */
   maxAge?: number;
   expires?: Date;
@@ -324,10 +324,10 @@ export interface FoundationCookieInit {
 }
 
 /**
- * A Set-Cookie line as Foundation's ASP.NET Core host writes it: lowercase attribute names and SameSite value, in the
+ * A Set-Cookie line as Tasselli's ASP.NET Core host writes it: lowercase attribute names and SameSite value, in the
  * order `expires; max-age; domain; path=/; secure; samesite=lax; httponly` unless told otherwise.
  */
-export function foundationCookie(name: string, value: string, init: FoundationCookieInit = {}): string {
+export function tasselliCookie(name: string, value: string, init: TasselliCookieInit = {}): string {
   const parts = [`${name}=${value}`];
   if (init.expires) parts.push(`expires=${init.expires.toUTCString()}`);
   if (init.maxAge !== undefined) parts.push(`max-age=${init.maxAge}`);
@@ -340,16 +340,16 @@ export function foundationCookie(name: string, value: string, init: FoundationCo
 }
 
 /** The deletion ASP.NET Core writes: an empty value expired in 1970. */
-export function foundationCookieDeletion(name: string, init: FoundationCookieInit = {}): string {
-  return foundationCookie(name, '', { ...init, expires: new Date(0) });
+export function tasselliCookieDeletion(name: string, init: TasselliCookieInit = {}): string {
+  return tasselliCookie(name, '', { ...init, expires: new Date(0) });
 }
 
-export interface FoundationGrantCookiesInit {
+export interface TasselliGrantCookiesInit {
   prefix?: string;
   access?: string;
   refresh?: string;
   /**
-   * The client binding, written with every grant as Foundation does (a refresh writes it anew but keeps the binding
+   * The client binding, written with every grant as Tasselli does (a refresh writes it anew but keeps the binding
    * inside). A fresh value by default; `null` leaves it out.
    */
   client?: string | null;
@@ -361,14 +361,14 @@ export interface FoundationGrantCookiesInit {
  * The Set-Cookie lines of a session grant: access (5 minutes), refresh (14 days) and the client binding (30 days), each
  * with `expires` and no `max-age`, as the host writes them.
  */
-export function foundationGrantCookies(init: FoundationGrantCookiesInit = {}): string[] {
-  const prefix = init.prefix ?? '__Host-foundation-';
+export function tasselliGrantCookies(init: TasselliGrantCookiesInit = {}): string[] {
+  const prefix = init.prefix ?? '__Host-tasselli-';
   const expires = (seconds: number) => new Date(Date.now() + seconds * 1000);
   const lines = [
-    foundationCookie(`${prefix}access`, init.access ?? randomValue(), { expires: expires(init.accessMaxAge ?? 300) }),
-    foundationCookie(`${prefix}refresh`, init.refresh ?? randomValue(), { expires: expires(init.refreshMaxAge ?? 14 * 86_400) }),
+    tasselliCookie(`${prefix}access`, init.access ?? randomValue(), { expires: expires(init.accessMaxAge ?? 300) }),
+    tasselliCookie(`${prefix}refresh`, init.refresh ?? randomValue(), { expires: expires(init.refreshMaxAge ?? 14 * 86_400) }),
   ];
-  if (init.client !== null) lines.push(foundationCookie(`${prefix}client`, init.client ?? randomValue(), { expires: expires(30 * 86_400) }));
+  if (init.client !== null) lines.push(tasselliCookie(`${prefix}client`, init.client ?? randomValue(), { expires: expires(30 * 86_400) }));
   return lines;
 }
 
@@ -377,12 +377,12 @@ function randomValue(): string {
 }
 
 /** `/auth/session/browser/context`: `{ csrfToken, requestId }`. */
-export function foundationSessionContext(init: { csrfToken?: string; requestId?: string } = {}): { csrfToken: string; requestId: string } {
+export function tasselliSessionContext(init: { csrfToken?: string; requestId?: string } = {}): { csrfToken: string; requestId: string } {
   return { csrfToken: init.csrfToken ?? randomValue(), requestId: init.requestId ?? randomValue().slice(0, 43) };
 }
 
 /** The session Info of a grant, with numeric enums (assurance 1 Primary). */
-export function foundationSessionInfo(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+export function tasselliSessionInfo(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   const now = Date.now();
   return {
     id: '8f0c1e2a-0000-4000-8000-000000000001',
@@ -400,17 +400,17 @@ export function foundationSessionInfo(overrides: Record<string, unknown> = {}): 
 }
 
 /** A session grant (login, refresh, passkey login): `{ session, csrfToken }`. */
-export function foundationSessionGrant(init: { session?: Record<string, unknown>; csrfToken?: string } = {}): { session: Record<string, unknown>; csrfToken: string } {
-  return { session: foundationSessionInfo(init.session), csrfToken: init.csrfToken ?? randomValue() };
+export function tasselliSessionGrant(init: { session?: Record<string, unknown>; csrfToken?: string } = {}): { session: Record<string, unknown>; csrfToken: string } {
+  return { session: tasselliSessionInfo(init.session), csrfToken: init.csrfToken ?? randomValue() };
 }
 
-/** A Foundation login value that signed the person in. */
-export function foundationLoginSignedIn(init: { session?: Record<string, unknown>; csrfToken?: string } = {}): Record<string, unknown> {
-  return { status: 'signedIn', ...foundationSessionGrant(init) };
+/** A Tasselli login value that signed the person in. */
+export function tasselliLoginSignedIn(init: { session?: Record<string, unknown>; csrfToken?: string } = {}): Record<string, unknown> {
+  return { status: 'signedIn', ...tasselliSessionGrant(init) };
 }
 
-/** A Foundation login value waiting for a second factor. */
-export function foundationLoginSecondFactor(init: { continuation?: string; methods?: string[]; expiresAt?: string } = {}): Record<string, unknown> {
+/** A Tasselli login value waiting for a second factor. */
+export function tasselliLoginSecondFactor(init: { continuation?: string; methods?: string[]; expiresAt?: string } = {}): Record<string, unknown> {
   return {
     status: 'secondFactorRequired',
     continuation: init.continuation ?? randomValue(),
@@ -420,7 +420,7 @@ export function foundationLoginSecondFactor(init: { continuation?: string; metho
 }
 
 /** The authentication state, version 1 (`GET /auth/identity/state` value), with camelCase string enums. */
-export function foundationAuthenticationState(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+export function tasselliAuthenticationState(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   const now = Date.now();
   const { session, ...rest } = overrides;
   return {
@@ -450,7 +450,7 @@ export function foundationAuthenticationState(overrides: Record<string, unknown>
   };
 }
 
-export interface FoundationSessionResponseInit {
+export interface TasselliSessionResponseInit {
   status?: number;
   /** Set-Cookie lines, each kept as its own header. */
   cookies?: readonly string[];
@@ -458,20 +458,20 @@ export interface FoundationSessionResponseInit {
 }
 
 /** A flat session answer: JSON `body`, or no body (204) when `body` is null. */
-export function foundationSessionResponse(body: unknown, init: FoundationSessionResponseInit = {}): Response {
+export function tasselliSessionResponse(body: unknown, init: TasselliSessionResponseInit = {}): Response {
   const headers = new Headers();
   for (const line of init.cookies ?? []) headers.append('set-cookie', line);
   const traceId = init.traceId === undefined ? randomTraceId() : init.traceId;
-  if (traceId) headers.set(foundationContract.headers.traceId, traceId);
+  if (traceId) headers.set(tasselliContract.headers.traceId, traceId);
   if (body === null) return new Response(null, { status: init.status ?? 204, headers });
   headers.set('content-type', 'application/json; charset=utf-8');
   return new Response(JSON.stringify(body), { status: init.status ?? 200, headers });
 }
 
-/** A flat session error `{ code, traceId }`, with the status Foundation maps the code to unless given. */
-export function foundationSessionErrorResponse(code: string, init: FoundationSessionResponseInit = {}): Response {
+/** A flat session error `{ code, traceId }`, with the status Tasselli maps the code to unless given. */
+export function tasselliSessionErrorResponse(code: string, init: TasselliSessionResponseInit = {}): Response {
   const traceId = init.traceId === undefined ? randomTraceId() : init.traceId;
-  return foundationSessionResponse(traceId ? { code, traceId } : { code }, { ...init, traceId, status: init.status ?? foundationSessionErrorStatus[code] ?? 401 });
+  return tasselliSessionResponse(traceId ? { code, traceId } : { code }, { ...init, traceId, status: init.status ?? tasselliSessionErrorStatus[code] ?? 401 });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

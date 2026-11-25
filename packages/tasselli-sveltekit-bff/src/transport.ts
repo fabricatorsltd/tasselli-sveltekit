@@ -40,11 +40,11 @@ export interface TransportHeaderNames {
   timeZone: string;
 }
 
-/** Foundation header names. */
-export const foundationHeaders: Readonly<TransportHeaderNames> = Object.freeze({
+/** Tasselli header names. */
+export const tasselliHeaders: Readonly<TransportHeaderNames> = Object.freeze({
   bffSecret: 'X-Bff-Secret',
   clientIp: 'X-Bff-Client-IP',
-  traceSecret: 'X-Fabricators-Trace-Secret',
+  traceSecret: 'X-Tasselli-Trace-Secret',
   traceparent: 'traceparent',
   locale: 'x-locale',
   timeZone: 'x-timezone',
@@ -164,7 +164,7 @@ function errorParams(value: unknown): Record<string, string | number> | undefine
 
 /** Builds the transport for the product's routes. Invalid route matchers throw at creation. */
 export function createTransport(options: TransportOptions): Transport {
-  const names: TransportHeaderNames = { ...foundationHeaders, ...options.headers };
+  const names: TransportHeaderNames = { ...tasselliHeaders, ...options.headers };
   const idempotencyHeader = options.idempotency?.header ?? 'Idempotency-Key';
   for (const value of [...Object.values(names), idempotencyHeader]) {
     if (!headerName.test(value)) throw new TypeError(`"${value}" is not a valid header name.`);
@@ -264,7 +264,7 @@ export function createTransport(options: TransportOptions): Transport {
       // Refused before any strategy reads the answer, so a refused redirect changes no held cookie.
       if (redirected && !route.redirect) throw new AppError('Bff.InvalidBackendResponse', 502);
       request.onResponse?.(response.headers, response.status);
-      const backendTraceId = [response.headers.get('x-fabricators-traceid')].find(isTraceId);
+      const backendTraceId = [response.headers.get('x-tasselli-traceid')].find(isTraceId);
       const resolvedLocale = response.headers.get('x-resolved-locale');
       const resolvedZone = response.headers.get('x-resolved-timezone');
       // The backend may resolve a locale to a region of an allowed one (de to de-DE), never to another language.

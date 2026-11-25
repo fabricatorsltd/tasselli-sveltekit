@@ -90,7 +90,7 @@ await withWorker({ FIXTURE_BFF_SECRET: 'fixture-secret-'.padEnd(40, 'x') }, asyn
   const body = await health.json();
   assert.equal(body.traceId, '7f4d481d0449352d75dab8efbda06c2e', 'the trusted cf-ray hashed with Web Crypto');
   assert.deepEqual(body.presentation, { locale: 'en', timeZone: 'UTC', origin: { locale: 'fallback', timeZone: 'fallback' } });
-  assert.equal(body.ceremonies, 30, 'createBff composes in workerd with the Foundation ceremony table');
+  assert.equal(body.ceremonies, 30, 'createBff composes in workerd with the Tasselli ceremony table');
   const state = await request('/api/state');
   assert.equal(state.status, 503, 'no context store settings, no session');
   assert.equal((await state.json()).code, 'Bff.InvalidConfiguration');

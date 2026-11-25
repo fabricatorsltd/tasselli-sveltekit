@@ -1,24 +1,24 @@
 import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
 import { createContextLayer, defineProductContext, type ContextStore, type KitContext } from './context.ts';
-import { foundationSession } from './csrf.ts';
+import { tasselliSession } from './csrf.ts';
 import { AppError } from './internal/app-error.ts';
 import { createSession, sealedContext, type SessionOptions } from './session.ts';
 import {
   fakeSend,
-  foundationAuthenticationState,
-  foundationCookie,
-  foundationCookieDeletion,
-  foundationErrorResponse,
-  foundationGrantCookies,
-  foundationLoginSecondFactor,
-  foundationLoginSignedIn,
-  foundationSessionContext,
-  foundationSessionErrorResponse,
-  foundationSessionGrant,
-  foundationSessionInfo,
-  foundationSessionResponse,
-  foundationSuccessResponse,
+  tasselliAuthenticationState,
+  tasselliCookie,
+  tasselliCookieDeletion,
+  tasselliErrorResponse,
+  tasselliGrantCookies,
+  tasselliLoginSecondFactor,
+  tasselliLoginSignedIn,
+  tasselliSessionContext,
+  tasselliSessionErrorResponse,
+  tasselliSessionGrant,
+  tasselliSessionInfo,
+  tasselliSessionResponse,
+  tasselliSuccessResponse,
   memoryContextStore,
   requestEvent,
   type TestRequestEvent,
@@ -48,10 +48,10 @@ const drafts = defineProductContext<Drafts>({
 type Ctx = KitContext<Drafts>;
 type Handler = Response | ((request: Request) => Response | Promise<Response>);
 
-const prefix = '__Host-foundation-';
-const client = (value = 'binding-1') => foundationCookie(`${prefix}client`, value, { maxAge: 30 * 86_400 });
-const contextAnswer = (csrfToken = 'csrf-1', cookies: string[] = [client()]) => foundationSessionResponse(foundationSessionContext({ csrfToken }), { cookies });
-const stateAnswer = (overrides: Record<string, unknown> = {}) => foundationSuccessResponse(foundationAuthenticationState(overrides));
+const prefix = '__Host-tasselli-';
+const client = (value = 'binding-1') => tasselliCookie(`${prefix}client`, value, { maxAge: 30 * 86_400 });
+const contextAnswer = (csrfToken = 'csrf-1', cookies: string[] = [client()]) => tasselliSessionResponse(tasselliSessionContext({ csrfToken }), { cookies });
+const stateAnswer = (overrides: Record<string, unknown> = {}) => tasselliSuccessResponse(tasselliAuthenticationState(overrides));
 
 function setup(routes: Record<string, Handler[]>, extra: Partial<SessionOptions<Drafts>> & { store?: ContextStore } = {}) {
   const store = extra.store ?? memoryContextStore();
@@ -133,7 +133,7 @@ test('ensureBinding mints a CSRF token once, keeps the backend cookies server-si
 });
 
 test('a binding answer without a token is a backend fault', async () => {
-  const { session, run } = setup({ 'GET /auth/session/browser/context': [foundationSessionResponse({ requestId: 'x' }, { cookies: [client()] })] });
+  const { session, run } = setup({ 'GET /auth/session/browser/context': [tasselliSessionResponse({ requestId: 'x' }, { cookies: [client()] })] });
   await run(async (context, event) => {
     const error = await rejected(session.ensureBinding(event, context));
     assert.strictEqual(error.code, 'Bff.InvalidBackendResponse');
@@ -143,16 +143,16 @@ test('a binding answer without a token is a backend fault', async () => {
 
 test('cookies outside the transport contract fail with 502 and leave the jar as it was', async () => {
   const violations = [
-    foundationCookie(`${prefix}access`, 'x', { secure: false }),
-    foundationCookie(`${prefix}access`, 'x', { httpOnly: false }),
-    foundationCookie(`${prefix}access`, 'x', { domain: 'api.example' }),
-    foundationCookie(`${prefix}access`, 'x', { path: '/auth' }),
+    tasselliCookie(`${prefix}access`, 'x', { secure: false }),
+    tasselliCookie(`${prefix}access`, 'x', { httpOnly: false }),
+    tasselliCookie(`${prefix}access`, 'x', { domain: 'api.example' }),
+    tasselliCookie(`${prefix}access`, 'x', { path: '/auth' }),
     `${prefix}access=x; Max-Age=soon; Path=/; Secure; HttpOnly`,
     `${prefix}access=x; Expires=never; Path=/; Secure; HttpOnly`,
     `${prefix}access="quoted value"; Path=/; Secure; HttpOnly`,
   ];
   for (const line of violations) {
-    const { session, run } = setup({ 'POST /orders': [foundationSessionResponse({}, { cookies: [foundationCookie(`${prefix}refresh`, 'r2'), line] })] });
+    const { session, run } = setup({ 'POST /orders': [tasselliSessionResponse({}, { cookies: [tasselliCookie(`${prefix}refresh`, 'r2'), line] })] });
     await run(async (context, event) => {
       signedInJar(context);
       const before = structuredClone(context.cookies);
@@ -164,20 +164,20 @@ test('cookies outside the transport contract fail with 502 and leave the jar as 
   }
 });
 
-test('the jar keeps the Foundation cookies, applies deletions on error answers and ignores other cookies', async () => {
+test('the jar keeps the Tasselli cookies, applies deletions on error answers and ignores other cookies', async () => {
   const lines = [
-    foundationCookie(`${prefix}context`, 'assertion'),
-    foundationCookie(`${prefix}continuation`, 'sealed', { maxAge: 300 }),
-    foundationCookie('__Host-foundation.oidc.intent1', 'i', { sameSite: 'None', maxAge: 300 }),
-    foundationCookie('__Host-foundation.external.correlation.abc', 'c'),
-    foundationCookie('.AspNetCore.Correlation.xyz', 'n', { path: '/auth/oidc' }),
-    foundationCookie('.AspNetCore.OpenIdConnect.Nonce.CfDJ8abc', 'n'),
-    foundationCookie('tracking', 'ignored'),
-    foundationCookie(`${prefix}other`, 'ignored'),
+    tasselliCookie(`${prefix}context`, 'assertion'),
+    tasselliCookie(`${prefix}continuation`, 'sealed', { maxAge: 300 }),
+    tasselliCookie('__Host-tasselli.oidc.intent1', 'i', { sameSite: 'None', maxAge: 300 }),
+    tasselliCookie('__Host-tasselli.external.correlation.abc', 'c'),
+    tasselliCookie('.AspNetCore.Correlation.xyz', 'n', { path: '/auth/oidc' }),
+    tasselliCookie('.AspNetCore.OpenIdConnect.Nonce.CfDJ8abc', 'n'),
+    tasselliCookie('tracking', 'ignored'),
+    tasselliCookie(`${prefix}other`, 'ignored'),
   ];
   const { session, run, requests } = setup({
-    'POST /orders': [foundationSessionResponse({}, { cookies: lines }), foundationSessionErrorResponse('Orders.Gone', { status: 410, cookies: [foundationCookieDeletion(`${prefix}continuation`), `${prefix}context=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/; secure; samesite=lax; httponly`] })],
-    'GET /orders': [foundationSessionResponse({})],
+    'POST /orders': [tasselliSessionResponse({}, { cookies: lines }), tasselliSessionErrorResponse('Orders.Gone', { status: 410, cookies: [tasselliCookieDeletion(`${prefix}continuation`), `${prefix}context=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/; secure; samesite=lax; httponly`] })],
+    'GET /orders': [tasselliSessionResponse({})],
   });
   await run(async (context, event) => {
     signedInJar(context);
@@ -188,8 +188,8 @@ test('the jar keeps the Foundation cookies, applies deletions on error answers a
       `${prefix}client`,
       `${prefix}context`,
       `${prefix}continuation`,
-      '__Host-foundation.oidc.intent1',
-      '__Host-foundation.external.correlation.abc',
+      '__Host-tasselli.oidc.intent1',
+      '__Host-tasselli.external.correlation.abc',
       '.AspNetCore.Correlation.xyz',
       '.AspNetCore.OpenIdConnect.Nonce.CfDJ8abc',
     ]);
@@ -205,8 +205,8 @@ test('the jar keeps the Foundation cookies, applies deletions on error answers a
 });
 
 test('more than 40 backend cookies is a contract violation', async () => {
-  const lines = Array.from({ length: 41 }, (_, index) => foundationCookie(`__Host-foundation.oidc.i${index}`, 'v'));
-  const { session, run } = setup({ 'GET /orders': [foundationSessionResponse({}, { cookies: lines })] });
+  const lines = Array.from({ length: 41 }, (_, index) => tasselliCookie(`__Host-tasselli.oidc.i${index}`, 'v'));
+  const { session, run } = setup({ 'GET /orders': [tasselliSessionResponse({}, { cookies: lines })] });
   await run(async (context, event) => {
     assert.strictEqual((await rejected(session.upstream(event, context, '/orders'))).code, 'Bff.InvalidBackendResponse');
     assert.deepEqual(context.cookies, {});
@@ -218,20 +218,20 @@ test('the cookie prefix and the session paths are configurable', async () => {
   assert.strictEqual(strategy.paths.context, '/session/context');
   assert.strictEqual(strategy.paths.refresh, '/auth/session/browser/refresh');
   const { session, run } = setup(
-    { 'GET /session/context': [foundationSessionResponse(foundationSessionContext({ csrfToken: 't' }), { cookies: [foundationCookie('__Host-acme-client', 'b'), client('ignored')] })] },
+    { 'GET /session/context': [tasselliSessionResponse(tasselliSessionContext({ csrfToken: 't' }), { cookies: [tasselliCookie('__Host-acme-client', 'b'), client('ignored')] })] },
     { session: strategy },
   );
   await run(async (context, event) => {
     await session.ensureBinding(event, context);
     assert.deepEqual(Object.keys(context.cookies), ['__Host-acme-client']);
   });
-  assert.throws(() => sealedContext({ cookiePrefix: 'foundation-' }), /__Host-/);
+  assert.throws(() => sealedContext({ cookiePrefix: 'tasselli-' }), /__Host-/);
   assert.throws(() => sealedContext({ paths: { refresh: 'refresh' } }), /absolute path/);
-  assert.throws(() => foundationSession({ header: 'bad header' }), /header name/);
+  assert.throws(() => tasselliSession({ header: 'bad header' }), /header name/);
 });
 
 test('a changed client binding drops the CSRF token and a held proof', async () => {
-  const { session, run } = setup({ 'POST /orders': [foundationSessionResponse({}, { cookies: [client('binding-2')] })] });
+  const { session, run } = setup({ 'POST /orders': [tasselliSessionResponse({}, { cookies: [client('binding-2')] })] });
   await run(async (context, event) => {
     signedInJar(context);
     context.stepUp = { token: 'proof', expiresAt: Date.now() + 60_000 };
@@ -248,7 +248,7 @@ test('a changed client binding drops the CSRF token and a held proof', async () 
 
 test('a CSRF rejection on a write rebinds and retries once, never twice', async () => {
   const { session, run, calls, requests } = setup({
-    'POST /orders': [foundationSessionErrorResponse('Authentication.CsrfRejected'), foundationSessionResponse({ ok: true }), foundationSessionErrorResponse('Authentication.CsrfRejected'), foundationSessionErrorResponse('Authentication.CsrfRejected')],
+    'POST /orders': [tasselliSessionErrorResponse('Authentication.CsrfRejected'), tasselliSessionResponse({ ok: true }), tasselliSessionErrorResponse('Authentication.CsrfRejected'), tasselliSessionErrorResponse('Authentication.CsrfRejected')],
     'GET /auth/session/browser/context': [contextAnswer('csrf-2', []), contextAnswer('csrf-3', [])],
   });
   await run(async (context, event) => {
@@ -267,9 +267,9 @@ test('a CSRF rejection on a write rebinds and retries once, never twice', async 
 
 test('a read is never retried on a CSRF rejection, and a lapsed write is refreshed, not rebound', async () => {
   const { session, run, calls } = setup({
-    'GET /orders': [foundationSessionErrorResponse('Authentication.CsrfRejected')],
-    'POST /orders': [foundationSessionErrorResponse('Authentication.InvalidSession'), foundationSessionResponse({ ok: true })],
-    'POST /auth/session/browser/refresh': [foundationSessionResponse(foundationSessionGrant({ csrfToken: 'csrf-r' }), { cookies: foundationGrantCookies() })],
+    'GET /orders': [tasselliSessionErrorResponse('Authentication.CsrfRejected')],
+    'POST /orders': [tasselliSessionErrorResponse('Authentication.InvalidSession'), tasselliSessionResponse({ ok: true })],
+    'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant({ csrfToken: 'csrf-r' }), { cookies: tasselliGrantCookies() })],
   });
   await run(async (context, event) => {
     signedInJar(context);
@@ -284,10 +284,10 @@ test('a read is never retried on a CSRF rejection, and a lapsed write is refresh
 test('authenticatedUpstream refreshes first when the access cookie is missing or about to expire', async () => {
   const { session, run, calls, requests } = setup({
     'POST /auth/session/browser/refresh': [
-      foundationSessionResponse(foundationSessionGrant({ csrfToken: 'csrf-r1' }), { cookies: foundationGrantCookies({ access: 'a2' }) }),
-      foundationSessionResponse(foundationSessionGrant({ csrfToken: 'csrf-r2' }), { cookies: foundationGrantCookies({ access: 'a3' }) }),
+      tasselliSessionResponse(tasselliSessionGrant({ csrfToken: 'csrf-r1' }), { cookies: tasselliGrantCookies({ access: 'a2' }) }),
+      tasselliSessionResponse(tasselliSessionGrant({ csrfToken: 'csrf-r2' }), { cookies: tasselliGrantCookies({ access: 'a3' }) }),
     ],
-    'POST /orders': [foundationSessionResponse({}), foundationSessionResponse({}), foundationSessionResponse({})],
+    'POST /orders': [tasselliSessionResponse({}), tasselliSessionResponse({}), tasselliSessionResponse({})],
   });
   await run(async (context, event) => {
     signedInJar(context, Date.now() + 10_000);
@@ -307,8 +307,8 @@ test('authenticatedUpstream refreshes first when the access cookie is missing or
 
 test('a lapsed session refreshes and repeats the call once; a second lapse reaches the caller', async () => {
   const { session, run, calls } = setup({
-    'POST /orders': [foundationSessionErrorResponse('Authentication.InvalidSession'), foundationSessionErrorResponse('Authentication.Unauthorized')],
-    'POST /auth/session/browser/refresh': [foundationSessionResponse(foundationSessionGrant(), { cookies: foundationGrantCookies() })],
+    'POST /orders': [tasselliSessionErrorResponse('Authentication.InvalidSession'), tasselliSessionErrorResponse('Authentication.Unauthorized')],
+    'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies() })],
   });
   await run(async (context, event) => {
     signedInJar(context);
@@ -319,7 +319,7 @@ test('a lapsed session refreshes and repeats the call once; a second lapse reach
 });
 
 test('step-up refusals are 401 too but never trigger a refresh', async () => {
-  const { session, run, calls } = setup({ 'POST /orders': [foundationErrorResponse('Authentication.StepUpRequired', { status: 401 })] });
+  const { session, run, calls } = setup({ 'POST /orders': [tasselliErrorResponse('Authentication.StepUpRequired', { status: 401 })] });
   await run(async (context, event) => {
     signedInJar(context);
     assert.strictEqual((await rejected(session.authenticatedUpstream(event, context, '/orders', { method: 'POST', body: {} }))).code, 'Authentication.StepUpRequired');
@@ -329,8 +329,8 @@ test('step-up refusals are 401 too but never trigger a refresh', async () => {
 
 test('a revoked refresh ends the session: credentials dropped, sessionExpired, onUnauthorized, 401', async () => {
   const { session, run, calls, unauthorized } = setup({
-    'POST /orders': [foundationSessionErrorResponse('Authentication.InvalidSession')],
-    'POST /auth/session/browser/refresh': [foundationSessionErrorResponse('Authentication.InvalidSession')],
+    'POST /orders': [tasselliSessionErrorResponse('Authentication.InvalidSession')],
+    'POST /auth/session/browser/refresh': [tasselliSessionErrorResponse('Authentication.InvalidSession')],
   });
   await run(async (context, event) => {
     signedInJar(context);
@@ -358,10 +358,10 @@ test('two concurrent requests of one browser refresh once', async () => {
     'POST /auth/session/browser/refresh': [
       async () => {
         await gate;
-        return foundationSessionResponse(foundationSessionGrant(), { cookies: foundationGrantCookies({ access: 'a2' }) });
+        return tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies({ access: 'a2' }) });
       },
     ],
-    'GET /orders': [foundationSessionResponse({ n: 1 }), foundationSessionResponse({ n: 2 })],
+    'GET /orders': [tasselliSessionResponse({ n: 1 }), tasselliSessionResponse({ n: 2 })],
   });
   await run(async (context) => {
     signedInJar(context, Date.now() - 1);
@@ -388,9 +388,9 @@ test('a refresh request id is checkpointed before the send and reused after a cr
       'POST /auth/session/browser/refresh': [
         () => {
           failWrites = true;
-          return foundationSessionResponse(foundationSessionGrant(), { cookies: foundationGrantCookies() });
+          return tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies() });
         },
-        foundationSessionResponse(foundationSessionGrant(), { cookies: foundationGrantCookies() }),
+        tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies() }),
       ],
     },
     { store },
@@ -412,7 +412,7 @@ test('a refresh request id is checkpointed before the send and reused after a cr
 
 test('a CSRF rejection of refresh rebinds and resends the same request id', async () => {
   const { session, run, calls, requests } = setup({
-    'POST /auth/session/browser/refresh': [foundationSessionErrorResponse('Authentication.CsrfRejected'), foundationSessionResponse(foundationSessionGrant({ csrfToken: 'csrf-r' }), { cookies: foundationGrantCookies() })],
+    'POST /auth/session/browser/refresh': [tasselliSessionErrorResponse('Authentication.CsrfRejected'), tasselliSessionResponse(tasselliSessionGrant({ csrfToken: 'csrf-r' }), { cookies: tasselliGrantCookies() })],
     'GET /auth/session/browser/context': [contextAnswer('csrf-2', [])],
   });
   await run(async (context, event) => {
@@ -427,8 +427,8 @@ test('a CSRF rejection of refresh rebinds and resends the same request id', asyn
 
 test('call refreshes a lapsed read once, but not while a login is pending', async () => {
   const { session, run, calls } = setup({
-    'GET /orders': [foundationSessionErrorResponse('Authentication.InvalidSession'), foundationSessionResponse({ ok: true }), foundationSessionErrorResponse('Authentication.InvalidSession')],
-    'POST /auth/session/browser/refresh': [foundationSessionResponse(foundationSessionGrant(), { cookies: foundationGrantCookies() })],
+    'GET /orders': [tasselliSessionErrorResponse('Authentication.InvalidSession'), tasselliSessionResponse({ ok: true }), tasselliSessionErrorResponse('Authentication.InvalidSession')],
+    'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies() })],
   });
   await run(async (context, event) => {
     signedInJar(context);
@@ -486,7 +486,7 @@ test('readState fails closed on a malformed state, a product the validator refus
     stateAnswer({ session: { authenticatedAt: 'yesterday' } }),
     stateAnswer({ factors: { password: 'yes', totp: false, passkeys: 0, recoveryCodes: false } }),
     stateAnswer({ product: { bad: true } }),
-    foundationSessionResponse(foundationAuthenticationState()),
+    tasselliSessionResponse(tasselliAuthenticationState()),
   ]) {
     const { session, run } = setup({ 'GET /auth/session/browser/context': [contextAnswer()], 'GET /auth/identity/state': [answer] }, { stateProduct: () => undefined });
     await run(async (context, event) => {
@@ -498,7 +498,7 @@ test('readState fails closed on a malformed state, a product the validator refus
 });
 
 test('without a session readState answers anonymous and applies noSession', async () => {
-  const { session, run, calls } = setup({ 'GET /auth/identity/state': [foundationErrorResponse('Authentication.Unauthorized', { status: 401 })] });
+  const { session, run, calls } = setup({ 'GET /auth/identity/state': [tasselliErrorResponse('Authentication.Unauthorized', { status: 401 })] });
   await run(async (context, event) => {
     accessOnlyJar(context);
     context.product = { mine: [{ userId: 'u1', text: 't' }], theme: 'dark' };
@@ -523,10 +523,10 @@ test('a visitor without session cookies reads anonymous without a backend call, 
 });
 
 test('readState refreshes a lapsed session once; a revoked one answers anonymous with expired-or-revoked', async () => {
-  const lapsed = () => foundationErrorResponse('Authentication.InvalidSession', { status: 401 });
+  const lapsed = () => tasselliErrorResponse('Authentication.InvalidSession', { status: 401 });
   const { session, run, calls, unauthorized } = setup({
     'GET /auth/identity/state': [lapsed(), stateAnswer(), lapsed()],
-    'POST /auth/session/browser/refresh': [foundationSessionResponse(foundationSessionGrant(), { cookies: foundationGrantCookies() }), foundationSessionErrorResponse('Authentication.InvalidSession')],
+    'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies() }), tasselliSessionErrorResponse('Authentication.InvalidSession')],
   });
   await run(async (context, event) => {
     signedInJar(context);
@@ -541,7 +541,7 @@ test('readState refreshes a lapsed session once; a revoked one answers anonymous
 test('readState reports a backend failure as unavailable, with the retry deadline of a rate limit', async () => {
   const { session, run } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],
-    'GET /auth/identity/state': [foundationErrorResponse('Authentication.AttemptsExceeded', { status: 429, retryAfterSeconds: 30 }), new Response('down', { status: 503 })],
+    'GET /auth/identity/state': [tasselliErrorResponse('Authentication.AttemptsExceeded', { status: 429, retryAfterSeconds: 30 }), new Response('down', { status: 503 })],
   });
   await run(async (context, event) => {
     signedInJar(context);
@@ -560,7 +560,7 @@ test('readState reports a backend failure as unavailable, with the retry deadlin
 test('currentAuth answers the signed-in person, or 401 and 429 errors', async () => {
   const { session, run } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],
-    'GET /auth/identity/state': [stateAnswer(), foundationErrorResponse('Authentication.Unauthorized', { status: 401 }), foundationErrorResponse('Authentication.AttemptsExceeded', { status: 429, retryAfterSeconds: 12 })],
+    'GET /auth/identity/state': [stateAnswer(), tasselliErrorResponse('Authentication.Unauthorized', { status: 401 }), tasselliErrorResponse('Authentication.AttemptsExceeded', { status: 429, retryAfterSeconds: 12 })],
   });
   await run(async (context, event) => {
     accessOnlyJar(context);
@@ -588,7 +588,7 @@ test('a signed-in login value rotates the context, clears the previous session s
     const csrf = await layer.csrfToken(event, context);
     signedInJar(context);
     context.loginStep = { key: 'k', requestId: 'r', expiresAt: Date.now() + 60_000 };
-    const result = await session.establishSession(event, context, foundationLoginSignedIn({ csrfToken: 'csrf-login', session: { userId: 'u2' } }));
+    const result = await session.establishSession(event, context, tasselliLoginSignedIn({ csrfToken: 'csrf-login', session: { userId: 'u2' } }));
     assert.notStrictEqual(await layer.csrfToken(event, context), csrf, 'a new synchronizer token');
     assert.isUndefined(context.loginStep);
     assert.strictEqual(context.backendCsrf, 'csrf-login');
@@ -609,7 +609,7 @@ test('a grant without status (passkey login) also signs in', async () => {
   const { session, run } = setup({});
   await run(async (context, event) => {
     signedInJar(context);
-    assert.deepEqual(await session.establishSession(event, context, foundationSessionGrant({ session: { userId: 'u3' } })), { status: 'signedIn', userId: 'u3' });
+    assert.deepEqual(await session.establishSession(event, context, tasselliSessionGrant({ session: { userId: 'u3' } })), { status: 'signedIn', userId: 'u3' });
   });
 });
 
@@ -618,7 +618,7 @@ test('a signed-in answer that left no session cookie is a backend fault and rota
   await run(async (context, event) => {
     context.product.theme = 'dark';
     const csrf = await layer.csrfToken(event, context);
-    assert.strictEqual((await rejected(session.establishSession(event, context, foundationLoginSignedIn()))).code, 'Bff.InvalidBackendResponse');
+    assert.strictEqual((await rejected(session.establishSession(event, context, tasselliLoginSignedIn()))).code, 'Bff.InvalidBackendResponse');
     assert.strictEqual(await layer.csrfToken(event, context), csrf);
     assert.strictEqual(context.product.theme, 'dark');
   });
@@ -627,11 +627,11 @@ test('a signed-in answer that left no session cookie is a backend fault and rota
 test('a second-factor answer is validated and held as pending', async () => {
   const { session, run } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],
-    'GET /auth/identity/state': [foundationErrorResponse('Authentication.Unauthorized', { status: 401 })],
+    'GET /auth/identity/state': [tasselliErrorResponse('Authentication.Unauthorized', { status: 401 })],
   });
   await run(async (context, event) => {
     const far = new Date(Date.now() + 3_600_000).toISOString();
-    const outcome = await session.establishSession(event, context, foundationLoginSecondFactor({ continuation: 'cont', methods: ['totp', 'passkey'], expiresAt: far }));
+    const outcome = await session.establishSession(event, context, tasselliLoginSecondFactor({ continuation: 'cont', methods: ['totp', 'passkey'], expiresAt: far }));
     assert.strictEqual(outcome.status, 'secondFactorRequired');
     assert.strictEqual(context.pending?.kind, 'second-factor');
     assert.strictEqual(context.pending?.continuation, 'cont');
@@ -639,11 +639,11 @@ test('a second-factor answer is validated and held as pending', async () => {
     const state = await session.readState(event, context);
     assert.deepEqual(state, { status: 'second-factor-required', methods: ['totp', 'passkey'], expiresAt: context.pending!.expiresAt });
     for (const bad of [
-      foundationLoginSecondFactor({ methods: ['sms'] }),
-      foundationLoginSecondFactor({ methods: ['totp', 'totp'] }),
-      foundationLoginSecondFactor({ methods: [] }),
-      foundationLoginSecondFactor({ expiresAt: new Date(Date.now() - 1).toISOString() }),
-      foundationLoginSecondFactor({ continuation: '' }),
+      tasselliLoginSecondFactor({ methods: ['sms'] }),
+      tasselliLoginSecondFactor({ methods: ['totp', 'totp'] }),
+      tasselliLoginSecondFactor({ methods: [] }),
+      tasselliLoginSecondFactor({ expiresAt: new Date(Date.now() - 1).toISOString() }),
+      tasselliLoginSecondFactor({ continuation: '' }),
       { status: 'unknown' },
       null,
     ]) {
@@ -655,7 +655,7 @@ test('a second-factor answer is validated and held as pending', async () => {
 test('a legacy proof is exchanged with a checkpointed request id that a retry reuses', async () => {
   const { session, run, requests, calls } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],
-    'POST /auth/session/browser/login': [new Response('down', { status: 503 }), foundationSessionResponse(foundationSessionGrant({ csrfToken: 'csrf-l', session: { userId: 'u9' } }), { cookies: [...foundationGrantCookies(), client('binding-2')] })],
+    'POST /auth/session/browser/login': [new Response('down', { status: 503 }), tasselliSessionResponse(tasselliSessionGrant({ csrfToken: 'csrf-l', session: { userId: 'u9' } }), { cookies: [...tasselliGrantCookies(), client('binding-2')] })],
   });
   await run(async (context, event) => {
     const error = await rejected(session.establishSession(event, context, { userId: 'u9', proof: 'login-proof' }));
@@ -679,7 +679,7 @@ test('a legacy proof is exchanged with a checkpointed request id that a retry re
 
 test('signOut logs out upstream, forgets the session and keeps only person-scoped product state', async () => {
   const { session, layer, run, calls, requests } = setup({
-    'POST /auth/session/browser/logout': [foundationSessionResponse(null, { cookies: [foundationCookieDeletion(`${prefix}access`), foundationCookieDeletion(`${prefix}refresh`), foundationCookieDeletion(`${prefix}client`)] })],
+    'POST /auth/session/browser/logout': [tasselliSessionResponse(null, { cookies: [tasselliCookieDeletion(`${prefix}access`), tasselliCookieDeletion(`${prefix}refresh`), tasselliCookieDeletion(`${prefix}client`)] })],
   });
   await run(async (context, event) => {
     signedInJar(context);
@@ -702,7 +702,7 @@ test('signOut logs out upstream, forgets the session and keeps only person-scope
 
 test('signOut forgets a session the backend no longer knows, but not one it could not reach', async () => {
   const { session, run } = setup({
-    'POST /auth/session/browser/logout': [foundationSessionErrorResponse('Authentication.ClientRejected'), foundationSessionErrorResponse('Authentication.ClientRejected'), new Response('down', { status: 503 })],
+    'POST /auth/session/browser/logout': [tasselliSessionErrorResponse('Authentication.ClientRejected'), tasselliSessionErrorResponse('Authentication.ClientRejected'), new Response('down', { status: 503 })],
     'GET /auth/session/browser/context': [contextAnswer('csrf-2', [])],
   });
   await run(async (context, event) => {
@@ -724,8 +724,8 @@ test('signOut forgets a session the backend no longer knows, but not one it coul
 
 test('revokeAll ends this session too; revokeOthers keeps it', async () => {
   const { session, run, calls, requests } = setup({
-    'POST /auth/session/browser/revoke-others': [foundationSessionResponse(null)],
-    'POST /auth/session/browser/revoke-all': [foundationSessionResponse(null)],
+    'POST /auth/session/browser/revoke-others': [tasselliSessionResponse(null)],
+    'POST /auth/session/browser/revoke-all': [tasselliSessionResponse(null)],
   });
   await run(async (context, event) => {
     signedInJar(context);
@@ -736,7 +736,7 @@ test('revokeAll ends this session too; revokeOthers keeps it', async () => {
     assert.deepEqual(context.cookies, {});
   });
   assert.deepEqual(calls(), ['POST /auth/session/browser/revoke-others', 'POST /auth/session/browser/revoke-all']);
-  assert.isNull(requests[1]!.headers.get('x-fabricators-step-up'), 'a held proof goes only through /elevation');
+  assert.isNull(requests[1]!.headers.get('x-tasselli-step-up'), 'a held proof goes only through /elevation');
 });
 
 test('the strategy routes are registered; product routes stay the product list', async () => {
@@ -748,8 +748,8 @@ test('the strategy routes are registered; product routes stay the product list',
 
 test('a refresh rewrites the client cookie but keeps the binding: the CSRF token and a held proof survive', async () => {
   const { session, run } = setup({
-    'POST /auth/session/browser/refresh': [foundationSessionResponse(foundationSessionGrant({ csrfToken: 'csrf-r' }), { cookies: foundationGrantCookies({ client: 'binding-rewritten' }) })],
-    'POST /orders': [foundationSessionResponse({})],
+    'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant({ csrfToken: 'csrf-r' }), { cookies: tasselliGrantCookies({ client: 'binding-rewritten' }) })],
+    'POST /orders': [tasselliSessionResponse({})],
   });
   await run(async (context, event) => {
     signedInJar(context, Date.now() - 1);
@@ -765,8 +765,8 @@ test('a refresh rewrites the client cookie but keeps the binding: the CSRF token
 
 test('ASP.NET Core and runtime bridge nonce cookies with data-protected names are kept', async () => {
   const tail = 'CfDJ8' + 'Ab9_-'.repeat(60);
-  const names = [`.AspNetCore.OpenIdConnect.Nonce.${tail}`, `__Host-foundation.external.nonce.${tail}`, `.AspNetCore.Correlation.${tail}`];
-  const { session, run } = setup({ 'GET /orders': [foundationSessionResponse({}, { cookies: names.map((name) => foundationCookie(name, 'N', { maxAge: 900 })) })] });
+  const names = [`.AspNetCore.OpenIdConnect.Nonce.${tail}`, `__Host-tasselli.external.nonce.${tail}`, `.AspNetCore.Correlation.${tail}`];
+  const { session, run } = setup({ 'GET /orders': [tasselliSessionResponse({}, { cookies: names.map((name) => tasselliCookie(name, 'N', { maxAge: 900 })) })] });
   await run(async (context, event) => {
     await session.upstream(event, context, '/orders');
     assert.sameMembers(Object.keys(context.cookies), names);
@@ -774,7 +774,7 @@ test('ASP.NET Core and runtime bridge nonce cookies with data-protected names ar
 });
 
 test('a superseded refresh ends the session instead of retrying the same request id forever', async () => {
-  const { session, run, unauthorized } = setup({ 'POST /auth/session/browser/refresh': [foundationSessionErrorResponse('Authentication.RefreshSuperseded')] });
+  const { session, run, unauthorized } = setup({ 'POST /auth/session/browser/refresh': [tasselliSessionErrorResponse('Authentication.RefreshSuperseded')] });
   await run(async (context, event) => {
     signedInJar(context, Date.now() - 1);
     const error = await rejected(session.authenticatedUpstream(event, context, '/orders', { method: 'POST', body: {} }));
@@ -787,7 +787,7 @@ test('a superseded refresh ends the session instead of retrying the same request
 
 test('a write refused for an unusable binding binds again and retries once', async () => {
   const { session, run, calls } = setup({
-    'POST /orders': [foundationSessionErrorResponse('Authentication.ClientRejected'), foundationSessionResponse({ ok: true })],
+    'POST /orders': [tasselliSessionErrorResponse('Authentication.ClientRejected'), tasselliSessionResponse({ ok: true })],
     'GET /auth/session/browser/context': [contextAnswer('csrf-2', [client('binding-2')])],
   });
   await run(async (context, event) => {
@@ -810,7 +810,7 @@ test('a throwing signIn hook leaves nothing under the pre-login context id', asy
   try {
     await layer.withContext(event, async (context) => {
       signedInJar(context as unknown as Ctx);
-      await session.establishSession(event, context, foundationLoginSignedIn());
+      await session.establishSession(event, context, tasselliLoginSignedIn());
     });
     assert.fail('the hook throws');
   } catch (error) {
@@ -855,7 +855,7 @@ test('an impersonation grant goes through establishSession: a new context and th
   const before = browserId();
   const outcome = await run(async (context, event) => {
     signedInJar(context);
-    const grant = { session: foundationSessionInfo({ userId: 'u7', actor: { userId: 'staff' } }), csrfToken: 'csrf-imp' };
+    const grant = { session: tasselliSessionInfo({ userId: 'u7', actor: { userId: 'staff' } }), csrfToken: 'csrf-imp' };
     const result = await session.establishSession(event, context, grant);
     assert.strictEqual(context.backendCsrf, 'csrf-imp');
     assert.deepEqual(context.product, { mine: [], theme: null });
@@ -889,14 +889,14 @@ test('a redirect the route does not allow is refused before its cookies reach th
 });
 
 test('a held login step does not stop readState from refreshing a lapsed session', async () => {
-  const lapsed = () => foundationErrorResponse('Authentication.InvalidSession', { status: 401 });
+  const lapsed = () => tasselliErrorResponse('Authentication.InvalidSession', { status: 401 });
   const { session, run, calls } = setup({
     'GET /auth/identity/state': [lapsed(), stateAnswer()],
     'POST /auth/session/browser/refresh': [
-      foundationSessionResponse(foundationSessionGrant(), { cookies: foundationGrantCookies() }),
-      foundationSessionResponse(foundationSessionGrant(), { cookies: foundationGrantCookies() }),
+      tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies() }),
+      tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies() }),
     ],
-    'GET /orders': [lapsed(), foundationSessionResponse({ ok: true })],
+    'GET /orders': [lapsed(), tasselliSessionResponse({ ok: true })],
   });
   await run(async (context, event) => {
     signedInJar(context);
@@ -911,12 +911,12 @@ test('a held login step does not stop readState from refreshing a lapsed session
 });
 
 test('only a pending second factor stops the refresh of a lapsed session; a pending OIDC flow does not', async () => {
-  const lapsed = () => foundationErrorResponse('Authentication.InvalidSession', { status: 401 });
-  const grant = () => foundationSessionResponse(foundationSessionGrant(), { cookies: foundationGrantCookies() });
+  const lapsed = () => tasselliErrorResponse('Authentication.InvalidSession', { status: 401 });
+  const grant = () => tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies() });
   const { session, run, calls } = setup({
     'GET /auth/identity/state': [lapsed(), stateAnswer(), lapsed()],
     'POST /auth/session/browser/refresh': [grant(), grant()],
-    'GET /orders': [lapsed(), foundationSessionResponse({ ok: true }), lapsed()],
+    'GET /orders': [lapsed(), tasselliSessionResponse({ ok: true }), lapsed()],
   });
   await run(async (context, event) => {
     signedInJar(context);

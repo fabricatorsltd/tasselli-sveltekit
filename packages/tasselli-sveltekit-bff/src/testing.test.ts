@@ -4,18 +4,18 @@ import {
   assertSignInIsolation,
   errorType,
   fakeSend,
-  foundationContract,
-  foundationErrorBody,
-  foundationErrorResponse,
-  foundationSuccessResponse,
-  foundationAuthenticationState,
-  foundationCookie,
-  foundationCookieDeletion,
-  foundationGrantCookies,
-  foundationLoginSecondFactor,
-  foundationLoginSignedIn,
-  foundationSessionErrorResponse,
-  foundationSessionResponse,
+  tasselliContract,
+  tasselliErrorBody,
+  tasselliErrorResponse,
+  tasselliSuccessResponse,
+  tasselliAuthenticationState,
+  tasselliCookie,
+  tasselliCookieDeletion,
+  tasselliGrantCookies,
+  tasselliLoginSecondFactor,
+  tasselliLoginSignedIn,
+  tasselliSessionErrorResponse,
+  tasselliSessionResponse,
   requestEvent,
 } from './testing.ts';
 
@@ -77,27 +77,27 @@ test('fakeSend answers from a function and keeps its origin', async () => {
   assert.deepEqual(await (await upstream.fetch(`${upstream.origin}/x`)).json(), { path: '/x' });
 });
 
-test('Foundation error fixtures follow the ResultEnvelope wire shape', async () => {
-  const body = foundationErrorBody('Billing.LimitReached', { traceId: '0af7651916cd43dd8448eb211c80319c', type: errorType.Conflict });
+test('Tasselli error fixtures follow the ResultEnvelope wire shape', async () => {
+  const body = tasselliErrorBody('Billing.LimitReached', { traceId: '0af7651916cd43dd8448eb211c80319c', type: errorType.Conflict });
   assert.deepEqual(body as unknown, {
     isSuccess: false,
     value: null,
     error: { code: 'Billing.LimitReached', description: '', type: 4 },
     traceId: '0af7651916cd43dd8448eb211c80319c',
   });
-  const response = foundationErrorResponse('Integrations.RateLimited', { status: 429, retryAfterSeconds: 7 });
+  const response = tasselliErrorResponse('Integrations.RateLimited', { status: 429, retryAfterSeconds: 7 });
   const json = await response.json();
   assert.strictEqual(response.status, 429);
   assert.strictEqual(response.headers.get('retry-after'), '7');
   assert.strictEqual(json.error.retryAfterSeconds, 7);
-  assert.strictEqual(response.headers.get(foundationContract.headers.traceId), json.traceId);
+  assert.strictEqual(response.headers.get(tasselliContract.headers.traceId), json.traceId);
   assert.match(json.traceId, /^[0-9a-f]{32}$/);
-  const bare = await foundationErrorResponse('General.Unexpected', { status: 500, traceId: null }).json();
+  const bare = await tasselliErrorResponse('General.Unexpected', { status: 500, traceId: null }).json();
   assert.notProperty(bare, 'traceId');
 });
 
 test('product extensions of the envelope are a parameter', () => {
-  const body = foundationErrorBody('Orders.Locked', {
+  const body = tasselliErrorBody('Orders.Locked', {
     extension: { code: 'Orders.Locked', params: { limit: 3 } },
     error: { field: 'quantity' },
     traceId: null,
@@ -108,32 +108,32 @@ test('product extensions of the envelope are a parameter', () => {
   assert.strictEqual(body.isSuccess, false, 'an extension cannot overwrite the envelope');
 });
 
-test('Foundation success fixtures carry the envelope and the resolved presentation headers', async () => {
-  const response = foundationSuccessResponse({ id: 1 }, { presentation: { locale: 'de-DE', timeZone: 'Europe/Berlin' } });
+test('Tasselli success fixtures carry the envelope and the resolved presentation headers', async () => {
+  const response = tasselliSuccessResponse({ id: 1 }, { presentation: { locale: 'de-DE', timeZone: 'Europe/Berlin' } });
   assert.deepEqual(await response.json(), { isSuccess: true, value: { id: 1 }, error: null });
   assert.strictEqual(response.headers.get('x-resolved-locale'), 'de-DE');
   assert.strictEqual(response.headers.get('x-resolved-timezone'), 'Europe/Berlin');
   assert.strictEqual(response.headers.get('content-language'), 'de-DE');
 });
 
-test('session fixtures write Foundation 0.28.0 wire shapes', async () => {
-  assert.strictEqual(foundationContract.version, '0.28.0');
-  assert.strictEqual(foundationCookie('__Host-foundation-access', 'a', { maxAge: 300 }), '__Host-foundation-access=a; max-age=300; path=/; secure; samesite=lax; httponly');
-  assert.match(foundationCookieDeletion('__Host-foundation-client'), /^__Host-foundation-client=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=\//);
-  assert.deepEqual(foundationGrantCookies({ access: 'a', refresh: 'r', client: 'b' }).map((line) => line.split(';')[0]), ['__Host-foundation-access=a', '__Host-foundation-refresh=r', '__Host-foundation-client=b']);
-  assert.strictEqual(foundationGrantCookies({ client: null }).length, 2);
-  assert.match(foundationGrantCookies({ access: 'a' })[0]!, /^__Host-foundation-access=a; expires=[^;]+ GMT; path=\/; secure; samesite=lax; httponly$/);
-  const response = foundationSessionResponse({ ok: true }, { cookies: foundationGrantCookies() });
+test('session fixtures write Tasselli 0.29.0 wire shapes', async () => {
+  assert.strictEqual(tasselliContract.version, '0.29.0');
+  assert.strictEqual(tasselliCookie('__Host-tasselli-access', 'a', { maxAge: 300 }), '__Host-tasselli-access=a; max-age=300; path=/; secure; samesite=lax; httponly');
+  assert.match(tasselliCookieDeletion('__Host-tasselli-client'), /^__Host-tasselli-client=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=\//);
+  assert.deepEqual(tasselliGrantCookies({ access: 'a', refresh: 'r', client: 'b' }).map((line) => line.split(';')[0]), ['__Host-tasselli-access=a', '__Host-tasselli-refresh=r', '__Host-tasselli-client=b']);
+  assert.strictEqual(tasselliGrantCookies({ client: null }).length, 2);
+  assert.match(tasselliGrantCookies({ access: 'a' })[0]!, /^__Host-tasselli-access=a; expires=[^;]+ GMT; path=\/; secure; samesite=lax; httponly$/);
+  const response = tasselliSessionResponse({ ok: true }, { cookies: tasselliGrantCookies() });
   assert.strictEqual(response.headers.getSetCookie().length, 3, 'each Set-Cookie stays its own header');
-  const empty = foundationSessionResponse(null);
+  const empty = tasselliSessionResponse(null);
   assert.strictEqual(empty.status, 204);
-  const rejected = foundationSessionErrorResponse('Authentication.CsrfRejected', { traceId: null });
+  const rejected = tasselliSessionErrorResponse('Authentication.CsrfRejected', { traceId: null });
   assert.strictEqual(rejected.status, 403);
   assert.deepEqual(await rejected.json(), { code: 'Authentication.CsrfRejected' });
-  assert.strictEqual(foundationSessionErrorResponse('Authentication.StepUpRequired').status, 401, 'every other code is 401');
-  assert.strictEqual(foundationLoginSignedIn().status, 'signedIn');
-  assert.strictEqual(foundationLoginSecondFactor().status, 'secondFactorRequired');
-  const state = foundationAuthenticationState({ session: { assurance: 'multiFactor' } }) as { version: number; session: { assurance: string; id: string } };
+  assert.strictEqual(tasselliSessionErrorResponse('Authentication.StepUpRequired').status, 401, 'every other code is 401');
+  assert.strictEqual(tasselliLoginSignedIn().status, 'signedIn');
+  assert.strictEqual(tasselliLoginSecondFactor().status, 'secondFactorRequired');
+  const state = tasselliAuthenticationState({ session: { assurance: 'multiFactor' } }) as { version: number; session: { assurance: string; id: string } };
   assert.strictEqual(state.version, 1);
   assert.strictEqual(state.session.assurance, 'multiFactor');
   assert.isString(state.session.id, 'overriding one session member keeps the others');

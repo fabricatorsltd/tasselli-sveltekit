@@ -6,12 +6,12 @@ import { AppError } from './internal/app-error.ts';
 import { createSession } from './session.ts';
 import {
   fakeSend,
-  foundationErrorResponse,
-  foundationGrantCookies,
-  foundationSessionErrorResponse,
-  foundationSessionGrant,
-  foundationSessionInfo,
-  foundationSessionResponse,
+  tasselliErrorResponse,
+  tasselliGrantCookies,
+  tasselliSessionErrorResponse,
+  tasselliSessionGrant,
+  tasselliSessionInfo,
+  tasselliSessionResponse,
   memoryContextStore,
   requestEvent,
 } from './testing.ts';
@@ -32,7 +32,7 @@ const config = defineBffConfig(
 
 type Ctx = KitContext<null>;
 type Handler = Response | ((request: Request) => Response | Promise<Response>);
-const prefix = '__Host-foundation-';
+const prefix = '__Host-tasselli-';
 const elevatePath = 'POST /auth/session/browser/elevate';
 
 function setup(routes: Record<string, Handler[]>, extra: Partial<ElevationOptions<null>> = {}) {
@@ -81,8 +81,8 @@ async function rejected(promise: Promise<unknown>): Promise<AppError> {
   assert.fail('expected a rejection');
 }
 
-const window = (until = new Date(Date.now() + 300_000).toISOString()) => foundationSessionResponse({ session: foundationSessionInfo({ elevatedUntil: until, elevatedAssurance: 3 }) });
-const ok = () => foundationSessionResponse({ saved: true });
+const window = (until = new Date(Date.now() + 300_000).toISOString()) => tasselliSessionResponse({ session: tasselliSessionInfo({ elevatedUntil: until, elevatedAssurance: 3 }) });
+const ok = () => tasselliSessionResponse({ saved: true });
 
 test('a held proof opens the elevation window and the write goes without a proof', async () => {
   const until = new Date(Date.now() + 300_000).toISOString();
@@ -97,23 +97,23 @@ test('a held proof opens the elevation window and the write goes without a proof
   assert.deepEqual(calls(), [elevatePath, 'PUT /settings']);
   assert.deepEqual(await requests[0]!.json(), { proof: 'proof-1' });
   assert.strictEqual(requests[0]!.headers.get('x-session-csrf'), 'csrf-1');
-  assert.isNull(requests[1]!.headers.get('x-fabricators-step-up'), 'never also sent in the header');
+  assert.isNull(requests[1]!.headers.get('x-tasselli-step-up'), 'never also sent in the header');
 });
 
 test('ElevationUnavailable and 429 send the proof in the step-up header instead', async () => {
-  for (const refusal of [foundationSessionErrorResponse('Authentication.ElevationUnavailable'), new Response(null, { status: 429, headers: { 'retry-after': '5' } })]) {
+  for (const refusal of [tasselliSessionErrorResponse('Authentication.ElevationUnavailable'), new Response(null, { status: 429, headers: { 'retry-after': '5' } })]) {
     const { steps, run, calls, requests } = setup({ [elevatePath]: [refusal], 'POST /settings': [ok()] });
     await run(async (context, event) => {
       signedIn(context, 'proof-1');
       await steps.stepUpWrite(event, context, '/settings', {});
     });
     assert.deepEqual(calls(), [elevatePath, 'POST /settings']);
-    assert.strictEqual(requests[1]!.headers.get('x-fabricators-step-up'), 'proof-1');
+    assert.strictEqual(requests[1]!.headers.get('x-tasselli-step-up'), 'proof-1');
   }
 });
 
 test('a lost elevate answer is retried once with the same proof; InvalidProof then asks for a new step-up', async () => {
-  const { steps, run, calls, requests } = setup({ [elevatePath]: [new Response(null, { status: 502 }), foundationSessionErrorResponse('Authentication.InvalidProof')] });
+  const { steps, run, calls, requests } = setup({ [elevatePath]: [new Response(null, { status: 502 }), tasselliSessionErrorResponse('Authentication.InvalidProof')] });
   await run(async (context, event) => {
     signedIn(context, 'proof-1');
     const error = await rejected(steps.stepUpWrite(event, context, '/settings', {}, { returnView: 'settings/security' }));
@@ -129,7 +129,7 @@ test('a lost elevate answer is retried once with the same proof; InvalidProof th
 
 test('a refused proof is dropped; a restricted session keeps it unspent; other answers reach the caller', async () => {
   {
-    const { steps, run } = setup({ [elevatePath]: [foundationSessionErrorResponse('Authentication.InvalidProof')] });
+    const { steps, run } = setup({ [elevatePath]: [tasselliSessionErrorResponse('Authentication.InvalidProof')] });
     await run(async (context, event) => {
       signedIn(context, 'proof-1');
       assert.strictEqual((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.StepUpRequired');
@@ -137,7 +137,7 @@ test('a refused proof is dropped; a restricted session keeps it unspent; other a
     });
   }
   {
-    const { steps, run, calls } = setup({ [elevatePath]: [foundationSessionErrorResponse('Authentication.SessionRestricted')] });
+    const { steps, run, calls } = setup({ [elevatePath]: [tasselliSessionErrorResponse('Authentication.SessionRestricted')] });
     await run(async (context, event) => {
       signedIn(context, 'proof-1');
       assert.strictEqual((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Authentication.SessionRestricted');
@@ -146,7 +146,7 @@ test('a refused proof is dropped; a restricted session keeps it unspent; other a
     assert.deepEqual(calls(), [elevatePath]);
   }
   {
-    const { steps, run } = setup({ [elevatePath]: [foundationSessionErrorResponse('Authentication.InvalidInput')] });
+    const { steps, run } = setup({ [elevatePath]: [tasselliSessionErrorResponse('Authentication.InvalidInput')] });
     await run(async (context, event) => {
       signedIn(context, 'proof-1');
       assert.strictEqual((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Authentication.InvalidInput');
@@ -158,7 +158,7 @@ test('a refused proof is dropped; a restricted session keeps it unspent; other a
 test('a write refused under a window it just opened sends the next proof in the header', async () => {
   const { steps, run, calls, requests } = setup({
     [elevatePath]: [window()],
-    'POST /settings': [foundationErrorResponse('Authentication.StepUpRequired', { status: 401 }), ok()],
+    'POST /settings': [tasselliErrorResponse('Authentication.StepUpRequired', { status: 401 }), ok()],
   });
   await run(async (context, event) => {
     signedIn(context, 'proof-1');
@@ -172,11 +172,11 @@ test('a write refused under a window it just opened sends the next proof in the 
     assert.isUndefined(context.authReturn, 'a write that succeeds clears the return target');
   });
   assert.deepEqual(calls(), [elevatePath, 'POST /settings', 'POST /settings']);
-  assert.strictEqual(requests[2]!.headers.get('x-fabricators-step-up'), 'proof-2');
+  assert.strictEqual(requests[2]!.headers.get('x-tasselli-step-up'), 'proof-2');
 });
 
 test('ReauthenticationRequired under an open window also marks the next proof for the header', async () => {
-  const { steps, run } = setup({ 'POST /settings': [foundationErrorResponse('Authentication.ReauthenticationRequired', { status: 401 })] });
+  const { steps, run } = setup({ 'POST /settings': [tasselliErrorResponse('Authentication.ReauthenticationRequired', { status: 401 })] });
   await run(async (context, event) => {
     signedIn(context);
     context.elevatedUntil = Date.now() + 60_000;
@@ -186,7 +186,7 @@ test('ReauthenticationRequired under an open window also marks the next proof fo
 });
 
 test('MfaLoginRequired passes through: a step-up cannot fix it', async () => {
-  const { steps, run } = setup({ 'POST /settings': [foundationErrorResponse('Authentication.MfaLoginRequired', { status: 401 })] });
+  const { steps, run } = setup({ 'POST /settings': [tasselliErrorResponse('Authentication.MfaLoginRequired', { status: 401 })] });
   await run(async (context, event) => {
     signedIn(context, 'proof-1');
     const error = await rejected(steps.stepUpWrite(event, context, '/settings', {}, { fresh: true, returnView: 'settings' }));
@@ -201,7 +201,7 @@ test('fresh writes send the proof in the header; without a header they fail clos
     signedIn(context, 'proof-1');
     await steps.stepUpWrite(event, context, '/settings', {}, { fresh: true, idempotencyKey: 'k'.repeat(16) });
   });
-  assert.strictEqual(requests[0]!.headers.get('x-fabricators-step-up'), 'proof-1');
+  assert.strictEqual(requests[0]!.headers.get('x-tasselli-step-up'), 'proof-1');
 
   const closed = setup({}, { strategy: elevation({ header: null }) });
   await closed.run(async (context, event) => {
@@ -226,7 +226,7 @@ test('proofHeader sends a held proof in its header and opens no window; the head
 });
 
 test('a proof is marked used before the send and never sent again after a failure', async () => {
-  const { steps, run, requests } = setup({ 'POST /settings': [new Response(null, { status: 503 }), foundationErrorResponse('Authentication.StepUpRequired', { status: 401 })] }, { strategy: proofHeader() });
+  const { steps, run, requests } = setup({ 'POST /settings': [new Response(null, { status: 503 }), tasselliErrorResponse('Authentication.StepUpRequired', { status: 401 })] }, { strategy: proofHeader() });
   await run(async (context, event) => {
     signedIn(context, 'proof-1');
     assert.strictEqual((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).status, 503);
@@ -235,15 +235,15 @@ test('a proof is marked used before the send and never sent again after a failur
   await run(async (context, event) => {
     assert.strictEqual((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.StepUpRequired');
   });
-  assert.strictEqual(requests[0]!.headers.get('x-fabricators-step-up'), 'proof-1');
-  assert.isNull(requests[1]!.headers.get('x-fabricators-step-up'));
+  assert.strictEqual(requests[0]!.headers.get('x-tasselli-step-up'), 'proof-1');
+  assert.isNull(requests[1]!.headers.get('x-tasselli-step-up'));
 });
 
 test('a lapsed session is refreshed and the write repeated with the same proof', async () => {
   const { steps, run, calls, requests } = setup(
     {
-      'POST /settings': [foundationSessionErrorResponse('Authentication.InvalidSession'), ok()],
-      'POST /auth/session/browser/refresh': [foundationSessionResponse(foundationSessionGrant(), { cookies: foundationGrantCookies() })],
+      'POST /settings': [tasselliSessionErrorResponse('Authentication.InvalidSession'), ok()],
+      'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies() })],
     },
     { strategy: proofHeader() },
   );
@@ -252,7 +252,7 @@ test('a lapsed session is refreshed and the write repeated with the same proof',
     await steps.stepUpWrite(event, context, '/settings', {});
   });
   assert.deepEqual(calls(), ['POST /settings', 'POST /auth/session/browser/refresh', 'POST /settings']);
-  assert.strictEqual(requests[2]!.headers.get('x-fabricators-step-up'), 'proof-1');
+  assert.strictEqual(requests[2]!.headers.get('x-tasselli-step-up'), 'proof-1');
 });
 
 test('holdProof keeps a proof for at most the proof lifetime and rejects malformed ones', async () => {
@@ -269,13 +269,13 @@ test('holdProof keeps a proof for at most the proof lifetime and rejects malform
 });
 
 test('an invalid return view keeps no return target; a missing returnTarget is a programming error', async () => {
-  const { steps, run } = setup({ 'POST /settings': [foundationErrorResponse('Authentication.StepUpRequired', { status: 401 })] });
+  const { steps, run } = setup({ 'POST /settings': [tasselliErrorResponse('Authentication.StepUpRequired', { status: 401 })] });
   await run(async (context, event) => {
     signedIn(context);
     await rejected(steps.stepUpWrite(event, context, '/settings', {}, { returnView: 'https://evil.example' }));
     assert.isUndefined(context.authReturn);
   });
-  const bare = setup({ 'POST /settings': [foundationErrorResponse('Authentication.StepUpRequired', { status: 401 })] }, { returnTarget: undefined });
+  const bare = setup({ 'POST /settings': [tasselliErrorResponse('Authentication.StepUpRequired', { status: 401 })] }, { returnTarget: undefined });
   await bare.run(async (context, event) => {
     signedIn(context);
     try {
@@ -289,8 +289,8 @@ test('an invalid return view keeps no return target; a missing returnTarget is a
 
 test('a proof survives a refresh before /elevate; a restricted session then keeps it unspent', async () => {
   const { steps, run, calls } = setup({
-    'POST /auth/session/browser/refresh': [foundationSessionResponse(foundationSessionGrant(), { cookies: foundationGrantCookies({ client: 'b1-rewritten' }) })],
-    [elevatePath]: [foundationSessionErrorResponse('Authentication.SessionRestricted')],
+    'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies({ client: 'b1-rewritten' }) })],
+    [elevatePath]: [tasselliSessionErrorResponse('Authentication.SessionRestricted')],
   });
   await run(async (context, event) => {
     signedIn(context, 'proof-1');
@@ -302,7 +302,7 @@ test('a proof survives a refresh before /elevate; a restricted session then keep
 });
 
 test('an elevate answer the Kit rejects after the backend redeemed the proof is not retried', async () => {
-  const { steps, run, calls } = setup({ [elevatePath]: [foundationSessionResponse({ session: foundationSessionInfo({ elevatedUntil: null }) })] });
+  const { steps, run, calls } = setup({ [elevatePath]: [tasselliSessionResponse({ session: tasselliSessionInfo({ elevatedUntil: null }) })] });
   await run(async (context, event) => {
     signedIn(context, 'proof-1');
     assert.strictEqual((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.InvalidBackendResponse');
@@ -313,8 +313,8 @@ test('an elevate answer the Kit rejects after the backend redeemed the proof is 
 
 test('revokeAll sends a held proof once in the header and forgets this session; revokeOthers keeps it', async () => {
   const { steps, run, calls, requests } = setup({
-    'POST /auth/session/browser/revoke-others': [foundationSessionResponse(null)],
-    'POST /auth/session/browser/revoke-all': [foundationSessionResponse(null)],
+    'POST /auth/session/browser/revoke-others': [tasselliSessionResponse(null)],
+    'POST /auth/session/browser/revoke-all': [tasselliSessionResponse(null)],
   });
   await run(async (context, event) => {
     signedIn(context, 'proof-1');
@@ -325,7 +325,7 @@ test('revokeAll sends a held proof once in the header and forgets this session; 
     assert.deepEqual(context.cookies, {});
   });
   assert.deepEqual(calls(), ['POST /auth/session/browser/revoke-others', 'POST /auth/session/browser/revoke-all']);
-  assert.strictEqual(requests[0]!.headers.get('x-fabricators-step-up'), 'proof-1');
-  assert.strictEqual(requests[1]!.headers.get('x-fabricators-step-up'), 'proof-2');
+  assert.strictEqual(requests[0]!.headers.get('x-tasselli-step-up'), 'proof-1');
+  assert.strictEqual(requests[1]!.headers.get('x-tasselli-step-up'), 'proof-2');
   assert.isNull(requests[1]!.headers.get('content-type'), 'no body');
 });

@@ -8,13 +8,13 @@ import { createElevation } from './elevation.ts';
 import { createSession } from './session.ts';
 import {
   fakeSend,
-  foundationAuthenticationState,
-  foundationCookie,
-  foundationGrantCookies,
-  foundationLoginSignedIn,
-  foundationSessionContext,
-  foundationSessionResponse,
-  foundationSuccessResponse,
+  tasselliAuthenticationState,
+  tasselliCookie,
+  tasselliGrantCookies,
+  tasselliLoginSignedIn,
+  tasselliSessionContext,
+  tasselliSessionResponse,
+  tasselliSuccessResponse,
   memoryContextStore,
   requestEvent,
 } from './testing.ts';
@@ -39,9 +39,9 @@ function harness(backend: (path: string, request: Request) => Promise<Response |
   const fake = fakeSend(async (request) => {
     const path = new URL(request.url).pathname;
     if (path === '/auth/session/browser/context') {
-      return foundationSessionResponse(foundationSessionContext({ csrfToken: 'csrf-1' }), { cookies: [foundationCookie('__Host-foundation-client', 'binding-1')] });
+      return tasselliSessionResponse(tasselliSessionContext({ csrfToken: 'csrf-1' }), { cookies: [tasselliCookie('__Host-tasselli-client', 'binding-1')] });
     }
-    if (path === '/auth/identity/state') return foundationSuccessResponse(foundationAuthenticationState());
+    if (path === '/auth/identity/state') return tasselliSuccessResponse(tasselliAuthenticationState());
     const answer = await backend(path, request);
     if (!answer) throw new Error(`unexpected ${path}`);
     return answer;
@@ -77,16 +77,16 @@ function harness(backend: (path: string, request: Request) => Promise<Response |
 
 const failure = (promise: Promise<unknown>) => promise.then(() => assert.fail('expected a rejection'), (error: { code: string; status: number }) => [error.code, error.status]);
 
-test('a password login that met a backend 5xx succeeds on retry with the outcome Foundation replays', async () => {
+test('a password login that met a backend 5xx succeeds on retry with the outcome Tasselli replays', async () => {
   const sentIds: string[] = [];
   const { client, browserIds } = harness(async (path, request) => {
     if (path !== '/auth/identity/login/browser/password') return undefined;
     sentIds.push(((await request.json()) as { requestId: string }).requestId);
     if (sentIds.length === 1) return new Response(null, { status: 502 });
-    // The first send reached the backend but its answer failed; Foundation answers the same step id with the grant.
+    // The first send reached the backend but its answer failed; Tasselli answers the same step id with the grant.
     const headers = new Headers();
-    for (const line of foundationGrantCookies({ client: 'binding-2' })) headers.append('set-cookie', line);
-    return foundationSuccessResponse(foundationLoginSignedIn(), { headers });
+    for (const line of tasselliGrantCookies({ client: 'binding-2' })) headers.append('set-cookie', line);
+    return tasselliSuccessResponse(tasselliLoginSignedIn(), { headers });
   });
   const body = { login: 'ada@example.com', password: 'correct horse' };
   assert.deepEqual(await failure(client.operation('/login/password', body)), ['Backend.RequestFailed', 502]);
@@ -102,7 +102,7 @@ test('a product write that met a 5xx is never sent again by a retry: one Outcome
   const { client, browserIds } = harness(async (path) => {
     if (path !== '/orders') return undefined;
     sends++;
-    return sends === 1 ? new Response(null, { status: 503 }) : foundationSuccessResponse({ id: 'o-2' });
+    return sends === 1 ? new Response(null, { status: 503 }) : tasselliSuccessResponse({ id: 'o-2' });
   });
   assert.deepEqual(await failure(client.operation('/orders/create', { item: 'book' })), ['Backend.RequestFailed', 503]);
   assert.deepEqual(await failure(client.operation('/orders/create', { item: 'book' })), ['Bff.OutcomeUnknown', 409]);

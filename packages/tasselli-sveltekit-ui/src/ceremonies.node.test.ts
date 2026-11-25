@@ -1,21 +1,21 @@
 // The UI's ceremony operations against the real BFF handlers (`createBff`), reached by the real presentation client
 // through an in-memory browser. What the components read from an answer (`value.publicKey`, `value.codes`,
 // `value.sharedSecret`, the state after a login) is asserted on the BFF's own answers, so a wrong member name here
-// is a failing test, not a screen that silently shows nothing. The backend is a fake that answers Foundation 0.28.0
+// is a failing test, not a screen that silently shows nothing. The backend is a fake that answers Tasselli 0.29.0
 // shapes (`/testing`), as the contract test's real host does.
 import { createBff } from '@fabricatorsltd/tasselli-sveltekit-bff';
 import { defineBffConfig } from '@fabricatorsltd/tasselli-sveltekit-bff/config';
 import {
   fakeSend,
-  foundationAuthenticationState,
-  foundationCookie,
-  foundationGrantCookies,
-  foundationLoginSecondFactor,
-  foundationLoginSignedIn,
-  foundationSessionContext,
-  foundationSessionGrant,
-  foundationSessionResponse,
-  foundationSuccessResponse,
+  tasselliAuthenticationState,
+  tasselliCookie,
+  tasselliGrantCookies,
+  tasselliLoginSecondFactor,
+  tasselliLoginSignedIn,
+  tasselliSessionContext,
+  tasselliSessionGrant,
+  tasselliSessionResponse,
+  tasselliSuccessResponse,
   memoryContextStore,
   requestEvent,
 } from '@fabricatorsltd/tasselli-sveltekit-bff/testing';
@@ -43,8 +43,8 @@ const config = defineBffConfig(
 const in5 = () => new Date(Date.now() + 300_000).toISOString();
 const grant = (value: unknown) => {
   const headers = new Headers();
-  for (const line of foundationGrantCookies({ client: 'binding-2' })) headers.append('set-cookie', line);
-  return foundationSuccessResponse(value, { headers });
+  for (const line of tasselliGrantCookies({ client: 'binding-2' })) headers.append('set-cookie', line);
+  return tasselliSuccessResponse(value, { headers });
 };
 
 interface Backend {
@@ -52,7 +52,7 @@ interface Backend {
   [route: string]: Response | ((body: any) => Response | Promise<Response>);
 }
 
-function browser(backend: Backend, state = () => foundationAuthenticationState()) {
+function browser(backend: Backend, state = () => tasselliAuthenticationState()) {
   const upstream: string[] = [];
   const bodies: Record<string, any[]> = {};
   const fake = fakeSend(async (request) => {
@@ -60,9 +60,9 @@ function browser(backend: Backend, state = () => foundationAuthenticationState()
     const route = `${request.method} ${url.pathname}`;
     upstream.push(route);
     if (url.pathname === '/auth/session/browser/context') {
-      return foundationSessionResponse(foundationSessionContext({ csrfToken: 'csrf-1' }), { cookies: [foundationCookie('__Host-foundation-client', 'binding-1')] });
+      return tasselliSessionResponse(tasselliSessionContext({ csrfToken: 'csrf-1' }), { cookies: [tasselliCookie('__Host-tasselli-client', 'binding-1')] });
     }
-    if (url.pathname === '/auth/identity/state') return foundationSuccessResponse(state());
+    if (url.pathname === '/auth/identity/state') return tasselliSuccessResponse(state());
     let body: unknown;
     try {
       body = JSON.parse(await request.text());
@@ -97,7 +97,7 @@ function browser(backend: Backend, state = () => foundationAuthenticationState()
   return { client, upstream, bodies, seen };
 }
 
-const signIn = { 'POST /auth/identity/login/browser/password': grant(foundationLoginSignedIn({ csrfToken: 'csrf-2' })) };
+const signIn = { 'POST /auth/identity/login/browser/password': grant(tasselliLoginSignedIn({ csrfToken: 'csrf-2' })) };
 const globals = globalThis as Record<string, unknown>;
 const saved = { window: globals.window, PublicKeyCredential: globals.PublicKeyCredential, navigator: globals.navigator };
 
@@ -117,7 +117,7 @@ afterEach(() => {
 
 describe('step-up', () => {
   test('the password reauthentication holds the proof: the browser sees no proof', async () => {
-    const { client, seen, bodies } = browser({ ...signIn, 'POST /auth/identity/reauthentication/password': foundationSuccessResponse({ proof: 'proof-secret-1', assurance: 'primary', expiresAt: in5() }) });
+    const { client, seen, bodies } = browser({ ...signIn, 'POST /auth/identity/reauthentication/password': tasselliSuccessResponse({ proof: 'proof-secret-1', assurance: 'primary', expiresAt: in5() }) });
     await client.operation('/login/password', { login: 'ada', password: 'pw' });
     await verifyWithPassword(client, 'pw');
     assert.deepEqual(bodies['POST /auth/identity/reauthentication/password'], [{ password: 'pw' }]);
@@ -127,8 +127,8 @@ describe('step-up', () => {
   test('the authenticator step-up starts and completes through two operations', async () => {
     const { client, seen } = browser({
       ...signIn,
-      'POST /auth/identity/step-up/totp': foundationSuccessResponse({ challengeId: 'ch-9', expiresAt: in5() }),
-      'POST /auth/identity/step-up/totp/complete': foundationSuccessResponse({ proof: 'proof-secret-2', assurance: 'multiFactor', expiresAt: in5() }),
+      'POST /auth/identity/step-up/totp': tasselliSuccessResponse({ challengeId: 'ch-9', expiresAt: in5() }),
+      'POST /auth/identity/step-up/totp/complete': tasselliSuccessResponse({ proof: 'proof-secret-2', assurance: 'multiFactor', expiresAt: in5() }),
     });
     await client.operation('/login/password', { login: 'ada', password: 'pw' });
     await beginTotp(client);
@@ -141,8 +141,8 @@ describe('step-up', () => {
     const asked = webauthn({ toJSON: () => ({ id: 'cred', type: 'public-key', response: { clientDataJSON: 'x' } }) });
     const { client, bodies } = browser({
       ...signIn,
-      'POST /auth/identity/step-up/passkey': foundationSuccessResponse({ challengeId: 'ch-1', publicKey: options, expiresAt: in5() }),
-      'POST /auth/identity/step-up/passkey/complete': foundationSuccessResponse({ proof: 'proof-secret-3', assurance: 'multiFactor', expiresAt: in5() }),
+      'POST /auth/identity/step-up/passkey': tasselliSuccessResponse({ challengeId: 'ch-1', publicKey: options, expiresAt: in5() }),
+      'POST /auth/identity/step-up/passkey/complete': tasselliSuccessResponse({ proof: 'proof-secret-3', assurance: 'multiFactor', expiresAt: in5() }),
     });
     await client.operation('/login/password', { login: 'ada', password: 'pw' });
     await verifyWithPasskey(client);
@@ -158,8 +158,8 @@ describe('step-up', () => {
 describe('sign-in', () => {
   test('a password login that needs a second factor answers the state the screen reads, without the continuation', async () => {
     const { client, seen, bodies } = browser({
-      'POST /auth/identity/login/browser/password': foundationSuccessResponse(foundationLoginSecondFactor({ continuation: 'cont-secret', methods: ['totp', 'recovery'] })),
-      'POST /auth/identity/login/browser/second-factor/totp': grant(foundationLoginSignedIn({ csrfToken: 'csrf-2' })),
+      'POST /auth/identity/login/browser/password': tasselliSuccessResponse(tasselliLoginSecondFactor({ continuation: 'cont-secret', methods: ['totp', 'recovery'] })),
+      'POST /auth/identity/login/browser/second-factor/totp': grant(tasselliLoginSignedIn({ csrfToken: 'csrf-2' })),
     });
     const first = await client.operation('/login/password', { login: 'ada', password: 'pw' });
     assert.equal(first.state?.status, 'second-factor-required');
@@ -174,8 +174,8 @@ describe('sign-in', () => {
 
   test('a passkey login (usernameless) answers value.publicKey and completes with the credential', async () => {
     const { client, bodies } = browser({
-      'POST /auth/identity/passkey-login/browser/begin': foundationSuccessResponse({ challengeId: 'ch-5', publicKey: { challenge: 'AQ' }, expiresAt: in5() }),
-      'POST /auth/identity/passkey-login/browser/complete': grant(foundationSessionGrant({ csrfToken: 'csrf-2' })),
+      'POST /auth/identity/passkey-login/browser/begin': tasselliSuccessResponse({ challengeId: 'ch-5', publicKey: { challenge: 'AQ' }, expiresAt: in5() }),
+      'POST /auth/identity/passkey-login/browser/complete': grant(tasselliSessionGrant({ csrfToken: 'csrf-2' })),
     });
     const begin = await client.operation<{ publicKey: unknown; expiresAt: string }>('/login/passkey');
     assert.equal(begin.state, null);
@@ -187,10 +187,10 @@ describe('sign-in', () => {
 
   test('the email link request and the password reset take the login and answer a state, never an account hint', async () => {
     const { client, bodies } = browser({
-      'POST /auth/identity/login/browser/email-link': foundationSuccessResponse(null),
-      'POST /auth/identity/password-reset/browser/request': foundationSuccessResponse(null),
-      'POST /auth/identity/password-reset/browser/complete': foundationSuccessResponse(null),
-      'GET /auth/identity/password-policy': foundationSuccessResponse({ minimumLength: 12, maximumLength: 128, minimumLengthWithSecondFactor: 8 }),
+      'POST /auth/identity/login/browser/email-link': tasselliSuccessResponse(null),
+      'POST /auth/identity/password-reset/browser/request': tasselliSuccessResponse(null),
+      'POST /auth/identity/password-reset/browser/complete': tasselliSuccessResponse(null),
+      'GET /auth/identity/password-policy': tasselliSuccessResponse({ minimumLength: 12, maximumLength: 128, minimumLengthWithSecondFactor: 8 }),
     });
     await client.operation('/login/email-link', { login: 'ada@example.com' });
     await client.operation('/password-reset/request', { login: 'ada@example.com' });
@@ -203,11 +203,11 @@ describe('sign-in', () => {
 });
 
 describe('security', () => {
-  const identityState = () => foundationAuthenticationState({ factors: { password: true, totp: true, passkeys: 1, recoveryCodes: false } });
+  const identityState = () => tasselliAuthenticationState({ factors: { password: true, totp: true, passkeys: 1, recoveryCodes: false } });
 
   test('the factor list is a GET under apiBase answering the array in value', async () => {
     const list = [{ id: 'f-1', name: 'Phone', method: 'totp', createdAt: in5() }];
-    const { client } = browser({ ...signIn, 'GET /auth/identity/factors': foundationSuccessResponse(list) }, identityState);
+    const { client } = browser({ ...signIn, 'GET /auth/identity/factors': tasselliSuccessResponse(list) }, identityState);
     await client.operation('/login/password', { login: 'ada', password: 'pw' });
     const answer = await client.get<{ value: typeof list }>('/api/factors');
     assert.deepEqual(answer.value, list);
@@ -217,8 +217,8 @@ describe('security', () => {
     const enrollment = { challengeId: 'ch-1', sharedSecret: 'JBSWY3DPEHPK3PXP', provisioningUri: 'otpauth://totp/x', expiresAt: in5() };
     const { client, seen } = browser({
       ...signIn,
-      'POST /auth/identity/factors/totp/enrollment': foundationSuccessResponse(enrollment),
-      'POST /auth/identity/factors/totp/enrollment/complete': foundationSuccessResponse({ signInAgainForMfa: true }),
+      'POST /auth/identity/factors/totp/enrollment': tasselliSuccessResponse(enrollment),
+      'POST /auth/identity/factors/totp/enrollment/complete': tasselliSuccessResponse({ signInAgainForMfa: true }),
     });
     await client.operation('/login/password', { login: 'ada', password: 'pw' });
     const begin = await client.operation<{ sharedSecret: string; provisioningUri: string; expiresAt: string }>('/factors/totp/enrollment', { name: 'Phone' });
@@ -233,8 +233,8 @@ describe('security', () => {
     const created = webauthn({ toJSON: () => ({ id: 'new', type: 'public-key', response: { attestationObject: 'a', clientDataJSON: 'b' } }) });
     const { client, bodies } = browser({
       ...signIn,
-      'POST /auth/identity/factors/passkeys/enrollment': foundationSuccessResponse({ challengeId: 'ch-2', publicKey: { challenge: 'AQ', user: { id: 'AQ', name: 'ada', displayName: 'Ada' } }, expiresAt: in5() }),
-      'POST /auth/identity/factors/passkeys/enrollment/complete': foundationSuccessResponse({ signInAgainForMfa: false }),
+      'POST /auth/identity/factors/passkeys/enrollment': tasselliSuccessResponse({ challengeId: 'ch-2', publicKey: { challenge: 'AQ', user: { id: 'AQ', name: 'ada', displayName: 'Ada' } }, expiresAt: in5() }),
+      'POST /auth/identity/factors/passkeys/enrollment/complete': tasselliSuccessResponse({ signInAgainForMfa: false }),
     });
     await client.operation('/login/password', { login: 'ada', password: 'pw' });
     const begin = await client.operation<{ publicKey: unknown }>('/factors/passkeys/enrollment');
@@ -248,8 +248,8 @@ describe('security', () => {
   test('cancelling an enrollment drops the challenge and keeps the person signed in', async () => {
     const { client } = browser({
       ...signIn,
-      'POST /auth/identity/factors/totp/enrollment': foundationSuccessResponse({ challengeId: 'ch-1', sharedSecret: 'KEY', provisioningUri: 'otpauth://totp/x', expiresAt: in5() }),
-      'POST /auth/identity/factors/totp/enrollment/complete': foundationSuccessResponse({ signInAgainForMfa: false }),
+      'POST /auth/identity/factors/totp/enrollment': tasselliSuccessResponse({ challengeId: 'ch-1', sharedSecret: 'KEY', provisioningUri: 'otpauth://totp/x', expiresAt: in5() }),
+      'POST /auth/identity/factors/totp/enrollment/complete': tasselliSuccessResponse({ signInAgainForMfa: false }),
     });
     await client.operation('/login/password', { login: 'ada', password: 'pw' });
     await client.operation('/factors/totp/enrollment', { name: 'Phone' });
@@ -269,7 +269,7 @@ describe('security', () => {
     const { client } = browser({
       ...signIn,
       'DELETE /auth/identity/factors/f-1': new Response(null, { status: 204 }),
-      'POST /auth/identity/factors/recovery-codes': foundationSuccessResponse({ codes: ['aaaa-1111', 'bbbb-2222'] }),
+      'POST /auth/identity/factors/recovery-codes': tasselliSuccessResponse({ codes: ['aaaa-1111', 'bbbb-2222'] }),
     });
     await client.operation('/login/password', { login: 'ada', password: 'pw' });
     await client.operation('/factors/remove', { factorId: 'f-1' }, { method: 'DELETE' });

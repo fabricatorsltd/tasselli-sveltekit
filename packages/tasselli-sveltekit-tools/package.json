@@ -1,7 +1,7 @@
 {
   "name": "@fabricatorsltd/tasselli-sveltekit-tools",
   "version": "0.1.0",
-  "description": "Build-time tools for SvelteKit products on the Fabricators Foundation: message catalog checks, the catalog text guard and SEO checks.",
+  "description": "Build-time tools for SvelteKit products on Tasselli: message catalog checks, the catalog text guard and SEO checks.",
   "license": "MPL-2.0",
   "type": "module",
   "sideEffects": false,

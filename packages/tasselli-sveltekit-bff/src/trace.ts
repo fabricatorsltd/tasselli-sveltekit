@@ -1,8 +1,8 @@
 import type { RequestEvent } from '@sveltejs/kit';
 
 // W3C trace context per request, like a Cloudflare Ray ID: the BFF starts a trace, forwards it to the backend with a
-// new span on every call, and shows the trace id as the reference of any error. Foundation answers with its own id in
-// X-Fabricators-TraceId and in the error body; that id wins once known, so it matches the backend logs.
+// new span on every call, and shows the trace id as the reference of any error. Tasselli answers with its own id in
+// X-Tasselli-TraceId and in the error body; that id wins once known, so it matches the backend logs.
 
 export interface Trace {
   traceId: string;

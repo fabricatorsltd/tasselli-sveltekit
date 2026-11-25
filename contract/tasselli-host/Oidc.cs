@@ -1,5 +1,5 @@
 // The OIDC side of the contract host: a stub identity provider answered in process (discovery, keys and the token
-// endpoint through the OpenID Connect handler's backchannel), the product ports Foundation OIDC login needs, and the
+// endpoint through the OpenID Connect handler's backchannel), the product ports Tasselli OIDC login needs, and the
 // product's begin route.
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
@@ -7,12 +7,12 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
-using Fabricators.Application.Security;
-using Fabricators.Application.Security.OpenIdConnect;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Authentication.OpenIdConnect;
+using Tasselli.Application.Security;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.IdentityModel.JsonWebTokens;
@@ -142,7 +142,7 @@ internal static class ContractOidc
         services.AddSingleton<IOidcLoginIntentStore, ContractIntents>();
         services.AddSingleton<IOidcClientSecretSource, ContractSecrets>();
         services.AddSingleton<ILoginProviderLinks>(new ContractLinks(subject));
-        services.AddFoundationOidc(provider);
+        services.AddTasselliOidc(provider);
         services.Configure<OpenIdConnectOptions>(
             provider.Scheme,
             options =>
@@ -153,7 +153,7 @@ internal static class ContractOidc
                 options.Backchannel = new HttpClient(idp.Handler);
             }
         );
-        services.AddFoundationIdentityOidcLogin();
+        services.AddTasselliIdentityOidcLogin();
     }
 }
 

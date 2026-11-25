@@ -6,7 +6,7 @@ build/
 .artifacts/
 *.log
 .DS_Store
-contract/foundation-host/bin/
-contract/foundation-host/obj/
+contract/tasselli-host/bin/
+contract/tasselli-host/obj/
 test-results/
 playwright-report/
