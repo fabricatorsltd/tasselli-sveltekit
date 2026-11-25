@@ -84,6 +84,25 @@ describe('AuthFlow: password login', () => {
     expect(screen.getByText('b'.repeat(32))).toBeTruthy();
   });
 
+  it('ties a refusal to the fields that were sent, and only until the next attempt', async () => {
+    const client = fakeClient({ '/login/password': () => Promise.reject(failure('Authentication.InvalidCredentials')) });
+    const user = mount(client);
+    const name = screen.getByLabelText('Username or email');
+    const secret = screen.getByLabelText('Password');
+    const describedBy = (element: HTMLElement) => (element.getAttribute('aria-describedby') ?? '').split(' ');
+    expect(describedBy(name).some((ref) => document.getElementById(ref)?.getAttribute('role') === 'alert')).toBe(false);
+    await user.type(name, 'ada');
+    await user.type(secret, 'nope{Enter}');
+    await waitFor(() => expect(alertText()).toContain('The sign-in details are not right'));
+    for (const field of [name, secret]) {
+      const line = describedBy(field).map((ref) => document.getElementById(ref)).find((element) => element?.getAttribute('role') === 'alert');
+      expect(line?.textContent).toContain('The sign-in details are not right');
+    }
+    await user.click(screen.getByRole('button', { name: 'Forgot your password?' }));
+    const again = screen.getByLabelText('Username or email');
+    expect(describedBy(again).some((ref) => document.getElementById(ref)?.getAttribute('role') === 'alert')).toBe(false);
+  });
+
   it('maps a failure through the product callback before the Kit words', async () => {
     const client = fakeClient({ '/login/password': () => Promise.reject(failure('Authentication.InvalidCredentials')) });
     const user = mount(client, {}, { config: { errorMessage: (error: { code?: string }) => (error.code === 'Authentication.InvalidCredentials' ? 'Wrong details, friend.' : undefined) } });

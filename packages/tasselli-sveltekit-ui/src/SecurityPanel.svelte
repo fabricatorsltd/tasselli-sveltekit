@@ -392,7 +392,7 @@
         {/if}
         {#if enrolment.expiresAt}<p class="kit-security__meta">{ui.t('kit.auth.valid_until', { time: timeText(enrolment.expiresAt) })}</p>{/if}
         <form class="kit-security__form" onsubmit={completeTotp}>
-          <Field label={ui.t('kit.auth.code_totp')} name="{id}-code" bind:value={code} autocomplete="one-time-code" inputmode="numeric" maxlength={64} error={missing ? ui.t('kit.error.required') : undefined} data-kit-initial />
+          <Field label={ui.t('kit.auth.code_totp')} name="{id}-code" bind:value={code} autocomplete="one-time-code" inputmode="numeric" maxlength={64} error={missing ? ui.t('kit.error.required') : undefined} aria-describedby={failure ? `${id}-error` : undefined} data-kit-initial />
           <div class="kit-security__actions">
             <Button type="submit" tone="primary" aria-disabled={pending}>{ui.t('kit.security.totp_verify')}</Button>
             <Button aria-disabled={pending} onclick={() => !pending && cancelEnrolment()}>{ui.t('kit.security.cancel')}</Button>

@@ -47,6 +47,8 @@
   let failure = $state<{ error: unknown } | undefined>();
   let status = $state('');
   let missing = $state<Record<string, boolean>>({});
+  // The fields whose values the failed request sent: they point at the failure line.
+  let blamed = $state<readonly string[]>([]);
   let login = $state('');
   let password = $state('');
   let code = $state('');
@@ -140,6 +142,7 @@
   function go(next: AuthFlowMode) {
     mode = next;
     failure = undefined;
+    blamed = [];
     status = '';
     missing = {};
     sent = false;
@@ -161,15 +164,17 @@
     if (answer.state?.status === 'authenticated') onSignedIn?.(answer.state);
   }
 
-  async function run(work: () => Promise<void>, { checkFlow = false } = {}) {
+  async function run(work: () => Promise<void>, { checkFlow = false, fields = [] as readonly string[] } = {}) {
     if (pending || !api) return;
     pending = true;
     failure = undefined;
+    blamed = [];
     status = '';
     try {
       await work();
     } catch (error) {
       failure = { error };
+      blamed = fields;
       if (errorCode(error) === 'Authentication.AccountNotLinked') onAccountNotLinked?.((error as { params?: Readonly<Record<string, string | number>> }).params);
       if (checkFlow || isExpiredFlow(error)) await refresh();
     } finally {
@@ -183,17 +188,21 @@
     return Object.keys(missing).length === 0;
   }
   const required = (name: string) => (missing[name] ? ui.t('kit.error.required') : undefined);
+  const cause = (name: string) => (failure && blamed.includes(name) ? `${id}-error` : undefined);
 
   async function signIn(event: SubmitEvent) {
     event.preventDefault();
     if (locked || !complete(['login', login], ['password', password])) return;
-    await run(async () => {
-      try {
-        applied(await api!.operation('/login/password', { login, password }));
-      } finally {
-        password = '';
-      }
-    });
+    await run(
+      async () => {
+        try {
+          applied(await api!.operation('/login/password', { login, password }));
+        } finally {
+          password = '';
+        }
+      },
+      { fields: ['login', 'password'] },
+    );
   }
 
   async function passkeyLogin() {
@@ -219,7 +228,7 @@
           code = '';
         }
       },
-      { checkFlow: true },
+      { checkFlow: true, fields: ['code'] },
     );
   }
 
@@ -245,48 +254,60 @@
   async function requestLink(event: SubmitEvent) {
     event.preventDefault();
     if (locked || !complete(['login', login])) return;
-    await run(async () => {
-      await api!.operation('/login/email-link', { login });
-      sent = true;
-      status = ui.t('kit.auth.link_sent');
-    });
+    await run(
+      async () => {
+        await api!.operation('/login/email-link', { login });
+        sent = true;
+        status = ui.t('kit.auth.link_sent');
+      },
+      { fields: ['login'] },
+    );
   }
 
   async function completeLink(event: SubmitEvent) {
     event.preventDefault();
     if (locked || !complete(['token', token])) return;
-    await run(async () => {
-      try {
-        applied(await api!.operation('/login/email-link/complete', { token: token.trim() }));
-      } finally {
-        token = '';
-      }
-    });
+    await run(
+      async () => {
+        try {
+          applied(await api!.operation('/login/email-link/complete', { token: token.trim() }));
+        } finally {
+          token = '';
+        }
+      },
+      { fields: ['token'] },
+    );
   }
 
   async function requestReset(event: SubmitEvent) {
     event.preventDefault();
     if (locked || !complete(['login', login])) return;
-    await run(async () => {
-      await api!.operation('/password-reset/request', { login });
-      sent = true;
-      status = ui.t('kit.auth.reset_sent');
-    });
+    await run(
+      async () => {
+        await api!.operation('/password-reset/request', { login });
+        sent = true;
+        status = ui.t('kit.auth.reset_sent');
+      },
+      { fields: ['login'] },
+    );
   }
 
   async function completeReset(event: SubmitEvent) {
     event.preventDefault();
     if (locked || !complete(['token', token], ['newPassword', newPassword])) return;
-    await run(async () => {
-      try {
-        await api!.operation('/password-reset/complete', { token: token.trim(), newPassword });
-        token = '';
-        sent = true;
-        status = ui.t('kit.auth.reset_done');
-      } finally {
-        newPassword = '';
-      }
-    });
+    await run(
+      async () => {
+        try {
+          await api!.operation('/password-reset/complete', { token: token.trim(), newPassword });
+          token = '';
+          sent = true;
+          status = ui.t('kit.auth.reset_done');
+        } finally {
+          newPassword = '';
+        }
+      },
+      { fields: ['token', 'newPassword'] },
+    );
   }
 
   // A path that stays on this origin once the browser resolves it: `//host` and `/\host` (a backslash reads as a slash)
@@ -356,6 +377,7 @@
             inputmode={factor === 'totp' ? 'numeric' : 'text'}
             maxlength={128}
             error={required('code')}
+            aria-describedby={cause('code')}
           />
         {/if}
         <Button type="submit" tone="primary" aria-disabled={locked}>{factor === 'passkey' ? ui.t('kit.auth.use_passkey') : ui.t('kit.auth.verify')}</Button>
@@ -365,8 +387,8 @@
     {/if}
   {:else if screen === 'login'}
     <form class="kit-auth__form" onsubmit={signIn}>
-      <Field label={ui.t('kit.auth.login')} name="{id}-login" bind:value={login} autocomplete="username" maxlength={254} error={required('login')} />
-      <Field label={ui.t('kit.auth.password')} name="{id}-password" type="password" bind:value={password} autocomplete="current-password" error={required('password')} />
+      <Field label={ui.t('kit.auth.login')} name="{id}-login" bind:value={login} autocomplete="username" maxlength={254} error={required('login')} aria-describedby={cause('login')} />
+      <Field label={ui.t('kit.auth.password')} name="{id}-password" type="password" bind:value={password} autocomplete="current-password" error={required('password')} aria-describedby={cause('password')} />
       <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.auth.submit_login')}</Button>
     </form>
     {#if (passkeys && passkeysOk) || providers.length > 0}
@@ -390,7 +412,7 @@
   {:else if screen === 'email-link'}
     <form class="kit-auth__form" onsubmit={requestLink}>
       <p class="kit-auth__text">{ui.t('kit.auth.email_link_text')}</p>
-      <Field label={ui.t('kit.auth.login')} name="{id}-login" bind:value={login} autocomplete="username" maxlength={254} error={required('login')} />
+      <Field label={ui.t('kit.auth.login')} name="{id}-login" bind:value={login} autocomplete="username" maxlength={254} error={required('login')} aria-describedby={cause('login')} />
       <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.auth.send_link')}</Button>
     </form>
     <div class="kit-auth__links">
@@ -399,7 +421,7 @@
     </div>
   {:else if screen === 'email-link-complete'}
     <form class="kit-auth__form" onsubmit={completeLink}>
-      <Field label={ui.t('kit.auth.link_code')} name="{id}-token" bind:value={token} autocomplete="one-time-code" maxlength={4096} error={required('token')} />
+      <Field label={ui.t('kit.auth.link_code')} name="{id}-token" bind:value={token} autocomplete="one-time-code" maxlength={4096} error={required('token')} aria-describedby={cause('token')} />
       <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.auth.complete_link')}</Button>
     </form>
     <div class="kit-auth__links">
@@ -409,7 +431,7 @@
   {:else if screen === 'reset-request'}
     <form class="kit-auth__form" onsubmit={requestReset}>
       <p class="kit-auth__text">{ui.t('kit.auth.reset_text')}</p>
-      <Field label={ui.t('kit.auth.login')} name="{id}-login" bind:value={login} autocomplete="username" maxlength={254} error={required('login')} />
+      <Field label={ui.t('kit.auth.login')} name="{id}-login" bind:value={login} autocomplete="username" maxlength={254} error={required('login')} aria-describedby={cause('login')} />
       <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.auth.send_reset')}</Button>
     </form>
     <div class="kit-auth__links">
@@ -421,7 +443,7 @@
       <LinkButton onclick={() => go('login')}>{ui.t('kit.auth.back_to_login')}</LinkButton>
     {:else}
       <form class="kit-auth__form" onsubmit={completeReset}>
-        <Field label={ui.t('kit.auth.link_code')} name="{id}-token" bind:value={token} autocomplete="one-time-code" maxlength={4096} error={required('token')} />
+        <Field label={ui.t('kit.auth.link_code')} name="{id}-token" bind:value={token} autocomplete="one-time-code" maxlength={4096} error={required('token')} aria-describedby={cause('token')} />
         <Field
           label={ui.t('kit.auth.new_password')}
           name="{id}-new-password"
@@ -431,6 +453,7 @@
           maxlength={rule?.max}
           hint={rule ? ui.t('kit.auth.password_rule', { min: rule.min, max: rule.max }) : undefined}
           error={required('newPassword')}
+          aria-describedby={cause('newPassword')}
         />
         <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.auth.complete_reset')}</Button>
       </form>

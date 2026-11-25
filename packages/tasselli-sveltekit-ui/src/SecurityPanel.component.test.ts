@@ -195,6 +195,17 @@ describe('SecurityPanel: authenticator app', () => {
     expect(screen.getByText('JBSWY3DPEHPK3PXP')).toBeTruthy();
   });
 
+  it('ties a refused code to the code field', async () => {
+    const { user } = mount({ handlers: { '/factors/totp/enrollment': enrollment, '/factors/totp/enrollment/complete': () => Promise.reject(failure('Authentication.InvalidProof')) } });
+    await begin(user);
+    const field = await screen.findByLabelText('Authenticator code');
+    expect(field.getAttribute('aria-describedby')).not.toContain(document.querySelector('.kit-security > .kit-feedback .kit-feedback__error')!.id);
+    await user.type(field, '000000{Enter}');
+    await waitFor(() => expect(alertText()).toContain('That code was not accepted'));
+    const line = document.querySelector('.kit-security > .kit-feedback .kit-feedback__error')!;
+    expect(field.getAttribute('aria-describedby')?.split(' ')).toContain(line.id);
+  });
+
   it('does not send an empty code', async () => {
     const { client, user } = mount({ handlers: { '/factors/totp/enrollment': enrollment } });
     await begin(user);

@@ -138,7 +138,8 @@ Behavior worth knowing:
 - Every step keeps what the person typed except secrets: the password, the code and the new password are cleared after
   each attempt, success or not. An empty required field is marked beside it and nothing is sent.
 - A step that failed is explained in the `alert` region (the product's `errorMessage` first, then `kit.error.*`), with the
-  `traceId` as the copyable reference. After a failed second step the component reads the state again: a continuation
+  `traceId` as the copyable reference. The fields the failed step sent point at that line (`aria-describedby`) until
+  the next attempt, so a screen reader reads the reason with the field. After a failed second step the component reads the state again: a continuation
   the BFF dropped (a repeated step, `Bff.FlowExpired`) returns the person to the login with the reason, instead of a
   screen that can no longer work.
 - The pending second step lapses at the state's `expiresAt` (epoch milliseconds): the screen says so and offers to start
@@ -201,7 +202,8 @@ person's own press. When the enrollment began after a step-up dialog (a long gap
 answered the options and asks the person to press "Create the passkey", which then runs the browser ceremony and the
 completion. Without a step-up it runs straight through.
 
-Focus and announcements: each enrollment form takes focus on its first field (the code field, once the key is shown),
+Focus and announcements: each enrollment form takes focus on its first field (the code field, once the key is shown;
+a refused code points it at the failure line with `aria-describedby`),
 the button that follows a step-up takes it on the second press, and the list heading takes it after a change; removing
 a factor returns focus to that heading when the row is gone. What the person should hear after a confirmation is said once
 its dialog has closed (the panel is inert while a modal is open).
