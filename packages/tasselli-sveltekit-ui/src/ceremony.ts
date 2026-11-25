@@ -1,0 +1,94 @@
+// What the ceremony components (StepUpDialog, AuthFlow, SecurityPanel) share: the structural client type, the state
+// they read, and the mapping from a failure to text. Plain TypeScript, no DOM access.
+import type { UiContext } from './context.js';
+import type { KitMessageKey } from './messages.js';
+
+/** The signed-in person, as far as the screens read it. The presentation client's `AuthIdentity` satisfies it. */
+export interface CeremonyIdentity {
+  userId: string;
+  session: { id: string; assurance: string };
+  degradedRecovery: boolean;
+  factors: { password: boolean; totp: boolean; passkeys: number; recoveryCodes: boolean };
+  mfa: { required: boolean; setupRequired: boolean; allowedFactors: readonly string[] };
+  password?: { changeRequired: boolean; policy: { minimumLength: number; maximumLength: number; minimumCharacterClasses: number } };
+  loginMethods: readonly string[];
+  stepUp: { assurance: string; methods: readonly string[] };
+  reauthentication: { password: boolean; providers: readonly string[] };
+}
+
+/** The BFF state (`<apiBase>/state`). The presentation client's `AuthState` satisfies it. */
+export type CeremonyAuthState = (
+  | { status: 'authenticated'; identity: CeremonyIdentity }
+  | { status: 'anonymous'; sessionError?: string }
+  | { status: 'second-factor-required'; methods: readonly string[]; expiresAt: number }
+  | { status: 'unavailable'; error: { code: string; status: number; retryAt?: number } }
+) & {
+  csrf: string;
+  flowError?: string;
+};
+
+export interface CeremonyAnswer<V = unknown> {
+  state: CeremonyAuthState | null;
+  value?: V;
+}
+
+/**
+ * The part of the presentation client (`createClient()` of `/client`) the ceremony components call. Declared here so
+ * the UI package imports no other Kit package for it; the client satisfies it as is.
+ */
+export interface CeremonyClient {
+  state(): Promise<CeremonyAuthState>;
+  operation<V = unknown>(path: string, body?: unknown, options?: { method?: 'POST' | 'DELETE' }): Promise<CeremonyAnswer<V>>;
+  /** A JSON read; `path` is the full path, `apiBase` included. */
+  get<T>(path: string, init?: { signal?: AbortSignal }): Promise<T>;
+}
+
+/** The failure code of an `AppRequestError`, read structurally. */
+export function errorCode(error: unknown): string | undefined {
+  const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined;
+  return typeof code === 'string' ? code : undefined;
+}
+
+const codeMessages: Readonly<Record<string, KitMessageKey>> = {
+  'Authentication.InvalidCredentials': 'kit.error.invalid_credentials',
+  'Authentication.InvalidProof': 'kit.error.invalid_proof',
+  'Authentication.AttemptsExceeded': 'kit.error.too_many_attempts',
+  'Authentication.AccountBlocked': 'kit.error.account_blocked',
+  'Authentication.FactorAlreadyExists': 'kit.error.factor_exists',
+  'Bff.FlowExpired': 'kit.error.flow_expired',
+  'Bff.ChallengeExpired': 'kit.error.flow_expired',
+  'Bff.LoginExpired': 'kit.error.flow_expired',
+  'Bff.NetworkFailure': 'kit.error.network',
+  'Bff.OutcomeUnknown': 'kit.error.outcome_unknown',
+  'Bff.ResponseInterrupted': 'kit.error.outcome_unknown',
+  'Bff.OneTimeResponseAlreadyDelivered': 'kit.error.one_time_delivered',
+};
+
+/** The codes after which the step that failed is over and the person starts it again. */
+export function isExpiredFlow(error: unknown): boolean {
+  const code = errorCode(error);
+  return code === 'Bff.FlowExpired' || code === 'Bff.ChallengeExpired' || code === 'Bff.LoginExpired';
+}
+
+/**
+ * The text for a failure of a ceremony: the product's `errorMessage` first, then the Kit's words for the codes the
+ * ceremonies produce, then the generic message. The server's own message is never shown.
+ */
+export function ceremonyErrorMessage(ui: Pick<UiContext, 't' | 'known' | 'errorMessage'>, error: unknown): string {
+  const known = ui.known(error);
+  if (known !== undefined) return known;
+  const code = errorCode(error);
+  const key = code === undefined ? undefined : codeMessages[code];
+  return key ? ui.t(key) : ui.errorMessage(error);
+}
+
+/** The state after an operation, or the one the client read before it when the answer carried none. */
+export function stateOf(answer: CeremonyAnswer, fallback?: CeremonyAuthState): CeremonyAuthState | undefined {
+  return answer.state ?? fallback;
+}
+
+/** The trace id of a failed request, read structurally: the reference a person can quote to support. */
+export function traceOf(error: unknown): string | undefined {
+  const trace = typeof error === 'object' && error !== null ? (error as { traceId?: unknown }).traceId : undefined;
+  return typeof trace === 'string' && trace !== '' ? trace : undefined;
+}

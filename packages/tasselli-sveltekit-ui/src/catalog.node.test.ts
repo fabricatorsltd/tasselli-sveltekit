@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { checkCatalogs, findUncataloguedText } from '@fabricatorsltd/tasselli-sveltekit-tools';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { kitMessageKeys, kitMessages } from './messages.js';
@@ -24,9 +24,9 @@ describe('the kit catalog', () => {
   });
 
   it('uses every catalog key somewhere in the source', async () => {
-    const sources = await Promise.all(
-      ['Dialog', 'ConfirmDialog', 'Field', 'DataTable', 'Toast', 'Select', 'Notice', 'ErrorCode', 'context'].map((name) => readFile(join(root, 'src', name === 'context' ? 'context.ts' : `${name}.svelte`), 'utf8')),
-    );
+    // Every component and every plain-TypeScript module that can ask the catalog for text.
+    const files = (await readdir(join(root, 'src'))).filter((name) => /^[A-Za-z]+\.(svelte|ts)$/.test(name) && !name.endsWith('.d.ts') && !/\.test\./.test(name));
+    const sources = await Promise.all(files.map((name) => readFile(join(root, 'src', name), 'utf8')));
     const text = sources.join('\n');
     for (const key of kitMessageKeys) {
       // kit.notice.<kind> is built from the kind.

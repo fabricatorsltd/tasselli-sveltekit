@@ -1,5 +1,6 @@
 import { getContext, setContext, type Component } from 'svelte';
 import { createTranslate, lookupMessage, type KitMessageKey, type MessageParams, type MessageSource, type Translate } from './messages.js';
+import type { CeremonyClient } from './ceremony.js';
 import type { Toaster } from './toast.js';
 
 /** The generic glyphs the components draw. A product's resolver may answer its own artwork for any of them. */
@@ -34,6 +35,10 @@ export interface UiConfig {
   stepUp?: StepUpHandler;
   /** The toaster `<Toast>` shows; create one per application with `createToaster`. */
   toaster?: Toaster;
+  /** The BFF client the ceremony components (`StepUpDialog`, `AuthFlow`, `SecurityPanel`) use unless given their own. */
+  client?: CeremonyClient;
+  /** Where the BFF mounts its API, for the reads (`GET <apiBase>/factors`). Default `/api`. */
+  apiBase?: string;
 }
 
 export interface UiContext {
@@ -46,6 +51,14 @@ export interface UiContext {
   readonly errorMessage: (error: unknown) => string;
   readonly stepUp: StepUpHandler | undefined;
   readonly toaster: Toaster | undefined;
+  readonly client: CeremonyClient | undefined;
+  readonly apiBase: string;
+  /**
+   * A mounted `<StepUpDialog>` registers itself here as this provider's step-up handler, unless the provider was given
+   * an explicit `stepUp`. Answers the function that removes it. Without a provider it does nothing: the defaults are
+   * shared by every request on the server.
+   */
+  readonly registerStepUp: (handler: StepUpHandler) => () => void;
 }
 
 const key = Symbol.for('fabricatorsltd.tasselli-sveltekit-ui');
@@ -58,12 +71,13 @@ export function isStepUpRequired(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === stepUpRequiredCode;
 }
 
-function resolve(read: () => UiConfig, parent: UiContext | undefined): UiContext {
+function resolve(read: () => UiConfig, parent: UiContext | undefined, shared = false): UiContext {
   const own = <K extends keyof UiConfig>(name: K): UiConfig[K] => read()[name];
   // Each level answers or defers: this provider's value, then the enclosing provider's, then the English default.
   const lookup = (name: KitMessageKey, params?: MessageParams) => lookupMessage(own('messages'), name, params) ?? parent?.lookup(name, params);
   const known = (error: unknown) => own('errorMessage')?.(error) ?? parent?.known(error);
   const t = createTranslate(() => (name, params) => lookup(name, params));
+  let registered: StepUpHandler | undefined;
   return {
     t,
     lookup,
@@ -72,11 +86,25 @@ function resolve(read: () => UiConfig, parent: UiContext | undefined): UiContext
       return own('icon') ?? parent?.icon;
     },
     errorMessage: (error) => known(error) ?? (isStepUpRequired(error) ? t('kit.confirm.step_up_required') : t('kit.error.generic')),
+    // An explicit handler wins, then the dialog mounted in this provider, then the enclosing provider's.
     get stepUp() {
-      return own('stepUp') ?? parent?.stepUp;
+      return own('stepUp') ?? registered ?? parent?.stepUp;
     },
     get toaster() {
       return own('toaster') ?? parent?.toaster;
+    },
+    get client() {
+      return own('client') ?? parent?.client;
+    },
+    get apiBase() {
+      return own('apiBase') ?? parent?.apiBase ?? '/api';
+    },
+    registerStepUp(handler) {
+      if (shared) return () => {};
+      registered = handler;
+      return () => {
+        if (registered === handler) registered = undefined;
+      };
     },
   };
 }
@@ -92,7 +120,7 @@ export function setUiContext(read: () => UiConfig): UiContext {
   return context;
 }
 
-const defaults: UiContext = resolve(() => ({}), undefined);
+const defaults: UiContext = resolve(() => ({}), undefined, true);
 
 /** The context a component reads: the nearest provider's, or the neutral English defaults without one. */
 export function getUiContext(): UiContext {

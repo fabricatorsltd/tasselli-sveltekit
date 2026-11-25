@@ -1,0 +1,287 @@
+import { render, screen, waitFor, within } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import StepUpHost from '../test/StepUpHost.svelte';
+import { authenticated, failure, fakeClient, type FakeClient } from '../test/fixtures.js';
+
+const ok = { state: null };
+const password = authenticated();
+const strong = authenticated({
+  stepUp: { assurance: 'strong', methods: ['passkey', 'totp'] },
+  reauthentication: { password: true, providers: [] },
+  factors: { password: true, totp: true, passkeys: 1, recoveryCodes: true },
+});
+const refusal = Object.assign(new Error('refused'), { code: 'Bff.StepUpRequired', status: 409 });
+
+const dialog = () => screen.getByRole('dialog', { name: 'Verify your identity' });
+const alert = () => within(dialog()).getByRole('alert');
+
+// A browser with WebAuthn: the dialog offers passkeys only where `supportsPasskeys()` is true.
+function stubPasskeys(get: () => Promise<unknown>) {
+  Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true });
+  Object.defineProperty(window, 'PublicKeyCredential', { configurable: true, value: class {} });
+  Object.defineProperty(navigator, 'credentials', { configurable: true, value: { get } });
+}
+
+afterEach(() => {
+  Reflect.deleteProperty(window, 'PublicKeyCredential');
+  Reflect.deleteProperty(window, 'isSecureContext');
+  Reflect.deleteProperty(navigator, 'credentials');
+});
+
+describe('StepUpDialog', () => {
+  it('offers the password, labelled and described, and focuses the field', async () => {
+    const client = fakeClient({}, password);
+    render(StepUpHost, { props: { config: { client }, open: true } });
+    const modal = await screen.findByRole('dialog', { name: 'Verify your identity' });
+    expect(modal.getAttribute('aria-describedby')).toContain('-description');
+    const field = await within(modal).findByLabelText(/^Password/);
+    expect(field.getAttribute('type')).toBe('password');
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    expect(within(modal).queryByRole('radio')).toBeNull();
+  });
+
+  it('verifies with the password and closes', async () => {
+    const client = fakeClient({ '/reauthentication/password': ok }, password);
+    const onVerified = vi.fn();
+    const onCancel = vi.fn();
+    render(StepUpHost, { props: { config: { client }, open: true, dialog: { onVerified, onCancel } } });
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText(/^Password/), 's3cret');
+    await user.click(screen.getByRole('button', { name: 'Verify' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(client.calls).toEqual([{ path: '/reauthentication/password', body: { password: 's3cret' }, method: 'POST' }]);
+    expect(onVerified).toHaveBeenCalledTimes(1);
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it('does not send an empty password and says so beside the field', async () => {
+    const client = fakeClient({ '/reauthentication/password': ok }, password);
+    render(StepUpHost, { props: { config: { client }, open: true } });
+    const field = await screen.findByLabelText(/^Password/);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Verify' }));
+    await waitFor(() => expect(screen.getByText('Fill in this field.')).toBeTruthy());
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    expect(client.calls).toEqual([]);
+  });
+
+  it('submits with Enter in the field', async () => {
+    const client = fakeClient({ '/reauthentication/password': ok }, password);
+    render(StepUpHost, { props: { config: { client }, open: true } });
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText(/^Password/), 'pw{Enter}');
+    await waitFor(() => expect(client.count('/reauthentication/password')).toBe(1));
+  });
+
+  it('keeps the dialog open on a wrong password, says why and clears the field', async () => {
+    const client = fakeClient({ '/reauthentication/password': () => Promise.reject(failure('Authentication.InvalidProof', { traceId: 'a'.repeat(32) })) }, password);
+    render(StepUpHost, { props: { config: { client }, open: true } });
+    const user = userEvent.setup();
+    const field = await screen.findByLabelText(/^Password/);
+    await user.type(field, 'wrong');
+    await user.click(screen.getByRole('button', { name: 'Verify' }));
+    await waitFor(() => expect(alert().textContent).toContain('That code was not accepted'));
+    expect((field as HTMLInputElement).value).toBe('');
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(within(dialog()).getByText('a'.repeat(32))).toBeTruthy();
+  });
+
+  it('uses the product words for a failure when the provider has them', async () => {
+    const client = fakeClient({ '/reauthentication/password': () => Promise.reject(failure('Authentication.InvalidProof')) }, password);
+    render(StepUpHost, { props: { config: { client, errorMessage: () => 'Product says no.' }, open: true } });
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText(/^Password/), 'x');
+    await user.click(screen.getByRole('button', { name: 'Verify' }));
+    await waitFor(() => expect(alert().textContent).toBe('Product says no.'));
+  });
+
+  it('lets the person choose among methods and runs the authenticator code in two steps', async () => {
+    const client = fakeClient({ '/step-up/totp': ok, '/step-up/totp/complete': ok }, strong);
+    render(StepUpHost, { props: { config: { client }, open: true } });
+    const user = userEvent.setup();
+    const group = await screen.findByRole('group', { name: 'Verification method' });
+    // jsdom has no WebAuthn, so the passkey is not offered here.
+    expect(within(group).getAllByRole('radio').map((radio) => radio.closest('label')?.textContent?.trim())).toEqual(['Password', 'Authenticator app']);
+    await user.click(within(group).getByRole('radio', { name: 'Authenticator app' }));
+    await user.click(screen.getByRole('button', { name: 'Verify' }));
+    const code = await screen.findByLabelText('Authenticator code');
+    await waitFor(() => expect(document.activeElement).toBe(code));
+    expect(client.calls.map((call) => call.path)).toEqual(['/step-up/totp']);
+    await user.type(code, '123456{Enter}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(client.calls[1]).toEqual({ path: '/step-up/totp/complete', body: { code: '123456' }, method: 'POST' });
+  });
+
+  it('keeps the code step after a wrong code and returns to the choice after an expired one', async () => {
+    let attempt = 0;
+    const client = fakeClient(
+      {
+        '/step-up/totp': ok,
+        '/step-up/totp/complete': () => Promise.reject(failure(++attempt === 1 ? 'Authentication.InvalidProof' : 'Bff.ChallengeExpired')),
+      },
+      strong,
+    );
+    render(StepUpHost, { props: { config: { client }, open: true } });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('radio', { name: 'Authenticator app' }));
+    await user.click(screen.getByRole('button', { name: 'Verify' }));
+    await user.type(await screen.findByLabelText('Authenticator code'), '111111{Enter}');
+    await waitFor(() => expect(alert().textContent).toContain('That code was not accepted'));
+    expect(screen.getByLabelText('Authenticator code')).toBeTruthy();
+    await user.type(screen.getByLabelText('Authenticator code'), '{Enter}');
+    await waitFor(() => expect(alert().textContent).toContain('This step expired'));
+    expect(screen.queryByLabelText('Authenticator code')).toBeNull();
+    expect(screen.getByRole('radio', { name: 'Authenticator app' })).toBeTruthy();
+  });
+
+  it('runs a passkey ceremony through the browser', async () => {
+    const credential = { toJSON: () => ({ id: 'cred' }) };
+    const get = vi.fn(async () => credential);
+    stubPasskeys(get);
+    const client = fakeClient({ '/step-up/passkey': { state: null, value: { publicKey: { challenge: 'AQ' }, expiresAt: 'x' } }, '/step-up/passkey/complete': ok }, strong);
+    render(StepUpHost, { props: { config: { client }, open: true } });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('radio', { name: 'Passkey' }));
+    expect(screen.getByText('Use your passkey when the browser asks.')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Verify' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(client.calls.at(-1)).toEqual({ path: '/step-up/passkey/complete', body: { credential: { id: 'cred' } }, method: 'POST' });
+  });
+
+  it('says so when the browser cancels the passkey request', async () => {
+    stubPasskeys(async () => Promise.reject(new DOMException('no', 'NotAllowedError')));
+    const client = fakeClient({ '/step-up/passkey': { state: null, value: { publicKey: { challenge: 'AQ' } } } }, strong);
+    render(StepUpHost, { props: { config: { client }, open: true } });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('radio', { name: 'Passkey' }));
+    await user.click(screen.getByRole('button', { name: 'Verify' }));
+    await waitFor(() => expect(alert().textContent).toBe('The passkey request was cancelled or timed out.'));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+
+  it('says that no method is available and offers only Cancel', async () => {
+    const client = fakeClient({}, authenticated({ reauthentication: { password: false, providers: ['google'] }, stepUp: { assurance: 'strong', methods: ['recovery'] } }));
+    const onCancel = vi.fn();
+    render(StepUpHost, { props: { config: { client }, open: true, dialog: { onCancel } } });
+    expect(await screen.findByText('No verification method is available for this account.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Verify' }).getAttribute('aria-disabled')).toBe('true');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a state that could not be read instead of an empty dialog', async () => {
+    const client = fakeClient({}, password);
+    client.state = async () => Promise.reject(failure('Bff.NetworkFailure'));
+    render(StepUpHost, { props: { config: { client }, open: true } });
+    await waitFor(() => expect(alert().textContent).toContain('The server could not be reached'));
+    expect(screen.queryByText('No verification method is available for this account.')).toBeNull();
+  });
+
+  it('keeps its live regions mounted while it loads', async () => {
+    const client = fakeClient({}, password);
+    render(StepUpHost, { props: { config: { client }, open: true } });
+    const modal = await screen.findByRole('dialog');
+    expect(within(modal).getByRole('alert')).toBeTruthy();
+    expect(within(modal).getByRole('status')).toBeTruthy();
+  });
+
+  it('answers run() with true after a verification and false after Cancel', async () => {
+    const client = fakeClient({ '/reauthentication/password': ok }, password);
+    const { component } = render(StepUpHost, { props: { config: { client } } });
+    const user = userEvent.setup();
+    const first = component.run();
+    await user.type(await screen.findByLabelText(/^Password/), 'pw{Enter}');
+    expect(await first).toBe(true);
+    const second = component.run();
+    await screen.findByLabelText(/^Password/);
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await second).toBe(false);
+  });
+
+  it('serves concurrent requests one after the other', async () => {
+    const client = fakeClient({ '/reauthentication/password': ok }, password);
+    const { component } = render(StepUpHost, { props: { config: { client } } });
+    const user = userEvent.setup();
+    const results = [component.run(), component.run()];
+    const order: string[] = [];
+    void results[0]!.then(() => order.push('first'));
+    void results[1]!.then(() => order.push('second'));
+    await user.type(await screen.findByLabelText(/^Password/), 'one{Enter}');
+    await waitFor(() => expect(order).toEqual(['first']));
+    await user.type(await screen.findByLabelText(/^Password/), 'two{Enter}');
+    expect(await Promise.all(results)).toEqual([true, true]);
+    expect(client.calls.map((call) => call.body)).toEqual([{ password: 'one' }, { password: 'two' }]);
+  });
+});
+
+describe('StepUpDialog as the provider step-up handler', () => {
+  const confirm = (action: () => unknown) => ({ title: 'Delete invoice?', label: 'Delete', action });
+
+  it('is what a ConfirmDialog refused for a step-up opens, and the action then runs again once', async () => {
+    const client = fakeClient({ '/reauthentication/password': ok }, password);
+    let calls = 0;
+    const action = vi.fn(() => {
+      calls += 1;
+      if (calls === 1) throw refusal;
+      return 'deleted';
+    });
+    const onDone = vi.fn();
+    render(StepUpHost, { props: { config: { client }, confirm: { ...confirm(action), onDone } } });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirm' }));
+    await user.type(await screen.findByLabelText(/^Password/), 'pw{Enter}');
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith('deleted'));
+    expect(action).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('leaves the confirmation open with the step-up message when the person cancels', async () => {
+    const client = fakeClient({}, password);
+    const action = vi.fn(() => {
+      throw refusal;
+    });
+    render(StepUpHost, { props: { config: { client }, confirm: confirm(action) } });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirm' }));
+    await user.click(within(await screen.findByRole('dialog', { name: 'Verify your identity' })).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Verify your identity' })).toBeNull());
+    expect(within(screen.getByRole('alertdialog')).getByRole('alert').textContent).toBe('Verify your identity to continue.');
+    expect(action).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not replace a step-up handler the provider was given', async () => {
+    const client = fakeClient({}, password);
+    const stepUp = vi.fn(async () => false);
+    let calls = 0;
+    render(StepUpHost, {
+      props: {
+        config: { client, stepUp },
+        confirm: confirm(() => {
+          calls += 1;
+          throw refusal;
+        }),
+      },
+    });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(stepUp).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('dialog', { name: 'Verify your identity' })).toBeNull();
+    expect(calls).toBe(1);
+  });
+
+  it('does not register when told not to', async () => {
+    const client = fakeClient({}, password);
+    render(StepUpHost, { props: { config: { client }, dialog: { register: false }, confirm: confirm(() => { throw refusal; }) } });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(within(screen.getByRole('alertdialog')).getByRole('alert').textContent).toBe('Verify your identity to continue.'));
+    expect(screen.queryByRole('dialog', { name: 'Verify your identity' })).toBeNull();
+  });
+});

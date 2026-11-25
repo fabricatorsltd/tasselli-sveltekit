@@ -1,0 +1,23 @@
+<script lang="ts">
+  // The ceremony components against the real presentation client; the spec answers the `/api` calls it makes
+  // (page.route), so the wire shapes are the BFF's. `?scene=` picks what the page shows.
+  import { createClient } from '@fabricatorsltd/tasselli-sveltekit-presentation/client';
+  import ConfirmDialog from '@fabricatorsltd/tasselli-sveltekit-ui/ConfirmDialog.svelte';
+  import StepUpDialog from '@fabricatorsltd/tasselli-sveltekit-ui/StepUpDialog.svelte';
+  import UiProvider from '@fabricatorsltd/tasselli-sveltekit-ui/UiProvider.svelte';
+
+  const scene = new URLSearchParams(location.search).get('scene') ?? 'stepup';
+  const client = createClient();
+  let result = $state('none');
+</script>
+
+<UiProvider {client}>
+  <main>
+    {#if scene === 'stepup'}
+      <button type="button" data-testid="before">Before</button>
+      <StepUpDialog />
+      <ConfirmDialog title="Delete protected?" label="Protected delete" action={() => client.operation('/protected')} onDone={() => (result = 'deleted')} />
+      <output data-testid="result">{result}</output>
+    {/if}
+  </main>
+</UiProvider>

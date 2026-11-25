@@ -1,0 +1,21 @@
+<script lang="ts">
+  // Mounts a StepUpDialog, and optionally a ConfirmDialog, inside a UiProvider for the component tests.
+  import UiProvider from '../src/UiProvider.svelte';
+  import StepUpDialog from '../src/StepUpDialog.svelte';
+  import ConfirmDialog from '../src/ConfirmDialog.svelte';
+  import type { UiConfig } from '../src/context.js';
+  import type { ConfirmDialogProps } from '../src/confirm.js';
+  import type { StepUpDialogApi, StepUpDialogProps } from '../src/props.js';
+
+  let { config = {}, dialog = {}, confirm, open = $bindable(false) }: { config?: UiConfig; dialog?: StepUpDialogProps; confirm?: ConfirmDialogProps; open?: boolean } = $props();
+  let api = $state<StepUpDialogApi>();
+
+  export function run(): Promise<boolean> {
+    return api!.run();
+  }
+</script>
+
+<UiProvider {...config}>
+  <StepUpDialog bind:this={api} bind:open {...dialog} />
+  {#if confirm}<ConfirmDialog {...confirm} />{/if}
+</UiProvider>

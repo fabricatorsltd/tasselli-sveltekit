@@ -10,6 +10,7 @@ import Dialog from './Dialog.svelte';
 import Field from './Field.svelte';
 import Notice from './Notice.svelte';
 import Select from './Select.svelte';
+import StepUpDialog from './StepUpDialog.svelte';
 import Toast from './Toast.svelte';
 import UiProvider from './UiProvider.svelte';
 import { createToaster } from './toast.js';
@@ -59,6 +60,15 @@ describe('server rendering', () => {
     expect(body).toContain('aria-live="polite"');
     expect(body).toContain('aria-live="assertive"');
     expect(body).not.toContain('kit-toast__text');
+  });
+
+  it('renders StepUpDialog closed, with its live regions and no client call', () => {
+    const { body } = render(StepUpDialog, { props: { client: { state: () => Promise.reject(new Error('no call on the server')) } as never } });
+    expect(body).toContain('Verify your identity');
+    expect(body).toMatch(/<dialog[^>]*aria-labelledby/);
+    expect(body).toContain('role="alert"');
+    expect(body).toContain('role="status"');
+    expect(body).not.toMatch(/<dialog[^>]*\sopen/);
   });
 
   it('renders under a provider with the product copy', () => {

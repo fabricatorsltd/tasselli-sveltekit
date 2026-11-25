@@ -2,6 +2,7 @@ import type { Snippet } from 'svelte';
 import type { HTMLInputAttributes } from 'svelte/elements';
 import type { Toaster } from './toast.js';
 import type { UiConfig } from './context.js';
+import type { CeremonyAuthState, CeremonyClient } from './ceremony.js';
 
 export interface UiProviderProps extends UiConfig {
   children: Snippet;
@@ -134,4 +135,29 @@ export interface ToastProps {
   /** The toaster to show. Default: the provider's. */
   toaster?: Toaster;
   class?: string;
+}
+
+export interface StepUpDialogProps {
+  /** The BFF client. Default: the provider's `client`. */
+  client?: CeremonyClient;
+  /** Bindable open state. Opening it reads the authentication state and offers the methods it allows. */
+  open?: boolean;
+  /** Replaces the catalog title (`kit.stepup.title`). */
+  title?: string;
+  /** Replaces the catalog description (`kit.stepup.description`). */
+  description?: string;
+  /** Register as the enclosing `UiProvider`'s step-up handler, so a `ConfirmDialog` refused for a step-up opens it. Default true. */
+  register?: boolean;
+  /** Called once the person verified, before the dialog closes. */
+  onVerified?: () => void;
+  /** Called when the dialog closed without a verification. */
+  onCancel?: () => void;
+  class?: string;
+}
+
+export interface StepUpDialogApi {
+  /** Opens the dialog and answers `true` once the person verified, `false` when it closed without one. Concurrent calls take turns. */
+  run(): Promise<boolean>;
+  show(): void;
+  close(): void;
 }

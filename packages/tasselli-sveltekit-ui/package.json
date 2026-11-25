@@ -50,6 +50,21 @@
       "svelte": "./dist/focus.js",
       "default": "./dist/focus.js"
     },
+    "./ceremony": {
+      "types": "./dist/ceremony.d.ts",
+      "svelte": "./dist/ceremony.js",
+      "default": "./dist/ceremony.js"
+    },
+    "./passkeys": {
+      "types": "./dist/passkeys.d.ts",
+      "svelte": "./dist/passkeys.js",
+      "default": "./dist/passkeys.js"
+    },
+    "./stepup": {
+      "types": "./dist/stepup.d.ts",
+      "svelte": "./dist/stepup.js",
+      "default": "./dist/stepup.js"
+    },
     "./theme.css": "./dist/theme.css",
     "./UiProvider.svelte": {
       "types": "./dist/UiProvider.svelte.d.ts",
@@ -91,6 +106,11 @@
       "svelte": "./dist/Notice.svelte",
       "default": "./dist/Notice.svelte"
     },
+    "./StepUpDialog.svelte": {
+      "types": "./dist/StepUpDialog.svelte.d.ts",
+      "svelte": "./dist/StepUpDialog.svelte",
+      "default": "./dist/StepUpDialog.svelte"
+    },
     "./package.json": "./package.json"
   },
   "fabricators": {
@@ -107,7 +127,11 @@
       "./DataTable.svelte": "workers-safe",
       "./Toast.svelte": "workers-safe",
       "./Select.svelte": "workers-safe",
-      "./Notice.svelte": "workers-safe"
+      "./Notice.svelte": "workers-safe",
+      "./ceremony": "workers-safe",
+      "./passkeys": "workers-safe",
+      "./stepup": "workers-safe",
+      "./StepUpDialog.svelte": "workers-safe"
     }
   },
   "scripts": {
