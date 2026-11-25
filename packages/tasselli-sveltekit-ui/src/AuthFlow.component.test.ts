@@ -51,6 +51,19 @@ describe('AuthFlow: password login', () => {
     expect(screen.queryByLabelText('Password')).toBeNull();
   });
 
+  it('sends a pasted password longer than 128 characters whole', async () => {
+    const client = fakeClient({ '/login/password': signedIn });
+    const user = mount(client);
+    const long = 'p'.repeat(300);
+    await user.type(screen.getByLabelText('Username or email'), 'ada');
+    await user.click(screen.getByLabelText('Password'));
+    await user.paste(long);
+    expect(screen.getByLabelText('Password').hasAttribute('maxlength')).toBe(false);
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(client.count('/login/password')).toBe(1));
+    expect((client.calls[0]!.body as { password: string }).password).toBe(long);
+  });
+
   it('marks empty fields beside them and sends nothing', async () => {
     const client = fakeClient({ '/login/password': signedIn });
     const user = mount(client);
@@ -326,6 +339,17 @@ describe('AuthFlow: password reset', () => {
     expect(client.calls.at(-1)).toEqual({ path: '/password-reset/complete', body: { token: 'abc', newPassword: 'a very long phrase' }, method: 'POST' });
     await user.click(screen.getByRole('button', { name: 'Back to sign in' }));
     expect(heading().textContent).toBe('Sign in');
+  });
+
+  it('does not cap the new password when the policy cannot be read', async () => {
+    const client = fakeClient({ '/password-reset/complete': { state: anonymous() } });
+    const user = mount(client, {}, { mode: 'reset-complete', token: 'abc' });
+    const long = 'n'.repeat(200);
+    await user.click(screen.getByLabelText('New password'));
+    await user.paste(long);
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(client.count('/password-reset/complete')).toBe(1));
+    expect((client.calls[0]!.body as { newPassword: string }).newPassword).toBe(long);
   });
 
   it('works without the policy read and shows a refused code', async () => {

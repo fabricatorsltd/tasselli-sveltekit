@@ -30,6 +30,20 @@ test('a password login with an authenticator code as the second step, by keyboar
   expect(await page.evaluate(() => document.body.innerHTML.includes('correct horse'))).toBe(false);
 });
 
+test('a pasted password longer than 128 characters reaches the BFF whole', async ({ page }) => {
+  const seen = await bff(page, {
+    'GET /state': { body: anonymous() },
+    'POST /login/password': { body: { state: authenticated(), value: { status: 'signedIn' } } },
+  });
+  await page.goto('/ceremonies.html?scene=auth');
+  const long = 'p'.repeat(300);
+  await page.getByLabel('Username or email').fill('ada');
+  await page.getByLabel('Password').fill(long);
+  await page.getByLabel('Password').press('Enter');
+  await expect(page.getByTestId('result')).toHaveText('signed-in');
+  expect(seen.find((call) => call.path === '/login/password')?.body).toMatchObject({ login: 'ada', password: long });
+});
+
 test('a provider login follows the BFF navigate path and locks the controls while the page leaves', async ({ page }) => {
   await bff(page, {
     'GET /state': { body: anonymous() },

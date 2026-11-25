@@ -355,7 +355,7 @@
   {:else if screen === 'login'}
     <form class="kit-auth__form" onsubmit={signIn}>
       <Field label={ui.t('kit.auth.login')} name="{id}-login" bind:value={login} autocomplete="username" maxlength={254} error={required('login')} />
-      <Field label={ui.t('kit.auth.password')} name="{id}-password" type="password" bind:value={password} autocomplete="current-password" maxlength={128} error={required('password')} />
+      <Field label={ui.t('kit.auth.password')} name="{id}-password" type="password" bind:value={password} autocomplete="current-password" error={required('password')} />
       <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.auth.submit_login')}</Button>
     </form>
     {#if (passkeys && passkeysOk) || providers.length > 0}
@@ -417,7 +417,7 @@
           type="password"
           bind:value={newPassword}
           autocomplete="new-password"
-          maxlength={rule?.max ?? 128}
+          maxlength={rule?.max}
           hint={rule ? ui.t('kit.auth.password_rule', { min: rule.min, max: rule.max }) : undefined}
           error={required('newPassword')}
         />

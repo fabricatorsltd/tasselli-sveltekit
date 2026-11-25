@@ -55,6 +55,19 @@ describe('StepUpDialog', () => {
     expect(onCancel).not.toHaveBeenCalled();
   });
 
+  it('sends a pasted password longer than 128 characters whole', async () => {
+    const client = fakeClient({ '/reauthentication/password': ok }, password);
+    render(StepUpHost, { props: { config: { client }, open: true } });
+    const user = userEvent.setup();
+    const long = 'q'.repeat(300);
+    const field = await screen.findByLabelText(/^Password/);
+    await user.click(field);
+    await user.paste(long);
+    expect(field.hasAttribute('maxlength')).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'Verify' }));
+    await waitFor(() => expect(client.calls).toEqual([{ path: '/reauthentication/password', body: { password: long }, method: 'POST' }]));
+  });
+
   it('does not send an empty password and says so beside the field', async () => {
     const client = fakeClient({ '/reauthentication/password': ok }, password);
     render(StepUpHost, { props: { config: { client }, open: true } });
