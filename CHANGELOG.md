@@ -115,7 +115,7 @@ not `event.url`. Unit tests that build events with `requestEvent` set `routeId` 
 - Vitest runs three projects: `unit` (Node; the Workers-safe files also run in workerd), `ssr` (the components rendered
   on the server, `*.ssr.test.ts`) and `components` (jsdom, `*.component.test.ts`). `check-dist` accepts a stylesheet or a
   JSON file as a package export.
-- Dev dependencies: `jsdom` 31.0.1, `@testing-library/svelte` 5.4.2, `@testing-library/dom` 10.4.2,
+- Dev dependencies: `jsdom` 29.1.1, `@testing-library/svelte` 5.4.2, `@testing-library/dom` 10.4.2,
   `@testing-library/user-event` 14.6.13.
 
 ## 0.1.0 (unreleased)
