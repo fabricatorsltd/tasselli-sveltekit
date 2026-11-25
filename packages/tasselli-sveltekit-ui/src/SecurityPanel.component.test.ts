@@ -1,3 +1,4 @@
+import { createRawSnippet } from 'svelte';
 import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -98,6 +99,39 @@ describe('SecurityPanel: what the person has', () => {
   it('takes sections at the level the product asks for', async () => {
     mount({ panel: { headingLevel: 3 } });
     expect((await screen.findByRole('heading', { name: 'Sign-in methods' })).tagName).toBe('H3');
+  });
+});
+
+describe('SecurityPanel: the product draws parts', () => {
+  it('replaces the empty list line', async () => {
+    const empty = createRawSnippet(() => ({ render: () => '<p data-testid="empty">Nothing yet</p>' }));
+    mount({ panel: { empty: empty as never } });
+    expect((await screen.findByTestId('empty')).textContent).toBe('Nothing yet');
+    expect(screen.queryByText('You have no second sign-in method yet.')).toBeNull();
+  });
+
+  it('draws each method row and keeps the Kit remove button beside it', async () => {
+    const row = createRawSnippet<[{ factor: { id: string }; label: string; method: string; added: string }]>((context) => ({
+      render: () => `<span data-testid="row">${context().factor.id}|${context().label}|${context().method}</span>`,
+    }));
+    mount({ state: withFactors(), factors: factorList, panel: { factorRow: row as never } });
+    await waitFor(() => expect(screen.getAllByTestId('row').map((element) => element.textContent)).toEqual(['f-1|Phone|Authenticator app', 'f-2|Passkey|Passkey']));
+    expect(screen.getByRole('button', { name: 'Remove Phone' })).toBeTruthy();
+  });
+
+  it('draws the add actions with what can be added now', async () => {
+    const actions = createRawSnippet<[{ addTotp: (() => void) | undefined; addPasskey: (() => void) | undefined; busy: boolean }]>((context) => ({
+      render: () => `<button type="button" data-testid="add" data-passkey="${context().addPasskey ? 'yes' : 'no'}">Add an app</button>`,
+      setup: (element) => {
+        element.addEventListener('click', () => context().addTotp?.());
+      },
+    }));
+    const { user } = mount({ panel: { actions: actions as never } });
+    const add = await screen.findByTestId('add');
+    expect(add.dataset.passkey).toBe('no');
+    expect(screen.queryByRole('button', { name: 'Add an authenticator app' })).toBeNull();
+    await user.click(add);
+    expect(await screen.findByRole('region', { name: 'Set up an authenticator app' })).toBeTruthy();
   });
 });
 

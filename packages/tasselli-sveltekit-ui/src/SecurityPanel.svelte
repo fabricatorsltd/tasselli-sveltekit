@@ -18,7 +18,7 @@
   // is gated by a step-up: the BFF refuses it with 409 `Bff.StepUpRequired`, the provider's step-up handler (a mounted
   // `StepUpDialog`) verifies the person, and the write runs again once. Secrets the BFF delivers once (the
   // authenticator key, the recovery codes) live in this component only until the person is done with them.
-  let { client, initialState, qr, onSignedOut, onChanged, sessions = true, headingLevel = 2, extra, class: className }: SecurityPanelProps = $props();
+  let { client, initialState, qr, onSignedOut, onChanged, sessions = true, headingLevel = 2, empty, factorRow, actions, extra, class: className }: SecurityPanelProps = $props();
 
   const ui = getUiContext();
   const id = $props.id();
@@ -331,15 +331,21 @@
       <p class="kit-security__text">{ui.t('kit.security.load_failed')}</p>
       <Button small onclick={reload}>{ui.t('kit.security.retry')}</Button>
     {:else if factors.length === 0}
-      <p class="kit-security__text">{ui.t('kit.security.none')}</p>
+      {#if empty}{@render empty()}{:else}<p class="kit-security__text">{ui.t('kit.security.none')}</p>{/if}
     {:else}
       <ul class="kit-security__factors">
         {#each factors as factor (factor.id)}
           {@const label = factorName(factor)}
+          {@const method = methodNames[factor.method] ?? factor.method}
+          {@const added = dateText(factor.createdAt)}
           <li class="kit-security__factor">
             <div>
-              <strong>{label}</strong>
-              <span class="kit-security__meta">{ui.t('kit.security.factor_meta', { method: methodNames[factor.method] ?? factor.method, date: dateText(factor.createdAt) })}</span>
+              {#if factorRow}
+                {@render factorRow({ factor, label, method, added })}
+              {:else}
+                <strong>{label}</strong>
+                <span class="kit-security__meta">{ui.t('kit.security.factor_meta', { method, date: added })}</span>
+              {/if}
             </div>
             <ConfirmDialog
               title={ui.t('kit.security.remove_title', { name: label })}
@@ -361,10 +367,14 @@
     {/if}
 
     {#if identity && !enrolment}
-      <div class="kit-security__actions">
-        {#if canAddTotp}<Button aria-disabled={busy} onclick={() => !busy && startTotp()}>{ui.t('kit.security.add_totp')}</Button>{/if}
-        {#if canAddPasskey}<Button aria-disabled={busy} onclick={() => !busy && startPasskey()}>{ui.t('kit.security.add_passkey')}</Button>{/if}
-      </div>
+      {#if actions}
+        {@render actions({ addTotp: canAddTotp ? () => !busy && startTotp() : undefined, addPasskey: canAddPasskey ? () => !busy && startPasskey() : undefined, busy })}
+      {:else}
+        <div class="kit-security__actions">
+          {#if canAddTotp}<Button aria-disabled={busy} onclick={() => !busy && startTotp()}>{ui.t('kit.security.add_totp')}</Button>{/if}
+          {#if canAddPasskey}<Button aria-disabled={busy} onclick={() => !busy && startPasskey()}>{ui.t('kit.security.add_passkey')}</Button>{/if}
+        </div>
+      {/if}
       {#if allowed.includes('totp') && hasTotp}<p class="kit-security__text">{ui.t('kit.security.totp_exists')}</p>{/if}
       {#if allowed.includes('passkey') && !passkeysOk}<p class="kit-security__text">{ui.t('kit.passkey.unsupported')}</p>{/if}
     {/if}

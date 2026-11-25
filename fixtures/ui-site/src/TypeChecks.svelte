@@ -4,6 +4,7 @@
   // types.ts, where `@ts-expect-error` can be written.
   import ConfirmDialog from '@fabricatorsltd/tasselli-sveltekit-ui/ConfirmDialog.svelte';
   import DataTable from '@fabricatorsltd/tasselli-sveltekit-ui/DataTable.svelte';
+  import SecurityPanel from '@fabricatorsltd/tasselli-sveltekit-ui/SecurityPanel.svelte';
 
   type Person = { id: string; name: string };
   const rows: Person[] = [{ id: '1', name: 'Ada' }];
@@ -17,3 +18,10 @@
 
 <ConfirmDialog title="Delete?" {action} shiftSkip />
 <ConfirmDialog title="Delete?" {action} typed={{ phrase: 'acme' }} />
+
+<!-- The SecurityPanel snippets see their contexts: a row's label and date, the add starts and the busy flag. -->
+<SecurityPanel>
+  {#snippet empty()}None yet{/snippet}
+  {#snippet factorRow({ label, added })}{label} ({added}){/snippet}
+  {#snippet actions({ addTotp, busy })}<button type="button" aria-disabled={busy || !addTotp} onclick={() => addTotp?.()}>Add</button>{/snippet}
+</SecurityPanel>

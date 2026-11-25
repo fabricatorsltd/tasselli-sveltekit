@@ -229,6 +229,27 @@ export interface SecurityFactor {
   createdAt: string;
 }
 
+/** What the `factorRow` snippet of `SecurityPanel` is given for each method in the list. */
+export interface SecurityFactorContext {
+  factor: SecurityFactor;
+  /** The name to show: the factor's own, or its method's. */
+  label: string;
+  /** The method, in words. */
+  method: string;
+  /** When it was added, formatted in the browser. */
+  added: string;
+}
+
+/** What the `actions` snippet of `SecurityPanel` is given: the ways to add a method the person can use now. */
+export interface SecurityActionsContext {
+  /** Starts adding an authenticator app; `undefined` when it cannot be added (not allowed, or one is set up). */
+  addTotp: (() => void) | undefined;
+  /** Starts adding a passkey; `undefined` when it cannot be added (not allowed, or no WebAuthn here). */
+  addPasskey: (() => void) | undefined;
+  /** A request is running: the starts do nothing until it ends. */
+  busy: boolean;
+}
+
 export interface SecurityPanelProps {
   /** The BFF client. Default: the provider's `client`. */
   client?: CeremonyClient;
@@ -244,6 +265,12 @@ export interface SecurityPanelProps {
   sessions?: boolean;
   /** The level of the section headings, 2 to 5. Default 2. */
   headingLevel?: 2 | 3 | 4 | 5;
+  /** Replaces the line shown when the person has no method in the list. */
+  empty?: Snippet;
+  /** Replaces the name and details of one method in the list; the remove button and its confirmation stay the Kit's. */
+  factorRow?: Snippet<[SecurityFactorContext]>;
+  /** Replaces the buttons that start adding an authenticator app or a passkey. */
+  actions?: Snippet<[SecurityActionsContext]>;
   /** Content after the last section, for example a product's own security rows. */
   extra?: Snippet;
   class?: string;

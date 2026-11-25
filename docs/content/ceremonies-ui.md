@@ -217,6 +217,9 @@ its dialog has closed (the panel is inert while a modal is open).
 | `onChanged(state)` | none | A factor was added or removed, or codes were replaced; the state after it. |
 | `sessions` | `true` | Show the sessions section. |
 | `headingLevel` | `2` | Level of the section headings (2 to 5). |
+| `empty` | none | Snippet that replaces the line shown when the list has no method. |
+| `factorRow(context)` | none | Snippet that replaces the name and details of one method: `{ factor, label, method, added }`. The remove button and its confirmation stay the Kit's. |
+| `actions(context)` | none | Snippet that replaces the buttons that start adding a method: `{ addTotp, addPasskey, busy }`; a start is `undefined` when that method cannot be added now, and does nothing while `busy`. |
 | `extra` | none | Snippet after the last section. |
 
 ## AccessibilityPanel
