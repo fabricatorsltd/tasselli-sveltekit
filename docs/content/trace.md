@@ -23,15 +23,15 @@ sampling. Opt in only behind a proxy you control:
 
 ## Call the backend
 
-`childTraceparent(trace)` returns a `traceparent` with the same trace and a new span for one backend call. Foundation
+`childTraceparent(trace)` returns a `traceparent` with the same trace and a new span for one backend call. Tasselli
 continues a BFF trace only when it trusts the caller: configure the backend with
 `IncomingTraceContext = TraceContextTrust.Trusted` and the trace secret, and send the secret in
-`X-Fabricators-Trace-Secret` (the `TRACE_SECRET` setting). Otherwise Foundation starts its own trace and the ids
+`X-Tasselli-Trace-Secret` (the `TRACE_SECRET` setting). Otherwise Tasselli starts its own trace and the ids
 differ. The Kit transport (a later release) sends both headers; until then the product's own backend client does.
 
 ## Show the right id
 
-Foundation answers with its trace id in `X-Fabricators-TraceId` and in the `traceId` member of error bodies. Once an
+Tasselli answers with its trace id in `X-Tasselli-TraceId` and in the `traceId` member of error bodies. Once an
 answer carried a valid id, set `trace.backendTraceId`; `visibleTraceId(trace)` then returns the backend id, otherwise
 the BFF id. Return it on every response (for example `X-Trace-Id`) and in JSON errors.
 

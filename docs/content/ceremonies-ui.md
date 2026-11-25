@@ -5,7 +5,7 @@
 product concept, no brand and no copy of their own, as the [primitives](ui.md) do: the theme is the same `--kit-*`
 table, the text is the reserved `kit` catalog namespace, and icons and error messages come from the product's
 `UiProvider`. They are written against the presentation client of `@fabricatorsltd/tasselli-sveltekit-presentation/client`
-and Foundation 0.28.0.
+and Tasselli 0.29.0.
 
 ## Give the components a client
 
@@ -199,7 +199,7 @@ app or a passkey, removing a factor, replacing the recovery codes, and ending se
 | --- | --- |
 | Summary | `identity.factors` of the state: password, authenticator, passkey count, recovery codes. `mfa.setupRequired` and `degradedRecovery` show a note. |
 | List | `GET <apiBase>/factors`: `[{ id, name, method, createdAt }]`. A failure says so and offers to try again. |
-| Authenticator app | `/factors/totp/enrollment` (`{ name }`; one-time `{ sharedSecret, provisioningUri, expiresAt }`), `/factors/totp/enrollment/complete` (`{ code }`). Offered when `mfa.allowedFactors` has `totp` and none is set up (Foundation keeps one). |
+| Authenticator app | `/factors/totp/enrollment` (`{ name }`; one-time `{ sharedSecret, provisioningUri, expiresAt }`), `/factors/totp/enrollment/complete` (`{ code }`). Offered when `mfa.allowedFactors` has `totp` and none is set up (Tasselli keeps one). |
 | Passkey | `/factors/passkeys/enrollment` (`{ publicKey, expiresAt }`), `/factors/passkeys/enrollment/complete` (`{ credential, name }`). Offered when allowed and the browser supports WebAuthn; otherwise a line says passkeys are not available here. |
 | Remove | `DELETE`-method `/factors/remove` (`{ factorId }`), behind a confirmation. |
 | Recovery codes | `/factors/recovery-codes` (one-time `{ codes }`), behind a confirmation that warns when codes exist. Needs an authenticator or a passkey. |
@@ -319,14 +319,14 @@ Mount them as the [primitives' tests](ui.md#test-screens-that-use-the-components
 no WebAuthn: stand in for `navigator.credentials` and `window.PublicKeyCredential`, and set `window.isSecureContext`,
 for a passkey test. To check the answers a real BFF gives, wire the presentation client to the handlers of `createBff`
 through an in-memory browser, as the Kit's `ceremonies.node.test.ts` does with the fakes of
-`@fabricatorsltd/tasselli-sveltekit-bff/testing`, or use the contract test against a real Foundation host
+`@fabricatorsltd/tasselli-sveltekit-bff/testing`, or use the contract test against a real Tasselli host
 ([testing](testing.md)). `fixtures/ui-site` drives the real presentation client in Chromium with `page.route` answering
 the `/api` calls: that is where a stacked step-up dialog and a sign-in are proven.
 
 ## Known limits
 
 - Proven in Chromium only, with the BFF's answers staged by `page.route` (and, in unit tests, by the BFF's own handlers
-  over a fake backend). The screens have not been run against a real Foundation host by the contract test, and no real
+  over a fake backend). The screens have not been run against a real Tasselli host by the contract test, and no real
   passkey authenticator or screen reader has been used.
 - No step-up by recovery code or by provider, no login-provider link or unlink, no password change screen, no session list:
   the Kit's BFF has no route (or no read) for them. The screens do not offer what the BFF cannot do.

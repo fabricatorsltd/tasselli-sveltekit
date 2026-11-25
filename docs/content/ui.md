@@ -302,7 +302,7 @@ A failure is never silent. After a skip, the dialog is closed, so:
 
 The same table applies when the action fails from inside the dialog (`onError` is also called, and the message stays in
 the dialog). A step-up refusal is an `AppRequestError` with the code `Bff.StepUpRequired` (409): the BFF's `stepUpWrite`
-answers it for every Foundation refusal (`StepUpRequired`, `ReauthenticationRequired`, `InvalidProof`).
+answers it for every Tasselli refusal (`StepUpRequired`, `ReauthenticationRequired`, `InvalidProof`).
 `isStepUpRequired(error)` reads the code structurally, without importing the presentation package. A step-up handler is
 the plug of [`StepUpDialog`](ceremonies-ui.md#stepupdialog), which registers itself when it is mounted in a provider; your own looks like this:
 

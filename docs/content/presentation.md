@@ -21,7 +21,7 @@ const presentation = presentationFor(settings, [
   order is the product's policy, for example the saved preference before the cookie.
 - Absent, malformed and disallowed values are skipped. When no source offers an allowed value, `baseLocale` and
   `defaultTimeZone` apply and `origin` says `fallback`.
-- The result is always an allowed locale and zone, so it can be forwarded to Foundation as `x-locale` and
+- The result is always an allowed locale and zone, so it can be forwarded to Tasselli as `x-locale` and
   `x-timezone` and written to `<html lang>`.
 
 `settings` is `{ locales, baseLocale, timeZones?, defaultTimeZone? }`; with the Kit configuration use
@@ -48,7 +48,7 @@ throwing.
 
 When `presentation` is omitted, the functions read the source registered with `usePresentation`: on the server a
 reader of the current request, in the browser the page data (see [getting started](getting-started.md)). The source
-is a function, so concurrent server requests never share a zone. Without a source the Foundation defaults apply
+is a function, so concurrent server requests never share a zone. Without a source the Tasselli defaults apply
 (`en-US`, `UTC`); change them with `usePresentation(read, { fallback })`.
 
 A zone unknown to the runtime formats in UTC with a ` UTC` suffix and logs one warning per zone.
@@ -128,7 +128,7 @@ await client.operation('/factors/remove', { factorId }, { method: 'DELETE' });
   none is kept) and keeps the token of the answer's state, which changes on every sign-in and sign-out. The request
   id stays the same while the same call (method, path and body) is retried after a network failure, a cut-off answer
   or a 5xx, so the BFF answers the retry from its receipt: a login step runs again with its held backend id and
-  Foundation replays the first outcome; any other write answers 409 `Bff.OutcomeUnknown` once. A 4xx (that 409
+  Tasselli replays the first outcome; any other write answers 409 `Bff.OutcomeUnknown` once. A 4xx (that 409
   included) or a success ends the id, so the next try is a new call. A 403 `Bff.CsrfRejected` (another tab signed in)
   reads the state again and sends the same call once more.
 

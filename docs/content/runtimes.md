@@ -38,13 +38,14 @@ keep Node built-ins out of a Worker, set both opt-out flags in the Wrangler conf
 `@sveltejs/adapter-cloudflare` adds `nodejs_als` for SvelteKit's own request context; that flag does not enable
 other Node modules.
 
-## Versions of Foundation
+## Versions of Tasselli
 
-Each package declares the Foundation range each concern speaks under `fabricators.foundation`. In this release:
-presentation `>=0.22.0` (`x-locale`, `x-timezone`, `x-resolved-*`), trace `>=0.22.0` (`traceparent`,
-`X-Fabricators-TraceId`, `X-Fabricators-Trace-Secret`), session `>=0.26.0` (`/auth/session/browser/*`, the
-authentication state, login values, the context and continuation cookies) and stepUp `>=0.25.0`
-(`X-Fabricators-Step-Up`; the elevation window needs 0.24.0). The fixtures and tests describe Foundation 0.28.0.
+Each package declares the Tasselli range each concern speaks under `fabricators.tasselli`. In this release:
+presentation `>=0.22.0` (`x-locale`, `x-timezone`, `x-resolved-*`), trace `>=0.29.0` (`traceparent`,
+`X-Tasselli-TraceId`, `X-Tasselli-Trace-Secret`), session `>=0.29.0 <0.30.0` (`/auth/session/browser/*`, the
+authentication state, login values, the `__Host-tasselli-` context and continuation cookies) and stepUp
+`>=0.29.0 <0.30.0` (`X-Tasselli-Step-Up` and the elevation window). Releases before 0.29.0 use the old header and
+cookie names, which the Kit no longer speaks. The fixtures and tests describe Tasselli 0.29.0.
 
 `sealedContext()`, `/context`, `elevation()`, `/ceremonies` and `createBff` run on Workers too, but need a context
 store; 0.1 ships only the Node file store, so on Workers they wait for a shared store. `createBff` loads and

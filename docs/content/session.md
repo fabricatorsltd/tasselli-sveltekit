@@ -2,8 +2,8 @@
 
 `@fabricatorsltd/tasselli-sveltekit-bff/session` binds the browser to the backend, keeps its session, refreshes it,
 signs people in and out and reads the authentication state. `/csrf` proves writes, `/elevation` handles step-up.
-Each concern is a strategy; 0.1 ships the Foundation strategies, written against Foundation 0.28.0 (session routes
-from 0.26.0, the step-up header from 0.25.0). All three subpaths are runtime-neutral; the Foundation session strategy
+Each concern is a strategy; 0.1 ships the Tasselli strategies, written against Tasselli 0.29.0 (the first release
+with the Tasselli header and cookie names). All three subpaths are runtime-neutral; the Tasselli session strategy
 keeps cookies in the sealed context, so it needs a context store.
 
 ## Create the session
@@ -36,7 +36,7 @@ its own routes. The configuration needs the store settings (`sealedContext: true
 | `layer` | required | The context layer from `/context` |
 | `transport` | required | `createTransport` options; the strategy routes are added |
 | `session` | `sealedContext()` | The session strategy |
-| `csrf` | `foundationSession()` | The CSRF strategy (from `/csrf`) |
+| `csrf` | `tasselliSession()` | The CSRF strategy (from `/csrf`) |
 | `onUnauthorized(event, context)` | none | Called when a refresh fails and the session ended, before the Kit answers 401. It can run for an end that is never stored (another process wrote the context first and the request fails with 409 `Bff.ContextConflict`), so keep it free of outside effects |
 | `stateProduct(value)` | the value as it is | Checks the `product` member of the authentication state; `undefined` rejects the answer (502) |
 | `preferredLocale(product)` | none | The saved language from the checked product state: a locale, `null` when unset, `undefined` when not reported. A locale outside the configured ones counts as `null` |
@@ -116,7 +116,7 @@ a refresh; they reach the caller or `/elevation`.
 ## Sign in and out
 
 [The ceremonies](ceremonies.md) call these; a product that runs its own login routes can call them directly with
-the value of a Foundation login answer. Bind first: the anonymous login routes need the client binding and its CSRF
+the value of a Tasselli login answer. Bind first: the anonymous login routes need the client binding and its CSRF
 token, and `readState` no longer binds a visitor without session cookies, so a login without `ensureBinding` would
 start with a 403 `ClientRejected` and a second round trip:
 
@@ -181,25 +181,25 @@ product policy: restrictions, recovery sessions and setup are the product's deci
 
 ### `sealedContext({ cookiePrefix, paths })`
 
-Keeps the Foundation cookies in the sealed context; the browser never sees them, and no browser cookie reaches the
-backend. Default `cookiePrefix` is `__Host-foundation-`.
+Keeps the Tasselli cookies in the sealed context; the browser never sees them, and no browser cookie reaches the
+backend. Default `cookiePrefix` is `__Host-tasselli-`.
 
-- Accepted: `access`, `refresh`, `client`, `context`, `continuation` under the prefix; `__Host-foundation.oidc.*` and
-  `__Host-foundation.external.*`; `.AspNetCore.Correlation.*` and `.AspNetCore.OpenIdConnect.Nonce.*`. Any other
+- Accepted: `access`, `refresh`, `client`, `context`, `continuation` under the prefix; `__Host-tasselli.oidc.*` and
+  `__Host-tasselli.external.*`; `.AspNetCore.Correlation.*` and `.AspNetCore.OpenIdConnect.Nonce.*`. Any other
   Set-Cookie is ignored.
 - Each Set-Cookie is applied on its own, deletions included, on success and error answers. A cookie without `Secure`
   or `HttpOnly`, with `Domain`, a `__Host-` cookie with a path other than `/`, an unreadable expiry or value, or more
   than 40 cookies answers 502 `Bff.InvalidBackendResponse` and leaves the held cookies unchanged.
 - A cookie is sent only to paths under its `Path`.
-- A changed client binding drops the CSRF token and a held step-up proof. Foundation writes the client cookie anew
+- A changed client binding drops the CSRF token and a held step-up proof. Tasselli writes the client cookie anew
   with every grant; only a login rotates the binding in it, so the client cookie of a refresh answer changes nothing.
   The strategy tracks the binding as a random `bindingId`, renewed only on a real change, and `binding()` returns it.
 - While a backend cookie has no expiry (a login with `persistent: false`), the context cookie is a browser-session
   cookie too, so the session ends with the browser.
 - `paths` renames any of `context`, `login`, `refresh`, `logout`, `revokeAll`, `revokeOthers`, `elevate` and
-  `state`; the defaults are the Foundation routes (`foundationSessionPaths`).
+  `state`; the defaults are the Tasselli routes (`tasselliSessionPaths`).
 
-### `foundationSession({ header, maxAgeMs })` (`/csrf`)
+### `tasselliSession({ header, maxAgeMs })` (`/csrf`)
 
 The token of `/context` and of every grant, sent on writes in `X-Session-CSRF` (renamable) and re-minted after
 `maxAgeMs` (25 minutes). A 403 `Authentication.CsrfRejected` rebinds and repeats the write once; a 401 on a
@@ -225,7 +225,7 @@ const result = await steps.stepUpWrite(event, context, '/settings/security', inp
 - `elevation({ header })` (default): a held proof first opens the session's elevation window
   (`/auth/session/browser/elevate`), and the write goes without a proof. An answer that never arrived or a backend 5xx
   is retried once with the same proof; an answer the Kit rejects (no `elevatedUntil`) is not. `ElevationUnavailable`
-  and 429 send the proof in `header` (default `X-Fabricators-Step-Up`) instead, as do `fresh` writes and writes after
+  and 429 send the proof in `header` (default `X-Tasselli-Step-Up`) instead, as do `fresh` writes and writes after
   a route refused an open window. With `header: null` those cases answer 503 `Bff.InvalidConfiguration` and send
   nothing.
 - `proofHeader({ header })`: the proof always goes in `header`; no window.
@@ -262,6 +262,6 @@ accepts an elevation window); `revokeAll` then forgets this session as `endSessi
 
 ## Test it
 
-`/testing` has the Foundation session answers (`foundationSessionResponse`, `foundationSessionErrorResponse`,
-`foundationGrantCookies`, `foundationAuthenticationState`, ...) and `assertSignInIsolation`; see
+`/testing` has the Tasselli session answers (`tasselliSessionResponse`, `tasselliSessionErrorResponse`,
+`tasselliGrantCookies`, `tasselliAuthenticationState`, ...) and `assertSignInIsolation`; see
 [Test product code](testing.md).

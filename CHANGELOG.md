@@ -6,6 +6,37 @@ breaking minor release carries a migration note.
 ## 0.2.0 (unreleased)
 
 
+### Tasselli 0.29 rename (breaking)
+
+Tasselli 0.29.0 renames every brand-bearing wire name at once, with no period that accepts both, so the Kit speaks only
+the new names and needs Tasselli 0.29.0 or later. The Kit's own exports follow: `foundation` becomes `tasselli` in
+every exported name.
+
+| Area | Before | Now |
+| --- | --- | --- |
+| Step-up header | `X-Fabricators-Step-Up` | `X-Tasselli-Step-Up` |
+| Trace headers | `X-Fabricators-TraceId`, `X-Fabricators-Trace-Secret` | `X-Tasselli-TraceId`, `X-Tasselli-Trace-Secret` |
+| Session cookie prefix (`sealedContext({ cookiePrefix })` default) | `__Host-foundation-` | `__Host-tasselli-` |
+| OIDC and external login cookies kept in the context | `__Host-foundation.oidc.*`, `__Host-foundation.external.*` | `__Host-tasselli.oidc.*`, `__Host-tasselli.external.*` |
+| `/elevation` | `foundationStepUpHeader` | `tasselliStepUpHeader` |
+| `/csrf` | `foundationSession`, `FoundationSessionOptions` | `tasselliSession`, `TasselliSessionOptions` |
+| `/session` | `foundationSessionPaths` | `tasselliSessionPaths` |
+| `/transport` | `foundationHeaders` | `tasselliHeaders` |
+| `/ceremonies` | `foundationCeremonies` | `tasselliCeremonies` |
+| `/testing` | `foundationContract` (version `0.28.0`), `foundationErrorBody`, `foundationErrorResponse`, `foundationSuccessResponse`, `foundationSessionResponse`, `foundationSessionErrorResponse`, `foundationSessionErrorStatus`, `foundationCookie`, `foundationCookieDeletion`, `foundationGrantCookies`, `foundationSessionContext`, `foundationSessionGrant`, `foundationSessionInfo`, `foundationLoginSignedIn`, `foundationLoginSecondFactor`, `foundationAuthenticationState` and the types `FoundationErrorBody`, `FoundationErrorInit`, `FoundationSuccessInit`, `FoundationSessionResponseInit`, `FoundationCookieInit`, `FoundationGrantCookiesInit` | the same names with `tasselli` / `Tasselli` (`tasselliContract.version` is `0.29.0`); the fixtures write the new header and cookie names |
+| Wire ranges in `package.json` | `fabricators.foundation`: trace `>=0.22.0`, session `>=0.26.0 <0.29.0`, stepUp `>=0.25.0 <0.29.0` | `fabricators.tasselli`: trace `>=0.29.0`, session `>=0.29.0 <0.30.0`, stepUp `>=0.29.0 <0.30.0`; presentation stays `>=0.22.0` (its headers carry no brand) |
+| Contract test | `contract/foundation-host` on `Fabricators.*` 0.28.0, local feed `FOUNDATION_FEED` | `contract/tasselli-host` on `Tasselli.*` 0.29.0, local feed `TASSELLI_FEED` |
+
+Migration note: upgrade the backend to Tasselli 0.29.0 and the Kit in the same deploy; a Kit on 0.2.0 against a 0.28
+backend, or the reverse, loses the trace id, the step-up proof and the OIDC and external login cookies. Replace each
+`foundation*` / `Foundation*` import from the Kit with its `tasselli*` / `Tasselli*` name. A backend that sets
+`StepUpHeader` to the old value needs `elevation({ header: 'X-Fabricators-Step-Up' })` in the Kit. A backend that
+sets `CookiePrefix` to `__Host-foundation-` keeps browser sessions across the cutover with
+`sealedContext({ cookiePrefix: '__Host-foundation-' })`, but the Kit derives the OIDC and external login cookies it
+keeps from that prefix (`__Host-foundation.oidc.*`), while Tasselli 0.29 always writes `__Host-tasselli.oidc.*` and
+`__Host-tasselli.external.*`: with that pin, OIDC and external logins fail. Pin the old prefix only in a product
+without them. Without a pin, every browser user signs in again after the cutover.
+
 ### @fabricatorsltd/tasselli-sveltekit-presentation
 
 | Subpath | Runtime | Surface |

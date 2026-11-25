@@ -1,6 +1,6 @@
 # @fabricatorsltd/tasselli-sveltekit-bff
 
-Runtime-neutral server core for SvelteKit BFF products on the Fabricators Foundation. This prerelease ships the
+Runtime-neutral server core for SvelteKit BFF products on Tasselli. This prerelease ships the
 configuration, trace, transport, providers, request input, hooks and testing subpaths; the sealed context, session,
 CSRF and step-up strategies follow in a later prerelease.
 
@@ -40,7 +40,7 @@ options)` accepts any other source; a source that throws or returns nothing is a
   `createHandleError()`: trace, 503 on invalid configuration, 421 on a wrong host, presentation, robots policy,
   security headers and the trace id on every response. Guide: docs/content/hooks.md.
 - `createTransport({ config, send, routes, ... }).upstream(event, path, options)`: requests built from scratch,
-  anchored route allowlist, header allowlists both ways, Foundation error envelope, `AppError` and `errorResponse`.
+  anchored route allowlist, header allowlists both ways, Tasselli error envelope, `AppError` and `errorResponse`.
 - `providerRegistry([google(), microsoft()])`: ids for configuration, origins for `csrf.trustedOrigins` and CSP,
   redirect validation.
 - `fromRequestInput`, `requestState`, `quietEvent`: malformed input answers 404, one read per request.
@@ -64,6 +64,6 @@ Hosts add `TraceLocals` to `App.Locals`.
 - `requestEvent(init)`: a SvelteKit request event with an in-memory cookie jar that records writes; `event.fetch`
   throws unless stubbed, because backend calls go through the send port.
 - `fakeSend(respond, { origin })`: a send port answering from a function or a queue; unexpected calls fail.
-- Foundation contract fixtures: `foundationErrorBody`, `foundationErrorResponse`, `foundationSuccessResponse`,
-  `errorType`, `foundationContract`. Product extensions of the error envelope are a parameter (`extension` at the top
+- Tasselli contract fixtures: `tasselliErrorBody`, `tasselliErrorResponse`, `tasselliSuccessResponse`,
+  `errorType`, `tasselliContract`. Product extensions of the error envelope are a parameter (`extension` at the top
   level, `error` inside the error object).

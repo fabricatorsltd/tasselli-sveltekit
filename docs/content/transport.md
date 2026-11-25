@@ -27,7 +27,7 @@ export const transport = createTransport({
 | `routes` | required | Route matchers; anything else answers 404 `Bff.RouteRejected` without reaching the backend |
 | `send` | global `fetch` against the configured backend origin | The send port: `(event) => ({ origin, fetch })`, for example a Workers service or VPC binding |
 | `idempotency.header` | `Idempotency-Key` | The header an idempotent route receives |
-| `headers` | Foundation names | Rename `bffSecret`, `clientIp`, `traceSecret`, `traceparent`, `locale`, `timeZone` |
+| `headers` | Tasselli names | Rename `bffSecret`, `clientIp`, `traceSecret`, `traceparent`, `locale`, `timeZone` |
 | `responseHeaders` | `content-type`, `retry-after`, `content-disposition`, `location`, `server-timing` | Upstream headers passed to the browser; `set-cookie` throws `TypeError` at creation, since backend session cookies never reach the browser |
 | `extraHeaders(event, request)` | none | Product headers (a team or mode header); they cannot replace a Kit header |
 | `presentation(event, settings)` | the chosen language and the resolved zone | What to send as `x-locale` and `x-timezone` |
@@ -80,7 +80,7 @@ Every request carries these headers, plus the headers of Kit strategies (cookies
 | `X-Bff-Client-IP` | `event.getClientAddress()` |
 | `X-Bff-Secret` | the BFF secret |
 | `traceparent` | the request's trace with a new span |
-| `X-Fabricators-Trace-Secret` | the trace secret, when configured |
+| `X-Tasselli-Trace-Secret` | the trace secret, when configured |
 | `x-locale` | the language the person chose, when there is one; without it the backend applies its default, which must then be one of the BFF's locales (or a region of one), or every answer fails as `Bff.InvalidBackendResponse` |
 | `x-timezone` | the zone resolved for the request |
 | `Content-Type` | for a body, or any write to a route not marked `bodyless` |
@@ -108,7 +108,7 @@ Failures throw `AppError` (`code`, `status`, `source`, `retryAfterSeconds`, `par
 | Malformed JSON, a malformed resolved zone, a resolved locale that is neither an allowed locale nor a region of one, or a redirect on a route not marked `redirect` | `Bff.InvalidBackendResponse`, 502 |
 | Network failure, or a timeout before the answer or its body completes | `Bff.BackendUnavailable`, 503 |
 
-A backend error adopts the backend trace id (`X-Fabricators-TraceId`, else the body `traceId`), so the visible id
+A backend error adopts the backend trace id (`X-Tasselli-TraceId`, else the body `traceId`), so the visible id
 matches the backend logs. `Retry-After` on a 429 or 503 becomes `retryAfterSeconds`, capped at 300. Optional
 `params` (at most 8 short strings or finite numbers) are kept for the message.
 

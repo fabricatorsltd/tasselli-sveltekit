@@ -9,7 +9,7 @@ Full usage guide: https://github.com/fabricatorsltd/tasselli-sveltekit/blob/main
 
 Resolves the locale and time zone of one request against the host's allowlists. Sources are read in the order the
 host lists them; the first allowed value wins, separately for locale and zone. The result is always an allowed
-value, so it can be forwarded to Foundation as `x-locale` and `x-timezone`.
+value, so it can be forwarded to Tasselli as `x-locale` and `x-timezone`.
 
 ```ts
 import { presentationFor } from '@fabricatorsltd/tasselli-sveltekit-presentation/presentation';
@@ -41,7 +41,7 @@ import { usePresentation } from '@fabricatorsltd/tasselli-sveltekit-presentation
 usePresentation(() => getRequestEvent().locals.presentation);
 ```
 
-Without a source the Foundation defaults apply (`en-US`, `UTC`); `usePresentation(read, { fallback })` changes them.
+Without a source the Tasselli defaults apply (`en-US`, `UTC`); `usePresentation(read, { fallback })` changes them.
 
 ## `/locale`
 

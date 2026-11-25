@@ -1,7 +1,7 @@
-# Build a SvelteKit product on Foundation
+# Build a SvelteKit product on Tasselli
 
-Tasselli (the Kit) is a family of SvelteKit packages for browser products whose backend runs on the .NET Fabricators
-Foundation. It gives the frontend server the behavior every such product needs: per-request configuration, trace
+Tasselli (the Kit) is a family of SvelteKit packages for browser products whose backend runs on the Tasselli
+.NET packages. It gives the frontend server the behavior every such product needs: per-request configuration, trace
 propagation, request presentation (locale and time zone), the BFF transport, the sealed context, sessions and
 step-up. The product keeps its domain: tenants, roles, navigation, branding and product routes reach the Kit through
 options and callbacks.
@@ -23,7 +23,7 @@ options and callbacks.
 - SEO checks: [prove the policy, the crawler rules and the Core Web Vitals budgets on a built app](seo-checks.md).
 - UI primitives: [dialog, confirmation with shift to skip, field, table, toast, select and notice, themed with CSS custom properties](ui.md).
 - Sign-in and security screens: [step-up dialog, sign-in flow, security panel and accessibility panel on the BFF ceremonies](ceremonies-ui.md).
-- Unit tests: [fake request events, the send port and Foundation answers](testing.md).
+- Unit tests: [fake request events, the send port and Tasselli answers](testing.md).
 - Development: [harden the dev server and keep one instance per checkout](development.md).
 - Deployment target: [run on Node or on Cloudflare Workers](runtimes.md).
 

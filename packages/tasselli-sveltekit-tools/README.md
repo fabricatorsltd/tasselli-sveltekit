@@ -1,6 +1,6 @@
 # @fabricatorsltd/tasselli-sveltekit-tools
 
-Build-time tools for SvelteKit products on the Fabricators Foundation. Install as a dev dependency; it never ships
+Build-time tools for SvelteKit products on Tasselli. Install as a dev dependency; it never ships
 in the deployed app.
 
 Full usage guide: https://github.com/fabricatorsltd/tasselli-sveltekit/blob/main/docs/content/catalogs.md

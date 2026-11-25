@@ -1,10 +1,10 @@
 # Serve the login and security ceremonies
 
-`@fabricatorsltd/tasselli-sveltekit-bff/ceremonies` turns the Foundation identity routes into BFF operations the
+`@fabricatorsltd/tasselli-sveltekit-bff/ceremonies` turns the Tasselli identity routes into BFF operations the
 browser calls: password, second-factor, passkey, email-link and OIDC login, password reset and change, step-up,
 factor enrollment and removal, recovery codes and the session functions. Each operation admits the browser write,
 keeps a receipt of it, adds what only the BFF holds (backend request ids, the login continuation, challenge ids,
-step-up proofs) and answers `{ state, value }`. Written against Foundation 0.28.0. Workers-safe, but it needs a
+step-up proofs) and answers `{ state, value }`. Written against Tasselli 0.29.0. Workers-safe, but it needs a
 context store, as [`/session`](session.md) does.
 
 ## Compose the BFF: `createBff`
@@ -28,7 +28,7 @@ export const bff = createBff({
   product: productContext, // from defineProductContext
   providers: [google()],
   returnTarget: (view) => (knownViews.has(view) ? view : undefined),
-  ceremonies: ceremonyTable({ enable: [...] }), // default: every Foundation ceremony
+  ceremonies: ceremonyTable({ enable: [...] }), // default: every Tasselli ceremony
   oidc: { returnPath: '/login/oidc' },
 });
 ```
@@ -37,10 +37,10 @@ export const bff = createBff({
 | --- | --- | --- |
 | `config`, `store`, `product`, `lifetimeMs` | `createContextLayer` | `config` and `store` required |
 | `routes`, `send`, `idempotency`, `headers`, `responseHeaders`, `extraHeaders`, `presentation`, `timeoutMs` | the transport of `createSession` | no product routes |
-| `session`, `csrf`, `onUnauthorized`, `stateProduct`, `preferredLocale` | `createSession` | `sealedContext()`, `foundationSession()` |
+| `session`, `csrf`, `onUnauthorized`, `stateProduct`, `preferredLocale` | `createSession` | `sealedContext()`, `tasselliSession()` |
 | `stepUp: { strategy, proofLifetimeMs }`, `returnTarget` | `createElevation` | `elevation()`, 60 seconds |
 | `providers` | a provider registry (an array or a `providerRegistry`) | none |
-| `ceremonies`, `oidc`, `receipts` | `createCeremonies` (`ceremonies` is the table) | every Foundation ceremony |
+| `ceremonies`, `oidc`, `receipts` | `createCeremonies` (`ceremonies` is the table) | every Tasselli ceremony |
 | `clientHeaders: { csrf, requestId }` | `admitWrite` and the operations | `X-App-CSRF`, `X-App-Request-ID` |
 
 It returns `config`, `layer`, `session`, `transport`, `elevation`, `ceremonies` and `providers`, plus the handlers
@@ -108,7 +108,7 @@ guesses), and lives 10 minutes (at most 32 per browser; `receipts: { lifetimeMs,
 - The same id with another path or body answers 409 `Bff.RequestConflict`.
 - The receipt is stored as unknown before the backend is called. A retry while it is unknown (the BFF stopped or the
   backend failed with a 5xx) of a login step that still holds its backend request id runs the step again with that
-  id: Foundation answers a repeated step id with the outcome of the first send, so nothing happens twice. Any other
+  id: Tasselli answers a repeated step id with the outcome of the first send, so nothing happens twice. Any other
   retry while it is unknown answers 409 `Bff.OutcomeUnknown`: the write may have happened, so the browser reads the
   state instead of repeating it. The presentation client keeps the request id after a 5xx, so a retried login runs
   its step again and another write answers `Bff.OutcomeUnknown` once; after that 409 the client starts a new call,
@@ -129,7 +129,7 @@ after a ceremony start (a challenge, an enrollment begin, an OIDC begin). `value
 needs: never a proof, a continuation, a challenge id, a backend CSRF token or a cookie. Errors are the Kit envelope
 of [`errorResponse`](transport.md#errors).
 
-## The Foundation table
+## The Tasselli table
 
 | Operation | Upstream | Browser fields | Notes |
 | --- | --- | --- | --- |
@@ -138,7 +138,7 @@ of [`errorResponse`](transport.md#errors).
 | `/login/second-factor/passkey` | POST `login/browser/second-factor/passkey` | none | start; value `{ publicKey, expiresAt }` |
 | `/login/second-factor/passkey/complete` | POST `.../passkey/complete` | `credential`, `loginInformation?` | single-use challenge |
 | `/login/passkey` | POST `passkey-login/browser/begin` | none | start; value `{ publicKey, expiresAt }` |
-| `/login/passkey/complete` | POST `passkey-login/browser/complete` | `credential`, `loginInformation?` | never resent (Foundation answers 400 `InvalidProof` to a repeat) |
+| `/login/passkey/complete` | POST `passkey-login/browser/complete` | `credential`, `loginInformation?` | never resent (Tasselli answers 400 `InvalidProof` to a repeat) |
 | `/login/email-link` | POST `login/browser/email-link` | `login` | |
 | `/login/email-link/complete` | POST `.../email-link/complete` | `token`, `persistent?`, `context?`, `loginInformation?` | login step |
 | `/login/oidc/complete` | POST `login/browser/oidc/complete` | `persistent?`, `context?`, `loginInformation?` | login step |
@@ -165,15 +165,15 @@ Upstream paths are under `/auth/identity/`. `credential` is the WebAuthn respons
 
 - Each login step sends a 43-character backend `requestId`, held in `context.loginStep` (5 minutes) apart from the
   legacy `loginRetry` of `completeSession`. It is kept, and checkpointed before the send, while the same step is
-  repeated (same operation and body): after a 5xx, a lost answer or 409 `Authentication.Conflict` Foundation then
+  repeated (same operation and body): after a 5xx, a lost answer or 409 `Authentication.Conflict` Tasselli then
   replays the same outcome. Any other 4xx ends it. A sign-in, a second-factor answer, `cancel` and every end of a
   session drop it. A held step does not stop `readState` or `call` from refreshing a lapsed session.
-- A passkey login completion gets a new id each time and its challenge is spent before the send (Foundation answers a
+- A passkey login completion gets a new id each time and its challenge is spent before the send (Tasselli answers a
   repeat with 400 `InvalidProof`). A second-factor passkey completion keeps its challenge with its step id until a
-  success or a refusal, because Foundation replays continuation and request id before it checks the challenge.
+  success or a refusal, because Tasselli replays continuation and request id before it checks the challenge.
 - A second factor sends the continuation of the pending login (`context.pending`, `kind: 'second-factor'`); without
   one it answers 409 `Bff.FlowExpired` and sends nothing. 403 `Authentication.AccountBlocked` ends the pending login.
-  So does 400 `Authentication.InvalidProof` on a repeated step (the same held step id): Foundation replays a spent
+  So does 400 `Authentication.InvalidProof` on a repeated step (the same held step id): Tasselli replays a spent
   continuation only within its retry window (30 seconds by default), so a later repeat finds it spent; the state then
   reads `anonymous` with `flowError: 'Authentication.InvalidProof'` and the login starts over. A first wrong code
   keeps the pending login.
@@ -186,7 +186,7 @@ Upstream paths are under `/auth/identity/`. `credential` is the WebAuthn respons
 A start keeps its challenge id in `context.enrollment` (at most 15 minutes) and its completion sends it; a held
 challenge of another kind, or none, answers 409 `Bff.ChallengeExpired`. Step-up completions and password
 reauthentication hand the proof to `elevation.holdProof`: it never reaches the browser. Writes marked with a proof go
-through `elevation.stepUpWrite` with `fresh: true`, so a held proof travels once in the step-up header (Foundation
+through `elevation.stepUpWrite` with `fresh: true`, so a held proof travels once in the step-up header (Tasselli
 accepts no elevation window for enrollment, removal, recovery codes or revocation). An enrollment sends it at begin
 only; its completion sends none.
 
@@ -215,7 +215,7 @@ const ceremonies = ceremonyTable({
 });
 ```
 
-`enable` keeps a subset of `foundationCeremonies`; `entries` adds product entries or replaces one of the same path.
+`enable` keeps a subset of `tasselliCeremonies`; `entries` adds product entries or replaces one of the same path.
 Their upstream routes are derived from the entries (`table.routes`); `createBff` registers them, and a product that
 calls `createSession` itself adds them to its transport routes. Every entry is checked at construction and a
 malformed one throws `TypeError`.
