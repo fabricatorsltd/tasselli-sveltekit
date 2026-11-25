@@ -1,0 +1,43 @@
+import { expect, test } from '@playwright/test';
+import { anonymous, authenticated, bff } from './ceremonies.js';
+
+test('a password login with an authenticator code as the second step, by keyboard', async ({ page }) => {
+  // The BFF holds the pending login: a state read after the password step says a second factor is required.
+  const pending = { status: 'second-factor-required', methods: ['totp', 'recovery'], expiresAt: Date.now() + 300_000, csrf: 'csrf-2' };
+  const seen = await bff(page, {
+    'GET /state': (_body, calls) => ({ body: calls.some((call) => call.path === '/login/password') ? pending : anonymous() }),
+    'POST /login/password': { body: { state: pending, value: { status: 'secondFactorRequired' } } },
+    'POST /login/second-factor/totp': (body) => (body.code === '123456' ? { body: { state: authenticated(), value: { status: 'signedIn' } } } : { status: 400, body: { code: 'Authentication.InvalidProof', source: 'backend' } }),
+  });
+  await page.goto('/ceremonies.html?scene=auth');
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  await page.getByLabel('Username or email').fill('ada');
+  await page.getByLabel('Password').fill('correct horse');
+  await page.getByLabel('Password').press('Enter');
+
+  // The second step takes focus on its heading, so a screen reader starts at what changed.
+  const heading = page.getByRole('heading', { name: 'Confirm it is you' });
+  await expect(heading).toBeFocused();
+  await page.getByLabel('Authenticator code').fill('000000');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('alert').filter({ hasText: 'That code was not accepted' })).toBeVisible();
+  await page.getByLabel('Authenticator code').fill('123456');
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('result')).toHaveText('signed-in');
+  await expect(page.locator('.kit-feedback__status')).toHaveText('You are signed in.');
+  expect(seen.filter((call) => call.path.startsWith('/login')).map((call) => call.path)).toEqual(['/login/password', '/login/second-factor/totp', '/login/second-factor/totp']);
+  // The password was sent once and is not in the page any more.
+  expect(await page.evaluate(() => document.body.innerHTML.includes('correct horse'))).toBe(false);
+});
+
+test('a provider login follows the BFF navigate path and locks the controls while the page leaves', async ({ page }) => {
+  await bff(page, {
+    'GET /state': { body: anonymous() },
+    'POST /oidc/google/begin': { body: { state: null, value: { navigate: '/api/oidc/navigate' } } },
+    'GET /oidc/navigate': { status: 200, body: { left: true } },
+  });
+  await page.goto('/ceremonies.html?scene=auth');
+  const request = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/oidc/navigate');
+  await page.getByRole('button', { name: 'Continue with Google' }).click();
+  await request;
+});

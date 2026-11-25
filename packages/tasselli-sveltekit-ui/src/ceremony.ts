@@ -54,6 +54,7 @@ const codeMessages: Readonly<Record<string, KitMessageKey>> = {
   'Authentication.InvalidProof': 'kit.error.invalid_proof',
   'Authentication.AttemptsExceeded': 'kit.error.too_many_attempts',
   'Authentication.AccountBlocked': 'kit.error.account_blocked',
+  'Authentication.AccountNotLinked': 'kit.error.account_not_linked',
   'Authentication.FactorAlreadyExists': 'kit.error.factor_exists',
   'Bff.FlowExpired': 'kit.error.flow_expired',
   'Bff.ChallengeExpired': 'kit.error.flow_expired',

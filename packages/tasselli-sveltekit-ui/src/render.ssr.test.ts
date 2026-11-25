@@ -6,6 +6,7 @@ import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import ConfirmDialog from './ConfirmDialog.svelte';
 import DataTable from './DataTable.svelte';
+import AuthFlow from './AuthFlow.svelte';
 import Dialog from './Dialog.svelte';
 import Field from './Field.svelte';
 import Notice from './Notice.svelte';
@@ -69,6 +70,21 @@ describe('server rendering', () => {
     expect(body).toContain('role="alert"');
     expect(body).toContain('role="status"');
     expect(body).not.toMatch(/<dialog[^>]*\sopen/);
+  });
+
+  it('renders AuthFlow for the server: the screen of the given state, no passkey button, no second step clock', () => {
+    const login = render(AuthFlow, { props: { initialState: { status: 'anonymous', csrf: 'c' }, providers: ['google'] } }).body;
+    expect(login).toContain('<h1');
+    expect(login).toContain('Sign in');
+    expect(login).toMatch(/<label[^>]*for="[^"]+"[^>]*>Username or email/);
+    expect(login).toContain('Continue with google');
+    expect(login).not.toContain('Sign in with a passkey');
+    expect(login).toContain('role="alert"');
+    const second = render(AuthFlow, { props: { initialState: { status: 'second-factor-required', csrf: 'c', methods: ['totp', 'recovery'], expiresAt: Date.now() + 60_000 } } }).body;
+    expect(second).toContain('Confirm it is you');
+    expect(second).toContain('Authenticator code');
+    expect(second).not.toContain('Valid until');
+    expect(render(AuthFlow, { props: { initialState: { status: 'unavailable', csrf: 'c', error: { code: 'x', status: 503 } } } }).body).toContain('Sign-in is not available right now.');
   });
 
   it('renders under a provider with the product copy', () => {

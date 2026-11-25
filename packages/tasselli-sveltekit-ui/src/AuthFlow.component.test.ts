@@ -1,0 +1,425 @@
+import { createRawSnippet } from 'svelte';
+import { render, screen, waitFor, within } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import AuthHost from '../test/AuthHost.svelte';
+import { anonymous, authenticated, failure, fakeClient, secondFactor, type FakeClient } from '../test/fixtures.js';
+import type { AuthFlowProps } from './props.js';
+
+const signedIn = { state: authenticated(), value: { status: 'signedIn' } };
+const heading = () => screen.getByRole('heading');
+const alertText = () => screen.getAllByRole('alert').map((element) => element.textContent).join('');
+const status = () => [...document.querySelectorAll('.kit-feedback__status')].map((element) => element.textContent).join('');
+
+function mount(client: FakeClient, flow: AuthFlowProps = {}, extra: { mode?: string; token?: string; config?: Record<string, unknown> } = {}) {
+  render(AuthHost, { props: { config: { client, ...extra.config }, flow, mode: extra.mode as never, token: extra.token } });
+  return userEvent.setup();
+}
+
+function stubPasskeys(get: () => Promise<unknown> = async () => ({ toJSON: () => ({ id: 'cred' }) })) {
+  Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true });
+  Object.defineProperty(window, 'PublicKeyCredential', { configurable: true, value: class {} });
+  Object.defineProperty(navigator, 'credentials', { configurable: true, value: { get } });
+}
+
+afterEach(() => {
+  Reflect.deleteProperty(window, 'PublicKeyCredential');
+  Reflect.deleteProperty(window, 'isSecureContext');
+  Reflect.deleteProperty(navigator, 'credentials');
+});
+
+describe('AuthFlow: password login', () => {
+  it('shows the sign-in screen with labelled fields and does not take focus on load', () => {
+    mount(fakeClient());
+    expect(heading().textContent).toBe('Sign in');
+    expect(heading().tagName).toBe('H1');
+    expect(screen.getByLabelText('Username or email')).toBeTruthy();
+    expect((screen.getByLabelText('Password') as HTMLInputElement).type).toBe('password');
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('signs in, clears the password and tells the product', async () => {
+    const client = fakeClient({ '/login/password': signedIn });
+    const onSignedIn = vi.fn();
+    const user = mount(client, { onSignedIn });
+    await user.type(screen.getByLabelText('Username or email'), 'ada');
+    await user.type(screen.getByLabelText('Password'), 'correct horse{Enter}');
+    await waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1));
+    expect(onSignedIn.mock.calls[0]![0].status).toBe('authenticated');
+    expect(client.calls).toEqual([{ path: '/login/password', body: { login: 'ada', password: 'correct horse' }, method: 'POST' }]);
+    await waitFor(() => expect(status()).toBe('You are signed in.'));
+    expect(screen.queryByLabelText('Password')).toBeNull();
+  });
+
+  it('marks empty fields beside them and sends nothing', async () => {
+    const client = fakeClient({ '/login/password': signedIn });
+    const user = mount(client);
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(screen.getAllByText('Fill in this field.')).toHaveLength(2);
+    expect(screen.getByLabelText('Username or email').getAttribute('aria-invalid')).toBe('true');
+    expect(client.calls).toEqual([]);
+  });
+
+  it('keeps the person typing after a refusal: the name stays, the password goes, the reason is announced', async () => {
+    const client = fakeClient({ '/login/password': () => Promise.reject(failure('Authentication.InvalidCredentials', { traceId: 'b'.repeat(32) })) });
+    const user = mount(client);
+    await user.type(screen.getByLabelText('Username or email'), 'ada');
+    await user.type(screen.getByLabelText('Password'), 'nope{Enter}');
+    await waitFor(() => expect(alertText()).toContain('The sign-in details are not right'));
+    expect((screen.getByLabelText('Username or email') as HTMLInputElement).value).toBe('ada');
+    expect((screen.getByLabelText('Password') as HTMLInputElement).value).toBe('');
+    expect(screen.getByText('b'.repeat(32))).toBeTruthy();
+  });
+
+  it('maps a failure through the product callback before the Kit words', async () => {
+    const client = fakeClient({ '/login/password': () => Promise.reject(failure('Authentication.InvalidCredentials')) });
+    const user = mount(client, {}, { config: { errorMessage: (error: { code?: string }) => (error.code === 'Authentication.InvalidCredentials' ? 'Wrong details, friend.' : undefined) } });
+    await user.type(screen.getByLabelText('Username or email'), 'a');
+    await user.type(screen.getByLabelText('Password'), 'b{Enter}');
+    await waitFor(() => expect(alertText()).toBe('Wrong details, friend.'));
+  });
+
+  it('reports an account that is not linked and hands the product its handle', async () => {
+    const params = { registration: 'handle', registrationExpiresAt: 5 };
+    const client = fakeClient({ '/login/password': () => Promise.reject(failure('Authentication.AccountNotLinked', { params })) });
+    const onAccountNotLinked = vi.fn();
+    const user = mount(client, { onAccountNotLinked });
+    await user.type(screen.getByLabelText('Username or email'), 'a');
+    await user.type(screen.getByLabelText('Password'), 'b{Enter}');
+    await waitFor(() => expect(onAccountNotLinked).toHaveBeenCalledWith(params));
+    expect(alertText()).toContain('No account is linked');
+  });
+
+  it('answers a state that is unavailable and does not send', async () => {
+    const client = fakeClient({ '/login/password': signedIn }, { status: 'unavailable', csrf: 'c', error: { code: 'Bff.BackendUnavailable', status: 503 } });
+    const user = mount(client);
+    await waitFor(() => expect(alertText()).toBe('Sign-in is not available right now. Try again later.'));
+    await user.type(screen.getByLabelText('Username or email'), 'a');
+    await user.type(screen.getByLabelText('Password'), 'b{Enter}');
+    expect(client.calls).toEqual([]);
+  });
+
+  it('shows no sign-in form to someone already signed in', () => {
+    mount(fakeClient({}, authenticated()), { initialState: authenticated() });
+    expect(status()).toBe('You are signed in.');
+    expect(screen.queryByLabelText('Password')).toBeNull();
+  });
+
+  it('takes the heading level and the product header and footer snippets', () => {
+    const snippet = (text: string) => createRawSnippet<[{ title: string }]>((context) => ({ render: () => `<p data-testid="${text}">${text}:${context().title}</p>` }));
+    mount(fakeClient(), { headingLevel: 2, header: snippet('header') as never, footer: snippet('footer') as never });
+    expect(heading().tagName).toBe('H2');
+    expect(screen.getByTestId('header').textContent).toBe('header:Sign in');
+    expect(screen.getByTestId('footer').textContent).toBe('footer:Sign in');
+  });
+
+  it('keeps its live regions mounted', () => {
+    mount(fakeClient());
+    expect(screen.getAllByRole('alert').length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('status').length).toBeGreaterThan(0);
+  });
+});
+
+describe('AuthFlow: the second factor', () => {
+  const login = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.type(screen.getByLabelText('Username or email'), 'ada');
+    await user.type(screen.getByLabelText('Password'), 'pw{Enter}');
+  };
+
+  it('moves to the second step, names it, offers the methods and runs a code', async () => {
+    const client = fakeClient({
+      '/login/password': { state: secondFactor(['totp', 'recovery']), value: { status: 'secondFactorRequired' } },
+      '/login/second-factor/totp': signedIn,
+    });
+    const onSignedIn = vi.fn();
+    const user = mount(client, { onSignedIn });
+    await login(user);
+    await waitFor(() => expect(heading().textContent).toBe('Confirm it is you'));
+    await waitFor(() => expect(document.activeElement).toBe(heading()));
+    const group = screen.getByRole('group', { name: 'Second step' });
+    expect(within(group).getAllByRole('radio').map((radio) => radio.closest('label')?.textContent?.trim())).toEqual(['Authenticator app', 'Recovery code']);
+    expect(screen.getByText(/^Valid until /)).toBeTruthy();
+    await user.type(screen.getByLabelText('Authenticator code'), '123456{Enter}');
+    await waitFor(() => expect(onSignedIn).toHaveBeenCalled());
+    expect(client.calls.at(-1)).toEqual({ path: '/login/second-factor/totp', body: { code: '123456' }, method: 'POST' });
+  });
+
+  it('runs a recovery code through its own operation', async () => {
+    const client = fakeClient({ '/login/password': { state: secondFactor(['totp', 'recovery']) }, '/login/second-factor/recovery': signedIn });
+    const user = mount(client);
+    await login(user);
+    await user.click(await screen.findByRole('radio', { name: 'Recovery code' }));
+    await user.type(screen.getByRole('textbox', { name: 'Recovery code' }), 'abcd-efgh{Enter}');
+    await waitFor(() => expect(client.count('/login/second-factor/recovery')).toBe(1));
+    expect(client.calls.at(-1)!.body).toEqual({ code: 'abcd-efgh' });
+  });
+
+  it('keeps the screen after a wrong code, clears the field and says why', async () => {
+    const client = fakeClient({ '/login/password': { state: secondFactor(['totp']) }, '/login/second-factor/totp': () => Promise.reject(failure('Authentication.InvalidProof')) });
+    const user = mount(client);
+    await login(user);
+    const field = await screen.findByLabelText('Authenticator code');
+    await user.type(field, '000000{Enter}');
+    await waitFor(() => expect(alertText()).toContain('That code was not accepted'));
+    expect(heading().textContent).toBe('Confirm it is you');
+    expect((field as HTMLInputElement).value).toBe('');
+  });
+
+  it('goes back to sign-in when the second step ended on the server, keeping the reason', async () => {
+    const client = fakeClient({ '/login/password': { state: secondFactor(['totp']) }, '/login/second-factor/totp': () => Promise.reject(failure('Authentication.InvalidProof')) });
+    const user = mount(client);
+    await login(user);
+    const field = await screen.findByLabelText('Authenticator code');
+    // The BFF ended the login (a repeated step): the state read after the failure says anonymous.
+    client.setState(anonymous({ flowError: 'Authentication.InvalidProof' }));
+    await user.type(field, '000000{Enter}');
+    await waitFor(() => expect(heading().textContent).toBe('Sign in'));
+    expect(alertText()).toContain('That code was not accepted');
+  });
+
+  it('lapses: says so and starts again with a cancel', async () => {
+    const client = fakeClient({ '/login/password': { state: secondFactor(['totp'], Date.now() + 40) }, '/cancel': { state: anonymous() } });
+    const user = mount(client);
+    await login(user);
+    await waitFor(() => expect(alertText()).toBe('This sign-in expired. Start again.'));
+    await user.click(screen.getByRole('button', { name: 'Start again' }));
+    await waitFor(() => expect(heading().textContent).toBe('Sign in'));
+    expect(client.count('/cancel')).toBe(1);
+  });
+
+  it('cancels the login on request', async () => {
+    const client = fakeClient({ '/login/password': { state: secondFactor(['totp']) }, '/cancel': { state: anonymous() } });
+    const user = mount(client);
+    await login(user);
+    await user.click(await screen.findByRole('button', { name: 'Cancel sign-in' }));
+    await waitFor(() => expect(heading().textContent).toBe('Sign in'));
+  });
+
+  it('returns to sign-in with a message when the continuation is gone', async () => {
+    const client = fakeClient({ '/login/password': { state: secondFactor(['totp']) }, '/login/second-factor/totp': () => Promise.reject(failure('Bff.FlowExpired', { status: 409 })) });
+    const user = mount(client);
+    await login(user);
+    client.setState(anonymous());
+    await user.type(await screen.findByLabelText('Authenticator code'), '1{Enter}');
+    await waitFor(() => expect(heading().textContent).toBe('Sign in'));
+    expect(alertText()).toContain('This step expired');
+  });
+
+  it('runs a passkey as the second step through the browser', async () => {
+    const get = vi.fn(async () => ({ toJSON: () => ({ id: 'cred' }) }));
+    stubPasskeys(get);
+    const client = fakeClient({
+      '/login/password': { state: secondFactor(['passkey', 'recovery']) },
+      '/login/second-factor/passkey': { state: null, value: { publicKey: { challenge: 'AQ' }, expiresAt: 'x' } },
+      '/login/second-factor/passkey/complete': signedIn,
+    });
+    const user = mount(client);
+    await login(user);
+    expect(await screen.findByText('Use your passkey when the browser asks.')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Use a passkey' }));
+    await waitFor(() => expect(client.count('/login/second-factor/passkey/complete')).toBe(1));
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(client.calls.at(-1)!.body).toEqual({ credential: { id: 'cred' } });
+  });
+
+  it('offers the second step a browser cannot run only as what it can', async () => {
+    const client = fakeClient({ '/login/password': { state: secondFactor(['passkey']) } });
+    const user = mount(client);
+    await login(user);
+    expect(await screen.findByText('None of the second steps this account asks for can be used in this browser.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Cancel sign-in' })).toBeTruthy();
+  });
+});
+
+describe('AuthFlow: passkey login', () => {
+  it('shows the button only where WebAuthn works', () => {
+    mount(fakeClient());
+    expect(screen.queryByRole('button', { name: 'Sign in with a passkey' })).toBeNull();
+  });
+
+  it('runs the ceremony and signs in', async () => {
+    stubPasskeys();
+    const client = fakeClient({ '/login/passkey': { state: null, value: { publicKey: { challenge: 'AQ' }, expiresAt: 'x' } }, '/login/passkey/complete': signedIn });
+    const onSignedIn = vi.fn();
+    const user = mount(client, { onSignedIn });
+    await user.click(await screen.findByRole('button', { name: 'Sign in with a passkey' }));
+    await waitFor(() => expect(onSignedIn).toHaveBeenCalled());
+    expect(client.calls.map((call) => call.path)).toEqual(['/login/passkey', '/login/passkey/complete']);
+  });
+
+  it('says when the browser cancels it and can be tried again', async () => {
+    stubPasskeys(async () => Promise.reject(new DOMException('no', 'NotAllowedError')));
+    const client = fakeClient({ '/login/passkey': { state: null, value: { publicKey: { challenge: 'AQ' } } } });
+    const user = mount(client);
+    await user.click(await screen.findByRole('button', { name: 'Sign in with a passkey' }));
+    await waitFor(() => expect(alertText()).toBe('The passkey request was cancelled or timed out.'));
+    await user.click(screen.getByRole('button', { name: 'Sign in with a passkey' }));
+    await waitFor(() => expect(client.count('/login/passkey')).toBe(2));
+  });
+
+  it('can be turned off', () => {
+    stubPasskeys();
+    mount(fakeClient(), { passkeys: false });
+    expect(screen.queryByRole('button', { name: 'Sign in with a passkey' })).toBeNull();
+  });
+});
+
+describe('AuthFlow: email link', () => {
+  it('requests a link, says so without revealing the account, and offers the code screen', async () => {
+    const client = fakeClient({ '/login/email-link': { state: null } });
+    const user = mount(client);
+    await user.click(screen.getByRole('button', { name: 'Email me a sign-in link' }));
+    await waitFor(() => expect(heading().textContent).toBe('Sign in with an email link'));
+    expect(screen.getByTestId('mode').textContent).toBe('email-link');
+    await waitFor(() => expect(document.activeElement).toBe(heading()));
+    await user.type(screen.getByLabelText('Username or email'), 'ada{Enter}');
+    await waitFor(() => expect(status()).toContain('If an account matches, an email is on its way.'));
+    expect(client.calls[0]).toEqual({ path: '/login/email-link', body: { login: 'ada' }, method: 'POST' });
+    await user.click(screen.getByRole('button', { name: 'I have a code' }));
+    expect(heading().textContent).toBe('Enter your code');
+    expect(screen.getByTestId('mode').textContent).toBe('email-link-complete');
+  });
+
+  it('completes with the code of the link, prefilled by the product, and signs in', async () => {
+    const client = fakeClient({ '/login/email-link/complete': signedIn });
+    const onSignedIn = vi.fn();
+    const user = mount(client, { onSignedIn }, { mode: 'email-link-complete', token: ' tok-123 ' });
+    expect((screen.getByLabelText('Code from the email') as HTMLInputElement).value).toBe(' tok-123 ');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await waitFor(() => expect(onSignedIn).toHaveBeenCalled());
+    expect(client.calls[0]!.body).toEqual({ token: 'tok-123' });
+    expect(screen.getByTestId('token').textContent).toBe('');
+  });
+
+  it('goes to a second step when the login asks for one', async () => {
+    const client = fakeClient({ '/login/email-link/complete': { state: secondFactor(['totp']) } });
+    const user = mount(client, {}, { mode: 'email-link-complete', token: 'tok' });
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await waitFor(() => expect(heading().textContent).toBe('Confirm it is you'));
+  });
+
+  it('can be turned off', () => {
+    mount(fakeClient(), { emailLink: false });
+    expect(screen.queryByRole('button', { name: 'Email me a sign-in link' })).toBeNull();
+  });
+});
+
+describe('AuthFlow: password reset', () => {
+  it('requests, then completes with the policy rule as a hint, and says it is done', async () => {
+    const client = fakeClient(
+      { '/password-reset/request': { state: null }, '/password-reset/complete': { state: anonymous() } },
+      anonymous(),
+      { '/api/password-policy': { state: null, value: { minimumLength: 12, maximumLength: 128, minimumLengthWithSecondFactor: 8 } } },
+    );
+    const user = mount(client);
+    await user.click(screen.getByRole('button', { name: 'Forgot your password?' }));
+    expect(heading().textContent).toBe('Reset your password');
+    await user.type(screen.getByLabelText('Username or email'), 'ada@example.com{Enter}');
+    await waitFor(() => expect(status()).toContain('If an account matches, instructions are on their way.'));
+    await user.click(screen.getByRole('button', { name: 'I have a code' }));
+    expect(heading().textContent).toBe('Choose a new password');
+    await waitFor(() => expect(screen.getByText('At least 12 characters, at most 128.')).toBeTruthy());
+    expect(client.reads).toEqual(['/api/password-policy']);
+    await user.type(screen.getByLabelText('Code from the email'), 'abc');
+    await user.type(screen.getByLabelText('New password'), 'a very long phrase{Enter}');
+    await waitFor(() => expect(status()).toContain('Your password was changed.'));
+    expect(client.calls.at(-1)).toEqual({ path: '/password-reset/complete', body: { token: 'abc', newPassword: 'a very long phrase' }, method: 'POST' });
+    await user.click(screen.getByRole('button', { name: 'Back to sign in' }));
+    expect(heading().textContent).toBe('Sign in');
+  });
+
+  it('works without the policy read and shows a refused code', async () => {
+    const client = fakeClient({ '/password-reset/complete': () => Promise.reject(failure('Authentication.InvalidProof')) });
+    const user = mount(client, {}, { mode: 'reset-complete', token: 'old' });
+    await user.type(screen.getByLabelText('New password'), 'whatever long enough{Enter}');
+    await waitFor(() => expect(alertText()).toContain('That code was not accepted'));
+    expect(screen.queryByText(/At least/)).toBeNull();
+    expect((screen.getByLabelText('New password') as HTMLInputElement).value).toBe('');
+  });
+
+  it('can be turned off', () => {
+    mount(fakeClient(), { passwordReset: false });
+    expect(screen.queryByRole('button', { name: 'Forgot your password?' })).toBeNull();
+  });
+});
+
+describe('AuthFlow: providers', () => {
+  it('starts a provider login through the begin operation and follows the BFF path', async () => {
+    const client = fakeClient({ '/oidc/google/begin': { state: null, value: { navigate: '/api/oidc/navigate' } } });
+    const navigate = vi.fn();
+    const user = mount(client, { providers: ['google'], providerLabel: () => 'Google', navigate });
+    await user.click(screen.getByRole('button', { name: 'Continue with Google' }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/api/oidc/navigate'));
+    // The page is leaving: the controls stay locked.
+    expect(screen.getByRole('button', { name: 'Continue with Google' }).getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('takes the product path for a provider', async () => {
+    const client = fakeClient({ '/auth/start/entra': { state: null, value: { navigate: '/api/oidc/navigate' } } });
+    const navigate = vi.fn();
+    const user = mount(client, { providers: ['entra'], providerPath: (id) => `/auth/start/${id}`, navigate });
+    await user.click(screen.getByRole('button', { name: 'Continue with entra' }));
+    await waitFor(() => expect(navigate).toHaveBeenCalled());
+  });
+
+  it('does not follow an address that is not a path of this site', async () => {
+    const client = fakeClient({ '/oidc/google/begin': { state: null, value: { navigate: 'https://evil.example/' } } });
+    const navigate = vi.fn();
+    const user = mount(client, { providers: ['google'], navigate });
+    await user.click(screen.getByRole('button', { name: 'Continue with google' }));
+    await waitFor(() => expect(alertText()).not.toBe(''));
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('lets the product draw each provider row', async () => {
+    const client = fakeClient({ '/oidc/google/begin': { state: null, value: { navigate: '/api/oidc/navigate' } } });
+    const navigate = vi.fn();
+    const row = createRawSnippet<[{ provider: string; label: string; start: () => void }]>((context) => ({
+      render: () => `<button type="button" data-testid="row">${context().provider}:${context().label}</button>`,
+      setup: (element) => {
+        element.addEventListener('click', () => context().start());
+      },
+    }));
+    const user = mount(client, { providers: ['google'], providerRow: row as never, navigate });
+    expect(screen.getByTestId('row').textContent).toBe('google:google');
+    await user.click(screen.getByTestId('row'));
+    await waitFor(() => expect(navigate).toHaveBeenCalled());
+  });
+});
+
+describe('AuthFlow: returning from a provider', () => {
+  it('finishes the login on its own and tells the product', async () => {
+    const client = fakeClient({ '/login/oidc/complete': signedIn });
+    const onSignedIn = vi.fn();
+    mount(client, { onSignedIn }, { mode: 'oidc-return' });
+    expect(heading().textContent).toBe('Finishing sign-in');
+    await waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1));
+    expect(client.count('/login/oidc/complete')).toBe(1);
+  });
+
+  it('shows a flow that failed outside the page and goes back without calling complete', async () => {
+    const client = fakeClient({ '/cancel': { state: anonymous() } }, anonymous({ flowError: 'Bff.OidcCallbackRejected' }));
+    const user = mount(client, {}, { mode: 'oidc-return' });
+    await waitFor(() => expect(alertText()).toBe('The sign-in with your provider did not finish. Try again.'));
+    expect(client.count('/login/oidc/complete')).toBe(0);
+    await user.click(screen.getByRole('button', { name: 'Back to sign in' }));
+    await waitFor(() => expect(heading().textContent).toBe('Sign in'));
+    expect(client.count('/cancel')).toBe(1);
+  });
+
+  it('offers a retry when finishing failed', async () => {
+    let attempt = 0;
+    const client = fakeClient({ '/login/oidc/complete': () => (++attempt === 1 ? Promise.reject(failure('Bff.NetworkFailure', { status: 0 })) : Promise.resolve(signedIn)) });
+    const onSignedIn = vi.fn();
+    const user = mount(client, { onSignedIn }, { mode: 'oidc-return' });
+    await waitFor(() => expect(alertText()).toContain('The server could not be reached'));
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(onSignedIn).toHaveBeenCalled());
+  });
+
+  it('takes a second step after the provider when the login asks for one', async () => {
+    const client = fakeClient({ '/login/oidc/complete': { state: secondFactor(['totp']) } });
+    mount(client, {}, { mode: 'oidc-return' });
+    await waitFor(() => expect(heading().textContent).toBe('Confirm it is you'));
+  });
+});

@@ -161,3 +161,62 @@ export interface StepUpDialogApi {
   show(): void;
   close(): void;
 }
+
+export type AuthFlowMode = 'login' | 'email-link' | 'email-link-complete' | 'reset-request' | 'reset-complete' | 'oidc-return';
+
+/** What the `header` and `footer` snippets of `AuthFlow` are given. */
+export interface AuthFlowContext {
+  /** The screen: the flow's mode, or `second-factor` while a login waits for it. */
+  screen: AuthFlowMode | 'second-factor';
+  /** The visible heading of the screen. */
+  title: string;
+  /** A request is running. */
+  busy: boolean;
+}
+
+/** What the `providerRow` snippet of `AuthFlow` is given for each provider. */
+export interface AuthFlowProviderContext {
+  provider: string;
+  label: string;
+  /** Starts the provider's login: asks the BFF for the authorization address and goes there. */
+  start: () => void;
+  disabled: boolean;
+}
+
+export interface AuthFlowProps {
+  /** The BFF client. Default: the provider's `client`. */
+  client?: CeremonyClient;
+  /** The screen. Bindable: the flow moves between its own screens (forgot password, email link) and tells the product. Default `login`. */
+  mode?: AuthFlowMode;
+  /** The authentication state the server read, so the first paint shows the right screen. The component reads the current one when it mounts. */
+  initialState?: CeremonyAuthState;
+  /** The code from an emailed link (`email-link-complete`, `reset-complete`), which the product reads from its URL. Bindable. */
+  token?: string;
+  /** The OIDC providers to offer, by id. */
+  providers?: readonly string[];
+  /** The visible name of a provider. Default: the id. */
+  providerLabel?: (provider: string) => string;
+  /** The ceremony operation that begins a provider's login (the product's `oidcBegin` entry). Default `/oidc/<id>/begin`. */
+  providerPath?: (provider: string) => string;
+  /** Offer the passkey login. Default true; it shows only where the browser supports WebAuthn. */
+  passkeys?: boolean;
+  /** Offer the email link. Default true. */
+  emailLink?: boolean;
+  /** Offer the password reset. Default true. */
+  passwordReset?: boolean;
+  /** The level of the heading, 1 to 6. Default 1. */
+  headingLevel?: 1 | 2 | 3 | 4 | 5 | 6;
+  /** Opens the provider's address. Default `location.assign`. */
+  navigate?: (url: string) => void;
+  /** Called with the authenticated state once the person is signed in; the product navigates. */
+  onSignedIn?: (state: CeremonyAuthState) => void;
+  /** Called when a login ends in `Authentication.AccountNotLinked`, with the handle the product's sign-up route takes. */
+  onAccountNotLinked?: (params: Readonly<Record<string, string | number>> | undefined) => void;
+  /** Content above the heading, for example a logo. */
+  header?: Snippet<[AuthFlowContext]>;
+  /** Replaces the button of one provider. */
+  providerRow?: Snippet<[AuthFlowProviderContext]>;
+  /** Content below the screen, for example a link to sign up. */
+  footer?: Snippet<[AuthFlowContext]>;
+  class?: string;
+}

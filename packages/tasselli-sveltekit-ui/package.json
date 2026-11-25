@@ -111,6 +111,11 @@
       "svelte": "./dist/StepUpDialog.svelte",
       "default": "./dist/StepUpDialog.svelte"
     },
+    "./AuthFlow.svelte": {
+      "types": "./dist/AuthFlow.svelte.d.ts",
+      "svelte": "./dist/AuthFlow.svelte",
+      "default": "./dist/AuthFlow.svelte"
+    },
     "./package.json": "./package.json"
   },
   "fabricators": {
@@ -131,7 +136,8 @@
       "./ceremony": "workers-safe",
       "./passkeys": "workers-safe",
       "./stepup": "workers-safe",
-      "./StepUpDialog.svelte": "workers-safe"
+      "./StepUpDialog.svelte": "workers-safe",
+      "./AuthFlow.svelte": "workers-safe"
     }
   },
   "scripts": {

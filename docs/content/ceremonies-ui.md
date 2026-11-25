@@ -75,6 +75,77 @@ mounted, Cancel and the close button are unavailable while a verification runs, 
 instead of being sent. A stacked dialog is the platform's: the confirmation behind it is inert and Escape closes only
 the top one (proven in Chromium by `fixtures/ui-site`).
 
+## AuthFlow
+
+Password login, the second step of a login that asks for one, the email link, passkey and provider logins, and the
+password reset, as one component that moves between its own screens.
+
+```svelte
+<script lang="ts">
+  import { goto } from '$app/navigation';
+  import AuthFlow from '@fabricatorsltd/tasselli-sveltekit-ui/AuthFlow.svelte';
+
+  let { data } = $props(); // data.auth: the state the root load read, for the first paint
+  let mode = $state('login');
+</script>
+
+<AuthFlow
+  bind:mode
+  initialState={data.auth}
+  providers={['google', 'microsoft']}
+  providerLabel={(id) => ({ google: 'Google', microsoft: 'Microsoft' })[id] ?? id}
+  onSignedIn={() => goto('/app')}
+  onAccountNotLinked={(params) => goto(`/sign-up?handle=${params?.registration}`)}
+>
+  {#snippet header()}<Logo />{/snippet}
+  {#snippet footer()}<p>No account? <a href="/sign-up">Create one</a></p>{/snippet}
+</AuthFlow>
+```
+
+The screens (`mode`, bindable) and what each calls:
+
+| Screen | Operations | Notes |
+| --- | --- | --- |
+| `login` | `/login/password`; `/login/passkey` then `/login/passkey/complete`; a provider's begin operation | The passkey button shows only where WebAuthn works, the provider rows when `providers` is given. Passkey login is usernameless. |
+| second step (from the state) | `/login/second-factor/totp`, `/recovery`; `/login/second-factor/passkey` then `/complete`; `/cancel` | Shown whenever the state says `second-factor-required`, in any `mode`. Offers the methods the state lists and the browser can run. |
+| `email-link` | `/login/email-link` | The answer never says whether an account matched. |
+| `email-link-complete` | `/login/email-link/complete` | `token` is the code of the link, which the product reads from its URL (a fragment keeps it out of server logs) and binds. |
+| `reset-request` | `/password-reset/request` | Takes the same username or email as the login. |
+| `reset-complete` | `/password-reset/complete`; reads `GET <apiBase>/password-policy` for the hint | The hint appears only when the read answers `minimumLength` and `maximumLength`. |
+| `oidc-return` | `/login/oidc/complete`, once, when the page mounts | The page `oidc.returnPath` points at. A `flowError` in the state is shown instead and sends nothing. |
+
+| Prop | Default | Purpose |
+| --- | --- | --- |
+| `client` | the provider's | The BFF client. |
+| `mode` | `login` | Bindable. The component changes it when the person follows a link inside the flow. |
+| `initialState` | none | The state the server read. The component reads the current one when it mounts and keeps it afterwards. |
+| `token` | `''` | Bindable. The code of an emailed link. |
+| `providers`, `providerLabel` | none, the id | The providers to offer. |
+| `providerPath(provider)` | `/oidc/<id>/begin` | The ceremony operation that begins a provider's login: the product's `oidcBegin` entry. |
+| `passkeys`, `emailLink`, `passwordReset` | `true` | Switch a way off. |
+| `headingLevel` | `1` | The level of the heading. |
+| `navigate(url)` | `location.assign` | Opens the provider's address. Only a path of this site (starting with one `/`) is followed. |
+| `onSignedIn(state)` | none | Called once the state is `authenticated`; the product navigates. |
+| `onAccountNotLinked(params)` | none | Called with `{ registration, registrationExpiresAt }` of `Authentication.AccountNotLinked`. |
+| `header`, `footer`, `providerRow` | none | Snippets: `header(context)` and `footer(context)` get `{ screen, title, busy }`; `providerRow({ provider, label, start, disabled })` replaces one provider's button. |
+
+Behavior worth knowing:
+
+- Every step keeps what the person typed except secrets: the password, the code and the new password are cleared after
+  each attempt, success or not. An empty required field is marked beside it and nothing is sent.
+- A step that failed is explained in the `alert` region (the product's `errorMessage` first, then `kit.error.*`), with the
+  `traceId` as the copyable reference. After a failed second step the component reads the state again: a continuation
+  the BFF dropped (a repeated step, `Bff.FlowExpired`) returns the person to the login with the reason, instead of a
+  screen that can no longer work.
+- The pending second step lapses at the state's `expiresAt` (epoch milliseconds): the screen says so and offers to start
+  again, which calls `/cancel`. The time it shows (`kit.auth.valid_until`) is formatted in the browser, after mount.
+- A new screen takes focus on its heading; the first screen never does (a page does not take focus on load). The `alert`
+  and `status` regions stay mounted. While a provider login leaves the page the controls stay locked, and they unlock
+  when the browser restores the page from its back/forward cache.
+- A person who is already signed in sees the status line `kit.auth.signed_in` and no form.
+- Server rendering shows the screen of `initialState` (or the login) without the passkey button or the time, which need
+  the browser; nothing differs after hydration except that they appear.
+
 ## Failures
 
 The text of a failure comes from the product's `errorMessage` first, then from the Kit's words for the codes the
@@ -82,6 +153,9 @@ ceremonies produce (`kit.error.*`), then from `kit.error.generic`. The server's 
 shown as the copyable reference. A browser's WebAuthn refusal (`DOMException`) has its own messages (`kit.passkey.*`).
 
 ## Catalog keys
+
+Every key is in the reserved `kit` namespace of `messages/en.json`, next to [the primitives' keys](ui.md#copy-the-kit-catalog). A
+product translates them or overrides any of them through `UiProvider`'s `messages`.
 
 | Key | English default | Read by |
 | --- | --- | --- |
@@ -100,17 +174,63 @@ shown as the copyable reference. A browser's WebAuthn refusal (`DOMException`) h
 | `kit.passkey.not_supported` | This device does not support that kind of passkey. | `NotSupportedError` |
 | `kit.passkey.wrong_origin` | The browser refused the passkey for this site. | `SecurityError` |
 | `kit.passkey.failed` | The passkey could not be used. Try again. | any other passkey failure |
-| `kit.auth.password` | Password | password fields |
-| `kit.auth.method_password` | Password | method names |
-| `kit.auth.method_passkey` | Passkey | method names |
-| `kit.auth.method_totp` | Authenticator app | method names |
-| `kit.auth.code_totp` | Authenticator code | authenticator code field |
-| `kit.auth.verify` | Verify | `StepUpDialog` |
+| `kit.auth.password` | Password | `AuthFlow`, `StepUpDialog`, `SecurityPanel` |
+| `kit.auth.method_password` | Password | `AuthFlow`, `StepUpDialog`, `SecurityPanel` |
+| `kit.auth.method_passkey` | Passkey | `AuthFlow`, `StepUpDialog`, `SecurityPanel` |
+| `kit.auth.method_totp` | Authenticator app | `AuthFlow`, `StepUpDialog`, `SecurityPanel` |
+| `kit.auth.code_totp` | Authenticator code | `AuthFlow`, `StepUpDialog`, `SecurityPanel` |
+| `kit.auth.verify` | Verify | `AuthFlow`, `StepUpDialog`, `SecurityPanel` |
 | `kit.stepup.title` | Verify your identity | `StepUpDialog` |
 | `kit.stepup.description` | This action needs a recent verification. | `StepUpDialog` |
-| `kit.stepup.method_legend` | Verification method | `StepUpDialog` choice |
-| `kit.stepup.loading` | Checking how you can verify | `StepUpDialog` (announced) |
+| `kit.stepup.method_legend` | Verification method | `StepUpDialog` |
+| `kit.stepup.loading` | Checking how you can verify | `StepUpDialog` |
 | `kit.stepup.no_methods` | No verification method is available for this account. | `StepUpDialog` |
 | `kit.stepup.totp_hint` | Enter the code from your authenticator app. | `StepUpDialog` |
 | `kit.stepup.passkey_hint` | Use your passkey when the browser asks. | `StepUpDialog` |
 | `kit.stepup.different_method` | Use another method | `StepUpDialog` |
+| `kit.error.account_not_linked` | No account is linked to this sign-in yet. | `Authentication.AccountNotLinked` |
+| `kit.auth.method_recovery` | Recovery code | `AuthFlow`, `StepUpDialog`, `SecurityPanel` |
+| `kit.auth.code_recovery` | Recovery code | `AuthFlow`, `StepUpDialog`, `SecurityPanel` |
+| `kit.auth.login` | Username or email | `AuthFlow` |
+| `kit.auth.submit_login` | Sign in | `AuthFlow` |
+| `kit.auth.signed_in` | You are signed in. | `AuthFlow` |
+| `kit.auth.unavailable` | Sign-in is not available right now. Try again later. | `AuthFlow` |
+| `kit.auth.provider_failed` | The sign-in with your provider did not finish. Try again. | `AuthFlow` |
+| `kit.auth.expired` | This sign-in expired. Start again. | `AuthFlow` |
+| `kit.auth.title_login` | Sign in | `AuthFlow` |
+| `kit.auth.title_second_factor` | Confirm it is you | `AuthFlow` |
+| `kit.auth.title_email_link` | Sign in with an email link | `AuthFlow` |
+| `kit.auth.title_email_link_complete` | Enter your code | `AuthFlow` |
+| `kit.auth.title_reset_request` | Reset your password | `AuthFlow` |
+| `kit.auth.title_reset_complete` | Choose a new password | `AuthFlow` |
+| `kit.auth.title_oidc_return` | Finishing sign-in | `AuthFlow` |
+| `kit.auth.second_factor_legend` | Second step | `AuthFlow` |
+| `kit.auth.use_passkey` | Use a passkey | `AuthFlow` |
+| `kit.auth.valid_until` | Valid until {time} | `AuthFlow` |
+| `kit.auth.cancel` | Cancel sign-in | `AuthFlow` |
+| `kit.auth.start_over` | Start again | `AuthFlow` |
+| `kit.auth.no_second_factor` | None of the second steps this account asks for can be used in this browser. | `AuthFlow` |
+| `kit.auth.other_ways` | Other ways to sign in | `AuthFlow` |
+| `kit.auth.passkey_login` | Sign in with a passkey | `AuthFlow` |
+| `kit.auth.provider_button` | Continue with {provider} | `AuthFlow` |
+| `kit.auth.forgot_password` | Forgot your password? | `AuthFlow` |
+| `kit.auth.email_link_option` | Email me a sign-in link | `AuthFlow` |
+| `kit.auth.email_link_text` | We email a link to the address on your account. | `AuthFlow` |
+| `kit.auth.send_link` | Send link | `AuthFlow` |
+| `kit.auth.link_sent` | If an account matches, an email is on its way. | `AuthFlow` |
+| `kit.auth.have_code` | I have a code | `AuthFlow` |
+| `kit.auth.link_code` | Code from the email | `AuthFlow` |
+| `kit.auth.complete_link` | Sign in | `AuthFlow` |
+| `kit.auth.request_new_link` | Send a new link | `AuthFlow` |
+| `kit.auth.back_to_login` | Back to sign in | `AuthFlow` |
+| `kit.auth.reset_text` | Enter your username or email and we send instructions. | `AuthFlow` |
+| `kit.auth.send_reset` | Send instructions | `AuthFlow` |
+| `kit.auth.reset_sent` | If an account matches, instructions are on their way. | `AuthFlow` |
+| `kit.auth.new_password` | New password | `AuthFlow` |
+| `kit.auth.password_rule` | At least {min} characters, at most {max}. | `AuthFlow` |
+| `kit.auth.complete_reset` | Set password | `AuthFlow` |
+| `kit.auth.reset_done` | Your password was changed. You can sign in now. | `AuthFlow` |
+| `kit.auth.request_new_instructions` | Send new instructions | `AuthFlow` |
+| `kit.auth.finishing` | Finishing your sign-in | `AuthFlow` |
+| `kit.auth.retry` | Try again | `AuthFlow` |
+

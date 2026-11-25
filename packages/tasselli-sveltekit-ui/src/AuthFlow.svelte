@@ -1,0 +1,494 @@
+<script lang="ts">
+  import './theme.css';
+  import { onMount, tick } from 'svelte';
+  import { getUiContext } from './context.js';
+  import { ceremonyErrorMessage, errorCode, isExpiredFlow, traceOf, type CeremonyAnswer, type CeremonyAuthState } from './ceremony.js';
+  import { getPasskey, isPasskeyFailure, passkeyFailureKey, supportsPasskeys } from './passkeys.js';
+  import Button from './Button.svelte';
+  import Choice from './Choice.svelte';
+  import Feedback from './Feedback.svelte';
+  import Field from './Field.svelte';
+  import LinkButton from './LinkButton.svelte';
+  import type { AuthFlowMode, AuthFlowProps } from './props.js';
+
+  // Sign in with a password, a passkey, an email link or a provider; the second factor of a login that asks for one;
+  // the password reset. Every step is a BFF operation (`/ceremonies`); the BFF keeps the continuation and the challenge,
+  // this component keeps what the person typed and the screen they are on.
+  let {
+    client,
+    mode = $bindable('login'),
+    initialState,
+    token = $bindable(''),
+    providers = [],
+    providerLabel = (provider: string) => provider,
+    providerPath = (provider: string) => `/oidc/${provider}/begin`,
+    passkeys = true,
+    emailLink = true,
+    passwordReset = true,
+    headingLevel = 1,
+    navigate = (url: string) => window.location.assign(url),
+    onSignedIn,
+    onAccountNotLinked,
+    header,
+    providerRow,
+    footer,
+    class: className,
+  }: AuthFlowProps = $props();
+
+  const ui = getUiContext();
+  const id = $props.id();
+  const api = $derived(client ?? ui.client);
+
+  let read = $state<CeremonyAuthState>();
+  const current = $derived(read ?? initialState);
+  let mounted = $state(false);
+  let passkeysOk = $state(false);
+  let pending = $state(false);
+  let failure = $state<{ error: unknown } | undefined>();
+  let status = $state('');
+  let missing = $state<Record<string, boolean>>({});
+  let login = $state('');
+  let password = $state('');
+  let code = $state('');
+  let newPassword = $state('');
+  let picked = $state('');
+  let expired = $state(false);
+  let sent = $state(false);
+  let rule = $state<{ min: number; max: number } | undefined>();
+  let heading = $state<HTMLElement>();
+  let firstScreen = true;
+  let finishing = false;
+  let leaving = $state(false);
+
+  const secondFactor = $derived(current?.status === 'second-factor-required' ? current : undefined);
+  const screen = $derived<AuthFlowMode | 'second-factor'>(secondFactor ? 'second-factor' : mode);
+  const methods = $derived((secondFactor?.methods ?? []).filter((method) => method === 'totp' || method === 'recovery' || (method === 'passkey' && passkeysOk)));
+  const factor = $derived(methods.includes(picked) ? picked : (methods[0] ?? ''));
+  const signedIn = $derived(current?.status === 'authenticated');
+  const locked = $derived(pending || leaving || current?.status === 'unavailable');
+  const titles = $derived<Record<AuthFlowMode | 'second-factor', string>>({
+    login: ui.t('kit.auth.title_login'),
+    'second-factor': ui.t('kit.auth.title_second_factor'),
+    'email-link': ui.t('kit.auth.title_email_link'),
+    'email-link-complete': ui.t('kit.auth.title_email_link_complete'),
+    'reset-request': ui.t('kit.auth.title_reset_request'),
+    'reset-complete': ui.t('kit.auth.title_reset_complete'),
+    'oidc-return': ui.t('kit.auth.title_oidc_return'),
+  });
+  const title = $derived(titles[screen]);
+  const labels = $derived<Record<string, string>>({ totp: ui.t('kit.auth.method_totp'), passkey: ui.t('kit.auth.method_passkey'), recovery: ui.t('kit.auth.method_recovery') });
+  const errorText = $derived.by(() => {
+    if (failure) return isPasskeyFailure(failure.error) ? ui.t(passkeyFailureKey(failure.error)) : ceremonyErrorMessage(ui, failure.error);
+    if (expired) return ui.t('kit.auth.expired');
+    if (current?.status === 'unavailable') return ui.t('kit.auth.unavailable');
+    if (current?.flowError) return ui.known({ code: current.flowError }) ?? ui.t('kit.auth.provider_failed');
+    return '';
+  });
+  const context = $derived({ screen, title, busy: pending });
+  const clock = $derived(mounted && secondFactor ? new Intl.DateTimeFormat(document.documentElement.lang || undefined, { timeStyle: 'short' }).format(secondFactor.expiresAt) : '');
+
+  onMount(() => {
+    mounted = true;
+    passkeysOk = passkeys && supportsPasskeys();
+    void (async () => {
+      // The server's state may be older than the page: read the current one, quietly (a failure keeps what was given).
+      try {
+        read = (await api?.state()) ?? read;
+      } catch {
+        // The login still works; the failure of a step will say what is wrong.
+      }
+      if (mode === 'oidc-return') await finishProvider();
+    })();
+  });
+
+  // A pending second factor lapses: the person starts again rather than types into a screen the BFF has dropped.
+  $effect(() => {
+    const at = secondFactor?.expiresAt;
+    expired = false;
+    if (at === undefined) return;
+    const wait = at - Date.now();
+    if (wait <= 0) {
+      expired = true;
+      return;
+    }
+    const timer = setTimeout(() => (expired = true), Math.min(wait, 2 ** 31 - 1));
+    return () => clearTimeout(timer);
+  });
+
+  // A new screen takes focus on its heading, except the first one: a page does not take focus on load.
+  $effect(() => {
+    void screen;
+    if (firstScreen) {
+      firstScreen = false;
+      return;
+    }
+    void tick().then(() => heading?.focus());
+  });
+
+  // The reset form states the password rule when the BFF reads it; without it the form still works, and the server decides.
+  $effect(() => {
+    if (screen !== 'reset-complete' || !api || rule) return;
+    void api
+      .get<{ value?: { minimumLength?: unknown; maximumLength?: unknown } }>(`${ui.apiBase}/password-policy`)
+      .then((answer) => {
+        const { minimumLength, maximumLength } = answer?.value ?? {};
+        if (typeof minimumLength === 'number' && typeof maximumLength === 'number') rule = { min: minimumLength, max: maximumLength };
+      })
+      .catch(() => {});
+  });
+
+  function go(next: AuthFlowMode) {
+    mode = next;
+    failure = undefined;
+    status = '';
+    missing = {};
+    sent = false;
+    code = '';
+    password = '';
+    newPassword = '';
+  }
+
+  async function refresh() {
+    try {
+      read = await api!.state();
+    } catch {
+      // The failure that brought us here is already shown.
+    }
+  }
+
+  function applied(answer: CeremonyAnswer) {
+    if (answer.state) read = answer.state;
+    if (answer.state?.status === 'authenticated') onSignedIn?.(answer.state);
+  }
+
+  async function run(work: () => Promise<void>, { checkFlow = false } = {}) {
+    if (pending || !api) return;
+    pending = true;
+    failure = undefined;
+    status = '';
+    try {
+      await work();
+    } catch (error) {
+      failure = { error };
+      if (errorCode(error) === 'Authentication.AccountNotLinked') onAccountNotLinked?.((error as { params?: Readonly<Record<string, string | number>> }).params);
+      if (checkFlow || isExpiredFlow(error)) await refresh();
+    } finally {
+      pending = false;
+    }
+  }
+
+  // An empty required field is the person's to fill in: it is marked beside the field and nothing is sent.
+  function complete(...fields: Array<[string, string]>): boolean {
+    missing = Object.fromEntries(fields.filter(([, value]) => value.trim() === '').map(([name]) => [name, true]));
+    return Object.keys(missing).length === 0;
+  }
+  const required = (name: string) => (missing[name] ? ui.t('kit.error.required') : undefined);
+
+  async function signIn(event: SubmitEvent) {
+    event.preventDefault();
+    if (locked || !complete(['login', login], ['password', password])) return;
+    await run(async () => {
+      try {
+        applied(await api!.operation('/login/password', { login, password }));
+      } finally {
+        password = '';
+      }
+    });
+  }
+
+  async function passkeyLogin() {
+    if (locked) return;
+    await run(async () => {
+      const { value } = await api!.operation<{ publicKey: unknown }>('/login/passkey');
+      const credential = await getPasskey(value?.publicKey);
+      applied(await api!.operation('/login/passkey/complete', { credential }));
+    });
+  }
+
+  async function secondStep(event: SubmitEvent) {
+    event.preventDefault();
+    if (locked || expired || !factor) return;
+    if (factor === 'passkey') return passkeySecond();
+    if (!complete(['code', code])) return;
+    const path = factor === 'recovery' ? '/login/second-factor/recovery' : '/login/second-factor/totp';
+    await run(
+      async () => {
+        try {
+          applied(await api!.operation(path, { code }));
+        } finally {
+          code = '';
+        }
+      },
+      { checkFlow: true },
+    );
+  }
+
+  async function passkeySecond() {
+    await run(
+      async () => {
+        const { value } = await api!.operation<{ publicKey: unknown }>('/login/second-factor/passkey');
+        const credential = await getPasskey(value?.publicKey);
+        applied(await api!.operation('/login/second-factor/passkey/complete', { credential }));
+      },
+      { checkFlow: true },
+    );
+  }
+
+  async function startOver() {
+    await run(async () => {
+      applied(await api!.operation('/cancel'));
+      expired = false;
+      go('login');
+    });
+  }
+
+  async function requestLink(event: SubmitEvent) {
+    event.preventDefault();
+    if (locked || !complete(['login', login])) return;
+    await run(async () => {
+      await api!.operation('/login/email-link', { login });
+      sent = true;
+      status = ui.t('kit.auth.link_sent');
+    });
+  }
+
+  async function completeLink(event: SubmitEvent) {
+    event.preventDefault();
+    if (locked || !complete(['token', token])) return;
+    await run(async () => {
+      try {
+        applied(await api!.operation('/login/email-link/complete', { token: token.trim() }));
+      } finally {
+        token = '';
+      }
+    });
+  }
+
+  async function requestReset(event: SubmitEvent) {
+    event.preventDefault();
+    if (locked || !complete(['login', login])) return;
+    await run(async () => {
+      await api!.operation('/password-reset/request', { login });
+      sent = true;
+      status = ui.t('kit.auth.reset_sent');
+    });
+  }
+
+  async function completeReset(event: SubmitEvent) {
+    event.preventDefault();
+    if (locked || !complete(['token', token], ['newPassword', newPassword])) return;
+    await run(async () => {
+      try {
+        await api!.operation('/password-reset/complete', { token: token.trim(), newPassword });
+        token = '';
+        sent = true;
+        status = ui.t('kit.auth.reset_done');
+      } finally {
+        newPassword = '';
+      }
+    });
+  }
+
+  async function startProvider(provider: string) {
+    if (locked) return;
+    await run(async () => {
+      const { value } = await api!.operation<{ navigate?: unknown }>(providerPath(provider));
+      const target = value?.navigate;
+      // The BFF answers a path of this site (its navigate route); anything else is not followed.
+      if (typeof target !== 'string' || !target.startsWith('/') || target.startsWith('//')) throw new TypeError('The provider address is not a path of this site.');
+      // The page is about to leave: the controls stay locked, so the person cannot start it twice.
+      leaving = true;
+      navigate(target);
+    });
+  }
+
+  async function finishProvider() {
+    if (finishing || !api || current?.flowError || signedIn) return;
+    finishing = true;
+    await run(async () => {
+      applied(await api!.operation('/login/oidc/complete'));
+    });
+    finishing = false;
+  }
+
+  const Heading = $derived(`h${headingLevel}` as 'h1');
+</script>
+
+<!-- A page restored from the back/forward cache comes back with its controls locked: the leave did not happen. -->
+<svelte:window onpageshow={(event) => event.persisted && (leaving = false)} />
+
+<div class={['kit-auth', className]} aria-busy={pending}>
+  {#if header}{@render header(context)}{/if}
+  <svelte:element this={Heading} bind:this={heading} tabindex="-1" class="kit-auth__title">{title}</svelte:element>
+
+  {#if signedIn}
+    <!-- The status line below says it. -->
+  {:else if screen === 'second-factor'}
+    {#if expired}
+      <Button tone="primary" onclick={startOver}>{ui.t('kit.auth.start_over')}</Button>
+    {:else if methods.length === 0}
+      <p class="kit-auth__text">{ui.t('kit.auth.no_second_factor')}</p>
+      <LinkButton disabled={pending} onclick={startOver}>{ui.t('kit.auth.cancel')}</LinkButton>
+    {:else}
+      <form class="kit-auth__form" onsubmit={secondStep}>
+        {#if methods.length > 1}
+          <Choice legend={ui.t('kit.auth.second_factor_legend')} options={methods.map((value) => ({ value, label: labels[value] ?? value }))} value={factor} onchange={(value) => ((picked = value), (code = ''), (missing = {}))} disabled={pending} />
+        {/if}
+        {#if factor === 'passkey'}
+          <p class="kit-auth__text">{ui.t('kit.stepup.passkey_hint')}</p>
+        {:else}
+          <Field
+            label={factor === 'recovery' ? ui.t('kit.auth.code_recovery') : ui.t('kit.auth.code_totp')}
+            name="{id}-code"
+            bind:value={code}
+            autocomplete="one-time-code"
+            inputmode={factor === 'totp' ? 'numeric' : 'text'}
+            maxlength={128}
+            error={required('code')}
+          />
+        {/if}
+        <Button type="submit" tone="primary" aria-disabled={locked}>{factor === 'passkey' ? ui.t('kit.auth.use_passkey') : ui.t('kit.auth.verify')}</Button>
+        {#if clock}<p class="kit-auth__note">{ui.t('kit.auth.valid_until', { time: clock })}</p>{/if}
+        <LinkButton disabled={pending} onclick={startOver}>{ui.t('kit.auth.cancel')}</LinkButton>
+      </form>
+    {/if}
+  {:else if screen === 'login'}
+    <form class="kit-auth__form" onsubmit={signIn}>
+      <Field label={ui.t('kit.auth.login')} name="{id}-login" bind:value={login} autocomplete="username" maxlength={254} error={required('login')} />
+      <Field label={ui.t('kit.auth.password')} name="{id}-password" type="password" bind:value={password} autocomplete="current-password" maxlength={128} error={required('password')} />
+      <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.auth.submit_login')}</Button>
+    </form>
+    {#if (passkeys && passkeysOk) || providers.length > 0}
+      <div class="kit-auth__group" role="group" aria-label={ui.t('kit.auth.other_ways')}>
+        {#if passkeys && passkeysOk}<Button aria-disabled={locked} onclick={passkeyLogin}>{ui.t('kit.auth.passkey_login')}</Button>{/if}
+        {#each providers as provider (provider)}
+          {#if providerRow}
+            {@render providerRow({ provider, label: providerLabel(provider), start: () => startProvider(provider), disabled: locked })}
+          {:else}
+            <Button aria-disabled={locked} onclick={() => startProvider(provider)}>{ui.t('kit.auth.provider_button', { provider: providerLabel(provider) })}</Button>
+          {/if}
+        {/each}
+      </div>
+    {/if}
+    {#if passwordReset || emailLink}
+      <div class="kit-auth__links">
+        {#if passwordReset}<LinkButton disabled={pending} onclick={() => go('reset-request')}>{ui.t('kit.auth.forgot_password')}</LinkButton>{/if}
+        {#if emailLink}<LinkButton disabled={pending} onclick={() => go('email-link')}>{ui.t('kit.auth.email_link_option')}</LinkButton>{/if}
+      </div>
+    {/if}
+  {:else if screen === 'email-link'}
+    <form class="kit-auth__form" onsubmit={requestLink}>
+      <p class="kit-auth__text">{ui.t('kit.auth.email_link_text')}</p>
+      <Field label={ui.t('kit.auth.login')} name="{id}-login" bind:value={login} autocomplete="username" maxlength={254} error={required('login')} />
+      <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.auth.send_link')}</Button>
+    </form>
+    <div class="kit-auth__links">
+      {#if sent}<LinkButton onclick={() => go('email-link-complete')}>{ui.t('kit.auth.have_code')}</LinkButton>{/if}
+      <LinkButton disabled={pending} onclick={() => go('login')}>{ui.t('kit.auth.back_to_login')}</LinkButton>
+    </div>
+  {:else if screen === 'email-link-complete'}
+    <form class="kit-auth__form" onsubmit={completeLink}>
+      <Field label={ui.t('kit.auth.link_code')} name="{id}-token" bind:value={token} autocomplete="one-time-code" maxlength={4096} error={required('token')} />
+      <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.auth.complete_link')}</Button>
+    </form>
+    <div class="kit-auth__links">
+      <LinkButton disabled={pending} onclick={() => go('email-link')}>{ui.t('kit.auth.request_new_link')}</LinkButton>
+      <LinkButton disabled={pending} onclick={() => go('login')}>{ui.t('kit.auth.back_to_login')}</LinkButton>
+    </div>
+  {:else if screen === 'reset-request'}
+    <form class="kit-auth__form" onsubmit={requestReset}>
+      <p class="kit-auth__text">{ui.t('kit.auth.reset_text')}</p>
+      <Field label={ui.t('kit.auth.login')} name="{id}-login" bind:value={login} autocomplete="username" maxlength={254} error={required('login')} />
+      <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.auth.send_reset')}</Button>
+    </form>
+    <div class="kit-auth__links">
+      {#if sent}<LinkButton onclick={() => go('reset-complete')}>{ui.t('kit.auth.have_code')}</LinkButton>{/if}
+      <LinkButton disabled={pending} onclick={() => go('login')}>{ui.t('kit.auth.back_to_login')}</LinkButton>
+    </div>
+  {:else if screen === 'reset-complete'}
+    {#if sent}
+      <LinkButton onclick={() => go('login')}>{ui.t('kit.auth.back_to_login')}</LinkButton>
+    {:else}
+      <form class="kit-auth__form" onsubmit={completeReset}>
+        <Field label={ui.t('kit.auth.link_code')} name="{id}-token" bind:value={token} autocomplete="one-time-code" maxlength={4096} error={required('token')} />
+        <Field
+          label={ui.t('kit.auth.new_password')}
+          name="{id}-new-password"
+          type="password"
+          bind:value={newPassword}
+          autocomplete="new-password"
+          maxlength={rule?.max ?? 128}
+          hint={rule ? ui.t('kit.auth.password_rule', { min: rule.min, max: rule.max }) : undefined}
+          error={required('newPassword')}
+        />
+        <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.auth.complete_reset')}</Button>
+      </form>
+      <div class="kit-auth__links">
+        <LinkButton disabled={pending} onclick={() => go('reset-request')}>{ui.t('kit.auth.request_new_instructions')}</LinkButton>
+        <LinkButton disabled={pending} onclick={() => go('login')}>{ui.t('kit.auth.back_to_login')}</LinkButton>
+      </div>
+    {/if}
+  {:else if screen === 'oidc-return'}
+    {#if failure || current?.flowError}
+      <div class="kit-auth__links">
+        {#if !current?.flowError}<Button tone="primary" aria-disabled={locked} onclick={finishProvider}>{ui.t('kit.auth.retry')}</Button>{/if}
+        <Button tone={current?.flowError ? 'primary' : 'neutral'} aria-disabled={pending} onclick={startOver}>{ui.t('kit.auth.back_to_login')}</Button>
+      </div>
+    {:else}
+      <p class="kit-auth__text">{ui.t('kit.auth.finishing')}</p>
+    {/if}
+  {/if}
+
+  <Feedback id="{id}-error" error={errorText} code={failure ? traceOf(failure.error) : undefined} status={signedIn ? ui.t('kit.auth.signed_in') : status || (pending ? ui.t('kit.confirm.working') : '')} />
+  {#if footer}{@render footer(context)}{/if}
+</div>
+
+<style>
+  .kit-auth {
+    box-sizing: border-box;
+    width: min(var(--kit-dialog-width), 100%);
+    font-family: var(--kit-font-family);
+    font-size: var(--kit-font-size);
+    line-height: var(--kit-line-height);
+    color: var(--kit-color-text);
+  }
+  .kit-auth__title {
+    margin: 0 0 var(--kit-space-4);
+    font-size: var(--kit-font-size-title);
+    font-weight: var(--kit-font-weight-strong);
+    line-height: 1.3;
+  }
+  .kit-auth__title:focus {
+    outline: none;
+  }
+  .kit-auth__form {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--kit-space-3);
+  }
+  .kit-auth__form > :global(.kit-field) {
+    align-self: stretch;
+  }
+  .kit-auth__group {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--kit-space-2);
+    margin-block-start: var(--kit-space-4);
+  }
+  .kit-auth__links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--kit-space-2) var(--kit-space-4);
+    margin-block-start: var(--kit-space-4);
+  }
+  .kit-auth__text,
+  .kit-auth__note {
+    margin: 0;
+  }
+  .kit-auth__note {
+    color: var(--kit-color-text-muted);
+    font-size: var(--kit-font-size-small);
+  }
+</style>
