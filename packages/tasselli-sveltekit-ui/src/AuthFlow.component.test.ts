@@ -395,6 +395,17 @@ describe('AuthFlow: providers', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  for (const target of ['//evil.example/', '/\\evil.example/', '/\\/evil.example/', '/\t/evil.example/', 'javascript:alert(1)']) {
+    it(`does not follow ${JSON.stringify(target)}, which leaves this origin`, async () => {
+      const client = fakeClient({ '/oidc/google/begin': { state: null, value: { navigate: target } } });
+      const navigate = vi.fn();
+      const user = mount(client, { providers: ['google'], navigate });
+      await user.click(screen.getByRole('button', { name: 'Continue with google' }));
+      await waitFor(() => expect(alertText()).not.toBe(''));
+      expect(navigate).not.toHaveBeenCalled();
+    });
+  }
+
   it('lets the product draw each provider row', async () => {
     const client = fakeClient({ '/oidc/google/begin': { state: null, value: { navigate: '/api/oidc/navigate' } } });
     const navigate = vi.fn();

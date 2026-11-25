@@ -124,7 +124,7 @@ The screens (`mode`, bindable) and what each calls:
 | `providerPath(provider)` | `/oidc/<id>/begin` | The ceremony operation that begins a provider's login: the product's `oidcBegin` entry. |
 | `passkeys`, `emailLink`, `passwordReset` | `true` | Switch a way off. |
 | `headingLevel` | `1` | The level of the heading. |
-| `navigate(url)` | `location.assign` | Opens the provider's address. Only a path of this site (starting with one `/`) is followed. |
+| `navigate(url)` | `location.assign` | Opens the provider's address. Only a path of this site is followed: it starts with `/`, holds no backslash, and resolves to the page's own origin (`//host` and `/\host` do not). |
 | `onSignedIn(state)` | none | Called once the state is `authenticated`; the product navigates. |
 | `onAccountNotLinked(params)` | none | Called with `{ registration, registrationExpiresAt }` of `Authentication.AccountNotLinked`. The handle is a credential for the sign-up route: pass it in navigation state, not in the URL (a URL reaches logs and referrers). |
 | `header`, `footer`, `providerRow` | none | Snippets: `header(context)` and `footer(context)` get `{ screen, title, busy }`; `providerRow({ provider, label, start, disabled })` replaces one provider's button. |

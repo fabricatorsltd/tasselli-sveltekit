@@ -289,13 +289,24 @@
     });
   }
 
+  // A path that stays on this origin once the browser resolves it: `//host` and `/\host` (a backslash reads as a slash)
+  // leave it, so a backslash is refused outright and the resolved origin must match.
+  function sameSitePath(target: unknown): target is string {
+    if (typeof target !== 'string' || !target.startsWith('/') || target.includes('\\')) return false;
+    try {
+      return new URL(target, location.origin).origin === location.origin;
+    } catch {
+      return false;
+    }
+  }
+
   async function startProvider(provider: string) {
     if (locked) return;
     await run(async () => {
       const { value } = await api!.operation<{ navigate?: unknown }>(providerPath(provider));
       const target = value?.navigate;
       // The BFF answers a path of this site (its navigate route); anything else is not followed.
-      if (typeof target !== 'string' || !target.startsWith('/') || target.startsWith('//')) throw new TypeError('The provider address is not a path of this site.');
+      if (!sameSitePath(target)) throw new TypeError('The provider address is not a path of this site.');
       // The page is about to leave: the controls stay locked, so the person cannot start it twice.
       leaving = true;
       navigate(target);
