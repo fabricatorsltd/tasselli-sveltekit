@@ -65,8 +65,8 @@ export interface UiContext {
   readonly qr: QrRenderer | undefined;
   /**
    * A mounted `<StepUpDialog>` registers itself here as this provider's step-up handler, unless the provider was given
-   * an explicit `stepUp`. Answers the function that removes it. Without a provider it does nothing: the defaults are
-   * shared by every request on the server.
+   * an explicit `stepUp`. The newest registration answers; removing it restores the one before. Answers the function
+   * that removes it. Without a provider it does nothing: the defaults are shared by every request on the server.
    */
   readonly registerStepUp: (handler: StepUpHandler) => () => void;
 }
@@ -87,7 +87,8 @@ function resolve(read: () => UiConfig, parent: UiContext | undefined, shared = f
   const lookup = (name: KitMessageKey, params?: MessageParams) => lookupMessage(own('messages'), name, params) ?? parent?.lookup(name, params);
   const known = (error: unknown) => own('errorMessage')?.(error) ?? parent?.known(error);
   const t = createTranslate(() => (name, params) => lookup(name, params));
-  let registered: StepUpHandler | undefined;
+  // Mounted dialogs, the newest last: removing the newest gives the handler back to the one mounted before it.
+  const registered: StepUpHandler[] = [];
   return {
     t,
     lookup,
@@ -98,7 +99,7 @@ function resolve(read: () => UiConfig, parent: UiContext | undefined, shared = f
     errorMessage: (error) => known(error) ?? (isStepUpRequired(error) ? t('kit.confirm.step_up_required') : t('kit.error.generic')),
     // An explicit handler wins, then the dialog mounted in this provider, then the enclosing provider's.
     get stepUp() {
-      return own('stepUp') ?? registered ?? parent?.stepUp;
+      return own('stepUp') ?? registered.at(-1) ?? parent?.stepUp;
     },
     get toaster() {
       return own('toaster') ?? parent?.toaster;
@@ -114,9 +115,10 @@ function resolve(read: () => UiConfig, parent: UiContext | undefined, shared = f
     },
     registerStepUp(handler) {
       if (shared) return () => {};
-      registered = handler;
+      registered.push(handler);
       return () => {
-        if (registered === handler) registered = undefined;
+        const at = registered.lastIndexOf(handler);
+        if (at >= 0) registered.splice(at, 1);
       };
     },
   };

@@ -1,6 +1,6 @@
 <script lang="ts">
   import './theme.css';
-  import { onMount, tick, untrack } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { getUiContext } from './context.js';
   import { ceremonyErrorMessage, isExpiredFlow, traceOf } from './ceremony.js';
   import { isPasskeyFailure, passkeyFailureKey, supportsPasskeys } from './passkeys.js';
@@ -35,6 +35,7 @@
   let waiting: ((value: boolean) => void) | undefined;
   let queue: Promise<unknown> = Promise.resolve();
   let generation = 0;
+  let destroyed = false;
 
   const errorText = $derived(failure ? (isPasskeyFailure(failure.error) ? ui.t(passkeyFailureKey(failure.error)) : ceremonyErrorMessage(ui, failure.error)) : '');
   const statusText = $derived(phase === 'loading' ? ui.t('kit.stepup.loading') : pending ? ui.t('kit.confirm.working') : '');
@@ -52,6 +53,8 @@
     const next = queue.then(
       () =>
         new Promise<boolean>((resolve) => {
+          // A dialog that is gone cannot verify anyone: the requests still in line answer false at once.
+          if (destroyed) return resolve(false);
           waiting = resolve;
           open = true;
         }),
@@ -61,6 +64,16 @@
   }
 
   onMount(() => (register ? ui.registerStepUp(() => run()) : undefined));
+
+  // Unmounted while a request waits (the page changed, the product removed it): the caller hears "not verified", so a
+  // ConfirmDialog behind it stops working and shows the step-up message instead of waiting for ever.
+  onDestroy(() => {
+    destroyed = true;
+    generation++;
+    const settle = waiting;
+    waiting = undefined;
+    settle?.(false);
+  });
 
   async function begin() {
     const mine = ++generation;

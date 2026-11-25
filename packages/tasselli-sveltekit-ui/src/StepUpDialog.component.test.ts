@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import StackHost from '../test/StackHost.svelte';
 import StepUpHost from '../test/StepUpHost.svelte';
 import { authenticated, failure, fakeClient, type FakeClient } from '../test/fixtures.js';
 
@@ -286,6 +287,60 @@ describe('StepUpDialog as the provider step-up handler', () => {
     await waitFor(() => expect(stepUp).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('dialog', { name: 'Verify your identity' })).toBeNull();
     expect(calls).toBe(1);
+  });
+
+  it('answers false to a waiting request when it unmounts, so the confirmation stops working and explains', async () => {
+    const client = fakeClient({}, password);
+    const action = vi.fn(() => {
+      throw refusal;
+    });
+    const view = render(StackHost, { props: { config: { client }, older: false, confirm: confirm(action) } });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirm' }));
+    await screen.findByRole('dialog', { name: 'Newer check' });
+    await view.rerender({ newer: false });
+    const confirmation = screen.getByRole('alertdialog');
+    await waitFor(() => expect(within(confirmation).getByRole('alert').textContent).toBe('Verify your identity to continue.'));
+    expect(confirmation.querySelector('.kit-confirm__status')?.textContent).toBe('');
+    expect(action).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers false at once to requests queued behind one that was waiting when it unmounted', async () => {
+    const client = fakeClient({}, password);
+    const view = render(StepUpHost, { props: { config: { client } } });
+    const first = view.component.run();
+    const second = view.component.run();
+    await screen.findByRole('dialog', { name: 'Verify your identity' });
+    view.unmount();
+    await expect(first).resolves.toBe(false);
+    await expect(second).resolves.toBe(false);
+  });
+
+  it('gives the handler back to the older dialog when the newer one unmounts', async () => {
+    const client = fakeClient({}, password);
+    const action = vi.fn(() => {
+      throw refusal;
+    });
+    const view = render(StackHost, { props: { config: { client }, confirm: confirm(action) } });
+    await view.rerender({ newer: false });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByRole('dialog', { name: 'Older check' })).toBeTruthy();
+  });
+
+  it('keeps the newer dialog when the older one unmounts first', async () => {
+    const client = fakeClient({}, password);
+    const action = vi.fn(() => {
+      throw refusal;
+    });
+    const view = render(StackHost, { props: { config: { client }, confirm: confirm(action) } });
+    await view.rerender({ older: false });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByRole('dialog', { name: 'Newer check' })).toBeTruthy();
   });
 
   it('does not register when told not to', async () => {

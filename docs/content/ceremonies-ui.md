@@ -50,7 +50,10 @@ failure, never an empty dialog.
 Mounted inside a `UiProvider`, the dialog registers as the provider's step-up handler. A `ConfirmDialog` whose action
 the BFF refuses with 409 `Bff.StepUpRequired` then opens it, waits, and runs the action again once when the person
 verified. An explicit `stepUp` prop of the provider wins over the dialog, and an enclosing provider's handler is the
-fallback. Requests take turns: each proof is used once, so two refused actions never share a verification.
+fallback. With two dialogs mounted the newer one answers, and unmounting it gives the handler back to the older one.
+Requests take turns: each proof is used once, so two refused actions never share a verification. A dialog that unmounts
+while requests wait answers each of them `false`, so the confirmation behind it stops working and shows the step-up
+message.
 
 ```svelte
 <StepUpDialog bind:open onVerified={retry} onCancel={leaveAsItWas} />
