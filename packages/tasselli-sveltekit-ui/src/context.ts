@@ -26,6 +26,13 @@ export interface StepUpRequest {
  */
 export type StepUpHandler = (request: StepUpRequest) => boolean | void | Promise<boolean | void>;
 
+/**
+ * Draws a QR code for an address (the provisioning URI of an authenticator app) and answers an image source, a
+ * `data:image/...` URL such as `QRCode.toDataURL(uri)` of the `qrcode` package. The Kit ships no encoder: without a
+ * renderer the secret and the address are shown as text, which is also what a person who cannot scan needs.
+ */
+export type QrRenderer = (uri: string) => string | Promise<string>;
+
 export interface UiConfig {
   /** Copy overrides for the reserved `kit` catalog namespace. */
   messages?: MessageSource;
@@ -37,6 +44,8 @@ export interface UiConfig {
   toaster?: Toaster;
   /** The BFF client the ceremony components (`StepUpDialog`, `AuthFlow`, `SecurityPanel`) use unless given their own. */
   client?: CeremonyClient;
+  /** Draws the QR code of an authenticator enrollment; see `QrRenderer`. */
+  qr?: QrRenderer;
   /** Where the BFF mounts its API, for the reads (`GET <apiBase>/factors`). Default `/api`. */
   apiBase?: string;
 }
@@ -53,6 +62,7 @@ export interface UiContext {
   readonly toaster: Toaster | undefined;
   readonly client: CeremonyClient | undefined;
   readonly apiBase: string;
+  readonly qr: QrRenderer | undefined;
   /**
    * A mounted `<StepUpDialog>` registers itself here as this provider's step-up handler, unless the provider was given
    * an explicit `stepUp`. Answers the function that removes it. Without a provider it does nothing: the defaults are
@@ -95,6 +105,9 @@ function resolve(read: () => UiConfig, parent: UiContext | undefined, shared = f
     },
     get client() {
       return own('client') ?? parent?.client;
+    },
+    get qr() {
+      return own('qr') ?? parent?.qr;
     },
     get apiBase() {
       return own('apiBase') ?? parent?.apiBase ?? '/api';

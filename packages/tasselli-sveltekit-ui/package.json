@@ -116,6 +116,11 @@
       "svelte": "./dist/AuthFlow.svelte",
       "default": "./dist/AuthFlow.svelte"
     },
+    "./SecurityPanel.svelte": {
+      "types": "./dist/SecurityPanel.svelte.d.ts",
+      "svelte": "./dist/SecurityPanel.svelte",
+      "default": "./dist/SecurityPanel.svelte"
+    },
     "./package.json": "./package.json"
   },
   "fabricators": {
@@ -137,7 +142,8 @@
       "./passkeys": "workers-safe",
       "./stepup": "workers-safe",
       "./StepUpDialog.svelte": "workers-safe",
-      "./AuthFlow.svelte": "workers-safe"
+      "./AuthFlow.svelte": "workers-safe",
+      "./SecurityPanel.svelte": "workers-safe"
     }
   },
   "scripts": {

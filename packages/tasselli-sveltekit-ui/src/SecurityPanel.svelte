@@ -1,0 +1,596 @@
+<script lang="ts">
+  import './theme.css';
+  import { onDestroy, onMount, tick } from 'svelte';
+  import { getUiContext } from './context.js';
+  import { ceremonyErrorMessage, traceOf, type CeremonyAnswer, type CeremonyAuthState } from './ceremony.js';
+  import { runAction } from './confirm.js';
+  import { createPasskey, isPasskeyFailure, passkeyFailureKey, supportsPasskeys } from './passkeys.js';
+  import Button from './Button.svelte';
+  import ConfirmDialog from './ConfirmDialog.svelte';
+  import CopyValue from './CopyValue.svelte';
+  import Feedback from './Feedback.svelte';
+  import Field from './Field.svelte';
+  import LinkButton from './LinkButton.svelte';
+  import type { SecurityFactor, SecurityPanelProps } from './props.js';
+
+  // The person's sign-in methods: what they have (from the authentication state), the list of factors, adding an
+  // authenticator app or a passkey, removing a factor, replacing the recovery codes, and ending sessions. Every write
+  // is gated by a step-up: the BFF refuses it with 409 `Bff.StepUpRequired`, the provider's step-up handler (a mounted
+  // `StepUpDialog`) verifies the person, and the write runs again once. Secrets the BFF delivers once (the
+  // authenticator key, the recovery codes) live in this component only until the person is done with them.
+  let { client, initialState, qr, onSignedOut, onChanged, sessions = true, headingLevel = 2, extra, class: className }: SecurityPanelProps = $props();
+
+  const ui = getUiContext();
+  const id = $props.id();
+  const api = $derived(client ?? ui.client);
+  const render = $derived(qr ?? ui.qr);
+
+  let read = $state<CeremonyAuthState>();
+  const current = $derived(read ?? initialState);
+  const identity = $derived(current?.status === 'authenticated' ? current.identity : undefined);
+
+  let factors = $state<SecurityFactor[] | null | undefined>();
+  let passkeysOk = $state(false);
+  let pending = $state(false);
+  let failure = $state<{ error: unknown } | undefined>();
+  let status = $state('');
+  let signInAgain = $state(false);
+  let name = $state('');
+  let code = $state('');
+  let missing = $state(false);
+  let enrolment = $state<
+    | { kind: 'totp'; phase: 'name' }
+    | { kind: 'totp'; phase: 'code'; secret: string; address: string; image?: string | undefined; expiresAt?: number | undefined }
+    | { kind: 'passkey'; phase: 'name' }
+    | { kind: 'passkey'; phase: 'ready'; options: unknown }
+    | undefined
+  >();
+  let codes = $state<string[] | undefined>();
+  let listHeading = $state<HTMLElement>();
+  let codesHeading = $state<HTMLElement>();
+  let panel = $state<HTMLElement>();
+
+  const Heading = $derived(`h${headingLevel}` as 'h2');
+  const SubHeading = $derived(`h${Math.min(headingLevel + 1, 6)}` as 'h3');
+  const allowed = $derived(identity?.mfa.allowedFactors ?? []);
+  const hasTotp = $derived(identity?.factors.totp === true);
+  const canAddTotp = $derived(allowed.includes('totp') && !hasTotp);
+  const canAddPasskey = $derived(allowed.includes('passkey') && passkeysOk);
+  const hasSecondFactor = $derived(identity ? identity.factors.totp || identity.factors.passkeys > 0 : false);
+  const errorText = $derived(failure ? (isPasskeyFailure(failure.error) ? ui.t(passkeyFailureKey(failure.error)) : ceremonyErrorMessage(ui, failure.error)) : '');
+  const methodNames = $derived<Record<string, string>>({ totp: ui.t('kit.security.summary_totp'), passkey: ui.t('kit.auth.method_passkey'), recovery: ui.t('kit.security.summary_codes') });
+  const busy = $derived(pending || enrolment?.phase === 'ready');
+
+  onMount(() => {
+    passkeysOk = supportsPasskeys();
+    void reload();
+  });
+
+  // What the BFF delivered once does not outlive the panel.
+  onDestroy(() => {
+    codes = undefined;
+    enrolment = undefined;
+    code = '';
+  });
+
+  async function reload() {
+    if (!api) return;
+    try {
+      read = await api.state();
+    } catch {
+      // The state the page was given stays; the factor list below reports its own failure.
+    }
+    factors = undefined;
+    try {
+      const answer = await api.get<{ value?: unknown }>(`${ui.apiBase}/factors`);
+      factors = Array.isArray(answer?.value) ? (answer.value as SecurityFactor[]) : null;
+    } catch {
+      factors = null;
+    }
+  }
+
+  // Runs a write. A step-up refusal goes to the provider's handler and the write runs again once; anything left over
+  // is the person's to see.
+  async function guarded<T>(work: () => Promise<T>): Promise<{ value: T; steppedUp: boolean }> {
+    let steppedUp = false;
+    const handler = ui.stepUp;
+    const outcome = await runAction(work, {
+      stepUp: handler
+        ? (request) => {
+            steppedUp = true;
+            return handler(request);
+          }
+        : undefined,
+    });
+    if (outcome.status === 'done') return { value: outcome.value as T, steppedUp };
+    throw outcome.error;
+  }
+
+  async function act(work: () => Promise<void>): Promise<boolean> {
+    if (pending || !api) return false;
+    pending = true;
+    failure = undefined;
+    status = '';
+    try {
+      await work();
+      return true;
+    } catch (error) {
+      failure = { error };
+      return false;
+    } finally {
+      pending = false;
+    }
+  }
+
+  async function changed() {
+    await reload();
+    onChanged?.(read);
+  }
+
+  function say(text: string) {
+    status = text;
+  }
+
+  async function focusAfter(target: () => HTMLElement | undefined) {
+    await tick();
+    target()?.focus();
+  }
+
+  // --- authenticator app ---------------------------------------------------------------------------------------
+
+  function startTotp() {
+    failure = undefined;
+    status = '';
+    name = ui.t('kit.security.default_totp_name');
+    code = '';
+    missing = false;
+    enrolment = { kind: 'totp', phase: 'name' };
+    void focusAfter(() => panel?.querySelector<HTMLElement>('[data-kit-initial]') ?? undefined);
+  }
+
+  async function beginTotp(event: SubmitEvent) {
+    event.preventDefault();
+    const label = name.trim() || ui.t('kit.security.default_totp_name');
+    const ok = await act(async () => {
+      const {
+        value: { value },
+      } = await guarded(() => api!.operation<{ sharedSecret?: string; provisioningUri?: string; expiresAt?: string }>('/factors/totp/enrollment', { name: label }));
+      if (typeof value?.sharedSecret !== 'string' || typeof value.provisioningUri !== 'string') throw new TypeError('The enrollment answer has no secret.');
+      let image: string | undefined;
+      if (render) {
+        try {
+          const drawn = await render(value.provisioningUri);
+          // An image source and nothing else: a data URL of an image type.
+          if (/^data:image\/(?:png|gif|jpeg|webp|svg\+xml)[;,]/.test(drawn)) image = drawn;
+        } catch {
+          // The secret and the address below are enough.
+        }
+      }
+      const expiresAt = value.expiresAt ? Date.parse(value.expiresAt) : Number.NaN;
+      enrolment = { kind: 'totp', phase: 'code', secret: value.sharedSecret, address: value.provisioningUri, image, expiresAt: Number.isNaN(expiresAt) ? undefined : expiresAt };
+    });
+    if (ok) void focusAfter(() => panel?.querySelector<HTMLElement>('[data-kit-initial]') ?? undefined);
+  }
+
+  async function completeTotp(event: SubmitEvent) {
+    event.preventDefault();
+    if (pending || enrolment?.kind !== 'totp' || enrolment.phase !== 'code') return;
+    if (code.trim() === '') {
+      missing = true;
+      return;
+    }
+    missing = false;
+    const ok = await act(async () => {
+      try {
+        const { value } = await api!.operation<{ signInAgainForMfa?: boolean }>('/factors/totp/enrollment/complete', { code: code.trim() });
+        enrolment = undefined;
+        signInAgain = value?.signInAgainForMfa === true;
+        say(ui.t('kit.security.totp_done'));
+      } finally {
+        code = '';
+      }
+    });
+    if (ok) {
+      await changed();
+      void focusAfter(() => listHeading);
+    }
+  }
+
+  // --- passkey -------------------------------------------------------------------------------------------------
+
+  function startPasskey() {
+    failure = undefined;
+    status = '';
+    name = ui.t('kit.security.default_passkey_name');
+    enrolment = { kind: 'passkey', phase: 'name' };
+    void focusAfter(() => panel?.querySelector<HTMLElement>('[data-kit-initial]') ?? undefined);
+  }
+
+  async function createAndComplete(options: unknown, label: string) {
+    const credential = await createPasskey(options);
+    const { value } = await api!.operation<{ signInAgainForMfa?: boolean }>('/factors/passkeys/enrollment/complete', { credential, name: label });
+    enrolment = undefined;
+    signInAgain = value?.signInAgainForMfa === true;
+    say(ui.t('kit.security.passkey_done'));
+  }
+
+  async function beginPasskey(event: SubmitEvent) {
+    event.preventDefault();
+    const label = name.trim() || ui.t('kit.security.default_passkey_name');
+    let ok = false;
+    await act(async () => {
+      const { value: answer, steppedUp } = await guarded(() => api!.operation<{ publicKey: unknown }>('/factors/passkeys/enrollment'));
+      const options = answer.value?.publicKey;
+      // A browser may refuse a passkey ceremony that does not follow the person's own press (Safari, iOS): after a
+      // verification in a dialog, the person presses again.
+      if (steppedUp) {
+        enrolment = { kind: 'passkey', phase: 'ready', options };
+        return;
+      }
+      await createAndComplete(options, label);
+      ok = true;
+    });
+    if (ok) {
+      await changed();
+      void focusAfter(() => listHeading);
+    } else if (enrolment?.kind === 'passkey' && enrolment.phase === 'ready') void focusAfter(() => panel?.querySelector<HTMLElement>('[data-kit-initial]') ?? undefined);
+  }
+
+  async function finishPasskey() {
+    if (enrolment?.kind !== 'passkey' || enrolment.phase !== 'ready') return;
+    const options = enrolment.options;
+    const label = name.trim() || ui.t('kit.security.default_passkey_name');
+    const ok = await act(() => createAndComplete(options, label));
+    if (ok) {
+      await changed();
+      void focusAfter(() => listHeading);
+    }
+  }
+
+  function cancelEnrolment() {
+    enrolment = undefined;
+    code = '';
+    failure = undefined;
+    status = '';
+    // The BFF keeps a challenge until it expires or is dropped; dropping it is best effort.
+    void api?.operation('/cancel').catch(() => {});
+    void focusAfter(() => listHeading);
+  }
+
+  // --- factors, recovery codes, sessions -----------------------------------------------------------------------
+
+  async function removeFactor(factor: SecurityFactor) {
+    await api!.operation('/factors/remove', { factorId: factor.id }, { method: 'DELETE' });
+    // The list is current before the dialog closes, so focus can return to a place that still exists.
+    await changed();
+  }
+
+  async function generateCodes(): Promise<string[]> {
+    const { value } = await api!.operation<{ codes?: unknown }>('/factors/recovery-codes');
+    if (!Array.isArray(value?.codes) || !value.codes.every((item) => typeof item === 'string')) throw new TypeError('The recovery codes answer has no codes.');
+    return value.codes as string[];
+  }
+
+  function savedCodes() {
+    codes = undefined;
+    void focusAfter(() => codesHeading);
+    void changed();
+  }
+
+  async function revoke(path: '/session/revoke-others' | '/session/revoke-all') {
+    const answer: CeremonyAnswer = await api!.operation(path);
+    if (path === '/session/revoke-all') {
+      onSignedOut?.();
+      return;
+    }
+    if (answer.state) read = answer.state;
+  }
+
+  // The panel is inert while a dialog is open: what the person should hear is said once the dialog has closed.
+  async function saidAfterClose(text: string) {
+    await tick();
+    say(text);
+  }
+
+  const dateText = (instant: string) => {
+    const at = Date.parse(instant);
+    return Number.isNaN(at) ? instant : new Intl.DateTimeFormat(document.documentElement.lang || undefined, { dateStyle: 'medium' }).format(at);
+  };
+  const timeText = (at: number) => new Intl.DateTimeFormat(document.documentElement.lang || undefined, { timeStyle: 'short' }).format(at);
+  const factorName = (factor: SecurityFactor) => factor.name || methodNames[factor.method] || factor.method;
+</script>
+
+<div class={['kit-security', className]} bind:this={panel} aria-busy={pending}>
+  {#if identity?.mfa.setupRequired}
+    <p class="kit-security__notice" role="note">{ui.t('kit.security.setup_required')}</p>
+  {:else if identity?.degradedRecovery}
+    <p class="kit-security__notice" role="note">{ui.t('kit.security.degraded_recovery')}</p>
+  {/if}
+  {#if signInAgain}<p class="kit-security__notice" role="note">{ui.t('kit.security.sign_in_again')}</p>{/if}
+
+  <section class="kit-security__section" aria-labelledby="{id}-methods">
+    <svelte:element this={Heading} id="{id}-methods" bind:this={listHeading} tabindex="-1" class="kit-security__title">{ui.t('kit.security.methods_title')}</svelte:element>
+    <p class="kit-security__text">{ui.t('kit.security.methods_text')}</p>
+
+    {#if identity}
+      <dl class="kit-security__summary">
+        <div><dt>{ui.t('kit.security.summary_password')}</dt><dd>{identity.factors.password ? ui.t('kit.security.on') : ui.t('kit.security.off')}</dd></div>
+        <div><dt>{ui.t('kit.security.summary_totp')}</dt><dd>{identity.factors.totp ? ui.t('kit.security.on') : ui.t('kit.security.off')}</dd></div>
+        <div><dt>{ui.t('kit.security.summary_passkeys')}</dt><dd>{identity.factors.passkeys > 0 ? ui.t('kit.security.passkey_count', { count: identity.factors.passkeys }) : ui.t('kit.security.off')}</dd></div>
+        <div><dt>{ui.t('kit.security.summary_codes')}</dt><dd>{identity.factors.recoveryCodes ? ui.t('kit.security.on') : ui.t('kit.security.off')}</dd></div>
+      </dl>
+    {/if}
+
+    {#if factors === undefined}
+      <p class="kit-security__text">{ui.t('kit.security.loading')}</p>
+    {:else if factors === null}
+      <p class="kit-security__text">{ui.t('kit.security.load_failed')}</p>
+      <Button small onclick={reload}>{ui.t('kit.security.retry')}</Button>
+    {:else if factors.length === 0}
+      <p class="kit-security__text">{ui.t('kit.security.none')}</p>
+    {:else}
+      <ul class="kit-security__factors">
+        {#each factors as factor (factor.id)}
+          {@const label = factorName(factor)}
+          <li class="kit-security__factor">
+            <div>
+              <strong>{label}</strong>
+              <span class="kit-security__meta">{methodNames[factor.method] ?? factor.method} · {ui.t('kit.security.added_on', { date: dateText(factor.createdAt) })}</span>
+            </div>
+            <ConfirmDialog
+              title={ui.t('kit.security.remove_title', { name: label })}
+              description={ui.t('kit.security.remove_text')}
+              confirmLabel={ui.t('kit.security.remove')}
+              tone="danger"
+              requiresStepUp
+              action={() => removeFactor(factor)}
+              onDone={() => saidAfterClose(ui.t('kit.security.removed'))}
+              returnFocus={() => listHeading}
+            >
+              {#snippet trigger(props)}
+                <Button small {...props} aria-label={ui.t('kit.security.remove_label', { name: label })}>{ui.t('kit.security.remove')}</Button>
+              {/snippet}
+            </ConfirmDialog>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+
+    {#if identity && !enrolment}
+      <div class="kit-security__actions">
+        {#if canAddTotp}<Button aria-disabled={busy} onclick={() => !busy && startTotp()}>{ui.t('kit.security.add_totp')}</Button>{/if}
+        {#if canAddPasskey}<Button aria-disabled={busy} onclick={() => !busy && startPasskey()}>{ui.t('kit.security.add_passkey')}</Button>{/if}
+      </div>
+      {#if allowed.includes('totp') && hasTotp}<p class="kit-security__text">{ui.t('kit.security.totp_exists')}</p>{/if}
+      {#if allowed.includes('passkey') && !passkeysOk}<p class="kit-security__text">{ui.t('kit.passkey.unsupported')}</p>{/if}
+    {/if}
+  </section>
+
+  {#if enrolment?.kind === 'totp'}
+    <section class="kit-security__section kit-security__enrol" aria-labelledby="{id}-totp">
+      <svelte:element this={SubHeading} id="{id}-totp" class="kit-security__title">{ui.t('kit.security.totp_title')}</svelte:element>
+      {#if enrolment.phase === 'name'}
+        <form class="kit-security__form" onsubmit={beginTotp}>
+          <Field label={ui.t('kit.security.method_name')} name="{id}-name" bind:value={name} maxlength={128} hint={ui.t('kit.security.method_name_hint')} data-kit-initial />
+          <div class="kit-security__actions">
+            <Button type="submit" tone="primary" aria-disabled={pending}>{ui.t('kit.security.continue')}</Button>
+            <Button aria-disabled={pending} onclick={() => !pending && cancelEnrolment()}>{ui.t('kit.security.cancel')}</Button>
+          </div>
+        </form>
+      {:else}
+        <p class="kit-security__text">{ui.t('kit.security.totp_scan')}</p>
+        {#if enrolment.image}<img class="kit-security__qr" src={enrolment.image} alt={ui.t('kit.security.qr_alt')} width="180" height="180" />{/if}
+        <p class="kit-security__text">{ui.t('kit.security.totp_enter_key')}</p>
+        <CopyValue name={ui.t('kit.security.secret_name')} value={enrolment.secret} />
+        {#if !enrolment.image}
+          <p class="kit-security__text">{ui.t('kit.security.totp_enter_address')}</p>
+          <CopyValue name={ui.t('kit.security.address_name')} value={enrolment.address} />
+        {/if}
+        {#if enrolment.expiresAt}<p class="kit-security__meta">{ui.t('kit.auth.valid_until', { time: timeText(enrolment.expiresAt) })}</p>{/if}
+        <form class="kit-security__form" onsubmit={completeTotp}>
+          <Field label={ui.t('kit.auth.code_totp')} name="{id}-code" bind:value={code} autocomplete="one-time-code" inputmode="numeric" maxlength={64} error={missing ? ui.t('kit.error.required') : undefined} data-kit-initial />
+          <div class="kit-security__actions">
+            <Button type="submit" tone="primary" aria-disabled={pending}>{ui.t('kit.security.totp_verify')}</Button>
+            <Button aria-disabled={pending} onclick={() => !pending && cancelEnrolment()}>{ui.t('kit.security.cancel')}</Button>
+          </div>
+        </form>
+      {/if}
+    </section>
+  {:else if enrolment?.kind === 'passkey'}
+    <section class="kit-security__section kit-security__enrol" aria-labelledby="{id}-passkey">
+      <svelte:element this={SubHeading} id="{id}-passkey" class="kit-security__title">{ui.t('kit.security.passkey_title')}</svelte:element>
+      {#if enrolment.phase === 'name'}
+        <form class="kit-security__form" onsubmit={beginPasskey}>
+          <p class="kit-security__text">{ui.t('kit.security.passkey_text')}</p>
+          <Field label={ui.t('kit.security.method_name')} name="{id}-name" bind:value={name} maxlength={128} hint={ui.t('kit.security.method_name_hint')} data-kit-initial />
+          <div class="kit-security__actions">
+            <Button type="submit" tone="primary" aria-disabled={pending}>{ui.t('kit.security.add_passkey')}</Button>
+            <Button aria-disabled={pending} onclick={() => !pending && cancelEnrolment()}>{ui.t('kit.security.cancel')}</Button>
+          </div>
+        </form>
+      {:else}
+        <p class="kit-security__text">{ui.t('kit.security.passkey_ready')}</p>
+        <div class="kit-security__actions">
+          <Button tone="primary" aria-disabled={pending} onclick={() => !pending && finishPasskey()} data-kit-initial>{ui.t('kit.security.passkey_create')}</Button>
+          <Button aria-disabled={pending} onclick={() => !pending && cancelEnrolment()}>{ui.t('kit.security.cancel')}</Button>
+        </div>
+      {/if}
+    </section>
+  {/if}
+
+  <section class="kit-security__section" aria-labelledby="{id}-codes">
+    <svelte:element this={Heading} id="{id}-codes" bind:this={codesHeading} tabindex="-1" class="kit-security__title">{ui.t('kit.security.codes_title')}</svelte:element>
+    <p class="kit-security__text">{ui.t('kit.security.codes_text')}</p>
+    {#if codes}
+      <p class="kit-security__text"><strong>{ui.t('kit.security.codes_shown')}</strong></p>
+      <CopyValue name={ui.t('kit.security.codes_name')} value={codes.join('\n')}>
+        <ul class="kit-security__codes" aria-label={ui.t('kit.security.codes_list')}>
+          {#each codes as item (item)}<li><code>{item}</code></li>{/each}
+        </ul>
+      </CopyValue>
+      <div class="kit-security__actions"><Button tone="primary" onclick={savedCodes}>{ui.t('kit.security.codes_saved')}</Button></div>
+    {:else if hasSecondFactor}
+      <ConfirmDialog
+        title={ui.t('kit.security.codes_confirm_title')}
+        description={identity?.factors.recoveryCodes ? ui.t('kit.security.codes_confirm_text') : undefined}
+        label={ui.t('kit.security.codes_generate')}
+        confirmLabel={ui.t('kit.security.codes_confirm')}
+        requiresStepUp
+        action={generateCodes}
+        onDone={(value) => {
+          codes = value as string[];
+          void focusAfter(() => codesHeading);
+        }}
+        returnFocus={() => codesHeading}
+      />
+    {:else if identity}
+      <p class="kit-security__text">{ui.t('kit.security.codes_need_factor')}</p>
+    {/if}
+  </section>
+
+  {#if sessions && identity}
+    <section class="kit-security__section" aria-labelledby="{id}-sessions">
+      <svelte:element this={Heading} id="{id}-sessions" class="kit-security__title">{ui.t('kit.security.sessions_title')}</svelte:element>
+      <p class="kit-security__text">{ui.t('kit.security.sessions_text')}</p>
+      <div class="kit-security__actions">
+        <ConfirmDialog
+          title={ui.t('kit.security.revoke_others_title')}
+          description={ui.t('kit.security.revoke_others_text')}
+          label={ui.t('kit.security.revoke_others')}
+          confirmLabel={ui.t('kit.security.revoke_confirm')}
+          requiresStepUp
+          action={() => revoke('/session/revoke-others')}
+          onDone={() => saidAfterClose(ui.t('kit.security.revoked_others'))}
+        />
+        <ConfirmDialog
+          title={ui.t('kit.security.revoke_all_title')}
+          description={ui.t('kit.security.revoke_all_text')}
+          label={ui.t('kit.security.revoke_all')}
+          confirmLabel={ui.t('kit.security.revoke_confirm')}
+          tone="danger"
+          requiresStepUp
+          action={() => revoke('/session/revoke-all')}
+        />
+      </div>
+    </section>
+  {/if}
+
+  <Feedback id="{id}-error" error={errorText} code={failure ? traceOf(failure.error) : undefined} status={status || (pending ? ui.t('kit.confirm.working') : '')} />
+  {#if extra}{@render extra()}{/if}
+</div>
+
+<style>
+  .kit-security {
+    display: flex;
+    flex-direction: column;
+    gap: var(--kit-space-5);
+    font-family: var(--kit-font-family);
+    font-size: var(--kit-font-size);
+    line-height: var(--kit-line-height);
+    color: var(--kit-color-text);
+  }
+  .kit-security__notice {
+    margin: 0;
+    padding: var(--kit-space-3) var(--kit-space-4);
+    border: var(--kit-border-width) solid var(--kit-color-warning);
+    border-radius: var(--kit-radius);
+    background: var(--kit-color-warning-surface);
+    color: var(--kit-color-warning);
+  }
+  .kit-security__section {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--kit-space-3);
+  }
+  .kit-security__enrol {
+    padding: var(--kit-space-4);
+    border: var(--kit-border-width) solid var(--kit-color-border);
+    border-radius: var(--kit-radius);
+  }
+  .kit-security__title {
+    margin: 0;
+    font-size: var(--kit-font-size-title);
+    font-weight: var(--kit-font-weight-strong);
+    line-height: 1.3;
+  }
+  .kit-security__title:focus {
+    outline: none;
+  }
+  .kit-security__text,
+  .kit-security__meta {
+    margin: 0;
+  }
+  .kit-security__meta {
+    color: var(--kit-color-text-muted);
+    font-size: var(--kit-font-size-small);
+  }
+  .kit-security__summary {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+    gap: var(--kit-space-2) var(--kit-space-4);
+    align-self: stretch;
+    margin: 0;
+  }
+  .kit-security__summary div {
+    display: flex;
+    flex-direction: column;
+  }
+  .kit-security__summary dt {
+    color: var(--kit-color-text-muted);
+    font-size: var(--kit-font-size-small);
+  }
+  .kit-security__summary dd {
+    margin: 0;
+    font-weight: var(--kit-font-weight-strong);
+  }
+  .kit-security__factors {
+    align-self: stretch;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .kit-security__factor {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--kit-space-2) var(--kit-space-4);
+    padding: var(--kit-space-3) 0;
+    border-block-end: var(--kit-border-width) solid var(--kit-color-border);
+  }
+  .kit-security__factor > div {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .kit-security__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--kit-space-2);
+  }
+  .kit-security__form {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--kit-space-3);
+    align-self: stretch;
+  }
+  .kit-security__form > :global(.kit-field) {
+    align-self: stretch;
+  }
+  .kit-security__qr {
+    background: #fff;
+    padding: var(--kit-space-2);
+    border-radius: var(--kit-radius-small);
+  }
+  .kit-security__codes {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+    gap: var(--kit-space-1) var(--kit-space-4);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+</style>

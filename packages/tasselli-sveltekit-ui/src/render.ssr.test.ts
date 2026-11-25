@@ -10,6 +10,7 @@ import AuthFlow from './AuthFlow.svelte';
 import Dialog from './Dialog.svelte';
 import Field from './Field.svelte';
 import Notice from './Notice.svelte';
+import SecurityPanel from './SecurityPanel.svelte';
 import Select from './Select.svelte';
 import StepUpDialog from './StepUpDialog.svelte';
 import Toast from './Toast.svelte';
@@ -85,6 +86,16 @@ describe('server rendering', () => {
     expect(second).toContain('Authenticator code');
     expect(second).not.toContain('Valid until');
     expect(render(AuthFlow, { props: { initialState: { status: 'unavailable', csrf: 'c', error: { code: 'x', status: 503 } } } }).body).toContain('Sign-in is not available right now.');
+  });
+
+  it('renders SecurityPanel for the server: the summary of the given state, no list read, no secret', () => {
+    const identity = { factors: { password: true, totp: true, passkeys: 2, recoveryCodes: false }, mfa: { required: false, setupRequired: false, allowedFactors: ['totp', 'passkey'] } };
+    const { body } = render(SecurityPanel, { props: { initialState: { status: 'authenticated', csrf: 'c', identity: identity as never } } });
+    expect(body).toContain('Sign-in methods');
+    expect(body).toContain('2 registered');
+    expect(body).toContain('Loading your methods');
+    expect(body).not.toContain('Add a passkey');
+    expect(body).toContain('role="alert"');
   });
 
   it('renders under a provider with the product copy', () => {

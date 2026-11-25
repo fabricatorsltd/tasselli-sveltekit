@@ -146,6 +146,71 @@ Behavior worth knowing:
 - Server rendering shows the screen of `initialState` (or the login) without the passkey button or the time, which need
   the browser; nothing differs after hydration except that they appear.
 
+## SecurityPanel
+
+The person's sign-in methods in one place: the factors the state reports, the list from the BFF, adding an authenticator
+app or a passkey, removing a factor, replacing the recovery codes, and ending sessions.
+
+```svelte
+<script lang="ts">
+  import QRCode from 'qrcode'; // the product's choice; the Kit ships no encoder
+  import SecurityPanel from '@fabricatorsltd/tasselli-sveltekit-ui/SecurityPanel.svelte';
+</script>
+
+<UiProvider {client} qr={(uri) => QRCode.toDataURL(uri, { width: 180, margin: 1 })}>
+  <SecurityPanel initialState={data.auth} onSignedOut={() => goto('/login')} onChanged={() => invalidateAll()} />
+  <StepUpDialog />
+</UiProvider>
+```
+
+| Part | Reads or calls |
+| --- | --- |
+| Summary | `identity.factors` of the state: password, authenticator, passkey count, recovery codes. `mfa.setupRequired` and `degradedRecovery` show a note. |
+| List | `GET <apiBase>/factors`: `[{ id, name, method, createdAt }]`. A failure says so and offers to try again. |
+| Authenticator app | `/factors/totp/enrollment` (`{ name }`; one-time `{ sharedSecret, provisioningUri, expiresAt }`), `/factors/totp/enrollment/complete` (`{ code }`). Offered when `mfa.allowedFactors` has `totp` and none is set up (Foundation keeps one). |
+| Passkey | `/factors/passkeys/enrollment` (`{ publicKey, expiresAt }`), `/factors/passkeys/enrollment/complete` (`{ credential, name }`). Offered when allowed and the browser supports WebAuthn; otherwise a line says passkeys are not available here. |
+| Remove | `DELETE`-method `/factors/remove` (`{ factorId }`), behind a confirmation. |
+| Recovery codes | `/factors/recovery-codes` (one-time `{ codes }`), behind a confirmation that warns when codes exist. Needs an authenticator or a passkey. |
+| Sessions | `/session/revoke-others`, `/session/revoke-all` (then `onSignedOut`), each behind a confirmation. |
+
+Every write is gated by a step-up. The BFF refuses it with 409 `Bff.StepUpRequired`; the panel runs it through `runAction`
+with the provider's step-up handler (a mounted [`StepUpDialog`](#stepupdialog)), and runs it again once when the person
+verified. With no handler, or when the person does not verify, the panel shows `kit.confirm.step_up_required`; nothing
+is delivered and nothing is retried silently.
+
+Secrets the BFF delivers once are treated as such. The authenticator key and the recovery codes are held in the panel only
+while they are shown: the key leaves the page when the enrollment ends or is cancelled (which also calls `/cancel` to
+drop the BFF's challenge), the codes when the person presses "I saved them", and both when the panel is destroyed. A
+one-time answer is never requested again by the panel: a retry would answer 409
+`Bff.OneTimeResponseAlreadyDelivered`, which the panel reports. The key and, when there is no QR, the provisioning
+address are plain text with a copy button (announced), so a person who cannot scan can still enter it.
+
+**The QR code.** The spec named the `qrcode` package; the Kit adds no dependency. `qr` (a prop, or `UiProvider`'s) is
+`(uri) => string | Promise<string>` answering a `data:image/(png|gif|jpeg|webp|svg+xml)` URL, which `QRCode.toDataURL`
+does; any other answer, or a throw, falls back to the text. The image is an `<img>` with a text alternative, never
+markup the Kit inserts.
+
+**Passkeys and the browser's own press.** A passkey ceremony may be refused by Safari and iOS unless it follows the
+person's own press. When the enrollment began after a step-up dialog (a long gap), the panel stops after the BFF
+answered the options and asks the person to press "Create the passkey", which then runs the browser ceremony and the
+completion. Without a step-up it runs straight through.
+
+Focus and announcements: each enrollment form takes focus on its first field (the code field, once the key is shown),
+the button that follows a step-up takes it on the second press, and the list heading takes it after a change; removing
+a factor returns focus to that heading when the row is gone. What the person should hear after a confirmation is said once
+its dialog has closed (the panel is inert while a modal is open).
+
+| Prop | Default | Purpose |
+| --- | --- | --- |
+| `client` | the provider's | The BFF client. |
+| `initialState` | none | The state the server read; the panel reads the current one and the list when it mounts. |
+| `qr` | the provider's | The QR renderer. |
+| `onSignedOut()` | none | Every session, this one included, was ended. |
+| `onChanged(state)` | none | A factor was added or removed, or codes were replaced; the state after it. |
+| `sessions` | `true` | Show the sessions section. |
+| `headingLevel` | `2` | Level of the section headings (2 to 5). |
+| `extra` | none | Snippet after the last section. |
+
 ## Failures
 
 The text of a failure comes from the product's `errorMessage` first, then from the Kit's words for the codes the
@@ -233,4 +298,75 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.auth.request_new_instructions` | Send new instructions | `AuthFlow` |
 | `kit.auth.finishing` | Finishing your sign-in | `AuthFlow` |
 | `kit.auth.retry` | Try again | `AuthFlow` |
+| `kit.passkey.unsupported` | Passkeys are not available in this browser. | `SecurityPanel` |
+| `kit.copy.copy` | Copy | ? |
+| `kit.copy.copy_label` | Copy {name} | ? |
+| `kit.copy.copied` | Copied | ? |
+| `kit.copy.failed` | Copy failed. Select the text and copy it by hand. | ? |
+| `kit.security.methods_title` | Sign-in methods | `SecurityPanel` |
+| `kit.security.methods_text` | What you use to sign in and to confirm sensitive actions. | `SecurityPanel` |
+| `kit.security.summary_password` | Password | `SecurityPanel` |
+| `kit.security.summary_totp` | Authenticator app | `SecurityPanel` |
+| `kit.security.summary_passkeys` | Passkeys | `SecurityPanel` |
+| `kit.security.summary_codes` | Recovery codes | `SecurityPanel` |
+| `kit.security.on` | Set up | `SecurityPanel` |
+| `kit.security.off` | Not set up | `SecurityPanel` |
+| `kit.security.passkey_count` | {count} registered | `SecurityPanel` |
+| `kit.security.setup_required` | Your account needs a second sign-in method. Add one below. | `SecurityPanel` |
+| `kit.security.degraded_recovery` | You signed in with a recovery code. Add a method and new recovery codes. | `SecurityPanel` |
+| `kit.security.sign_in_again` | Sign in again to use your new method when you sign in. | `SecurityPanel` |
+| `kit.security.loading` | Loading your methods | `SecurityPanel` |
+| `kit.security.load_failed` | Your methods could not be loaded. | `SecurityPanel` |
+| `kit.security.retry` | Try again | `SecurityPanel` |
+| `kit.security.none` | You have no second sign-in method yet. | `SecurityPanel` |
+| `kit.security.added_on` | Added {date} | `SecurityPanel` |
+| `kit.security.remove` | Remove | `SecurityPanel` |
+| `kit.security.remove_label` | Remove {name} | `SecurityPanel` |
+| `kit.security.remove_title` | Remove {name}? | `SecurityPanel` |
+| `kit.security.remove_text` | You can no longer sign in or confirm actions with it. | `SecurityPanel` |
+| `kit.security.removed` | The method was removed. | `SecurityPanel` |
+| `kit.security.add_totp` | Add an authenticator app | `SecurityPanel` |
+| `kit.security.add_passkey` | Add a passkey | `SecurityPanel` |
+| `kit.security.totp_exists` | An authenticator app is already set up. | `SecurityPanel` |
+| `kit.security.method_name` | Name | `SecurityPanel` |
+| `kit.security.method_name_hint` | Helps you tell your methods apart. | `SecurityPanel` |
+| `kit.security.default_totp_name` | Authenticator app | `SecurityPanel` |
+| `kit.security.default_passkey_name` | Passkey | `SecurityPanel` |
+| `kit.security.continue` | Continue | `SecurityPanel` |
+| `kit.security.cancel` | Cancel | `SecurityPanel` |
+| `kit.security.totp_title` | Set up an authenticator app | `SecurityPanel` |
+| `kit.security.totp_scan` | Scan the code with your authenticator app, or enter the key by hand. | `SecurityPanel` |
+| `kit.security.totp_enter_key` | Enter the key by hand | `SecurityPanel` |
+| `kit.security.totp_enter_address` | Or open this address in an app that takes it | `SecurityPanel` |
+| `kit.security.qr_alt` | QR code for your authenticator app | `SecurityPanel` |
+| `kit.security.secret_name` | the key | `SecurityPanel` |
+| `kit.security.address_name` | the address | `SecurityPanel` |
+| `kit.security.totp_verify` | Verify and turn on | `SecurityPanel` |
+| `kit.security.totp_done` | The authenticator app is set up. | `SecurityPanel` |
+| `kit.security.passkey_title` | Add a passkey | `SecurityPanel` |
+| `kit.security.passkey_text` | Your browser asks you to confirm with your device. | `SecurityPanel` |
+| `kit.security.passkey_ready` | You are verified. Press the button to create the passkey now. | `SecurityPanel` |
+| `kit.security.passkey_create` | Create the passkey | `SecurityPanel` |
+| `kit.security.passkey_done` | The passkey was added. | `SecurityPanel` |
+| `kit.security.codes_title` | Recovery codes | `SecurityPanel` |
+| `kit.security.codes_text` | Codes you can use once each if you lose your other methods. | `SecurityPanel` |
+| `kit.security.codes_need_factor` | Set up an authenticator app or a passkey first. | `SecurityPanel` |
+| `kit.security.codes_generate` | Generate recovery codes | `SecurityPanel` |
+| `kit.security.codes_confirm_title` | Generate new recovery codes? | `SecurityPanel` |
+| `kit.security.codes_confirm_text` | Your current codes stop working. | `SecurityPanel` |
+| `kit.security.codes_confirm` | Generate | `SecurityPanel` |
+| `kit.security.codes_shown` | Save these codes now. They are shown only once. | `SecurityPanel` |
+| `kit.security.codes_name` | the recovery codes | `SecurityPanel` |
+| `kit.security.codes_saved` | I saved them | `SecurityPanel` |
+| `kit.security.codes_list` | Your recovery codes | `SecurityPanel` |
+| `kit.security.sessions_title` | Sessions | `SecurityPanel` |
+| `kit.security.sessions_text` | Where you are signed in. | `SecurityPanel` |
+| `kit.security.revoke_others` | Sign out other sessions | `SecurityPanel` |
+| `kit.security.revoke_others_title` | Sign out your other sessions? | `SecurityPanel` |
+| `kit.security.revoke_others_text` | You stay signed in here. | `SecurityPanel` |
+| `kit.security.revoked_others` | Your other sessions were signed out. | `SecurityPanel` |
+| `kit.security.revoke_all` | Sign out everywhere | `SecurityPanel` |
+| `kit.security.revoke_all_title` | Sign out everywhere? | `SecurityPanel` |
+| `kit.security.revoke_all_text` | This session ends too, and you sign in again. | `SecurityPanel` |
+| `kit.security.revoke_confirm` | Sign out | `SecurityPanel` |
 

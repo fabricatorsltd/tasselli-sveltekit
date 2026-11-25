@@ -1,13 +1,14 @@
 <script lang="ts">
   // Mounts an AuthFlow inside a UiProvider and shows the bound mode and token, for the component tests.
+  import { untrack } from 'svelte';
   import UiProvider from '../src/UiProvider.svelte';
   import AuthFlow from '../src/AuthFlow.svelte';
   import type { UiConfig } from '../src/context.js';
   import type { AuthFlowMode, AuthFlowProps } from '../src/props.js';
 
   let { config = {}, flow = {}, mode: initialMode = 'login', token: initialToken = '' }: { config?: UiConfig; flow?: AuthFlowProps; mode?: AuthFlowMode; token?: string } = $props();
-  let mode = $state<AuthFlowMode>(initialMode);
-  let token = $state(initialToken);
+  let mode = $state<AuthFlowMode>(untrack(() => initialMode));
+  let token = $state(untrack(() => initialToken));
 </script>
 
 <UiProvider {...config}>

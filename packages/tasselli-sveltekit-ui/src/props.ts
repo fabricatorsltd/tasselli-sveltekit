@@ -1,7 +1,7 @@
 import type { Snippet } from 'svelte';
 import type { HTMLInputAttributes } from 'svelte/elements';
 import type { Toaster } from './toast.js';
-import type { UiConfig } from './context.js';
+import type { QrRenderer, UiConfig } from './context.js';
 import type { CeremonyAuthState, CeremonyClient } from './ceremony.js';
 
 export interface UiProviderProps extends UiConfig {
@@ -218,5 +218,33 @@ export interface AuthFlowProps {
   providerRow?: Snippet<[AuthFlowProviderContext]>;
   /** Content below the screen, for example a link to sign up. */
   footer?: Snippet<[AuthFlowContext]>;
+  class?: string;
+}
+
+/** A factor of the person, as `GET <apiBase>/factors` lists it. */
+export interface SecurityFactor {
+  id: string;
+  name: string | null;
+  method: string;
+  createdAt: string;
+}
+
+export interface SecurityPanelProps {
+  /** The BFF client. Default: the provider's `client`. */
+  client?: CeremonyClient;
+  /** The state the server read. The panel reads the current one (and the factors) when it mounts. */
+  initialState?: CeremonyAuthState;
+  /** Draws the QR code of an authenticator enrollment (`data:image/...`). Default: the provider's `qr`; without one the secret and address are shown as text. */
+  qr?: QrRenderer;
+  /** Called after the person ended every session, this one included: the product leaves the signed-in area. */
+  onSignedOut?: () => void;
+  /** Called with the fresh state after a factor was added or removed, or the recovery codes were replaced. */
+  onChanged?: (state: CeremonyAuthState | undefined) => void;
+  /** Show the sessions section (sign out other sessions, sign out everywhere). Default true. */
+  sessions?: boolean;
+  /** The level of the section headings, 2 to 5. Default 2. */
+  headingLevel?: 2 | 3 | 4 | 5;
+  /** Content after the last section, for example a product's own security rows. */
+  extra?: Snippet;
   class?: string;
 }
