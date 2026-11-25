@@ -4,14 +4,15 @@
 `ConfirmDialog`, `Field`, `DataTable`, `Toast`, `Select` and `Notice`. They carry no product concept, no brand and no
 copy of their own: the theme is a table of CSS custom properties with neutral defaults, the text is the reserved `kit`
 catalog namespace with product overrides, and icons and error messages come from callbacks the product passes. The
-ceremony screens (step-up, sign-in, security and accessibility panels) come in a later release; `ConfirmDialog` already
-has the hook the step-up dialog plugs into.
+ceremony screens (step-up, sign-in, security and accessibility panels) have [their own guide](ceremonies-ui.md);
+`ConfirmDialog` has the hook the step-up dialog plugs into.
 
 ```sh
 npm install --save-exact @fabricatorsltd/tasselli-sveltekit-ui@0.1.0
 ```
 
-Peer dependency: `svelte` ^5.57.3. Every subpath is Workers-safe; the components render on the server (no `window` or
+Peer dependencies: `svelte` ^5.57.3, and optionally `@fabricatorsltd/tasselli-sveltekit-presentation` (only the accessibility
+panel and `/preferences` import it). Every subpath is Workers-safe; the components render on the server (no `window` or
 `document` at module scope) and take their browser behavior from `onMount`, effects and event handlers. Components ship
 as Svelte source in `dist`, so a product's Vite compiles them.
 
@@ -51,8 +52,10 @@ as Svelte source in `dist`, so a product's Vite compiles them.
 | `messages` | Copy for the `kit` namespace: a table of overrides by key, or a function `(key, params) => string \| undefined` (a Paraglide lookup). A key it does not answer reads the English default. |
 | `icon` | `(name) => Component \| undefined`. The component is rendered inside a `1em` wrapper that is `aria-hidden`, so it stays decorative whatever it renders. **Changed:** a `class` given to an icon (the Kit's own sizing and position classes) goes on that wrapper, and your component receives `class="kit-icon__glyph"`. Size the glyph to `1em` and size the icon with `font-size` (or by styling the wrapper), not with a class read inside your component. `undefined` keeps the neutral built-in drawing. Names: `close`, `chevron-down`, `info`, `success`, `warning`, `error`. |
 | `errorMessage` | `(error) => string \| undefined`: the text for a failure. `undefined` falls back to the generic `kit.error.generic` message, or `kit.confirm.step_up_required` for a step-up refusal. A raw `error.message` is never shown. |
-| `stepUp` | `(request) => boolean \| void \| Promise<...>`: runs the product's step-up ceremony; see [ConfirmDialog](#confirmdialog). |
+| `stepUp` | `(request) => boolean \| void \| Promise<...>`: runs the product's step-up ceremony; see [ConfirmDialog](#confirmdialog). Without one, a mounted [`StepUpDialog`](ceremonies-ui.md#stepupdialog) registers itself. |
 | `toaster` | The toaster `<Toast>` shows. |
+| `client`, `apiBase` | The BFF client of the [ceremony screens](ceremonies-ui.md#give-the-components-a-client) (a `CeremonyClient`: the presentation client satisfies it), and where the BFF mounts its API (default `/api`), for the reads. |
+| `qr` | `(uri) => string \| Promise<string>`: draws the QR code of an authenticator enrollment as a `data:image/...` URL; see [SecurityPanel](ceremonies-ui.md#securitypanel). |
 
 A provider inside another one overrides only what it sets. Without any provider the components use the English
 defaults, no custom icons and no toaster. `getUiContext()` (from `/context`) is for component initialization only, as
@@ -301,7 +304,7 @@ The same table applies when the action fails from inside the dialog (`onError` i
 the dialog). A step-up refusal is an `AppRequestError` with the code `Bff.StepUpRequired` (409): the BFF's `stepUpWrite`
 answers it for every Foundation refusal (`StepUpRequired`, `ReauthenticationRequired`, `InvalidProof`).
 `isStepUpRequired(error)` reads the code structurally, without importing the presentation package. A step-up handler is
-the plug of the step-up dialog of a later release:
+the plug of [`StepUpDialog`](ceremonies-ui.md#stepupdialog), which registers itself when it is mounted in a provider; your own looks like this:
 
 ```ts
 const stepUp: StepUpHandler = async ({ error }) => (await openStepUpDialog()) === 'verified';
@@ -425,13 +428,17 @@ Every component accepts `class` on its root. The parts a product changes are sni
 
 | Subpath | Runtime | Surface |
 | --- | --- | --- |
-| `/UiProvider.svelte`, `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte` | Workers-safe (render on the server, behave in the browser) | the components |
+| `/UiProvider.svelte`, `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte` | Workers-safe (render on the server, behave in the browser) | the components |
 | `/context` | Workers-safe | `setUiContext`, `getUiContext`, `isStepUpRequired`, `stepUpRequiredCode`, and the `UiConfig`, `IconResolver`, `ErrorMessage`, `StepUpHandler` types |
 | `/messages` | Workers-safe | `kitMessages`, `kitMessageKeys`, `createTranslate`, `lookupMessage`, `formatMessage` |
 | `/messages/en.json` | file | the English `kit` catalog |
 | `/toast` | Workers-safe | `createToaster`, `PausableTimer`, `defaultToastDuration` |
 | `/confirm` | Workers-safe | `activation`, `isSkipKey`, `phraseMatches`, `runAction`, `isStepUpRequired` |
 | `/focus` | Workers-safe | `tabbables`, `wrapTab`, `restoreFocus` |
+| `/ceremony` | Workers-safe | `CeremonyClient`, `CeremonyAuthState`, `ceremonyErrorMessage`, `isExpiredFlow`; see [the ceremony screens](ceremonies-ui.md) |
+| `/passkeys` | Workers-safe | `supportsPasskeys`, `getPasskey`, `createPasskey`, the option and credential codecs, `passkeyFailureKey` |
+| `/stepup` | Workers-safe | `stepUpMethods`, `verifyWithPassword`, `beginTotp`, `completeTotp`, `verifyWithPasskey` |
+| `/preferences` | Workers-safe | `AccessibilityEditor`: the account, device and conflict logic behind `AccessibilityPanel` |
 | `/theme.css` | file | the default theme |
 
 ## Test screens that use the components
@@ -445,8 +452,10 @@ focus return, top layer): prove those in a real browser. The Kit does so in `fix
 
 ## Known limits
 
-- Proven in Chromium only (`npm run test:ui`): modal behavior and the key events of the shift skip. Firefox and WebKit
-  are not run; the keyup and click guard of the shift skip is written for them but untested there.
+- Proven in Chromium only (`npm run test:ui`): modal behavior, the key events of the shift skip, a step-up dialog over a
+  confirmation and a sign-in with a second step. Firefox and WebKit are not run; the keyup and click guard of the shift
+  skip is written for them but untested there. A real passkey ceremony (a hardware or platform authenticator) is not
+  run anywhere: the tests stand in for `navigator.credentials`.
 - No screen reader has been run against the components. The roles, names, live regions and focus order are asserted in
   the DOM, which is not the same thing.
 - `::backdrop` does not inherit custom properties in older Safari: the backdrop color has a literal fallback there, so

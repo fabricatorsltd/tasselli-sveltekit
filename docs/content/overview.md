@@ -22,6 +22,7 @@ options and callbacks.
 - Public pages: [locale prefix, translated slugs, head metadata, structured data, sitemap, llms.txt and field metrics](public-pages.md).
 - SEO checks: [prove the policy, the crawler rules and the Core Web Vitals budgets on a built app](seo-checks.md).
 - UI primitives: [dialog, confirmation with shift to skip, field, table, toast, select and notice, themed with CSS custom properties](ui.md).
+- Sign-in and security screens: [step-up dialog, sign-in flow, security panel and accessibility panel on the BFF ceremonies](ceremonies-ui.md).
 - Unit tests: [fake request events, the send port and Foundation answers](testing.md).
 - Development: [harden the dev server and keep one instance per checkout](development.md).
 - Deployment target: [run on Node or on Cloudflare Workers](runtimes.md).
@@ -35,10 +36,10 @@ This documentation describes **0.2.0** (in progress). The table lists the availa
 | `@fabricatorsltd/tasselli-sveltekit-presentation` | `/time`, `/locale`, `/presentation`, `/accessibility`, `/prefs`, `/client` |
 | `@fabricatorsltd/tasselli-sveltekit-bff` | the root entry (`createBff`), `/config`, `/config/node`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/context/file-store`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing` |
 | `@fabricatorsltd/tasselli-sveltekit-seo` | `/policy`, `/robots`; 0.2.0: `/head`, `/schema`, `/sitemap`, `/llms`, `/vitals`, `/Seo.svelte` |
-| `@fabricatorsltd/tasselli-sveltekit-ui` | 0.2.0: `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/UiProvider.svelte`, `/context`, `/messages`, `/messages/en.json`, `/toast`, `/confirm`, `/focus`, `/theme.css` |
+| `@fabricatorsltd/tasselli-sveltekit-ui` | 0.2.0: `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/UiProvider.svelte`, `/context`, `/messages`, `/messages/en.json`, `/toast`, `/confirm`, `/focus`, `/ceremony`, `/passkeys`, `/stepup`, `/preferences`, `/theme.css` |
 | `@fabricatorsltd/tasselli-sveltekit-tools` (dev dependency) | `requireMessages`, `checkCatalogs`, `checkCatalogDirectory`, `findUncataloguedText`, `hardenDevServer`, `acquireInstance`, the `tasselli-sveltekit-tools` CLI; 0.2.0: `/seo-checks`, `/seo-checks/playwright` |
 
-The primitives of `tasselli-sveltekit-ui` are in this release; its ceremony screens (step-up dialog, sign-in flow, security and accessibility panels) arrive in a later one, and until then a product keeps its own code for them.
+`tasselli-sveltekit-ui` is complete in this release: the primitives and the ceremony screens (step-up dialog, sign-in flow, security and accessibility panels).
 
 ## What the Kit does not model
 

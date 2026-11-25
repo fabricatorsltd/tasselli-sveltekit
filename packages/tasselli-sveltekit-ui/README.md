@@ -1,16 +1,22 @@
 # @fabricatorsltd/tasselli-sveltekit-ui
 
-Customizable Svelte 5 primitives for SvelteKit products: `Dialog`, `ConfirmDialog` (with Shift to skip and a step-up
-hook), `Field`, `DataTable`, `Toast`, `Select` and `Notice`. Neutral by default: the theme is a table of `--kit-*` CSS
+Customizable Svelte 5 primitives and ceremony screens for SvelteKit products: `Dialog`, `ConfirmDialog` (with Shift to
+skip and a step-up hook), `Field`, `DataTable`, `Toast`, `Select` and `Notice`, and on the BFF ceremonies `StepUpDialog`,
+`AuthFlow`, `SecurityPanel` and `AccessibilityPanel`. Neutral by default: the theme is a table of `--kit-*` CSS
 custom properties, the copy is the reserved `kit` catalog namespace with product overrides, icons and error messages come
 from callbacks. No product concept, token, font or icon. Components render on the server and behave in the browser.
 
-Guide: https://github.com/fabricatorsltd/tasselli-sveltekit/blob/main/docs/content/ui.md
+Guides: https://github.com/fabricatorsltd/tasselli-sveltekit/blob/main/docs/content/ui.md (primitives) and
+https://github.com/fabricatorsltd/tasselli-sveltekit/blob/main/docs/content/ceremonies-ui.md (ceremony screens)
 
 - Components (each its own subpath): `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`,
-  `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, and `/UiProvider.svelte`, which passes copy, icons, the
-  error-message callback, the step-up handler and the toaster to everything below it.
+  `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`,
+  `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, and `/UiProvider.svelte`, which passes copy, icons, the
+  error-message callback, the step-up handler, the BFF client, the QR renderer and the toaster to everything below it.
 - `/context`, `/messages` (and `/messages/en.json`, the English `kit` catalog), `/toast` (`createToaster`), `/confirm`
-  (the shift skip rule and `runAction`), `/focus`, `/theme.css`.
+  (the shift skip rule and `runAction`), `/focus`, `/ceremony` (the client type and failure text), `/passkeys` (WebAuthn
+  codecs), `/stepup` (the step-up operations), `/preferences` (`AccessibilityEditor`), `/theme.css`.
 
-Peer dependency: `svelte` ^5.57.3.
+Peer dependencies: `svelte` ^5.57.3, and optionally `@fabricatorsltd/tasselli-sveltekit-presentation` (needed only by
+`/AccessibilityPanel.svelte` and `/preferences`). The ceremony screens call a presentation client structurally and ship no
+QR encoder.

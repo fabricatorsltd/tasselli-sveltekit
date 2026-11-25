@@ -11,7 +11,7 @@ Status: `0.2.0` in progress. Not published yet.
 
 Usage guides live in [docs/content](docs/content/overview.md): getting started, configuration, presentation and
 time, accessibility preferences, server hooks, transport, session, ceremonies, trace, message catalogs, indexing,
-public pages, SEO checks, the UI primitives, testing, development and runtimes.
+public pages, SEO checks, the UI primitives, the sign-in and security screens, testing, development and runtimes.
 
 ## Packages
 
@@ -23,7 +23,7 @@ All packages share one version (lockstep). Consumers pin exact versions.
 | `@fabricatorsltd/tasselli-sveltekit-bff` | runtime, server only | `.` (`createBff`), `/config`, `/config/node`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/context/file-store`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing` |
 | `@fabricatorsltd/tasselli-sveltekit-tools` | dev dependency | catalog checks, catalog text guard, dev server hardening, instance lock, `tasselli-sveltekit-tools` CLI; 0.2.0: `/seo-checks`, `/seo-checks/playwright` |
 | `@fabricatorsltd/tasselli-sveltekit-seo` | runtime, isomorphic | `/policy`, `/robots`; 0.2.0: `/head`, `/schema`, `/sitemap`, `/llms`, `/vitals`, `/Seo.svelte` |
-| `@fabricatorsltd/tasselli-sveltekit-ui` | runtime, isomorphic (Svelte 5) | 0.2.0: `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/UiProvider.svelte`, `/context`, `/messages`, `/messages/en.json`, `/toast`, `/confirm`, `/focus`, `/theme.css` |
+| `@fabricatorsltd/tasselli-sveltekit-ui` | runtime, isomorphic (Svelte 5) | 0.2.0: `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/UiProvider.svelte`, `/context`, `/messages`, `/messages/en.json`, `/toast`, `/confirm`, `/focus`, `/ceremony`, `/passkeys`, `/stepup`, `/preferences`, `/theme.css` |
 
 Each subpath is Workers-safe unless marked Node-only; the marking lives in each `package.json` under
 `fabricators.runtime`, next to the Foundation wire range each concern speaks (`fabricators.foundation`). In this
@@ -65,7 +65,7 @@ npm run fixture:workers  # adapter-cloudflare consumer: svelte-check, build, smo
 npm run fixture:public   # public site fixture: svelte-check and build
 npm run fixture:ui       # UI fixture page built from the packages' dist: svelte-check and build
 npm run test:seo         # SEO checks and Lighthouse budgets against the built public site (needs Chromium)
-npm run test:ui          # modal dialog and shift skip behavior of the UI package in Chromium
+npm run test:ui          # modal dialog, shift skip, step-up over a confirmation and sign-in behavior of the UI package in Chromium
 npm run verify           # all of the above (CI runs test:seo and test:ui in their own jobs)
 npm run test:contract    # the BFF against a real Foundation 0.28.0 host (.NET 10 SDK; see docs/content/testing.md)
 ```

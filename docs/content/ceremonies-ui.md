@@ -264,6 +264,30 @@ where the settings are kept and what happened. Fonts, colors and the page's own 
 the panel only chooses among the values of the schema, it names no font and no brand (the family `dyslexia-oriented` is
 labelled "Dyslexia-oriented", not by a typeface).
 
+## Test the screens
+
+The screens need a `CeremonyClient`, which is three functions, so a unit test passes a fake that records its calls and
+answers `{ state, value }` as the BFF does (the Kit's own `test/fixtures.ts` is one: `fakeClient(handlers, state, reads)`).
+Mount them as the [primitives' tests](ui.md#test-screens-that-use-the-components) do (jsdom, Testing Library). jsdom has
+no WebAuthn: stand in for `navigator.credentials` and `window.PublicKeyCredential`, and set `window.isSecureContext`,
+for a passkey test. To check the answers a real BFF gives, wire the presentation client to the handlers of `createBff`
+through an in-memory browser, as the Kit's `ceremonies.node.test.ts` does with the fakes of
+`@fabricatorsltd/tasselli-sveltekit-bff/testing`, or use the contract test against a real Foundation host
+([testing](testing.md)). `fixtures/ui-site` drives the real presentation client in Chromium with `page.route` answering
+the `/api` calls: that is where a stacked step-up dialog and a sign-in are proven.
+
+## Known limits
+
+- Proven in Chromium only, with the BFF's answers staged by `page.route` (and, in unit tests, by the BFF's own handlers
+  over a fake backend). The screens have not been run against a real Foundation host by the contract test, and no real
+  passkey authenticator or screen reader has been used.
+- No step-up by recovery code or by provider, no login-provider link or unlink, no password change screen, no session list:
+  the Kit's BFF has no route (or no read) for them. The screens do not offer what the BFF cannot do.
+- `AuthFlow` does not offer "keep me signed in" (`persistent` of `/login/password`) and has no registration screen:
+  both are product decisions.
+- The first consumer's `MfaGate`, member security section and every role, workspace or company panel are product code
+  and are not part of the Kit.
+
 ## Failures
 
 The text of a failure comes from the product's `errorMessage` first, then from the Kit's words for the codes the

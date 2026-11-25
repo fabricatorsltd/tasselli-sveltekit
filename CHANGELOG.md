@@ -32,15 +32,23 @@ kept only on the device and `/prefs` values never reach the server; see [the gui
 | `/Notice.svelte` | Workers-safe | inline message with `status` or `alert` role and a copyable error code |
 | `/Toast.svelte`, `/toast` | Workers-safe | `<Toast>` host with polite and assertive live regions, `createToaster` (per application, never a module singleton) |
 | `/UiProvider.svelte`, `/context` | Workers-safe | one provider for copy overrides, the icon resolver, the error-message callback, the step-up handler and the toaster |
-| `/messages`, `/messages/en.json` | Workers-safe | the English `kit` catalog (22 keys) and its helpers |
+| `/messages`, `/messages/en.json` | Workers-safe | the English `kit` catalog (256 keys: 22 for the primitives, 234 for the ceremony screens) and its helpers |
 | `/confirm`, `/focus` | Workers-safe | `activation`, `isSkipKey`, `phraseMatches`, `runAction`, `isStepUpRequired`; `tabbables`, `wrapTab`, `restoreFocus` |
 | `/theme.css` | file | neutral defaults of every `--kit-*` custom property: light, dark, more contrast, reduced motion |
+| `/StepUpDialog.svelte`, `/stepup` | Workers-safe | `<StepUpDialog>`: the verification a write asks for (password, passkey or authenticator code, as the authentication state allows), registered as the provider's step-up handler so a `ConfirmDialog` gets it automatically; `stepUpMethods` and the operations as plain functions |
+| `/AuthFlow.svelte` | Workers-safe | `<AuthFlow>`: password, passkey, email link and provider login, the second step (authenticator code, recovery code, passkey), password reset, the return from a provider; snippets for the header, each provider row and the footer |
+| `/SecurityPanel.svelte` | Workers-safe | `<SecurityPanel>`: the factors of the state and the BFF's list, adding an authenticator app (QR through an injected renderer, text otherwise) or a passkey, removing a factor, replacing the recovery codes, ending sessions; every write behind a step-up |
+| `/AccessibilityPanel.svelte`, `/preferences` | Workers-safe | `<AccessibilityPanel>`: presets and every preference of `/accessibility`, applied live, kept on the device or saved to the account; `AccessibilityEditor` is the logic (debounced, serialized saves, conflicts, device and account disagreement) |
+| `/ceremony`, `/passkeys` | Workers-safe | `CeremonyClient` (the structural client type), `ceremonyErrorMessage`; WebAuthn codecs and `supportsPasskeys`, `getPasskey`, `createPasskey` |
 
-Peer dependency: `svelte` ^5.57.3. The components follow the accessibility preferences (`data-contrast`, `data-motion`,
+Peer dependencies: `svelte` ^5.57.3 and, optionally, `@fabricatorsltd/tasselli-sveltekit-presentation` (only `/AccessibilityPanel.svelte` and
+`/preferences` import it). No runtime dependency is added: the ceremony screens call the presentation client through a
+structural type, and the Kit ships no QR encoder. `UiProvider` gains `client`, `apiBase` and `qr`; a mounted
+`<StepUpDialog>` registers as the provider's step-up handler. The components follow the accessibility preferences (`data-contrast`, `data-motion`,
 `--font-sans`, rem sizes), the system settings (`prefers-color-scheme`, `prefers-contrast`, `prefers-reduced-motion`,
 `forced-colors`) and ship no product token, font, icon or key. A step-up refusal is the BFF's 409 `Bff.StepUpRequired`.
-`ConfirmDialog` calls an injected step-up handler for it, which the step-up dialog fills. The
-repository gains a jsdom and Testing Library setup (dev dependencies `jsdom`, `@testing-library/svelte`,
+`ConfirmDialog` calls an injected step-up handler for it, which `<StepUpDialog>` fills. See [the ceremony screens](docs/content/ceremonies-ui.md).
+The repository gains a jsdom and Testing Library setup (dev dependencies `jsdom`, `@testing-library/svelte`,
 `@testing-library/dom`, `@testing-library/user-event`), a server-rendering test project, and a Chromium fixture
 (`fixtures/ui-site`, `npm run test:ui`) for the behavior jsdom cannot simulate. See [the guide](docs/content/ui.md).
 
