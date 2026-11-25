@@ -6,6 +6,7 @@ import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import ConfirmDialog from './ConfirmDialog.svelte';
 import DataTable from './DataTable.svelte';
+import AccessibilityPanel from './AccessibilityPanel.svelte';
 import AuthFlow from './AuthFlow.svelte';
 import Dialog from './Dialog.svelte';
 import Field from './Field.svelte';
@@ -96,6 +97,15 @@ describe('server rendering', () => {
     expect(body).toContain('Loading your methods');
     expect(body).not.toContain('Add a passkey');
     expect(body).toContain('role="alert"');
+  });
+
+  it('renders AccessibilityPanel for the server with the preferences the server rendered', () => {
+    const { body } = render(AccessibilityPanel, { props: { initial: { textScale: 150, motion: 'reduced' } } });
+    expect(body).toContain('Larger text');
+    expect(body).toMatch(/<input[^>]*type="radio"[^>]*value="150"[^>]*checked/);
+    expect(body).toContain('role="switch"');
+    expect(body).toContain('role="status"');
+    expect(body).not.toContain('Copy to this device');
   });
 
   it('renders under a provider with the product copy', () => {

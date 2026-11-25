@@ -211,6 +211,59 @@ its dialog has closed (the panel is inert while a modal is open).
 | `headingLevel` | `2` | Level of the section headings (2 to 5). |
 | `extra` | none | Snippet after the last section. |
 
+## AccessibilityPanel
+
+Edits the accessibility preferences of [`/accessibility`](accessibility.md): presets, text, colors, highlights, motion and
+keyboard. Each change applies at once and is kept on the device, or saved to the person's account after a short wait.
+
+```svelte
+<script lang="ts">
+  import { AccessibilityApplier } from '@fabricatorsltd/tasselli-sveltekit-presentation/accessibility';
+  import AccessibilityPanel from '@fabricatorsltd/tasselli-sveltekit-ui/AccessibilityPanel.svelte';
+
+  // `applier` is the started one of the root layout; `port` is the product's AccountPreferences.
+  let { data, applier, port } = $props();
+</script>
+
+{#key data.owner?.userId}
+  <AccessibilityPanel
+    {applier}
+    account={port}
+    owner={data.owner}
+    initial={data.account?.overrides}
+    onUnauthenticated={() => goto('/login')}
+  />
+{/key}
+```
+
+| Prop | Default | Purpose |
+| --- | --- | --- |
+| `account`, `owner` | none | The product's `AccountPreferences` port and the signed-in person (`{ userId, sessionId }`). Both are needed to save to the account; without them the preferences stay on the device. Re-create the panel (`{#key}`) when the person changes. |
+| `applier` | none | The started `AccessibilityApplier` of the page (anything with `update(overrides)`). The panel calls it on every change, so the page changes live. |
+| `storage` | `createAccessibilityStorage(localStorage)` | The device store; a browser that blocks storage still applies the preferences. |
+| `initial` | none | What the server rendered (`accessibilityMarkup`): shown until the stores answer, so the first paint and the panel agree. |
+| `delay` | `600` | The wait between the last change and the account save, in milliseconds. |
+| `onChange(overrides)` | none | Called after each change. |
+| `onUnauthenticated()` | none | The account said the session ended: the panel falls back to the device and tells the product. |
+| `headingLevel` | `2` | Level of the group headings (2 to 5). |
+
+What it does with the account, which is the product-free part of the first consumer's page logic, now in `AccessibilityEditor`
+(`/preferences`, plain TypeScript, usable without the panel): the account record is read on mount; a change is applied
+and kept as a draft on the device, then saved through `writeAccountPreferences` by one `AccessibilityController`, so
+saves never overlap and a late answer never reaches another person; an edit made during a save is saved right after.
+When the device and the account hold different settings the panel shows the device's and asks (use the account's, keep
+the device's and save them, or this session only). A save that meets a newer record offers the newer settings or the
+person's own. An account out of reach keeps the change, says so and offers "Try again now". `unauthenticated` forgets
+everything account-bound (the device copy stays).
+
+Presets (`larger-text`, `reduced-motion`, `focus`, `easier-reading`) are check boxes. Removing one keeps a value another
+active preset needs, and the box stays checked then, with a status line that says so. A preset and the reset can be undone
+with the inline "Undo". Every group is a real `fieldset` with a legend, the switches are native check boxes with
+`role="switch"` and a hint, radio names are per instance (two panels never merge), and one polite `status` region says
+where the settings are kept and what happened. Fonts, colors and the page's own markup are the product's:
+the panel only chooses among the values of the schema, it names no font and no brand (the family `dyslexia-oriented` is
+labelled "Dyslexia-oriented", not by a typeface).
+
 ## Failures
 
 The text of a failure comes from the product's `errorMessage` first, then from the Kit's words for the codes the
@@ -299,10 +352,10 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.auth.finishing` | Finishing your sign-in | `AuthFlow` |
 | `kit.auth.retry` | Try again | `AuthFlow` |
 | `kit.passkey.unsupported` | Passkeys are not available in this browser. | `SecurityPanel` |
-| `kit.copy.copy` | Copy | ? |
-| `kit.copy.copy_label` | Copy {name} | ? |
-| `kit.copy.copied` | Copied | ? |
-| `kit.copy.failed` | Copy failed. Select the text and copy it by hand. | ? |
+| `kit.copy.copy` | Copy | `SecurityPanel` (copy buttons) |
+| `kit.copy.copy_label` | Copy {name} | `SecurityPanel` (copy buttons) |
+| `kit.copy.copied` | Copied | `SecurityPanel` (copy buttons) |
+| `kit.copy.failed` | Copy failed. Select the text and copy it by hand. | `SecurityPanel` (copy buttons) |
 | `kit.security.methods_title` | Sign-in methods | `SecurityPanel` |
 | `kit.security.methods_text` | What you use to sign in and to confirm sensitive actions. | `SecurityPanel` |
 | `kit.security.summary_password` | Password | `SecurityPanel` |
@@ -369,4 +422,93 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.security.revoke_all_title` | Sign out everywhere? | `SecurityPanel` |
 | `kit.security.revoke_all_text` | This session ends too, and you sign in again. | `SecurityPanel` |
 | `kit.security.revoke_confirm` | Sign out | `SecurityPanel` |
+| `kit.a11y.presets_title` | Presets | `AccessibilityPanel` |
+| `kit.a11y.preset_larger_text` | Larger text | `AccessibilityPanel` |
+| `kit.a11y.preset_larger_text_text` | Bigger text with more space between lines. | `AccessibilityPanel` |
+| `kit.a11y.preset_reduced_motion` | Reduced motion | `AccessibilityPanel` |
+| `kit.a11y.preset_reduced_motion_text` | Fewer animations and transitions. | `AccessibilityPanel` |
+| `kit.a11y.preset_focus` | Focus | `AccessibilityPanel` |
+| `kit.a11y.preset_focus_text` | A reading line, fewer images and softer colors. | `AccessibilityPanel` |
+| `kit.a11y.preset_easier_reading` | Easier reading | `AccessibilityPanel` |
+| `kit.a11y.preset_easier_reading_text` | A legible font, more spacing and underlined links. | `AccessibilityPanel` |
+| `kit.a11y.text_title` | Text | `AccessibilityPanel` |
+| `kit.a11y.highlights_title` | Highlights | `AccessibilityPanel` |
+| `kit.a11y.colors_title` | Colors | `AccessibilityPanel` |
+| `kit.a11y.motion_title` | Motion and reading | `AccessibilityPanel` |
+| `kit.a11y.keyboard_title` | Keyboard | `AccessibilityPanel` |
+| `kit.a11y.text_size` | Text size | `AccessibilityPanel` |
+| `kit.a11y.line_spacing` | Line spacing | `AccessibilityPanel` |
+| `kit.a11y.letter_spacing` | Letter spacing | `AccessibilityPanel` |
+| `kit.a11y.word_spacing` | Word spacing | `AccessibilityPanel` |
+| `kit.a11y.font_weight` | Font weight | `AccessibilityPanel` |
+| `kit.a11y.text_align` | Text alignment | `AccessibilityPanel` |
+| `kit.a11y.font` | Font | `AccessibilityPanel` |
+| `kit.a11y.cursor` | Cursor size | `AccessibilityPanel` |
+| `kit.a11y.theme` | Color scheme | `AccessibilityPanel` |
+| `kit.a11y.contrast` | Contrast | `AccessibilityPanel` |
+| `kit.a11y.saturation` | Saturation | `AccessibilityPanel` |
+| `kit.a11y.animations` | Animations | `AccessibilityPanel` |
+| `kit.a11y.reading_guide` | Reading guide | `AccessibilityPanel` |
+| `kit.a11y.option_normal` | Normal | `AccessibilityPanel` |
+| `kit.a11y.option_system` | System | `AccessibilityPanel` |
+| `kit.a11y.option_none` | None | `AccessibilityPanel` |
+| `kit.a11y.spacing_wide` | Wide | `AccessibilityPanel` |
+| `kit.a11y.spacing_wider` | Wider | `AccessibilityPanel` |
+| `kit.a11y.weight_bold` | Bold | `AccessibilityPanel` |
+| `kit.a11y.align_page` | As the page sets | `AccessibilityPanel` |
+| `kit.a11y.align_start` | Start | `AccessibilityPanel` |
+| `kit.a11y.font_default` | Default | `AccessibilityPanel` |
+| `kit.a11y.font_high_legibility` | High legibility | `AccessibilityPanel` |
+| `kit.a11y.font_dyslexia` | Dyslexia-oriented | `AccessibilityPanel` |
+| `kit.a11y.cursor_large` | Large | `AccessibilityPanel` |
+| `kit.a11y.theme_light` | Light | `AccessibilityPanel` |
+| `kit.a11y.theme_dark` | Dark | `AccessibilityPanel` |
+| `kit.a11y.contrast_standard` | Standard | `AccessibilityPanel` |
+| `kit.a11y.contrast_high` | High | `AccessibilityPanel` |
+| `kit.a11y.saturation_low` | Low | `AccessibilityPanel` |
+| `kit.a11y.saturation_high` | High | `AccessibilityPanel` |
+| `kit.a11y.saturation_monochrome` | Monochrome | `AccessibilityPanel` |
+| `kit.a11y.motion_reduced` | Reduced | `AccessibilityPanel` |
+| `kit.a11y.guide_line` | Line | `AccessibilityPanel` |
+| `kit.a11y.guide_mask` | Mask | `AccessibilityPanel` |
+| `kit.a11y.system_hint` | System follows your device setting. | `AccessibilityPanel` |
+| `kit.a11y.underline_links` | Underline links | `AccessibilityPanel` |
+| `kit.a11y.underline_links_text` | Links are always underlined. | `AccessibilityPanel` |
+| `kit.a11y.emphasize_focus` | Emphasize focus | `AccessibilityPanel` |
+| `kit.a11y.emphasize_focus_text` | A stronger outline on the focused control. | `AccessibilityPanel` |
+| `kit.a11y.highlight_headings` | Highlight headings | `AccessibilityPanel` |
+| `kit.a11y.highlight_headings_text` | Headings stand out from the text. | `AccessibilityPanel` |
+| `kit.a11y.highlight_controls` | Highlight controls | `AccessibilityPanel` |
+| `kit.a11y.highlight_controls_text` | Buttons and fields get a visible frame. | `AccessibilityPanel` |
+| `kit.a11y.hide_images` | Hide decorative images | `AccessibilityPanel` |
+| `kit.a11y.hide_images_text` | Images that carry no meaning are hidden. | `AccessibilityPanel` |
+| `kit.a11y.single_key` | Single-key shortcuts | `AccessibilityPanel` |
+| `kit.a11y.single_key_text` | Turn off to avoid shortcuts that one key press triggers. | `AccessibilityPanel` |
+| `kit.a11y.status_device_saved` | Saved on this device. | `AccessibilityPanel` |
+| `kit.a11y.status_device_failed` | This device could not keep your settings. | `AccessibilityPanel` |
+| `kit.a11y.status_account_saved` | Saved to your account. | `AccessibilityPanel` |
+| `kit.a11y.status_account_pending` | Not saved to your account yet. | `AccessibilityPanel` |
+| `kit.a11y.status_unavailable` | Your account is out of reach. Your settings are kept on this device until it is back. | `AccessibilityPanel` |
+| `kit.a11y.status_session_only` | Applied for this session only. | `AccessibilityPanel` |
+| `kit.a11y.mismatch` | This device and your account have different settings. | `AccessibilityPanel` |
+| `kit.a11y.mismatch_choose` | Which settings do you want? | `AccessibilityPanel` |
+| `kit.a11y.use_account` | Use my account settings | `AccessibilityPanel` |
+| `kit.a11y.use_device` | Keep this device's settings | `AccessibilityPanel` |
+| `kit.a11y.session_only` | This session only | `AccessibilityPanel` |
+| `kit.a11y.conflict` | Your account settings were changed somewhere else. | `AccessibilityPanel` |
+| `kit.a11y.use_conflict` | Use the newer settings | `AccessibilityPanel` |
+| `kit.a11y.keep_conflict` | Keep my changes | `AccessibilityPanel` |
+| `kit.a11y.save_account` | Save to my account | `AccessibilityPanel` |
+| `kit.a11y.retry` | Try again now | `AccessibilityPanel` |
+| `kit.a11y.reset` | Reset to defaults | `AccessibilityPanel` |
+| `kit.a11y.reset_done` | Settings reset to the defaults. | `AccessibilityPanel` |
+| `kit.a11y.preset_applied` | Preset applied. | `AccessibilityPanel` |
+| `kit.a11y.preset_removed` | Preset removed. | `AccessibilityPanel` |
+| `kit.a11y.preset_kept` | Preset removed. Values another preset needs were kept. | `AccessibilityPanel` |
+| `kit.a11y.undo` | Undo | `AccessibilityPanel` |
+| `kit.a11y.undone` | Change undone. | `AccessibilityPanel` |
+| `kit.a11y.device_title` | This device | `AccessibilityPanel` |
+| `kit.a11y.device_text` | Keep a copy here, for pages that cannot read your account, such as the sign-in page. | `AccessibilityPanel` |
+| `kit.a11y.copy_device` | Copy to this device | `AccessibilityPanel` |
+| `kit.a11y.copied_device` | Copied to this device. | `AccessibilityPanel` |
 

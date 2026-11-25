@@ -1,7 +1,7 @@
 {
   "name": "@fabricatorsltd/tasselli-sveltekit-ui",
   "version": "0.1.0",
-  "description": "Customizable Svelte 5 primitives for SvelteKit products on the Fabricators Foundation: dialog, confirmation, field, table, toast, select and notice.",
+  "description": "Customizable Svelte 5 primitives and ceremony screens for SvelteKit products on the Fabricators Foundation: dialog, confirmation, field, table, toast, select, notice, step-up, sign-in, security and accessibility panels.",
   "license": "MPL-2.0",
   "type": "module",
   "sideEffects": [
@@ -65,6 +65,11 @@
       "svelte": "./dist/stepup.js",
       "default": "./dist/stepup.js"
     },
+    "./preferences": {
+      "types": "./dist/preferences.d.ts",
+      "svelte": "./dist/preferences.js",
+      "default": "./dist/preferences.js"
+    },
     "./theme.css": "./dist/theme.css",
     "./UiProvider.svelte": {
       "types": "./dist/UiProvider.svelte.d.ts",
@@ -121,6 +126,11 @@
       "svelte": "./dist/SecurityPanel.svelte",
       "default": "./dist/SecurityPanel.svelte"
     },
+    "./AccessibilityPanel.svelte": {
+      "types": "./dist/AccessibilityPanel.svelte.d.ts",
+      "svelte": "./dist/AccessibilityPanel.svelte",
+      "default": "./dist/AccessibilityPanel.svelte"
+    },
     "./package.json": "./package.json"
   },
   "fabricators": {
@@ -143,7 +153,9 @@
       "./stepup": "workers-safe",
       "./StepUpDialog.svelte": "workers-safe",
       "./AuthFlow.svelte": "workers-safe",
-      "./SecurityPanel.svelte": "workers-safe"
+      "./SecurityPanel.svelte": "workers-safe",
+      "./preferences": "workers-safe",
+      "./AccessibilityPanel.svelte": "workers-safe"
     }
   },
   "scripts": {
@@ -151,6 +163,12 @@
     "check": "svelte-check --tsconfig ./tsconfig.json"
   },
   "peerDependencies": {
+    "@fabricatorsltd/tasselli-sveltekit-presentation": "0.1.0",
     "svelte": "^5.57.3"
+  },
+  "peerDependenciesMeta": {
+    "@fabricatorsltd/tasselli-sveltekit-presentation": {
+      "optional": true
+    }
   }
 }
