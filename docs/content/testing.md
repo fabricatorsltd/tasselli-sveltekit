@@ -119,13 +119,16 @@ binding and a receipt kept), a step-up write through the elevation window and th
 and an OIDC login through the begin route, `navigate`, the callback and `/login/oidc/complete`. The host stands in for
 a TLS-terminating proxy, so it listens on plain HTTP on the loopback address.
 
-It needs the .NET 10 SDK and the packages built (`npm run build`). The Tasselli packages come from GitHub Packages
-(`contract/tasselli-host/nuget.config`), which needs a credential with `read:packages`; to use a local folder of
-Tasselli `.nupkg` files instead, set `TASSELLI_FEED`:
+It needs the .NET 10 SDK and the packages built (`npm run build`). Every package, `Tasselli.*` included, comes from
+nuget.org (`contract/tasselli-host/nuget.config`), so no credential is needed. To restore `Tasselli.*` from another
+source, set `TASSELLI_FEED` to a feed URL or to a local folder of Tasselli `.nupkg` files. A prerelease on GitHub
+Packages is the opt-in case; its feed needs a token with `read:packages` in `TASSELLI_FEED_TOKEN`:
 
 ```sh
 TASSELLI_FEED=/path/to/tasselli/feed npm run test:contract
+TASSELLI_FEED=https://nuget.pkg.github.com/fabricatorsltd/index.json TASSELLI_FEED_TOKEN=... npm run test:contract
 ```
 
-The local packages are restored into the host's `obj/` folder, never into the global NuGet cache. `npm run verify`
-does not run it; CI runs it as the `contract` job.
+Packages from `TASSELLI_FEED` are restored into the host's `obj/` folder, never into the global NuGet cache, and the
+generated config with the token is deleted after the restore. `npm run verify` does not run it; CI runs it as the
+`contract` job.

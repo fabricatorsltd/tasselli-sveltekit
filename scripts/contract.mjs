@@ -1,10 +1,11 @@
 // Runs the contract test: builds the Tasselli host in contract/tasselli-host, starts it on a free loopback port
 // with a fresh SQLite database, runs contract/*.contract.test.ts against it and stops it. Tasselli packages come
-// from GitHub Packages (contract/tasselli-host/nuget.config); TASSELLI_FEED names a local folder of .nupkg files
-// instead, restored into the host's obj/ so they never mix with the global NuGet cache.
+// from nuget.org (contract/tasselli-host/nuget.config). TASSELLI_FEED names another source for Tasselli.* instead: a
+// feed URL (a prerelease on GitHub Packages, with TASSELLI_FEED_TOKEN when it needs a credential) or a local folder of
+// .nupkg files. Those are restored into the host's obj/ so they never mix with the global NuGet cache.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -27,31 +28,46 @@ const typecheck = spawnSync(process.execPath, [join(root, 'node_modules', 'types
 if (typecheck.status !== 0) fail('the contract test does not type-check (it reads the built packages: run npm run build first).');
 
 let configFile = join(host, 'nuget.config');
-if (process.env.TASSELLI_FEED) {
-  const feed = resolve(process.env.TASSELLI_FEED);
+let restoreHint = 'restoring the Tasselli packages from nuget.org failed.';
+const nugetOrg = 'https://api.nuget.org/v3/index.json';
+const feedSetting = process.env.TASSELLI_FEED;
+// nuget.org named as the feed is the committed config: NuGet merges two sources of one URL, which breaks the mapping.
+if (feedSetting && feedSetting.replace(/\/+$/, '').toLowerCase() !== nugetOrg) {
+  const remote = /^https?:\/\//i.test(feedSetting);
+  const feed = remote ? feedSetting : resolve(feedSetting);
+  const xml = (value) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const token = process.env.TASSELLI_FEED_TOKEN;
+  const credentials =
+    remote && token
+      ? `  <packageSourceCredentials><tasselli><add key="Username" value="${xml(process.env.TASSELLI_FEED_USER || 'tasselli')}" /><add key="ClearTextPassword" value="${xml(token)}" /></tasselli></packageSourceCredentials>\n`
+      : '';
   configFile = join(host, 'obj', 'nuget.local.config');
   mkdirSync(join(host, 'obj'), { recursive: true });
+  // The generated config may hold the feed token: it is not kept past the restore, nor after a failed one.
+  const generated = configFile;
+  process.on('exit', () => rmSync(generated, { force: true }));
   writeFileSync(
     configFile,
     `<?xml version="1.0" encoding="utf-8"?>
 <configuration>
-  <packageSources><clear /><add key="fabricators" value="${feed}" /><add key="nuget" value="https://api.nuget.org/v3/index.json" /></packageSources>
-  <packageSourceMapping>
-    <packageSource key="fabricators"><package pattern="Tasselli.*" /></packageSource>
+  <packageSources><clear /><add key="tasselli" value="${xml(feed)}" /><add key="nuget" value="${nugetOrg}" /></packageSources>
+${credentials}  <packageSourceMapping>
+    <packageSource key="tasselli"><package pattern="Tasselli.*" /></packageSource>
     <packageSource key="nuget"><package pattern="*" /></packageSource>
   </packageSourceMapping>
 </configuration>
 `,
+    { mode: 0o600 },
   );
+  chmodSync(configFile, 0o600);
   env.NUGET_PACKAGES = join(host, 'obj', 'packages');
+  restoreHint = remote
+    ? `restoring the Tasselli packages from ${feed} failed; a private feed needs TASSELLI_FEED_TOKEN (GitHub Packages: a token with read:packages).`
+    : `restoring the Tasselli packages from the folder ${feed} failed.`;
 }
 
-run(
-  'dotnet',
-  ['restore', '--configfile', configFile],
-  'restoring the Tasselli packages failed. The feed https://nuget.pkg.github.com/fabricatorsltd/index.json needs a ' +
-    'credential with read:packages; locally, set TASSELLI_FEED to a folder of Tasselli .nupkg files.',
-);
+run('dotnet', ['restore', '--configfile', configFile], restoreHint);
+if (configFile !== join(host, 'nuget.config')) rmSync(configFile, { force: true });
 run('dotnet', ['build', '--no-restore', '-c', 'Release', '-nologo', '-v', 'quiet'], 'building the Tasselli host failed.');
 
 const work = mkdtempSync(join(tmpdir(), 'tasselli-contract-'));
