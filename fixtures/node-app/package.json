@@ -8,7 +8,8 @@
     "build": "vite build",
     "smoke": "node smoke.mjs",
     "catalogs": "tasselli-sveltekit-tools catalogs messages && tasselli-sveltekit-tools text",
-    "verify": "npm run catalogs && npm run check && npm run build && npm run smoke"
+    "verify": "npm run catalogs && npm run check && npm run build && npm run smoke",
+    "test:browser": "playwright test"
   },
   "dependencies": {
     "@fabricatorsltd/tasselli-sveltekit-bff": "0.1.0",
