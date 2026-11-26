@@ -641,6 +641,8 @@ test('the table is restricted, extended and checked at construction', () => {
     ['bad callback path', () => ceremonyTable({ oidcCallbackPath: '/auth/oidc/callback' })],
     ['refusal on a login', () => ceremonyTable({ entries: { '/x': { kind: 'login', access: 'anonymous', method: 'POST', path: '/x', fields: {}, requestId: 'step', refusal: 'Authentication.InvalidProof' } } })],
     ['refusal that is not a code', () => ceremonyTable({ entries: { '/x': { kind: 'write', access: 'anonymous', method: 'POST', path: '/x', fields: {}, refusal: 'invalid proof' } } })],
+    ['password field named token', () => emailConfirmation({ path: '/x', password: 'token' })],
+    ['token pattern that is not a RegExp', () => emailConfirmation({ path: '/x', token: '^a$' as never })],
   ];
   for (const [label, build] of bad) assert.throws(build, TypeError, undefined, label);
 });
@@ -962,4 +964,87 @@ test('the confirmation entry passes only the success members it lists, and the l
   assert.deepEqual((await op(emailConfirmationOperation, { token: confirmationToken })).body.value, { next: '/welcome' });
   assert.deepEqual({ ...linkPageHeaders }, { 'referrer-policy': 'no-referrer', 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' });
   assert.isTrue(Object.isFrozen(linkPageHeaders));
+});
+
+test('a token that fails the strict pattern reads like a refused one and reaches no backend', async () => {
+  const table = ceremonyTable({ enable: [], entries: { [emailConfirmationOperation]: emailConfirmation({ path: '/account/email-confirmation', token: /^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/ }) } });
+  const { op, calls } = setup({}, { table, config: withoutProviders });
+  for (const token of ['not-a-token', `${confirmationToken}=`, confirmationToken.replace('.', '')]) {
+    const answer = await op(emailConfirmationOperation, { token });
+    const { traceId: _trace, ...body } = answer.body;
+    assert.deepEqual([answer.status, body], [400, { code: 'Authentication.InvalidProof', source: 'backend', status: 400 }], token);
+  }
+  assert.strictEqual((await op(emailConfirmationOperation, { token: confirmationToken, extra: 1 })).body.code, 'Bff.InvalidInput', 'a wrong field is still bad input');
+  assert.deepEqual(calls(), []);
+});
+
+test('a refusal keeps the codes that mean something else: Conflict, PasswordWriteRefused and PasswordPolicy', async () => {
+  const kept = [
+    tasselliErrorResponse('Authentication.Conflict', { status: 409 }),
+    tasselliErrorResponse('Authentication.PasswordWriteRefused', { status: 409 }),
+    tasselliErrorResponse('Authentication.PasswordPolicy', { status: 422 }),
+  ];
+  const table = ceremonyTable({ enable: [], entries: { '/registration/complete': emailConfirmation({ path: '/identity/registration/complete', password: 'password' }) } });
+  const { op } = setup({ 'GET /auth/session/browser/context': [contextAnswer()], 'POST /identity/registration/complete': kept }, { table, config: withoutProviders });
+  for (const [code, status] of [['Authentication.Conflict', 409], ['Authentication.PasswordWriteRefused', 409], ['Authentication.PasswordPolicy', 422]] as const) {
+    const answer = await op('/registration/complete', { token: confirmationToken, password: 'correct horse battery' });
+    assert.deepEqual([answer.body.code, answer.status], [code, status]);
+  }
+});
+
+test('a 204 completion answers the state and no value, with or without a listed answer, and sends the password field', async () => {
+  const table = ceremonyTable({
+    enable: [],
+    entries: {
+      '/registration/complete': emailConfirmation({ path: '/identity/registration/complete', password: 'password' }),
+      '/registration/finish': emailConfirmation({ path: '/identity/registration/finish', answer: ['next'] }),
+    },
+  });
+  const { op, requests } = setup(
+    {
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /identity/registration/complete': [new Response(null, { status: 204 })],
+      'POST /identity/registration/finish': [new Response(null, { status: 204 })],
+    },
+    { table, config: withoutProviders },
+  );
+  const completed = await op('/registration/complete', { token: confirmationToken, password: 'correct horse battery' });
+  assert.strictEqual(completed.status, 200, JSON.stringify(completed.body));
+  assert.notProperty(completed.body, 'value');
+  assert.deepEqual(await json(requests[1]!), { token: confirmationToken, password: 'correct horse battery' });
+  const finished = await op('/registration/finish', { token: confirmationToken });
+  assert.strictEqual(finished.status, 200, JSON.stringify(finished.body));
+  assert.notProperty(finished.body, 'value');
+  assert.strictEqual((await op('/registration/finish', { token: confirmationToken, password: 'x' })).body.code, 'Bff.InvalidInput', 'no password field unless named');
+});
+
+test('a lost answer of a confirmation: the same request id replays the success, and a send the BFF never finished answers OutcomeUnknown', async () => {
+  const { op, calls } = setup(
+    {
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /account/email-confirmation': [tasselliSuccessResponse({}), tasselliErrorResponse('Server.Unavailable', { status: 503 })],
+    },
+    { table: confirmationTable(), config: withoutProviders },
+  );
+  // The BFF confirmed, the browser lost the answer and retries with the request id it kept.
+  const requestId = newId();
+  assert.strictEqual((await op(emailConfirmationOperation, { token: confirmationToken }, { requestId })).status, 200);
+  const replay = await op(emailConfirmationOperation, { token: confirmationToken }, { requestId });
+  assert.strictEqual(replay.status, 200);
+  assert.strictEqual(calls().filter((call) => call === 'POST /account/email-confirmation').length, 1, 'the replay sent nothing');
+  // The backend may have confirmed before it failed: the retry is not sent again.
+  const unknownId = newId();
+  assert.strictEqual((await op(emailConfirmationOperation, { token: confirmationToken }, { requestId: unknownId })).status, 503);
+  const retry = await op(emailConfirmationOperation, { token: confirmationToken }, { requestId: unknownId });
+  assert.deepEqual([retry.status, retry.body.code], [409, 'Bff.OutcomeUnknown']);
+  assert.strictEqual(calls().filter((call) => call === 'POST /account/email-confirmation').length, 2);
+});
+
+test('a confirmation is admitted as every write: no CSRF token, another origin or a cross-site fetch reach no backend', async () => {
+  const { op, calls } = setup({}, { table: confirmationTable(), config: withoutProviders });
+  for (const headers of [{ 'x-app-csrf': 'x'.repeat(43) }, { origin: 'https://evil.example' }, { 'Sec-Fetch-Site': 'cross-site' }] as Record<string, string>[]) {
+    const answer = await op(emailConfirmationOperation, { token: confirmationToken }, { headers });
+    assert.deepEqual([answer.status, answer.body.code], [403, 'Bff.CsrfRejected']);
+  }
+  assert.deepEqual(calls(), []);
 });

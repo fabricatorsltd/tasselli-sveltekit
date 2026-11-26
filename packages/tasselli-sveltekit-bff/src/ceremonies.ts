@@ -4,6 +4,7 @@ import type { Elevation } from './elevation.ts';
 import { AppError } from './internal/app-error.ts';
 import { hmacSha256, randomToken } from './internal/crypto.ts';
 import type { BffConfig } from './internal/settings.ts';
+import { linkPageHeaders } from './links.ts';
 import type { ProviderRegistry } from './providers.ts';
 import { envelopeValue, type SecondFactorPending, type Session, type SessionState } from './session.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
@@ -75,8 +76,10 @@ export interface CeremonyEntry {
   readonly provider?: string;
   /**
    * A `write` whose refusals must not tell their reasons apart: every upstream 400, 409, 410 or 422 answers this code
-   * with status 400 and no params. 401, 403, 404, 429 and 5xx pass as they are, so a rejected client, a missing route
-   * or a full limit still says what to fix.
+   * with status 400 and no params, and so does a field that fails its pattern. 401, 403, 404, 429 and 5xx pass as they
+   * are, so a rejected client, a missing route or a full limit still says what to fix, and so do the codes with a
+   * meaning of their own: `Authentication.Conflict` (send again), `Authentication.PasswordWriteRefused` (the link is
+   * spent, nothing was written) and `Authentication.PasswordPolicy` (the password, not the link, was refused).
    */
   readonly refusal?: string;
 }
@@ -287,30 +290,32 @@ export const emailConfirmationOperation = '/email-confirmation/complete';
 /**
  * An entry for the product route that redeems an emailed confirmation link: an anonymous POST of `{ token }`, sent
  * only when the person confirms on the page (never on the GET a mail scanner makes). Every refusal of the token
- * answers 400 `Authentication.InvalidProof`, whether the backend found it unknown, tampered, expired or used. `answer`
- * lists the success members the browser may see; none by default.
+ * answers 400 `Authentication.InvalidProof`, whether the backend found it unknown, tampered, expired or used, and so
+ * does a token that fails `token`, the product's strict pattern (for example `tasselliLinkToken` of `/links`).
+ * `password` names a password field sent with the token, for a link that completes a registration; its policy
+ * refusal (422 `Authentication.PasswordPolicy`) passes as it is. `answer` lists the success members the browser may
+ * see; none by default, and a 204 answers none.
  */
-export function emailConfirmation(options: { path: string; answer?: readonly string[] }): CeremonyEntry {
+export function emailConfirmation(options: { path: string; token?: RegExp; password?: string; answer?: readonly string[] }): CeremonyEntry {
+  const { path, token, password, answer } = options;
+  if (token !== undefined && !(token instanceof RegExp)) throw new TypeError('emailConfirmation: token must be a RegExp.');
+  if (password !== undefined && (typeof password !== 'string' || password === 'token')) throw new TypeError('emailConfirmation: password must name a field other than token.');
   return entry({
     kind: 'write',
     access: 'anonymous',
     method: 'POST',
-    path: options.path,
-    fields: { token: field.text(512) },
+    path,
+    fields: { token: field.text(512, token ? { pattern: token } : {}), ...(password ? { [password]: field.text(4096) } : {}) },
     refusal: 'Authentication.InvalidProof',
-    ...(options.answer ? { answer: Object.freeze([...options.answer]) } : {}),
+    ...(answer ? { answer: Object.freeze([...answer]) } : {}),
   });
 }
 
 /**
- * Headers for a page that takes a token from its link (`#token=...`): no Referer leaves it, no cache keeps it and no
- * search engine lists it. Set them from the page's `load` with `setHeaders(linkPageHeaders)`.
+ * Headers for a page that takes a token from its link: no Referer leaves it, no cache keeps it and no search engine
+ * lists it. The same object as `linkPageHeaders` of `/links`, which a universal load can import without the BFF.
  */
-export const linkPageHeaders: Readonly<Record<string, string>> = Object.freeze({
-  'referrer-policy': 'no-referrer',
-  'cache-control': 'private, no-store',
-  'x-robots-tag': 'noindex',
-});
+export { linkPageHeaders };
 
 /** An entry for a product route that starts an OIDC login for `provider` (Tasselli's `OidcLoginBridge.BeginAsync`). */
 export function oidcBegin(options: { provider: string; path: string; access?: 'anonymous' | 'session'; stepUp?: 'proof' }): CeremonyEntry {
@@ -344,6 +349,7 @@ const providerId = /^[a-z][a-z0-9-]{0,31}$/;
 const kitFields = new Set(['requestId', 'continuation', 'challengeId']);
 const codePattern = /^[A-Z][A-Za-z0-9]*\.[A-Z][A-Za-z0-9]*$/;
 const uniformStatuses = new Set([400, 409, 410, 422]);
+const ownMeaning = new Set(['Authentication.Conflict', 'Authentication.PasswordWriteRefused', 'Authentication.PasswordPolicy']);
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 const parameters = (path: string) => [...path.matchAll(/\{([A-Za-z0-9]+)\}/g)].map((match) => match[1]!);
 const routeOf = (path: string) => new RegExp(`^${path.split(/(\{[A-Za-z0-9]+\})/).map((part) => (part.startsWith('{') ? '[A-Za-z0-9._~-]{1,512}' : escape(part))).join('')}$`);
@@ -502,6 +508,13 @@ function badInput(): never {
   throw new AppError('Bff.InvalidInput', 400);
 }
 
+/** A text field that fails its pattern: `Bff.InvalidInput`, or the entry's `refusal` when it has one. */
+class PatternMismatch extends AppError {
+  constructor() {
+    super('Bff.InvalidInput', 400);
+  }
+}
+
 async function readLimited(request: Request, max: number): Promise<string> {
   const declared = request.headers.get('content-length');
   if (declared !== null && Number(declared) > max) throw new AppError('Bff.InputTooLarge', 413);
@@ -542,7 +555,8 @@ function checkedFields(rules: Readonly<Record<string, FieldRule>>, body: Record<
       continue;
     }
     if (rule.type === 'text') {
-      if (typeof value !== 'string' || !value || value.length > rule.max || (rule.pattern && !rule.pattern.test(value))) badInput();
+      if (typeof value !== 'string' || !value || value.length > rule.max) badInput();
+      if (rule.pattern && !rule.pattern.test(value)) throw new PatternMismatch();
     } else if (rule.type === 'flag') {
       if (typeof value !== 'boolean') badInput();
     } else if (!isObject(value) || encoder.encode(JSON.stringify(value)).byteLength > rule.maxBytes) badInput();
@@ -745,7 +759,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           throw new AppError(error.code, error.status, { source: 'backend', params: notLinked });
         }
       }
-      if (value.refusal && error instanceof AppError && error.source === 'backend' && uniformStatuses.has(error.status)) {
+      if (value.refusal && error instanceof AppError && error.source === 'backend' && uniformStatuses.has(error.status) && !ownMeaning.has(error.code)) {
         throw new AppError(value.refusal, 400, { source: 'backend' });
       }
       throw error;
@@ -765,6 +779,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       elevation.holdProof(context, { proof: answer.proof, expiresAt: answer.expiresAt });
       return undefined;
     }
+    // A 204 carries no body: the browser gets no value, whatever the entry lets through.
+    if (result.status === 204) return undefined;
     return picked(answer, value.answer);
   }
 
@@ -801,7 +817,14 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           badInput();
         }
         if (!isObject(parsed)) badInput();
-        const fields = checkedFields(value.fields, parsed);
+        let fields: Record<string, unknown>;
+        try {
+          fields = checkedFields(value.fields, parsed);
+        } catch (error) {
+          // A token of the wrong shape reads like any other refused one (as the backend would answer it).
+          if (error instanceof PatternMismatch && value.refusal) throw new AppError(value.refusal, 400, { source: 'backend' });
+          throw error;
+        }
         const digest = await digestOf(context, raw);
 
         const now = Date.now();

@@ -96,6 +96,11 @@
       "svelte": "./dist/ceremonies.js",
       "default": "./dist/ceremonies.js"
     },
+    "./links": {
+      "types": "./dist/links.d.ts",
+      "svelte": "./dist/links.js",
+      "default": "./dist/links.js"
+    },
     "./package.json": "./package.json"
   },
   "fabricators": {
@@ -114,7 +119,8 @@
       "./session": "workers-safe",
       "./csrf": "workers-safe",
       "./elevation": "workers-safe",
-      "./ceremonies": "workers-safe"
+      "./ceremonies": "workers-safe",
+      "./links": "workers-safe"
     },
     "tasselli": {
       "trace": ">=0.29.0",
