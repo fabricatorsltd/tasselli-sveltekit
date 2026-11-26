@@ -1,5 +1,5 @@
 import { assert, test } from 'vitest';
-import { ceremonyTable, createCeremonies, field, tasselliCeremonies, oidcBegin, type CeremonyTable } from './ceremonies.ts';
+import { ceremonyTable, createCeremonies, emailConfirmation, emailConfirmationOperation, field, linkPageHeaders, tasselliCeremonies, oidcBegin, type CeremonyTable } from './ceremonies.ts';
 import { defineBffConfig } from './config.ts';
 import { createContextLayer, type KitContext } from './context.ts';
 import { createElevation } from './elevation.ts';
@@ -639,6 +639,8 @@ test('the table is restricted, extended and checked at construction', () => {
     ['start without a challenge', () => ceremonyTable({ entries: { '/x': { kind: 'start', access: 'session', method: 'POST', path: '/x', fields: {} } } })],
     ['bad provider', () => ceremonyTable({ entries: { '/x': oidcBegin({ provider: 'Google', path: '/x' }) } })],
     ['bad callback path', () => ceremonyTable({ oidcCallbackPath: '/auth/oidc/callback' })],
+    ['refusal on a login', () => ceremonyTable({ entries: { '/x': { kind: 'login', access: 'anonymous', method: 'POST', path: '/x', fields: {}, requestId: 'step', refusal: 'Authentication.InvalidProof' } } })],
+    ['refusal that is not a code', () => ceremonyTable({ entries: { '/x': { kind: 'write', access: 'anonymous', method: 'POST', path: '/x', fields: {}, refusal: 'invalid proof' } } })],
   ];
   for (const [label, build] of bad) assert.throws(build, TypeError, undefined, label);
 });
@@ -879,4 +881,85 @@ test('a repeated second factor refused with InvalidProof ends the spent login; a
   const after = await state();
   assert.deepEqual([after.status, after.flowError], ['anonymous', 'Authentication.InvalidProof']);
   assert.isUndefined(await withContext((context) => context.pending));
+});
+
+// The token of an emailed confirmation link, in the format of Tasselli's one-time intents: selector, dot, secret.
+const confirmationToken = `${'s'.repeat(22)}.${'t'.repeat(43)}`;
+const confirmationTable = () => ceremonyTable({ enable: [], entries: { [emailConfirmationOperation]: emailConfirmation({ path: '/account/email-confirmation' }) } });
+
+test('an email confirmation posts the token once to the product route and answers the state, never the token', async () => {
+  const { op, calls, requests, withContext } = setup(
+    {
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /account/email-confirmation': [tasselliSuccessResponse({ email: 'ada@example.com' })],
+    },
+    { table: confirmationTable(), config: withoutProviders },
+  );
+  const requestId = newId();
+  const answer = await op(emailConfirmationOperation, { token: confirmationToken }, { requestId });
+  assert.strictEqual(answer.status, 200);
+  assert.strictEqual(answer.body.state.status, 'anonymous');
+  assert.notProperty(answer.body, 'value', 'no success member reaches the browser unless the entry lists it');
+  assert.deepEqual(calls(), ['GET /auth/session/browser/context', 'POST /account/email-confirmation']);
+  assert.deepEqual(await json(requests[1]!), { token: confirmationToken });
+  assert.strictEqual(requests[1]!.headers.get('x-session-csrf'), 'csrf-1');
+  // The same request again replays the stored success without a second send; the context keeps no token.
+  assert.strictEqual((await op(emailConfirmationOperation, { token: confirmationToken }, { requestId })).status, 200);
+  assert.strictEqual(calls().length, 2);
+  await withContext((context) => assert.notInclude(JSON.stringify(context), confirmationToken));
+});
+
+test('every refusal of a confirmation token reads the same; a forbidden call, a full limit and a 5xx do not', async () => {
+  const refusals = [
+    tasselliErrorResponse('Authentication.InvalidProof'),
+    tasselliErrorResponse('Authentication.Expired', { status: 410 }),
+    tasselliErrorResponse('Authentication.AlreadyUsed', { status: 409 }),
+    tasselliErrorResponse('Authentication.InvalidInput', { status: 422, extension: { params: { field: 'token' } } }),
+  ];
+  const kept = [
+    [tasselliErrorResponse('Account.Forbidden', { status: 403 }), 'Account.Forbidden', 403],
+    [tasselliErrorResponse('Authentication.AttemptsExceeded', { status: 429, retryAfterSeconds: 30 }), 'Authentication.AttemptsExceeded', 429],
+    [tasselliErrorResponse('Server.Unavailable', { status: 503 }), 'Server.Unavailable', 503],
+  ] as const;
+  const { op } = setup(
+    {
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /account/email-confirmation': [...refusals, ...kept.map(([response]) => response)],
+    },
+    { table: confirmationTable(), config: withoutProviders },
+  );
+  const seen: unknown[] = [];
+  for (const _ of refusals) {
+    const answer = await op(emailConfirmationOperation, { token: confirmationToken });
+    const { traceId: _trace, ...body } = answer.body;
+    seen.push([answer.status, body]);
+  }
+  for (const item of seen) assert.deepEqual(item, [400, { code: 'Authentication.InvalidProof', source: 'backend', status: 400 }]);
+  for (const [, code, status] of kept) {
+    const answer = await op(emailConfirmationOperation, { token: confirmationToken });
+    assert.deepEqual([answer.body.code, answer.status], [code, status]);
+  }
+});
+
+test('a GET of the confirmation operation is refused before anything is sent, and an empty token is bad input', async () => {
+  const { op, send, ceremonies, calls } = setup({}, { table: confirmationTable(), config: withoutProviders });
+  const get = await send(ceremonies.operation(emailConfirmationOperation), { url: `https://app.example/api${emailConfirmationOperation}?token=${confirmationToken}` });
+  assert.strictEqual(get.status, 405);
+  assert.strictEqual((await op(emailConfirmationOperation, { token: '' })).body.code, 'Bff.InvalidInput');
+  assert.strictEqual((await op(emailConfirmationOperation, { token: 'x'.repeat(513) })).body.code, 'Bff.InvalidInput');
+  assert.deepEqual(calls(), []);
+});
+
+test('the confirmation entry passes only the success members it lists, and the link page headers keep the token in', async () => {
+  const table = ceremonyTable({ enable: [], entries: { [emailConfirmationOperation]: emailConfirmation({ path: '/account/email-confirmation', answer: ['next'] }) } });
+  const { op } = setup(
+    {
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /account/email-confirmation': [tasselliSuccessResponse({ next: '/welcome', email: 'ada@example.com' })],
+    },
+    { table, config: withoutProviders },
+  );
+  assert.deepEqual((await op(emailConfirmationOperation, { token: confirmationToken })).body.value, { next: '/welcome' });
+  assert.deepEqual({ ...linkPageHeaders }, { 'referrer-policy': 'no-referrer', 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' });
+  assert.isTrue(Object.isFrozen(linkPageHeaders));
 });

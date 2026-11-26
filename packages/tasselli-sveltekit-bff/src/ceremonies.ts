@@ -73,6 +73,12 @@ export interface CeremonyEntry {
   readonly envelope?: boolean;
   /** The provider an `oidc-begin` entry starts. */
   readonly provider?: string;
+  /**
+   * A `write` whose refusals must not tell their reasons apart: every upstream 400, 409, 410 or 422 answers this code
+   * with status 400 and no params. 401, 403, 404, 429 and 5xx pass as they are, so a rejected client, a missing route
+   * or a full limit still says what to fix.
+   */
+  readonly refusal?: string;
 }
 
 const identity = '/auth/identity';
@@ -275,6 +281,37 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
   '/session/revoke-others': entry({ kind: 'revoke-others', access: 'session', method: 'POST', path: '', fields: {} }),
 });
 
+/** The operation path the `EmailConfirmation` component of the UI package calls by default. */
+export const emailConfirmationOperation = '/email-confirmation/complete';
+
+/**
+ * An entry for the product route that redeems an emailed confirmation link: an anonymous POST of `{ token }`, sent
+ * only when the person confirms on the page (never on the GET a mail scanner makes). Every refusal of the token
+ * answers 400 `Authentication.InvalidProof`, whether the backend found it unknown, tampered, expired or used. `answer`
+ * lists the success members the browser may see; none by default.
+ */
+export function emailConfirmation(options: { path: string; answer?: readonly string[] }): CeremonyEntry {
+  return entry({
+    kind: 'write',
+    access: 'anonymous',
+    method: 'POST',
+    path: options.path,
+    fields: { token: field.text(512) },
+    refusal: 'Authentication.InvalidProof',
+    ...(options.answer ? { answer: Object.freeze([...options.answer]) } : {}),
+  });
+}
+
+/**
+ * Headers for a page that takes a token from its link (`#token=...`): no Referer leaves it, no cache keeps it and no
+ * search engine lists it. Set them from the page's `load` with `setHeaders(linkPageHeaders)`.
+ */
+export const linkPageHeaders: Readonly<Record<string, string>> = Object.freeze({
+  'referrer-policy': 'no-referrer',
+  'cache-control': 'private, no-store',
+  'x-robots-tag': 'noindex',
+});
+
 /** An entry for a product route that starts an OIDC login for `provider` (Tasselli's `OidcLoginBridge.BeginAsync`). */
 export function oidcBegin(options: { provider: string; path: string; access?: 'anonymous' | 'session'; stepUp?: 'proof' }): CeremonyEntry {
   return entry({ kind: 'oidc-begin', access: options.access ?? 'anonymous', method: 'POST', path: options.path, fields: {}, provider: options.provider, ...(options.stepUp ? { stepUp: options.stepUp } : {}) });
@@ -305,6 +342,8 @@ const fieldName = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
 const challengeName = /^[a-z][a-z0-9-]{0,63}$/;
 const providerId = /^[a-z][a-z0-9-]{0,31}$/;
 const kitFields = new Set(['requestId', 'continuation', 'challengeId']);
+const codePattern = /^[A-Z][A-Za-z0-9]*\.[A-Z][A-Za-z0-9]*$/;
+const uniformStatuses = new Set([400, 409, 410, 422]);
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 const parameters = (path: string) => [...path.matchAll(/\{([A-Za-z0-9]+)\}/g)].map((match) => match[1]!);
 const routeOf = (path: string) => new RegExp(`^${path.split(/(\{[A-Za-z0-9]+\})/).map((part) => (part.startsWith('{') ? '[A-Za-z0-9._~-]{1,512}' : escape(part))).join('')}$`);
@@ -350,6 +389,7 @@ function checkEntry(key: string, value: CeremonyEntry) {
   if (value.kind === 'login' && value.answer !== undefined) fail('a login step answers its outcome');
   if (value.kind === 'oidc-begin' ? !value.provider || !providerId.test(value.provider) : value.provider !== undefined) fail('provider belongs to an oidc-begin entry');
   if (value.kind === 'oidc-begin' && value.answer !== undefined) fail('an oidc-begin entry answers the navigation');
+  if (value.refusal !== undefined && (value.kind !== 'write' || value.proof || typeof value.refusal !== 'string' || !codePattern.test(value.refusal))) fail('refusal belongs to a write and is a code');
 }
 
 /** The ceremonies a product serves: the Tasselli table, restricted with `enable` and extended with `entries`. */
@@ -704,6 +744,9 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         if (error.code === 'Authentication.AccountNotLinked' && notLinked) {
           throw new AppError(error.code, error.status, { source: 'backend', params: notLinked });
         }
+      }
+      if (value.refusal && error instanceof AppError && error.source === 'backend' && uniformStatuses.has(error.status)) {
+        throw new AppError(value.refusal, 400, { source: 'backend' });
       }
       throw error;
     }
