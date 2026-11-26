@@ -115,7 +115,7 @@ The screens (`mode`, bindable) and what each calls:
 | `email-link` | `/login/email-link` | The answer never says whether an account matched. |
 | `email-link-complete` | `/login/email-link/complete` | `token` is the code of the link, which the product reads from its URL (a fragment keeps it out of server logs) and binds. |
 | `reset-request` | `/password-reset/request` | Takes the same username or email as the login. |
-| `reset-complete` | `/password-reset/complete`; reads `GET <apiBase>/password-policy` for the hint | The hint appears only when the read answers `minimumLength` and `maximumLength`. |
+| `reset-complete` | `/password-reset/complete`; reads `GET <apiBase>/password-policy` for the hint | The hint appears only when the read answers `minimumLength` and `maximumLength`. After 409 `Authentication.PasswordWriteRefused` the code and the password are cleared, the form goes and new instructions are offered (`kit.auth.reset_refused`). |
 | `oidc-return` | `/login/oidc/complete`, once, when the page mounts | The page `oidc.returnPath` points at. A `flowError` in the state is shown instead and sends nothing. |
 
 **The code of an emailed link.** AuthFlow never reads the address: the product reads the code and binds it to
@@ -189,9 +189,9 @@ flow, the product's backend route and the policy it keeps are in [confirm an ema
   import EmailConfirmation from '@fabricatorsltd/tasselli-sveltekit-ui/EmailConfirmation.svelte';
 </script>
 
-<EmailConfirmation onConfirmed={() => goto('/login')}>
+<EmailConfirmation onConfirmed={() => goto('/login')} validateToken={(token) => tasselliLinkToken.test(token)}>
   {#snippet footer({ outcome })}
-    {#if outcome === 'invalid' || outcome === 'missing'}<a href="/sign-up/resend">Send a new email</a>{/if}
+    {#if outcome !== 'ready' && outcome !== 'confirmed'}<a href="/sign-up/resend">Send a new email</a>{/if}
   {/snippet}
 </EmailConfirmation>
 ```
@@ -202,23 +202,66 @@ flow, the product's backend route and the policy it keeps are in [confirm an ema
 | `operation` | `/email-confirmation/complete` | The ceremony operation: the product's `emailConfirmation` entry. |
 | `token` | `''` | Bindable. When empty at mount, read from the fragment (`tokenParameter`) by `takeLinkToken`, which removes the fragment from the address and the history entry. Cleared after the answer. |
 | `tokenParameter` | `token` | The fragment parameter that holds the token. |
+| `validateToken(token)` | none | The product's strict shape check; a token it refuses reads as `invalid` and is never sent. |
 | `headingLevel` | `1` | The level of the heading. |
 | `onConfirmed(value)` | none | Called once confirmed, with the `value` the entry's `answer` lets through. |
-| `header`, `footer` | none | Snippets; both get `{ outcome, busy }`, `outcome` being `ready`, `confirmed`, `invalid` or `missing`. |
+| `header`, `footer` | none | Snippets; both get `{ outcome, busy }`, `outcome` being `ready`, `confirmed`, `invalid`, `unknown` or `missing`. |
 
 Behavior worth knowing:
 
 - Nothing is sent on load, and nothing ever by a GET: the one request is the POST of the button, with the CSRF token
   and a request id. A press while it runs is ignored (the button is `aria-disabled`, not `disabled`, so it keeps focus).
 - The token is read only from the fragment. A token in the query is not read: it has already reached the server's logs.
+- The token is taken at client boot by `captureLinkToken` in `hooks.client.ts` when the product calls it, before the
+  router starts, so `page.url` never holds it; otherwise when the component mounts.
 - 400 `Authentication.InvalidProof` (the entry's uniform refusal) and 400 `Bff.InvalidInput` (a token the BFF could not
-  take) both read `kit.email_confirmation.invalid`, and the button goes. Any other failure (network, 429, 5xx) is shown
-  as in the other screens, with the trace id, and the button stays for another try.
+  take) both read `kit.email_confirmation.invalid`, and the button goes. 409 `Bff.OutcomeUnknown` and
+  `Bff.ResponseInterrupted` read `kit.email_confirmation.unknown` (outcome `unknown`): an earlier send may have
+  confirmed the address, so the link is not sent again. Any other failure (409 `Authentication.Conflict`, network,
+  429, 5xx) is shown as in the other screens, with the trace id, and the button stays for another try.
 - Without a token the page reads `kit.email_confirmation.missing` and shows no button.
 - Once the outcome is known the heading takes focus, so focus does not fall to the page when the button goes. The
   `alert` and `status` regions stay mounted.
-- It renders `<meta name="referrer" content="no-referrer">` in the head. Server rendering shows the button locked: it
-  unlocks after mount, once the token is read.
+- It renders `<meta name="referrer" content="no-referrer">` in the head. The button exists only after mount, once the
+  token is read; server rendering, and a browser without JavaScript, show the text and a `<noscript>` line
+  (`kit.email_confirmation.no_script`) instead of a button that could not work.
+
+## LinkPassword
+
+The page an emailed password link opens: Tasselli's password reset by default, or a registration finished with a
+password on the product's own wire. The same link handling as `EmailConfirmation`; the whole flow is in
+[password links](password-links.md).
+
+```svelte
+<LinkPassword validateToken={(token) => tasselliLinkToken.test(token)} onDone={() => goto('/login')}>
+  {#snippet footer({ outcome })}
+    {#if outcome !== 'ready' && outcome !== 'done'}<a href="/forgot-password">Send new instructions</a>{/if}
+  {/snippet}
+</LinkPassword>
+```
+
+| Prop | Default | Purpose |
+| --- | --- | --- |
+| `client` | the provider's | The BFF client. |
+| `operation` | `/password-reset/complete` | The ceremony operation that takes the token and the password. |
+| `passwordField` | `newPassword` | The password's name in the body (`password` for a registration wire). |
+| `token`, `tokenParameter`, `validateToken` | `''`, `token`, none | As for `EmailConfirmation`. |
+| `rule` | read from `<apiBase>/password-policy` | `{ min, max }` shown as the hint; given, nothing is read. |
+| `title` | `kit.link_password.title` | The heading. |
+| `headingLevel` | `1` | The level of the heading. |
+| `onDone(value)` | none | Called once the password is saved, with the answer's `value` (none for Tasselli's reset or a 204). |
+| `header`, `footer` | none | Snippets; both get `{ outcome, busy }`, `outcome` being `ready`, `done`, `invalid`, `refused`, `unknown` or `missing`. |
+
+Behavior worth knowing:
+
+- Nothing is sent on load. The submit sends `{ token, <passwordField>: password }` once; a submit while it runs is
+  ignored, and an empty password is marked beside the field and sends nothing.
+- The password is cleared after every attempt. 422 `Authentication.PasswordPolicy` keeps the token in memory, points
+  the field at the reason and allows another password.
+- 409 `Authentication.PasswordWriteRefused` (outcome `refused`), a refused link (`invalid`) and an unknown outcome
+  (`unknown`) clear both inputs and end the form: the link cannot be used again. Other 409s keep their meaning and the
+  form stays.
+- Without JavaScript: the heading, the text and `kit.link_password.no_script` in `<noscript>`; no form.
 
 ## SecurityPanel
 
@@ -370,8 +413,11 @@ the `/api` calls: that is where a stacked step-up dialog and a sign-in are prove
 - Proven in Chromium only, with the BFF's answers staged by `page.route` (and, in unit tests, by the BFF's own handlers
   over a fake backend). The screens have not been run against a real Tasselli host by the contract test, and no real
   passkey authenticator or screen reader has been used.
-- `EmailConfirmation` has run against a real Tasselli host only below the component: the contract test drives its BFF
-  operation and a product route on one-time intents, and Chromium drives the component with staged answers.
+- `EmailConfirmation` and `LinkPassword` have run against a real Tasselli host only below the component: the contract
+  test drives their BFF operations against a product route on one-time intents and Tasselli's reset routes, the node
+  fixture serves the confirmation page from a real SvelteKit build, and Chromium drives both components with staged
+  answers. A real browser with JavaScript off has not been driven; the no-script page is proven by server rendering
+  and by plain HTTP against the node fixture.
 - No step-up by recovery code or by provider, no login-provider link or unlink, no password change screen, no session list:
   the Kit's BFF has no route (or no read) for them. The screens do not offer what the BFF cannot do.
 - `AuthFlow` does not offer "keep me signed in" (`persistent` of `/login/password`) and has no registration screen:

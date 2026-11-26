@@ -118,8 +118,12 @@ OIDC provider). It covers a password login and the state, a refresh ahead of exp
 binding and a receipt kept), a step-up write through the elevation window and through the step-up header, sign-out,
 an OIDC login through the begin route, `navigate`, the callback and `/login/oidc/complete`, and an email confirmation
 link through a product route on one-time intents, with a synthetic in-memory outbox: a scanner GET consumes nothing,
-the link confirms once, and an expired, a replayed, a tampered and a malformed link get the same refusal. The host
-stands in for a TLS-terminating proxy, so it listens on plain HTTP on the loopback address.
+the link confirms once, a lost answer is replayed, a resent link is void after the confirmation, and an expired, a
+replayed, a tampered, a malformed and a non-canonical link get the same refusal. It also covers a registration on a
+204 wire and Tasselli's password reset for a second seeded person: a policy refusal that keeps the link, one reset, a
+write refused by a product participant (409 `Authentication.PasswordWriteRefused`, old password kept, link spent) and
+the refused links. The host stands in for a TLS-terminating proxy, so it listens on plain HTTP on the loopback
+address.
 
 It needs the .NET 10 SDK and the packages built (`npm run build`). Every package, `Tasselli.*` included, comes from
 nuget.org (`contract/tasselli-host/nuget.config`), so no credential is needed. To restore `Tasselli.*` from another

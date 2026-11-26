@@ -140,9 +140,9 @@ of [`errorResponse`](transport.md#errors).
 | `/login/passkey` | POST `passkey-login/browser/begin` | none | start; value `{ publicKey, expiresAt }` |
 | `/login/passkey/complete` | POST `passkey-login/browser/complete` | `credential`, `loginInformation?` | never resent (Tasselli answers 400 `InvalidProof` to a repeat) |
 | `/login/email-link` | POST `login/browser/email-link` | `login` | |
-| `/login/email-link/complete` | POST `.../email-link/complete` | `token`, `persistent?`, `context?`, `loginInformation?` | login step |
+| `/login/email-link/complete` | POST `.../email-link/complete` | `token`, `persistent?`, `context?`, `loginInformation?` | login step; `token` must match `tasselliLinkToken` of `/links`, else 400 `Bff.InvalidInput` |
 | `/login/oidc/complete` | POST `login/browser/oidc/complete` | `persistent?`, `context?`, `loginInformation?` | login step |
-| `/password-reset/request`, `/complete` | POST `password-reset/browser/{request,complete}` | `login`; `token`, `newPassword` | |
+| `/password-reset/request`, `/complete` | POST `password-reset/browser/{request,complete}` | `login`; `token`, `newPassword` | `/complete` has `refusal: 'Authentication.InvalidProof'` and the `tasselliLinkToken` pattern; see [password links](password-links.md) |
 | `/password-policy` | GET `password-policy` | | read |
 | `/password/change` | POST `password` | `currentPassword`, `newPassword` | value `{ restrictionLifted, otherSessionsRevoked }` |
 | `/reauthentication/password` | POST `reauthentication/password` | `password` | the proof is held |
@@ -230,12 +230,18 @@ malformed one throws `TypeError`.
 | `continuation`, `holds`, `uses`, `consume` | the pending continuation; keep, send or spend a challenge |
 | `stepUp` | `proof` or `begin` (an enrollment whose completion sends none) |
 | `proof`, `oneTime`, `answer`, `envelope` | the answer is a proof to hold; a one-time answer; the members passed as `value` (or `'value'`); a result envelope (default) |
-| `refusal` | a `write` whose refusals must read the same: every upstream 400, 409, 410 or 422 answers this code with status 400 and no params; 401, 403, 404, 429 and 5xx pass unchanged |
+| `refusal` | a `write` whose refusals must read the same: every upstream 400, 409, 410 or 422, and a field that fails its pattern, answer this code with status 400 and no params; 401, 403, 404, 429 and 5xx pass unchanged, and so do `Authentication.Conflict`, `Authentication.PasswordWriteRefused` and `Authentication.PasswordPolicy` |
 
-`emailConfirmation({ path, answer? })` is the entry for a product route that redeems an emailed confirmation link,
-under the operation `emailConfirmationOperation` (`/email-confirmation/complete`): an anonymous `write` of `token` with
-`refusal: 'Authentication.InvalidProof'`. `linkPageHeaders` are the headers of the page such a link opens. See
-[confirm an email address](email-confirmation.md).
+`emailConfirmation({ path, token?, password?, answer? })` is the entry for a product route that redeems an emailed
+link, under the operation `emailConfirmationOperation` (`/email-confirmation/complete`) or any other: an anonymous
+`write` of `token` (with the strict pattern `token`, and a password field named by `password`) with
+`refusal: 'Authentication.InvalidProof'`. A 204 answer passes no value. `/links` holds what such a link needs on every
+side: `linkPageHeaders` for its page, `buildLink` for its mail, `tasselliLinkToken` and `base64UrlToken` for its shape.
+See [confirm an email address](email-confirmation.md) and [password links](password-links.md).
+
+Tasselli 0.29 answers a one-time intent token whose unused base64url bits are set with a 500 instead of its uniform
+400 (its parser throws). `tasselliLinkToken` accepts only the canonical spelling, so the reset completion, the email
+login completion and any entry that uses it refuse such a token before the backend sees it.
 
 ## OIDC
 

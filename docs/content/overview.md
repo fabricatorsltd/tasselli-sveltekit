@@ -14,6 +14,7 @@ options and callbacks.
 - Sessions: [bind, refresh, sign in and out, read the authentication state and step up](session.md).
 - Ceremonies and `createBff`: [compose the BFF and serve login, step-up and factor management](ceremonies.md).
 - Email confirmation: [confirm a signed-up address by an emailed link, with an explicit step](email-confirmation.md).
+- Password links: [reset a password, or finish a registration with one, from an emailed link](password-links.md).
 - Configuration: [read and validate settings per request](configuration.md).
 - Locale and time zone: [resolve the request presentation and format dates](presentation.md).
 - Accessibility preferences: [apply them before the first paint, store them on the device and save them to the account](accessibility.md).
@@ -35,9 +36,9 @@ This documentation describes **0.2.0** (in progress). The table lists the availa
 | Package | Subpaths in this release |
 | --- | --- |
 | `@fabricatorsltd/tasselli-sveltekit-presentation` | `/time`, `/locale`, `/presentation`, `/accessibility`, `/prefs`, `/client` |
-| `@fabricatorsltd/tasselli-sveltekit-bff` | the root entry (`createBff`), `/config`, `/config/node`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/context/file-store`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing` |
+| `@fabricatorsltd/tasselli-sveltekit-bff` | the root entry (`createBff`), `/config`, `/config/node`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/context/file-store`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/links`, `/testing` |
 | `@fabricatorsltd/tasselli-sveltekit-seo` | `/policy`, `/robots`; 0.2.0: `/head`, `/schema`, `/sitemap`, `/llms`, `/vitals`, `/Seo.svelte` |
-| `@fabricatorsltd/tasselli-sveltekit-ui` | 0.2.0: `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/UiProvider.svelte`, `/context`, `/messages`, `/messages/en.json`, `/toast`, `/confirm`, `/focus`, `/ceremony`, `/passkeys`, `/stepup`, `/preferences`, `/link`, `/theme.css` |
+| `@fabricatorsltd/tasselli-sveltekit-ui` | 0.2.0: `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/LinkPassword.svelte`, `/UiProvider.svelte`, `/context`, `/messages`, `/messages/en.json`, `/toast`, `/confirm`, `/focus`, `/ceremony`, `/passkeys`, `/stepup`, `/preferences`, `/link`, `/theme.css` |
 | `@fabricatorsltd/tasselli-sveltekit-tools` (dev dependency) | `requireMessages`, `checkCatalogs`, `checkCatalogDirectory`, `findUncataloguedText`, `hardenDevServer`, `acquireInstance`, the `tasselli-sveltekit-tools` CLI; 0.2.0: `/seo-checks`, `/seo-checks/playwright` |
 
 `tasselli-sveltekit-ui` is complete in this release: the primitives and the ceremony screens (step-up dialog, sign-in flow, security and accessibility panels).
