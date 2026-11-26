@@ -380,6 +380,19 @@ describe('AuthFlow: password reset', () => {
     expect((screen.getByLabelText('New password') as HTMLInputElement).value).toBe('');
   });
 
+  it('ends the reset after a refused write: the inputs go, no resubmit, new instructions are offered', async () => {
+    const client = fakeClient({ '/password-reset/complete': () => Promise.reject(failure('Authentication.PasswordWriteRefused', { status: 409, source: 'backend' })) });
+    const user = mount(client, {}, { mode: 'reset-complete', token: 'link-token' });
+    await user.type(screen.getByLabelText('New password'), 'a good long password{Enter}');
+    await waitFor(() => expect(alertText()).toBe('Your password was not changed, and this link cannot be used again. Ask for new instructions.'));
+    expect(screen.queryByLabelText('New password')).toBeNull();
+    expect(screen.queryByLabelText('Code from the link')).toBeNull();
+    expect(screen.getByTestId('token').textContent).toBe('');
+    expect(client.count('/password-reset/complete')).toBe(1);
+    await user.click(screen.getByRole('button', { name: 'Send new instructions' }));
+    expect(screen.getByTestId('mode').textContent).toBe('reset-request');
+  });
+
   it('can be turned off', () => {
     mount(fakeClient(), { passwordReset: false });
     expect(screen.queryByRole('button', { name: 'Forgot your password?' })).toBeNull();

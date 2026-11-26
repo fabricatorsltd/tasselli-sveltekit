@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ConfirmEmailHost from '../test/ConfirmEmailHost.svelte';
 import { anonymous, failure, fakeClient, type FakeClient } from '../test/fixtures.js';
-import { takeLinkToken } from './link.js';
+import { captureLinkToken, takeLinkToken } from './link.js';
 import type { EmailConfirmationContext, EmailConfirmationProps } from './props.js';
 
 const token = `${'s'.repeat(22)}.${'t'.repeat(43)}`;
@@ -114,6 +114,65 @@ describe('EmailConfirmation', () => {
     await waitFor(() => expect(status()).toBe('Your email address is confirmed.'));
     expect(client.calls[0]).toEqual({ path: '/account/verify', body: { token: 'abc' }, method: 'POST' });
     expect(seen[0]).toBe('ready');
+  });
+});
+
+describe('EmailConfirmation: strict token and unknown outcome', () => {
+  it('reads a token the product check refuses as an invalid link and sends nothing', async () => {
+    openLink('/confirm-email#token=short');
+    const client = fakeClient();
+    mount(client, { validateToken: (value) => /^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/.test(value) });
+    await waitFor(() => expect(alertText()).toContain('This link does not work any more.'));
+    expect(button()).toBeNull();
+    expect(client.calls).toEqual([]);
+    expect(location.hash).toBe('');
+  });
+
+  it('stops after an outcome the BFF cannot know, and does not send the link again', async () => {
+    const client = fakeClient({ '/email-confirmation/complete': () => Promise.reject(failure('Bff.OutcomeUnknown', { status: 409 })) });
+    const user = mount(client, {}, { token });
+    await waitFor(() => expect(button()?.getAttribute('aria-disabled')).toBe('false'));
+    await user.click(button()!);
+    await waitFor(() => expect(alertText()).toBe('We could not tell whether your address was confirmed. Try signing in; if that does not work, ask for a new email.'));
+    expect(button()).toBeNull();
+    expect(screen.getByTestId('token').textContent).toBe('');
+    expect(client.count('/email-confirmation/complete')).toBe(1);
+  });
+
+  it('keeps the link after a conflict, which means "send again"', async () => {
+    const client = fakeClient({
+      '/email-confirmation/complete': (_body, attempt) => (attempt === 1 ? Promise.reject(failure('Authentication.Conflict', { status: 409, source: 'backend' })) : confirmed),
+    });
+    const user = mount(client, {}, { token });
+    await waitFor(() => expect(button()?.getAttribute('aria-disabled')).toBe('false'));
+    await user.click(button()!);
+    await waitFor(() => expect(alertText()).not.toBe(''));
+    await user.click(button()!);
+    await waitFor(() => expect(status()).toBe('Your email address is confirmed.'));
+  });
+});
+
+describe('captureLinkToken', () => {
+  it('takes the token at boot on the listed paths only, before anything else reads the address, and hands it over once', async () => {
+    openLink(`/elsewhere#token=${token}`);
+    captureLinkToken({ paths: ['/confirm-email'] });
+    expect(location.hash, 'another page keeps its fragment').toBe(`#token=${token}`);
+    openLink(`/confirm-email?lang=en#token=${token}`);
+    captureLinkToken({ paths: ['/confirm-email'] });
+    expect(location.href.endsWith('/confirm-email?lang=en')).toBe(true);
+    const client = fakeClient({ '/email-confirmation/complete': confirmed });
+    const user = mount(client);
+    await waitFor(() => expect(button()?.getAttribute('aria-disabled')).toBe('false'));
+    expect(takeLinkToken(), 'handed over once').toBe('');
+    await user.click(button()!);
+    await waitFor(() => expect(client.calls[0]?.body).toEqual({ token }));
+  });
+
+  it('is not handed to a page on another path', () => {
+    openLink(`/confirm-email#token=${token}`);
+    captureLinkToken({ paths: ['/confirm-email'] });
+    openLink('/other');
+    expect(takeLinkToken()).toBe('');
   });
 });
 

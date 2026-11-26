@@ -56,6 +56,8 @@
   let picked = $state('');
   let expired = $state(false);
   let sent = $state(false);
+  // A reset the backend refused to write (409 PasswordWriteRefused): the link is spent, the form does not come back.
+  let spent = $state(false);
   let rule = $state<{ min: number; max: number } | undefined>();
   let heading = $state<HTMLElement>();
   let firstScreen = true;
@@ -80,6 +82,7 @@
   const title = $derived(titles[screen]);
   const labels = $derived<Record<string, string>>({ totp: ui.t('kit.auth.method_totp'), passkey: ui.t('kit.auth.method_passkey'), recovery: ui.t('kit.auth.method_recovery') });
   const errorText = $derived.by(() => {
+    if (spent) return ui.t('kit.auth.reset_refused');
     if (failure) return isPasskeyFailure(failure.error) ? ui.t(passkeyFailureKey(failure.error)) : ceremonyErrorMessage(ui, failure.error);
     if (expired) return ui.t('kit.auth.expired');
     if (current?.status === 'unavailable') return ui.t('kit.auth.unavailable');
@@ -146,6 +149,7 @@
     status = '';
     missing = {};
     sent = false;
+    spent = false;
     code = '';
     password = '';
     newPassword = '';
@@ -302,6 +306,12 @@
           token = '';
           sent = true;
           status = ui.t('kit.auth.reset_done');
+        } catch (error) {
+          if (errorCode(error) === 'Authentication.PasswordWriteRefused') {
+            token = '';
+            spent = true;
+          }
+          throw error;
         } finally {
           newPassword = '';
         }
@@ -441,6 +451,11 @@
   {:else if screen === 'reset-complete'}
     {#if sent}
       <LinkButton onclick={() => go('login')}>{ui.t('kit.auth.back_to_login')}</LinkButton>
+    {:else if spent}
+      <div class="kit-auth__links">
+        <LinkButton aria-disabled={pending} onclick={() => !pending && go('reset-request')}>{ui.t('kit.auth.request_new_instructions')}</LinkButton>
+        <LinkButton aria-disabled={pending} onclick={() => !pending && go('login')}>{ui.t('kit.auth.back_to_login')}</LinkButton>
+      </div>
     {:else}
       <form class="kit-auth__form" onsubmit={completeReset}>
         <Field label={ui.t('kit.auth.link_code')} name="{id}-token" bind:value={token} autocomplete="one-time-code" maxlength={4096} error={required('token')} aria-describedby={cause('token')} />

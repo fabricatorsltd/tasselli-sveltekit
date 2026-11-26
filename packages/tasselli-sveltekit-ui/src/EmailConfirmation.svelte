@@ -16,6 +16,7 @@
     operation = '/email-confirmation/complete',
     token = $bindable(''),
     tokenParameter = 'token',
+    validateToken,
     headingLevel = 1,
     onConfirmed,
     header,
@@ -29,10 +30,13 @@
 
   // The codes that mean "this link will not work": the BFF's uniform refusal, and a token it could not even read.
   const refused = new Set(['Authentication.InvalidProof', 'Bff.InvalidInput']);
+  // The codes after which the BFF cannot say whether the address was confirmed: sending the link again would only be
+  // refused if it was, so the page stops and says so.
+  const unknown = new Set(['Bff.OutcomeUnknown', 'Bff.ResponseInterrupted']);
 
   let mounted = $state(false);
   let pending = $state(false);
-  let settled = $state<'confirmed' | 'invalid' | undefined>();
+  let settled = $state<'confirmed' | 'invalid' | 'unknown' | undefined>();
   let failure = $state<{ error: unknown } | undefined>();
   let heading = $state<HTMLElement>();
 
@@ -42,12 +46,18 @@
   const errorText = $derived.by(() => {
     if (outcome === 'invalid') return ui.t('kit.email_confirmation.invalid');
     if (outcome === 'missing') return ui.t('kit.email_confirmation.missing');
+    if (outcome === 'unknown') return ui.t('kit.email_confirmation.unknown');
     return failure ? ceremonyErrorMessage(ui, failure.error) : '';
   });
   const statusText = $derived(outcome === 'confirmed' ? ui.t('kit.email_confirmation.confirmed') : pending ? ui.t('kit.confirm.working') : '');
 
   onMount(() => {
     if (!token) token = takeLinkToken(tokenParameter);
+    // A token of the wrong shape is refused here, as the BFF would refuse it, and never sent.
+    if (token && validateToken && !validateToken(token)) {
+      token = '';
+      settled = 'invalid';
+    }
     mounted = true;
   });
 
@@ -66,9 +76,10 @@
       settled = 'confirmed';
       onConfirmed?.(answer.value);
     } catch (error) {
-      if (refused.has(errorCode(error) ?? '')) {
+      const code = errorCode(error) ?? '';
+      if (refused.has(code) || unknown.has(code)) {
         token = '';
-        settled = 'invalid';
+        settled = refused.has(code) ? 'invalid' : 'unknown';
       } else failure = { error };
     } finally {
       pending = false;
@@ -88,7 +99,12 @@
   <svelte:element this={Heading} bind:this={heading} tabindex="-1" class="kit-confirm-email__title">{ui.t('kit.email_confirmation.title')}</svelte:element>
   {#if outcome === 'ready'}
     <p class="kit-confirm-email__text">{ui.t('kit.email_confirmation.text')}</p>
-    <Button tone="primary" aria-disabled={locked} aria-describedby={failure ? `${id}-error` : undefined} onclick={confirm}>{ui.t('kit.email_confirmation.submit')}</Button>
+    <!-- The button exists once the page has read its link: without JavaScript there is nothing it could send. -->
+    {#if mounted}
+      <Button tone="primary" aria-disabled={locked} aria-describedby={failure ? `${id}-error` : undefined} onclick={confirm}>{ui.t('kit.email_confirmation.submit')}</Button>
+    {:else}
+      <noscript><p class="kit-confirm-email__text">{ui.t('kit.email_confirmation.no_script')}</p></noscript>
+    {/if}
   {/if}
   <Feedback id="{id}-error" error={errorText} code={failure ? traceOf(failure.error) : undefined} status={statusText} />
   {#if footer}{@render footer(context)}{/if}

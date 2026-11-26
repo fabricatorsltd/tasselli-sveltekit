@@ -11,6 +11,7 @@ import AuthFlow from './AuthFlow.svelte';
 import Dialog from './Dialog.svelte';
 import EmailConfirmation from './EmailConfirmation.svelte';
 import Field from './Field.svelte';
+import LinkPassword from './LinkPassword.svelte';
 import Notice from './Notice.svelte';
 import SecurityPanel from './SecurityPanel.svelte';
 import Select from './Select.svelte';
@@ -90,12 +91,24 @@ describe('server rendering', () => {
     expect(render(AuthFlow, { props: { initialState: { status: 'unavailable', csrf: 'c', error: { code: 'x', status: 503 } } } }).body).toContain('Sign-in is not available right now.');
   });
 
-  it('renders EmailConfirmation for the server: the button locked until the page reads its link, no referrer', () => {
+  it('renders EmailConfirmation for the server: no button until the page reads its link, a message without JavaScript, no referrer', () => {
     const { body, head } = render(EmailConfirmation, { props: { token: 'x'.repeat(66) } });
     expect(body).toContain('Confirm your email address');
-    expect(body).toMatch(/<button[^>]*aria-disabled="true"[^>]*>(?:<!---->)?Confirm email address/);
+    expect(body).not.toContain('<button');
+    expect(body).toContain('<noscript><p class="kit-confirm-email__text');
+    expect(body).toContain('This page needs JavaScript to confirm your address.');
     expect(body).not.toContain('x'.repeat(66));
     expect(body).toContain('role="alert"');
+    expect(head).toContain('<meta name="referrer" content="no-referrer"');
+  });
+
+  it('renders LinkPassword for the server: no form until the page reads its link, a message without JavaScript, no referrer', () => {
+    const { body, head } = render(LinkPassword, { props: { token: 'x'.repeat(66) } });
+    expect(body).toContain('Choose a new password');
+    expect(body).not.toContain('<input');
+    expect(body).not.toContain('<button');
+    expect(body).toContain('This page needs JavaScript to set your password.');
+    expect(body).not.toContain('x'.repeat(66));
     expect(head).toContain('<meta name="referrer" content="no-referrer"');
   });
 

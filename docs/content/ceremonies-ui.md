@@ -397,6 +397,8 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.error.too_many_attempts` | Too many attempts. Wait a moment and try again. | `Authentication.AttemptsExceeded` |
 | `kit.error.account_blocked` | This account cannot be used right now. Contact support. | `Authentication.AccountBlocked` |
 | `kit.error.factor_exists` | This method is already set up. | `Authentication.FactorAlreadyExists` |
+| `kit.error.password_policy` | This password does not meet the rules. Choose another one. | `Authentication.PasswordPolicy` |
+| `kit.error.password_write_refused` | The password could not be saved. Nothing was changed. | `Authentication.PasswordWriteRefused` |
 | `kit.error.flow_expired` | This step expired. Start again. | `Bff.FlowExpired`, `Bff.ChallengeExpired`, `Bff.LoginExpired` |
 | `kit.error.network` | The server could not be reached. Check the connection and try again. | `Bff.NetworkFailure` |
 | `kit.error.outcome_unknown` | The result is not known. Reload the page to see where things stand. | `Bff.OutcomeUnknown`, `Bff.ResponseInterrupted` |
@@ -633,3 +635,15 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.email_confirmation.confirmed` | Your email address is confirmed. | `EmailConfirmation` |
 | `kit.email_confirmation.invalid` | This link does not work any more. It may be incomplete, expired or already used. Ask for a new email. | `EmailConfirmation`: `Authentication.InvalidProof`, `Bff.InvalidInput` |
 | `kit.email_confirmation.missing` | This page needs the link from your email. Open the link from the email again, or ask for a new one. | `EmailConfirmation`: no token in the address |
+| `kit.email_confirmation.unknown` | We could not tell whether your address was confirmed. Try signing in; if that does not work, ask for a new email. | `EmailConfirmation`: `Bff.OutcomeUnknown`, `Bff.ResponseInterrupted` |
+| `kit.email_confirmation.no_script` | This page needs JavaScript to confirm your address. Turn it on and open the link from the email again. | `EmailConfirmation`, in `<noscript>` |
+| `kit.link_password.title` | Choose a new password | `LinkPassword`, unless `title` is given |
+| `kit.link_password.text` | Choose the password you will sign in with. | `LinkPassword` |
+| `kit.link_password.submit` | Save password | `LinkPassword` |
+| `kit.link_password.done` | Your password is saved. Sign in with it. | `LinkPassword` |
+| `kit.link_password.invalid` | This link does not work any more. It may be incomplete, expired or already used. Ask for new instructions. | `LinkPassword`: `Authentication.InvalidProof`, `Bff.InvalidInput` |
+| `kit.link_password.refused` | Your password was not changed, and this link cannot be used again. Ask for new instructions. | `LinkPassword`: `Authentication.PasswordWriteRefused` |
+| `kit.link_password.unknown` | We could not tell whether your password was saved. Try signing in with it; if that does not work, ask for new instructions. | `LinkPassword`: `Bff.OutcomeUnknown`, `Bff.ResponseInterrupted` |
+| `kit.link_password.missing` | This page needs the link from your email. Open the link from the email again, or ask for new instructions. | `LinkPassword`: no token in the address |
+| `kit.link_password.no_script` | This page needs JavaScript to set your password. Turn it on and open the link from the email again. | `LinkPassword`, in `<noscript>` |
+| `kit.auth.reset_refused` | Your password was not changed, and this link cannot be used again. Ask for new instructions. | `AuthFlow`: `Authentication.PasswordWriteRefused` on `reset-complete` |

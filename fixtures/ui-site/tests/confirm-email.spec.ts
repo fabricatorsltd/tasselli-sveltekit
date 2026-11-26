@@ -43,3 +43,30 @@ test('a refused link reads the same for every reason and offers no retry', async
   await expect(page.getByRole('alert').filter({ hasText: 'This link does not work any more.' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Confirm email address' })).toHaveCount(0);
 });
+
+test('a refresh after the intake finds no token and sends nothing; the link is gone from the address for good', async ({ page }) => {
+  const seen = await bff(page, { 'GET /state': { body: anonymous() } });
+  await page.goto(`/ceremonies.html?scene=confirm-email#token=${token}`);
+  await expect(page.getByRole('button', { name: 'Confirm email address' })).toHaveAttribute('aria-disabled', 'false');
+  await page.reload();
+  await expect(page.getByRole('alert').filter({ hasText: 'This page needs the link from your email.' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Confirm email address' })).toHaveCount(0);
+  expect(page.url()).not.toContain(token);
+  expect(seen.filter((call) => call.path !== '/state')).toEqual([]);
+});
+
+test('leaving and coming back keeps the token out of every address in the history and sends nothing', async ({ page }) => {
+  const seen = await bff(page, { 'GET /state': { body: anonymous() } });
+  await page.goto(`/ceremonies.html?scene=confirm-email#token=${token}`);
+  await expect(page.getByRole('button', { name: 'Confirm email address' })).toHaveAttribute('aria-disabled', 'false');
+  const visited: string[] = [];
+  page.on('framenavigated', (frame) => frame === page.mainFrame() && visited.push(frame.url()));
+  await page.goto('/ceremonies.html?scene=stepup');
+  await page.goBack();
+  expect(page.url()).toMatch(/scene=confirm-email$/);
+  await page.goForward();
+  await page.goBack();
+  for (const address of [...visited, page.url()]) expect(address).not.toContain(token);
+  // Whether the browser restored the page from its cache or loaded it again, nothing was sent.
+  expect(seen.filter((call) => call.path !== '/state')).toEqual([]);
+});

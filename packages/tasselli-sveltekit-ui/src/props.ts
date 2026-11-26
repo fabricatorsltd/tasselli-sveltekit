@@ -221,8 +221,11 @@ export interface AuthFlowProps {
   class?: string;
 }
 
-/** Where an `EmailConfirmation` stands: waiting for the person, confirmed, or the link refused or missing. */
-export type EmailConfirmationOutcome = 'ready' | 'confirmed' | 'invalid' | 'missing';
+/**
+ * Where an `EmailConfirmation` stands: waiting for the person, confirmed, the link refused or missing, or `unknown`
+ * when the BFF cannot say whether an earlier send confirmed it.
+ */
+export type EmailConfirmationOutcome = 'ready' | 'confirmed' | 'invalid' | 'unknown' | 'missing';
 
 /** What the `header` and `footer` snippets of `EmailConfirmation` are given. */
 export interface EmailConfirmationContext {
@@ -243,6 +246,8 @@ export interface EmailConfirmationProps {
   token?: string;
   /** The fragment parameter that holds the token. Default `token`. */
   tokenParameter?: string;
+  /** The product's strict check of the token's shape; a token it refuses reads as an invalid link and is never sent. */
+  validateToken?: (token: string) => boolean;
   /** The level of the heading, 1 to 6. Default 1. */
   headingLevel?: 1 | 2 | 3 | 4 | 5 | 6;
   /** Called once the backend confirmed the address, with the answer's `value` (what the product's entry lets through). */
@@ -251,6 +256,47 @@ export interface EmailConfirmationProps {
   header?: Snippet<[EmailConfirmationContext]>;
   /** Content below, for example the way to sign in once confirmed, or to ask for a new email once refused. */
   footer?: Snippet<[EmailConfirmationContext]>;
+  class?: string;
+}
+
+/**
+ * Where a `LinkPassword` stands: waiting for the password, saved, the link refused or missing, the write refused by
+ * the backend (the link is spent), or `unknown` when the BFF cannot say whether an earlier send saved it.
+ */
+export type LinkPasswordOutcome = 'ready' | 'done' | 'invalid' | 'refused' | 'unknown' | 'missing';
+
+/** What the `header` and `footer` snippets of `LinkPassword` are given. */
+export interface LinkPasswordContext {
+  outcome: LinkPasswordOutcome;
+  /** A request is running. */
+  busy: boolean;
+}
+
+export interface LinkPasswordProps {
+  /** The BFF client. Default: the provider's `client`. */
+  client?: CeremonyClient;
+  /** The ceremony operation that takes the token and the password. Default `/password-reset/complete` (Tasselli's reset). */
+  operation?: string;
+  /** The name of the password in the body. Default `newPassword` (Tasselli's reset); `password` for a registration wire. */
+  passwordField?: string;
+  /** The token of the link. Bindable. When empty at mount, read from the fragment and removed from the address. */
+  token?: string;
+  /** The fragment parameter that holds the token. Default `token`. */
+  tokenParameter?: string;
+  /** The product's strict check of the token's shape; a token it refuses reads as an invalid link and is never sent. */
+  validateToken?: (token: string) => boolean;
+  /** The length rule shown as the hint. Default: read from `<apiBase>/password-policy` when the BFF answers it. */
+  rule?: { min: number; max: number };
+  /** The heading. Default `kit.link_password.title`. */
+  title?: string;
+  /** The level of the heading, 1 to 6. Default 1. */
+  headingLevel?: 1 | 2 | 3 | 4 | 5 | 6;
+  /** Called once the password is saved, with the answer's `value` (none for Tasselli's reset or a 204). */
+  onDone?: (value: unknown) => void;
+  /** Content above the heading, for example a logo. */
+  header?: Snippet<[LinkPasswordContext]>;
+  /** Content below, for example the way to sign in, or to ask for new instructions. */
+  footer?: Snippet<[LinkPasswordContext]>;
   class?: string;
 }
 
