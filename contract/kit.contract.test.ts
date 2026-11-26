@@ -61,6 +61,10 @@ async function advanceHostClock(seconds: number) {
   assert.equal(response.status, 200);
 }
 
+type Profile = { profileId: string; locale: string };
+const isProfile = (value: unknown): value is Profile =>
+  !!value && typeof value === 'object' && typeof (value as Profile).profileId === 'string' && typeof (value as Profile).locale === 'string';
+
 let counter = 0;
 let exchanged: string[] = [];
 const requestId = () => `contract-${Date.now()}-${String(++counter).padStart(6, '0')}`;
@@ -76,6 +80,11 @@ function browser() {
       { method: 'GET', path: /^\/contract\/orders$/ },
       { method: 'POST', path: /^\/contract\/orders\/(?:approve|cancel)$/ },
     ],
+    // The product's profile rides in the state's product slot; it must belong to the signed-in subject.
+    stateProduct: (value) => (isProfile(value) ? value : undefined),
+    stateCheck: (identity) => identity.product?.profileId === identity.userId,
+    stateView: (identity) => ({ factors: identity.mfa.allowedFactors, securityReset: identity.password?.changeRequired === true }),
+    preferredLocale: (profile) => profile?.locale,
     // The host's stub provider; its authorization endpoint is never opened, the test signs in there itself.
     providers: [defineProvider({ id: 'stub', authorizeHosts: ['idp.contract.test'] })],
     ceremonies: ceremonyTable({
@@ -717,4 +726,36 @@ test('an email login link signs in once from the browser that asked for it, agai
 
   const again = await browser().op('/login/email-link/complete', { token });
   assert.deepEqual([again.status, again.body.code], [400, 'Authentication.InvalidProof']);
+});
+
+test('the real v2 state: a lowercase Guid subject, the product profile checked against it, a view, and a mismatch never paints a person', async () => {
+  const person = browser();
+  await person.signIn();
+  const state = await person.state();
+  assert.equal(state.status, 'authenticated');
+  assert.equal(state.identity.userId, '0b7e6f2a-3c41-4d5e-9f60-1a2b3c4d5e6f');
+  assert.match(state.identity.session.id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  assert.deepEqual(state.identity.product, { profileId: state.identity.userId, locale: 'en' });
+  assert.notProperty(state.identity, 'actor');
+  assert.deepEqual(state.view, { factors: ['totp', 'passkey'], securityReset: false });
+
+  const toggle = async (on: boolean) => {
+    const response = await fetch(`${backend}/contract/test/profile-mismatch/${on}`, { method: 'POST' });
+    assert.equal(response.status, 204);
+  };
+  await toggle(true);
+  try {
+    const refused = await person.state();
+    assert.deepEqual({ status: refused.status, error: refused.error }, { status: 'unavailable', error: { code: 'Bff.InvalidBackendResponse', status: 502 } });
+    assert.notProperty(refused, 'identity');
+    assert.notInclude(JSON.stringify(refused), '00000000-0000-0000-0000-000000000000', 'the refused answer is not echoed');
+    // The state that rides on an operation's answer is the same refusal: no screen gets a person from it.
+    const read = await person.send(person.bff.operation('/factors'), { url: `${publicOrigin}/api/factors` });
+    const answered = await read.json();
+    assert.equal(answered.state.status, 'unavailable');
+    assert.notProperty(answered.state, 'identity');
+  } finally {
+    await toggle(false);
+  }
+  assert.equal((await person.state()).status, 'authenticated');
 });

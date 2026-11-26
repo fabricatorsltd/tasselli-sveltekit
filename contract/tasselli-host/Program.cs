@@ -51,6 +51,7 @@ services.AddSingleton<IAuthenticationAccountResolver>(
         [ContractDefaults.ResetLogin] = resetSubject,
     })
 );
+services.AddSingleton<ContractProfiles>();
 services.AddSingleton<IAuthenticationFactsSource, ContractFacts>();
 services.AddStrongAuthentication(options =>
 {
@@ -200,6 +201,16 @@ app.MapPost(
             TimeSpan.FromMinutes(10)
         );
         signUps.Mail(signUps.Email(userId), issued.Token);
+        return Results.NoContent();
+    }
+);
+
+// Test control: the product slot of the authentication state names another person's profile until switched back.
+app.MapPost(
+    "/contract/test/profile-mismatch/{on:bool}",
+    (bool on, ContractProfiles profiles) =>
+    {
+        profiles.Mismatch = on;
         return Results.NoContent();
     }
 );
@@ -499,7 +510,18 @@ internal sealed class ContractAccounts(IReadOnlyDictionary<string, Authenticatio
         Task.FromResult(logins.TryGetValue(value, out AuthenticationSubject? found) ? found : null);
 }
 
-internal sealed class ContractFacts : IAuthenticationFactsSource
+// The product's profile of a subject, carried in the product slot of the authentication state.
+internal sealed class ContractProfiles
+{
+    public volatile bool Mismatch;
+
+    public System.Text.Json.JsonElement Of(AuthenticationSubject subject) =>
+        System.Text.Json.JsonSerializer.SerializeToElement(
+            new { profileId = Mismatch ? Guid.Empty : subject.UserId, locale = "en" }
+        );
+}
+
+internal sealed class ContractFacts(ContractProfiles profiles) : IAuthenticationFactsSource
 {
     public Task<AuthenticationPrincipalFacts?> GetPrincipalAsync(
         AuthenticationSubject subject,
@@ -511,7 +533,10 @@ internal sealed class ContractFacts : IAuthenticationFactsSource
         AuthenticationSubject subject,
         string applicationId,
         CancellationToken cancellationToken
-    ) => Task.FromResult<AuthenticationFacts?>(new(new AuthenticationPrincipalFacts(subject, [])));
+    ) =>
+        Task.FromResult<AuthenticationFacts?>(
+            new(new AuthenticationPrincipalFacts(subject, [])) { Product = profiles.Of(subject) }
+        );
 
     public Task<AuthenticationTenantFacts?> GetTenantAsync(
         AuthenticationSubject subject,
