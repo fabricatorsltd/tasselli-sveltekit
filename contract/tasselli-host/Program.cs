@@ -26,7 +26,7 @@ string bffSecret = Setting("CONTRACT_BFF_SECRET");
 string database = Setting("CONTRACT_DATABASE");
 string login = Setting("CONTRACT_LOGIN");
 string password = Setting("CONTRACT_PASSWORD");
-var subject = new AuthenticationSubject(ContractDefaults.Authority, "user-1");
+var subject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.UserId);
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
@@ -174,6 +174,7 @@ internal static class ContractDefaults
 {
     public const string Authority = "contract";
     public const string ApplicationId = "contract";
+    public static readonly Guid UserId = Guid.Parse("0b7e6f2a-3c41-4d5e-9f60-1a2b3c4d5e6f");
 }
 
 internal sealed record ClockShift(int AdvanceSeconds);

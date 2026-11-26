@@ -197,7 +197,7 @@ afterEach((context) => {
   if (context.task.result?.state === 'fail') console.error(`upstream exchanges:\n${exchanged.join('\n')}`);
 });
 
-test('a password login signs in and the state reads version 1 through getState', async () => {
+test('a password login signs in and the state reads version 2 through getState', async () => {
   const b = browser();
   const anonymous = await b.state();
   assert.equal(anonymous.status, 'anonymous');
@@ -216,7 +216,7 @@ test('a password login signs in and the state reads version 1 through getState',
   const state = await b.state();
   assert.equal(state.status, 'authenticated');
   const identity = state.identity;
-  assert.equal(identity.userId, 'user-1');
+  assert.equal(identity.userId, '0b7e6f2a-3c41-4d5e-9f60-1a2b3c4d5e6f');
   assert.equal(identity.authority, 'contract');
   assert.equal(identity.session.assurance, 'primary');
   assert.match(identity.session.id, /^[0-9a-f-]{36}$/);
@@ -394,7 +394,7 @@ test('an oidc login runs through the begin route, navigate, the callback and the
   const complete = await b.op('/login/oidc/complete');
   assert.equal(complete.status, 200, JSON.stringify(complete.body));
   assert.equal(complete.body.state.status, 'authenticated');
-  assert.equal(complete.body.state.identity.userId, 'user-1');
+  assert.equal(complete.body.state.identity.userId, '0b7e6f2a-3c41-4d5e-9f60-1a2b3c4d5e6f');
   const after = await b.context();
   assert.isUndefined(after.pending);
   assert.deepEqual(b.exchanges, [
