@@ -11,7 +11,9 @@ import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
 const host = join(root, 'contract', 'tasselli-host');
-const env = { ...process.env, DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_NOLOGO: '1' };
+// The feed token reaches only the generated config file: no child process gets it in its environment.
+const { TASSELLI_FEED_TOKEN: feedToken, TASSELLI_FEED_USER: feedUser, ...inherited } = process.env;
+const env = { ...inherited, DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_NOLOGO: '1' };
 
 function fail(message) {
   console.error(`contract: ${message}`);
@@ -36,16 +38,18 @@ if (feedSetting && feedSetting.replace(/\/+$/, '').toLowerCase() !== nugetOrg) {
   const remote = /^https?:\/\//i.test(feedSetting);
   const feed = remote ? feedSetting : resolve(feedSetting);
   const xml = (value) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const token = process.env.TASSELLI_FEED_TOKEN;
+  const token = feedToken;
   const credentials =
     remote && token
-      ? `  <packageSourceCredentials><tasselli><add key="Username" value="${xml(process.env.TASSELLI_FEED_USER || 'tasselli')}" /><add key="ClearTextPassword" value="${xml(token)}" /></tasselli></packageSourceCredentials>\n`
+      ? `  <packageSourceCredentials><tasselli><add key="Username" value="${xml(feedUser || 'tasselli')}" /><add key="ClearTextPassword" value="${xml(token)}" /></tasselli></packageSourceCredentials>\n`
       : '';
   configFile = join(host, 'obj', 'nuget.local.config');
   mkdirSync(join(host, 'obj'), { recursive: true });
   // The generated config may hold the feed token: it is not kept past the restore, nor after a failed one.
   const generated = configFile;
   process.on('exit', () => rmSync(generated, { force: true }));
+  // An interrupted run removes it too: 'exit' does not fire on a signal.
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => process.exit(130));
   writeFileSync(
     configFile,
     `<?xml version="1.0" encoding="utf-8"?>
@@ -113,7 +117,7 @@ const backend = await new Promise((done, reject) => {
 const vitest = spawnSync(
   process.execPath,
   [join(root, 'node_modules', 'vitest', 'vitest.mjs'), 'run', '--config', join(root, 'contract', 'vitest.config.ts')],
-  { cwd: root, env: { ...process.env, ...settings, CONTRACT_BACKEND: backend }, stdio: 'inherit' },
+  { cwd: root, env: { ...inherited, ...settings, CONTRACT_BACKEND: backend }, stdio: 'inherit' },
 );
 if (vitest.status !== 0) {
   console.error('contract: the contract test failed; Tasselli host log:');
