@@ -680,3 +680,41 @@ test('an expired, a tampered and a malformed reset link get the same refusal and
   assert.isTrue(await signsIn(resetPassword));
   assert.isFalse(await signsIn(chosen));
 });
+
+test('a product route that catches the 0.29 FormatException answers a non-canonical token with the uniform 400, called directly', async () => {
+  const { token, userId } = await signUp();
+  const response = await fetch(`${backend}/contract/sign-ups/confirm`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-bff-secret': bffSecret },
+    body: JSON.stringify({ token: nonCanonical(token) }),
+  });
+  assert.equal(response.status, 400);
+  assert.equal(((await response.json()) as { error: { code: string } }).error.code, 'Authentication.InvalidProof');
+  assert.equal(await confirmations(userId), 0);
+});
+
+test('an email login link signs in once from the browser that asked for it, against the real host', async () => {
+  const person = browser();
+  const asked = await person.op('/login/email-link', { login: resetLogin });
+  assert.equal(asked.status, 200, JSON.stringify(asked.body));
+  const { page, token } = await mailedLink(resetLogin);
+  assert.equal(page, '/login/link');
+  assert.match(token, tasselliLinkToken, 'the email login token is a canonical one-time intent token');
+
+  // A token of the wrong spelling never reaches the backend.
+  const odd = await person.op('/login/email-link/complete', { token: nonCanonical(token) });
+  assert.deepEqual([odd.status, odd.body.code], [400, 'Bff.InvalidInput']);
+  assert.notInclude(person.exchanges.join('\n'), 'email-link/complete');
+
+  // Another browser cannot use it (SameClient, Tasselli's default).
+  const elsewhere = await browser().op('/login/email-link/complete', { token });
+  assert.deepEqual([elsewhere.status, elsewhere.body.code], [400, 'Authentication.InvalidProof']);
+
+  const signedIn = await person.op('/login/email-link/complete', { token });
+  assert.equal(signedIn.status, 200, JSON.stringify(signedIn.body));
+  assert.equal(signedIn.body.state.status, 'authenticated');
+  assert.equal(signedIn.body.state.identity.userId, '5d1c9a3e-7b2f-4e60-8a41-2c3d4e5f6a7b');
+
+  const again = await browser().op('/login/email-link/complete', { token });
+  assert.deepEqual([again.status, again.body.code], [400, 'Authentication.InvalidProof']);
+});

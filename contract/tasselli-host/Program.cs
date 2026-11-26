@@ -73,6 +73,7 @@ services.AddTasselliOneTimeIntentStore<ContractContext>();
 var signUps = new ContractSignUps(publicOrigin);
 services.AddSingleton(signUps);
 services.AddSingleton<IPasswordResetMailer>(new ContractResetMailer(signUps, ContractDefaults.ResetLogin, resetSubject));
+services.AddSingleton<IEmailLinkLoginMailer>(new ContractLoginLinkMailer(signUps));
 var writeRefusal = new ContractWriteRefusal();
 services.AddSingleton(writeRefusal);
 services.AddTasselliPasswordWriteParticipant<ContractContext, ContractRefusingParticipant>();
@@ -88,7 +89,8 @@ services.AddTasselliSessionHttp(options => options.BrowserOrigins = [publicOrigi
 services.AddTasselliIdentity(options =>
 {
     options.ElevationLifetime = TimeSpan.FromMinutes(5);
-    options.LoginMethods |= LoginMethods.ExternalProvider;
+    options.LoginMethods |= LoginMethods.ExternalProvider | LoginMethods.EmailLink;
+    options.EmailLink.MinimumDuration = TimeSpan.Zero;
     // Reset links for the second person; limits far above what the test sends, and the shortest lifetime Tasselli allows.
     options.Password.ResetEnabled = true;
     options.Password.ResetLifetime = TimeSpan.FromMinutes(5);
@@ -222,11 +224,20 @@ app.MapPost(
     "/contract/sign-ups/confirm",
     async (EmailConfirmation confirmation, OneTimeIntentService intents) =>
     {
-        OneTimeIntentRedemption result = await intents.ConsumeAsync(
-            confirmation.Token ?? "",
-            ContractSignUps.Purpose,
-            (subject, _) => ValueTask.FromResult(signUps.EmailVersion(subject.UserId))
-        );
+        OneTimeIntentRedemption result;
+        try
+        {
+            result = await intents.ConsumeAsync(
+                confirmation.Token ?? "",
+                ContractSignUps.Purpose,
+                (subject, _) => ValueTask.FromResult(signUps.EmailVersion(subject.UserId))
+            );
+        }
+        catch (FormatException)
+        {
+            // Tasselli 0.29 throws for a token whose unused base64url bits are set: the same refusal as any other.
+            return Results.Json(Envelope.Failure("Authentication.InvalidProof"), statusCode: StatusCodes.Status400BadRequest);
+        }
         if (result.Status != OneTimeIntentStatus.Redeemed || result.Intent is not { } intent)
         {
             return Results.Json(Envelope.Failure("Authentication.InvalidProof"), statusCode: StatusCodes.Status400BadRequest);
@@ -249,11 +260,19 @@ app.MapPost(
         {
             return Results.Json(Envelope.Failure("Authentication.PasswordPolicy"), statusCode: StatusCodes.Status422UnprocessableEntity);
         }
-        OneTimeIntentRedemption result = await intents.ConsumeAsync(
-            completion.Token ?? "",
-            ContractSignUps.Purpose,
-            (subject, _) => ValueTask.FromResult(signUps.EmailVersion(subject.UserId))
-        );
+        OneTimeIntentRedemption result;
+        try
+        {
+            result = await intents.ConsumeAsync(
+                completion.Token ?? "",
+                ContractSignUps.Purpose,
+                (subject, _) => ValueTask.FromResult(signUps.EmailVersion(subject.UserId))
+            );
+        }
+        catch (FormatException)
+        {
+            return Results.Json(Envelope.Failure("Authentication.InvalidProof"), statusCode: StatusCodes.Status400BadRequest);
+        }
         if (result.Status != OneTimeIntentStatus.Redeemed || result.Intent is not { } intent)
         {
             return Results.Json(Envelope.Failure("Authentication.InvalidProof"), statusCode: StatusCodes.Status400BadRequest);
@@ -323,6 +342,16 @@ internal sealed class ContractResetMailer(ContractSignUps outbox, string login, 
     public Task SendAsync(PasswordResetLink link, CancellationToken cancellationToken)
     {
         if (link.Subject == subject) outbox.MailReset(login, link.Token);
+        return Task.CompletedTask;
+    }
+}
+
+// Email login links, into the same synthetic outbox.
+internal sealed class ContractLoginLinkMailer(ContractSignUps outbox) : IEmailLinkLoginMailer
+{
+    public Task SendAsync(EmailLoginLink link, CancellationToken cancellationToken)
+    {
+        outbox.MailLoginLink(link.Login, link.Token);
         return Task.CompletedTask;
     }
 }
@@ -417,6 +446,14 @@ internal sealed class ContractSignUps(string publicOrigin)
         lock (_gate)
         {
             _outbox[to] = $"Confirm your address: {publicOrigin}/confirm-email#token={token}";
+        }
+    }
+
+    public void MailLoginLink(string to, string token)
+    {
+        lock (_gate)
+        {
+            _outbox[to] = $"Sign in: {publicOrigin}/login/link#token={token}";
         }
     }
 
