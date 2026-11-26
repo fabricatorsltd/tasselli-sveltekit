@@ -1,5 +1,6 @@
 // A minimal Tasselli 0.29.0 host for the Kit's contract test: the browser session routes, the identity, login and
-// password routes, one seeded person, and two product writes that need a step-up. It listens on plain HTTP on the
+// password routes, one seeded person, two product writes that need a step-up, and a product sign-up whose email
+// address is confirmed by an emailed link (a one-time intent; the mail is synthetic and kept in memory). It listens on plain HTTP on the
 // loopback address and stands in for a TLS-terminating proxy itself, because Tasselli's browser routes require
 // HTTPS. Never deploy it: the clock route moves its time for everyone.
 using System.Collections.Immutable;
@@ -12,6 +13,7 @@ using Tasselli.Authentication.AspNetCore;
 using Tasselli.Authentication.EntityFrameworkCore;
 using Tasselli.Authentication.OpenIdConnect;
 using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Application.Security.OneTimeIntents;
 using Tasselli.Infrastructure.Security;
 using Tasselli.Kernel.AspNetCore;
 using Microsoft.EntityFrameworkCore;
@@ -58,6 +60,10 @@ services.AddTasselliActionLimiter<ContractContext>(options =>
     options.PartitionKey = [.. RandomNumberGenerator.GetBytes(32)]
 );
 services.AddTasselliPasswordStore<ContractContext>();
+services.AddTasselliOneTimeIntents();
+services.AddTasselliOneTimeIntentStore<ContractContext>();
+var signUps = new ContractSignUps(publicOrigin);
+services.AddSingleton(signUps);
 services.AddInteractiveSessions(options =>
 {
     options.Authority = ContractDefaults.Authority;
@@ -138,6 +144,50 @@ app.MapPost(
 // Test control: the person signs in at the stub provider, which answers the code for the authorization request.
 app.MapPost("/contract/test/idp/authorize", (IdpSignIn signIn) => Results.Ok(new { code = idp.Authorize(new Uri(signIn.Url)) }));
 
+// Test control: a sign-up for an address the product has not confirmed yet. The product issues a confirmation link
+// that lives `lifetimeSeconds` and "mails" it to the synthetic outbox; the answer carries no token.
+app.MapPost(
+    "/contract/test/sign-ups",
+    async (SignUp signUp, OneTimeIntentService intents) =>
+    {
+        Guid userId = Guid.NewGuid();
+        long emailVersion = signUps.Add(userId, signUp.Email);
+        IssuedOneTimeIntent issued = await intents.IssueAsync(
+            ContractSignUps.Purpose,
+            new AuthenticationSubject(ContractDefaults.Authority, userId),
+            emailVersion,
+            TimeSpan.FromSeconds(signUp.LifetimeSeconds)
+        );
+        signUps.Mail(signUp.Email, issued.Token);
+        return Results.Ok(new { userId });
+    }
+);
+
+// Test control: the synthetic outbox (the last mail to an address) and how often an account was confirmed.
+app.MapGet("/contract/test/outbox", (string to) => signUps.LastMail(to) is { } text ? Results.Ok(new { text }) : Results.NotFound());
+app.MapGet("/contract/test/sign-ups/{userId:guid}", (Guid userId) => Results.Ok(new { confirmations = signUps.Confirmations(userId) }));
+
+// The product's confirmation route, called by the BFF when the person presses the button on the link's page. Every
+// failure of the token answers the same InvalidProof, as the Kit's refusal does.
+app.MapPost(
+    "/contract/sign-ups/confirm",
+    async (EmailConfirmation confirmation, OneTimeIntentService intents) =>
+    {
+        OneTimeIntentRedemption result = await intents.ConsumeAsync(
+            confirmation.Token ?? "",
+            ContractSignUps.Purpose,
+            (subject, _) => ValueTask.FromResult(signUps.EmailVersion(subject.UserId))
+        );
+        if (result.Status != OneTimeIntentStatus.Redeemed || result.Intent is not { } intent)
+        {
+            return Results.Json(Envelope.Failure("Authentication.InvalidProof"), statusCode: StatusCodes.Status400BadRequest);
+        }
+        signUps.Confirm(intent.Subject.UserId);
+        await intents.FinishAsync(intent.Id);
+        return Results.Ok(Envelope.Of(new { }));
+    }
+);
+
 // The product's OIDC begin route, called by the BFF with the session's CSRF token.
 app.MapPost(
     "/contract/oidc/begin",
@@ -181,9 +231,77 @@ internal sealed record ClockShift(int AdvanceSeconds);
 
 internal sealed record IdpSignIn(string Url);
 
+internal sealed record SignUp(string Email, int LifetimeSeconds);
+
+internal sealed record EmailConfirmation(string? Token);
+
+// The product's own sign-up records: an address, its version (a change of address would bump it and so void the links
+// already mailed) and how often it was confirmed. The outbox stands in for the mail transport.
+internal sealed class ContractSignUps(string publicOrigin)
+{
+    public const string Purpose = "contract.sign-up-confirmation";
+    private readonly Lock _gate = new();
+    private readonly Dictionary<Guid, (string Email, long Version, int Confirmations)> _accounts = [];
+    private readonly Dictionary<string, string> _outbox = new(StringComparer.OrdinalIgnoreCase);
+
+    public long Add(Guid userId, string email)
+    {
+        lock (_gate)
+        {
+            _accounts[userId] = (email, 1, 0);
+            return 1;
+        }
+    }
+
+    public long EmailVersion(Guid userId)
+    {
+        lock (_gate)
+        {
+            // An unknown account can never match: versions start at 1.
+            return _accounts.TryGetValue(userId, out var account) ? account.Version : -1;
+        }
+    }
+
+    public void Confirm(Guid userId)
+    {
+        lock (_gate)
+        {
+            var account = _accounts[userId];
+            _accounts[userId] = account with { Confirmations = account.Confirmations + 1 };
+        }
+    }
+
+    public int Confirmations(Guid userId)
+    {
+        lock (_gate)
+        {
+            return _accounts.TryGetValue(userId, out var account) ? account.Confirmations : 0;
+        }
+    }
+
+    public void Mail(string to, string token)
+    {
+        lock (_gate)
+        {
+            _outbox[to] = $"Confirm your address: {publicOrigin}/confirm-email#token={token}";
+        }
+    }
+
+    public string? LastMail(string to)
+    {
+        lock (_gate)
+        {
+            return _outbox.GetValueOrDefault(to);
+        }
+    }
+}
+
 internal static class Envelope
 {
     public static object Of(object value) => new { isSuccess = true, value, error = (object?)null };
+
+    public static object Failure(string code) =>
+        new { isSuccess = false, value = (object?)null, error = new { code, description = "", type = 0 } };
 }
 
 internal sealed class ShiftedClock : TimeProvider
@@ -238,5 +356,6 @@ internal sealed class ContractContext(DbContextOptions<ContractContext> options)
         modelBuilder.ApplyConfiguration(new AuthenticationPasswordConfiguration());
         modelBuilder.ApplyConfiguration(new ActionLimitConfiguration());
         modelBuilder.ApplyConfiguration(new LoginContinuationConfiguration());
+        modelBuilder.ApplyConfiguration(new OneTimeIntentConfiguration());
     }
 }

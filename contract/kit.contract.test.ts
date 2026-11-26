@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto';
 import { afterEach, assert, test, vi } from 'vitest';
 import { createBff } from '@fabricatorsltd/tasselli-sveltekit-bff';
-import { ceremonyTable, oidcBegin } from '@fabricatorsltd/tasselli-sveltekit-bff/ceremonies';
+import { ceremonyTable, emailConfirmation, emailConfirmationOperation, oidcBegin } from '@fabricatorsltd/tasselli-sveltekit-bff/ceremonies';
 import { defineBffConfig } from '@fabricatorsltd/tasselli-sveltekit-bff/config';
 import type { KitContext } from '@fabricatorsltd/tasselli-sveltekit-bff/context';
 import { AppError } from '@fabricatorsltd/tasselli-sveltekit-bff/transport';
@@ -77,7 +77,12 @@ function browser() {
     ],
     // The host's stub provider; its authorization endpoint is never opened, the test signs in there itself.
     providers: [defineProvider({ id: 'stub', authorizeHosts: ['idp.contract.test'] })],
-    ceremonies: ceremonyTable({ entries: { '/oidc/stub/begin': oidcBegin({ provider: 'stub', path: '/contract/oidc/begin' }) } }),
+    ceremonies: ceremonyTable({
+      entries: {
+        '/oidc/stub/begin': oidcBegin({ provider: 'stub', path: '/contract/oidc/begin' }),
+        [emailConfirmationOperation]: emailConfirmation({ path: '/contract/sign-ups/confirm' }),
+      },
+    }),
     oidc: { returnPath: '/login/oidc' },
   });
   let id: string | undefined;
@@ -441,4 +446,89 @@ test('the /testing session fixtures have the shape of the host\'s answers', asyn
   const flat = tasselliSessionErrorResponse('Authentication.InvalidSession');
   assert.equal(flat.status, lapsed.status);
   assertSameShape(JSON.parse(lapsed.text), await flat.json());
+});
+
+// A product sign-up on the host: it issues a confirmation link and "mails" it to the synthetic outbox, from which the
+// token is read as a person's mail client would open it. No real mail is sent.
+async function signUp(lifetimeSeconds = 600) {
+  const email = `person-${randomBytes(6).toString('hex')}@contract.test`;
+  const created = await fetch(`${backend}/contract/test/sign-ups`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email, lifetimeSeconds }),
+  });
+  assert.equal(created.status, 200);
+  const { userId } = (await created.json()) as { userId: string };
+  const mail = await fetch(`${backend}/contract/test/outbox?to=${encodeURIComponent(email)}`);
+  assert.equal(mail.status, 200);
+  const { text } = (await mail.json()) as { text: string };
+  const link = new URL(/https:\/\/\S+/.exec(text)![0]);
+  assert.equal(link.origin + link.pathname, `${publicOrigin}/confirm-email`);
+  assert.equal(link.search, '', 'the token is never in the query, which reaches server logs');
+  const token = new URLSearchParams(link.hash.slice(1)).get('token')!;
+  assert.match(token, /^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/);
+  return { userId, token };
+}
+
+async function confirmations(userId: string): Promise<number> {
+  const response = await fetch(`${backend}/contract/test/sign-ups/${userId}`);
+  return ((await response.json()) as { confirmations: number }).confirmations;
+}
+
+const withoutTrace = ({ traceId: _traceId, ...body }: Record<string, unknown>) => body;
+const refused = { code: 'Authentication.InvalidProof', source: 'backend', status: 400 };
+
+test('an emailed confirmation link: a scanner GET consumes nothing, the button confirms once and a replay is refused', async () => {
+  const { userId, token } = await signUp();
+
+  // A mail scanner fetches the link. The page is the product's and the token is in the fragment, which no request
+  // carries; a GET of the operation itself, token in the query, is refused before the backend is called.
+  const scanner = browser();
+  const scanned = await scanner.send(scanner.bff.operation(emailConfirmationOperation), { url: `${publicOrigin}/api${emailConfirmationOperation}?token=${token}` });
+  assert.equal(scanned.status, 405);
+  assert.notInclude(scanner.exchanges.join('\n'), '/contract/sign-ups/confirm');
+  assert.equal(await confirmations(userId), 0);
+
+  // The person presses the button: one POST with the CSRF token and a request id.
+  const person = browser();
+  const confirmed = await person.op(emailConfirmationOperation, { token });
+  assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+  assert.equal(confirmed.body.state.status, 'anonymous');
+  assert.notProperty(confirmed.body, 'value');
+  assert.include(person.exchanges, 'POST /contract/sign-ups/confirm 200');
+  assert.equal(await confirmations(userId), 1);
+  assert.notInclude(JSON.stringify(await person.context()), token, 'the context keeps no token');
+
+  // The same link again, from the same browser with a new request or from another one, is refused and confirms nothing.
+  const again = await person.op(emailConfirmationOperation, { token });
+  const elsewhere = await browser().op(emailConfirmationOperation, { token });
+  for (const answer of [again, elsewhere]) {
+    assert.equal(answer.status, 400);
+    assert.deepEqual(withoutTrace(answer.body), refused);
+  }
+  assert.equal(await confirmations(userId), 1);
+});
+
+test('an expired and a tampered confirmation link are refused exactly as a used one, and the tampered try spends nothing', async () => {
+  const expiring = await signUp(60);
+  const kept = await signUp();
+  await advanceHostClock(120);
+
+  const expired = await browser().op(emailConfirmationOperation, { token: expiring.token });
+  const [selector, secret] = kept.token.split('.') as [string, string];
+  const flip = (value: string) => value.slice(0, -1) + (value.endsWith('A') ? 'B' : 'A');
+  const tamperedSecret = await browser().op(emailConfirmationOperation, { token: `${selector}.${flip(secret)}` });
+  const tamperedSelector = await browser().op(emailConfirmationOperation, { token: `${flip(selector)}.${secret}` });
+  const malformed = await browser().op(emailConfirmationOperation, { token: 'not-a-link-token' });
+  for (const [label, answer] of Object.entries({ expired, tamperedSecret, tamperedSelector, malformed })) {
+    assert.equal(answer.status, 400, label);
+    assert.deepEqual(withoutTrace(answer.body), refused, label);
+  }
+  assert.equal(await confirmations(expiring.userId), 0);
+  assert.equal(await confirmations(kept.userId), 0);
+
+  // The real link of the tampered one still works, once.
+  const real = await browser().op(emailConfirmationOperation, { token: kept.token });
+  assert.equal(real.status, 200, JSON.stringify(real.body));
+  assert.equal(await confirmations(kept.userId), 1);
 });
