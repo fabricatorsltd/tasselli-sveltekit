@@ -71,7 +71,8 @@ jobs:
         run: npm run test:seo
 
   # The UI package from its built dist in Chromium (npm run test:ui): the modal dialog behavior and the real key events
-  # of the shift skip, which the jsdom component tests only simulate.
+  # of the shift skip, which the jsdom component tests only simulate. Then the emailed-link pages of the SvelteKit node
+  # fixture (npm run test:browser), with JavaScript off and on.
   ui:
     runs-on: ubuntu-latest
     steps:
@@ -88,6 +89,10 @@ jobs:
         run: npm run fixture:ui
       - name: UI browser tests
         run: npm run test:ui
+      - name: Build the node fixture
+        run: npm run fixture:node
+      - name: Emailed-link pages of the node fixture, with JavaScript off and on
+        run: npm run test:browser
 
   # The BFF against a real Tasselli host (npm run test:contract). The Tasselli packages come from nuget.org, so the job
   # needs no package credential.
