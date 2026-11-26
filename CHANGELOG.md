@@ -64,7 +64,7 @@ kept only on the device and `/prefs` values never reach the server; see [the gui
 | `/Notice.svelte` | Workers-safe | inline message with `status` or `alert` role and a copyable error code |
 | `/Toast.svelte`, `/toast` | Workers-safe | `<Toast>` host with polite and assertive live regions, `createToaster` (per application, never a module singleton) |
 | `/UiProvider.svelte`, `/context` | Workers-safe | one provider for copy overrides, the icon resolver, the error-message callback, the step-up handler and the toaster |
-| `/messages`, `/messages/en.json` | Workers-safe | the English `kit` catalog (277 keys: 22 for the primitives, 255 for the ceremony screens) and its helpers |
+| `/messages`, `/messages/en.json` | Workers-safe | the English `kit` catalog (278 keys: 22 for the primitives, 256 for the ceremony screens) and its helpers |
 | `/confirm`, `/focus` | Workers-safe | `activation`, `isSkipKey`, `phraseMatches`, `runAction`, `isStepUpRequired`; `tabbables`, `wrapTab`, `restoreFocus` |
 | `/theme.css` | file | neutral defaults of every `--kit-*` custom property: light, dark, more contrast, reduced motion |
 | `/StepUpDialog.svelte`, `/stepup` | Workers-safe | `<StepUpDialog>`: the verification a write asks for (password, passkey or authenticator code, as the authentication state allows), registered as the provider's step-up handler so a `ConfirmDialog` gets it automatically; `stepUpMethods` and the operations as plain functions |
@@ -136,6 +136,10 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   status 400 and no params, so the browser cannot tell an unknown, tampered, expired or used token apart;
   `Authentication.Conflict`, `Authentication.PasswordWriteRefused` and `Authentication.PasswordPolicy` keep their
   meaning. A `write` answered with 204 passes no value whatever its `answer` lists (it answered 502 before).
+- `/ceremonies`: `field.password(maxBytes = 4096)`, a new password measured in JSON-encoded UTF-8 bytes; over it the BFF
+  answers 422 `Bff.PasswordTooLong` with `params.field`, so a body never reaches Tasselli's 8 KB limit. Used by
+  `/password-reset/complete`, `/password/change` (`newPassword`) and `emailConfirmation({ password })`; a longer new
+  password there answered 400 `Bff.InvalidInput` before (over 4096 characters).
 - `/links` (new, Workers-safe, no imports): `buildLink` (an absolute fragment link on the configured origin),
   `tasselliLinkToken` (the canonical one-time intent token), `base64UrlToken(length)` and `linkPageHeaders`, which
   `/ceremonies` re-exports.
@@ -174,6 +178,11 @@ not `event.url`. Unit tests that build events with `requestEvent` set `routeId` 
   JSON file as a package export.
 - Dev dependencies: `jsdom` 29.1.1, `@testing-library/svelte` 5.4.2, `@testing-library/dom` 10.4.2,
   `@testing-library/user-event` 14.6.13.
+- `@fabricatorsltd/tasselli-sveltekit-ui`: `captureLinkToken` paths ignore a trailing slash and accept a function
+  (`LinkPath`), for `paths.base`, `trailingSlash` and locale prefixes; `LinkPassword` keeps the link after
+  `Bff.PasswordTooLong` (`kit.error.password_too_long`).
+- `npm run test:browser`: the emailed-link pages of the built node fixture in Chromium, with JavaScript off and on;
+  CI runs it in the `ui` job. The contract host maps Tasselli's email login link, and the contract test runs it.
 - `@fabricatorsltd/tasselli-sveltekit-ui`, behavior change: `AuthFlow`'s `reset-complete` screen ends after 409
   `Authentication.PasswordWriteRefused` (code and password cleared, no form, new instructions offered, key
   `kit.auth.reset_refused`) instead of keeping the form; `ceremonyErrorMessage` gains words for

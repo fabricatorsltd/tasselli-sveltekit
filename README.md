@@ -66,11 +66,12 @@ npm run fixture:public   # public site fixture: svelte-check and build
 npm run fixture:ui       # UI fixture page built from the packages' dist: svelte-check and build
 npm run test:seo         # SEO checks and Lighthouse budgets against the built public site (needs Chromium)
 npm run test:ui          # modal dialog, shift skip, step-up over a confirmation and sign-in behavior of the UI package in Chromium
-npm run verify           # all of the above (CI runs test:seo and test:ui in their own jobs)
+npm run test:browser     # the emailed-link pages of the built node fixture in Chromium, JavaScript off and on (run fixture:node first)
+npm run verify           # all of the above (CI runs test:seo, test:ui and test:browser in their own jobs)
 npm run test:contract    # the BFF against a real Tasselli 0.29.0 host (.NET 10 SDK; see docs/content/testing.md)
 ```
 
-`npm run test:seo` and `npm run test:ui` drive Chromium through Playwright: run `npx playwright install chromium` once per
+`npm run test:seo`, `npm run test:ui` and `npm run test:browser` drive Chromium through Playwright: run `npx playwright install chromium` once per
 machine before them or `npm run verify`. Locally a missing Lighthouse skips its tests; in CI it fails them. Lighthouse
 is pinned to 12.8.2 because version 13 needs Node 22.19 and the Kit supports 22.17.
 

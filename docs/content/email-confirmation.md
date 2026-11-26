@@ -269,7 +269,10 @@ refused. The `footer` can offer to sign in there.
 - Server rendering: no button and the `<noscript>` line without JavaScript.
 - Node fixture (`fixtures/node-app`, `npm run fixture:node`): a real SvelteKit build with the route files above; two
   script-free GETs get the headers and the no-script page and reach no backend, the operation's GET answers 405, a
-  malformed token reads as refused, a confirmation and its replay reach the backend once.
+  malformed token reads as refused, a confirmation and its replay reach the backend once. `npm run test:browser` drives
+  the same build in Chromium: with JavaScript off the confirmation and reset pages show the `<noscript>` line, no
+  control and send nothing; with JavaScript on `captureLinkToken` takes the token before the router starts, so neither
+  the address bar nor `page.url` holds it, and a reload sends nothing.
 - Browser: `fixtures/ui-site/tests/confirm-email.spec.ts` drives the component and the real presentation client in
   Chromium (no request on load, no token in the address, CSRF and request id on the POST, no Referer, a reload and a
   back and forward through history that send nothing and keep the token out of every address).

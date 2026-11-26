@@ -416,8 +416,10 @@ the `/api` calls: that is where a stacked step-up dialog and a sign-in are prove
 - `EmailConfirmation` and `LinkPassword` have run against a real Tasselli host only below the component: the contract
   test drives their BFF operations against a product route on one-time intents and Tasselli's reset routes, the node
   fixture serves the confirmation page from a real SvelteKit build, and Chromium drives both components with staged
-  answers. A real browser with JavaScript off has not been driven; the no-script page is proven by server rendering
-  and by plain HTTP against the node fixture.
+  answers. `fixtures/node-app` serves both pages from a real SvelteKit build, and Chromium drives them there with
+  JavaScript off (the `<noscript>` line, no control, no request) and on (the token taken before the router starts,
+  never in `page.url`). That fixture runs on plain HTTP, which is not a secure context, so its confirmation POST is
+  proven in `fixtures/ui-site` instead.
 - No step-up by recovery code or by provider, no login-provider link or unlink, no password change screen, no session list:
   the Kit's BFF has no route (or no read) for them. The screens do not offer what the BFF cannot do.
 - `AuthFlow` does not offer "keep me signed in" (`persistent` of `/login/password`) and has no registration screen:
