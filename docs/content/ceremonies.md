@@ -230,6 +230,12 @@ malformed one throws `TypeError`.
 | `continuation`, `holds`, `uses`, `consume` | the pending continuation; keep, send or spend a challenge |
 | `stepUp` | `proof` or `begin` (an enrollment whose completion sends none) |
 | `proof`, `oneTime`, `answer`, `envelope` | the answer is a proof to hold; a one-time answer; the members passed as `value` (or `'value'`); a result envelope (default) |
+| `refusal` | a `write` whose refusals must read the same: every upstream 400, 409, 410 or 422 answers this code with status 400 and no params; 401, 403, 404, 429 and 5xx pass unchanged |
+
+`emailConfirmation({ path, answer? })` is the entry for a product route that redeems an emailed confirmation link,
+under the operation `emailConfirmationOperation` (`/email-confirmation/complete`): an anonymous `write` of `token` with
+`refusal: 'Authentication.InvalidProof'`. `linkPageHeaders` are the headers of the page such a link opens. See
+[confirm an email address](email-confirmation.md).
 
 ## OIDC
 

@@ -1,11 +1,11 @@
 # Build the sign-in and security screens
 
 `@fabricatorsltd/tasselli-sveltekit-ui` also holds the screens that talk to the BFF ceremonies of
-[`/ceremonies`](ceremonies.md): `StepUpDialog`, `AuthFlow`, `SecurityPanel` and `AccessibilityPanel`. They carry no
-product concept, no brand and no copy of their own, as the [primitives](ui.md) do: the theme is the same `--kit-*`
-table, the text is the reserved `kit` catalog namespace, and icons and error messages come from the product's
-`UiProvider`. They are written against the presentation client of `@fabricatorsltd/tasselli-sveltekit-presentation/client`
-and Tasselli 0.29.0.
+[`/ceremonies`](ceremonies.md): `StepUpDialog`, `AuthFlow`, `EmailConfirmation`, `SecurityPanel` and
+`AccessibilityPanel`. They carry no product concept, no brand and no copy of their own, as the [primitives](ui.md)
+do: the theme is the same `--kit-*` table, the text is the reserved `kit` catalog namespace, and icons and error
+messages come from the product's `UiProvider`. They are written against the presentation client of
+`@fabricatorsltd/tasselli-sveltekit-presentation/client` and Tasselli 0.29.0.
 
 ## Give the components a client
 
@@ -178,6 +178,48 @@ Behavior worth knowing:
 - Server rendering shows the screen of `initialState` (or the login) without the passkey button or the time, which need
   the browser; nothing differs after hydration except that they appear.
 
+## EmailConfirmation
+
+The page an emailed confirmation link opens. Opening it confirms nothing; the person presses the button. The whole
+flow, the product's backend route and the policy it keeps are in [confirm an email address](email-confirmation.md).
+
+```svelte
+<script lang="ts">
+  import { goto } from '$app/navigation';
+  import EmailConfirmation from '@fabricatorsltd/tasselli-sveltekit-ui/EmailConfirmation.svelte';
+</script>
+
+<EmailConfirmation onConfirmed={() => goto('/login')}>
+  {#snippet footer({ outcome })}
+    {#if outcome === 'invalid' || outcome === 'missing'}<a href="/sign-up/resend">Send a new email</a>{/if}
+  {/snippet}
+</EmailConfirmation>
+```
+
+| Prop | Default | Purpose |
+| --- | --- | --- |
+| `client` | the provider's | The BFF client. |
+| `operation` | `/email-confirmation/complete` | The ceremony operation: the product's `emailConfirmation` entry. |
+| `token` | `''` | Bindable. When empty at mount, read from the fragment (`tokenParameter`) by `takeLinkToken`, which removes the fragment from the address and the history entry. Cleared after the answer. |
+| `tokenParameter` | `token` | The fragment parameter that holds the token. |
+| `headingLevel` | `1` | The level of the heading. |
+| `onConfirmed(value)` | none | Called once confirmed, with the `value` the entry's `answer` lets through. |
+| `header`, `footer` | none | Snippets; both get `{ outcome, busy }`, `outcome` being `ready`, `confirmed`, `invalid` or `missing`. |
+
+Behavior worth knowing:
+
+- Nothing is sent on load, and nothing ever by a GET: the one request is the POST of the button, with the CSRF token
+  and a request id. A press while it runs is ignored (the button is `aria-disabled`, not `disabled`, so it keeps focus).
+- The token is read only from the fragment. A token in the query is not read: it has already reached the server's logs.
+- 400 `Authentication.InvalidProof` (the entry's uniform refusal) and 400 `Bff.InvalidInput` (a token the BFF could not
+  take) both read `kit.email_confirmation.invalid`, and the button goes. Any other failure (network, 429, 5xx) is shown
+  as in the other screens, with the trace id, and the button stays for another try.
+- Without a token the page reads `kit.email_confirmation.missing` and shows no button.
+- Once the outcome is known the heading takes focus, so focus does not fall to the page when the button goes. The
+  `alert` and `status` regions stay mounted.
+- It renders `<meta name="referrer" content="no-referrer">` in the head. Server rendering shows the button locked: it
+  unlocks after mount, once the token is read.
+
 ## SecurityPanel
 
 The person's sign-in methods in one place: the factors the state reports, the list from the BFF, adding an authenticator
@@ -328,6 +370,8 @@ the `/api` calls: that is where a stacked step-up dialog and a sign-in are prove
 - Proven in Chromium only, with the BFF's answers staged by `page.route` (and, in unit tests, by the BFF's own handlers
   over a fake backend). The screens have not been run against a real Tasselli host by the contract test, and no real
   passkey authenticator or screen reader has been used.
+- `EmailConfirmation` has run against a real Tasselli host only below the component: the contract test drives its BFF
+  operation and a product route on one-time intents, and Chromium drives the component with staged answers.
 - No step-up by recovery code or by provider, no login-provider link or unlink, no password change screen, no session list:
   the Kit's BFF has no route (or no read) for them. The screens do not offer what the BFF cannot do.
 - `AuthFlow` does not offer "keep me signed in" (`persistent` of `/login/password`) and has no registration screen:
@@ -583,4 +627,9 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.a11y.device_text` | Keep a copy here, for pages that cannot read your account, such as the sign-in page. | `AccessibilityPanel` |
 | `kit.a11y.copy_device` | Copy to this device | `AccessibilityPanel` |
 | `kit.a11y.copied_device` | Copied to this device. | `AccessibilityPanel` |
-
+| `kit.email_confirmation.title` | Confirm your email address | `EmailConfirmation` |
+| `kit.email_confirmation.text` | Confirm that this email address is yours to finish setting up your account. | `EmailConfirmation` |
+| `kit.email_confirmation.submit` | Confirm email address | `EmailConfirmation` |
+| `kit.email_confirmation.confirmed` | Your email address is confirmed. | `EmailConfirmation` |
+| `kit.email_confirmation.invalid` | This link does not work any more. It may be incomplete, expired or already used. Ask for a new email. | `EmailConfirmation`: `Authentication.InvalidProof`, `Bff.InvalidInput` |
+| `kit.email_confirmation.missing` | This page needs the link from your email. Open the link from the email again, or ask for a new one. | `EmailConfirmation`: no token in the address |

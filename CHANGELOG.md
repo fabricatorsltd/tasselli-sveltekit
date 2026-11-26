@@ -64,7 +64,7 @@ kept only on the device and `/prefs` values never reach the server; see [the gui
 | `/Notice.svelte` | Workers-safe | inline message with `status` or `alert` role and a copyable error code |
 | `/Toast.svelte`, `/toast` | Workers-safe | `<Toast>` host with polite and assertive live regions, `createToaster` (per application, never a module singleton) |
 | `/UiProvider.svelte`, `/context` | Workers-safe | one provider for copy overrides, the icon resolver, the error-message callback, the step-up handler and the toaster |
-| `/messages`, `/messages/en.json` | Workers-safe | the English `kit` catalog (256 keys: 22 for the primitives, 234 for the ceremony screens) and its helpers |
+| `/messages`, `/messages/en.json` | Workers-safe | the English `kit` catalog (263 keys: 22 for the primitives, 241 for the ceremony screens) and its helpers |
 | `/confirm`, `/focus` | Workers-safe | `activation`, `isSkipKey`, `phraseMatches`, `runAction`, `isStepUpRequired`; `tabbables`, `wrapTab`, `restoreFocus` |
 | `/theme.css` | file | neutral defaults of every `--kit-*` custom property: light, dark, more contrast, reduced motion |
 | `/StepUpDialog.svelte`, `/stepup` | Workers-safe | `<StepUpDialog>`: the verification a write asks for (password, passkey or authenticator code, as the authentication state allows), registered as the provider's step-up handler so a `ConfirmDialog` gets it automatically; `stepUpMethods` and the operations as plain functions |
@@ -72,6 +72,7 @@ kept only on the device and `/prefs` values never reach the server; see [the gui
 | `/SecurityPanel.svelte` | Workers-safe | `<SecurityPanel>`: the factors of the state and the BFF's list, adding an authenticator app (QR through an injected renderer, text otherwise) or a passkey, removing a factor, replacing the recovery codes, ending sessions; a write the BFF refuses for a step-up runs again once the person verified; snippets for the empty list, each method row and the add actions |
 | `/AccessibilityPanel.svelte`, `/preferences` | Workers-safe | `<AccessibilityPanel>`: presets and every preference of `/accessibility`, applied live, kept on the device or saved to the account; `AccessibilityEditor` is the logic (debounced, serialized saves, conflicts, device and account disagreement) |
 | `/ceremony`, `/passkeys` | Workers-safe | `CeremonyClient` (the structural client type), `ceremonyErrorMessage`; WebAuthn codecs and `supportsPasskeys`, `getPasskey`, `createPasskey` |
+| `/EmailConfirmation.svelte`, `/link` | Workers-safe | `<EmailConfirmation>`: the page an emailed confirmation link opens; it takes the token from the fragment, removes it from the address, sends it only when the person presses the button and reads every refusal the same; `takeLinkToken`. See [confirm an email address](docs/content/email-confirmation.md) |
 
 Peer dependencies: `svelte` ^5.57.3 and, optionally, `@fabricatorsltd/tasselli-sveltekit-presentation` (only `/AccessibilityPanel.svelte` and
 `/preferences` import it). No runtime dependency is added: the ceremony screens call the presentation client through a
@@ -127,6 +128,10 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   `Accept-Language`, and an answer of the middleware itself is `private, no-store` and varies on both.
 - A public response with a CSP nonce and a shared-cacheable `Cache-Control` is sent `private, no-store` and logged.
 - The 421, 503 and 500 answers the handle produces itself are `noindex` on every path, public ones included.
+- `/ceremonies`: `emailConfirmation({ path, answer? })` and `emailConfirmationOperation` serve the confirmation of an
+  emailed link through a product route on Tasselli's one-time intents; `linkPageHeaders` for the page the link opens.
+  A ceremony entry gains `refusal`: a `write` whose upstream 400, 409, 410 and 422 all answer that one code with
+  status 400 and no params, so the browser cannot tell an unknown, tampered, expired or used token apart.
 
 Migration note: a route declared public no longer sees the locale cookie, the zone cookie or `Accept-Language`; give such
 a page its locale in the URL (`defineRoutes({ localized })`) or leave it private. Declare each public pattern as the id
@@ -157,6 +162,10 @@ not `event.url`. Unit tests that build events with `requestEvent` set `routeId` 
   JSON file as a package export.
 - Dev dependencies: `jsdom` 29.1.1, `@testing-library/svelte` 5.4.2, `@testing-library/dom` 10.4.2,
   `@testing-library/user-event` 14.6.13.
+- The contract host restores `Tasselli.*` from nuget.org, so `npm run test:contract` and the CI job need no package
+  credential; `TASSELLI_FEED` names a feed URL (a prerelease on GitHub Packages, with `TASSELLI_FEED_TOKEN`) or a
+  local folder instead. The host gains a product sign-up on one-time intents with a synthetic outbox, and the contract
+  test covers the email confirmation link against it.
 
 ## 0.1.0 (unreleased)
 

@@ -116,8 +116,10 @@ In the Kit repository, `npm run test:contract` runs the BFF, composed with `crea
 against a real Tasselli 0.29.0 host (`contract/tasselli-host`, ASP.NET Core with SQLite and an in-process stub
 OIDC provider). It covers a password login and the state, a refresh ahead of expiry and after a lapse (with the
 binding and a receipt kept), a step-up write through the elevation window and through the step-up header, sign-out,
-and an OIDC login through the begin route, `navigate`, the callback and `/login/oidc/complete`. The host stands in for
-a TLS-terminating proxy, so it listens on plain HTTP on the loopback address.
+an OIDC login through the begin route, `navigate`, the callback and `/login/oidc/complete`, and an email confirmation
+link through a product route on one-time intents, with a synthetic in-memory outbox: a scanner GET consumes nothing,
+the link confirms once, and an expired, a replayed, a tampered and a malformed link get the same refusal. The host
+stands in for a TLS-terminating proxy, so it listens on plain HTTP on the loopback address.
 
 It needs the .NET 10 SDK and the packages built (`npm run build`). Every package, `Tasselli.*` included, comes from
 nuget.org (`contract/tasselli-host/nuget.config`), so no credential is needed. To restore `Tasselli.*` from another

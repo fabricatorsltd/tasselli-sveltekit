@@ -428,7 +428,7 @@ Every component accepts `class` on its root. The parts a product changes are sni
 
 | Subpath | Runtime | Surface |
 | --- | --- | --- |
-| `/UiProvider.svelte`, `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte` | Workers-safe (render on the server, behave in the browser) | the components |
+| `/UiProvider.svelte`, `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte` | Workers-safe (render on the server, behave in the browser) | the components |
 | `/context` | Workers-safe | `setUiContext`, `getUiContext`, `isStepUpRequired`, `stepUpRequiredCode`, and the `UiConfig`, `IconResolver`, `ErrorMessage`, `StepUpHandler` types |
 | `/messages` | Workers-safe | `kitMessages`, `kitMessageKeys`, `createTranslate`, `lookupMessage`, `formatMessage` |
 | `/messages/en.json` | file | the English `kit` catalog |
@@ -438,6 +438,7 @@ Every component accepts `class` on its root. The parts a product changes are sni
 | `/ceremony` | Workers-safe | `CeremonyClient`, `CeremonyAuthState`, `ceremonyErrorMessage`, `isExpiredFlow`; see [the ceremony screens](ceremonies-ui.md) |
 | `/passkeys` | Workers-safe | `supportsPasskeys`, `getPasskey`, `createPasskey`, the option and credential codecs, `passkeyFailureKey` |
 | `/stepup` | Workers-safe | `stepUpMethods`, `verifyWithPassword`, `beginTotp`, `completeTotp`, `verifyWithPasskey` |
+| `/link` | Workers-safe | `takeLinkToken`; see [confirm an email address](email-confirmation.md) |
 | `/preferences` | Workers-safe | `AccessibilityEditor`: the account, device and conflict logic behind `AccessibilityPanel` |
 | `/theme.css` | file | the default theme |
 
