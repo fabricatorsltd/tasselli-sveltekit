@@ -419,12 +419,12 @@ export function tasselliLoginSecondFactor(init: { continuation?: string; methods
   };
 }
 
-/** The authentication state, version 1 (`GET /auth/identity/state` value), with camelCase string enums. */
+/** The authentication state, version 2 (`GET /auth/identity/state` value), with camelCase string enums. */
 export function tasselliAuthenticationState(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   const now = Date.now();
   const { session, ...rest } = overrides;
   return {
-    version: 1,
+    version: 2,
     userId: 'u1',
     authority: 'app',
     session: {

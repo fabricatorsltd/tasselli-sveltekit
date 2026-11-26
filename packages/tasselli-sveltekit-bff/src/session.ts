@@ -29,7 +29,7 @@ export interface SessionPaths {
   revokeOthers: string;
   /** POST `{ proof }`: opens an elevation window on the session. */
   elevate: string;
-  /** GET: the authentication state, version 1, in a result envelope. */
+  /** GET: the authentication state, version 2, in a result envelope. */
   state: string;
 }
 
@@ -246,7 +246,7 @@ export interface SecondFactorPending {
   [member: string]: unknown;
 }
 
-/** The signed-in person as the authentication state (Tasselli state version 1) reports it, without tenants. */
+/** The signed-in person as the authentication state (Tasselli state version 2) reports it, without tenants. */
 export interface AuthenticationState<P = unknown> {
   userId: string;
   authority: string;
@@ -315,7 +315,7 @@ function object(value: unknown): Record<string, unknown> {
 
 function parseState(value: unknown): Omit<AuthenticationState, 'product'> & { product: unknown } {
   const state = object(value);
-  if (state.version !== 1) invalid();
+  if (state.version !== 2) invalid();
   const session = object(state.session);
   const factors = object(state.factors);
   const mfa = object(state.mfa);

@@ -154,7 +154,7 @@ token, `pending`, `enrollment`, `preferredLocale`, `stepUp`, `elevatedUntil`, `f
 
 ## The authentication state
 
-`readState` binds the browser and reads `GET /auth/identity/state` (version 1). A lapsed session is refreshed once
+`readState` binds the browser and reads `GET /auth/identity/state` (version 2). A lapsed session is refreshed once
 unless a second factor or a legacy login (`loginRetry`) is pending; a pending OIDC flow does not stop it. Without an access or refresh cookie it asks nothing: it answers `anonymous` (or
 `second-factor-required` while a second factor is pending), so a visitor that only looks gets no record and no
 cookie.

@@ -34,7 +34,7 @@ function session(request: Request, path: string): Response | undefined {
     if (!sent.includes('__Host-tasselli-access=a1')) return Response.json({ isSuccess: false, value: null, error: { code: 'Authentication.InvalidSession', description: '', type: 10 } }, { status: 401 });
     const now = Date.now();
     return envelope({
-      version: 1,
+      version: 2,
       userId: 'u1',
       authority: 'app',
       session: { id: '8f0c1e2a-0000-4000-8000-000000000001', assurance: 'primary', authenticatedAt: new Date(now).toISOString(), absoluteExpiresAt: new Date(now + 86_400_000).toISOString(), restriction: null, elevation: null },

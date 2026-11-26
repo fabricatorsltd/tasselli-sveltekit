@@ -86,7 +86,7 @@ export async function requestError(response: Response): Promise<AppRequestError>
 
 export type SecondFactorMethod = 'totp' | 'passkey' | 'recovery';
 
-/** The signed-in person (Tasselli authentication state version 1, without tenants). */
+/** The signed-in person (Tasselli authentication state version 2, without tenants). */
 export interface AuthIdentity<P = unknown> {
   userId: string;
   authority: string;

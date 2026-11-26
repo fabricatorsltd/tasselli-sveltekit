@@ -134,7 +134,7 @@ test('session fixtures write Tasselli 0.29.0 wire shapes', async () => {
   assert.strictEqual(tasselliLoginSignedIn().status, 'signedIn');
   assert.strictEqual(tasselliLoginSecondFactor().status, 'secondFactorRequired');
   const state = tasselliAuthenticationState({ session: { assurance: 'multiFactor' } }) as { version: number; session: { assurance: string; id: string } };
-  assert.strictEqual(state.version, 1);
+  assert.strictEqual(state.version, 2);
   assert.strictEqual(state.session.assurance, 'multiFactor');
   assert.isString(state.session.id, 'overriding one session member keeps the others');
 });

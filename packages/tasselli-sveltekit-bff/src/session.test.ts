@@ -481,7 +481,7 @@ test('a locale outside the configured ones counts as null; an unreported one is 
 
 test('readState fails closed on a malformed state, a product the validator refuses and a missing envelope', async () => {
   for (const answer of [
-    stateAnswer({ version: 2 }),
+    stateAnswer({ version: 1 }),
     stateAnswer({ userId: '' }),
     stateAnswer({ session: { authenticatedAt: 'yesterday' } }),
     stateAnswer({ factors: { password: 'yes', totp: false, passkeys: 0, recoveryCodes: false } }),

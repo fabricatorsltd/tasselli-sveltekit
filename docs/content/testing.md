@@ -84,7 +84,7 @@ envelopes (the fixtures above).
 | `tasselliGrantCookies({ access, refresh, client })` | the cookies of a grant: access (5 minutes), refresh (14 days) and the client binding, which Tasselli writes with every grant (`client: null` leaves it out), each with `expires` as the host writes them |
 | `tasselliSessionContext()`, `tasselliSessionGrant()`, `tasselliSessionInfo()` | `{ csrfToken, requestId }`, `{ session, csrfToken }`, the session Info (numeric enums) |
 | `tasselliLoginSignedIn()`, `tasselliLoginSecondFactor()` | the two login values |
-| `tasselliAuthenticationState(overrides)` | the authentication state, version 1; `session` overrides merge into the default session |
+| `tasselliAuthenticationState(overrides)` | the authentication state, version 2; `session` overrides merge into the default session |
 
 ```ts
 const { send } = fakeSend([
