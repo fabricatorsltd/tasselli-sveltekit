@@ -168,6 +168,28 @@ describe('captureLinkToken', () => {
     await waitFor(() => expect(client.calls[0]?.body).toEqual({ token }));
   });
 
+  it.each([
+    ['a base path', '/app/confirm-email', ['/app/confirm-email']],
+    ['a trailing slash in the address', '/confirm-email/', ['/confirm-email']],
+    ['a trailing slash in the list', '/confirm-email', ['/confirm-email/']],
+    ['a locale prefix tested by a function', '/de/confirm-email/', [(path: string) => /^\/[a-z]{2}\/confirm-email\/?$/.test(path)]],
+  ] as const)('takes the token with %s', (_label, address, paths) => {
+    openLink(`${address}?x=1#token=${token}`);
+    captureLinkToken({ paths });
+    expect(location.hash).toBe('');
+    expect(location.pathname + location.search).toBe(`${address}?x=1`);
+    expect(takeLinkToken()).toBe(token);
+  });
+
+  it('leaves the fragment of a page the list does not name', () => {
+    for (const [address, paths] of [['/app/confirm-email', ['/confirm-email']], ['/confirm-email-other', ['/confirm-email']], ['/', ['/confirm-email']]] as const) {
+      openLink(`${address}#token=${token}`);
+      captureLinkToken({ paths });
+      expect(location.hash, address).toBe(`#token=${token}`);
+    }
+    expect(takeLinkToken()).toBe(token);
+  });
+
   it('is not handed to a page on another path', () => {
     openLink(`/confirm-email#token=${token}`);
     captureLinkToken({ paths: ['/confirm-email'] });

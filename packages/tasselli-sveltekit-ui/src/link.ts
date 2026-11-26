@@ -13,17 +13,28 @@ function readFragment(name: string): string {
   return token;
 }
 
+/** A path a link token may be taken on: a full path name, or a test of the path name. */
+export type LinkPath = string | ((pathname: string) => boolean);
+
+// One trailing slash does not make another page: `trailingSlash: 'always'` serves /confirm-email/ for /confirm-email.
+const withoutSlash = (path: string) => (path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path);
+
+function listed(paths: readonly LinkPath[], pathname: string): boolean {
+  return paths.some((path) => (typeof path === 'function' ? path(pathname) : withoutSlash(path) === withoutSlash(pathname)));
+}
+
 /**
  * Takes the token at client boot, before the router starts: call it from `init` in `hooks.client.ts`. SvelteKit awaits
  * `init` before it reads the address, so `page.url` and anything the router keeps never hold the token. Only the pages
- * in `paths` (exact path names) are read; elsewhere a fragment is left alone. The token is held in memory for the
- * page's `takeLinkToken`, once. Does nothing on the server.
+ * in `paths` are read; elsewhere a fragment is left alone. A string is the full path name as the browser shows it,
+ * `paths.base` included (`${base}/confirm-email`), with or without a trailing slash; a function decides for prefixes
+ * such as a locale. The token is held in memory for the page's `takeLinkToken`, once. Does nothing on the server.
  */
-export function captureLinkToken(options: { paths: readonly string[]; name?: string }): void {
+export function captureLinkToken(options: { paths: readonly LinkPath[]; name?: string }): void {
   if (typeof window === 'undefined') return;
   const name = options.name ?? 'token';
   const path = window.location.pathname;
-  if (!options.paths.includes(path)) return;
+  if (!listed(options.paths, path)) return;
   const token = readFragment(name);
   if (token) captured = { path, name, token };
 }
