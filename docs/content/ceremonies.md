@@ -37,7 +37,7 @@ export const bff = createBff({
 | --- | --- | --- |
 | `config`, `store`, `product`, `lifetimeMs` | `createContextLayer` | `config` and `store` required |
 | `routes`, `send`, `idempotency`, `headers`, `responseHeaders`, `extraHeaders`, `presentation`, `timeoutMs` | the transport of `createSession` | no product routes |
-| `session`, `csrf`, `onUnauthorized`, `stateProduct`, `preferredLocale` | `createSession` | `sealedContext()`, `tasselliSession()` |
+| `session`, `csrf`, `onUnauthorized`, `stateProduct`, `stateCheck`, `stateView`, `preferredLocale` | `createSession` | `sealedContext()`, `tasselliSession()` |
 | `stepUp: { strategy, proofLifetimeMs }`, `returnTarget` | `createElevation` | `elevation()`, 60 seconds |
 | `providers` | a provider registry (an array or a `providerRegistry`) | none |
 | `ceremonies`, `oidc`, `receipts` | `createCeremonies` (`ceremonies` is the table) | every Tasselli ceremony |

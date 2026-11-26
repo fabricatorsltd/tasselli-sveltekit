@@ -39,7 +39,9 @@ its own routes. The configuration needs the store settings (`sealedContext: true
 | `csrf` | `tasselliSession()` | The CSRF strategy (from `/csrf`) |
 | `onUnauthorized(event, context)` | none | Called when a refresh fails and the session ended, before the Kit answers 401. It can run for an end that is never stored (another process wrote the context first and the request fails with 409 `Bff.ContextConflict`), so keep it free of outside effects |
 | `stateProduct(value)` | the value as it is | Checks the `product` member of the authentication state; `undefined` rejects the answer (502) |
-| `preferredLocale(product)` | none | The saved language from the checked product state: a locale, `null` when unset, `undefined` when not reported. A locale outside the configured ones counts as `null` |
+| `stateCheck(identity)` | none | Checks the whole validated snapshot, the checked product included (for example `identity.product?.profileId === identity.userId`); anything but `true`, or a throw, rejects the answer (502) |
+| `stateView(identity)` | none | The product's view of the checked snapshot (factors and providers to offer, whether a security reset is due), sent to the browser as `view` of the authenticated state; keep it to JSON values; a throw rejects the answer (502) |
+| `preferredLocale(product, identity)` | none | The saved language from the checked product state (and the snapshot): a locale, `null` when unset, `undefined` when not reported. A locale outside the configured ones counts as `null` |
 | `clientHeaders.csrf` | `X-App-CSRF` | The header `admitWrite` reads the context's CSRF token from; the same name as the presentation client's `headers.csrf` |
 
 ## The context store
@@ -161,7 +163,7 @@ cookie.
 
 | Status | Members | When |
 | --- | --- | --- |
-| `authenticated` | `identity` | The state read succeeded |
+| `authenticated` | `identity`, `view` (with `stateView`) | The state read succeeded and every check passed |
 | `anonymous` | `sessionError: 'expired-or-revoked'` when a refresh was refused | No session |
 | `second-factor-required` | `methods`, `expiresAt` | No session and a login waits for its second factor |
 | `unavailable` | `error: { code, status, retryAt? }` | Any other failure; `retryAt` (ms) on a 429 with Retry-After |
@@ -169,8 +171,15 @@ cookie.
 `identity` carries `userId`, `authority`, `session` (`id`, `assurance`, `authenticatedAt`, `absoluteExpiresAt`,
 `restriction`, `elevation`), `degradedRecovery`, `factors`, `mfa`, `password` (when reported), `loginMethods`,
 `stepUp`, `reauthentication`, `actor` (in an impersonation) and `product`. Enumerations are the camelCase names the
-state uses; tenants are not part of the Kit state. A malformed answer is `unavailable` with
-`Bff.InvalidBackendResponse` (502). Without a session the product's `noSession` hook runs and `preferredLocale`,
+state uses; tenants are not part of the Kit state.
+
+The state is Tasselli 0.29's `AuthenticationStateV2` and nothing else. `userId`, `session.id` and `actor.userId` must
+be the lowercase "D" text of a Guid, as System.Text.Json writes them; `password` and `actor` are absent when Tasselli
+has none (it never writes them as `null`), so a `null` actor or password is malformed. A version 1 answer (whose
+`userId` was free text), any other spelling of a Guid, a malformed member, a product `stateProduct` refuses or a
+snapshot `stateCheck` refuses is `unavailable` with `Bff.InvalidBackendResponse` (502): the answer names no detail and
+carries no `identity`, so no screen paints a person from it. `parseAuthenticationState(value)` is the same validation
+for a product that reads the state itself: it returns the typed snapshot (product unchecked) or throws that 502. Without a session the product's `noSession` hook runs and `preferredLocale`,
 `elevatedUntil` and `freshProof` are dropped; with one, `elevatedUntil` follows `session.elevation`.
 
 `currentAuth` answers the `identity`, or throws 401 `Bff.SignInRequired` (no session), 401 `Bff.SessionExpired`

@@ -84,7 +84,8 @@ envelopes (the fixtures above).
 | `tasselliGrantCookies({ access, refresh, client })` | the cookies of a grant: access (5 minutes), refresh (14 days) and the client binding, which Tasselli writes with every grant (`client: null` leaves it out), each with `expires` as the host writes them |
 | `tasselliSessionContext()`, `tasselliSessionGrant()`, `tasselliSessionInfo()` | `{ csrfToken, requestId }`, `{ session, csrfToken }`, the session Info (numeric enums) |
 | `tasselliLoginSignedIn()`, `tasselliLoginSecondFactor()` | the two login values |
-| `tasselliAuthenticationState(overrides)` | the authentication state, version 2; `session` overrides merge into the default session |
+| `tasselliAuthenticationState(overrides)` | the authentication state, version 2; `session` overrides merge into the default session; `userId` is `tasselliTestUserId` |
+| `tasselliTestUserId` | `'0f8fad5b-d9cb-469f-a165-70867728950e'`, the subject of the fixtures (state and session info), a lowercase "D" Guid as Tasselli 0.29 writes it |
 
 ```ts
 const { send } = fakeSend([
@@ -103,9 +104,9 @@ may not name the person), with the state passed through `validate` as a stored c
 
 ```ts
 assertSignInIsolation(drafts, {
-  state: { mine: [{ userId: 'u1', text: 'draft' }], theme: 'dark' },
-  firstUserId: 'u1',
-  secondUserId: 'u2',
+  state: { mine: [{ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 'draft' }], theme: 'dark' },
+  firstUserId: '0f8fad5b-d9cb-469f-a165-70867728950e',
+  secondUserId: '5d1c9a3e-7b2f-4e60-8a41-2c3d4e5f6a7b',
   view: (state, userId) => ({ mine: state.mine.filter((draft) => draft.userId === userId), theme: state.theme }),
 });
 ```

@@ -140,6 +140,15 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   answers 422 `Bff.PasswordTooLong` with `params.field`, so a body never reaches Tasselli's 8 KB limit. Used by
   `/password-reset/complete`, `/password/change` (`newPassword`) and `emailConfirmation({ password })`; a longer new
   password there answered 400 `Bff.InvalidInput` before (over 4096 characters).
+- `/session`: the authentication state takes only Tasselli 0.29's `AuthenticationStateV2`: `userId`, `session.id` and
+  `actor.userId` must be lowercase "D" Guids, and a `null` actor or password is malformed (Tasselli omits them); any
+  of these answers `unavailable` 502 `Bff.InvalidBackendResponse` like a version 1 state. `parseAuthenticationState`
+  exposes the validation. New session (and `createBff`) options `stateCheck(identity)` (a check of the whole snapshot,
+  for example the product profile against the subject) and `stateView(identity)` (a product view sent as `view` of
+  the authenticated state; `AuthState<P, View>` in the presentation client); `preferredLocale` also receives the
+  snapshot.
+- `/testing`: `tasselliTestUserId`; `tasselliAuthenticationState` and `tasselliSessionInfo` write it as `userId`
+  instead of `'u1'`.
 - `/links` (new, Workers-safe, no imports): `buildLink` (an absolute fragment link on the configured origin),
   `tasselliLinkToken` (the canonical one-time intent token), `base64UrlToken(length)` and `linkPageHeaders`, which
   `/ceremonies` re-exports.
