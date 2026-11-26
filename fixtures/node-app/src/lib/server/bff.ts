@@ -1,5 +1,7 @@
 import { createBff } from '@fabricatorsltd/tasselli-sveltekit-bff';
+import { ceremonyTable, emailConfirmation, emailConfirmationOperation } from '@fabricatorsltd/tasselli-sveltekit-bff/ceremonies';
 import { bffConfigFromEnv } from '@fabricatorsltd/tasselli-sveltekit-bff/config/node';
+import { tasselliLinkToken } from '@fabricatorsltd/tasselli-sveltekit-bff/links';
 import { fileContextStore } from '@fabricatorsltd/tasselli-sveltekit-bff/context/file-store';
 import { providers } from '../providers';
 import { fakeBackend } from './backend';
@@ -20,6 +22,9 @@ export const bff = createBff({
   send: fakeBackend,
   routes: [{ method: 'GET', path: /^\/orders\/[0-9]{1,6}$/ }],
   providers,
+  ceremonies: ceremonyTable({
+    entries: { [emailConfirmationOperation]: emailConfirmation({ path: '/account/email-confirmation', token: tasselliLinkToken, answer: ['calls'] }) },
+  }),
 });
 
 export const transport = bff.transport;

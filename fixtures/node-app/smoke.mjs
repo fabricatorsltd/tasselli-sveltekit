@@ -138,6 +138,34 @@ await withServer(valid, async (base) => {
   const signedIn = await get(base, '/api/state', { cookie });
   assert.equal(signedIn.json().status, 'authenticated');
   assert.equal(signedIn.json().identity.userId, 'u1');
+  // An emailed confirmation link: a scanner (no JavaScript) fetches the page twice. It gets the page, the link headers
+  // and the no-script message, never a button or a token, and the backend is not called; the GET of the operation is
+  // refused. The confirmation runs only on the POST, and the backend counts it as its first call.
+  const linkToken = `${'s'.repeat(22)}.${'t'.repeat(43)}`;
+  for (let visit = 0; visit < 2; visit++) {
+    const landing = await get(base, '/confirm-email');
+    assert.equal(landing.status, 200, landing.body);
+    assert.equal(landing.headers['referrer-policy'], 'no-referrer');
+    assert.equal(landing.headers['cache-control'], 'private, no-store');
+    assert.match(landing.headers['x-robots-tag'] ?? '', /noindex/);
+    assert.match(landing.body, /<meta name="referrer" content="no-referrer"/);
+    assert.match(landing.body, /<noscript><p[^>]*>This page needs JavaScript to confirm your address\./);
+    assert.doesNotMatch(landing.body, /<button/);
+  }
+  const operationGet = await get(base, `/api/email-confirmation/complete?token=${linkToken}`);
+  assert.equal(operationGet.status, 405);
+  const anonymousState = await get(base, '/api/state');
+  const linkCookie = (anonymousState.headers['set-cookie'] ?? []).find((line) => line.startsWith('__Host-app-context=')).split(';')[0];
+  const confirm = (body, id) =>
+    get(base, '/api/email-confirmation/complete', { cookie: linkCookie, origin: 'https://app.example', 'content-type': 'application/json', 'x-app-csrf': anonymousState.json().csrf, 'x-app-request-id': id }, 'POST', JSON.stringify(body));
+  const malformed = await confirm({ token: 'not-a-link-token' }, 'smoke-confirm-malformed-01');
+  assert.deepEqual([malformed.status, malformed.json().code], [400, 'Authentication.InvalidProof'], 'a malformed token reads like a refused one');
+  const confirmed = await confirm({ token: linkToken }, 'smoke-confirm-0000000001');
+  assert.equal(confirmed.status, 200, confirmed.body);
+  assert.deepEqual(confirmed.json().value, { calls: 1 }, 'the page GETs and the refused requests never reached the backend');
+  const replayed = await confirm({ token: linkToken }, 'smoke-confirm-0000000001');
+  assert.deepEqual(replayed.json().value, { calls: 1 }, 'a lost answer retried with its request id is replayed, not sent again');
+
   const files = await readdir(valid.FIXTURE_STATE_DIRECTORY);
   assert.ok(files.includes('store.lock'), 'the file store holds its directory');
 });

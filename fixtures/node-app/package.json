@@ -13,7 +13,8 @@
   "dependencies": {
     "@fabricatorsltd/tasselli-sveltekit-bff": "0.1.0",
     "@fabricatorsltd/tasselli-sveltekit-presentation": "0.1.0",
-    "@fabricatorsltd/tasselli-sveltekit-seo": "0.1.0"
+    "@fabricatorsltd/tasselli-sveltekit-seo": "0.1.0",
+    "@fabricatorsltd/tasselli-sveltekit-ui": "0.1.0"
   },
   "devDependencies": {
     "@fabricatorsltd/tasselli-sveltekit-tools": "0.1.0",

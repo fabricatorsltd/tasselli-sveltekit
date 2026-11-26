@@ -52,6 +52,8 @@ function session(request: Request, path: string): Response | undefined {
   return undefined;
 }
 
+let confirmations = 0;
+
 export const fakeBackend: Send = () => ({
   origin: 'https://api.example',
   fetch: async (input, init) => {
@@ -60,6 +62,8 @@ export const fakeBackend: Send = () => ({
     if (request.headers.get('x-bff-secret') !== BFF_SECRET) return new Response(null, { status: 401 });
     const answered = session(request, url.pathname);
     if (answered) return answered;
+    // The product's confirmation route: counts every call, so the smoke test can tell a page GET never reached it.
+    if (url.pathname === '/account/email-confirmation') return envelope({ calls: ++confirmations });
     const traceId = '0af7651916cd43dd8448eb211c80319c';
     if (url.pathname === '/orders/404') {
       return Response.json(
