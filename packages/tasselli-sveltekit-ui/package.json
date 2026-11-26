@@ -1,7 +1,7 @@
 {
   "name": "@fabricatorsltd/tasselli-sveltekit-ui",
   "version": "0.1.0",
-  "description": "Customizable Svelte 5 primitives and ceremony screens for SvelteKit products on Tasselli: dialog, confirmation, field, table, toast, select, notice, step-up, sign-in, security and accessibility panels.",
+  "description": "Customizable Svelte 5 primitives and ceremony screens for SvelteKit products on Tasselli: dialog, confirmation, field, table, toast, select, notice, step-up, sign-in, email confirmation, security and accessibility panels.",
   "license": "MPL-2.0",
   "type": "module",
   "sideEffects": [
@@ -131,6 +131,16 @@
       "svelte": "./dist/AccessibilityPanel.svelte",
       "default": "./dist/AccessibilityPanel.svelte"
     },
+    "./link": {
+      "types": "./dist/link.d.ts",
+      "svelte": "./dist/link.js",
+      "default": "./dist/link.js"
+    },
+    "./EmailConfirmation.svelte": {
+      "types": "./dist/EmailConfirmation.svelte.d.ts",
+      "svelte": "./dist/EmailConfirmation.svelte",
+      "default": "./dist/EmailConfirmation.svelte"
+    },
     "./package.json": "./package.json"
   },
   "fabricators": {
@@ -155,7 +165,9 @@
       "./AuthFlow.svelte": "workers-safe",
       "./SecurityPanel.svelte": "workers-safe",
       "./preferences": "workers-safe",
-      "./AccessibilityPanel.svelte": "workers-safe"
+      "./AccessibilityPanel.svelte": "workers-safe",
+      "./link": "workers-safe",
+      "./EmailConfirmation.svelte": "workers-safe"
     }
   },
   "scripts": {

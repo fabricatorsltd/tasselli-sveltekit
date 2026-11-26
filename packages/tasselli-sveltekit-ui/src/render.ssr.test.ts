@@ -9,6 +9,7 @@ import DataTable from './DataTable.svelte';
 import AccessibilityPanel from './AccessibilityPanel.svelte';
 import AuthFlow from './AuthFlow.svelte';
 import Dialog from './Dialog.svelte';
+import EmailConfirmation from './EmailConfirmation.svelte';
 import Field from './Field.svelte';
 import Notice from './Notice.svelte';
 import SecurityPanel from './SecurityPanel.svelte';
@@ -87,6 +88,15 @@ describe('server rendering', () => {
     expect(second).toContain('Authenticator code');
     expect(second).not.toContain('Valid until');
     expect(render(AuthFlow, { props: { initialState: { status: 'unavailable', csrf: 'c', error: { code: 'x', status: 503 } } } }).body).toContain('Sign-in is not available right now.');
+  });
+
+  it('renders EmailConfirmation for the server: the button locked until the page reads its link, no referrer', () => {
+    const { body, head } = render(EmailConfirmation, { props: { token: 'x'.repeat(66) } });
+    expect(body).toContain('Confirm your email address');
+    expect(body).toMatch(/<button[^>]*aria-disabled="true"[^>]*>(?:<!---->)?Confirm email address/);
+    expect(body).not.toContain('x'.repeat(66));
+    expect(body).toContain('role="alert"');
+    expect(head).toContain('<meta name="referrer" content="no-referrer"');
   });
 
   it('renders SecurityPanel for the server: the summary of the given state, no list read, no secret', () => {

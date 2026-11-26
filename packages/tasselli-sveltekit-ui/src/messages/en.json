@@ -255,5 +255,11 @@
   "kit.a11y.device_title": "This device",
   "kit.a11y.device_text": "Keep a copy here, for pages that cannot read your account, such as the sign-in page.",
   "kit.a11y.copy_device": "Copy to this device",
-  "kit.a11y.copied_device": "Copied to this device."
+  "kit.a11y.copied_device": "Copied to this device.",
+  "kit.email_confirmation.title": "Confirm your email address",
+  "kit.email_confirmation.text": "Confirm that this email address is yours to finish setting up your account.",
+  "kit.email_confirmation.submit": "Confirm email address",
+  "kit.email_confirmation.confirmed": "Your email address is confirmed.",
+  "kit.email_confirmation.invalid": "This link does not work any more. It may be incomplete, expired or already used. Ask for a new email.",
+  "kit.email_confirmation.missing": "This page needs the link from your email. Open the link from the email again, or ask for a new one."
 }

@@ -221,6 +221,39 @@ export interface AuthFlowProps {
   class?: string;
 }
 
+/** Where an `EmailConfirmation` stands: waiting for the person, confirmed, or the link refused or missing. */
+export type EmailConfirmationOutcome = 'ready' | 'confirmed' | 'invalid' | 'missing';
+
+/** What the `header` and `footer` snippets of `EmailConfirmation` are given. */
+export interface EmailConfirmationContext {
+  outcome: EmailConfirmationOutcome;
+  /** A request is running. */
+  busy: boolean;
+}
+
+export interface EmailConfirmationProps {
+  /** The BFF client. Default: the provider's `client`. */
+  client?: CeremonyClient;
+  /** The ceremony operation that redeems the link (the product's `emailConfirmation` entry). Default `/email-confirmation/complete`. */
+  operation?: string;
+  /**
+   * The token of the link. Bindable. When empty at mount, the component reads it from the fragment (`#token=...`) and
+   * removes the fragment from the address. It is sent only when the person presses the button, never on load.
+   */
+  token?: string;
+  /** The fragment parameter that holds the token. Default `token`. */
+  tokenParameter?: string;
+  /** The level of the heading, 1 to 6. Default 1. */
+  headingLevel?: 1 | 2 | 3 | 4 | 5 | 6;
+  /** Called once the backend confirmed the address, with the answer's `value` (what the product's entry lets through). */
+  onConfirmed?: (value: unknown) => void;
+  /** Content above the heading, for example a logo. */
+  header?: Snippet<[EmailConfirmationContext]>;
+  /** Content below, for example the way to sign in once confirmed, or to ask for a new email once refused. */
+  footer?: Snippet<[EmailConfirmationContext]>;
+  class?: string;
+}
+
 /** A factor of the person, as `GET <apiBase>/factors` lists it. */
 export interface SecurityFactor {
   id: string;

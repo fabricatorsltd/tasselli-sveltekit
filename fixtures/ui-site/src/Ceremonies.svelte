@@ -4,6 +4,7 @@
   import { createClient } from '@fabricatorsltd/tasselli-sveltekit-presentation/client';
   import AuthFlow from '@fabricatorsltd/tasselli-sveltekit-ui/AuthFlow.svelte';
   import ConfirmDialog from '@fabricatorsltd/tasselli-sveltekit-ui/ConfirmDialog.svelte';
+  import EmailConfirmation from '@fabricatorsltd/tasselli-sveltekit-ui/EmailConfirmation.svelte';
   import StepUpDialog from '@fabricatorsltd/tasselli-sveltekit-ui/StepUpDialog.svelte';
   import UiProvider from '@fabricatorsltd/tasselli-sveltekit-ui/UiProvider.svelte';
 
@@ -21,6 +22,9 @@
       <output data-testid="result">{result}</output>
     {:else if scene === 'auth'}
       <AuthFlow providers={['google']} providerLabel={() => 'Google'} onSignedIn={() => (result = 'signed-in')} />
+      <output data-testid="result">{result}</output>
+    {:else if scene === 'confirm-email'}
+      <EmailConfirmation onConfirmed={() => (result = 'confirmed')} />
       <output data-testid="result">{result}</output>
     {/if}
   </main>
