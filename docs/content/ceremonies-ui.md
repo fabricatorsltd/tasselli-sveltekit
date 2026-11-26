@@ -445,6 +445,7 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.error.factor_exists` | This method is already set up. | `Authentication.FactorAlreadyExists` |
 | `kit.error.password_policy` | This password does not meet the rules. Choose another one. | `Authentication.PasswordPolicy` |
 | `kit.error.password_write_refused` | The password could not be saved. Nothing was changed. | `Authentication.PasswordWriteRefused` |
+| `kit.error.password_too_long` | This password is too long. Choose a shorter one. | `Bff.PasswordTooLong` |
 | `kit.error.flow_expired` | This step expired. Start again. | `Bff.FlowExpired`, `Bff.ChallengeExpired`, `Bff.LoginExpired` |
 | `kit.error.network` | The server could not be reached. Check the connection and try again. | `Bff.NetworkFailure` |
 | `kit.error.outcome_unknown` | The result is not known. Reload the page to see where things stand. | `Bff.OutcomeUnknown`, `Bff.ResponseInterrupted` |

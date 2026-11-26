@@ -1087,3 +1087,20 @@ test('a reset keeps the answers with their own meaning: a policy refusal, a refu
     ],
   );
 });
+
+test('a new password over 4096 encoded bytes is refused as too long, before the backend, and the link stays usable', async () => {
+  const { op, calls, requests } = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/identity/password-reset/browser/complete': [tasselliSuccessResponse({})],
+  });
+  // 1366 three-byte characters are 4098 bytes: within 4096 characters, over 4096 bytes, and over 8 KB with a few more.
+  for (const password of ['€'.repeat(1366), 'a'.repeat(4097), '\u0001'.repeat(700)]) {
+    const answer = await op('/password-reset/complete', { token: canonicalToken, newPassword: password });
+    assert.deepEqual([answer.status, answer.body.code, answer.body.params], [422, 'Bff.PasswordTooLong', { field: 'newPassword' }]);
+  }
+  assert.deepEqual(calls(), []);
+  const kept = await op('/password-reset/complete', { token: canonicalToken, newPassword: '€'.repeat(1365) });
+  assert.strictEqual(kept.status, 200, 'the same link still completes with a password that fits');
+  const sent = await requests.at(-1)!.clone().text();
+  assert.isBelow(new TextEncoder().encode(sent).byteLength, 8192);
+});

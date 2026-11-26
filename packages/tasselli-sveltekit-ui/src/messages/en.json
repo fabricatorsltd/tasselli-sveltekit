@@ -275,5 +275,6 @@
   "kit.link_password.unknown": "We could not tell whether your password was saved. Try signing in with it; if that does not work, ask for new instructions.",
   "kit.link_password.missing": "This page needs the link from your email. Open the link from the email again, or ask for new instructions.",
   "kit.link_password.no_script": "This page needs JavaScript to set your password. Turn it on and open the link from the email again.",
-  "kit.auth.reset_refused": "Your password was not changed, and this link cannot be used again. Ask for new instructions."
+  "kit.auth.reset_refused": "Your password was not changed, and this link cannot be used again. Ask for new instructions.",
+  "kit.error.password_too_long": "This password is too long. Choose a shorter one."
 }

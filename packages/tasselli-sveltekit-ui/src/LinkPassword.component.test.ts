@@ -61,6 +61,19 @@ describe('LinkPassword', () => {
     expect(client.calls.map((call) => (call.body as { token: string }).token)).toEqual([token, token]);
   });
 
+  it('keeps the link after a password the BFF finds too long, and says so beside the field', async () => {
+    const client = fakeClient({
+      '/password-reset/complete': (_body, attempt) => (attempt === 1 ? Promise.reject(failure('Bff.PasswordTooLong', { status: 422, params: { field: 'newPassword' } })) : saved),
+    });
+    const user = mount(client, {}, { token });
+    await user.type(field()!, 'long enough for this test{Enter}');
+    await waitFor(() => expect(alertText()).toBe('This password is too long. Choose a shorter one.'));
+    expect(field()!.getAttribute('aria-describedby')).toContain(screen.getAllByRole('alert')[0]!.id);
+    expect(screen.getByTestId('token').textContent).toBe(token);
+    await user.type(field()!, 'a good long password{Enter}');
+    await waitFor(() => expect(status()).toBe('Your password is saved. Sign in with it.'));
+  });
+
   it.each([
     ['Authentication.PasswordWriteRefused', 409, 'Your password was not changed, and this link cannot be used again. Ask for new instructions.'],
     ['Authentication.InvalidProof', 400, 'This link does not work any more. It may be incomplete, expired or already used. Ask for new instructions.'],

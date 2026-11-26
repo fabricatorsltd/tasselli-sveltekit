@@ -58,6 +58,7 @@ const codeMessages: Readonly<Record<string, KitMessageKey>> = {
   'Authentication.FactorAlreadyExists': 'kit.error.factor_exists',
   'Authentication.PasswordPolicy': 'kit.error.password_policy',
   'Authentication.PasswordWriteRefused': 'kit.error.password_write_refused',
+  'Bff.PasswordTooLong': 'kit.error.password_too_long',
   'Bff.FlowExpired': 'kit.error.flow_expired',
   'Bff.ChallengeExpired': 'kit.error.flow_expired',
   'Bff.LoginExpired': 'kit.error.flow_expired',

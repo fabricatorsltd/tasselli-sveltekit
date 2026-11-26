@@ -20,7 +20,14 @@ import { errorResponse, type HttpMethod, type RouteMatcher, type UpstreamOptions
 
 /** A browser field: a string, a boolean, or a JSON object (a WebAuthn credential, login information). */
 export type FieldRule =
-  | { readonly type: 'text'; readonly max: number; readonly pattern?: RegExp; readonly optional?: boolean }
+  | {
+      readonly type: 'text';
+      readonly max: number;
+      readonly pattern?: RegExp;
+      readonly optional?: boolean;
+      /** A new password: `max` counts the bytes of its JSON-encoded UTF-8 form, and over it answers 422 `Bff.PasswordTooLong`. */
+      readonly password?: boolean;
+    }
   | { readonly type: 'flag'; readonly optional?: boolean }
   | { readonly type: 'object'; readonly maxBytes: number; readonly optional?: boolean };
 
@@ -28,6 +35,12 @@ export const field = Object.freeze({
   text: (max: number, options: { pattern?: RegExp; optional?: boolean } = {}): FieldRule => Object.freeze({ type: 'text', max, ...options }),
   flag: (options: { optional?: boolean } = {}): FieldRule => Object.freeze({ type: 'flag', ...options }),
   object: (maxBytes: number, options: { optional?: boolean } = {}): FieldRule => Object.freeze({ type: 'object', maxBytes, ...options }),
+  /**
+   * A new password of at most `maxBytes` bytes once JSON-encoded as UTF-8 (4096 by default), so the body stays well
+   * inside Tasselli's 8 KB request limit. A longer one answers 422 `Bff.PasswordTooLong` with `params.field`: the
+   * password is refused, not the request, and a link sent with it stays usable.
+   */
+  password: (maxBytes = 4096): FieldRule => Object.freeze({ type: 'text', max: maxBytes, password: true }),
 });
 
 /**
@@ -91,6 +104,7 @@ const persistent = field.flag({ optional: true });
 const credential = field.object(16_384);
 const code = field.text(64);
 const secret = field.text(4096);
+const newPassword = field.password();
 // An emailed link's token (reset, email login): refused by its shape before the backend, which answers 500 for some
 // malformed spellings.
 const linkToken = field.text(66, { pattern: tasselliLinkToken });
@@ -189,7 +203,7 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
     access: 'anonymous',
     method: 'POST',
     path: `${identity}/password-reset/browser/complete`,
-    fields: { token: linkToken, newPassword: secret },
+    fields: { token: linkToken, newPassword },
     refusal: 'Authentication.InvalidProof',
   }),
   '/password-policy': entry({ kind: 'read', access: 'anonymous', method: 'GET', path: `${identity}/password-policy`, fields: {}, answer: 'value' }),
@@ -198,7 +212,7 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
     access: 'session',
     method: 'POST',
     path: `${identity}/password`,
-    fields: { currentPassword: secret, newPassword: secret },
+    fields: { currentPassword: secret, newPassword },
     answer: ['restrictionLifted', 'otherSessionsRevoked'],
   }),
   '/reauthentication/password': entry({ kind: 'write', access: 'session', method: 'POST', path: `${identity}/reauthentication/password`, fields: { password: secret }, proof: true }),
@@ -314,7 +328,7 @@ export function emailConfirmation(options: { path: string; token?: RegExp; passw
     access: 'anonymous',
     method: 'POST',
     path,
-    fields: { token: field.text(512, token ? { pattern: token } : {}), ...(password ? { [password]: field.text(4096) } : {}) },
+    fields: { token: field.text(512, token ? { pattern: token } : {}), ...(password ? { [password]: field.password() } : {}) },
     refusal: 'Authentication.InvalidProof',
     ...(answer ? { answer: Object.freeze([...answer]) } : {}),
   });
@@ -564,7 +578,10 @@ function checkedFields(rules: Readonly<Record<string, FieldRule>>, body: Record<
       continue;
     }
     if (rule.type === 'text') {
-      if (typeof value !== 'string' || !value || value.length > rule.max) badInput();
+      if (typeof value !== 'string' || !value) badInput();
+      if (rule.password) {
+        if (encoder.encode(JSON.stringify(value)).byteLength - 2 > rule.max) throw new AppError('Bff.PasswordTooLong', 422, { params: { field: name } });
+      } else if (value.length > rule.max) badInput();
       if (rule.pattern && !rule.pattern.test(value)) throw new PatternMismatch();
     } else if (rule.type === 'flag') {
       if (typeof value !== 'boolean') badInput();

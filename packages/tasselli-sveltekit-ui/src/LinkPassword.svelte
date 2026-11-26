@@ -54,7 +54,8 @@
   const outcome = $derived<LinkPasswordOutcome>(settled ?? (mounted && !token ? 'missing' : 'ready'));
   const locked = $derived(pending || !mounted || !api);
   const context = $derived({ outcome, busy: pending });
-  const policyRefused = $derived(errorCode(failure?.error) === 'Authentication.PasswordPolicy');
+  // The password, not the link, was refused: the field points at the reason and the link stays for another password.
+  const policyRefused = $derived(['Authentication.PasswordPolicy', 'Bff.PasswordTooLong'].includes(errorCode(failure?.error) ?? ''));
   const errorText = $derived.by(() => {
     if (outcome === 'invalid') return ui.t('kit.link_password.invalid');
     if (outcome === 'refused') return ui.t('kit.link_password.refused');
