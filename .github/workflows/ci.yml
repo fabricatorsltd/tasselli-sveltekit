@@ -89,17 +89,12 @@ jobs:
       - name: UI browser tests
         run: npm run test:ui
 
-  # The BFF against a real Tasselli host (npm run test:contract). The Tasselli packages come from GitHub Packages:
-  # each Tasselli.* package the host restores (listed in the feed check below) must grant this repository read
-  # access (package settings, Manage Actions access), or the FOUNDATION_PACKAGES_TOKEN secret must hold a classic
-  # token with read:packages.
+  # The BFF against a real Tasselli host (npm run test:contract). The Tasselli packages come from nuget.org, so the job
+  # needs no package credential.
   contract:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: read
-    env:
-      FOUNDATION_PACKAGES_TOKEN: ${{ secrets.FOUNDATION_PACKAGES_TOKEN || github.token }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -109,23 +104,6 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
-      - name: Check the Tasselli package feed
-        run: |
-          missing=""
-          for id in tasselli.application tasselli.auditing tasselli.authentication tasselli.authentication.aspnetcore \
-            tasselli.authentication.entityframeworkcore tasselli.authentication.openidconnect tasselli.caching.fusioncache \
-            tasselli.infrastructure tasselli.kernel tasselli.kernel.aspnetcore; do
-            status=$(curl -s -o /dev/null -w '%{http_code}' -u "ci:$FOUNDATION_PACKAGES_TOKEN" \
-              "https://nuget.pkg.github.com/fabricatorsltd/download/$id/index.json")
-            if [ "$status" != 200 ]; then missing="$missing $id($status)"; fi
-          done
-          if [ -n "$missing" ]; then
-            echo "::error::GitHub Packages refused:$missing. Grant this repository read access to each of these packages (package settings, Manage Actions access), or add a FOUNDATION_PACKAGES_TOKEN secret with read:packages."
-            exit 1
-          fi
-      # Only the runner's copy of the config holds the credential; the committed one has none.
-      - name: Authenticate the Tasselli feed
-        run: dotnet nuget update source fabricators --configfile contract/tasselli-host/nuget.config --username ci --password "$FOUNDATION_PACKAGES_TOKEN" --store-password-in-clear-text
       - run: npm ci
       - run: npm run build
       - name: Contract test against Tasselli 0.29.0
