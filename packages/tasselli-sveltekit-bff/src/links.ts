@@ -2,8 +2,13 @@
 // take, and the headers of the page the link opens. No imports: a page's universal load can use it without pulling the
 // BFF into the browser bundle.
 
-/** Tasselli's one-time intent token: a 22-character selector, a dot and the 43-character base64url secret. */
-export const tasselliLinkToken = /^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/;
+/**
+ * Tasselli's one-time intent token, in its only canonical spelling: a 22-character base64url selector (16 bytes), a
+ * dot and the 43-character base64url secret (32 bytes). The last character of each part carries unused bits that must
+ * be zero, so it is one of `AQgw` and one of `AEIMQUYcgkosw048`. Tasselli 0.29 answers 500 instead of its uniform 400
+ * for a token whose unused bits are set, so the Kit refuses those before the backend sees them.
+ */
+export const tasselliLinkToken = /^[A-Za-z0-9_-]{21}[AQgw]\.[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
 
 /** A base64url token of exactly `length` characters, for example 43 for 32 random bytes. */
 export function base64UrlToken(length: number): RegExp {

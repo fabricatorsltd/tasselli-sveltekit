@@ -2,7 +2,7 @@ import { assert, test } from 'vitest';
 import { linkPageHeaders as fromCeremonies } from './ceremonies.ts';
 import { base64UrlToken, buildLink, linkPageHeaders, tasselliLinkToken } from './links.ts';
 
-const token = `${'s'.repeat(22)}.${'t'.repeat(43)}`;
+const token = `${'s'.repeat(21)}g.${'t'.repeat(42)}w`;
 const settings = { publicOrigin: 'https://app.example' };
 
 test('buildLink puts the token in the fragment of a local path on the configured origin', () => {
@@ -31,6 +31,11 @@ test('the token patterns and the page headers', () => {
   assert.isTrue(tasselliLinkToken.test(token));
   assert.isFalse(tasselliLinkToken.test(`${token}x`));
   assert.isFalse(tasselliLinkToken.test(token.replace('.', '_')));
+  // Each part's last character must leave its unused bits clear: AQgw for the selector, a multiple of 4 for the secret.
+  for (const last of 'AQgw') assert.isTrue(tasselliLinkToken.test(`${'s'.repeat(21)}${last}.${'t'.repeat(42)}w`), last);
+  for (const last of 'BRhx_') assert.isFalse(tasselliLinkToken.test(`${'s'.repeat(21)}${last}.${'t'.repeat(42)}w`), last);
+  for (const last of 'AEIMQUYcgkosw048') assert.isTrue(tasselliLinkToken.test(`${'s'.repeat(21)}A.${'t'.repeat(42)}${last}`), last);
+  for (const last of 'BFJx9-') assert.isFalse(tasselliLinkToken.test(`${'s'.repeat(21)}A.${'t'.repeat(42)}${last}`), last);
   assert.isTrue(base64UrlToken(43).test('A'.repeat(42) + '-'));
   assert.isFalse(base64UrlToken(43).test('A'.repeat(42) + '='));
   assert.throws(() => base64UrlToken(8), TypeError);

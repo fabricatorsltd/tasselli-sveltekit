@@ -4,7 +4,7 @@ import type { Elevation } from './elevation.ts';
 import { AppError } from './internal/app-error.ts';
 import { hmacSha256, randomToken } from './internal/crypto.ts';
 import type { BffConfig } from './internal/settings.ts';
-import { linkPageHeaders } from './links.ts';
+import { linkPageHeaders, tasselliLinkToken } from './links.ts';
 import type { ProviderRegistry } from './providers.ts';
 import { envelopeValue, type SecondFactorPending, type Session, type SessionState } from './session.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
@@ -90,8 +90,10 @@ const loginContext = field.object(4096, { optional: true });
 const persistent = field.flag({ optional: true });
 const credential = field.object(16_384);
 const code = field.text(64);
-const token = field.text(4096);
 const secret = field.text(4096);
+// An emailed link's token (reset, email login): refused by its shape before the backend, which answers 500 for some
+// malformed spellings.
+const linkToken = field.text(66, { pattern: tasselliLinkToken });
 const segment = /^[A-Za-z0-9._~-]{1,512}$/;
 
 const entry = (value: CeremonyEntry): CeremonyEntry => Object.freeze({ ...value, fields: Object.freeze({ ...value.fields }) });
@@ -170,7 +172,7 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
     access: 'anonymous',
     method: 'POST',
     path: `${identity}/login/browser/email-link/complete`,
-    fields: { token, persistent, context: loginContext, loginInformation },
+    fields: { token: linkToken, persistent, context: loginContext, loginInformation },
     requestId: 'step',
   }),
   '/login/oidc/complete': entry({
@@ -182,7 +184,14 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
     requestId: 'step',
   }),
   '/password-reset/request': entry({ kind: 'write', access: 'anonymous', method: 'POST', path: `${identity}/password-reset/browser/request`, fields: { login: field.text(256) } }),
-  '/password-reset/complete': entry({ kind: 'write', access: 'anonymous', method: 'POST', path: `${identity}/password-reset/browser/complete`, fields: { token, newPassword: secret } }),
+  '/password-reset/complete': entry({
+    kind: 'write',
+    access: 'anonymous',
+    method: 'POST',
+    path: `${identity}/password-reset/browser/complete`,
+    fields: { token: linkToken, newPassword: secret },
+    refusal: 'Authentication.InvalidProof',
+  }),
   '/password-policy': entry({ kind: 'read', access: 'anonymous', method: 'GET', path: `${identity}/password-policy`, fields: {}, answer: 'value' }),
   '/password/change': entry({
     kind: 'write',

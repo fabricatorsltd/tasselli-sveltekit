@@ -194,9 +194,11 @@ describe('sign-in', () => {
     });
     await client.operation('/login/email-link', { login: 'ada@example.com' });
     await client.operation('/password-reset/request', { login: 'ada@example.com' });
-    await client.operation('/password-reset/complete', { token: 't', newPassword: 'a long phrase here' });
+    // A Tasselli link token in its canonical spelling: the BFF refuses any other shape before the backend.
+    const token = `${'s'.repeat(21)}g.${'t'.repeat(42)}w`;
+    await client.operation('/password-reset/complete', { token, newPassword: 'a long phrase here' });
     assert.deepEqual(bodies['POST /auth/identity/login/browser/email-link']![0].login, 'ada@example.com');
-    assert.deepEqual(bodies['POST /auth/identity/password-reset/browser/complete']![0], { token: 't', newPassword: 'a long phrase here' });
+    assert.deepEqual(bodies['POST /auth/identity/password-reset/browser/complete']![0], { token, newPassword: 'a long phrase here' });
     const policy = await client.get<{ state: unknown; value: { minimumLength: number; maximumLength: number } }>('/api/password-policy');
     assert.deepEqual([policy.value.minimumLength, policy.value.maximumLength], [12, 128]);
   });

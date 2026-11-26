@@ -134,6 +134,8 @@ function signedIn(context: Ctx) {
 }
 
 const json = async (request: Request) => JSON.parse(await request.clone().text());
+// A Tasselli link token in its canonical spelling (the last character of each part has its unused bits clear).
+const canonicalToken = `${'s'.repeat(21)}g.${'t'.repeat(42)}w`;
 
 test('the state carries the session state, the synchronizer token and a failed flow', async () => {
   const { state, withContext } = setup({});
@@ -354,7 +356,7 @@ test('a refusal below 500 removes the receipt, so the same request id runs again
     'GET /auth/session/browser/context': [contextAnswer()],
     'POST /auth/identity/password-reset/browser/complete': [tasselliErrorResponse('Authentication.PasswordPolicy', { status: 422 }), tasselliSuccessResponse({})],
   });
-  const body = { token: 't', newPassword: 'n' };
+  const body = { token: canonicalToken, newPassword: 'n' };
   assert.strictEqual((await op('/password-reset/complete', body, { requestId: 'browser-request-0003' })).status, 422);
   assert.strictEqual((await op('/password-reset/complete', body, { requestId: 'browser-request-0003' })).status, 200);
 });
@@ -740,10 +742,10 @@ test('a recovery code and an email link complete a login; a reset request and th
   assert.deepEqual([recovery.continuation, recovery.code], ['cont-r', 'abcd-efgh']);
   assert.strictEqual((await op('/password-reset/request', { login: 'a@b.c' })).status, 200);
   assert.deepEqual(await json(requests[4]!), { login: 'a@b.c' });
-  const link = await op('/login/email-link/complete', { token: 'link-token', persistent: false });
+  const link = await op('/login/email-link/complete', { token: canonicalToken, persistent: false });
   assert.strictEqual(link.body.value.status, 'signedIn');
   const sent = await json(requests.find((request) => request.url.endsWith('/email-link/complete'))!);
-  assert.deepEqual([sent.token, sent.persistent], ['link-token', false]);
+  assert.deepEqual([sent.token, sent.persistent], [canonicalToken, false]);
   assert.match(sent.requestId, /^[A-Za-z0-9_-]{43}$/);
   const read = await (await send(ceremonies.operation('/password-policy'), {})).json();
   assert.deepEqual(read.value, policy);
@@ -1047,4 +1049,41 @@ test('a confirmation is admitted as every write: no CSRF token, another origin o
     assert.deepEqual([answer.status, answer.body.code], [403, 'Bff.CsrfRejected']);
   }
   assert.deepEqual(calls(), []);
+});
+
+test('the reset and email login entries refuse a token Tasselli would answer with a 500 before it is sent', async () => {
+  const { op, calls } = setup({ 'GET /auth/session/browser/context': [contextAnswer()] });
+  // Same characters, but the selector's unused bits are set: the 0.29 backend throws on it.
+  const nonCanonical = `${'s'.repeat(21)}h.${'t'.repeat(42)}w`;
+  for (const token of [nonCanonical, `${'s'.repeat(21)}g.${'t'.repeat(42)}x`, 'link-token']) {
+    const reset = await op('/password-reset/complete', { token, newPassword: 'a good long password' });
+    const { traceId: _trace, ...body } = reset.body;
+    assert.deepEqual([reset.status, body], [400, { code: 'Authentication.InvalidProof', source: 'backend', status: 400 }], token);
+    const login = await op('/login/email-link/complete', { token });
+    assert.deepEqual([login.status, login.body.code], [400, 'Bff.InvalidInput'], token);
+  }
+  assert.deepEqual(calls(), []);
+});
+
+test('a reset keeps the answers with their own meaning: a policy refusal, a refused write and a conflict', async () => {
+  const { op } = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/identity/password-reset/browser/complete': [
+      tasselliErrorResponse('Authentication.PasswordPolicy', { status: 422 }),
+      tasselliErrorResponse('Authentication.PasswordWriteRefused', { status: 409 }),
+      tasselliErrorResponse('Authentication.Conflict', { status: 409 }),
+      tasselliErrorResponse('Authentication.InvalidProof'),
+    ],
+  });
+  const answers = [];
+  for (let i = 0; i < 4; i++) answers.push(await op('/password-reset/complete', { token: canonicalToken, newPassword: 'a good long password' }));
+  assert.deepEqual(
+    answers.map((answer) => [answer.status, answer.body.code]),
+    [
+      [422, 'Authentication.PasswordPolicy'],
+      [409, 'Authentication.PasswordWriteRefused'],
+      [409, 'Authentication.Conflict'],
+      [400, 'Authentication.InvalidProof'],
+    ],
+  );
 });

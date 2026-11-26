@@ -141,7 +141,7 @@ await withServer(valid, async (base) => {
   // An emailed confirmation link: a scanner (no JavaScript) fetches the page twice. It gets the page, the link headers
   // and the no-script message, never a button or a token, and the backend is not called; the GET of the operation is
   // refused. The confirmation runs only on the POST, and the backend counts it as its first call.
-  const linkToken = `${'s'.repeat(22)}.${'t'.repeat(43)}`;
+  const linkToken = `${'s'.repeat(21)}g.${'t'.repeat(42)}w`;
   for (let visit = 0; visit < 2; visit++) {
     const landing = await get(base, '/confirm-email');
     assert.equal(landing.status, 200, landing.body);
