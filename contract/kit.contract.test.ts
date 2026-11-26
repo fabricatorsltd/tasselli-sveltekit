@@ -5,6 +5,7 @@ import { afterEach, assert, test, vi } from 'vitest';
 import { createBff } from '@fabricatorsltd/tasselli-sveltekit-bff';
 import { ceremonyTable, emailConfirmation, emailConfirmationOperation, oidcBegin } from '@fabricatorsltd/tasselli-sveltekit-bff/ceremonies';
 import { defineBffConfig } from '@fabricatorsltd/tasselli-sveltekit-bff/config';
+import { tasselliLinkToken } from '@fabricatorsltd/tasselli-sveltekit-bff/links';
 import type { KitContext } from '@fabricatorsltd/tasselli-sveltekit-bff/context';
 import { AppError } from '@fabricatorsltd/tasselli-sveltekit-bff/transport';
 import { defineProvider } from '@fabricatorsltd/tasselli-sveltekit-bff/providers';
@@ -80,7 +81,8 @@ function browser() {
     ceremonies: ceremonyTable({
       entries: {
         '/oidc/stub/begin': oidcBegin({ provider: 'stub', path: '/contract/oidc/begin' }),
-        [emailConfirmationOperation]: emailConfirmation({ path: '/contract/sign-ups/confirm' }),
+        [emailConfirmationOperation]: emailConfirmation({ path: '/contract/sign-ups/confirm', token: tasselliLinkToken }),
+        '/registration/complete': emailConfirmation({ path: '/contract/sign-ups/complete', token: tasselliLinkToken, password: 'password' }),
       },
     }),
     oidc: { returnPath: '/login/oidc' },
@@ -467,15 +469,43 @@ async function signUp(lifetimeSeconds = 600) {
   assert.equal(link.search, '', 'the token is never in the query, which reaches server logs');
   const token = new URLSearchParams(link.hash.slice(1)).get('token')!;
   assert.match(token, /^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/);
-  return { userId, token };
+  return { userId, token, email };
 }
 
-async function confirmations(userId: string): Promise<number> {
+async function signUpRecord(userId: string): Promise<{ confirmations: number; passwords: number }> {
   const response = await fetch(`${backend}/contract/test/sign-ups/${userId}`);
-  return ((await response.json()) as { confirmations: number }).confirmations;
+  return (await response.json()) as { confirmations: number; passwords: number };
+}
+
+const confirmations = async (userId: string) => (await signUpRecord(userId)).confirmations;
+
+// The token of the last synthetic mail to an address, and the page its link opens.
+async function mailedLink(to: string): Promise<{ page: string; token: string }> {
+  const mail = await fetch(`${backend}/contract/test/outbox?to=${encodeURIComponent(to)}`);
+  assert.equal(mail.status, 200);
+  const { text } = (await mail.json()) as { text: string };
+  const link = new URL(/https:\/\/\S+/.exec(text)![0]);
+  assert.equal(link.search, '');
+  return { page: link.pathname, token: new URLSearchParams(link.hash.slice(1)).get('token')! };
+}
+
+async function control(path: string) {
+  const response = await fetch(`${backend}${path}`, { method: 'POST' });
+  assert.equal(response.status, 204);
 }
 
 const withoutTrace = ({ traceId: _traceId, ...body }: Record<string, unknown>) => body;
+
+// Changes one character of a token and keeps it canonical, so the backend decodes it and looks it up: the last
+// character of each part cycles through the values whose unused bits are clear.
+function tamper(token: string, part: 'selector' | 'secret'): string {
+  const [selector, secret] = token.split('.') as [string, string];
+  const next = (value: string, set: string) => value.slice(0, -1) + set[(set.indexOf(value.at(-1)!) + 1) % set.length];
+  return part === 'selector' ? `${next(selector, 'AQgw')}.${secret}` : `${selector}.${next(secret, 'AEIMQUYcgkosw048')}`;
+}
+
+// The same token with the selector's unused bits set: Tasselli 0.29 answers it with a 500, so the Kit refuses it first.
+const nonCanonical = (token: string) => `${token.slice(0, 21)}${String.fromCharCode(token.charCodeAt(21) + 1)}${token.slice(22)}`;
 const refused = { code: 'Authentication.InvalidProof', source: 'backend', status: 400 };
 
 test('an emailed confirmation link: a scanner GET consumes nothing, the button confirms once and a replay is refused', async () => {
@@ -515,12 +545,13 @@ test('an expired and a tampered confirmation link are refused exactly as a used 
   await advanceHostClock(120);
 
   const expired = await browser().op(emailConfirmationOperation, { token: expiring.token });
-  const [selector, secret] = kept.token.split('.') as [string, string];
-  const flip = (value: string) => value.slice(0, -1) + (value.endsWith('A') ? 'B' : 'A');
-  const tamperedSecret = await browser().op(emailConfirmationOperation, { token: `${selector}.${flip(secret)}` });
-  const tamperedSelector = await browser().op(emailConfirmationOperation, { token: `${flip(selector)}.${secret}` });
+  const tamperedSecret = await browser().op(emailConfirmationOperation, { token: tamper(kept.token, 'secret') });
+  const tamperedSelector = await browser().op(emailConfirmationOperation, { token: tamper(kept.token, 'selector') });
   const malformed = await browser().op(emailConfirmationOperation, { token: 'not-a-link-token' });
-  for (const [label, answer] of Object.entries({ expired, tamperedSecret, tamperedSelector, malformed })) {
+  const unchecked = browser();
+  const notCanonical = await unchecked.op(emailConfirmationOperation, { token: nonCanonical(kept.token) });
+  assert.notInclude(unchecked.exchanges.join('\n'), '/contract/sign-ups/confirm', 'refused before the backend');
+  for (const [label, answer] of Object.entries({ expired, tamperedSecret, tamperedSelector, malformed, notCanonical })) {
     assert.equal(answer.status, 400, label);
     assert.deepEqual(withoutTrace(answer.body), refused, label);
   }
@@ -531,4 +562,121 @@ test('an expired and a tampered confirmation link are refused exactly as a used 
   const real = await browser().op(emailConfirmationOperation, { token: kept.token });
   assert.equal(real.status, 200, JSON.stringify(real.body));
   assert.equal(await confirmations(kept.userId), 1);
+});
+
+
+test('a confirmation voids the links mailed before it, and a lost answer is replayed without a second confirmation', async () => {
+  const { userId, token: first, email } = await signUp();
+  await control(`/contract/test/sign-ups/${userId}/resend`);
+  const { token: resent } = await mailedLink(email);
+  assert.notEqual(resent, first);
+
+  const person = browser();
+  const requestId = `contract-lost-${randomBytes(12).toString('hex')}`;
+  const confirmed = await person.op(emailConfirmationOperation, { token: first }, { requestId });
+  assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+  // The answer was lost on the way to the browser: the client retries with the request id it kept.
+  const replay = await person.op(emailConfirmationOperation, { token: first }, { requestId });
+  assert.equal(replay.status, 200);
+  assert.equal(person.exchanges.filter((line) => line.startsWith('POST /contract/sign-ups/confirm')).length, 1, 'the replay sent nothing');
+  assert.equal(await confirmations(userId), 1);
+
+  // The resent link was revoked by the confirmation.
+  const stale = await browser().op(emailConfirmationOperation, { token: resent });
+  assert.deepEqual([stale.status, withoutTrace(stale.body)], [400, refused]);
+  assert.equal(await confirmations(userId), 1);
+});
+
+test('a registration finished with a password on a 204 wire: a policy refusal keeps the link, the completion runs once', async () => {
+  const { userId, token } = await signUp();
+  const person = browser();
+  const weak = await person.op('/registration/complete', { token, password: 'short' });
+  assert.deepEqual([weak.status, weak.body.code], [422, 'Authentication.PasswordPolicy'], 'the policy refusal keeps its code');
+  const done = await person.op('/registration/complete', { token, password: 'a good long password' });
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.include(person.exchanges, 'POST /contract/sign-ups/complete 204');
+  assert.notProperty(done.body, 'value');
+  assert.deepEqual(await signUpRecord(userId), { confirmations: 1, passwords: 1 });
+  const again = await browser().op('/registration/complete', { token, password: 'a good long password' });
+  assert.deepEqual([again.status, withoutTrace(again.body)], [400, refused]);
+  assert.deepEqual(await signUpRecord(userId), { confirmations: 1, passwords: 1 });
+});
+
+// Tasselli's own password reset routes (0.29.0), for the second seeded person.
+const resetLogin = 'reset@contract.test';
+let resetPassword = password;
+
+async function requestReset() {
+  const answer = await browser().op('/password-reset/request', { login: resetLogin });
+  assert.equal(answer.status, 200, JSON.stringify(answer.body));
+  const link = await mailedLink(resetLogin);
+  assert.equal(link.page, '/reset-password');
+  assert.match(link.token, tasselliLinkToken);
+  return link.token;
+}
+
+async function signsIn(secret: string): Promise<boolean> {
+  const answer = await browser().op('/login/password', { login: resetLogin, password: secret });
+  if (answer.status === 200) return true;
+  assert.deepEqual([answer.status, answer.body.code], [400, 'Authentication.InvalidCredentials']);
+  return false;
+}
+
+test('a reset link: a scanner GET spends nothing, a policy refusal keeps the link, the reset runs once and a lost answer is replayed', async () => {
+  const token = await requestReset();
+  const scanner = browser();
+  const scanned = await scanner.send(scanner.bff.operation('/password-reset/complete'), { url: `${publicOrigin}/api/password-reset/complete?token=${token}` });
+  assert.equal(scanned.status, 405);
+  assert.notInclude(scanner.exchanges.join('\n'), 'password-reset/browser/complete');
+
+  const person = browser();
+  const weak = await person.op('/password-reset/complete', { token, newPassword: 'short' });
+  assert.deepEqual([weak.status, weak.body.code], [422, 'Authentication.PasswordPolicy']);
+  const chosen = `new-${randomBytes(12).toString('base64url')}`;
+  const requestId = `contract-reset-${randomBytes(12).toString('hex')}`;
+  const done = await person.op('/password-reset/complete', { token, newPassword: chosen }, { requestId });
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  const replay = await person.op('/password-reset/complete', { token, newPassword: chosen }, { requestId });
+  assert.equal(replay.status, 200, 'a lost answer retried with its request id is replayed');
+  assert.equal(person.exchanges.filter((line) => line.startsWith('POST /auth/identity/password-reset/browser/complete 200')).length, 1);
+  assert.isTrue(await signsIn(chosen));
+  assert.isFalse(await signsIn(resetPassword));
+  resetPassword = chosen;
+
+  const again = await browser().op('/password-reset/complete', { token, newPassword: `other-${randomBytes(12).toString('base64url')}` });
+  assert.deepEqual([again.status, again.body.code], [400, 'Authentication.InvalidProof']);
+  assert.isTrue(await signsIn(resetPassword));
+});
+
+test('a reset refused by the product write answers 409 PasswordWriteRefused, keeps the old password and spends the link', async () => {
+  const token = await requestReset();
+  await control('/contract/test/refuse-next-password-write');
+  const chosen = `new-${randomBytes(12).toString('base64url')}`;
+  const refusedWrite = await browser().op('/password-reset/complete', { token, newPassword: chosen });
+  assert.deepEqual([refusedWrite.status, refusedWrite.body.code], [409, 'Authentication.PasswordWriteRefused']);
+  assert.isTrue(await signsIn(resetPassword), 'the old password still signs in');
+  assert.isFalse(await signsIn(chosen));
+  const again = await browser().op('/password-reset/complete', { token, newPassword: chosen });
+  assert.deepEqual([again.status, again.body.code], [400, 'Authentication.InvalidProof'], 'the link is spent');
+});
+
+test('an expired, a tampered and a malformed reset link get the same refusal and change nothing', async () => {
+  const tampered = await requestReset();
+  const chosen = `new-${randomBytes(12).toString('base64url')}`;
+  const unchecked = browser();
+  const answers = {
+    tamperedSecret: await browser().op('/password-reset/complete', { token: tamper(tampered, 'secret'), newPassword: chosen }),
+    tamperedSelector: await browser().op('/password-reset/complete', { token: tamper(tampered, 'selector'), newPassword: chosen }),
+    malformed: await browser().op('/password-reset/complete', { token: 'not-a-link-token', newPassword: chosen }),
+    notCanonical: await unchecked.op('/password-reset/complete', { token: nonCanonical(tampered), newPassword: chosen }),
+  };
+  assert.notInclude(unchecked.exchanges.join('\n'), 'password-reset/browser/complete', 'refused before the backend');
+  const expiring = await requestReset();
+  await advanceHostClock(6 * 60);
+  const expired = await browser().op('/password-reset/complete', { token: expiring, newPassword: chosen });
+  for (const [label, answer] of Object.entries({ ...answers, expired })) {
+    assert.deepEqual([answer.status, answer.body.code], [400, 'Authentication.InvalidProof'], label);
+  }
+  assert.isTrue(await signsIn(resetPassword));
+  assert.isFalse(await signsIn(chosen));
 });

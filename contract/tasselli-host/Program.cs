@@ -1,6 +1,7 @@
 // A minimal Tasselli 0.29.0 host for the Kit's contract test: the browser session routes, the identity, login and
-// password routes, one seeded person, two product writes that need a step-up, and a product sign-up whose email
-// address is confirmed by an emailed link (a one-time intent; the mail is synthetic and kept in memory). It listens on plain HTTP on the
+// password routes, one seeded person, two product writes that need a step-up, a product sign-up whose email address
+// is confirmed by an emailed link (a one-time intent), and Tasselli's password reset for a second seeded person. Every
+// mail is synthetic and kept in memory. It listens on plain HTTP on the
 // loopback address and stands in for a TLS-terminating proxy itself, because Tasselli's browser routes require
 // HTTPS. Never deploy it: the clock route moves its time for everyone.
 using System.Collections.Immutable;
@@ -29,6 +30,7 @@ string database = Setting("CONTRACT_DATABASE");
 string login = Setting("CONTRACT_LOGIN");
 string password = Setting("CONTRACT_PASSWORD");
 var subject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.UserId);
+var resetSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.ResetUserId);
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
@@ -42,7 +44,13 @@ services.AddDbContextFactory<ContractContext>(options =>
     options.UseSqlite($"Data Source={database};Pooling=False")
 );
 services.AddSingleton<IPasswordHasher, Argon2idPasswordHasher>();
-services.AddSingleton<IAuthenticationAccountResolver>(new ContractAccounts(login, subject));
+services.AddSingleton<IAuthenticationAccountResolver>(
+    new ContractAccounts(new Dictionary<string, AuthenticationSubject>(StringComparer.OrdinalIgnoreCase)
+    {
+        [login] = subject,
+        [ContractDefaults.ResetLogin] = resetSubject,
+    })
+);
 services.AddSingleton<IAuthenticationFactsSource, ContractFacts>();
 services.AddStrongAuthentication(options =>
 {
@@ -64,6 +72,10 @@ services.AddTasselliOneTimeIntents();
 services.AddTasselliOneTimeIntentStore<ContractContext>();
 var signUps = new ContractSignUps(publicOrigin);
 services.AddSingleton(signUps);
+services.AddSingleton<IPasswordResetMailer>(new ContractResetMailer(signUps, ContractDefaults.ResetLogin, resetSubject));
+var writeRefusal = new ContractWriteRefusal();
+services.AddSingleton(writeRefusal);
+services.AddTasselliPasswordWriteParticipant<ContractContext, ContractRefusingParticipant>();
 services.AddInteractiveSessions(options =>
 {
     options.Authority = ContractDefaults.Authority;
@@ -77,6 +89,14 @@ services.AddTasselliIdentity(options =>
 {
     options.ElevationLifetime = TimeSpan.FromMinutes(5);
     options.LoginMethods |= LoginMethods.ExternalProvider;
+    // Reset links for the second person; limits far above what the test sends, and the shortest lifetime Tasselli allows.
+    options.Password.ResetEnabled = true;
+    options.Password.ResetLifetime = TimeSpan.FromMinutes(5);
+    options.Password.ResetPairLimit = new(TimeSpan.FromHours(1), 1000);
+    options.Password.ResetLoginLimits = [new(TimeSpan.FromHours(1), 1000)];
+    options.Password.ResetAccountLimits = [new(TimeSpan.FromHours(1), 1000)];
+    options.Password.ResetNetworkLimit = new(TimeSpan.FromHours(1), 1000);
+    options.Password.ResetMinimumDuration = TimeSpan.Zero;
 });
 var idp = new StubIdentityProvider();
 OidcProvider provider = ContractOidc.Provider(publicOrigin);
@@ -94,6 +114,9 @@ await using (AsyncServiceScope scope = app.Services.CreateAsyncScope())
     await scope
         .ServiceProvider.GetRequiredService<PasswordCredentialService>()
         .SetPasswordAsync(subject, password, "contract:seed", FactorChangeSessionEffect.Preserve);
+    await scope
+        .ServiceProvider.GetRequiredService<PasswordCredentialService>()
+        .SetPasswordAsync(resetSubject, password, "contract:seed", FactorChangeSessionEffect.Preserve);
 }
 
 // The proxy in front of a real host terminates TLS; this host is its own proxy.
@@ -163,9 +186,35 @@ app.MapPost(
     }
 );
 
+// Test control: the product mails a new confirmation link for an existing sign-up (a resend); older links stay valid.
+app.MapPost(
+    "/contract/test/sign-ups/{userId:guid}/resend",
+    async (Guid userId, OneTimeIntentService intents) =>
+    {
+        IssuedOneTimeIntent issued = await intents.IssueAsync(
+            ContractSignUps.Purpose,
+            new AuthenticationSubject(ContractDefaults.Authority, userId),
+            signUps.EmailVersion(userId),
+            TimeSpan.FromMinutes(10)
+        );
+        signUps.Mail(signUps.Email(userId), issued.Token);
+        return Results.NoContent();
+    }
+);
+
+// Test control: the next password write is refused by the product's write participant, once.
+app.MapPost("/contract/test/refuse-next-password-write", () =>
+{
+    writeRefusal.Arm();
+    return Results.NoContent();
+});
+
 // Test control: the synthetic outbox (the last mail to an address) and how often an account was confirmed.
 app.MapGet("/contract/test/outbox", (string to) => signUps.LastMail(to) is { } text ? Results.Ok(new { text }) : Results.NotFound());
-app.MapGet("/contract/test/sign-ups/{userId:guid}", (Guid userId) => Results.Ok(new { confirmations = signUps.Confirmations(userId) }));
+app.MapGet(
+    "/contract/test/sign-ups/{userId:guid}",
+    (Guid userId) => Results.Ok(new { confirmations = signUps.Confirmations(userId), passwords = signUps.Passwords(userId) })
+);
 
 // The product's confirmation route, called by the BFF when the person presses the button on the link's page. Every
 // failure of the token answers the same InvalidProof, as the Kit's refusal does.
@@ -184,7 +233,36 @@ app.MapPost(
         }
         signUps.Confirm(intent.Subject.UserId);
         await intents.FinishAsync(intent.Id);
+        // The address is confirmed: links mailed before this one (resends) are void.
+        await intents.RevokeForSubjectAsync(intent.Subject, ContractSignUps.Purpose);
         return Results.Ok(Envelope.Of(new { }));
+    }
+);
+
+// A registration finished with a password, on a wire that answers 204: the password rule is checked before the link
+// is spent, so a refused password keeps the link usable.
+app.MapPost(
+    "/contract/sign-ups/complete",
+    async (RegistrationCompletion completion, OneTimeIntentService intents) =>
+    {
+        if (completion.Password is not { Length: >= 12 })
+        {
+            return Results.Json(Envelope.Failure("Authentication.PasswordPolicy"), statusCode: StatusCodes.Status422UnprocessableEntity);
+        }
+        OneTimeIntentRedemption result = await intents.ConsumeAsync(
+            completion.Token ?? "",
+            ContractSignUps.Purpose,
+            (subject, _) => ValueTask.FromResult(signUps.EmailVersion(subject.UserId))
+        );
+        if (result.Status != OneTimeIntentStatus.Redeemed || result.Intent is not { } intent)
+        {
+            return Results.Json(Envelope.Failure("Authentication.InvalidProof"), statusCode: StatusCodes.Status400BadRequest);
+        }
+        signUps.Confirm(intent.Subject.UserId);
+        signUps.SetPassword(intent.Subject.UserId);
+        await intents.FinishAsync(intent.Id);
+        await intents.RevokeForSubjectAsync(intent.Subject, ContractSignUps.Purpose);
+        return Results.NoContent();
     }
 );
 
@@ -225,6 +303,8 @@ internal static class ContractDefaults
     public const string Authority = "contract";
     public const string ApplicationId = "contract";
     public static readonly Guid UserId = Guid.Parse("0b7e6f2a-3c41-4d5e-9f60-1a2b3c4d5e6f");
+    public const string ResetLogin = "reset@contract.test";
+    public static readonly Guid ResetUserId = Guid.Parse("5d1c9a3e-7b2f-4e60-8a41-2c3d4e5f6a7b");
 }
 
 internal sealed record ClockShift(int AdvanceSeconds);
@@ -235,20 +315,48 @@ internal sealed record SignUp(string Email, int LifetimeSeconds);
 
 internal sealed record EmailConfirmation(string? Token);
 
+internal sealed record RegistrationCompletion(string? Token, string? Password);
+
+// Reset mail for the second person, into the same synthetic outbox.
+internal sealed class ContractResetMailer(ContractSignUps outbox, string login, AuthenticationSubject subject) : IPasswordResetMailer
+{
+    public Task SendAsync(PasswordResetLink link, CancellationToken cancellationToken)
+    {
+        if (link.Subject == subject) outbox.MailReset(login, link.Token);
+        return Task.CompletedTask;
+    }
+}
+
+internal sealed class ContractWriteRefusal
+{
+    private int _armed;
+
+    public void Arm() => Interlocked.Exchange(ref _armed, 1);
+
+    public bool Take() => Interlocked.Exchange(ref _armed, 0) == 1;
+}
+
+// A product row written with the password, as a participant does; armed, it refuses the write once.
+internal sealed class ContractRefusingParticipant(ContractWriteRefusal refusal) : IPasswordWriteParticipant<ContractContext>
+{
+    public Task OnWritingAsync(ContractContext context, PasswordWriteNotice write, CancellationToken cancellationToken) =>
+        refusal.Take() ? throw new InvalidOperationException("The product refused the password write.") : Task.CompletedTask;
+}
+
 // The product's own sign-up records: an address, its version (a change of address would bump it and so void the links
 // already mailed) and how often it was confirmed. The outbox stands in for the mail transport.
 internal sealed class ContractSignUps(string publicOrigin)
 {
     public const string Purpose = "contract.sign-up-confirmation";
     private readonly Lock _gate = new();
-    private readonly Dictionary<Guid, (string Email, long Version, int Confirmations)> _accounts = [];
+    private readonly Dictionary<Guid, (string Email, long Version, int Confirmations, int Passwords)> _accounts = [];
     private readonly Dictionary<string, string> _outbox = new(StringComparer.OrdinalIgnoreCase);
 
     public long Add(Guid userId, string email)
     {
         lock (_gate)
         {
-            _accounts[userId] = (email, 1, 0);
+            _accounts[userId] = (email, 1, 0, 0);
             return 1;
         }
     }
@@ -271,6 +379,31 @@ internal sealed class ContractSignUps(string publicOrigin)
         }
     }
 
+    public string Email(Guid userId)
+    {
+        lock (_gate)
+        {
+            return _accounts[userId].Email;
+        }
+    }
+
+    public void SetPassword(Guid userId)
+    {
+        lock (_gate)
+        {
+            var account = _accounts[userId];
+            _accounts[userId] = account with { Passwords = account.Passwords + 1 };
+        }
+    }
+
+    public int Passwords(Guid userId)
+    {
+        lock (_gate)
+        {
+            return _accounts.TryGetValue(userId, out var account) ? account.Passwords : 0;
+        }
+    }
+
     public int Confirmations(Guid userId)
     {
         lock (_gate)
@@ -284,6 +417,14 @@ internal sealed class ContractSignUps(string publicOrigin)
         lock (_gate)
         {
             _outbox[to] = $"Confirm your address: {publicOrigin}/confirm-email#token={token}";
+        }
+    }
+
+    public void MailReset(string to, string token)
+    {
+        lock (_gate)
+        {
+            _outbox[to] = $"Choose a new password: {publicOrigin}/reset-password#token={token}";
         }
     }
 
@@ -314,11 +455,11 @@ internal sealed class ShiftedClock : TimeProvider
         System.GetUtcNow().AddTicks(Interlocked.Read(ref _offsetTicks));
 }
 
-internal sealed class ContractAccounts(string login, AuthenticationSubject subject)
+internal sealed class ContractAccounts(IReadOnlyDictionary<string, AuthenticationSubject> logins)
     : IAuthenticationAccountResolver
 {
     public Task<AuthenticationSubject?> FindByLoginAsync(string value, CancellationToken cancellationToken) =>
-        Task.FromResult(string.Equals(value, login, StringComparison.OrdinalIgnoreCase) ? subject : null);
+        Task.FromResult(logins.TryGetValue(value, out AuthenticationSubject? found) ? found : null);
 }
 
 internal sealed class ContractFacts : IAuthenticationFactsSource
