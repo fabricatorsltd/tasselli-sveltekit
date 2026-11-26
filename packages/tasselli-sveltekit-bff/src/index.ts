@@ -29,6 +29,8 @@ export interface BffOptions<Product, State = unknown> extends Omit<TransportOpti
   csrf?: CsrfStrategy;
   onUnauthorized?: SessionOptions<Product, State>['onUnauthorized'];
   stateProduct?: SessionOptions<Product, State>['stateProduct'];
+  stateCheck?: SessionOptions<Product, State>['stateCheck'];
+  stateView?: SessionOptions<Product, State>['stateView'];
   preferredLocale?: SessionOptions<Product, State>['preferredLocale'];
   /** Headers between the browser and the BFF. Default `X-App-CSRF` and `X-App-Request-ID`. */
   clientHeaders?: { csrf?: string; requestId?: string };
@@ -58,7 +60,7 @@ export interface Bff<Product, State = unknown> {
 }
 
 export function createBff<Product = null, State = unknown>(options: BffOptions<Product, State>): Bff<Product, State> {
-  const { config, store, product, lifetimeMs, routes, providers, session: strategy, csrf, onUnauthorized, stateProduct, preferredLocale, clientHeaders, stepUp, returnTarget, ceremonies: table, oidc, receipts } = options;
+  const { config, store, product, lifetimeMs, routes, providers, session: strategy, csrf, onUnauthorized, stateProduct, stateCheck, stateView, preferredLocale, clientHeaders, stepUp, returnTarget, ceremonies: table, oidc, receipts } = options;
   if (typeof config !== 'function') throw new TypeError('createBff needs config, the config(event) function.');
   if (!store || typeof store.read !== 'function') throw new TypeError('createBff needs a context store.');
   const transport: Omit<TransportOptions, 'config' | 'routes'> = {
@@ -89,6 +91,8 @@ export function createBff<Product = null, State = unknown>(options: BffOptions<P
     csrf,
     onUnauthorized,
     stateProduct,
+    stateCheck,
+    stateView,
     preferredLocale,
     clientHeaders: { csrf: clientHeaders?.csrf },
   });

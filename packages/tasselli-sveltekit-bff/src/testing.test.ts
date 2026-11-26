@@ -141,7 +141,7 @@ test('session fixtures write Tasselli 0.29.0 wire shapes', async () => {
 
 type Notes = { mine: { userId: string; text: string }[]; theme: string | null };
 const notesView = (state: Notes, userId: string) => ({ mine: state.mine.filter((note) => note.userId === userId), theme: state.theme });
-const used: Notes = { mine: [{ userId: 'u1', text: 'first' }], theme: 'dark' };
+const used: Notes = { mine: [{ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 'first' }], theme: 'dark' };
 
 test('assertSignInIsolation accepts a product that drops unscoped state on sign-in', () => {
   const product = defineProductContext<Notes>({
@@ -149,7 +149,7 @@ test('assertSignInIsolation accepts a product that drops unscoped state on sign-
     validate: (value) => value as Notes,
     on: { signIn: (state) => ({ mine: state.mine, theme: null }), signOut: (state) => ({ mine: state.mine, theme: null }) },
   });
-  assertSignInIsolation(product, { state: used, firstUserId: 'u1', secondUserId: 'u2', view: notesView });
+  assertSignInIsolation(product, { state: used, firstUserId: '0f8fad5b-d9cb-469f-a165-70867728950e', secondUserId: '5d1c9a3e-7b2f-4e60-8a41-2c3d4e5f6a7b', view: notesView });
 });
 
 test('assertSignInIsolation catches unscoped state that survives a sign-in', () => {
@@ -158,13 +158,13 @@ test('assertSignInIsolation catches unscoped state that survives a sign-in', () 
     validate: (value) => value as Notes,
     on: { signIn: (state) => state, signOut: (state) => state },
   });
-  assert.throws(() => assertSignInIsolation(leaky, { state: used, firstUserId: 'u1', secondUserId: 'u2', view: notesView }), /u2 sees state of u1/);
+  assert.throws(() => assertSignInIsolation(leaky, { state: used, firstUserId: '0f8fad5b-d9cb-469f-a165-70867728950e', secondUserId: '5d1c9a3e-7b2f-4e60-8a41-2c3d4e5f6a7b', view: notesView }), /5d1c9a3e-7b2f-4e60-8a41-2c3d4e5f6a7b sees state of 0f8fad5b-d9cb-469f-a165-70867728950e/);
   const unfiltered = defineProductContext<Notes>({
     initial: () => ({ mine: [], theme: null }),
     validate: (value) => value as Notes,
     on: { signIn: (state) => ({ mine: state.mine, theme: null }) },
   });
-  assert.throws(() => assertSignInIsolation(unfiltered, { state: used, firstUserId: 'u1', secondUserId: 'u2', view: (state) => state }), /sees state of u1/);
+  assert.throws(() => assertSignInIsolation(unfiltered, { state: used, firstUserId: '0f8fad5b-d9cb-469f-a165-70867728950e', secondUserId: '5d1c9a3e-7b2f-4e60-8a41-2c3d4e5f6a7b', view: (state) => state }), /sees state of 0f8fad5b-d9cb-469f-a165-70867728950e/);
 });
 
 test('assertSignInIsolation also signs in without a user id, as a thin grant does', () => {
@@ -173,5 +173,5 @@ test('assertSignInIsolation also signs in without a user id, as a thin grant doe
     validate: (value) => value as Notes,
     on: { signIn: (state, info) => (info.userId ? { mine: state.mine, theme: null } : state) },
   });
-  assert.throws(() => assertSignInIsolation(trusting, { state: used, firstUserId: 'u1', secondUserId: 'u2', view: notesView }), /signIn without a user id/);
+  assert.throws(() => assertSignInIsolation(trusting, { state: used, firstUserId: '0f8fad5b-d9cb-469f-a165-70867728950e', secondUserId: '5d1c9a3e-7b2f-4e60-8a41-2c3d4e5f6a7b', view: notesView }), /signIn without a user id/);
 });

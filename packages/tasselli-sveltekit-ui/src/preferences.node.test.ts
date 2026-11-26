@@ -2,7 +2,7 @@ import { AccessibilityController, AccountPreferencesError, createAccessibilitySt
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccessibilityEditor, type PreferencesSnapshot } from './preferences.js';
 
-const owner = { userId: 'u1', sessionId: 's1' };
+const owner = { userId: '0f8fad5b-d9cb-469f-a165-70867728950e', sessionId: 's1' };
 const record = (overrides: AccessibilityOverrides = {}, revision = 1): AccessibilityRecord => ({ schemaVersion: 1, overrides, revision, updatedAt: null });
 
 function memory() {

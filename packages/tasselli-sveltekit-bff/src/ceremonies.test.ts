@@ -17,6 +17,7 @@ import {
   tasselliSessionGrant,
   tasselliSessionResponse,
   tasselliSuccessResponse,
+  tasselliTestUserId,
   memoryContextStore,
   requestEvent,
 } from './testing.ts';
@@ -191,7 +192,7 @@ test('a password login binds, signs in, rotates the token and answers the state'
   const before = csrf();
   const answer = await op('/login/password', { login: 'ada@example.com', password: 'correct horse' });
   assert.strictEqual(answer.status, 200);
-  assert.deepEqual(answer.body.value, { status: 'signedIn', userId: 'u1' });
+  assert.deepEqual(answer.body.value, { status: 'signedIn', userId: tasselliTestUserId });
   assert.strictEqual(answer.body.state.status, 'authenticated');
   assert.notStrictEqual(answer.body.state.csrf, before, 'the sign-in rotated the synchronizer token');
   assert.deepEqual(calls(), ['GET /auth/session/browser/context', 'POST /auth/identity/login/browser/password', 'GET /auth/identity/state']);
@@ -259,7 +260,7 @@ test('a login step never replaces a legacy login waiting for completeSession', a
     'GET /auth/session/browser/context': [contextAnswer()],
     'POST /auth/identity/login/browser/password': [new Response(null, { status: 503 })],
   });
-  const legacy = { userId: 'u1', proof: 'login-proof', requestId: 'q'.repeat(43), expiresAt: Date.now() + 60_000 };
+  const legacy = { userId: '0f8fad5b-d9cb-469f-a165-70867728950e', proof: 'login-proof', requestId: 'q'.repeat(43), expiresAt: Date.now() + 60_000 };
   await withContext((context) => void (context.loginRetry = { ...legacy }));
   await op('/login/password', { login: 'a', password: 'p' });
   const held = await withContext((context) => ({ retry: context.loginRetry, step: context.loginStep?.key }));

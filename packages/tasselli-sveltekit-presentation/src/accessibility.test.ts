@@ -110,8 +110,8 @@ function memoryStorage(failWrites = false) {
   return { storage, values };
 }
 
-const alice: AccessibilityOwner = { userId: 'u1', sessionId: 's1' };
-const bob: AccessibilityOwner = { userId: 'u2', sessionId: 's2' };
+const alice: AccessibilityOwner = { userId: '0f8fad5b-d9cb-469f-a165-70867728950e', sessionId: 's1' };
+const bob: AccessibilityOwner = { userId: '5d1c9a3e-7b2f-4e60-8a41-2c3d4e5f6a7b', sessionId: 's2' };
 
 test('the device copy round-trips and a corrupt value reads as absent', () => {
   const { storage, values } = memoryStorage();
@@ -147,7 +147,7 @@ test('account values are read back only for the owner that wrote them, and sign-
   assert.deepEqual([...values.keys()].sort(), ['shop.a11y.account.v1', 'shop.a11y.device-copy.v1', 'shop.a11y.account-source.v1', 'shop.a11y.device.v1', 'shop.a11y.draft.v1'].sort());
   assert.deepEqual(store.loadAccount(alice)?.overrides, { textScale: 150 });
   assert.isUndefined(store.loadAccount(bob));
-  assert.isUndefined(store.loadAccount({ userId: 'u1', sessionId: 'other' }), 'a new session is a new owner');
+  assert.isUndefined(store.loadAccount({ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', sessionId: 'other' }), 'a new session is a new owner');
   assert.isUndefined(store.loadDraft(bob));
   assert.isTrue(store.loadDeviceCopyChoice(alice));
   assert.isFalse(store.loadDeviceCopyChoice(bob));
@@ -269,45 +269,45 @@ test('the controller debounces saves, runs one at a time and only in account mod
   const clock = manualTimers();
   const controller = new AccessibilityController({ timers: clock.timers });
   const calls: string[] = [];
-  assert.isFalse(controller.schedule('u1', () => calls.push('early')), 'not bound yet');
-  controller.bind('u1', 'device');
-  assert.isFalse(controller.schedule('u1', () => calls.push('device')), 'device mode does not save to the account');
-  controller.bind('u1', 'account');
-  assert.isTrue(controller.schedule('u1', () => calls.push('first')));
-  assert.isTrue(controller.schedule('u1', () => calls.push('second')));
+  assert.isFalse(controller.schedule('0f8fad5b-d9cb-469f-a165-70867728950e', () => calls.push('early')), 'not bound yet');
+  controller.bind('0f8fad5b-d9cb-469f-a165-70867728950e', 'device');
+  assert.isFalse(controller.schedule('0f8fad5b-d9cb-469f-a165-70867728950e', () => calls.push('device')), 'device mode does not save to the account');
+  controller.bind('0f8fad5b-d9cb-469f-a165-70867728950e', 'account');
+  assert.isTrue(controller.schedule('0f8fad5b-d9cb-469f-a165-70867728950e', () => calls.push('first')));
+  assert.isTrue(controller.schedule('0f8fad5b-d9cb-469f-a165-70867728950e', () => calls.push('second')));
   assert.strictEqual(clock.pending.size, 1, 'a newer edit replaces the schedule');
   clock.fire();
   assert.deepEqual(calls, ['second']);
-  assert.isFalse(controller.schedule('u2', () => calls.push('other person')));
+  assert.isFalse(controller.schedule('5d1c9a3e-7b2f-4e60-8a41-2c3d4e5f6a7b', () => calls.push('other person')));
 
   let release!: () => void;
-  const running = controller.execute('u1', () => new Promise<string>((resolve) => (release = () => resolve('done'))));
-  assert.deepEqual(await controller.execute('u1', async () => 'again'), { accepted: false }, 'one save at a time');
+  const running = controller.execute('0f8fad5b-d9cb-469f-a165-70867728950e', () => new Promise<string>((resolve) => (release = () => resolve('done'))));
+  assert.deepEqual(await controller.execute('0f8fad5b-d9cb-469f-a165-70867728950e', async () => 'again'), { accepted: false }, 'one save at a time');
   release();
   assert.deepEqual(await running, { accepted: true, value: 'done' });
-  assert.deepEqual(await controller.execute('u1', async () => 'next'), { accepted: true, value: 'next' });
-  assert.deepEqual(await controller.execute('u2', async () => 'foreign'), { accepted: false });
+  assert.deepEqual(await controller.execute('0f8fad5b-d9cb-469f-a165-70867728950e', async () => 'next'), { accepted: true, value: 'next' });
+  assert.deepEqual(await controller.execute('5d1c9a3e-7b2f-4e60-8a41-2c3d4e5f6a7b', async () => 'foreign'), { accepted: false });
 });
 
 test('a save in flight is stale after a person or mode change, and its failure is swallowed', async () => {
   const controller = new AccessibilityController({ timers: manualTimers().timers });
-  controller.bind('u1', 'account');
+  controller.bind('0f8fad5b-d9cb-469f-a165-70867728950e', 'account');
   let release!: () => void;
-  const running = controller.execute('u1', () => new Promise<string>((resolve) => (release = () => resolve('late'))));
-  controller.bind('u2', 'account');
+  const running = controller.execute('0f8fad5b-d9cb-469f-a165-70867728950e', () => new Promise<string>((resolve) => (release = () => resolve('late'))));
+  controller.bind('5d1c9a3e-7b2f-4e60-8a41-2c3d4e5f6a7b', 'account');
   release();
   assert.deepEqual(await running, { accepted: false }, 'the answer never reaches the next person');
 
-  controller.bind('u1', 'account');
-  const failing = controller.execute('u1', async () => {
+  controller.bind('0f8fad5b-d9cb-469f-a165-70867728950e', 'account');
+  const failing = controller.execute('0f8fad5b-d9cb-469f-a165-70867728950e', async () => {
     throw new Error('network');
   });
   controller.setMode('device');
   assert.deepEqual(await failing, { accepted: false });
 
-  controller.bind('u1', 'account');
+  controller.bind('0f8fad5b-d9cb-469f-a165-70867728950e', 'account');
   let rejected: unknown;
-  await controller.execute('u1', async () => {
+  await controller.execute('0f8fad5b-d9cb-469f-a165-70867728950e', async () => {
     throw new Error('current failure');
   }).catch((error) => (rejected = error));
   assert.strictEqual((rejected as Error).message, 'current failure', 'a current failure reaches the caller');
@@ -316,15 +316,15 @@ test('a save in flight is stale after a person or mode change, and its failure i
 test('the controller maps an account read to what to do and ends everything on sign-out', () => {
   const clock = manualTimers();
   const controller = new AccessibilityController({ timers: clock.timers });
-  controller.bind('u1', 'account');
+  controller.bind('0f8fad5b-d9cb-469f-a165-70867728950e', 'account');
   assert.strictEqual(controller.accessStatus('ready'), 'ready');
   assert.strictEqual(controller.accessStatus('unavailable'), 'preserve');
-  controller.schedule('u1', () => assert.fail('must not run'));
+  controller.schedule('0f8fad5b-d9cb-469f-a165-70867728950e', () => assert.fail('must not run'));
   assert.strictEqual(controller.accessStatus('unauthenticated'), 'clear');
   clock.fire();
-  assert.isFalse(controller.schedule('u1', () => undefined), 'signed out means unbound');
-  controller.bind('u1', 'account');
-  controller.schedule('u1', () => assert.fail('must not run'));
+  assert.isFalse(controller.schedule('0f8fad5b-d9cb-469f-a165-70867728950e', () => undefined), 'signed out means unbound');
+  controller.bind('0f8fad5b-d9cb-469f-a165-70867728950e', 'account');
+  controller.schedule('0f8fad5b-d9cb-469f-a165-70867728950e', () => assert.fail('must not run'));
   controller.dispose();
   clock.fire();
 });

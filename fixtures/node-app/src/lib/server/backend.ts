@@ -27,7 +27,7 @@ function session(request: Request, path: string): Response | undefined {
   if (path === '/auth/identity/login/browser/email-link') return envelope({}, 202);
   if (path === '/auth/identity/login/browser/password') {
     const now = Date.now();
-    const grant = { status: 'signedIn', session: { id: '8f0c1e2a-0000-4000-8000-000000000001', userId: 'u1', authority: 'app', assurance: 1, authenticatedAt: new Date(now).toISOString(), absoluteExpiresAt: new Date(now + 86_400_000).toISOString() }, csrfToken: 'backend-csrf-2' };
+    const grant = { status: 'signedIn', session: { id: '8f0c1e2a-0000-4000-8000-000000000001', userId: '0f8fad5b-d9cb-469f-a165-70867728950e', authority: 'app', assurance: 1, authenticatedAt: new Date(now).toISOString(), absoluteExpiresAt: new Date(now + 86_400_000).toISOString() }, csrfToken: 'backend-csrf-2' };
     return envelope(grant, 200, [cookie('access', 'a1'), cookie('refresh', 'r1'), cookie('client', 'binding-2')]);
   }
   if (path === '/auth/identity/state') {
@@ -35,7 +35,7 @@ function session(request: Request, path: string): Response | undefined {
     const now = Date.now();
     return envelope({
       version: 2,
-      userId: 'u1',
+      userId: '0f8fad5b-d9cb-469f-a165-70867728950e',
       authority: 'app',
       session: { id: '8f0c1e2a-0000-4000-8000-000000000001', assurance: 'primary', authenticatedAt: new Date(now).toISOString(), absoluteExpiresAt: new Date(now + 86_400_000).toISOString(), restriction: null, elevation: null },
       degradedRecovery: false,

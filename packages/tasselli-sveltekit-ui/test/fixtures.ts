@@ -3,7 +3,7 @@ import type { CeremonyAnswer, CeremonyAuthState, CeremonyClient, CeremonyIdentit
 
 export function identity(overrides: Partial<CeremonyIdentity> = {}): CeremonyIdentity {
   return {
-    userId: 'u1',
+    userId: '0f8fad5b-d9cb-469f-a165-70867728950e',
     session: { id: 's1', assurance: 'primary' },
     degradedRecovery: false,
     factors: { password: true, totp: false, passkeys: 0, recoveryCodes: false },

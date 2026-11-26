@@ -109,9 +109,12 @@ export interface AuthIdentity<P = unknown> {
   product: P | null;
 }
 
-/** The BFF state (`<apiBase>/state`, and `state` of every operation answer). */
-export type AuthState<P = unknown> = (
-  | { status: 'authenticated'; identity: AuthIdentity<P> }
+/**
+ * The BFF state (`<apiBase>/state`, and `state` of every operation answer). `View` is the product's view of the
+ * checked snapshot (`stateView` of the BFF session), present only when the BFF projects one.
+ */
+export type AuthState<P = unknown, View = unknown> = (
+  | { status: 'authenticated'; identity: AuthIdentity<P>; view?: View }
   | { status: 'anonymous'; sessionError?: 'expired-or-revoked' }
   | { status: 'second-factor-required'; methods: SecondFactorMethod[]; expiresAt: number }
   | { status: 'unavailable'; error: { code: string; status: number; retryAt?: number } }
@@ -147,7 +150,7 @@ export interface Client {
   /** Reads the BFF session state from `<apiBase>/state`. */
   readState<T>(): Promise<T>;
   /** Reads the authentication state from `<apiBase>/state` and keeps its CSRF token for `operation`. */
-  state<P = unknown>(): Promise<AuthState<P>>;
+  state<P = unknown, View = unknown>(): Promise<AuthState<P, View>>;
   /**
    * A BFF operation at `<apiBase><path>` (`/login/password` posts to `/api/login/password`), with the kept CSRF token
    * (read from the state first when none is kept). The request id stays the same while the same call is retried after
@@ -202,8 +205,8 @@ export function createClient(options: ClientOptions = {}): Client {
 
   let csrf: string | undefined;
 
-  async function state<P>(): Promise<AuthState<P>> {
-    const value = await read<AuthState<P>>(`${apiBase}/state`);
+  async function state<P, View>(): Promise<AuthState<P, View>> {
+    const value = await read<AuthState<P, View>>(`${apiBase}/state`);
     if (!value || typeof value !== 'object' || typeof value.csrf !== 'string') throw new AppRequestError('Bff.InvalidResponse', 'bff', 200);
     csrf = value.csrf;
     return value;

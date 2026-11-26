@@ -170,12 +170,12 @@ test('calls for one browser run one after the other', async () => {
     layer.withContext(requestEvent({ cookies }), async (context) => {
       order.push('a-start');
       await new Promise((resolve) => setTimeout(resolve, 10));
-      context.product.mine.push({ userId: 'u1', text: 'a' });
+      context.product.mine.push({ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 'a' });
       order.push('a-end');
     }),
     layer.withContext(requestEvent({ cookies }), async (context) => {
       order.push('b-start');
-      context.product.mine.push({ userId: 'u1', text: 'b' });
+      context.product.mine.push({ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 'b' });
     }),
   ]);
   assert.deepEqual(order, ['a-start', 'a-end', 'b-start']);
@@ -213,9 +213,9 @@ test('a write that loses to another writer answers 409; a failing store answers 
 test('product state is validated and the identity hooks decide what survives', async () => {
   const { layer } = setup();
   const context = await layer.withContext(requestEvent(), async (opened) => opened);
-  context.product = { mine: [{ userId: 'u1', text: 'draft' }], theme: 'dark' };
+  context.product = { mine: [{ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 'draft' }], theme: 'dark' };
   layer.identityEvent(context, 'signOut');
-  assert.deepEqual(context.product, { mine: [{ userId: 'u1', text: 'draft' }], theme: null }, 'person-scoped drafts survive sign-out');
+  assert.deepEqual(context.product, { mine: [{ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 'draft' }], theme: null }, 'person-scoped drafts survive sign-out');
   context.product.theme = 'dark';
   layer.identityEvent(context, 'revokeAll');
   assert.deepEqual(context.product, { mine: [], theme: null }, 'an event without a hook resets the state');

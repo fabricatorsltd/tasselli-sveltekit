@@ -2,7 +2,7 @@
 import type { Page, Route } from '@playwright/test';
 
 export const identity = (overrides: Record<string, unknown> = {}) => ({
-  userId: 'u1',
+  userId: '0f8fad5b-d9cb-469f-a165-70867728950e',
   authority: 'app',
   session: { id: 's1', assurance: 'primary', authenticatedAt: '2026-01-01T00:00:00Z', absoluteExpiresAt: '2026-02-01T00:00:00Z', restriction: null, elevation: null },
   degradedRecovery: false,

@@ -3,7 +3,7 @@ import { defineBffConfig } from './config.ts';
 import { createContextLayer, defineProductContext, type ContextStore, type KitContext } from './context.ts';
 import { tasselliSession } from './csrf.ts';
 import { AppError } from './internal/app-error.ts';
-import { createSession, sealedContext, type SessionOptions } from './session.ts';
+import { createSession, parseAuthenticationState, sealedContext, type AuthenticationState, type SessionOptions } from './session.ts';
 import {
   fakeSend,
   tasselliAuthenticationState,
@@ -19,6 +19,7 @@ import {
   tasselliSessionInfo,
   tasselliSessionResponse,
   tasselliSuccessResponse,
+  tasselliTestUserId,
   memoryContextStore,
   requestEvent,
   type TestRequestEvent,
@@ -334,7 +335,7 @@ test('a revoked refresh ends the session: credentials dropped, sessionExpired, o
   });
   await run(async (context, event) => {
     signedInJar(context);
-    context.product = { mine: [{ userId: 'u1', text: 'kept' }], theme: 'dark' };
+    context.product = { mine: [{ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 'kept' }], theme: 'dark' };
     context.preferredLocale = 'de';
     context.elevatedUntil = Date.now() + 60_000;
     const error = await rejected(session.authenticatedUpstream(event, context, '/orders', { method: 'POST', body: {} }));
@@ -456,7 +457,7 @@ test('readState parses the authentication state, the product slot and the elevat
     const state = await session.readState(event, context);
     assert.strictEqual(state.status, 'authenticated');
     if (state.status !== 'authenticated') return;
-    assert.strictEqual(state.identity.userId, 'u1');
+    assert.strictEqual(state.identity.userId, tasselliTestUserId);
     assert.strictEqual(state.identity.session.assurance, 'primary');
     assert.deepEqual(state.identity.product, { locale: 'de', plan: 'x' });
     assert.notProperty(state.identity, 'tenants', 'tenants stay out of the Kit state');
@@ -501,7 +502,7 @@ test('without a session readState answers anonymous and applies noSession', asyn
   const { session, run, calls } = setup({ 'GET /auth/identity/state': [tasselliErrorResponse('Authentication.Unauthorized', { status: 401 })] });
   await run(async (context, event) => {
     accessOnlyJar(context);
-    context.product = { mine: [{ userId: 'u1', text: 't' }], theme: 'dark' };
+    context.product = { mine: [{ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 't' }], theme: 'dark' };
     context.preferredLocale = 'de';
     context.freshProof = Date.now() + 60_000;
     assert.deepEqual(await session.readState(event, context), { status: 'anonymous' });
@@ -564,7 +565,7 @@ test('currentAuth answers the signed-in person, or 401 and 429 errors', async ()
   });
   await run(async (context, event) => {
     accessOnlyJar(context);
-    assert.strictEqual((await session.currentAuth(event, context)).userId, 'u1');
+    assert.strictEqual((await session.currentAuth(event, context)).userId, tasselliTestUserId);
     const anonymous = await rejected(session.currentAuth(event, context));
     assert.deepEqual([anonymous.code, anonymous.status], ['Bff.SignInRequired', 401]);
     const limited = await rejected(session.currentAuth(event, context));
@@ -588,7 +589,7 @@ test('a signed-in login value rotates the context, clears the previous session s
     const csrf = await layer.csrfToken(event, context);
     signedInJar(context);
     context.loginStep = { key: 'k', requestId: 'r', expiresAt: Date.now() + 60_000 };
-    const result = await session.establishSession(event, context, tasselliLoginSignedIn({ csrfToken: 'csrf-login', session: { userId: 'u2' } }));
+    const result = await session.establishSession(event, context, tasselliLoginSignedIn({ csrfToken: 'csrf-login', session: { userId: '5d1c9a3e-7b2f-4e60-8a41-2c3d4e5f6a7b' } }));
     assert.notStrictEqual(await layer.csrfToken(event, context), csrf, 'a new synchronizer token');
     assert.isUndefined(context.loginStep);
     assert.strictEqual(context.backendCsrf, 'csrf-login');
@@ -600,7 +601,7 @@ test('a signed-in login value rotates the context, clears the previous session s
     assert.deepEqual(context.product, { mine: [], theme: null });
     return result;
   });
-  assert.deepEqual(outcome, { status: 'signedIn', userId: 'u2' });
+  assert.deepEqual(outcome, { status: 'signedIn', userId: '5d1c9a3e-7b2f-4e60-8a41-2c3d4e5f6a7b' });
   assert.notStrictEqual(browserId(), before, 'the browser moved to a new context id');
   assert.strictEqual(events.at(-1)!.cookieWrites.at(-1)!.name, '__Host-app-context');
 });
@@ -683,7 +684,7 @@ test('signOut logs out upstream, forgets the session and keeps only person-scope
   });
   await run(async (context, event) => {
     signedInJar(context);
-    context.product = { mine: [{ userId: 'u1', text: 't' }], theme: 'dark' };
+    context.product = { mine: [{ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 't' }], theme: 'dark' };
     context.authReturn = 'orders';
     context.pending = { kind: 'x', expiresAt: Date.now() + 60_000 };
     const csrf = await layer.csrfToken(event, context);
@@ -692,7 +693,7 @@ test('signOut logs out upstream, forgets the session and keeps only person-scope
     assert.isUndefined(context.backendCsrf);
     assert.isUndefined(context.authReturn);
     assert.isUndefined(context.pending);
-    assert.deepEqual(context.product, { mine: [{ userId: 'u1', text: 't' }], theme: null });
+    assert.deepEqual(context.product, { mine: [{ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 't' }], theme: null });
     assert.notStrictEqual(await layer.csrfToken(event, context), csrf);
   });
   assert.deepEqual(calls(), ['POST /auth/session/browser/logout']);
@@ -940,4 +941,156 @@ test('only a pending second factor stops the refresh of a lapsed session; a pend
     'GET /orders',
     'GET /auth/identity/state',
   ]);
+});
+
+// The value of GET /auth/identity/state as the real Tasselli 0.29.0 contract host answered it (AuthenticationStateV2,
+// System.Text.Json): Guids in lowercase "D", seven-digit-or-less fractions with an offset, password after product, no
+// actor member outside impersonation. The second carries an elevation window.
+const capturedState = {
+  version: 2,
+  userId: '0b7e6f2a-3c41-4d5e-9f60-1a2b3c4d5e6f',
+  authority: 'contract',
+  session: {
+    id: 'aab1394a-85d8-421c-898a-c3d3e23f39b9',
+    assurance: 'primary',
+    authenticatedAt: '2026-11-26T23:44:00.821557+00:00',
+    absoluteExpiresAt: '2026-12-26T23:44:01.029041+00:00',
+    restriction: null,
+    elevation: null,
+  },
+  degradedRecovery: false,
+  factors: { password: true, totp: false, passkeys: 0, recoveryCodes: false },
+  mfa: { required: false, setupRequired: false, enforceFrom: null, allowedFactors: ['totp', 'passkey'] },
+  loginMethods: ['password', 'externalProvider', 'emailLink'],
+  stepUp: { assurance: 'primary', methods: ['primary'] },
+  reauthentication: { password: true, providers: [] },
+  tenants: [],
+  tenantsTruncated: false,
+  product: null,
+  password: { changeRequired: false, policy: { minimumLength: 12, maximumLength: 128, minimumCharacterClasses: 0 } },
+};
+const capturedElevation = { assurance: 'primary', method: 'primary', expiresAt: '2026-11-26T23:51:31.229152+00:00' };
+const actorId = '5d1c9a3e-7b2f-4e60-8a41-2c3d4e5f6a7b';
+const withState = (patch: (state: Record<string, any>) => void) => {
+  const state = structuredClone(capturedState) as Record<string, any>;
+  patch(state);
+  return state;
+};
+
+test('the captured Tasselli 0.29 state parses with every member kept: subject, session, restriction, elevation, password, MFA', () => {
+  const plain = parseAuthenticationState(capturedState);
+  assert.strictEqual(plain.userId, '0b7e6f2a-3c41-4d5e-9f60-1a2b3c4d5e6f');
+  assert.strictEqual(plain.session.id, 'aab1394a-85d8-421c-898a-c3d3e23f39b9');
+  assert.deepEqual(plain.password, capturedState.password);
+  assert.deepEqual(plain.mfa, capturedState.mfa);
+  assert.notProperty(plain, 'actor', 'no actor member, no actor');
+  assert.notProperty(plain, 'tenants');
+  const elevated = parseAuthenticationState(withState((state) => (state.session.elevation = capturedElevation)));
+  assert.deepEqual(elevated.session.elevation, capturedElevation);
+  const restricted = parseAuthenticationState(
+    withState((state) => {
+      state.session.restriction = { kind: 'passwordChangeRequired', expiresAt: '2026-11-27T00:44:00+00:00' };
+      state.password.changeRequired = true;
+      state.mfa = { required: true, setupRequired: true, enforceFrom: '2026-12-01T00:00:00+00:00', allowedFactors: ['passkey'] };
+      state.actor = { userId: actorId };
+    }),
+  );
+  assert.deepEqual(restricted.session.restriction, { kind: 'passwordChangeRequired', expiresAt: '2026-11-27T00:44:00+00:00' });
+  assert.isTrue(restricted.password?.changeRequired);
+  assert.deepEqual(restricted.mfa, { required: true, setupRequired: true, enforceFrom: '2026-12-01T00:00:00+00:00', allowedFactors: ['passkey'] });
+  assert.deepEqual(restricted.actor, { userId: actorId });
+});
+
+test('a v1, malformed or non-canonical state is refused as a redacted 502', () => {
+  const refused: [string, unknown][] = [
+    ['version 1', withState((state) => (state.version = 1))],
+    ['no version', withState((state) => delete state.version)],
+    ['uppercase subject', withState((state) => (state.userId = state.userId.toUpperCase()))],
+    ['braced subject', withState((state) => (state.userId = `{${state.userId}}`))],
+    ['subject without dashes', withState((state) => (state.userId = state.userId.replaceAll('-', '')))],
+    ['free-text subject (version 1 style)', withState((state) => (state.userId = 'u1'))],
+    ['uppercase session id', withState((state) => (state.session.id = state.session.id.toUpperCase()))],
+    ['null actor', withState((state) => (state.actor = null))],
+    ['actor without a user', withState((state) => (state.actor = {}))],
+    ['uppercase actor', withState((state) => (state.actor = { userId: actorId.toUpperCase() }))],
+    ['actor as text', withState((state) => (state.actor = actorId))],
+    ['null password', withState((state) => (state.password = null))],
+    ['elevation without expiry', withState((state) => (state.session.elevation = { assurance: 'primary', method: 'primary' }))],
+    ['not an object', [capturedState]],
+  ];
+  for (const [label, value] of refused) {
+    let error: unknown;
+    try {
+      parseAuthenticationState(value);
+    } catch (caught) {
+      error = caught;
+    }
+    assert.instanceOf(error, AppError, label);
+    assert.deepEqual([(error as AppError).code, (error as AppError).status, (error as AppError).params], ['Bff.InvalidBackendResponse', 502, undefined], label);
+  }
+});
+
+type Profile = { profileId: string; locale: string; showProviders: boolean };
+const profileOf = (value: unknown) => (value && typeof value === 'object' && typeof (value as Profile).profileId === 'string' ? (value as Profile) : undefined);
+const sameProfile = (identity: AuthenticationState<Profile>) => identity.product?.profileId === identity.userId;
+const securityView = (identity: AuthenticationState<Profile>) => ({
+  factors: identity.mfa.allowedFactors,
+  providers: identity.product?.showProviders ? identity.reauthentication.providers : [],
+  securityReset: identity.session.restriction?.kind === 'passwordChangeRequired' || identity.password?.changeRequired === true,
+});
+
+test('the product checks the whole snapshot, chooses the locale from it and projects a view for the browser', async () => {
+  const product = { profileId: capturedState.userId, locale: 'de', showProviders: true };
+  const locales: unknown[] = [];
+  const { session, run } = setup(
+    { 'GET /auth/session/browser/context': [contextAnswer()], 'GET /auth/identity/state': [tasselliSuccessResponse(withState((state) => ((state.product = product), (state.password.changeRequired = true))))] },
+    {
+      stateProduct: profileOf as never,
+      stateCheck: sameProfile as never,
+      stateView: securityView as never,
+      preferredLocale: ((value: Profile | null, identity: AuthenticationState<Profile>) => (locales.push(identity.userId), value?.locale)) as never,
+    },
+  );
+  await run(async (context, event) => {
+    signedInJar(context);
+    const state = await session.readState(event, context);
+    assert.strictEqual(state.status, 'authenticated');
+    if (state.status !== 'authenticated') return;
+    assert.deepEqual(state.view, { factors: ['totp', 'passkey'], providers: [], securityReset: true });
+    assert.strictEqual(context.preferredLocale, 'de');
+    assert.deepEqual(locales, [capturedState.userId]);
+  });
+});
+
+test('a product profile of another subject, a refusing or throwing check and a throwing view never paint a signed-in state', async () => {
+  const other = { profileId: actorId, locale: 'en', showProviders: false };
+  const own = { profileId: capturedState.userId, locale: 'en', showProviders: false };
+  const cases: [string, Record<string, unknown>, Partial<SessionOptions<Drafts>>][] = [
+    ['mismatched product subject', withState((state) => (state.product = other)), { stateProduct: profileOf as never, stateCheck: sameProfile as never }],
+    ['check answers a truthy non-boolean', withState((state) => (state.product = own)), { stateProduct: profileOf as never, stateCheck: (() => 'yes') as never }],
+    ['check throws', withState((state) => (state.product = own)), { stateCheck: () => { throw new Error('profile store down'); } }],
+    ['view throws', withState((state) => (state.product = own)), { stateView: () => { throw new Error('bad view'); } }],
+  ];
+  for (const [label, value, options] of cases) {
+    const { session, run } = setup({ 'GET /auth/session/browser/context': [contextAnswer()], 'GET /auth/identity/state': [tasselliSuccessResponse(value)] }, options);
+    await run(async (context, event) => {
+      signedInJar(context);
+      const state = await session.readState(event, context);
+      assert.deepEqual(state, { status: 'unavailable', error: { code: 'Bff.InvalidBackendResponse', status: 502 } }, label);
+      assert.notInclude(JSON.stringify(state), 'profile store down', label);
+      await session.currentAuth(event, context).then(
+        () => assert.fail(`${label}: currentAuth answered a person`),
+        (error: AppError) => assert.strictEqual(error.status, 503, label),
+      );
+    });
+  }
+});
+
+test('without stateView the authenticated state carries no view member', async () => {
+  const { session, run } = setup({ 'GET /auth/session/browser/context': [contextAnswer()], 'GET /auth/identity/state': [tasselliSuccessResponse(capturedState)] });
+  await run(async (context, event) => {
+    signedInJar(context);
+    const state = await session.readState(event, context);
+    assert.deepEqual(Object.keys(state).sort(), ['identity', 'status']);
+  });
 });

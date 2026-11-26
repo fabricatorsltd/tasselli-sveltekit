@@ -130,14 +130,14 @@ await withServer(valid, async (base) => {
   assert.equal(link.json().state.status, 'anonymous');
   const login = await write('/api/login/password', { login: 'ada@example.com', password: 'correct horse' }, link.json().state.csrf);
   assert.equal(login.status, 200, login.body);
-  assert.deepEqual(login.json().value, { status: 'signedIn', userId: 'u1' });
+  assert.deepEqual(login.json().value, { status: 'signedIn', userId: '0f8fad5b-d9cb-469f-a165-70867728950e' });
   assert.equal(login.json().state.status, 'authenticated');
   assert.notEqual(login.json().state.csrf, state.json().csrf, 'the sign-in rotated the token');
   assert.doesNotMatch(login.body + JSON.stringify(login.headers), /backend-csrf|binding-|__Host-tasselli/, 'backend cookies and tokens stay in the BFF');
   cookie = (login.headers['set-cookie'] ?? []).find((line) => line.startsWith('__Host-app-context=')).split(';')[0];
   const signedIn = await get(base, '/api/state', { cookie });
   assert.equal(signedIn.json().status, 'authenticated');
-  assert.equal(signedIn.json().identity.userId, 'u1');
+  assert.equal(signedIn.json().identity.userId, '0f8fad5b-d9cb-469f-a165-70867728950e');
   // An emailed confirmation link: a scanner (no JavaScript) fetches the page twice. It gets the page, the link headers
   // and the no-script message, never a button or a token, and the backend is not called; the GET of the operation is
   // refused. The confirmation runs only on the POST, and the backend counts it as its first call.

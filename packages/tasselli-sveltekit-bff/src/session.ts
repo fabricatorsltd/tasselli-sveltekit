@@ -246,7 +246,11 @@ export interface SecondFactorPending {
   [member: string]: unknown;
 }
 
-/** The signed-in person as the authentication state (Tasselli state version 2) reports it, without tenants. */
+/**
+ * The signed-in person as the authentication state (Tasselli state version 2) reports it, without tenants. `userId`,
+ * `session.id` and `actor.userId` are the lowercase "D" text of a Guid, as Tasselli's `AuthenticationStateV2` writes
+ * them; `password` and `actor` are absent, never null, when Tasselli has none (`WhenWritingNull`).
+ */
 export interface AuthenticationState<P = unknown> {
   userId: string;
   authority: string;
@@ -272,7 +276,12 @@ export interface AuthenticationState<P = unknown> {
 }
 
 export type SessionState<P = unknown> =
-  | { status: 'authenticated'; identity: AuthenticationState<P> }
+  | {
+      status: 'authenticated';
+      identity: AuthenticationState<P>;
+      /** The product's view of the checked snapshot (`stateView`), when the session has one; sent to the browser. */
+      view?: unknown;
+    }
   | { status: 'anonymous'; sessionError?: 'expired-or-revoked' }
   | { status: 'second-factor-required'; methods: SecondFactorMethod[]; expiresAt: number }
   | { status: 'unavailable'; error: { code: string; status: number; retryAt?: number } };
@@ -282,6 +291,8 @@ export type LoginOutcome = { status: 'signedIn'; userId?: string } | { status: '
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const instantPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 const enumName = /^[a-z][A-Za-z0-9]{0,39}$/;
+// A Guid as System.Text.Json writes it: the "D" format, lowercase. Any other spelling is not Tasselli's answer.
+const guidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function text(value: unknown, max = 200): string {
   if (typeof value !== 'string' || !value || value.length > max) invalid();
@@ -312,6 +323,19 @@ function object(value: unknown): Record<string, unknown> {
   if (!isObject(value)) invalid();
   return value;
 }
+function guid(value: unknown): string {
+  if (typeof value !== 'string' || !guidPattern.test(value)) invalid();
+  return value;
+}
+
+/**
+ * Validates the value of `GET /auth/identity/state` (Tasselli 0.29, version 2) and returns the typed snapshot, the
+ * product slot unchecked. Anything else (version 1, a subject that is not a lowercase Guid, an actor that is null or
+ * malformed, a missing member of the wrong type) throws 502 `Bff.InvalidBackendResponse`, whose answer names no detail.
+ */
+export function parseAuthenticationState(value: unknown): AuthenticationState<unknown> {
+  return parseState(value);
+}
 
 function parseState(value: unknown): Omit<AuthenticationState, 'product'> & { product: unknown } {
   const state = object(value);
@@ -326,10 +350,10 @@ function parseState(value: unknown): Omit<AuthenticationState, 'product'> & { pr
   const password = state.password === undefined ? undefined : object(state.password);
   const policy = password ? object(password.policy) : undefined;
   return {
-    userId: text(state.userId),
+    userId: guid(state.userId),
     authority: text(state.authority),
     session: {
-      id: text(session.id),
+      id: guid(session.id),
       assurance: name(session.assurance),
       authenticatedAt: instant(session.authenticatedAt),
       absoluteExpiresAt: instant(session.absoluteExpiresAt),
@@ -350,7 +374,8 @@ function parseState(value: unknown): Omit<AuthenticationState, 'product'> & { pr
     loginMethods: list(state.loginMethods, name),
     stepUp: { assurance: name(stepUp.assurance), methods: list(stepUp.methods, name) },
     reauthentication: { password: flag(reauthentication.password), providers: list(reauthentication.providers, (item) => text(item, 64), 64) },
-    ...(state.actor === undefined ? {} : { actor: { userId: text(object(state.actor).userId) } }),
+    // Tasselli writes no actor outside an impersonation session; a null one is not its answer.
+    ...(state.actor === undefined ? {} : { actor: { userId: guid(object(state.actor).userId) } }),
     product: state.product ?? null,
   };
 }
@@ -381,10 +406,21 @@ export interface SessionOptions<Product, State = unknown> {
   /** Checks the `product` member of the authentication state; undefined rejects the answer (502). */
   stateProduct?: (value: unknown) => State | undefined;
   /**
-   * The person's saved language, read from the checked `product` of the state: a locale, null when unset, undefined
-   * when the backend reports none. A locale outside the configured ones counts as null.
+   * Checks the validated snapshot as a whole, the checked product included: for example that the product's profile
+   * belongs to `userId`, or that an `actor` is allowed. False or a throw rejects the answer (502), so nothing
+   * authenticated is painted from it.
    */
-  preferredLocale?: (product: State | null) => string | null | undefined;
+  stateCheck?: (identity: AuthenticationState<State>) => boolean;
+  /**
+   * The product's view of the checked snapshot (which factors and providers to offer, whether a security reset is due),
+   * sent to the browser as `view` of the authenticated state. Keep it to JSON values; a throw rejects the answer (502).
+   */
+  stateView?: (identity: AuthenticationState<State>) => unknown;
+  /**
+   * The person's saved language, read from the checked `product` of the state (and the whole snapshot): a locale, null
+   * when unset, undefined when the backend reports none. A locale outside the configured ones counts as null.
+   */
+  preferredLocale?: (product: State | null, identity: AuthenticationState<State>) => string | null | undefined;
   /** Headers between the browser and the BFF, as the presentation client sends them. `csrf` defaults to `X-App-CSRF`. */
   clientHeaders?: { csrf?: string };
 }
@@ -647,16 +683,23 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       }
     }
     const identity: AuthenticationState<State> = { ...parsed, product };
+    let view: unknown;
+    try {
+      if (options.stateCheck && options.stateCheck(identity) !== true) invalid();
+      if (options.stateView) view = options.stateView(identity);
+    } catch {
+      invalid();
+    }
     const window = identity.session.elevation ? Date.parse(identity.session.elevation.expiresAt) : undefined;
     if (window === undefined) delete context.elevatedUntil;
     else context.elevatedUntil = window;
     if (options.preferredLocale) {
-      const locale = options.preferredLocale(product);
+      const locale = options.preferredLocale(product, identity);
       const locales = options.transport.config(event).presentation.locales;
       if (locale === undefined) delete context.preferredLocale;
       else context.preferredLocale = typeof locale === 'string' && locales.includes(locale) ? locale : null;
     }
-    return { status: 'authenticated', identity };
+    return options.stateView ? { status: 'authenticated', identity, view } : { status: 'authenticated', identity };
   }
 
   function withoutSession(event: RequestEvent, context: KitContext<Product>): SessionState<State> {

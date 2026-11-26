@@ -46,18 +46,18 @@ test('a device value is read for anyone; a missing, malformed or invalid one rea
 test('a user value is stored with its owner and read back only for that owner', () => {
   const store = memory();
   assert.isFalse(writePref(lastTab, 'billing', undefined, store), 'no owner, no write');
-  assert.isTrue(writePref(lastTab, 'billing', 'u1', store));
-  assert.strictEqual(store.values.get('prefs:last-tab:v2'), '{"owner":"u1","value":"billing"}');
-  assert.strictEqual(readPref(lastTab, 'u1', store), 'billing');
-  assert.strictEqual(readPref(lastTab, 'u2', store), 'overview');
+  assert.isTrue(writePref(lastTab, 'billing', '0f8fad5b-d9cb-469f-a165-70867728950e', store));
+  assert.strictEqual(store.values.get('prefs:last-tab:v2'), '{"owner":"0f8fad5b-d9cb-469f-a165-70867728950e","value":"billing"}');
+  assert.strictEqual(readPref(lastTab, '0f8fad5b-d9cb-469f-a165-70867728950e', store), 'billing');
+  assert.strictEqual(readPref(lastTab, '5d1c9a3e-7b2f-4e60-8a41-2c3d4e5f6a7b', store), 'overview');
   assert.strictEqual(readPref(lastTab, undefined, store), 'overview');
 });
 
 test('sign-out removes every version of every user preference and keeps the device ones', () => {
   const store = memory();
   writePref(density, 'compact', undefined, store);
-  writePref(lastTab, 'billing', 'u1', store);
-  store.values.set('prefs:last-tab:v1', '{"owner":"u1","value":"old"}');
+  writePref(lastTab, 'billing', '0f8fad5b-d9cb-469f-a165-70867728950e', store);
+  store.values.set('prefs:last-tab:v1', '{"owner":"0f8fad5b-d9cb-469f-a165-70867728950e","value":"old"}');
   store.values.set('prefs:last-tab:vx', 'not a version');
   store.values.set('prefs:last-tabs:v1', 'another preference');
   store.values.set('unrelated', 'x');

@@ -198,6 +198,12 @@ export const tasselliContract = Object.freeze({
   }),
 });
 
+/**
+ * The subject of the fixtures: a Guid in the lowercase "D" text Tasselli 0.29 writes for `userId` (the example of its
+ * identity HTTP guide). The Kit refuses any other spelling of a subject.
+ */
+export const tasselliTestUserId = '0f8fad5b-d9cb-469f-a165-70867728950e';
+
 /** `Tasselli.Kernel.Common.ErrorType` (tasselli-dotnet `src/Tasselli.Kernel/Common/ErrorType.cs`), serialized as a number. */
 export const errorType = Object.freeze({
   Failure: 0,
@@ -386,7 +392,7 @@ export function tasselliSessionInfo(overrides: Record<string, unknown> = {}): Re
   const now = Date.now();
   return {
     id: '8f0c1e2a-0000-4000-8000-000000000001',
-    userId: 'u1',
+    userId: tasselliTestUserId,
     authority: 'app',
     assurance: 1,
     authenticatedAt: new Date(now).toISOString(),
@@ -425,7 +431,7 @@ export function tasselliAuthenticationState(overrides: Record<string, unknown> =
   const { session, ...rest } = overrides;
   return {
     version: 2,
-    userId: 'u1',
+    userId: tasselliTestUserId,
     authority: 'app',
     session: {
       id: '8f0c1e2a-0000-4000-8000-000000000001',
