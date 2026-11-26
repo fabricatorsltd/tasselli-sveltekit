@@ -225,7 +225,7 @@ malformed one throws `TypeError`.
 | `kind` | `login`, `start`, `write`, `read`, `oidc-begin`, `sign-out`, `revoke-all`, `revoke-others` |
 | `access` | `anonymous` (bound first, no session needed) or `session` (refreshes as `authenticatedUpstream` does) |
 | `method`, `path` | the upstream route; a `{name}` segment takes the field `name`, which needs a `pattern`; a DELETE sends no body |
-| `fields` | `field.text(max, { pattern, optional })`, `field.flag({ optional })`, `field.object(maxBytes, { optional })` |
+| `fields` | `field.text(max, { pattern, optional })`, `field.flag({ optional })`, `field.object(maxBytes, { optional })`, `field.password(maxBytes = 4096)` (a new password: over its JSON-encoded UTF-8 size it answers 422 `Bff.PasswordTooLong`; used by `/password-reset/complete`, `/password/change` and `emailConfirmation({ password })`) |
 | `requestId` | `step` or `once`, for login steps |
 | `continuation`, `holds`, `uses`, `consume` | the pending continuation; keep, send or spend a challenge |
 | `stepUp` | `proof` or `begin` (an enrollment whose completion sends none) |
@@ -279,6 +279,7 @@ with `/login/oidc/complete`. Add `providers.origins` to SvelteKit's `csrf.truste
 | `Bff.FlowExpired`, 409 | A second factor or an OIDC callback without its flow |
 | `Bff.ChallengeExpired`, 409 | A completion without its held challenge |
 | `Bff.ProviderUnavailable`, 409 | An OIDC begin for a provider the configuration does not enable |
+| `Bff.PasswordTooLong`, 422 | A `field.password()` over its size; `params.field` names it |
 | `Bff.InputTooLarge`, 413 | A body over 65536 bytes (32 KB for a callback) |
 | `Bff.JsonRequired`, 415 | A write that is not `application/json` |
 | `Bff.OidcCallbackRejected`, 502 | The callback answer was not a redirect to a local path (kept as `flowError`) |

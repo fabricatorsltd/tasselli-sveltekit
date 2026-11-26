@@ -66,18 +66,28 @@ await outbox.EnqueueAsync(ConfirmationMail.For(account.Email, $"https://app.exam
 // The route the BFF calls. Anonymous by design: the token is the credential.
 app.MapPost("/account/email-confirmation", async (Confirmation body, OneTimeIntentService intents, Accounts accounts) =>
 {
-    OneTimeIntentRedemption result = await intents.ConsumeAsync(
-        body.Token ?? "",
-        Purpose,
-        (subject, cancellationToken) => accounts.EmailVersionAsync(subject.UserId, cancellationToken)
+    // The same answer for every refusal: 400, a ResultEnvelope whose error.code is Authentication.InvalidProof.
+    IResult refused = Results.Json(
+        new { isSuccess = false, value = (object?)null, error = new { code = "Authentication.InvalidProof", description = "", type = 0 } },
+        statusCode: StatusCodes.Status400BadRequest
     );
+    OneTimeIntentRedemption result;
+    try
+    {
+        result = await intents.ConsumeAsync(
+            body.Token ?? "",
+            Purpose,
+            (subject, cancellationToken) => accounts.EmailVersionAsync(subject.UserId, cancellationToken)
+        );
+    }
+    catch (FormatException)
+    {
+        // Tasselli 0.29 throws for a token whose unused base64url bits are set; remove once the parser returns false.
+        return refused;
+    }
     if (result.Status != OneTimeIntentStatus.Redeemed || result.Intent is not { } intent)
     {
-        // The same answer for every status: 400, a ResultEnvelope whose error.code is Authentication.InvalidProof.
-        return Results.Json(
-            new { isSuccess = false, value = (object?)null, error = new { code = "Authentication.InvalidProof", description = "", type = 0 } },
-            statusCode: StatusCodes.Status400BadRequest
-        );
+        return refused;
     }
     // The link is spent from here on. If marking fails, the person asks for a new link; the intent stays consumed
     // without FinishedAt, which support tooling can list.
@@ -104,9 +114,9 @@ record Confirmation(string? Token);
   sanctioned pattern.
 - `RevokeForSubjectAsync` (since Tasselli 0.27.0) deletes only unconsumed intents of that purpose.
 - Purge expired intents from a background job (`IOneTimeIntentStore.PurgeAsync`), as for every one-time intent.
-- Tasselli 0.29's token parser throws on a token whose unused base64url bits are set, so `ConsumeAsync` turns such a
-  token into a 500. The Kit's `tasselliLinkToken` refuses it before it is sent; a backend called directly should catch
-  `FormatException` (what .NET 10's `Base64Url` throws there) around `ConsumeAsync` and answer the same 400.
+- Tasselli 0.29's token parser throws `FormatException` (from .NET 10's `Base64Url`) on a token whose unused base64url
+  bits are set, so a bare `ConsumeAsync` turns such a token into a 500. The sample catches it; keep the catch even
+  behind the Kit, whose `tasselliLinkToken` refuses such a token first, because the route can be called directly.
 
 ### The BFF entry
 
@@ -138,11 +148,17 @@ no backend. For a token of another shape, pass its pattern instead (`base64UrlTo
 
 ```ts
 // src/hooks.client.ts
+import { base } from '$app/paths';
 import { captureLinkToken } from '@fabricatorsltd/tasselli-sveltekit-ui/link';
 
 // SvelteKit awaits init before the router reads the address: page.url never holds the token.
-export const init = () => captureLinkToken({ paths: ['/confirm-email'] });
+export const init = () => captureLinkToken({ paths: [`${base}/confirm-email`] });
 ```
+
+A string in `paths` is the full path name as the browser shows it, `paths.base` included; a trailing slash on either
+side does not matter, so `trailingSlash: 'always'` works. For a prefix such as a locale, pass a function:
+`(path) => /^\/[a-z]{2}\/confirm-email\/?$/.test(path)`. A page the list does not name keeps its fragment, and the
+component then takes the token when it mounts.
 
 ```ts
 // src/routes/confirm-email/+page.server.ts

@@ -62,14 +62,18 @@ ceremonyTable({
 
 A 204 answers the state and no value. The product's route checks the password rule before it spends the link and
 answers 422 `Authentication.PasswordPolicy` for a refused password, so the person can try another one with the same
-link. The registration request, its mail and its templates are the product's.
+link. Its `ConsumeAsync` call catches `FormatException`, as in [the confirmation sample](email-confirmation.md#the-backend-route).
+
+The BFF refuses a new password over 4096 bytes once JSON-encoded (`field.password()`) with 422
+`Bff.PasswordTooLong` and `params.field`, before the backend: the body then always stays inside Tasselli's 8 KB limit,
+and `LinkPassword` keeps the link and points the field at the reason, as for a policy refusal. The registration request, its mail and its templates are the product's.
 
 ## How the page behaves
 
 | Answer | Outcome | What the page does |
 | --- | --- | --- |
 | success, 200 or 204 | `done` | Says the password is saved; both inputs are cleared; `onDone(value)` |
-| 422 `Authentication.PasswordPolicy` | stays `ready` | Says the password does not meet the rules, points the field at it, clears the password and keeps the token in memory for another try |
+| 422 `Authentication.PasswordPolicy`, 422 `Bff.PasswordTooLong` | stays `ready` | Says the password does not meet the rules, points the field at it, clears the password and keeps the token in memory for another try |
 | 409 `Authentication.PasswordWriteRefused` | `refused` | Both inputs cleared, no form: the link is spent and the old password unchanged; ask for new instructions |
 | 400 `Authentication.InvalidProof`, `Bff.InvalidInput` | `invalid` | Both inputs cleared, no form |
 | 409 `Bff.OutcomeUnknown`, `Bff.ResponseInterrupted` | `unknown` | Both inputs cleared, no form: the password may have changed; try signing in, else ask for new instructions |
