@@ -1094,3 +1094,27 @@ test('without stateView the authenticated state carries no view member', async (
     assert.deepEqual(Object.keys(state).sort(), ['identity', 'status']);
   });
 });
+
+test('a refused state clears what the last good one left: elevation window, saved language, proof freshness, held proof and enrollment', async () => {
+  const until = new Date(Date.now() + 120_000).toISOString();
+  const good = withState((state) => {
+    state.product = { profileId: state.userId, locale: 'de', showProviders: false };
+    state.session.elevation = { assurance: 'primary', method: 'primary', expiresAt: until };
+  });
+  const bad = withState((state) => (state.product = { profileId: actorId, locale: 'de', showProviders: false }));
+  const { session, run } = setup(
+    { 'GET /auth/session/browser/context': [contextAnswer()], 'GET /auth/identity/state': [tasselliSuccessResponse(good), tasselliSuccessResponse(bad)] },
+    { stateProduct: profileOf as never, stateCheck: sameProfile as never, preferredLocale: ((value: Profile | null) => value?.locale) as never },
+  );
+  await run(async (context, event) => {
+    signedInJar(context);
+    assert.strictEqual((await session.readState(event, context)).status, 'authenticated');
+    assert.strictEqual(context.elevatedUntil, Date.parse(until));
+    assert.strictEqual(context.preferredLocale, 'de');
+    context.freshProof = Date.now() + 60_000;
+    context.stepUp = { token: 'held-proof', expiresAt: Date.now() + 60_000 };
+    context.enrollment = { kind: 'totp', challengeId: 'c-1', expiresAt: Date.now() + 60_000 };
+    assert.strictEqual((await session.readState(event, context)).status, 'unavailable');
+    for (const name of ['elevatedUntil', 'preferredLocale', 'freshProof', 'stepUp', 'enrollment'] as const) assert.isUndefined(context[name], name);
+  });
+});

@@ -749,13 +749,20 @@ test('the real v2 state: a lowercase Guid subject, the product profile checked a
     assert.deepEqual({ status: refused.status, error: refused.error }, { status: 'unavailable', error: { code: 'Bff.InvalidBackendResponse', status: 502 } });
     assert.notProperty(refused, 'identity');
     assert.notInclude(JSON.stringify(refused), '00000000-0000-0000-0000-000000000000', 'the refused answer is not echoed');
-    // The state that rides on an operation's answer is the same refusal: no screen gets a person from it.
+    // Fail closed: while the product refuses the state, no signed-in ceremony reads or writes on the backend session,
+    // and its answer is the same redacted refusal, with no person in it.
     const read = await person.send(person.bff.operation('/factors'), { url: `${publicOrigin}/api/factors` });
     const answered = await read.json();
-    assert.equal(answered.state.status, 'unavailable');
-    assert.notProperty(answered.state, 'identity');
+    assert.deepEqual([read.status, answered.code], [502, 'Bff.InvalidBackendResponse']);
+    assert.notInclude(JSON.stringify(answered), state.identity.userId);
+    const change = await person.op('/password/change', { currentPassword: password, newPassword: `${password}-changed` });
+    assert.deepEqual([change.status, change.body.code], [502, 'Bff.InvalidBackendResponse']);
+    assert.notInclude(person.exchanges.join('\n'), '/auth/identity/factors');
+    assert.notInclude(person.exchanges.join('\n'), '/auth/identity/password');
   } finally {
     await toggle(false);
   }
   assert.equal((await person.state()).status, 'authenticated');
+  // The password did not change.
+  await browser().signIn();
 });

@@ -96,6 +96,15 @@ describe('SecurityPanel: what the person has', () => {
     expect(screen.queryByRole('button', { name: 'Add a passkey' })).toBeNull();
   });
 
+  it('lists nothing and offers no change while the state is refused', async () => {
+    const { client } = mount({ state: { status: 'unavailable', error: { code: 'Bff.InvalidBackendResponse', status: 502 }, csrf: 'csrf-1' }, factors: factorList });
+    await screen.findByRole('region', { name: 'Sign-in methods' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(client.reads).toEqual([]);
+    expect(screen.queryByText('Phone')).toBeNull();
+    expect(screen.queryAllByRole('button').map((button) => button.textContent?.trim())).toEqual([]);
+  });
+
   it('takes sections at the level the product asks for', async () => {
     mount({ panel: { headingLevel: 3 } });
     expect((await screen.findByRole('heading', { name: 'Sign-in methods' })).tagName).toBe('H3');

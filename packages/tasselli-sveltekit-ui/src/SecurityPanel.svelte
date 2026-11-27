@@ -86,6 +86,12 @@
       // The state the page was given stays; the factor list below reports its own failure.
     }
     factors = undefined;
+    // Without a person in the state (signed out, or a state the BFF refused) there is no list to read: the BFF would
+    // refuse it too.
+    if (current?.status !== 'authenticated') {
+      factors = null;
+      return;
+    }
     try {
       const answer = await api.get<{ value?: unknown }>(`${ui.apiBase}/factors`);
       factors = Array.isArray(answer?.value) ? (answer.value as SecurityFactor[]) : null;
@@ -326,7 +332,9 @@
       </dl>
     {/if}
 
-    {#if factors === undefined}
+    {#if !identity}
+      <!-- No person in the state: no list and no action. -->
+    {:else if factors === undefined}
       <p class="kit-security__text">{ui.t('kit.security.loading')}</p>
     {:else if factors === null}
       <p class="kit-security__text">{ui.t('kit.security.load_failed')}</p>

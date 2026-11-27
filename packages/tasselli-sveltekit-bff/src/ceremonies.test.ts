@@ -71,7 +71,7 @@ const settings = {
 const withoutProviders = defineBffConfig(() => settings, { sealedContext: true });
 const googleTable = () => ceremonyTable({ entries: { '/oidc/google/begin': oidcBegin({ provider: 'google', path: '/auth/oidc/google/begin' }) } });
 
-function setup(routes: Record<string, Handler[]>, options: { table?: CeremonyTable; config?: typeof config } = {}) {
+function setup(routes: Record<string, Handler[]>, options: { table?: CeremonyTable; config?: typeof config; stateCheck?: (identity: { userId: string; product: unknown }) => boolean } = {}) {
   const table = options.table ?? googleTable();
   const config = options.config ?? withGoogle;
   const store = memoryContextStore();
@@ -82,7 +82,7 @@ function setup(routes: Record<string, Handler[]>, options: { table?: CeremonyTab
     if (!next) throw new Error(`unexpected ${key}`);
     return typeof next === 'function' ? next(request) : next;
   });
-  const session = createSession({ layer, transport: { config, send: fake.send, routes: table.routes } });
+  const session = createSession({ layer, transport: { config, send: fake.send, routes: table.routes }, ...(options.stateCheck ? { stateCheck: options.stateCheck } : {}) });
   const elevation = createElevation({ session });
   const ceremonies = createCeremonies({ config, session, elevation, table, providers, oidc: { returnPath: '/login/oidc' } });
   let id: string | undefined;
@@ -1104,4 +1104,49 @@ test('a new password over 4096 encoded bytes is refused as too long, before the 
   assert.strictEqual(kept.status, 200, 'the same link still completes with a password that fits');
   const sent = await requests.at(-1)!.clone().text();
   assert.isBelow(new TextEncoder().encode(sent).byteLength, 8192);
+});
+
+test('with a product check, a refused state refuses every signed-in ceremony before its upstream call; sign-out still runs', async () => {
+  const { op, send, ceremonies, calls, withContext } = setup(
+    {
+      'GET /auth/identity/state': [stateAnswer(), stateAnswer(), stateAnswer(), stateAnswer(), stateAnswer()],
+      'POST /auth/session/browser/logout': [new Response(null, { status: 204 })],
+    },
+    { stateCheck: () => false },
+  );
+  await withContext((context) => signedIn(context));
+  const refused = { code: 'Bff.InvalidBackendResponse', source: 'bff', status: 502 };
+  const read = await send(ceremonies.operation('/factors'), { url: 'https://app.example/api/factors' });
+  const { traceId: _t1, ...readBody } = await read.json();
+  assert.deepEqual([read.status, readBody], [502, refused]);
+  for (const [path, body] of [['/password/change', { currentPassword: 'old one', newPassword: 'a new one' }], ['/factors/recovery-codes', {}], ['/session/revoke-others', {}], ['/step-up/totp', {}]] as const) {
+    const answer = await op(path, body);
+    const { traceId: _t, ...rest } = answer.body;
+    assert.deepEqual([answer.status, rest], [502, refused], path);
+  }
+  assert.deepEqual(new Set(calls()), new Set(['GET /auth/identity/state']), 'only the state was read');
+  // Leaving is always possible.
+  assert.strictEqual((await op('/session/sign-out', {})).status, 200);
+});
+
+test('with a product check, an accepted state lets the signed-in ceremony run as before', async () => {
+  const { send, ceremonies, calls, withContext } = setup(
+    {
+      'GET /auth/identity/state': [stateAnswer(), stateAnswer()],
+      'GET /auth/identity/factors': [tasselliSuccessResponse([])],
+    },
+    { stateCheck: (identity) => identity.userId === tasselliTestUserId },
+  );
+  await withContext((context) => signedIn(context));
+  const read = await send(ceremonies.operation('/factors'), { url: 'https://app.example/api/factors' });
+  assert.strictEqual(read.status, 200);
+  assert.deepEqual((await read.json()).value, []);
+  assert.deepEqual(calls(), ['GET /auth/identity/state', 'GET /auth/identity/factors', 'GET /auth/identity/state']);
+});
+
+test('without a product check the ceremonies read no extra state', async () => {
+  const { send, ceremonies, calls, withContext } = setup({ 'GET /auth/identity/factors': [tasselliSuccessResponse([])], 'GET /auth/identity/state': [stateAnswer()] });
+  await withContext((context) => signedIn(context));
+  assert.strictEqual((await send(ceremonies.operation('/factors'), { url: 'https://app.example/api/factors' })).status, 200);
+  assert.deepEqual(calls(), ['GET /auth/identity/factors', 'GET /auth/identity/state']);
 });

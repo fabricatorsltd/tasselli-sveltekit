@@ -810,6 +810,17 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return picked(answer, value.answer);
   }
 
+  // With a product check of the snapshot (`stateCheck`), a signed-in operation runs only while the state names a person:
+  // a refused or malformed state refuses the operation with the state's own answer, before any upstream call of it.
+  async function requirePerson(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry) {
+    if (value.access !== 'session' || !session.checksState) return;
+    const state = await session.readState(event, context);
+    if (state.status !== 'unavailable') return;
+    const wait = state.error.retryAt === undefined ? undefined : Math.min(300, Math.max(1, Math.ceil((state.error.retryAt - Date.now()) / 1000)));
+    if (state.error.status === 429) throw new AppError(state.error.code, 429, { source: 'backend', retryAfterSeconds: wait });
+    throw new AppError(state.error.code, state.error.status);
+  }
+
   function remember(context: KitContext<Product>, receipt: Receipt) {
     const kept = (context.receipts ?? []).filter((item) => item.expiresAt > Date.now() && item.id !== receipt.id);
     kept.push(receipt);
@@ -826,6 +837,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         const method = event.request.method;
         if (value.kind === 'read') {
           if (method !== 'GET') throw new AppError('Bff.MethodNotAllowed', 405);
+          await requirePerson(event, context, value);
           const answer = await execute(event, context, key, value, {}, '');
           return reply({ state: await readState(event, context), ...(answer === undefined ? {} : { value: answer }) });
         }
@@ -852,6 +864,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           throw error;
         }
         const digest = await digestOf(context, raw);
+        await requirePerson(event, context, value);
 
         const now = Date.now();
         const prior = (context.receipts ?? []).find((item) => item.id === id && item.expiresAt > now) as Receipt | undefined;

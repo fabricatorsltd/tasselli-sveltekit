@@ -431,6 +431,11 @@ export interface Session<Product, State = unknown> {
   readonly layer: ContextLayer<Product>;
   readonly transport: Transport;
   readonly strategy: SessionStrategy;
+  /**
+   * True when the product checks the snapshot (`stateCheck`). The ceremonies then read the state before every
+   * signed-in operation and refuse it, as the state is refused, when the state does not name a person.
+   */
+  readonly checksState: boolean;
   readonly csrf: CsrfStrategy;
   /** An upstream call carrying the backend session, and the CSRF token on writes; a CSRF rejection rebinds and retries once. */
   upstream<T = unknown>(event: RequestEvent, context: KitContext<Product>, path: string, options?: UpstreamOptions): Promise<UpstreamResult<T>>;
@@ -667,6 +672,22 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   }
 
   function authenticated(event: RequestEvent, context: KitContext<Product>, value: unknown): SessionState<State> {
+    try {
+      return checkedState(event, context, value);
+    } catch (error) {
+      // A refused snapshot leaves nothing of the last good one behind: no elevation window, no saved language, no
+      // proof freshness, no held step-up proof and no factor enrollment under way. Receipts stay: they answer a lost
+      // response once the state is good again, and the ceremonies refuse every signed-in replay meanwhile.
+      delete context.elevatedUntil;
+      delete context.preferredLocale;
+      delete context.freshProof;
+      delete context.stepUp;
+      delete context.enrollment;
+      throw error;
+    }
+  }
+
+  function checkedState(event: RequestEvent, context: KitContext<Product>, value: unknown): SessionState<State> {
     const parsed = parseState(value);
     let product: State | null = null;
     if (parsed.product !== null) {
@@ -813,6 +834,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     layer,
     transport,
     strategy,
+    checksState: options.stateCheck !== undefined,
     csrf,
     upstream: (event, context, path, request) => upstream(event, context, path, request),
     ensureBinding,
