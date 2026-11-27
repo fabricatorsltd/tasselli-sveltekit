@@ -90,6 +90,12 @@ export interface SessionStrategy {
 export interface SealedContextOptions {
   /** The Tasselli `CookiePrefix`. Defaults to `__Host-tasselli-`. */
   cookiePrefix?: string;
+  /**
+   * The cookies kept besides the five session cookies (access, refresh, client, context, continuation under the
+   * prefix, always kept): exact names, or anchored patterns (`^...$`). Defaults to `tasselliBridgeCookies`. Every kept
+   * cookie must meet the transport contract or the answer is refused (502); any other Set-Cookie is ignored.
+   */
+  cookies?: readonly (string | RegExp)[];
   /** Paths of the Tasselli session and identity routes; each defaults to the Tasselli route. */
   paths?: Partial<SessionPaths>;
 }
@@ -104,6 +110,19 @@ export const tasselliSessionPaths: Readonly<SessionPaths> = Object.freeze({
   elevate: '/auth/session/browser/elevate',
   state: '/auth/identity/state',
 });
+
+/**
+ * The bridge cookies Tasselli writes under fixed names whatever its prefix (`__Host-tasselli.oidc.*`,
+ * `__Host-tasselli.external.*`) and the ASP.NET Core correlation and nonce cookies, whose names end in a data-protected
+ * value. A product without external sign-in passes `cookies: []` to `sealedContext`.
+ */
+export const tasselliBridgeCookies: readonly RegExp[] = Object.freeze([
+  /^__Host-tasselli\.(?:oidc|external)\.[A-Za-z0-9_.-]{1,1024}$/,
+  /^\.AspNetCore\.(?:OpenIdConnect\.Nonce|Correlation)\.[A-Za-z0-9_.-]{1,1024}$/,
+]);
+
+// RFC 6265 cookie-name token.
+const cookieName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,1024}$/;
 
 const maxCookies = 40;
 const prefixPattern = /^__Host-[A-Za-z0-9_.]{1,40}-$/;
@@ -151,8 +170,9 @@ function parseSetCookie(line: string, now: number, allowed: (name: string) => bo
 
 /**
  * Keeps the Tasselli session cookies in the sealed context: the browser never sees them. Accepts access, refresh,
- * client, context and continuation, the OIDC and runtime bridge cookies (`__Host-tasselli.oidc.*`,
- * `__Host-tasselli.external.*`) and the ASP.NET Core correlation and nonce cookies; any other Set-Cookie is ignored.
+ * client, context and continuation, and the `cookies` set (by default the OIDC and runtime bridge cookies
+ * `__Host-tasselli.oidc.*`, `__Host-tasselli.external.*` and the ASP.NET Core correlation and nonce cookies); any
+ * other Set-Cookie is ignored.
  * Owns the `/auth/session/browser/*` routes and the authentication state route. Needs the context store settings
  * (`sealedContext: true` in the configuration).
  */
@@ -164,12 +184,19 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
     if (typeof path !== 'string' || !pathPattern.test(path) || path.includes('//')) throw new TypeError(`Session path ${key} must be an absolute path.`);
   }
   const names = { access: `${prefix}access`, refresh: `${prefix}refresh`, client: `${prefix}client`, context: `${prefix}context`, continuation: `${prefix}continuation` };
-  const fixed = new Set(Object.values(names));
-  // Tasselli writes the OIDC and external bridge cookies under fixed names, whatever its CookiePrefix.
-  const dotted = /^__Host-tasselli\.(?:oidc|external)\.[A-Za-z0-9_.-]{1,1024}$/;
-  // Nonce cookie names end in the data-protected nonce, a few hundred base64url characters.
-  const aspNet = /^\.AspNetCore\.(?:OpenIdConnect\.Nonce|Correlation)\.[A-Za-z0-9_.-]{1,1024}$/;
-  const allowed = (name: string) => fixed.has(name) || dotted.test(name) || aspNet.test(name);
+  const fixed = new Set<string>(Object.values(names));
+  const patterns: RegExp[] = [];
+  for (const entry of options.cookies ?? tasselliBridgeCookies) {
+    if (typeof entry === 'string') {
+      if (!cookieName.test(entry)) throw new TypeError(`"${entry}" is not a cookie name.`);
+      fixed.add(entry);
+    } else if (entry instanceof RegExp && entry.source.startsWith('^') && entry.source.endsWith('$') && !entry.global && !entry.sticky) {
+      patterns.push(entry);
+    } else {
+      throw new TypeError('An accepted cookie pattern must be anchored with ^ and $ and carry no g or y flag.');
+    }
+  }
+  const allowed = (name: string) => fixed.has(name) || patterns.some((pattern) => pattern.test(name));
   const exact = (path: string) => new RegExp(`^${escape(path)}$`);
   const routes: RouteMatcher[] = [
     { method: 'GET', path: exact(paths.context) },

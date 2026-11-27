@@ -1377,3 +1377,42 @@ test('a binding change is reported once its answer was accepted; a refresh or a 
     assert.strictEqual(context.cookies[`${prefix}client`]!.value, 'binding-2');
   });
 });
+
+test('the accepted cookie set is configurable; a kept cookie still meets the contract, and expiry and deletion apply', async () => {
+  assert.throws(() => sealedContext({ cookies: [/tasselli/] }), TypeError);
+  assert.throws(() => sealedContext({ cookies: [/^a$/g] }), TypeError);
+  assert.throws(() => sealedContext({ cookies: ['bad name'] }), TypeError);
+  const lines = [
+    tasselliCookie('__Host-tasselli.oidc.intent1', 'i'),
+    tasselliCookie('__Host-erp-device', 'd', { maxAge: 60 }),
+    tasselliCookie('__Host-erp-gone', 'g', { maxAge: 0 }),
+    tasselliCookie('__Host-erp-past', 'p', { expires: new Date(Date.now() - 1_000) }),
+  ];
+  const { session, run, requests } = setup(
+    {
+      'POST /orders': [
+        tasselliSessionResponse({}, { cookies: lines }),
+        tasselliSessionResponse({}, { cookies: [tasselliCookie('__Host-erp-device', 'd2', { domain: 'api.example' })] }),
+        tasselliSessionErrorResponse('Orders.Gone', { status: 410, cookies: [tasselliCookieDeletion('__Host-erp-device')] }),
+      ],
+      'GET /orders': [tasselliSessionResponse({}), tasselliSessionResponse({})],
+    },
+    { session: sealedContext({ cookies: ['__Host-erp-device', /^__Host-erp-(?:gone|past)$/] }) },
+  );
+  await run(async (context, event) => {
+    signedInJar(context);
+    await session.upstream(event, context, '/orders', { method: 'POST', body: {} });
+    assert.sameMembers(Object.keys(context.cookies), [`${prefix}access`, `${prefix}refresh`, `${prefix}client`, '__Host-erp-device'], 'the bridge default is replaced; Max-Age=0 and a past Expires delete');
+    assert.approximately(context.cookies['__Host-erp-device']!.expiresAt!, Date.now() + 60_000, 2_000);
+    // A recognized name with an invalid attribute is refused, and the jar stays as it was.
+    assert.strictEqual((await rejected(session.upstream(event, context, '/orders', { method: 'POST', body: {} }))).code, 'Bff.InvalidBackendResponse');
+    assert.strictEqual(context.cookies['__Host-erp-device']!.value, 'd');
+    await session.upstream(event, context, '/orders');
+    context.cookies['__Host-erp-device']!.expiresAt = Date.now() - 1;
+    await session.upstream(event, context, '/orders');
+    await rejected(session.upstream(event, context, '/orders', { method: 'POST', body: {} }));
+    assert.notProperty(context.cookies, '__Host-erp-device');
+  });
+  assert.include(requests[2]!.headers.get('cookie')!, '__Host-erp-device=d');
+  assert.notInclude(requests[3]!.headers.get('cookie')!, '__Host-erp-device', 'an expired cookie is not sent');
+});
