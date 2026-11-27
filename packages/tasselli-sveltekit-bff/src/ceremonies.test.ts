@@ -5,12 +5,13 @@ import { AppError } from './internal/app-error.ts';
 import type { RouteMatcher } from './transport.ts';
 import { createContextLayer, type KitContext } from './context.ts';
 import { createElevation } from './elevation.ts';
-import { google, providerRegistry } from './providers.ts';
+import { google, microsoft, providerRegistry } from './providers.ts';
 import { createSession } from './session.ts';
 import {
   fakeSend,
   tasselliAuthenticationState,
   tasselliCookie,
+  tasselliCookieDeletion,
   tasselliErrorResponse,
   tasselliGrantCookies,
   tasselliLoginSecondFactor,
@@ -74,7 +75,7 @@ const settings = {
 const withoutProviders = defineBffConfig(() => settings, { sealedContext: true });
 const googleTable = () => ceremonyTable({ entries: { '/oidc/google/begin': oidcBegin({ provider: 'google', path: '/auth/oidc/google/begin' }) } });
 
-function setup(routes: Record<string, Handler[]>, options: { table?: CeremonyTable; config?: typeof config; stateCheck?: (identity: { userId: string; product: unknown }) => boolean; stateProduct?: (value: unknown) => unknown; store?: ReturnType<typeof memoryContextStore>; routes?: RouteMatcher[]; shapeState?: () => { body: unknown } } = {}) {
+function setup(routes: Record<string, Handler[]>, options: { table?: CeremonyTable; config?: typeof config; stateCheck?: (identity: { userId: string; product: unknown }) => boolean; stateProduct?: (value: unknown) => unknown; store?: ReturnType<typeof memoryContextStore>; routes?: RouteMatcher[]; shapeState?: () => { body: unknown }; registry?: typeof providers } = {}) {
   const table = options.table ?? googleTable();
   const config = options.config ?? withGoogle;
   const store = options.store ?? memoryContextStore();
@@ -87,7 +88,7 @@ function setup(routes: Record<string, Handler[]>, options: { table?: CeremonyTab
   });
   const session = createSession({ layer, transport: { config, send: fake.send, routes: [...(options.routes ?? []), ...table.routes] }, ...(options.stateCheck ? { stateCheck: options.stateCheck } : {}), ...(options.stateProduct ? { stateProduct: options.stateProduct } : {}) });
   const elevation = createElevation({ session });
-  const ceremonies = createCeremonies({ config, session, elevation, table, providers, oidc: { returnPath: '/login/oidc' }, ...(options.shapeState ? { shapeState: options.shapeState } : {}) });
+  const ceremonies = createCeremonies({ config, session, elevation, table, providers: options.registry ?? providers, oidc: { returnPath: '/login/oidc' }, ...(options.shapeState ? { shapeState: options.shapeState } : {}) });
   let id: string | undefined;
   let csrf: string | undefined;
 
@@ -1506,4 +1507,70 @@ test('shapeState shapes a readable state and leaves an unavailable one in the Ki
   const unavailable = await (await send(ceremonies.getState, {})).json();
   assert.strictEqual(unavailable.status, 'unavailable');
   assert.notProperty(unavailable, 'shaped');
+});
+
+const bothProviders = defineBffConfig(() => ({ ...settings, providers: ['google', 'microsoft'] }), { sealedContext: true });
+const bothTable = () =>
+  ceremonyTable({
+    entries: {
+      '/oidc/google/begin': oidcBegin({ provider: 'google', path: '/auth/oidc/google/begin' }),
+      '/oidc/microsoft/begin': oidcBegin({ provider: 'microsoft', path: '/auth/oidc/microsoft/begin' }),
+    },
+  });
+const flowBegin = (provider: 'google' | 'microsoft', id: string) => {
+  const headers = new Headers({ 'content-type': 'application/json' });
+  // Distinct Set-Cookie lines, as the host writes them.
+  headers.append('set-cookie', tasselliCookie(`.AspNetCore.Correlation.${id}`, 'c', { path: '/' }));
+  headers.append('set-cookie', tasselliCookie(`__Host-tasselli.oidc.${id}`, 'i', { maxAge: 300 }));
+  return new Response(JSON.stringify({ authorizationUrl: provider === 'google' ? authorizeUrl : 'https://login.microsoftonline.com/t/oauth2/v2.0/authorize?state=m' }), { headers });
+};
+
+test('a second OIDC flow drops the first one\'s cookies, and a callback of the first finds no flow and calls nothing', async () => {
+  const { op, send, ceremonies, state, calls, withContext } = setup(
+    {
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /auth/oidc/google/begin': [flowBegin('google', 'g1')],
+      'POST /auth/oidc/microsoft/begin': [flowBegin('microsoft', 'm1')],
+      'GET /auth/oidc/callback/microsoft': [new Response(null, { status: 302, headers: { location: '/login/oidc', 'set-cookie': tasselliCookieDeletion('__Host-tasselli.oidc.m1') } })],
+    },
+    { table: bothTable(), config: bothProviders, registry: providerRegistry([google(), microsoft()]) },
+  );
+  await op('/oidc/google/begin');
+  assert.sameMembers(await withContext((context) => context.pending?.cookies as string[]), ['.AspNetCore.Correlation.g1', '__Host-tasselli.oidc.g1']);
+  await op('/oidc/microsoft/begin');
+  const jar = await withContext((context) => Object.keys(context.cookies));
+  assert.notInclude(jar, '.AspNetCore.Correlation.g1');
+  assert.notInclude(jar, '__Host-tasselli.oidc.g1');
+  assert.include(jar, '.AspNetCore.Correlation.m1');
+  const stale = await send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google?code=c&state=y' });
+  assert.strictEqual(stale.status, 303);
+  assert.strictEqual((await state()).flowError, 'Bff.FlowExpired');
+  assert.notInclude(calls(), 'GET /auth/oidc/callback/google');
+  await send(ceremonies.oidcCallback('microsoft'), { url: 'https://app.example/auth/oidc/callback/microsoft?code=c&state=m' });
+  assert.isUndefined((await state()).flowError);
+  const after = await withContext((context) => ({ pending: context.pending, names: Object.keys(context.cookies).filter((name) => !name.startsWith(prefix)) }));
+  assert.deepEqual(after, { pending: undefined, names: [] }, 'a finished flow leaves none of its cookies');
+  // A replayed callback of the finished flow reaches no backend.
+  await send(ceremonies.oidcCallback('microsoft'), { url: 'https://app.example/auth/oidc/callback/microsoft?code=c&state=m' });
+  assert.strictEqual((await state()).flowError, 'Bff.FlowExpired');
+  assert.strictEqual(calls().filter((call) => call.includes('/callback/')).length, 1);
+});
+
+test('a denied consent or a state mismatch keeps the flow for a retry or a cancel; cancel and expiry take its cookies', async () => {
+  const { op, send, ceremonies, state, csrf, withContext } = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/oidc/google/begin': [flowBegin('google', 'g1'), flowBegin('google', 'g2')],
+    'GET /auth/oidc/callback/google': [tasselliErrorResponse('Authentication.ExternalRejected', { status: 400 }), tasselliErrorResponse('Authentication.ExternalRejected', { status: 400 })],
+  });
+  await op('/oidc/google/begin');
+  await send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google?error=access_denied&state=y' });
+  assert.strictEqual((await state()).flowError, 'Authentication.ExternalRejected');
+  await send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google?code=c&state=forged' });
+  assert.strictEqual((await state()).flowError, 'Authentication.ExternalRejected');
+  assert.include(await withContext((context) => Object.keys(context.cookies)), '__Host-tasselli.oidc.g1', 'a request anyone can send does not end the flow');
+  await send(ceremonies.cancel, { method: 'POST', url: 'https://app.example/api/cancel', headers: { origin: 'https://app.example', 'x-app-csrf': csrf()! } });
+  assert.deepEqual(await withContext((context) => [context.pending, Object.keys(context.cookies).filter((name) => !name.startsWith(prefix))]), [undefined, []]);
+  await op('/oidc/google/begin');
+  await withContext((context) => void (context.pending!.expiresAt = Date.now() - 1));
+  assert.deepEqual(await withContext((context) => [context.pending, Object.keys(context.cookies).filter((name) => !name.startsWith(prefix))]), [undefined, []]);
 });

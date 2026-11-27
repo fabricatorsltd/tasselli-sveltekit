@@ -294,8 +294,11 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   function expire(context: KitContext<Product>) {
     const now = Date.now();
     for (const field of ['pending', 'enrollment', 'stepUp', 'loginRetry', 'loginStep'] as const) {
-      const value = context[field] as { expiresAt?: number } | undefined;
-      if (value && (value.expiresAt ?? 0) <= now) delete context[field];
+      const value = context[field] as { expiresAt?: number; cookies?: unknown } | undefined;
+      if (!value || (value.expiresAt ?? 0) > now) continue;
+      // An expired flow takes the backend cookies it set with it (an OIDC flow's correlation and intent cookies).
+      if (field === 'pending' && Array.isArray(value.cookies)) for (const name of value.cookies) if (typeof name === 'string') delete context.cookies[name];
+      delete context[field];
     }
     if (context.authReturnExpiresAt !== undefined && context.authReturnExpiresAt <= now) {
       delete context.authReturn;

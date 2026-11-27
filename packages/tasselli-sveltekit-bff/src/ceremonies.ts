@@ -6,7 +6,7 @@ import { hmacSha256, randomToken } from './internal/crypto.ts';
 import type { BffConfig } from './internal/settings.ts';
 import { linkPageHeaders, tasselliLinkToken } from './links.ts';
 import type { ProviderRegistry } from './providers.ts';
-import { envelopeValue, type AuthenticationState, type SecondFactorPending, type Session, type SessionState } from './session.ts';
+import { envelopeValue, tasselliBridgeCookies, type AuthenticationState, type SecondFactorPending, type Session, type SessionState } from './session.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 import { errorResponse, type HttpMethod, type RouteMatcher, type UpstreamOptions, type UpstreamResult } from './transport.ts';
 
@@ -735,6 +735,13 @@ function projected(value: CeremonyEntry, answer: unknown): unknown {
   }
 }
 
+// The bridge cookies an OIDC flow's begin answer set, kept with the flow so they leave with it.
+function dropFlowCookies(context: KitContext<unknown>) {
+  const pending = context.pending;
+  if (pending?.kind !== 'oidc' || !Array.isArray(pending.cookies)) return;
+  for (const name of pending.cookies) if (typeof name === 'string') delete context.cookies[name];
+}
+
 function logUnexpected(event: RequestEvent, what: string, error: unknown) {
   if (error instanceof AppError) return;
   const traceId = visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown';
@@ -842,13 +849,19 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   async function oidcStart(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry): Promise<unknown> {
     const provider = value.provider!;
     if (!options.config(event).providers.includes(provider)) throw new AppError('Bff.ProviderUnavailable', 409);
+    // A new flow ends the one in progress, its correlation, nonce and intent cookies included: two flows never share
+    // the jar, so a callback of the old one finds neither its flow nor its cookies.
+    dropFlowCookies(context);
     if (value.access === 'anonymous') {
       delete context.pending;
       delete context.loginRetry;
       delete context.loginStep;
-    }
+      await session.ensureBinding(event, context);
+    } else if (context.pending?.kind === 'oidc') delete context.pending;
     delete context.flowError;
+    const before = new Set(Object.keys(context.cookies));
     const result = await call(event, context, value, value.path, {});
+    const flowCookies = Object.keys(context.cookies).filter((name) => !before.has(name) && tasselliBridgeCookies.some((pattern) => pattern.test(name)));
     let url: unknown;
     if (result.status >= 300) url = result.location;
     else if (result.status === 200 && isObject(result.data)) {
@@ -862,7 +875,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     } catch {
       invalid();
     }
-    context.pending = { kind: 'oidc', provider, navigation, expiresAt: Date.now() + 5 * 60_000 };
+    context.pending = { kind: 'oidc', provider, navigation, cookies: flowCookies, expiresAt: Date.now() + 5 * 60_000 };
     return { navigate: navigatePath };
   }
 
@@ -1100,6 +1113,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     respond(event, 'Cancel', async (context) => {
       if (event.request.method !== 'POST') throw new AppError('Bff.MethodNotAllowed', 405);
       session.admitWrite(event, context);
+      dropFlowCookies(context);
       for (const name of ['pending', 'enrollment', 'stepUp', 'loginRetry', 'loginStep', 'flowError'] as const) delete context[name];
       await layer.checkpoint(event, context);
       return reply({ state: await readState(event, context) });
@@ -1171,6 +1185,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
               }
             }
             if (!local) throw new AppError('Bff.OidcCallbackRejected', 502);
+            dropFlowCookies(context);
             delete context.pending;
             delete context.flowError;
           } catch (error) {
