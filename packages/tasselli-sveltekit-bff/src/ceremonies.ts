@@ -176,13 +176,14 @@ export type OidcPurpose = 'login' | 'link' | 'reauthenticate';
 
 /**
  * How the last OIDC flow ended, read once by the return page through the state: `completed` (the backend accepted
- * the callback and, for a link or a reauthentication, finished it), `rejected` (the backend refused it; `code` says
- * how) or `expired` (no flow of this provider was in progress, so nothing was sent).
+ * the callback and, for a link or a reauthentication, finished it) or `rejected` (the backend refused it; `code` says
+ * how). Only a callback of the flow in progress sets it: a callback without one (a cross-site GET anyone can send)
+ * leaves no outcome, so none can be forged.
  */
 export interface OidcOutcome {
   provider: string;
   purpose?: OidcPurpose;
-  outcome: 'completed' | 'rejected' | 'expired';
+  outcome: 'completed' | 'rejected';
   code?: string;
 }
 
@@ -1269,7 +1270,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
             // The flow stays pending until it expires: a request anyone can send (a cross-site GET) must not end it.
             logUnexpected(event, 'OIDC callback', error);
             const code = error instanceof AppError ? error.code : 'Bff.OidcCallbackRejected';
-            settle(code === 'Bff.FlowExpired' ? 'expired' : 'rejected', code);
+            // Without its flow nothing was sent and nothing ended: no outcome, so a forged callback cannot show one.
+            if (purpose !== undefined) settle('rejected', code);
             // The login page reads flowError; a link or a reauthentication reports through its own outcome only.
             if (purpose === undefined || purpose === 'login') context.flowError = code;
           }

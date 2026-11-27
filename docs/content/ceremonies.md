@@ -334,10 +334,12 @@ flow lands on `oidc.returnPath`.
 | `reauthenticate` (`access: 'session'`) | an `OidcLoginContext` with `OidcLoginPurpose.Reauthenticate` and its `Reauthentication` binding, on a provider with `SupportsReauthentication` | the product's `IOidcReauthenticationAuthority.CompleteAsync`, during the callback, after Tasselli checked the fresh `auth_time` and the expected identity | the product's own route reads what its authority recorded |
 
 The flow's outcome reaches its return page once, as `oidc` of the next `getState` answer:
-`{ provider, purpose, outcome: 'completed' | 'rejected' | 'expired', code? }`. `completed` means the backend accepted
+`{ provider, purpose, outcome: 'completed' | 'rejected', code? }`. `completed` means the backend accepted
 the callback and, for a link or a reauthentication, the product's completion ran without error. `rejected` carries the
-backend's code (a product completion that throws answers `Authentication.ExternalRejected`). `expired` means no flow
-of that provider was in progress, so nothing was sent. A login failure is also kept as `flowError`, as before; a link
+backend's code (a product completion that throws answers `Authentication.ExternalRejected`). A callback without its
+flow sets no outcome: it is a request anyone can send cross-site, nothing reached the backend, and so nothing can be
+forged into the next state. It still sets `flowError` to `Bff.FlowExpired`, as before; render that neutrally (start
+again), never as a security event. A login failure is also kept as `flowError`, as before; a link
 or reauthentication failure is not, so the login page never reads it. The outcome lives at most 5 minutes.
 
 The reauthentication result path: the Kit never sees a proof or an elevation from the provider. The product's

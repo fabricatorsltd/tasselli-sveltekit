@@ -1658,7 +1658,7 @@ test('a link flow reports its own outcome once, and its failure never reaches th
   assert.notProperty(failed, 'flowError', 'the login page reads nothing of a failed link');
 });
 
-test('a login flow keeps flowError and adds its outcome; a callback without a flow is expired', async () => {
+test('a login flow keeps flowError and adds its outcome; a callback without a flow leaves no outcome', async () => {
   const { op, send, ceremonies } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],
     'POST /auth/oidc/google/begin': [flowBegin('google', 'g1')],
@@ -1671,6 +1671,6 @@ test('a login flow keeps flowError and adds its outcome; a callback without a fl
   assert.deepEqual([failed.flowError, failed.oidc], ['Authentication.ExternalRejected', { provider: 'google', purpose: 'login', outcome: 'rejected', code: 'Authentication.ExternalRejected' }]);
   const { send: other, ceremonies: second } = setup({});
   await other(second.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google?code=c&state=y' });
-  assert.deepEqual((await (await other(second.getState, {})).json()).oidc, { provider: 'google', outcome: 'expired', code: 'Bff.FlowExpired' });
+  assert.notProperty(await (await other(second.getState, {})).json(), 'oidc', 'a forged callback cannot set an outcome');
   assert.throws(() => ceremonyTable({ entries: { '/oidc/x/link': oidcBegin({ provider: 'google', path: '/x', purpose: 'link' }) } }), TypeError, /session/);
 });
