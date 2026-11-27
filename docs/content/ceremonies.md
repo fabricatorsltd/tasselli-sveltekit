@@ -113,6 +113,12 @@ guesses), and lives 10 minutes (at most 32 per browser; `receipts: { lifetimeMs,
   state instead of repeating it. The presentation client keeps the request id after a 5xx, so a retried login runs
   its step again and another write answers `Bff.OutcomeUnknown` once; after that 409 the client starts a new call,
   which runs the write again only because the person asked for it.
+- A product write whose upstream route is certified idempotent (`retry: 'idempotent'`) runs again instead: the BFF
+  sends the same Kit-random key in the idempotency header (`Idempotency-Key`), stored with the unknown receipt before
+  the first send, and only from the binding it was first sent from (else 409 `Bff.BindingChanged`). The key is never
+  derived from the browser's request id. Tasselli 0.29 has no idempotency handling on its own identity routes, so only
+  product routes that honour the key can be certified; the replay-safe Tasselli routes are the ones that take a
+  `requestId` (login steps, refresh, session login), which the Kit already repeats with their held id.
 - A refusal below 500 removes the receipt, so the same id can run again.
 - A success keeps the answer and the digest of the backend binding. A retry replays it without calling the backend;
   for a signed-in operation only while the person is still signed in (else 401 `Bff.SignInRequired`) and on the same
@@ -128,6 +134,17 @@ guesses), and lives 10 minutes (at most 32 per browser; `receipts: { lifetimeMs,
 after a ceremony start (a challenge, an enrollment begin, an OIDC begin). `value` carries only what the browser
 needs: never a proof, a continuation, a challenge id, a backend CSRF token or a cookie. Errors are the Kit envelope
 of [`errorResponse`](transport.md#errors).
+
+A product adopts its own shape per operation with `shape`, and for `getState` with `createCeremonies({ shapeState })`
+(`createBff` passes the ceremony options through). A shaper is a pure function of `{ state, value, replayed,
+requestId }` that returns `{ status, body }`:
+
+- it runs only on success, so an error always answers the Kit's error body and can never become a success;
+- `status` must be 2xx (200 by default); 204 and 205 carry no body; anything else answers 500;
+- it never sees an upstream header;
+- `replayed` (a replay from a receipt) and `requestId` reach the browser only when the product puts them in `body`.
+
+The Kit's own components and presentation client read the default shape, so an operation they call keeps it.
 
 ## The Tasselli table
 
@@ -222,7 +239,7 @@ malformed one throws `TypeError`.
 
 | Member | Meaning |
 | --- | --- |
-| `kind` | `login`, `start`, `write`, `read`, `oidc-begin`, `sign-out`, `revoke-all`, `revoke-others` |
+| `kind` | `login`, `start`, `write`, `read`, `oidc-begin`, `sign-out`, `revoke-all`, `revoke-others`, `refresh` |
 | `access` | `anonymous` (bound first, no session needed) or `session` (refreshes as `authenticatedUpstream` does) |
 | `method`, `path` | the upstream route; a `{name}` segment takes the field `name`, which needs a `pattern`; a DELETE sends no body |
 | `fields` | `field.text(max, { pattern, optional })`, `field.flag({ optional })`, `field.object(maxBytes, { optional })`, `field.password(maxBytes = 4096)` (a new password: over its JSON-encoded UTF-8 size it answers 422 `Bff.PasswordTooLong`; used by `/password-reset/complete`, `/password/change` and `emailConfirmation({ password })`) |
@@ -231,6 +248,21 @@ malformed one throws `TypeError`.
 | `stepUp` | `proof` or `begin` (an enrollment whose completion sends none) |
 | `proof`, `oneTime`, `answer`, `envelope` | the answer is a proof to hold; a one-time answer; the members passed as `value` (or `'value'`); a result envelope (default) |
 | `refusal` | a `write` whose refusals must read the same: every upstream 400, 409, 410 or 422, and a field that fails its pattern, answer this code with status 400 and no params; 401, 403, 404, 429 and 5xx pass unchanged, and so do `Authentication.Conflict`, `Authentication.PasswordWriteRefused` and `Authentication.PasswordPolicy` |
+| `methods` | the browser methods of a write (`POST`, `PUT`, `PATCH`, `DELETE`); defaults to POST and the upstream method, which may be `PUT` or `PATCH` too |
+| `input` | the product's input adapter: checked fields (path parameters excluded) to the upstream body, for example `({ response }) => ({ code: response })`. The Kit adds `requestId`, `continuation` and `challengeId` after it and refuses a body that names them; an `AppError` it throws answers as it is, any other throw 400 `Bff.InvalidInput` |
+| `output` | the product's output adapter: what `answer` lets through (the whole answer without `answer`) to the browser `value`; not for login steps, proofs or OIDC begins; a throw answers 502. A one-time answer stays unstored |
+| `retry` | `idempotent`: the upstream route answers a repeated idempotency key with its first outcome ([receipts](#receipts)); not with `oneTime`, `proof`, `stepUp`, `uses` or DELETE |
+| `restrictions` | the restricted sessions a signed-in operation may run in: `setupRequired`, `enrollmentOnly`, `passwordChangeRequired`, `recovery` (signed in with a recovery code). Any other restriction answers 403 `Bff.SessionRestricted` with `params.restriction`; unset, the backend decides |
+| `allow` | the product's policy, from the checked state; anything but `true`, or a throw, answers 403 `Bff.OperationRefused` |
+| `endsSession` | `securityResetFinished`: after the backend's success, and only then, the session ends as `endSession(..., 'securityResetFinished')` does (credentials, CSRF token and flow state dropped, the product hook run, the context rotated) |
+| `shape` | the product's [shape](#answers) of the success answer |
+
+`restrictions`, `allow` and the `stateCheck` gate share one state read before the upstream call. The `refresh` kind
+is the explicit renewal: `{ kind: 'refresh', access: 'session', method: 'POST', path: '', fields: {} }` refreshes with
+its held request id, and a refusal ends the session with 401 `Bff.SessionExpired`.
+
+`aliases` serves an entry under a product operation path: `ceremonyTable({ aliases: { '/account/password':
+'/password/change' } })`. An alias is an operation of its own, with its own receipts.
 
 `emailConfirmation({ path, token?, password?, answer? })` is the entry for a product route that redeems an emailed
 link, under the operation `emailConfirmationOperation` (`/email-confirmation/complete`) or any other: an anonymous
@@ -270,7 +302,9 @@ with `/login/oidc/complete`. Add `providers.origins` to SvelteKit's `csrf.truste
 | --- | --- |
 | `Bff.InvalidInput`, 400 | Not a JSON object, an unknown field, a field of the wrong type or size |
 | `Bff.InvalidRequestId`, 400 | `X-App-Request-ID` missing or malformed |
-| `Bff.SignInRequired`, 401 | A replay of a signed-in operation without a session |
+| `Bff.SignInRequired`, 401 | A replay of a signed-in operation without a session; a restricted or policy-checked operation without one |
+| `Bff.SessionRestricted`, 403 | A restricted session the entry's `restrictions` do not list |
+| `Bff.OperationRefused`, 403 | The entry's `allow` refused |
 | `Bff.MethodNotAllowed`, 405 | A method the operation does not take |
 | `Bff.RequestConflict`, 409 | A request id reused with another path or body |
 | `Bff.OutcomeUnknown`, 409 | A retry of a write whose outcome is unknown |

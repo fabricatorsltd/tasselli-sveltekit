@@ -165,6 +165,15 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   with `tasselliBridgeCookies` as the default set.
 - `/context`: `namespacedStore(store, namespace)`, and per-module field lists `kitContextFields`,
   `sessionContextFields`, `csrfContextFields`, `elevationContextFields`, `ceremonyContextFields`.
+- `/session`: the ceremony gate also runs when only `stateProduct` checks the state. A throwing `onBindingChange` is
+  logged and the call goes on. `__proto__`, `constructor` and `prototype` are never kept as backend cookies. New
+  optional `Session.renew`.
+- `/ceremonies`: entries take `retry: 'idempotent'` (a lost answer runs again with the same Kit-random idempotency
+  key, from the same binding only), `input` and `output` product adapters, `restrictions` and an `allow` policy
+  (403 `Bff.SessionRestricted`, `Bff.OperationRefused`), `methods` and PUT or PATCH upstream methods,
+  `endsSession: 'securityResetFinished'` and `shape`; the `refresh` kind; `ceremonyTable({ aliases })`;
+  `createCeremonies` and `createBff` take `shapeState`. New types `CeremonyRestriction`, `CeremonyReply`,
+  `CeremonyShaped`. `CeremonyKind` and `CeremonyEntry.method` are wider. The default table and answers are unchanged.
 - `/testing`: `tasselliTestUserId`; `tasselliAuthenticationState` and `tasselliSessionInfo` write it as `userId`
   instead of `'u1'`.
 - `/links` (new, Workers-safe, no imports): `buildLink` (an absolute fragment link on the configured origin),

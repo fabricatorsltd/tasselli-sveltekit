@@ -140,6 +140,7 @@ export const PUT: RequestHandler = (event) =>
 | `upstream(event, context, path, options)` | The transport call with the backend session (cookies) and, on writes, the CSRF token. A CSRF rejection or an unusable binding (403 `ClientRejected`) binds again and retries once, unless the call spends a proof |
 | `ensureBinding(event, context)` | Binds the browser (`GET /auth/session/browser/context`) when it holds no binding or its token is older than 25 minutes |
 | `refresh(event, context)` | Renews the access cookie. The request id is stored before the send, so a retry after a crash or a lost answer reuses it |
+| `renew(event, context)` | `refresh`, and a refusal ends the session as an expiry does and answers 401 `Bff.SessionExpired`; without a refresh credential 401 `Bff.SignInRequired`. The `refresh` ceremony calls it |
 | `authenticatedUpstream(event, context, path, options)` | Refreshes first when the access cookie is missing or expires within 30 seconds, and once after a lapsed session (401 `InvalidSession` or `Unauthorized`), then repeats the call unless it spends a proof |
 | `call(event, context, path, { query })` | A bound GET that refreshes a lapsed session once, unless a second factor or a legacy login (`loginRetry`) is pending |
 | `readState(event, context)` | The authentication state (below); never throws for backend failures |
