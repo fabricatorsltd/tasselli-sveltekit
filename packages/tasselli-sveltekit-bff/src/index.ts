@@ -85,10 +85,19 @@ export function createBff<Product = null, State = unknown>(options: BffOptions<P
     registry = candidate as ProviderRegistry;
   }
   const ceremonyRoutes = table ?? ceremonyTable();
+  // The transport takes the first matching route: a product route listed for the path of an idempotent ceremony would
+  // drop its key, and a retry would run the write a second time.
+  const allRoutes = [...(routes ?? []), ...ceremonyRoutes.routes];
+  for (const [key, entry] of Object.entries(ceremonyRoutes.entries)) {
+    if (entry.retry !== 'idempotent') continue;
+    const sample = entry.path.replace(/\{[A-Za-z0-9]+\}/g, 'x');
+    const first = allRoutes.find((route) => route.method === entry.method && route.path.test(sample));
+    if (!first?.idempotent) throw new TypeError(`Ceremony ${key}: a product route for ${entry.method} ${entry.path} is listed first without idempotent: true.`);
+  }
   const layer = createContextLayer<Product>({ config, store, ...(product ? { product } : {}), ...(lifetimeMs === undefined ? {} : { lifetimeMs }) });
   const session = createSession<Product, State>({
     layer,
-    transport: { ...transport, config, routes: [...(routes ?? []), ...ceremonyRoutes.routes] },
+    transport: { ...transport, config, routes: allRoutes },
     session: strategy,
     csrf,
     onUnauthorized,

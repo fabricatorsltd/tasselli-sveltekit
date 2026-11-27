@@ -1,5 +1,5 @@
 import { assert, test } from 'vitest';
-import { ceremonyTable, oidcBegin } from './ceremonies.ts';
+import { ceremonyTable, field, oidcBegin } from './ceremonies.ts';
 import { defineBffConfig } from './config.ts';
 import { createBff } from './index.ts';
 import { google } from './providers.ts';
@@ -70,4 +70,15 @@ test('createBff fails closed: programmer errors throw, missing store settings an
   const answer = await bff.getState(requestEvent());
   assert.strictEqual(answer.status, 503);
   assert.strictEqual(((await answer.json()) as { code: string }).code, 'Bff.InvalidConfiguration');
+});
+
+test('createBff refuses an idempotent ceremony whose path a product route claims first without idempotent, and passes shapeState', async () => {
+  const ceremonies = ceremonyTable({
+    enable: [],
+    entries: { '/notes/add': { kind: 'write', access: 'session', method: 'POST', path: '/notes/{list}', fields: { list: field.text(10, { pattern: /^[a-z]+$/ }) }, retry: 'idempotent' } },
+  });
+  assert.throws(() => createBff({ config, store: memoryContextStore(), routes: [{ method: 'POST', path: /^\/notes\/[a-z]+$/ }], ceremonies }), /idempotent: true/);
+  createBff({ config, store: memoryContextStore(), routes: [{ method: 'POST', path: /^\/notes\/[a-z]+$/, idempotent: true }], ceremonies });
+  const bff = createBff({ config, store: memoryContextStore(), ceremonies, shapeState: ({ state }) => ({ body: { shaped: state?.status } }) });
+  assert.deepEqual(await (await bff.getState(requestEvent())).json(), { shaped: 'anonymous' });
 });

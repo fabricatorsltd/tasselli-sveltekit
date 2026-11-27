@@ -118,7 +118,10 @@ guesses), and lives 10 minutes (at most 32 per browser; `receipts: { lifetimeMs,
   the first send, and only from the binding it was first sent from (else 409 `Bff.BindingChanged`). The key is never
   derived from the browser's request id. Tasselli 0.29 has no idempotency handling on its own identity routes, so only
   product routes that honour the key can be certified; the replay-safe Tasselli routes are the ones that take a
-  `requestId` (login steps, refresh, session login), which the Kit already repeats with their held id.
+  `requestId` (login steps, refresh, session login), which the Kit already repeats with their held id. The transport
+  sends the key only on a route marked `idempotent`, and takes the first matching route: `createBff` refuses a product
+  route listed for the same path without `idempotent: true`; a product that builds the session itself keeps
+  `table.routes` ahead of its own for those paths.
 - A refusal below 500 removes the receipt, so the same id can run again.
 - A success keeps the answer and the digest of the backend binding. A retry replays it without calling the backend;
   for a signed-in operation only while the person is still signed in (else 401 `Bff.SignInRequired`) and on the same
