@@ -606,10 +606,16 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     return userId === undefined ? { status: 'signedIn' } : { status: 'signedIn', userId };
   }
 
-  const grantUser = (grant: Record<string, unknown>) => {
+  // The subject a grant names: absent, or the lowercase Guid of the state. Any other value is a backend fault; its
+  // cookies are already in the jar, so they are dropped before the 502 and no session stays under the pre-login id.
+  const grantUser = (event: RequestEvent, context: KitContext<Product>, grant: Record<string, unknown>) => {
     const session = grant.session;
     const userId = isObject(session) ? session.userId : undefined;
-    return typeof userId === 'string' && userId.length <= 200 ? userId : undefined;
+    if (userId === undefined) return undefined;
+    if (typeof userId === 'string' && guidPattern.test(userId)) return userId;
+    strategy.forget(event, context, 'all');
+    csrf.forget(context);
+    invalid();
   };
 
   async function completeSession(event: RequestEvent, context: KitContext<Product>): Promise<LoginOutcome> {
@@ -619,7 +625,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     await layer.checkpoint(event, context);
     const result = await upstream(event, context, paths.login, { method: 'POST', body: { userId: retry.userId, proof: retry.proof, requestId: retry.requestId } });
     csrf.adopt(context, result.data, { required: false });
-    return signedIn(event, context, isObject(result.data) ? (grantUser(result.data) ?? retry.userId) : retry.userId);
+    return signedIn(event, context, isObject(result.data) ? (grantUser(event, context, result.data) ?? retry.userId) : retry.userId);
   }
 
   async function establishSession(event: RequestEvent, context: KitContext<Product>, login: unknown): Promise<LoginOutcome> {
@@ -627,7 +633,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     // The grant's cookies are already applied: a signed-in answer completes the sign-in, even when its body is thin.
     if (login.status === 'signedIn' || (login.status === undefined && isObject(login.session))) {
       csrf.adopt(context, login, { required: false });
-      return signedIn(event, context, grantUser(login));
+      return signedIn(event, context, grantUser(event, context, login));
     }
     if (login.status === 'secondFactorRequired') {
       const methods = login.methods;
@@ -656,7 +662,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       context.pending = pending;
       return { status: 'secondFactorRequired', methods: pending.methods, expiresAt: pending.expiresAt };
     }
-    if (login.status === undefined && typeof login.userId === 'string' && login.userId && typeof login.proof === 'string' && login.proof) {
+    if (login.status === undefined && typeof login.userId === 'string' && guidPattern.test(login.userId) && typeof login.proof === 'string' && login.proof) {
       delete context.pending;
       context.loginRetry = { userId: login.userId, proof: login.proof, requestId: randomToken(), expiresAt: Date.now() + 60_000 };
       return completeSession(event, context);

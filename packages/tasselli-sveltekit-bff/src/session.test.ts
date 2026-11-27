@@ -610,7 +610,32 @@ test('a grant without status (passkey login) also signs in', async () => {
   const { session, run } = setup({});
   await run(async (context, event) => {
     signedInJar(context);
-    assert.deepEqual(await session.establishSession(event, context, tasselliSessionGrant({ session: { userId: 'u3' } })), { status: 'signedIn', userId: 'u3' });
+    assert.deepEqual(await session.establishSession(event, context, tasselliSessionGrant({ session: { userId: '3a4b5c6d-7e8f-4a0b-9c1d-2e3f4a5b6c7d' } })), { status: 'signedIn', userId: '3a4b5c6d-7e8f-4a0b-9c1d-2e3f4a5b6c7d' });
+  });
+});
+
+test('a grant naming a subject that is not a lowercase Guid is a backend fault: its session is dropped and nothing rotates', async () => {
+  for (const userId of ['u3', '3A4B5C6D-7E8F-4A0B-9C1D-2E3F4A5B6C7D', 42]) {
+    const { session, layer, run } = setup({});
+    await run(async (context, event) => {
+      context.product.theme = 'dark';
+      signedInJar(context);
+      const csrf = await layer.csrfToken(event, context);
+      const error = await rejected(session.establishSession(event, context, tasselliSessionGrant({ session: { userId } })));
+      assert.strictEqual(error.code, 'Bff.InvalidBackendResponse', String(userId));
+      assert.deepEqual(context.cookies, {}, 'no backend session stays under the pre-login id');
+      assert.isUndefined(context.rotation);
+      assert.strictEqual(await layer.csrfToken(event, context), csrf);
+      assert.strictEqual(context.product.theme, 'dark', 'no sign-in reached the product');
+    });
+  }
+});
+
+test('a legacy login answer whose subject is not a lowercase Guid is refused before any exchange', async () => {
+  const { session, run } = setup({});
+  await run(async (context, event) => {
+    assert.strictEqual((await rejected(session.establishSession(event, context, { userId: 'u9', proof: 'login-proof' }))).code, 'Bff.InvalidBackendResponse');
+    assert.isUndefined(context.loginRetry);
   });
 });
 
@@ -656,10 +681,10 @@ test('a second-factor answer is validated and held as pending', async () => {
 test('a legacy proof is exchanged with a checkpointed request id that a retry reuses', async () => {
   const { session, run, requests, calls } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],
-    'POST /auth/session/browser/login': [new Response('down', { status: 503 }), tasselliSessionResponse(tasselliSessionGrant({ csrfToken: 'csrf-l', session: { userId: 'u9' } }), { cookies: [...tasselliGrantCookies(), client('binding-2')] })],
+    'POST /auth/session/browser/login': [new Response('down', { status: 503 }), tasselliSessionResponse(tasselliSessionGrant({ csrfToken: 'csrf-l', session: { userId: '9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a' } }), { cookies: [...tasselliGrantCookies(), client('binding-2')] })],
   });
   await run(async (context, event) => {
-    const error = await rejected(session.establishSession(event, context, { userId: 'u9', proof: 'login-proof' }));
+    const error = await rejected(session.establishSession(event, context, { userId: '9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a', proof: 'login-proof' }));
     assert.strictEqual(error.code, 'Backend.RequestFailed');
     assert.strictEqual(context.loginRetry?.proof, 'login-proof');
   });
@@ -669,11 +694,11 @@ test('a legacy proof is exchanged with a checkpointed request id that a retry re
     assert.isUndefined(context.loginRetry);
     return result;
   });
-  assert.deepEqual(outcome, { status: 'signedIn', userId: 'u9' });
+  assert.deepEqual(outcome, { status: 'signedIn', userId: '9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a' });
   assert.deepEqual(calls(), ['GET /auth/session/browser/context', 'POST /auth/session/browser/login', 'POST /auth/session/browser/login']);
   const [first, second] = await Promise.all([requests[1]!.json(), requests[2]!.json()]) as { requestId: string; userId: string; proof: string }[];
   assert.strictEqual(second!.requestId, first!.requestId);
-  assert.deepEqual({ userId: first!.userId, proof: first!.proof }, { userId: 'u9', proof: 'login-proof' });
+  assert.deepEqual({ userId: first!.userId, proof: first!.proof }, { userId: '9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a', proof: 'login-proof' });
   const expired = await rejected(run((context, event) => session.completeSession(event, context)));
   assert.deepEqual([expired.code, expired.status], ['Bff.LoginExpired', 409]);
 });
@@ -856,13 +881,13 @@ test('an impersonation grant goes through establishSession: a new context and th
   const before = browserId();
   const outcome = await run(async (context, event) => {
     signedInJar(context);
-    const grant = { session: tasselliSessionInfo({ userId: 'u7', actor: { userId: 'staff' } }), csrfToken: 'csrf-imp' };
+    const grant = { session: tasselliSessionInfo({ userId: '7a6b5c4d-3e2f-4109-8a7b-6c5d4e3f2a1b', actor: { userId: 'staff' } }), csrfToken: 'csrf-imp' };
     const result = await session.establishSession(event, context, grant);
     assert.strictEqual(context.backendCsrf, 'csrf-imp');
     assert.deepEqual(context.product, { mine: [], theme: null });
     return result;
   });
-  assert.deepEqual(outcome, { status: 'signedIn', userId: 'u7' });
+  assert.deepEqual(outcome, { status: 'signedIn', userId: '7a6b5c4d-3e2f-4109-8a7b-6c5d4e3f2a1b' });
   assert.notStrictEqual(browserId(), before);
 });
 
