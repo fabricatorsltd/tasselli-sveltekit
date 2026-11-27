@@ -1406,3 +1406,54 @@ test('a security reset finish ends the session only after the backend succeeded'
   assert.deepEqual(after, { cookies: [], authReturn: undefined, csrf: undefined });
   assert.throws(() => ceremonyTable({ enable: [], entries: { '/x': { kind: 'write', access: 'anonymous', method: 'POST', path: '/x', fields: {}, endsSession: 'securityResetFinished' } } }), TypeError);
 });
+
+test('a product shape answers its own success body and status; errors keep the Kit body and replays stay private unless shaped in', async () => {
+  const seen: Array<{ replayed: boolean; requestId?: string }> = [];
+  const table = ceremonyTable({
+    enable: [],
+    entries: {
+      '/notes/add': {
+        kind: 'write',
+        access: 'session',
+        method: 'POST',
+        path: '/notes',
+        fields: { text: field.text(10) },
+        answer: 'value',
+        shape: (reply) => (seen.push({ replayed: reply.replayed, requestId: reply.requestId }), { status: 201, body: { data: reply.value, state: reply.state?.status } }),
+      } as CeremonyEntry,
+      '/notes/touch': { kind: 'write', access: 'session', method: 'POST', path: '/notes/touch', fields: {}, shape: () => ({ status: 204, body: { ignored: true } }) } as CeremonyEntry,
+      '/notes/broken': { kind: 'write', access: 'session', method: 'POST', path: '/notes/broken', fields: {}, shape: () => ({ status: 302 }) } as CeremonyEntry,
+    },
+  });
+  const { op, withContext, send, ceremonies, csrf } = setup(
+    {
+      'POST /notes': [tasselliSuccessResponse({ id: 'n1' }), tasselliErrorResponse('Notes.Full', { status: 409 })],
+      'POST /notes/touch': [new Response(null, { status: 204 })],
+      'POST /notes/broken': [new Response(null, { status: 204 })],
+      'GET /auth/identity/state': [stateAnswer(), stateAnswer(), stateAnswer(), stateAnswer()],
+    },
+    { table },
+  );
+  await withContext((context) => signedIn(context));
+  const created = await op('/notes/add', { text: 'a' }, { requestId: 'browser-request-0700' });
+  assert.deepEqual([created.status, created.body], [201, { data: { id: 'n1' }, state: 'authenticated' }]);
+  const replayed = await op('/notes/add', { text: 'a' }, { requestId: 'browser-request-0700' });
+  assert.deepEqual([replayed.status, replayed.body], [201, { data: { id: 'n1' }, state: 'authenticated' }]);
+  assert.deepEqual(seen, [{ replayed: false, requestId: 'browser-request-0700' }, { replayed: true, requestId: 'browser-request-0700' }]);
+  const refused = await op('/notes/add', { text: 'b' });
+  assert.deepEqual([refused.status, refused.body.code], [409, 'Notes.Full'], 'an error is never shaped into a success');
+  const touched = await send(ceremonies.operation('/notes/touch'), {
+    method: 'POST',
+    url: 'https://app.example/api/notes/touch',
+    headers: { origin: 'https://app.example', 'content-type': 'application/json', 'x-app-csrf': csrf()!, 'x-app-request-id': 'browser-request-0701' },
+    body: '{}',
+  });
+  assert.deepEqual([touched.status, await touched.text()], [204, ''], 'a 204 carries no body');
+  assert.strictEqual((await op('/notes/broken', {})).status, 500);
+});
+
+test('getState keeps the Kit shape unless the product shapes it', async () => {
+  const { send, ceremonies } = setup({});
+  const plain = await (await send(ceremonies.getState, {})).json();
+  assert.deepEqual(Object.keys(plain).sort(), ['csrf', 'status']);
+});

@@ -136,6 +136,27 @@ export interface CeremonyEntry {
    * dropped, the flow state cleared, the product's `securityResetFinished` hook run, the context rotated.
    */
   readonly endsSession?: 'securityResetFinished';
+  /**
+   * The product's shape of this operation's success answer, from the Kit's reply. Pure: it sees no upstream header,
+   * runs only on success (an error always answers the Kit's error body), and must answer a 2xx status (200 by
+   * default); 204 and 205 carry no body. `replayed` and `requestId` reach the browser only if the product puts them in
+   * the body. The Kit's own components and client read the default `{ state, value }`; an operation they call keeps it.
+   */
+  readonly shape?: (reply: CeremonyReply) => CeremonyShaped;
+}
+
+/** What a shaper receives: the default answer, whether it is a replay from a receipt, and the browser's request id (writes). */
+export interface CeremonyReply<State = unknown> {
+  state: CeremonyState<State> | null;
+  value?: unknown;
+  replayed: boolean;
+  requestId?: string;
+}
+
+/** A shaped success answer. */
+export interface CeremonyShaped {
+  status?: number;
+  body?: unknown;
 }
 
 /** A session restriction a ceremony entry may run under. */
@@ -476,6 +497,7 @@ function checkEntry(key: string, value: CeremonyEntry) {
   if (value.kind === 'oidc-begin' && value.answer !== undefined) fail('an oidc-begin entry answers the navigation');
   if (value.refusal !== undefined && (value.kind !== 'write' || value.proof || typeof value.refusal !== 'string' || !codePattern.test(value.refusal))) fail('refusal belongs to a write and is a code');
   if (value.input !== undefined && typeof value.input !== 'function') fail('input is a function');
+  if (value.shape !== undefined && typeof value.shape !== 'function') fail('shape is a function');
   if (value.endsSession !== undefined && (value.endsSession !== 'securityResetFinished' || value.kind !== 'write' || value.access !== 'session' || value.proof)) fail('endsSession belongs to a signed-in write');
   if (value.restrictions !== undefined && (value.access !== 'session' || !Array.isArray(value.restrictions) || value.restrictions.some((kind) => !restrictionKinds.has(kind)))) {
     fail('restrictions belong to a session operation and name restriction kinds');
@@ -562,6 +584,8 @@ export interface CeremoniesOptions<Product, State = unknown> {
   receipts?: { lifetimeMs?: number; max?: number };
   /** `requestId` defaults to `X-App-Request-ID`; the CSRF header is the session's `clientHeaders.csrf`. */
   clientHeaders?: { requestId?: string };
+  /** The product's shape of the `getState` answer, under the rules of an entry's `shape`. The Kit's own UI reads the default. */
+  shapeState?: (reply: CeremonyReply<State>) => CeremonyShaped;
 }
 
 export interface Ceremonies {
@@ -748,6 +772,17 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   }
 
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: noStore });
+
+  // A product shape of a success answer; a shaper that throws or answers outside 2xx is a product fault (500).
+  function shaped(shape: ((reply: CeremonyReply<State>) => CeremonyShaped) | undefined, answer: CeremonyReply<State>): Response {
+    const { replayed: _replayed, requestId: _requestId, ...plain } = answer;
+    if (!shape) return reply(plain);
+    const out = shape(Object.freeze({ ...answer }));
+    const status = out?.status ?? 200;
+    if (!Number.isInteger(status) || status < 200 || status > 299) throw new TypeError('A ceremony shape must answer a 2xx status.');
+    if (status === 204 || status === 205) return new Response(null, { status, headers: { 'cache-control': 'private, no-store' } });
+    return reply(out.body ?? null, status);
+  }
 
   async function readState(event: RequestEvent, context: KitContext<Product>): Promise<CeremonyState<State>> {
     const state = await session.readState(event, context);
@@ -965,7 +1000,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           if (method !== 'GET') throw new AppError('Bff.MethodNotAllowed', 405);
           await requirePerson(event, context, value);
           const answer = await execute(event, context, key, value, {}, '');
-          return reply({ state: await readState(event, context), ...(answer === undefined ? {} : { value: answer }) });
+          return shaped(value.shape, { state: await readState(event, context), ...(answer === undefined ? {} : { value: answer }), replayed: false });
         }
         const accepted: readonly string[] = value.methods ?? (value.method === 'POST' ? ['POST'] : ['POST', value.method]);
         if (!accepted.includes(method)) throw new AppError('Bff.MethodNotAllowed', 405);
@@ -1012,7 +1047,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
             if (state.status !== 'authenticated') throw new AppError('Bff.SignInRequired', 401);
             if (prior.binding !== (await bindingDigest(event, context))) throw new AppError('Bff.BindingChanged', 409);
           } else if (!startsCeremony) state = await readState(event, context);
-          return reply({ state: startsCeremony ? null : state, ...(prior.value === undefined ? {} : { value: prior.value }) });
+          return shaped(value.shape, { state: startsCeremony ? null : state, ...(prior.value === undefined ? {} : { value: prior.value }), replayed: true, requestId: id });
         }
 
         let idempotencyKey = repeatWrite ? prior.key : undefined;
@@ -1047,11 +1082,15 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           ...(value.oneTime ? { outcome: 'once' } : { outcome: 'done', ...(answer === undefined ? {} : { value: answer }) }),
           ...(binding ? { binding } : {}),
         });
-        return reply({ state: startsCeremony ? null : await readState(event, context), ...(answer === undefined ? {} : { value: answer }) });
+        return shaped(value.shape, { state: startsCeremony ? null : await readState(event, context), ...(answer === undefined ? {} : { value: answer }), replayed: false, requestId: id });
       });
   }
 
-  const getState: RequestHandler = (event) => respond(event, 'State read', async (context) => reply(await readState(event, context)));
+  const getState: RequestHandler = (event) =>
+    respond(event, 'State read', async (context) => {
+      const state = await readState(event, context);
+      return options.shapeState ? shaped(options.shapeState, { state, replayed: false }) : reply(state);
+    });
 
   const cancel: RequestHandler = (event) =>
     respond(event, 'Cancel', async (context) => {
