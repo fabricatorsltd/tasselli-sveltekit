@@ -15,6 +15,7 @@ import {
   tasselliLoginSecondFactor,
   tasselliLoginSignedIn,
   tasselliSessionContext,
+  tasselliSessionErrorResponse,
   tasselliSessionGrant,
   tasselliSessionResponse,
   tasselliSuccessResponse,
@@ -1362,4 +1363,46 @@ test('an alias serves an entry under a product path with receipts of its own; a 
   assert.deepEqual(await json(requests.at(-2)!), { name: 'A' });
   assert.throws(() => ceremonyTable({ enable: [], aliases: { '/a': '/missing' } }), TypeError);
   assert.throws(() => ceremonyTable({ enable: ['/factors'], aliases: { '/factors': '/factors' } }), TypeError);
+});
+
+test('an explicit refresh renews once through a receipt, and a refused one ends the session with 401', async () => {
+  const table = ceremonyTable({ enable: [], entries: { '/session/refresh': { kind: 'refresh', access: 'session', method: 'POST', path: '', fields: {} } } });
+  const { op, withContext, calls } = setup(
+    {
+      'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant({ csrfToken: 'csrf-r' }), { cookies: tasselliGrantCookies({ access: 'a2' }) }), tasselliSessionErrorResponse('Authentication.InvalidSession')],
+      'GET /auth/identity/state': [stateAnswer(), stateAnswer()],
+    },
+    { table },
+  );
+  await withContext((context) => signedIn(context));
+  assert.strictEqual((await op('/session/refresh', {}, { requestId: 'browser-request-0500' })).status, 200);
+  assert.strictEqual((await op('/session/refresh', {}, { requestId: 'browser-request-0500' })).status, 200, 'a repeat replays');
+  assert.strictEqual(await withContext((context) => context.cookies[`${prefix}access`]?.value), 'a2');
+  const refused = await op('/session/refresh', {}, { requestId: 'browser-request-0501' });
+  assert.deepEqual([refused.status, refused.body.code], [401, 'Bff.SessionExpired']);
+  assert.isUndefined(await withContext((context) => context.cookies[`${prefix}refresh`]));
+  assert.deepEqual(calls().filter((call) => call.includes('refresh')).length, 2);
+});
+
+test('a security reset finish ends the session only after the backend succeeded', async () => {
+  const table = ceremonyTable({
+    enable: [],
+    entries: { '/security-reset/finish': { kind: 'write', access: 'session', method: 'POST', path: '/security-reset/finish', fields: {}, endsSession: 'securityResetFinished' } as CeremonyEntry },
+  });
+  const { op, withContext } = setup(
+    { 'POST /security-reset/finish': [new Response(null, { status: 503 }), new Response(null, { status: 204 })], 'GET /auth/identity/state': [stateAnswer()] },
+    { table },
+  );
+  await withContext((context) => {
+    signedIn(context);
+    context.authReturn = 'settings';
+  });
+  assert.strictEqual((await op('/security-reset/finish', {}, { requestId: 'browser-request-0600' })).status, 503);
+  const kept = await withContext((context) => ({ refresh: context.cookies[`${prefix}refresh`]?.value, authReturn: context.authReturn }));
+  assert.deepEqual(kept, { refresh: 'r1', authReturn: 'settings' }, 'a failed finish clears nothing');
+  const finished = await op('/security-reset/finish', {}, { requestId: 'browser-request-0601' });
+  assert.deepEqual([finished.status, finished.body.state.status], [200, 'anonymous']);
+  const after = await withContext((context) => ({ cookies: Object.keys(context.cookies), authReturn: context.authReturn, csrf: context.backendCsrf }));
+  assert.deepEqual(after, { cookies: [], authReturn: undefined, csrf: undefined });
+  assert.throws(() => ceremonyTable({ enable: [], entries: { '/x': { kind: 'write', access: 'anonymous', method: 'POST', path: '/x', fields: {}, endsSession: 'securityResetFinished' } } }), TypeError);
 });

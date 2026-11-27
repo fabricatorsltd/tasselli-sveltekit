@@ -524,6 +524,11 @@ export interface Session<Product, State = unknown> {
   /** Renews the access credential with a request id checkpointed before the send, so a retry after a crash reuses it. */
   refresh(event: RequestEvent, context: KitContext<Product>): Promise<void>;
   /**
+   * `refresh`, and a refusal (400, 401, RefreshSuperseded) ends the session as an expiry does (`sessionExpired`,
+   * `onUnauthorized`) and answers 401 `Bff.SessionExpired`. Without a refresh credential: 401 `Bff.SignInRequired`.
+   */
+  renew?(event: RequestEvent, context: KitContext<Product>): Promise<void>;
+  /**
    * An upstream call for a signed-in person: refreshes first when the access credential is missing or expires within
    * 30 seconds, and once after a lapsed session (401 InvalidSession or Unauthorized), then repeats the call unless it
    * spends a proof (`proof`, `headers`), which answers 409 `Bff.StepUpRequired` instead. A refresh that fails ends the
@@ -978,6 +983,10 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     upstream: (event, context, path, request) => upstream(event, context, path, request),
     ensureBinding,
     refresh,
+    renew: async (event, context) => {
+      if (!strategy.inspect(event, context).refreshable) throw new AppError('Bff.SignInRequired', 401);
+      await renew(event, context);
+    },
     authenticatedUpstream,
     call,
     establishSession,

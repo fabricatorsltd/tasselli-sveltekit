@@ -48,9 +48,10 @@ export const field = Object.freeze({
  * - `start`: a ceremony start; its challenge id stays in the context and the answer carries `state: null`.
  * - `write`: any other write; `read`: a GET.
  * - `oidc-begin`: a product route that starts an OIDC login and answers the authorization URL.
- * - `sign-out`, `revoke-all`, `revoke-others`: the session functions of `/session` and `/elevation`.
+ * - `sign-out`, `revoke-all`, `revoke-others`, `refresh`: the session functions of `/session` and `/elevation`; a
+ *   refused refresh ends the session and answers 401 `Bff.SessionExpired`.
  */
-export type CeremonyKind = 'login' | 'start' | 'write' | 'read' | 'oidc-begin' | 'sign-out' | 'revoke-all' | 'revoke-others';
+export type CeremonyKind = 'login' | 'start' | 'write' | 'read' | 'oidc-begin' | 'sign-out' | 'revoke-all' | 'revoke-others' | 'refresh';
 
 export interface CeremonyEntry {
   readonly kind: CeremonyKind;
@@ -129,6 +130,12 @@ export interface CeremonyEntry {
    * 403 `Bff.OperationRefused` before any upstream call.
    */
   readonly allow?: (identity: AuthenticationState<unknown>) => boolean;
+  /**
+   * `securityResetFinished`: a write that finishes a security reset. After a successful answer, and only then, the Kit
+   * ends the session as `session.endSession(..., 'securityResetFinished')` does: backend credentials and the CSRF token
+   * dropped, the flow state cleared, the product's `securityResetFinished` hook run, the context rotated.
+   */
+  readonly endsSession?: 'securityResetFinished';
 }
 
 /** A session restriction a ceremony entry may run under. */
@@ -408,8 +415,8 @@ export interface CeremonyTableOptions {
   oidcCallbackPath?: string;
 }
 
-const kinds = new Set<CeremonyKind>(['login', 'start', 'write', 'read', 'oidc-begin', 'sign-out', 'revoke-all', 'revoke-others']);
-const sessionFunctions = new Set<CeremonyKind>(['sign-out', 'revoke-all', 'revoke-others']);
+const kinds = new Set<CeremonyKind>(['login', 'start', 'write', 'read', 'oidc-begin', 'sign-out', 'revoke-all', 'revoke-others', 'refresh']);
+const sessionFunctions = new Set<CeremonyKind>(['sign-out', 'revoke-all', 'revoke-others', 'refresh']);
 const operationPattern = /^(?:\/[a-z0-9][a-z0-9-]{0,63}){1,8}$/;
 const templatePattern = /^(?:\/(?:[A-Za-z0-9._~-]+|\{[A-Za-z][A-Za-z0-9]{0,31}\}))+$/;
 const fieldName = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
@@ -469,6 +476,7 @@ function checkEntry(key: string, value: CeremonyEntry) {
   if (value.kind === 'oidc-begin' && value.answer !== undefined) fail('an oidc-begin entry answers the navigation');
   if (value.refusal !== undefined && (value.kind !== 'write' || value.proof || typeof value.refusal !== 'string' || !codePattern.test(value.refusal))) fail('refusal belongs to a write and is a code');
   if (value.input !== undefined && typeof value.input !== 'function') fail('input is a function');
+  if (value.endsSession !== undefined && (value.endsSession !== 'securityResetFinished' || value.kind !== 'write' || value.access !== 'session' || value.proof)) fail('endsSession belongs to a signed-in write');
   if (value.restrictions !== undefined && (value.access !== 'session' || !Array.isArray(value.restrictions) || value.restrictions.some((kind) => !restrictionKinds.has(kind)))) {
     fail('restrictions belong to a session operation and name restriction kinds');
   }
@@ -822,6 +830,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
 
   async function execute(event: RequestEvent, context: KitContext<Product>, key: string, value: CeremonyEntry, fields: Record<string, unknown>, digest: string, idempotencyKey?: string): Promise<unknown> {
     if (value.kind === 'sign-out') return void (await session.signOut(event, context));
+    if (value.kind === 'refresh') return void (await (session.renew ?? session.refresh)(event, context));
     if (value.kind === 'revoke-all') return void (await elevation.revokeAll(event, context));
     if (value.kind === 'revoke-others') return void (await elevation.revokeOthers(event, context));
     if (value.kind === 'oidc-begin') return oidcStart(event, context, value);
@@ -900,6 +909,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       elevation.holdProof(context, { proof: answer.proof, expiresAt: answer.expiresAt }, event);
       return undefined;
     }
+    // Only after the backend's success: a failed finish leaves the session as it was.
+    if (value.endsSession) session.endSession(event, context, value.endsSession);
     // A 204 carries no body: the browser gets no value, whatever the entry lets through.
     if (result.status === 204) return undefined;
     return projected(value, answer);
