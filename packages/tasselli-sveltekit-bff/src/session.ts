@@ -442,6 +442,29 @@ export interface SessionOptions<Product, State = unknown> {
 
 export type SignOutReason = 'signOut' | 'revokeAll' | 'securityResetFinished';
 
+/** A one-time step-up proof that an upstream call spends. */
+export interface OneTimeProof {
+  /** The proof. */
+  value: string;
+  /** The header that carries it; without one the proof travels in the body (the elevate exchange). */
+  header?: string;
+  /**
+   * The backend binding the proof was held under (`strategy.binding()`, null without one). When the binding at send
+   * time differs, nothing is sent and the call answers 409 `Bff.StepUpRequired`. Undefined skips the comparison.
+   */
+  binding?: string | null;
+}
+
+/** Options of a call through the session functions. */
+export interface SessionRequestOptions extends UpstreamOptions {
+  /**
+   * A one-time proof this call spends. It is sent at most once: never on a CSRF or binding recovery, never after a
+   * refresh of a lapsed session, never across a binding change. Those cases answer 409 `Bff.StepUpRequired` (the
+   * person verifies again); a lost answer reaches the caller as it is. `headers` given here are treated the same way.
+   */
+  proof?: OneTimeProof;
+}
+
 export interface Session<Product, State = unknown> {
   readonly layer: ContextLayer<Product>;
   readonly transport: Transport;
@@ -453,17 +476,18 @@ export interface Session<Product, State = unknown> {
   readonly checksState: boolean;
   readonly csrf: CsrfStrategy;
   /** An upstream call carrying the backend session, and the CSRF token on writes; a CSRF rejection rebinds and retries once. */
-  upstream<T = unknown>(event: RequestEvent, context: KitContext<Product>, path: string, options?: UpstreamOptions): Promise<UpstreamResult<T>>;
+  upstream<T = unknown>(event: RequestEvent, context: KitContext<Product>, path: string, options?: SessionRequestOptions): Promise<UpstreamResult<T>>;
   /** Makes sure the browser is bound and holds a fresh CSRF token. */
   ensureBinding(event: RequestEvent, context: KitContext<Product>): Promise<void>;
   /** Renews the access credential with a request id checkpointed before the send, so a retry after a crash reuses it. */
   refresh(event: RequestEvent, context: KitContext<Product>): Promise<void>;
   /**
    * An upstream call for a signed-in person: refreshes first when the access credential is missing or expires within
-   * 30 seconds, and once after a lapsed session (401 InvalidSession or Unauthorized). A refresh that fails ends the
+   * 30 seconds, and once after a lapsed session (401 InvalidSession or Unauthorized), then repeats the call unless it
+   * spends a proof (`proof`, `headers`), which answers 409 `Bff.StepUpRequired` instead. A refresh that fails ends the
    * session (`sessionExpired`, `onUnauthorized`) and answers 401 `Bff.SessionExpired`.
    */
-  authenticatedUpstream<T = unknown>(event: RequestEvent, context: KitContext<Product>, path: string, options?: UpstreamOptions): Promise<UpstreamResult<T>>;
+  authenticatedUpstream<T = unknown>(event: RequestEvent, context: KitContext<Product>, path: string, options?: SessionRequestOptions): Promise<UpstreamResult<T>>;
   /** A bound GET that refreshes a lapsed session once and repeats the read. */
   call<T = unknown>(event: RequestEvent, context: KitContext<Product>, path: string, options?: { query?: string }): Promise<UpstreamResult<T>>;
   /** Takes a login answer value: signed in, second factor required, or a legacy `{ userId, proof }` to exchange. */
@@ -526,11 +550,21 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     csrf.identityEvent?.(context, name);
   }
 
-  async function upstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: UpstreamOptions = {}, retried = false): Promise<UpstreamResult<T>> {
+  const stepUpRequired = () => new AppError('Bff.StepUpRequired', 409);
+  // A call that carries one-time material: sent once, never repeated by a recovery.
+  const spendsProof = (request: SessionRequestOptions) => request.proof !== undefined || [...new Headers(request.headers).keys()].length > 0;
+
+  async function upstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: SessionRequestOptions = {}, retried = false): Promise<UpstreamResult<T>> {
     const write = (request.method ?? 'GET') !== 'GET';
     const headers = new Headers(request.headers);
     for (const [name, value] of new Headers(strategy.requestHeaders(event, context, path))) headers.set(name, value);
     if (write) for (const [name, value] of new Headers(csrf.writeHeaders(context))) headers.set(name, value);
+    const proof = request.proof;
+    if (proof) {
+      // Checked at send time: a refresh or a rebind on the way here may have replaced the binding the proof belongs to.
+      if (retried || (proof.binding !== undefined && proof.binding !== (strategy.binding?.(event, context) ?? null))) throw stepUpRequired();
+      if (proof.header) headers.set(proof.header, proof.value);
+    }
     const onResponse = (answer: Headers, status: number) => {
       if (strategy.acceptResponse(event, context, answer, path).bindingChanged) {
         csrf.forget(context);
@@ -539,11 +573,14 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       request.onResponse?.(answer, status);
     };
     try {
-      return await transport.upstream<T>(event, path, { ...request, headers, onResponse });
+      const { proof: _proof, ...sent } = request;
+      return await transport.upstream<T>(event, path, { ...sent, headers, onResponse });
     } catch (error) {
       if (!write || retried || !(error instanceof AppError) || !(csrf.rejected(error) || strategy.bindingRejected(error))) throw error;
       csrf.forget(context);
       await ensureBinding(event, context);
+      // The binding is whole again, but a proof is never sent twice: the person verifies again.
+      if (spendsProof(request)) throw stepUpRequired();
       return upstream<T>(event, context, path, request, true);
     }
   }
@@ -582,7 +619,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     }
   }
 
-  async function authenticatedUpstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: UpstreamOptions = {}): Promise<UpstreamResult<T>> {
+  async function authenticatedUpstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: SessionRequestOptions = {}): Promise<UpstreamResult<T>> {
     await ensureBinding(event, context);
     let renewed = false;
     const facts = strategy.inspect(event, context);
@@ -594,8 +631,9 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       return await upstream<T>(event, context, path, request);
     } catch (error) {
       if (renewed || !sessionLapsed(error) || !strategy.inspect(event, context).refreshable) throw error;
-      // A step-up proof in the headers stays valid: it was not redeemed by a request the session did not admit.
       await renew(event, context);
+      // The session goes on, but a proof is never sent a second time, even one the lapsed session did not redeem.
+      if (spendsProof(request)) throw stepUpRequired();
       return upstream<T>(event, context, path, request);
     }
   }

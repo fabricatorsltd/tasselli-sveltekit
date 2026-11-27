@@ -386,7 +386,7 @@ test('a one-time answer is delivered once, never stored, and a step-up proof goe
   });
   await withContext((context) => {
     signedIn(context);
-    context.stepUp = { token: 'proof-1', expiresAt: Date.now() + 60_000 };
+    context.stepUp = { token: 'proof-1', expiresAt: Date.now() + 60_000, binding: (context.bindingId ??= 'binding-t') };
   });
   const begin = await op('/factors/totp/enrollment', { name: 'Phone' }, { requestId: 'browser-request-0004' });
   assert.deepEqual(begin.body, { state: null, value: { sharedSecret: 'SECRETBASE32', provisioningUri: 'otpauth://totp/x', expiresAt: enrollment.expiresAt } });
@@ -756,7 +756,7 @@ test('a login provider is removed with a held proof in the header', async () => 
   const { op, withContext, requests } = setup({ 'DELETE /auth/identity/login-providers/google': [new Response(null, { status: 204 })], 'GET /auth/identity/state': [stateAnswer()] });
   await withContext((context) => {
     signedIn(context);
-    context.stepUp = { token: 'proof-lp', expiresAt: Date.now() + 60_000 };
+    context.stepUp = { token: 'proof-lp', expiresAt: Date.now() + 60_000, binding: (context.bindingId ??= 'binding-t') };
   });
   assert.strictEqual((await op('/login-providers/remove', { providerId: 'google' }, { method: 'DELETE' })).status, 200);
   assert.strictEqual(requests[0]!.headers.get('x-tasselli-step-up'), 'proof-lp');
@@ -796,7 +796,7 @@ test('an OIDC begin for a signed-in person sends a held proof in the header', as
   await withContext((context) => {
     signedIn(context);
     context.pending = { kind: 'second-factor', continuation: 'kept', methods: ['totp'], expiresAt: Date.now() + 60_000 };
-    context.stepUp = { token: 'proof-link', expiresAt: Date.now() + 60_000 };
+    context.stepUp = { token: 'proof-link', expiresAt: Date.now() + 60_000, binding: (context.bindingId ??= 'binding-t') };
   });
   const begin = await op('/oidc/google/link');
   assert.deepEqual(begin.body, { state: null, value: { navigate: '/api/oidc/navigate' } });

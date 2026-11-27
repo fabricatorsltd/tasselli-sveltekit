@@ -51,7 +51,8 @@ export interface KitContext<Product = unknown> {
   backendCsrfAt?: number;
   pending?: Record<string, unknown> & { kind: string; expiresAt: number };
   enrollment?: Record<string, unknown> & { kind: string; expiresAt: number };
-  stepUp?: { token: string; expiresAt: number; used?: boolean };
+  /** A held step-up proof, the binding it was held under (null without one), and whether it was spent. */
+  stepUp?: { token: string; expiresAt: number; used?: boolean; binding?: string | null };
   elevatedUntil?: number;
   freshProof?: number;
   loginRetry?: Record<string, unknown> & { expiresAt: number };

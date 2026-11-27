@@ -1278,3 +1278,77 @@ test('an accepted state naming another subject than the last one ends the last p
     assert.strictEqual(context.subject, actorId);
   });
 });
+
+test('an interrupted refresh answer keeps its request id: the next request resends the same one', async () => {
+  const { session, run, requests, calls } = setup({
+    'POST /auth/session/browser/refresh': [
+      () => {
+        throw new TypeError('connection reset');
+      },
+      tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies({ access: 'a2' }) }),
+    ],
+    'GET /orders': [tasselliSessionResponse({ n: 1 })],
+  });
+  await run(async (context) => signedInJar(context, Date.now() - 1));
+  const lost = await rejected(run((context, event) => session.authenticatedUpstream(event, context, '/orders')));
+  assert.strictEqual(lost.code, 'Bff.BackendUnavailable');
+  await run(async (context) => assert.ok(context.refreshRetry, 'kept, sealed with the context'));
+  assert.deepEqual((await run((context, event) => session.authenticatedUpstream(event, context, '/orders'))).data, { n: 1 });
+  await run(async (context) => assert.isUndefined(context.refreshRetry));
+  assert.deepEqual(calls(), ['POST /auth/session/browser/refresh', 'POST /auth/session/browser/refresh', 'GET /orders']);
+  const [first, second] = await Promise.all(requests.slice(0, 2).map((request) => request.text()));
+  assert.strictEqual(second, first);
+});
+
+test('two processes refreshing one browser send one request id; the later store write loses with 409', async () => {
+  const store = memoryContextStore();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let arrived!: () => void;
+  const inFlight = new Promise<void>((resolve) => (arrived = resolve));
+  const grant = () => tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies({ access: 'a2' }) });
+  const tabA = setup(
+    {
+      'POST /auth/session/browser/refresh': [
+        async () => {
+          arrived();
+          await gate;
+          return grant();
+        },
+      ],
+      'GET /orders': [tasselliSessionResponse({ tab: 'a' })],
+    },
+    { store },
+  );
+  const tabB = setup({ 'POST /auth/session/browser/refresh': [grant()], 'GET /orders': [tasselliSessionResponse({ tab: 'b' })] }, { store });
+  await tabA.run(async (context) => signedInJar(context, Date.now() - 1));
+  const browser = tabA.browserId()!;
+  const open = (tab: typeof tabA) => (action: (context: Ctx, event: TestRequestEvent) => Promise<unknown>) => {
+    const event = requestEvent({ url: 'https://app.example/api/x', cookies: { '__Host-app-context': browser } });
+    return tab.layer.withContext(event, (context) => action(context, event));
+  };
+  const a = open(tabA)((context, event) => tabA.session.authenticatedUpstream(event, context, '/orders'));
+  await inFlight;
+  // Another process (another isolate) takes the next request of the same browser while the first refresh is out.
+  const b = await open(tabB)((context, event) => tabB.session.authenticatedUpstream(event, context, '/orders'));
+  assert.deepEqual((b as { data: unknown }).data, { tab: 'b' });
+  release();
+  const lost = await rejected(a);
+  assert.deepEqual([lost.code, lost.status], ['Bff.ContextConflict', 409]);
+  const [first, second] = await Promise.all([tabA.requests[0]!.text(), tabB.requests[0]!.text()]);
+  assert.strictEqual(second, first, 'the same refresh id, which Tasselli answers with the same grant');
+});
+
+test('a call carrying step-up headers is never repeated after a lapse: the session renews and the caller verifies again', async () => {
+  const { session, run, calls, requests } = setup({
+    'POST /orders': [tasselliSessionErrorResponse('Authentication.InvalidSession')],
+    'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies() })],
+  });
+  await run(async (context, event) => {
+    signedInJar(context);
+    const error = await rejected(session.authenticatedUpstream(event, context, '/orders', { method: 'POST', body: {}, headers: { 'X-Tasselli-Step-Up': 'proof-1' } }));
+    assert.deepEqual([error.code, error.status], ['Bff.StepUpRequired', 409]);
+  });
+  assert.deepEqual(calls(), ['POST /orders', 'POST /auth/session/browser/refresh']);
+  assert.strictEqual(requests[0]!.headers.get('x-tasselli-step-up'), 'proof-1');
+});

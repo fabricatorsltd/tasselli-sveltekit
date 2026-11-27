@@ -7,8 +7,9 @@ import type { HttpMethod, UpstreamResult } from './transport.ts';
 // Step-up for sensitive writes. A held proof (from a TOTP, passkey or password step-up) either opens the session's
 // elevation window (`elevation()`, Tasselli 0.24 and later) or travels in the step-up header of one request
 // (`proofHeader()`, and the fallback of `elevation()`). A proof is spent at most once: it is marked used and
-// checkpointed before anything is sent, and redeemed at most once (a resend after a lost answer or a lapsed session
-// carries the same proof, which the backend has not redeemed).
+// checkpointed before anything is sent, sent only under the binding it was held for, and never sent again after a
+// lost answer, a lapsed session or a CSRF recovery. The one exception is the header fallback after an elevate that
+// Tasselli refused before reading the proof (ElevationUnavailable, 429).
 
 export interface StepUpStrategy {
   /** The header that carries a proof on one request; null when the backend takes none. */
@@ -69,9 +70,15 @@ export interface StepUpWriteOptions {
 
 export interface Elevation<Product> {
   readonly strategy: StepUpStrategy;
-  /** Keeps a proof from a step-up answer for the next step-up write, for at most the proof lifetime. */
-  holdProof(context: KitContext<Product>, proof: { proof: unknown; expiresAt?: unknown }): void;
-  /** Opens the elevation window with `proof` and records its end. */
+  /**
+   * Keeps a proof from a step-up answer for the next step-up write, for at most the proof lifetime, with the binding
+   * it was issued under. Pass the `event` when the session strategy's `binding` reads it.
+   */
+  holdProof(context: KitContext<Product>, proof: { proof: unknown; expiresAt?: unknown }, event?: RequestEvent): void;
+  /**
+   * Opens the elevation window with `proof` and records its end. The proof is sent once: a lapsed session or a CSRF
+   * recovery answers 409 `Bff.StepUpRequired`, and a lost answer is settled by reading the state, never by a resend.
+   */
   elevate(event: RequestEvent, context: KitContext<Product>, proof: string): Promise<void>;
   /**
    * A write that may need a recent verification. A refusal (StepUpRequired, ReauthenticationRequired, InvalidProof)
@@ -96,7 +103,9 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
   if (!Number.isFinite(lifetime) || lifetime <= 0) throw new TypeError('proofLifetimeMs must be a positive number.');
   const checkpoint = (event: RequestEvent, context: KitContext<Product>) => session.layer.checkpoint(event, context);
 
-  function holdProof(context: KitContext<Product>, held: { proof: unknown; expiresAt?: unknown }) {
+  const bindingOf = (event: RequestEvent | undefined, context: KitContext<Product>) => session.strategy.binding?.(event as RequestEvent, context) ?? null;
+
+  function holdProof(context: KitContext<Product>, held: { proof: unknown; expiresAt?: unknown }, event?: RequestEvent) {
     if (typeof held.proof !== 'string' || !proofPattern.test(held.proof)) throw new AppError('Bff.InvalidBackendResponse', 502);
     let expiresAt = Date.now() + lifetime;
     if (held.expiresAt !== undefined) {
@@ -104,19 +113,33 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
       if (!Number.isFinite(server)) throw new AppError('Bff.InvalidBackendResponse', 502);
       expiresAt = Math.min(expiresAt, server);
     }
-    context.stepUp = { token: held.proof, expiresAt };
+    context.stepUp = { token: held.proof, expiresAt, binding: bindingOf(event, context) };
   }
 
-  async function elevate(event: RequestEvent, context: KitContext<Product>, proof: string) {
-    const result = await session.authenticatedUpstream<{ session?: { elevatedUntil?: unknown } }>(event, context, session.strategy.paths.elevate, {
-      method: 'POST',
-      body: { proof },
-    });
+  async function exchange(event: RequestEvent, context: KitContext<Product>, proof: string, binding: string | null | undefined) {
+    let result: UpstreamResult<{ session?: { elevatedUntil?: unknown } }>;
+    try {
+      result = await session.authenticatedUpstream(event, context, session.strategy.paths.elevate, {
+        method: 'POST',
+        body: { proof },
+        proof: { value: proof, ...(binding === undefined ? {} : { binding }) },
+      });
+    } catch (error) {
+      // Only an answer that never arrived or a backend 5xx: the proof may be spent and the window open. The state says
+      // which; the proof is never sent again.
+      if (!(error instanceof AppError && (error.code === 'Bff.BackendUnavailable' || (error.source === 'backend' && error.status >= 500)))) throw error;
+      const state = await session.readState(event, context);
+      if (state.status === 'unavailable') throw error;
+      if (state.status === 'authenticated' && (context.elevatedUntil ?? 0) > Date.now()) return;
+      throw new AppError('Bff.StepUpRequired', 409);
+    }
     const raw = result.data?.session?.elevatedUntil;
     const until = typeof raw === 'string' && instantPattern.test(raw) ? Date.parse(raw) : NaN;
     if (!Number.isFinite(until)) throw new AppError('Bff.InvalidBackendResponse', 502);
     context.elevatedUntil = until;
   }
+
+  const elevate = (event: RequestEvent, context: KitContext<Product>, proof: string) => exchange(event, context, proof, undefined);
 
   async function stepUpWrite<T>(event: RequestEvent, context: KitContext<Product>, path: string, input: unknown, write: StepUpWriteOptions = {}): Promise<UpstreamResult<T>> {
     const fresh = write.fresh === true;
@@ -132,17 +155,12 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
       if (live && (fresh || !strategy.opensWindow || (context.freshProof ?? 0) > now)) proof = live.token;
       else if (live) {
         try {
-          try {
-            await elevate(event, context, live.token);
-          } catch (error) {
-            // Only an answer that never arrived or a backend 5xx; a Kit-raised 502 follows a redeemed proof.
-            if (!(error instanceof AppError && (error.code === 'Bff.BackendUnavailable' || (error.source === 'backend' && error.status >= 500)))) throw error;
-            // Redeem and window are one backend transaction: a lost answer is retried with the same proof.
-            await elevate(event, context, live.token);
-          }
+          await exchange(event, context, live.token, live.binding ?? null);
           delete context.stepUp;
           elevated = true;
         } catch (error) {
+          // Tasselli refuses these before it reads the proof (no elevation lifetime, or the rate limit), so the proof is
+          // still unspent and goes in the header instead.
           if (error instanceof AppError && (error.code === 'Authentication.ElevationUnavailable' || error.status === 429)) proof = live.token;
           else {
             if (error instanceof AppError && error.code === 'Authentication.SessionRestricted') {
@@ -160,7 +178,7 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
         method: write.method ?? 'POST',
         body: input,
         idempotencyKey: write.idempotencyKey,
-        headers: proof !== undefined && strategy.header ? { [strategy.header]: proof } : undefined,
+        ...(proof !== undefined && strategy.header ? { proof: { value: proof, header: strategy.header, binding: live?.binding ?? null } } : {}),
       });
       if (context.authReturn !== undefined || (proof !== undefined && context.freshProof !== undefined)) {
         delete context.authReturn;

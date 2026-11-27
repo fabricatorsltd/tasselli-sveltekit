@@ -805,7 +805,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     }
     if (value.proof) {
       if (!isObject(answer)) invalid();
-      elevation.holdProof(context, { proof: answer.proof, expiresAt: answer.expiresAt });
+      elevation.holdProof(context, { proof: answer.proof, expiresAt: answer.expiresAt }, event);
       return undefined;
     }
     // A 204 carries no body: the browser gets no value, whatever the entry lets through.

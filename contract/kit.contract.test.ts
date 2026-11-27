@@ -297,18 +297,20 @@ test('a step-up write needs a proof; a held proof opens the window, survives a r
   const held = await b.context();
   assert.ok(held.stepUp && !held.stepUp.used);
 
-  // The access token lapses at the host while the proof is held: /elevate answers 401, the Kit refreshes and resends
-  // the same proof, which the host never redeemed.
+  // The access token lapses at the host while the proof is held: /elevate answers 401, the Kit refreshes the session
+  // and never sends that proof again, so the person verifies once more.
   await advanceHostClock(65);
+  const lapsed = await failure(b.within((event, context) => b.bff.elevation.stepUpWrite(event, context, '/contract/orders/approve', {}, { method: 'POST' })));
+  assert.deepEqual([lapsed.code, lapsed.status], ['Bff.StepUpRequired', 409]);
+  assert.deepEqual(b.exchanges.slice(-2), ['POST /auth/session/browser/elevate 401 Authentication.InvalidSession', 'POST /auth/session/browser/refresh 200']);
+  assert.equal(b.exchanges.filter((line) => line.startsWith('POST /auth/session/browser/elevate')).length, 1, 'the proof went once');
+  assert.isUndefined((await b.context()).stepUp);
+
+  await b.op('/reauthentication/password', { password });
   const approved = await b.within((event, context) => b.bff.elevation.stepUpWrite<{ value: { approved: boolean } }>(event, context, '/contract/orders/approve', {}, { method: 'POST' }));
   assert.equal(approved.status, 200);
   assert.deepEqual(approved.data.value, { approved: true });
-  assert.deepEqual(b.exchanges.slice(-4), [
-    'POST /auth/session/browser/elevate 401 Authentication.InvalidSession',
-    'POST /auth/session/browser/refresh 200',
-    'POST /auth/session/browser/elevate 200',
-    'POST /contract/orders/approve 200',
-  ]);
+  assert.deepEqual(b.exchanges.slice(-2), ['POST /auth/session/browser/elevate 200', 'POST /contract/orders/approve 200']);
   const elevated = await b.context();
   assert.ok(elevated.elevatedUntil && elevated.elevatedUntil > Date.now(), 'the elevation window is recorded');
   assert.isUndefined(elevated.stepUp, 'the redeemed proof is dropped');

@@ -6,12 +6,16 @@ import { AppError } from './internal/app-error.ts';
 import { createSession } from './session.ts';
 import {
   fakeSend,
+  tasselliAuthenticationState,
+  tasselliCookie,
   tasselliErrorResponse,
   tasselliGrantCookies,
   tasselliSessionErrorResponse,
   tasselliSessionGrant,
   tasselliSessionInfo,
+  tasselliSessionContext,
   tasselliSessionResponse,
+  tasselliSuccessResponse,
   memoryContextStore,
   requestEvent,
 } from './testing.ts';
@@ -68,7 +72,8 @@ function signedIn(context: Ctx, proof?: string) {
   };
   context.backendCsrf = 'csrf-1';
   context.backendCsrfAt = Date.now();
-  if (proof) context.stepUp = { token: proof, expiresAt: Date.now() + 60_000 };
+  context.bindingId = 'binding-b1';
+  if (proof) context.stepUp = { token: proof, expiresAt: Date.now() + 60_000, binding: 'binding-b1' };
 }
 
 async function rejected(promise: Promise<unknown>): Promise<AppError> {
@@ -112,19 +117,118 @@ test('ElevationUnavailable and 429 send the proof in the step-up header instead'
   }
 });
 
-test('a lost elevate answer is retried once with the same proof; InvalidProof then asks for a new step-up', async () => {
-  const { steps, run, calls, requests } = setup({ [elevatePath]: [new Response(null, { status: 502 }), tasselliSessionErrorResponse('Authentication.InvalidProof')] });
+test('a lost elevate answer is never resent: the state settles it, an open window lets the write go without a proof', async () => {
+  const until = new Date(Date.now() + 120_000).toISOString();
+  const open = tasselliSuccessResponse(tasselliAuthenticationState({ session: { elevation: { assurance: 'primary', method: 'primary', expiresAt: until } } }));
+  const { steps, run, calls, requests } = setup({ [elevatePath]: [new Response(null, { status: 502 })], 'GET /auth/identity/state': [open], 'POST /settings': [ok()] });
   await run(async (context, event) => {
     signedIn(context, 'proof-1');
-    const error = await rejected(steps.stepUpWrite(event, context, '/settings', {}, { returnView: 'settings/security' }));
-    assert.deepEqual([error.code, error.status], ['Bff.StepUpRequired', 409]);
+    await steps.stepUpWrite(event, context, '/settings', {});
+    assert.strictEqual(context.elevatedUntil, Date.parse(until));
     assert.isUndefined(context.stepUp);
-    assert.strictEqual(context.authReturn, 'settings/security');
-    assert.approximately(context.authReturnExpiresAt!, Date.now() + 30 * 60_000, 1_000);
   });
-  assert.deepEqual(calls(), [elevatePath, elevatePath]);
-  const [first, second] = await Promise.all(requests.map((request) => request.text()));
-  assert.strictEqual(second, first);
+  assert.deepEqual(calls(), [elevatePath, 'GET /auth/identity/state', 'POST /settings']);
+  assert.isNull(requests[2]!.headers.get('x-tasselli-step-up'));
+});
+
+test('a lost elevate answer without a window asks for a new step-up; an unreadable state passes the failure on', async () => {
+  {
+    const { steps, run, calls } = setup({ [elevatePath]: [new Response(null, { status: 502 })], 'GET /auth/identity/state': [tasselliSuccessResponse(tasselliAuthenticationState())] });
+    await run(async (context, event) => {
+      signedIn(context, 'proof-1');
+      const error = await rejected(steps.stepUpWrite(event, context, '/settings', {}, { returnView: 'settings/security' }));
+      assert.deepEqual([error.code, error.status], ['Bff.StepUpRequired', 409]);
+      assert.isUndefined(context.stepUp);
+      assert.strictEqual(context.authReturn, 'settings/security');
+      assert.approximately(context.authReturnExpiresAt!, Date.now() + 30 * 60_000, 1_000);
+    });
+    assert.deepEqual(calls(), [elevatePath, 'GET /auth/identity/state'], 'the proof went once');
+  }
+  {
+    const { steps, run, calls, requests } = setup({
+      [elevatePath]: [new Response(null, { status: 502 })],
+      'GET /auth/identity/state': [new Response(null, { status: 503 })],
+      'POST /settings': [tasselliSessionErrorResponse('Authentication.StepUpRequired', { status: 403 })],
+    });
+    await run(async (context, event) => {
+      signedIn(context, 'proof-1');
+      const error = await rejected(steps.stepUpWrite(event, context, '/settings', {}));
+      assert.deepEqual([error.code, error.status], ['Backend.RequestFailed', 502]);
+      assert.deepEqual({ token: context.stepUp?.token, used: context.stepUp?.used }, { token: 'proof-1', used: true }, 'spent, never sent again');
+      assert.strictEqual((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.StepUpRequired');
+    });
+    assert.deepEqual(calls(), [elevatePath, 'GET /auth/identity/state', 'POST /settings']);
+    assert.isNull(requests[2]!.headers.get('x-tasselli-step-up'), 'the next write carries no proof');
+  }
+});
+
+test('a lapsed session during the elevate exchange is refreshed, and the proof is not sent again', async () => {
+  const { steps, run, calls } = setup({
+    [elevatePath]: [tasselliSessionErrorResponse('Authentication.InvalidSession')],
+    'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies() })],
+  });
+  await run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    assert.strictEqual((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.StepUpRequired');
+    assert.isUndefined(context.stepUp);
+  });
+  assert.deepEqual(calls(), [elevatePath, 'POST /auth/session/browser/refresh']);
+});
+
+test('a CSRF rejection of a proof write rebinds, and the proof is not sent again', async () => {
+  const { steps, run, calls, requests } = setup(
+    {
+      'POST /settings': [tasselliSessionErrorResponse('Authentication.CsrfRejected', { status: 403 })],
+      'GET /auth/session/browser/context': [tasselliSessionResponse(tasselliSessionContext({ csrfToken: 'csrf-2' }))],
+    },
+    { strategy: proofHeader() },
+  );
+  await run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    assert.strictEqual((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.StepUpRequired');
+    assert.strictEqual(context.backendCsrf, 'csrf-2');
+  });
+  assert.deepEqual(calls(), ['POST /settings', 'GET /auth/session/browser/context']);
+  assert.strictEqual(requests[0]!.headers.get('x-tasselli-step-up'), 'proof-1');
+});
+
+test('a binding that changes before the send keeps the proof home: nothing is written', async () => {
+  const { steps, run, calls } = setup(
+    {
+      'GET /auth/session/browser/context': [tasselliSessionResponse(tasselliSessionContext({ csrfToken: 'csrf-2' }), { cookies: [tasselliCookie(`${prefix}client`, 'b2', { maxAge: 86_400 })] })],
+      'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies() })],
+    },
+    { strategy: proofHeader() },
+  );
+  await run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    // The access token is about to lapse and the CSRF token is gone: the refresh first binds again, to a new client.
+    context.cookies[`${prefix}access`]!.expiresAt = Date.now() + 1_000;
+    delete context.backendCsrf;
+    assert.strictEqual((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.StepUpRequired');
+    assert.notStrictEqual(context.bindingId, 'binding-b1');
+  });
+  assert.deepEqual(calls(), ['GET /auth/session/browser/context', 'POST /auth/session/browser/refresh']);
+});
+
+test('a proof held under another binding is never sent', async () => {
+  const { steps, run, calls } = setup({}, { strategy: proofHeader() });
+  await run(async (context, event) => {
+    signedIn(context);
+    context.stepUp = { token: 'proof-1', expiresAt: Date.now() + 60_000, binding: 'an-earlier-binding' };
+    assert.strictEqual((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.StepUpRequired');
+    assert.isUndefined(context.stepUp);
+  });
+  assert.deepEqual(calls(), []);
+});
+
+test('holdProof records the binding the proof was issued under', async () => {
+  const { steps, run } = setup({});
+  await run(async (context, event) => {
+    signedIn(context);
+    steps.holdProof(context, { proof: 'p' }, event);
+    assert.strictEqual(context.stepUp!.binding, 'binding-b1');
+  });
 });
 
 test('a refused proof is dropped; a restricted session keeps it unspent; other answers reach the caller', async () => {
@@ -166,7 +270,7 @@ test('a write refused under a window it just opened sends the next proof in the 
     assert.strictEqual(error.code, 'Bff.StepUpRequired');
     assert.isAbove(context.freshProof!, Date.now());
     assert.strictEqual(context.authReturn, 'settings');
-    context.stepUp = { token: 'proof-2', expiresAt: Date.now() + 60_000 };
+    context.stepUp = { token: 'proof-2', expiresAt: Date.now() + 60_000, binding: context.bindingId ?? null };
     await steps.stepUpWrite(event, context, '/settings', {});
     assert.isUndefined(context.freshProof, 'spent by the write that used it');
     assert.isUndefined(context.authReturn, 'a write that succeeds clears the return target');
@@ -239,20 +343,21 @@ test('a proof is marked used before the send and never sent again after a failur
   assert.isNull(requests[1]!.headers.get('x-tasselli-step-up'));
 });
 
-test('a lapsed session is refreshed and the write repeated with the same proof', async () => {
+test('a lapsed session is refreshed, and a proof write is not repeated: the person verifies again', async () => {
   const { steps, run, calls, requests } = setup(
     {
-      'POST /settings': [tasselliSessionErrorResponse('Authentication.InvalidSession'), ok()],
+      'POST /settings': [tasselliSessionErrorResponse('Authentication.InvalidSession')],
       'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies() })],
     },
     { strategy: proofHeader() },
   );
   await run(async (context, event) => {
     signedIn(context, 'proof-1');
-    await steps.stepUpWrite(event, context, '/settings', {});
+    assert.strictEqual((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.StepUpRequired');
+    assert.isUndefined(context.stepUp);
   });
-  assert.deepEqual(calls(), ['POST /settings', 'POST /auth/session/browser/refresh', 'POST /settings']);
-  assert.strictEqual(requests[2]!.headers.get('x-tasselli-step-up'), 'proof-1');
+  assert.deepEqual(calls(), ['POST /settings', 'POST /auth/session/browser/refresh']);
+  assert.strictEqual(requests[0]!.headers.get('x-tasselli-step-up'), 'proof-1');
 });
 
 test('holdProof keeps a proof for at most the proof lifetime and rejects malformed ones', async () => {
@@ -320,7 +425,7 @@ test('revokeAll sends a held proof once in the header and forgets this session; 
     signedIn(context, 'proof-1');
     await steps.revokeOthers(event, context);
     assert.property(context.cookies, `${prefix}access`);
-    context.stepUp = { token: 'proof-2', expiresAt: Date.now() + 60_000 };
+    context.stepUp = { token: 'proof-2', expiresAt: Date.now() + 60_000, binding: context.bindingId ?? null };
     await steps.revokeAll(event, context);
     assert.deepEqual(context.cookies, {});
   });
