@@ -303,6 +303,29 @@ straight through the transport with the backend cookies: never through the sessi
 provider's code is sent once. That page finishes
 with `/login/oidc/complete`. Add `providers.origins` to SvelteKit's `csrf.trustedOrigins` for the form_post.
 
+One flow runs per browser, and its cookies are its own:
+
+- The bridge cookies the begin answer set (`.AspNetCore.Correlation.*`, `.AspNetCore.OpenIdConnect.Nonce.*`,
+  `__Host-tasselli.oidc.*`, `__Host-tasselli.external.*`, under their fixed Tasselli names) are kept with the flow,
+  each Set-Cookie line applied on its own.
+- A new begin ends the flow in progress and drops its cookies, so a Google flow and a Microsoft flow never share the
+  jar: a callback of the superseded flow finds no flow (`Bff.FlowExpired`) and reaches no backend.
+- A finished flow, a cancel (`/api/cancel`) and an expired flow take their cookies with them.
+- A replayed callback of a finished flow finds no flow and reaches no backend.
+- State, nonce and PKCE are the host's: Tasselli 0.29 sends `code_challenge` (S256), `nonce` and `state` for Google and
+  Microsoft and checks them on the callback. A forged state answers `Authentication.ExternalRejected` and leaves the
+  flow, so the genuine callback still completes. A provider refusal (`error=access_denied`) answers the same code and
+  spends the state at the host, so the person starts again or cancels.
+
+`oidcBegin({ provider, path, access, stepUp, returnPath })`: `returnPath` is the local page this flow returns to
+instead of `oidc.returnPath`, for example the security settings for a link started there (`access: 'session'`, with
+`stepUp: 'proof'` when the product route needs a verification); `returnTarget` must accept it. A callback without its
+flow lands on `oidc.returnPath`.
+
+The contract suite runs both flows against a Tasselli 0.29 host with a synthetic OpenID provider: a Google-profile
+provider and a single-tenant Microsoft-profile provider (a tenant Guid, so Tasselli's multi-tenant issuer rules do not
+apply). Real provider registrations are not part of the Kit's tests.
+
 ## Errors added by the ceremonies
 
 | Code and status | When |

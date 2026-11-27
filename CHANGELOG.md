@@ -177,6 +177,10 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
 - `/ceremonies` (consumer-facing type change): `CeremonyKind` gains `refresh` and `CeremonyEntry.method` gains `PUT`
   and `PATCH`. Code that writes entries is unaffected; code that reads entries with an exhaustive `switch` (a `never`
   check) meets the new cases at compile time. The runtime and the default table are unchanged.
+- `/ceremonies` (OIDC): each flow keeps the bridge cookies its begin set and drops them when a new begin supersedes it,
+  when it finishes, on cancel and on expiry, so two flows never share the jar; `oidcBegin({ returnPath })` returns a
+  flow to its own local page. The contract suite covers Google- and Microsoft-profile flows with a synthetic provider:
+  mixing, replay, forged state, denial and cancel.
 - `/transport`: `requireIdempotent` makes a call with an `idempotencyKey` fail with 503 `Bff.InvalidConfiguration`,
   sending nothing, when the matched route is not idempotent; retried ceremonies set it.
 - `/testing`: `tasselliTestUserId`; `tasselliAuthenticationState` and `tasselliSessionInfo` write it as `userId`
