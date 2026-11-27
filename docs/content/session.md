@@ -87,7 +87,7 @@ It separates storage only: give each product its own `STATE_KEY` as well.
 Each module names the context fields it owns: `kitContextFields` (`/context`), `sessionContextFields` (`/session`),
 `csrfContextFields` (`/csrf`), `elevationContextFields` (`/elevation`) and `ceremonyContextFields` (`/ceremonies`).
 `identityContextFields` (`/context`) lists the values tied to the person of the current session: an enrollment
-under way, `preferredLocale`, `stepUp`, `elevatedUntil` and `freshProof`. The session functions drop them on expiry,
+under way, `preferredLocale`, `stepUp`, `elevatedUntil`, `freshProof` and the last OIDC outcome (`oidcOutcome`). The session functions drop them on expiry,
 sign-out, sign-in and a refused state; a sign-in of the same subject keeps `preferredLocale`.
 
 ### Product state across identities

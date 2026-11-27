@@ -317,10 +317,33 @@ One flow runs per browser, and its cookies are its own:
   flow, so the genuine callback still completes. A provider refusal (`error=access_denied`) answers the same code and
   spends the state at the host, so the person starts again or cancels.
 
-`oidcBegin({ provider, path, access, stepUp, returnPath })`: `returnPath` is the local page this flow returns to
+`oidcBegin({ provider, path, access, stepUp, returnPath, purpose })`: `returnPath` is the local page this flow returns to
 instead of `oidc.returnPath`, for example the security settings for a link started there (`access: 'session'`, with
 `stepUp: 'proof'` when the product route needs a verification); `returnTarget` must accept it. A callback without its
 flow lands on `oidc.returnPath`.
+
+### Purposes and outcomes
+
+`oidcBegin({ purpose })` names what the flow is for, as the product's begin route sets it on the Tasselli 0.29
+`OidcLoginContext`:
+
+| Purpose | Begin route | Finished by | Then |
+| --- | --- | --- | --- |
+| `login` (default) | `TasselliOidcLogin.CreateContext` | the callback records the outcome in the continuation cookie | the page calls `/login/oidc/complete` |
+| `link` (`access: 'session'`) | an `OidcLoginContext` with `OidcLoginPurpose.Link` | the product's `IOidcLoginCompletion`, during the callback | nothing more: the link is done |
+| `reauthenticate` (`access: 'session'`) | an `OidcLoginContext` with `OidcLoginPurpose.Reauthenticate` and its `Reauthentication` binding, on a provider with `SupportsReauthentication` | the product's `IOidcReauthenticationAuthority.CompleteAsync`, during the callback, after Tasselli checked the fresh `auth_time` and the expected identity | the product's own route reads what its authority recorded |
+
+The flow's outcome reaches its return page once, as `oidc` of the next `getState` answer:
+`{ provider, purpose, outcome: 'completed' | 'rejected' | 'expired', code? }`. `completed` means the backend accepted
+the callback and, for a link or a reauthentication, the product's completion ran without error. `rejected` carries the
+backend's code (a product completion that throws answers `Authentication.ExternalRejected`). `expired` means no flow
+of that provider was in progress, so nothing was sent. A login failure is also kept as `flowError`, as before; a link
+or reauthentication failure is not, so the login page never reads it. The outcome lives at most 5 minutes.
+
+The reauthentication result path: the Kit never sees a proof or an elevation from the provider. The product's
+authority records its completion (for example against the `ActionBinding` it put in the context), and the protected
+action checks that record server-side. If the authority opens an elevation window instead, the next state read shows it
+(`identity.session.elevation`), and `stepUpWrite` uses it.
 
 The contract suite runs both flows against a Tasselli 0.29 host with a synthetic OpenID provider: a Google-profile
 provider and a single-tenant Microsoft-profile provider (a tenant Guid, so Tasselli's multi-tenant issuer rules do not

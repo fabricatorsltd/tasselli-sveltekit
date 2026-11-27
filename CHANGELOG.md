@@ -181,6 +181,11 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   when it finishes, on cancel and on expiry, so two flows never share the jar; `oidcBegin({ returnPath })` returns a
   flow to its own local page. The contract suite covers Google- and Microsoft-profile flows with a synthetic provider:
   mixing, replay, forged state, denial and cancel.
+- `/ceremonies` (OIDC purposes): `oidcBegin({ purpose: 'login' | 'link' | 'reauthenticate' })`, and the flow's
+  outcome reaches the return page once as `oidc` of `getState` (`OidcOutcome`, `OidcPurpose`); link and
+  reauthentication failures no longer set `flowError`. Ending a flow by a sign-in drops its bridge cookies, and flow
+  cookies follow the strategy's new optional `isBridgeCookie` (the configured `sealedContext` cookie set).
+  `identityContextFields` and `ceremonyContextFields` gain `oidcOutcome`.
 - `/transport`: `requireIdempotent` makes a call with an `idempotencyKey` fail with 503 `Bff.InvalidConfiguration`,
   sending nothing, when the matched route is not idempotent; retried ceremonies set it.
 - `/testing`: `tasselliTestUserId`; `tasselliAuthenticationState` and `tasselliSessionInfo` write it as `userId`
