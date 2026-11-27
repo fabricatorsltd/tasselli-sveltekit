@@ -92,6 +92,8 @@ function browser(options: { product?: ReturnType<typeof defineProductContext<any
       entries: {
         '/oidc/stub/begin': oidcBegin({ provider: 'stub', path: '/contract/oidc/begin' }),
         '/oidc/stub-ms/begin': oidcBegin({ provider: 'stub-ms', path: '/contract/oidc/microsoft/begin' }),
+        '/oidc/stub/link': oidcBegin({ provider: 'stub', path: '/contract/oidc/link/begin', access: 'session', purpose: 'link', returnPath: '/settings/security' }),
+        '/oidc/stub/reauth': oidcBegin({ provider: 'stub', path: '/contract/oidc/reauth/begin', access: 'session', purpose: 'reauthenticate', returnPath: '/settings/security' }),
         [emailConfirmationOperation]: emailConfirmation({ path: '/contract/sign-ups/confirm', token: tasselliLinkToken }),
         '/registration/complete': emailConfirmation({ path: '/contract/sign-ups/complete', token: tasselliLinkToken, password: 'password' }),
         // The host's product stand-ins: one route certified idempotent, one not.
@@ -433,8 +435,8 @@ test('an oidc login runs through the begin route, navigate, the callback and the
 });
 
 // Begins a flow and has the synthetic provider sign the person in: the callback URL the provider would send back.
-async function providerCallback(b: ReturnType<typeof browser>, provider: 'stub' | 'stub-ms') {
-  const begin = await b.op(`/oidc/${provider}/begin`);
+async function providerCallback(b: ReturnType<typeof browser>, provider: 'stub' | 'stub-ms', operation = `/oidc/${provider}/begin`) {
+  const begin = await b.op(operation);
   assert.equal(begin.status, 200, JSON.stringify(begin.body));
   const navigate = await b.send(b.bff.navigate, { url: `${publicOrigin}/api/oidc/navigate` });
   const authorization = new URL(navigate.headers.get('location')!);
@@ -474,6 +476,39 @@ test('two OIDC flows in one browser never mix: the Microsoft-profile flow comple
   await b.send(b.bff.oidcCallback('stub-ms'), { url: microsoft.url.href });
   assert.equal((await b.state()).flowError, 'Bff.FlowExpired');
   assert.equal(b.exchanges.filter((line) => line.includes('/auth/oidc/callback/')).length, calls, 'a replayed callback reaches no backend');
+});
+
+test('a link and a reauthentication finish at the real host during the callback and report their own outcome; a product refusal reports rejected', async () => {
+  // Signed in through the provider: no password attempt counts against the logins' limits.
+  const b = browser();
+  await b.state();
+  const login = await providerCallback(b, 'stub');
+  await b.send(b.bff.oidcCallback('stub'), { url: login.url.href });
+  assert.equal((await b.op('/login/oidc/complete')).body.state.status, 'authenticated');
+  const records = async () => (await (await fetch(`${backend}/contract/test/oidc-records`)).json()) as { links: number; reauthentications: number };
+  const before = await records();
+  const read = async () => (await b.send(b.bff.getState, { url: `${publicOrigin}/api/state` })).json();
+
+  for (const [operation, purpose, counter] of [['/oidc/stub/link', 'link', 'links'], ['/oidc/stub/reauth', 'reauthenticate', 'reauthentications']] as const) {
+    const flow = await providerCallback(b, 'stub', operation);
+    const back = await b.send(b.bff.oidcCallback('stub'), { url: flow.url.href });
+    assert.equal(back.headers.get('location'), '/settings/security', 'the flow returns to its own page');
+    const state = await read();
+    assert.deepEqual(state.oidc, { provider: 'stub', purpose, outcome: 'completed' }, purpose);
+    assert.equal(state.status, 'authenticated', 'the session is untouched');
+    assert.notProperty(state, 'flowError');
+    assert.equal((await records())[counter], before[counter] + 1, `the product recorded the ${purpose}`);
+
+    assert.equal((await fetch(`${backend}/contract/test/refuse-next-oidc`, { method: 'POST' })).status, 204);
+    const refused = await providerCallback(b, 'stub', operation);
+    await b.send(b.bff.oidcCallback('stub'), { url: refused.url.href });
+    const failed = await read();
+    assert.equal(failed.oidc?.outcome, 'rejected', purpose);
+    assert.equal(failed.oidc?.purpose, purpose);
+    assert.ok(failed.oidc?.code);
+    assert.notProperty(failed, 'flowError', 'a failed link or reauthentication never reaches the login page');
+    assert.equal((await records())[counter], before[counter] + 1, 'nothing recorded for the refused one');
+  }
 });
 
 test('a forged state is refused by the real host without ending the flow; a denied consent spends the state, and cancel clears the flow', async () => {

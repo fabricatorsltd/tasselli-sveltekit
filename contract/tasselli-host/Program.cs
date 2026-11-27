@@ -101,7 +101,7 @@ services.AddTasselliIdentity(options =>
     options.Password.ResetNetworkLimit = new(TimeSpan.FromHours(1), 1000);
     options.Password.ResetMinimumDuration = TimeSpan.Zero;
 });
-var idp = new StubIdentityProvider();
+var idp = new StubIdentityProvider(clock);
 OidcProvider provider = ContractOidc.Provider(publicOrigin);
 OidcProvider microsoftProvider = ContractOidc.MicrosoftProvider(publicOrigin);
 ContractOidc.AddServices(services, [provider, microsoftProvider], idp, subject);
@@ -301,6 +301,44 @@ app.MapPost(
 // Microsoft-profile stub, both answered by the synthetic identity provider.
 app.MapPost("/contract/oidc/begin", (HttpContext http, OidcLoginBridge bridge) => BeginAsync(http, bridge, provider));
 app.MapPost("/contract/oidc/microsoft/begin", (HttpContext http, OidcLoginBridge bridge) => BeginAsync(http, bridge, microsoftProvider));
+// Signed-in purposes, finished by the product's completion and reauthentication authority during the callback. The
+// stand-in binds the reauthentication to the main person, whom the test signs in through the provider.
+app.MapPost(
+        "/contract/oidc/link/begin",
+        (HttpContext http, OidcLoginBridge bridge) =>
+            bridge.BeginAsync(http, provider, new OidcLoginContext("contract-link", OidcLoginPurpose.Link, "/settings/security"))
+    )
+    .RequireAuthorization();
+app.MapPost(
+        "/contract/oidc/reauth/begin",
+        (HttpContext http, OidcLoginBridge bridge) =>
+            bridge.BeginAsync(
+                http,
+                provider,
+                new OidcLoginContext("contract-reauth", OidcLoginPurpose.Reauthenticate, "/settings/security")
+                {
+                    Reauthentication = new(
+                        subject,
+                        Guid.NewGuid(),
+                        new string('a', 64),
+                        StubIdentityProvider.Issuer,
+                        StubIdentityProvider.ExternalSubject,
+                        Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant(),
+                        TimeSpan.FromMinutes(2)
+                    ),
+                }
+            )
+    )
+    .RequireAuthorization();
+app.MapPost(
+    "/contract/test/refuse-next-oidc",
+    (ContractOidcRecords records) =>
+    {
+        records.RefuseNext();
+        return Results.NoContent();
+    }
+);
+app.MapGet("/contract/test/oidc-records", (ContractOidcRecords records) => Results.Ok(new { links = records.Links, reauthentications = records.Reauthentications }));
 
 static async Task BeginAsync(HttpContext http, OidcLoginBridge bridge, OidcProvider provider)
 {

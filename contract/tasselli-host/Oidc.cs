@@ -27,6 +27,10 @@ internal sealed class StubIdentityProvider
 
     private readonly RSA _signing = RSA.Create(2048);
     private readonly ConcurrentDictionary<string, IssuedCode> _codes = new();
+    private readonly TimeProvider _clock;
+
+    // auth_time follows the host's clock, which the tests move, so a fresh reauthentication reads as fresh there.
+    public StubIdentityProvider(TimeProvider clock) => _clock = clock;
 
     public HttpMessageHandler Handler => new Backchannel(this);
 
@@ -74,7 +78,7 @@ internal sealed class StubIdentityProvider
                     ["nonce"] = code.Nonce,
                     ["email"] = "person@contract.test",
                     ["email_verified"] = true,
-                    ["auth_time"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                    ["auth_time"] = _clock.GetUtcNow().ToUnixTimeSeconds(),
                 },
                 IssuedAt = now,
                 NotBefore = now,
@@ -139,7 +143,7 @@ internal static class ContractOidc
     public const string MicrosoftTenant = "6f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5";
 
     public static OidcProvider Provider(string publicOrigin) =>
-        new("stub", OidcProviderProfile.Google, StubIdentityProvider.ClientId, new Uri(publicOrigin));
+        new("stub", OidcProviderProfile.Google, StubIdentityProvider.ClientId, new Uri(publicOrigin)) { SupportsReauthentication = true };
 
     public static OidcProvider MicrosoftProvider(string publicOrigin) =>
         new("stub-ms", OidcProviderProfile.Microsoft, StubIdentityProvider.ClientId, new Uri(publicOrigin), MicrosoftTenant);
@@ -149,6 +153,10 @@ internal static class ContractOidc
         services.AddSingleton<IOidcLoginIntentStore, ContractIntents>();
         services.AddSingleton<IOidcClientSecretSource, ContractSecrets>();
         services.AddSingleton<ILoginProviderLinks>(new ContractLinks(subject));
+        services.AddSingleton<ContractOidcRecords>();
+        services.AddHttpContextAccessor();
+        services.AddScoped<IOidcLoginCompletion, ContractLoginCompletion>();
+        services.AddScoped<IOidcReauthenticationAuthority, ContractReauthentication>();
         services.AddTasselliOidc(providers);
         foreach (OidcProvider provider in providers)
         {
@@ -210,4 +218,50 @@ internal sealed class ContractLinks(AuthenticationSubject subject) : ILoginProvi
                 ? new(subject, AccountResolutionStatus.Active)
                 : null
         );
+}
+
+// Product stand-ins for the purposes Tasselli finishes during the callback: what a product records for a link and a
+// reauthentication, and a switch that makes the next one fail.
+internal sealed class ContractOidcRecords
+{
+    private int _refuseNext;
+
+    public int Links;
+    public int Reauthentications;
+
+    public void RefuseNext() => Interlocked.Exchange(ref _refuseNext, 1);
+
+    public void Admit()
+    {
+        if (Interlocked.Exchange(ref _refuseNext, 0) == 1)
+        {
+            throw new InvalidOperationException("Refused by the product.");
+        }
+    }
+}
+
+internal sealed class ContractLoginCompletion(IHttpContextAccessor accessor, ContractOidcRecords records) : IOidcLoginCompletion
+{
+    public async Task CompleteAsync(ValidatedOidcLogin login, CancellationToken cancellationToken)
+    {
+        if (login.Intent.Context.Purpose == OidcLoginPurpose.Link)
+        {
+            records.Admit();
+            Interlocked.Increment(ref records.Links);
+            return;
+        }
+        await TasselliOidcLogin.CompleteLoginAsync(accessor.HttpContext!, login, cancellationToken);
+    }
+}
+
+internal sealed class ContractReauthentication(ContractOidcRecords records) : IOidcReauthenticationAuthority
+{
+    public Task AuthorizeAsync(OidcReauthenticationContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task CompleteAsync(ValidatedOidcReauthentication verification, CancellationToken cancellationToken)
+    {
+        records.Admit();
+        Interlocked.Increment(ref records.Reauthentications);
+        return Task.CompletedTask;
+    }
 }
