@@ -290,6 +290,9 @@ app or a passkey, removing a factor, replacing the recovery codes, and ending se
 | Recovery codes | `/factors/recovery-codes` (one-time `{ codes }`), behind a confirmation that warns when codes exist. Needs an authenticator or a passkey. |
 | Sessions | `/session/revoke-others`, `/session/revoke-all` (then `onSignedOut`), each behind a confirmation. |
 
+While the state has no person (`unavailable`, for example a snapshot the product's `stateCheck` refuses), the panel
+reads no list and offers no action; the BFF refuses those operations as well.
+
 Which writes ask for a step-up is the BFF table's choice (`stepUp` on an entry), not the panel's. With the default
 table:
 

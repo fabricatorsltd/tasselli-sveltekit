@@ -180,7 +180,17 @@ has none (it never writes them as `null`), so a `null` actor or password is malf
 snapshot `stateCheck` refuses is `unavailable` with `Bff.InvalidBackendResponse` (502): the answer names no detail and
 carries no `identity`, so no screen paints a person from it. `parseAuthenticationState(value)` is the same validation
 for a product that reads the state itself: it returns the typed snapshot (product unchecked) or throws that 502. Without a session the product's `noSession` hook runs and `preferredLocale`,
-`elevatedUntil` and `freshProof` are dropped; with one, `elevatedUntil` follows `session.elevation`.
+`elevatedUntil` and `freshProof` are dropped; with one, `elevatedUntil` follows `session.elevation`. A snapshot that
+is malformed or refused also drops what the last good one left in the context: `elevatedUntil`, `preferredLocale`,
+`freshProof`, a held step-up proof and a factor enrollment under way. Ceremony receipts stay, so a lost answer is
+still replayed once the state is good again.
+
+With `stateCheck`, the ceremonies fail closed: before every signed-in operation (`access: 'session'`, reads and
+writes) they read the state, and while it is `unavailable` they answer its refusal, 502 `Bff.InvalidBackendResponse`
+(or the 429 or 503 of the state read), without calling the operation's upstream route. That costs one state read per
+signed-in operation. Sign-out is anonymous and still runs, so the person can always leave. Without `stateCheck`
+nothing changes. The refusal carries no detail; to log why the product refused a snapshot, log inside your own
+`stateCheck`, never the snapshot's secrets.
 
 `currentAuth` answers the `identity`, or throws 401 `Bff.SignInRequired` (no session), 401 `Bff.SessionExpired`
 (refresh refused), the 429 of the backend with `retryAfterSeconds`, or 503 `Bff.BackendUnavailable`. It applies no
