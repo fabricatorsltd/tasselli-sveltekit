@@ -95,6 +95,13 @@ export interface CeremonyEntry {
    * spent, nothing was written) and `Authentication.PasswordPolicy` (the password, not the link, was refused).
    */
   readonly refusal?: string;
+  /**
+   * `idempotent`: the upstream route is certified to answer a repeated idempotency key with the first outcome. A write
+   * whose answer was lost (receipt outcome unknown) then runs again when the browser repeats the same request id and
+   * body, with the same Kit-random key in the idempotency header, under the same binding only. Without it a lost answer
+   * stays 409 `Bff.OutcomeUnknown`. Not for one-time answers, proofs or step-up writes, which stay strictly once.
+   */
+  readonly retry?: 'idempotent';
 }
 
 const identity = '/auth/identity';
@@ -422,6 +429,9 @@ function checkEntry(key: string, value: CeremonyEntry) {
   if (value.kind === 'oidc-begin' ? !value.provider || !providerId.test(value.provider) : value.provider !== undefined) fail('provider belongs to an oidc-begin entry');
   if (value.kind === 'oidc-begin' && value.answer !== undefined) fail('an oidc-begin entry answers the navigation');
   if (value.refusal !== undefined && (value.kind !== 'write' || value.proof || typeof value.refusal !== 'string' || !codePattern.test(value.refusal))) fail('refusal belongs to a write and is a code');
+  if (value.retry !== undefined && (value.retry !== 'idempotent' || value.kind !== 'write' || value.oneTime || value.proof || value.stepUp || value.uses || value.method === 'DELETE')) {
+    fail('retry belongs to a write with a body, no one-time answer, proof, step-up or challenge');
+  }
 }
 
 /** The ceremonies a product serves: the Tasselli table, restricted with `enable` and extended with `entries`. */
@@ -440,7 +450,13 @@ export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable
   const add = (route: RouteMatcher) => routes.set(`${route.method} ${route.path.source}`, route);
   for (const value of Object.values(entries)) {
     if (sessionFunctions.has(value.kind)) continue;
-    add({ method: value.method, path: routeOf(value.path), ...(value.method === 'DELETE' ? { bodyless: true } : {}), ...(value.kind === 'oidc-begin' ? { redirect: true } : {}) });
+    add({
+      method: value.method,
+      path: routeOf(value.path),
+      ...(value.method === 'DELETE' ? { bodyless: true } : {}),
+      ...(value.kind === 'oidc-begin' ? { redirect: true } : {}),
+      ...(value.retry === 'idempotent' ? { idempotent: true } : {}),
+    });
     if (value.kind === 'oidc-begin') {
       const path = routeOf(callback.replace('{provider}', value.provider!));
       add({ method: 'GET', path, query: /^\?[^#\s]{1,16384}$/, redirect: true });
@@ -512,6 +528,8 @@ interface Receipt {
   outcome: 'unknown' | 'once' | 'done';
   value?: unknown;
   binding?: string;
+  /** The idempotency key of a `retry: 'idempotent'` write, random, kept while the outcome is unknown. */
+  key?: string;
 }
 
 const bodyLimit = 65_536;
@@ -684,17 +702,17 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return requestId;
   }
 
-  async function call(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, path: string, body: unknown, onError?: UpstreamOptions['onError']): Promise<UpstreamResult> {
+  async function call(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, path: string, body: unknown, onError?: UpstreamOptions['onError'], idempotencyKey?: string): Promise<UpstreamResult> {
     const method = value.method as HttpMethod;
     const sent = method === 'DELETE' || method === 'GET' ? undefined : body;
     if (value.access === 'anonymous') {
       if (method === 'GET') return session.upstream(event, context, path);
       await session.ensureBinding(event, context);
-      return session.upstream(event, context, path, { method, body: sent, onError });
+      return session.upstream(event, context, path, { method, body: sent, onError, ...(idempotencyKey ? { idempotencyKey } : {}) });
     }
     if (value.stepUp) return elevation.stepUpWrite(event, context, path, sent, { method: method as Exclude<HttpMethod, 'GET'>, fresh: true });
     if (method === 'GET') return session.call(event, context, path);
-    return session.authenticatedUpstream(event, context, path, { method, body: sent, onError });
+    return session.authenticatedUpstream(event, context, path, { method, body: sent, onError, ...(idempotencyKey ? { idempotencyKey } : {}) });
   }
 
   const answerOf = (value: CeremonyEntry, result: UpstreamResult): unknown => {
@@ -729,7 +747,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return { navigate: navigatePath };
   }
 
-  async function execute(event: RequestEvent, context: KitContext<Product>, key: string, value: CeremonyEntry, fields: Record<string, unknown>, digest: string): Promise<unknown> {
+  async function execute(event: RequestEvent, context: KitContext<Product>, key: string, value: CeremonyEntry, fields: Record<string, unknown>, digest: string, idempotencyKey?: string): Promise<unknown> {
     if (value.kind === 'sign-out') return void (await session.signOut(event, context));
     if (value.kind === 'revoke-all') return void (await elevation.revokeAll(event, context));
     if (value.kind === 'revoke-others') return void (await elevation.revokeOthers(event, context));
@@ -770,7 +788,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
 
     let result: UpstreamResult;
     try {
-      result = await call(event, context, value, path, body, value.kind === 'login' ? onError : undefined);
+      result = await call(event, context, value, path, body, value.kind === 'login' ? onError : undefined, idempotencyKey);
     } catch (error) {
       // A refusal ends the step; a lost answer, a 5xx or a request still in flight keep its request id and challenge.
       const refused = error instanceof AppError && error.status >= 400 && error.status < 500 && error.code !== 'Authentication.Conflict';
@@ -874,7 +892,11 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         // A login step whose outcome is unknown runs again with the request id it holds: Tasselli answers a repeated
         // step id with the outcome of the first send, so nothing happens twice.
         const repeatStep = prior?.outcome === 'unknown' && prior.path === key && prior.digest === digest && value.requestId === 'step' && context.loginStep?.key === `${key}:${digest}`;
-        if (prior && !repeatStep) {
+        // A certified idempotent write whose outcome is unknown runs again with the key it was first sent with, but
+        // only under the binding it was sent from: a stale repeat from another binding never reaches the backend.
+        const repeatWrite = prior?.outcome === 'unknown' && prior.path === key && prior.digest === digest && value.retry === 'idempotent' && typeof prior.key === 'string';
+        if (repeatWrite && prior.binding !== (await bindingDigest(event, context))) throw new AppError('Bff.BindingChanged', 409);
+        if (prior && !repeatStep && !repeatWrite) {
           if (prior.path !== key || prior.digest !== digest) throw new AppError('Bff.RequestConflict', 409);
           if (prior.outcome === 'unknown') throw new AppError('Bff.OutcomeUnknown', 409);
           if (prior.outcome === 'once') throw new AppError('Bff.OneTimeResponseAlreadyDelivered', 409);
@@ -887,13 +909,24 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           return reply({ state: startsCeremony ? null : state, ...(prior.value === undefined ? {} : { value: prior.value }) });
         }
 
-        if (!repeatStep) {
-          remember(context, { id, path: key, digest, outcome: 'unknown', expiresAt: now + receiptLifetime });
+        let idempotencyKey = repeatWrite ? prior.key : undefined;
+        if (!repeatStep && !repeatWrite) {
+          const sentFrom = value.retry === 'idempotent' ? await bindingDigest(event, context) : undefined;
+          if (value.retry === 'idempotent') idempotencyKey = randomToken();
+          remember(context, {
+            id,
+            path: key,
+            digest,
+            outcome: 'unknown',
+            expiresAt: now + receiptLifetime,
+            ...(idempotencyKey ? { key: idempotencyKey } : {}),
+            ...(sentFrom ? { binding: sentFrom } : {}),
+          });
           await layer.checkpoint(event, context);
         }
         let answer: unknown;
         try {
-          answer = await execute(event, context, key, value, fields, digest);
+          answer = await execute(event, context, key, value, fields, digest, idempotencyKey);
         } catch (error) {
           if (error instanceof AppError && error.status < 500) context.receipts = (context.receipts ?? []).filter((item) => item.id !== id);
           throw error;

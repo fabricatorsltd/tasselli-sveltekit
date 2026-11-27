@@ -1,5 +1,5 @@
 import { assert, test } from 'vitest';
-import { ceremonyTable, createCeremonies, emailConfirmation, emailConfirmationOperation, field, linkPageHeaders, tasselliCeremonies, oidcBegin, type CeremonyTable } from './ceremonies.ts';
+import { ceremonyTable, createCeremonies, emailConfirmation, emailConfirmationOperation, field, linkPageHeaders, tasselliCeremonies, oidcBegin, type CeremonyEntry, type CeremonyTable } from './ceremonies.ts';
 import { defineBffConfig } from './config.ts';
 import { createContextLayer, type KitContext } from './context.ts';
 import { createElevation } from './elevation.ts';
@@ -71,10 +71,10 @@ const settings = {
 const withoutProviders = defineBffConfig(() => settings, { sealedContext: true });
 const googleTable = () => ceremonyTable({ entries: { '/oidc/google/begin': oidcBegin({ provider: 'google', path: '/auth/oidc/google/begin' }) } });
 
-function setup(routes: Record<string, Handler[]>, options: { table?: CeremonyTable; config?: typeof config; stateCheck?: (identity: { userId: string; product: unknown }) => boolean; stateProduct?: (value: unknown) => unknown } = {}) {
+function setup(routes: Record<string, Handler[]>, options: { table?: CeremonyTable; config?: typeof config; stateCheck?: (identity: { userId: string; product: unknown }) => boolean; stateProduct?: (value: unknown) => unknown; store?: ReturnType<typeof memoryContextStore> } = {}) {
   const table = options.table ?? googleTable();
   const config = options.config ?? withGoogle;
-  const store = memoryContextStore();
+  const store = options.store ?? memoryContextStore();
   const layer = createContextLayer({ config, store });
   const fake = fakeSend(async (request) => {
     const key = `${request.method} ${new URL(request.url).pathname}`;
@@ -121,7 +121,7 @@ function setup(routes: Record<string, Handler[]>, options: { table?: CeremonyTab
   };
 
   const calls = () => fake.calls.map((request) => `${request.method} ${new URL(request.url).pathname}`);
-  return { ceremonies, store, send, state, op, withContext, calls, requests: fake.calls, csrf: () => csrf, setCsrf: (value: string) => void (csrf = value) };
+  return { ceremonies, store, send, state, op, withContext, calls, requests: fake.calls, csrf: () => csrf, setCsrf: (value: string) => void (csrf = value), browser: () => id, adopt: (browser: string, token: string) => void ((id = browser), (csrf = token)) };
 }
 
 function signedIn(context: Ctx) {
@@ -1162,4 +1162,62 @@ test('a product that checks only the product slot (stateProduct) gates signed-in
   const change = await op('/password/change', { currentPassword: 'old one', newPassword: 'a new one' });
   assert.deepEqual([change.status, change.body.code], [502, 'Bff.InvalidBackendResponse']);
   assert.deepEqual(calls(), ['GET /auth/identity/state', 'GET /auth/identity/state'], 'no upstream call of either operation');
+});
+
+const notes = (extra: Partial<CeremonyEntry> = {}) =>
+  ceremonyTable({
+    enable: [],
+    entries: { '/notes/add': { kind: 'write', access: 'session', method: 'POST', path: '/notes', fields: { text: field.text(100) }, answer: 'value', retry: 'idempotent', ...extra } as CeremonyEntry },
+  });
+
+test('a certified idempotent write whose answer was lost runs again with the same key, then replays from its receipt', async () => {
+  const { op, withContext, calls, requests } = setup(
+    { 'POST /notes': [new Response(null, { status: 503 }), tasselliSuccessResponse({ id: 'n1' })], 'GET /auth/identity/state': [stateAnswer(), stateAnswer()] },
+    { table: notes() },
+  );
+  await withContext((context) => signedIn(context));
+  const lost = await op('/notes/add', { text: 'hello' }, { requestId: 'browser-request-0100' });
+  assert.strictEqual(lost.status, 503);
+  const held = await withContext((context) => context.receipts?.[0]);
+  assert.strictEqual(held?.outcome, 'unknown');
+  assert.match(String(held?.key), /^[A-Za-z0-9_-]{43}$/, 'a Kit-random key, not the browser id');
+  const again = await op('/notes/add', { text: 'hello' }, { requestId: 'browser-request-0100' });
+  assert.deepEqual([again.status, again.body.value], [200, { id: 'n1' }]);
+  const replay = await op('/notes/add', { text: 'hello' }, { requestId: 'browser-request-0100' });
+  assert.deepEqual([replay.status, replay.body.value], [200, { id: 'n1' }]);
+  assert.deepEqual(calls().filter((call) => call === 'POST /notes'), ['POST /notes', 'POST /notes'], 'the replay reaches no backend');
+  const keys = requests.filter((request) => new URL(request.url).pathname === '/notes').map((request) => request.headers.get('idempotency-key'));
+  assert.deepEqual(keys, [held!.key, held!.key]);
+  const other = await op('/notes/add', { text: 'another' }, { requestId: 'browser-request-0100' });
+  assert.deepEqual([other.status, other.body.code], [409, 'Bff.RequestConflict']);
+});
+
+test('a lost idempotent write is not sent again from another binding', async () => {
+  const { op, withContext, calls } = setup({ 'POST /notes': [new Response(null, { status: 503 })] }, { table: notes() });
+  await withContext((context) => signedIn(context));
+  await op('/notes/add', { text: 'hello' }, { requestId: 'browser-request-0101' });
+  await withContext((context) => void (context.bindingId = 'another-binding'));
+  const stale = await op('/notes/add', { text: 'hello' }, { requestId: 'browser-request-0101' });
+  assert.deepEqual([stale.status, stale.body.code], [409, 'Bff.BindingChanged']);
+  assert.deepEqual(calls(), ['POST /notes']);
+});
+
+test('retry is declared only where a repeat is safe, and marks its route idempotent', () => {
+  assert.ok(notes().routes.some((route) => route.method === 'POST' && route.path.test('/notes') && route.idempotent));
+  for (const extra of [{ oneTime: true }, { stepUp: 'proof' }, { kind: 'login', requestId: 'step' }, { proof: true, answer: undefined }, { retry: 'always' }] as Partial<CeremonyEntry>[]) {
+    assert.throws(() => notes(extra), TypeError, undefined, JSON.stringify(extra));
+  }
+});
+
+test('a duplicate submission across two processes on one store reaches the backend once', async () => {
+  const store = memoryContextStore();
+  const first = setup({ 'POST /notes': [tasselliSuccessResponse({ id: 'n1' })], 'GET /auth/identity/state': [stateAnswer()] }, { table: notes({ retry: undefined }), store });
+  await first.withContext((context) => signedIn(context));
+  const done = await first.op('/notes/add', { text: 'hello' }, { requestId: 'browser-request-0102' });
+  assert.strictEqual(done.status, 200);
+  const second = setup({ 'GET /auth/identity/state': [stateAnswer()] }, { table: notes({ retry: undefined }), store });
+  second.adopt(first.browser()!, first.csrf()!);
+  const duplicate = await second.op('/notes/add', { text: 'hello' }, { requestId: 'browser-request-0102' });
+  assert.deepEqual([duplicate.status, duplicate.body.value], [200, { id: 'n1' }]);
+  assert.deepEqual(second.calls(), ['GET /auth/identity/state'], 'no second write');
 });
