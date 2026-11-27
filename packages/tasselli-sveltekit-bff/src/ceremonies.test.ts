@@ -1,6 +1,7 @@
 import { assert, test } from 'vitest';
 import { ceremonyTable, createCeremonies, emailConfirmation, emailConfirmationOperation, field, linkPageHeaders, tasselliCeremonies, oidcBegin, type CeremonyEntry, type CeremonyTable } from './ceremonies.ts';
 import { defineBffConfig } from './config.ts';
+import { AppError } from './internal/app-error.ts';
 import { createContextLayer, type KitContext } from './context.ts';
 import { createElevation } from './elevation.ts';
 import { google, providerRegistry } from './providers.ts';
@@ -1220,4 +1221,71 @@ test('a duplicate submission across two processes on one store reaches the backe
   const duplicate = await second.op('/notes/add', { text: 'hello' }, { requestId: 'browser-request-0102' });
   assert.deepEqual([duplicate.status, duplicate.body.value], [200, { id: 'n1' }]);
   assert.deepEqual(second.calls(), ['GET /auth/identity/state'], 'no second write');
+});
+
+const checks = (extra: Partial<CeremonyEntry> = {}) =>
+  ceremonyTable({
+    enable: [],
+    entries: {
+      '/codes/check': {
+        kind: 'write',
+        access: 'session',
+        method: 'POST',
+        path: '/codes/{kind}',
+        fields: { kind: field.text(10, { pattern: /^[a-z]+$/ }), response: field.text(10) },
+        input: ({ response }) => ({ code: response }),
+        output: (answer) => ({ ok: (answer as { valid: boolean }).valid }),
+        ...extra,
+      } as CeremonyEntry,
+    },
+  });
+
+test('product adapters shape the upstream body and the browser value; path parameters come from the checked fields', async () => {
+  const { op, withContext, requests } = setup({ 'POST /codes/totp': [tasselliSuccessResponse({ valid: true, internal: 'not for the browser' })], 'GET /auth/identity/state': [stateAnswer()] }, { table: checks() });
+  await withContext((context) => signedIn(context));
+  const answer = await op('/codes/check', { kind: 'totp', response: '123456' });
+  assert.deepEqual([answer.status, answer.body.value], [200, { ok: true }]);
+  assert.deepEqual(await json(requests[0]!), { code: '123456' });
+});
+
+test('an input adapter cannot set the fields the Kit owns, and its refusals answer as the product chose', async () => {
+  {
+    const { op, withContext, calls } = setup({}, { table: checks({ input: () => ({ requestId: 'forged' }) }) });
+    await withContext((context) => signedIn(context));
+    assert.deepEqual([(await op('/codes/check', { kind: 'totp', response: '1' })).status, calls()], [500, []]);
+  }
+  {
+    const refuse = () => {
+      throw new AppError('Codes.TooShort', 422);
+    };
+    const { op, withContext, calls } = setup({}, { table: checks({ input: refuse }) });
+    await withContext((context) => signedIn(context));
+    const refused = await op('/codes/check', { kind: 'totp', response: '1' });
+    assert.deepEqual([refused.status, refused.body.code, calls()], [422, 'Codes.TooShort', []]);
+  }
+  {
+    const { op, withContext } = setup({}, { table: checks({ input: () => { throw new Error('bug'); } }) });
+    await withContext((context) => signedIn(context));
+    assert.strictEqual((await op('/codes/check', { kind: 'totp', response: '1' })).body.code, 'Bff.InvalidInput');
+  }
+  assert.throws(() => checks({ kind: 'login', requestId: 'step', output: () => 1 } as Partial<CeremonyEntry>), TypeError);
+});
+
+test('recovery codes reach the browser once and never the stored context, adapted or not', async () => {
+  const table = ceremonyTable({ enable: ['/factors/recovery-codes'], entries: { '/codes/fresh': { ...tasselliCeremonies['/factors/recovery-codes']!, output: (answer: unknown) => ({ shown: answer }) } as CeremonyEntry } });
+  const codes = () => tasselliSuccessResponse({ codes: ['CODE-AAAA-1111', 'CODE-BBBB-2222'] });
+  const { op, withContext } = setup({ 'POST /auth/identity/factors/recovery-codes': [codes(), codes()], 'GET /auth/identity/state': [stateAnswer(), stateAnswer()] }, { table });
+  await withContext((context) => {
+    signedIn(context);
+    context.stepUp = { token: 'proof-1', expiresAt: Date.now() + 60_000, binding: (context.bindingId ??= 'binding-t') };
+  });
+  const plain = await op('/factors/recovery-codes', {}, { requestId: 'browser-request-0200' });
+  assert.include(JSON.stringify(plain.body), 'CODE-AAAA-1111');
+  await withContext((context) => void (context.stepUp = { token: 'proof-2', expiresAt: Date.now() + 60_000, binding: context.bindingId! }));
+  const adapted = await op('/codes/fresh', {}, { requestId: 'browser-request-0201' });
+  assert.include(JSON.stringify(adapted.body.value), 'CODE-BBBB-2222');
+  const stored = await withContext((context) => JSON.stringify(context));
+  assert.notInclude(stored, 'CODE-AAAA');
+  assert.notInclude(stored, 'CODE-BBBB');
+  assert.strictEqual((await op('/codes/fresh', {}, { requestId: 'browser-request-0201' })).body.code, 'Bff.OneTimeResponseAlreadyDelivered');
 });

@@ -102,6 +102,19 @@ export interface CeremonyEntry {
    * stays 409 `Bff.OutcomeUnknown`. Not for one-time answers, proofs or step-up writes, which stay strictly once.
    */
   readonly retry?: 'idempotent';
+  /**
+   * The product's input adapter: takes the checked browser fields (path parameters excluded) and returns the upstream
+   * body, for example `({ response }) => ({ code: response })`. The Kit adds `requestId`, `continuation` and
+   * `challengeId` after it, and refuses an adapter body that names them. An `AppError` it throws answers as it is;
+   * any other throw answers 400 `Bff.InvalidInput`. The receipt digest stays over the raw browser body.
+   */
+  readonly input?: (fields: Readonly<Record<string, unknown>>) => Record<string, unknown>;
+  /**
+   * The product's output adapter: takes the members `answer` lets through (the whole answer when `answer` is unset)
+   * and returns the browser `value`. Not for login steps or proofs. A throw answers 502 `Bff.InvalidBackendResponse`.
+   * A one-time answer is still never stored, adapted or not.
+   */
+  readonly output?: (answer: unknown) => unknown;
 }
 
 const identity = '/auth/identity';
@@ -429,6 +442,8 @@ function checkEntry(key: string, value: CeremonyEntry) {
   if (value.kind === 'oidc-begin' ? !value.provider || !providerId.test(value.provider) : value.provider !== undefined) fail('provider belongs to an oidc-begin entry');
   if (value.kind === 'oidc-begin' && value.answer !== undefined) fail('an oidc-begin entry answers the navigation');
   if (value.refusal !== undefined && (value.kind !== 'write' || value.proof || typeof value.refusal !== 'string' || !codePattern.test(value.refusal))) fail('refusal belongs to a write and is a code');
+  if (value.input !== undefined && typeof value.input !== 'function') fail('input is a function');
+  if (value.output !== undefined && (typeof value.output !== 'function' || value.kind === 'login' || value.proof || value.kind === 'oidc-begin')) fail('output is a function and not for a login step, a proof or an oidc-begin entry');
   if (value.retry !== undefined && (value.retry !== 'idempotent' || value.kind !== 'write' || value.oneTime || value.proof || value.stepUp || value.uses || value.method === 'DELETE')) {
     fail('retry belongs to a write with a body, no one-time answer, proof, step-up or challenge');
   }
@@ -627,6 +642,28 @@ function picked(value: unknown, answer: CeremonyEntry['answer']): unknown {
   return out;
 }
 
+function adapted(input: NonNullable<CeremonyEntry['input']>, fields: Record<string, unknown>): Record<string, unknown> {
+  let body: unknown;
+  try {
+    body = input(Object.freeze({ ...fields }));
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    badInput();
+  }
+  if (!isObject(body) || Object.keys(body).some((name) => kitFields.has(name))) throw new TypeError('A ceremony input adapter must return an object without requestId, continuation or challengeId.');
+  return { ...body };
+}
+
+function projected(value: CeremonyEntry, answer: unknown): unknown {
+  if (!value.output) return picked(answer, value.answer);
+  const given = value.answer === undefined ? answer : picked(answer, value.answer);
+  try {
+    return value.output(given);
+  } catch {
+    invalid();
+  }
+}
+
 function logUnexpected(event: RequestEvent, what: string, error: unknown) {
   if (error instanceof AppError) return;
   const traceId = visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown';
@@ -759,8 +796,9 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       if (typeof segmentValue !== 'string' || !segment.test(segmentValue)) badInput();
       return segmentValue;
     });
-    const body: Record<string, unknown> = {};
+    let body: Record<string, unknown> = {};
     for (const [name, item] of Object.entries(fields)) if (!params.includes(name)) body[name] = item;
+    if (value.input) body = adapted(value.input, body);
     if (value.continuation) body.continuation = continuationOf(context);
     const spendFirst = value.consume && value.requestId !== 'step';
     if (value.uses) {
@@ -819,7 +857,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       if (!isObject(answer) || typeof answer.challengeId !== 'string' || !answer.challengeId || answer.challengeId.length > 512) invalid();
       const expiresAt = Math.min(instantOf(answer.expiresAt), Date.now() + 15 * 60_000);
       context.enrollment = { kind: value.holds!, challengeId: answer.challengeId, expiresAt };
-      return picked(answer, value.answer);
+      return projected(value, answer);
     }
     if (value.proof) {
       if (!isObject(answer)) invalid();
@@ -828,7 +866,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     }
     // A 204 carries no body: the browser gets no value, whatever the entry lets through.
     if (result.status === 204) return undefined;
-    return picked(answer, value.answer);
+    return projected(value, answer);
   }
 
   // With a product check of the snapshot (`stateCheck`), a signed-in operation runs only while the state names a person:
