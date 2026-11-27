@@ -146,7 +146,7 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   exposes the validation. New session (and `createBff`) options `stateCheck(identity)` (a check of the whole snapshot,
   for example the product profile against the subject) and `stateView(identity)` (a product view sent as `view` of
   the authenticated state; `AuthState<P, View>` in the presentation client); `preferredLocale` also receives the
-  snapshot. With `stateCheck`, signed-in ceremonies read the state first and, while it is refused or malformed,
+  snapshot. With `stateCheck` or `stateProduct`, signed-in ceremonies read the state first and, while it is refused or malformed,
   answer the same 502 without any upstream call (sign-out still runs); a refused snapshot clears `elevatedUntil`,
   `preferredLocale`, `freshProof`, the held step-up proof and a factor enrollment under way. `SecurityPanel` lists no factor and offers no action
   without a person in the state.

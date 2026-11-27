@@ -71,7 +71,7 @@ const settings = {
 const withoutProviders = defineBffConfig(() => settings, { sealedContext: true });
 const googleTable = () => ceremonyTable({ entries: { '/oidc/google/begin': oidcBegin({ provider: 'google', path: '/auth/oidc/google/begin' }) } });
 
-function setup(routes: Record<string, Handler[]>, options: { table?: CeremonyTable; config?: typeof config; stateCheck?: (identity: { userId: string; product: unknown }) => boolean } = {}) {
+function setup(routes: Record<string, Handler[]>, options: { table?: CeremonyTable; config?: typeof config; stateCheck?: (identity: { userId: string; product: unknown }) => boolean; stateProduct?: (value: unknown) => unknown } = {}) {
   const table = options.table ?? googleTable();
   const config = options.config ?? withGoogle;
   const store = memoryContextStore();
@@ -82,7 +82,7 @@ function setup(routes: Record<string, Handler[]>, options: { table?: CeremonyTab
     if (!next) throw new Error(`unexpected ${key}`);
     return typeof next === 'function' ? next(request) : next;
   });
-  const session = createSession({ layer, transport: { config, send: fake.send, routes: table.routes }, ...(options.stateCheck ? { stateCheck: options.stateCheck } : {}) });
+  const session = createSession({ layer, transport: { config, send: fake.send, routes: table.routes }, ...(options.stateCheck ? { stateCheck: options.stateCheck } : {}), ...(options.stateProduct ? { stateProduct: options.stateProduct } : {}) });
   const elevation = createElevation({ session });
   const ceremonies = createCeremonies({ config, session, elevation, table, providers, oidc: { returnPath: '/login/oidc' } });
   let id: string | undefined;
@@ -1149,4 +1149,17 @@ test('without a product check the ceremonies read no extra state', async () => {
   await withContext((context) => signedIn(context));
   assert.strictEqual((await send(ceremonies.operation('/factors'), { url: 'https://app.example/api/factors' })).status, 200);
   assert.deepEqual(calls(), ['GET /auth/identity/factors', 'GET /auth/identity/state']);
+});
+
+test('a product that checks only the product slot (stateProduct) gates signed-in ceremonies the same way', async () => {
+  const { op, ceremonies, send, calls, withContext } = setup(
+    { 'GET /auth/identity/state': [tasselliSuccessResponse(tasselliAuthenticationState({ product: { schema: 'unknown' } })), tasselliSuccessResponse(tasselliAuthenticationState({ product: { schema: 'unknown' } }))] },
+    { stateProduct: () => undefined },
+  );
+  await withContext((context) => signedIn(context));
+  const read = await send(ceremonies.operation('/factors'), { url: 'https://app.example/api/factors' });
+  assert.strictEqual(read.status, 502);
+  const change = await op('/password/change', { currentPassword: 'old one', newPassword: 'a new one' });
+  assert.deepEqual([change.status, change.body.code], [502, 'Bff.InvalidBackendResponse']);
+  assert.deepEqual(calls(), ['GET /auth/identity/state', 'GET /auth/identity/state'], 'no upstream call of either operation');
 });

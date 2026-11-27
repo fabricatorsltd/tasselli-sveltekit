@@ -506,7 +506,7 @@ export interface Session<Product, State = unknown> {
   readonly transport: Transport;
   readonly strategy: SessionStrategy;
   /**
-   * True when the product checks the snapshot (`stateCheck`). The ceremonies then read the state before every
+   * True when the product checks the snapshot (`stateCheck` or `stateProduct`). The ceremonies then read the state before every
    * signed-in operation and refuse it, as the state is refused, when the state does not name a person. `createSession`
    * always sets it; absent counts as false.
    */
@@ -961,7 +961,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     layer,
     transport,
     strategy,
-    checksState: options.stateCheck !== undefined,
+    checksState: options.stateCheck !== undefined || options.stateProduct !== undefined,
     csrf,
     upstream: (event, context, path, request) => upstream(event, context, path, request),
     ensureBinding,

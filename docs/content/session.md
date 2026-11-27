@@ -247,10 +247,10 @@ is malformed or refused also drops what the last good one left in the context: `
 `freshProof`, a held step-up proof and a factor enrollment under way. Ceremony receipts stay, so a lost answer is
 still replayed once the state is good again.
 
-With `stateCheck`, the ceremonies fail closed: before every signed-in operation (`access: 'session'`, reads and
+With `stateCheck` or `stateProduct`, the ceremonies fail closed: before every signed-in operation (`access: 'session'`, reads and
 writes) they read the state, and while it is `unavailable` they answer its refusal, 502 `Bff.InvalidBackendResponse`
 (or the 429 or 503 of the state read), without calling the operation's upstream route. That costs one state read per
-signed-in operation. Sign-out is anonymous and still runs, so the person can always leave. Without `stateCheck`
+signed-in operation. Sign-out is anonymous and still runs, so the person can always leave. Without either
 nothing changes. The refusal carries no detail; to log why the product refused a snapshot, log inside your own
 `stateCheck`, never the snapshot's secrets.
 
