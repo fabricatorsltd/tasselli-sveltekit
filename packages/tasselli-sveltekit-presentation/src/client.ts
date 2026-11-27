@@ -123,7 +123,23 @@ export type AuthState<P = unknown, View = unknown> = (
   csrf: string;
   /** The code of a flow that failed outside an operation (an OIDC callback). */
   flowError?: string;
+  /** How the last OIDC flow of this browser ended, present once in the state read after its callback. */
+  oidc?: OidcOutcome;
 };
+
+/** What an OIDC flow was for. */
+export type OidcPurpose = 'login' | 'link' | 'reauthenticate';
+
+/** How an OIDC flow ended: the backend accepted its callback, or refused it with `code`. */
+export interface OidcOutcome {
+  provider: string;
+  purpose?: OidcPurpose;
+  outcome: 'completed' | 'rejected';
+  code?: string;
+}
+
+/** The browser methods of a BFF operation: POST by default, and the methods an entry lists (`methods`). */
+export type OperationMethod = 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 /** The answer of a BFF operation: the state after it (null after a ceremony start) and the value for the browser. */
 export interface OperationAnswer<V = unknown, P = unknown> {
@@ -157,7 +173,7 @@ export interface Client {
    * a network failure, a cut-off answer or a 5xx; a 4xx (409 `Bff.OutcomeUnknown` included) or a success ends it. A
    * stale token is read again and the call repeated once. The token of the answer's state is kept.
    */
-  operation<V = unknown, P = unknown>(path: string, body?: unknown, options?: { method?: 'POST' | 'DELETE' }): Promise<OperationAnswer<V, P>>;
+  operation<V = unknown, P = unknown>(path: string, body?: unknown, options?: { method?: OperationMethod }): Promise<OperationAnswer<V, P>>;
   /** A JSON read. */
   get<T>(path: string, init?: { signal?: AbortSignal }): Promise<T>;
   /**
@@ -212,7 +228,7 @@ export function createClient(options: ClientOptions = {}): Client {
     return value;
   }
 
-  async function operation<V, P>(path: string, body: unknown = {}, request: { method?: 'POST' | 'DELETE' } = {}): Promise<OperationAnswer<V, P>> {
+  async function operation<V, P>(path: string, body: unknown = {}, request: { method?: OperationMethod } = {}): Promise<OperationAnswer<V, P>> {
     const method = request.method ?? 'POST';
     const serialized = JSON.stringify(body);
     const key = `${method} ${apiBase}${path}:${await sha256(serialized)}`;

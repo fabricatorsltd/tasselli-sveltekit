@@ -1,5 +1,5 @@
 import { assert, test } from 'vitest';
-import { AppRequestError, createClient, errorReference, requestError, traceCode } from './client.ts';
+import { AppRequestError, createClient, errorReference, requestError, traceCode, type AuthState } from './client.ts';
 
 function recorder(responses: (Response | Error)[]) {
   const calls: { url: string; init: RequestInit }[] = [];
@@ -124,6 +124,16 @@ test('operation reads the token from the state, posts under the API base and kee
   await client.operation('/factors/remove', { factorId: 'f' }, { method: 'DELETE' });
   assert.strictEqual(calls[3]!.init.method, 'DELETE');
   assert.strictEqual(new Headers(calls[3]!.init.headers).get('x-app-csrf'), 'token-2', 'a null state keeps the token');
+});
+
+test('operation sends PUT and PATCH writes with their body, and the state types the OIDC outcome', async () => {
+  const { calls, fetch } = recorder([Response.json(anonymous('t')), new Response(null, { status: 204 }), new Response(null, { status: 204 })]);
+  const client = createClient({ fetch });
+  await client.operation('/profile/save', { name: 'A' }, { method: 'PUT' });
+  await client.operation('/profile/rename', { name: 'B' }, { method: 'PATCH' });
+  assert.deepEqual([calls[1]!.init.method, calls[1]!.init.body, calls[2]!.init.method, calls[2]!.init.body], ['PUT', '{"name":"A"}', 'PATCH', '{"name":"B"}']);
+  const state: AuthState = { status: 'anonymous', csrf: 't', oidc: { provider: 'google', purpose: 'link', outcome: 'rejected', code: 'Authentication.ExternalRejected' } };
+  assert.strictEqual(state.oidc?.outcome, 'rejected');
 });
 
 test('operation keeps its request id across a network failure, a cut-off answer and a 5xx; a 4xx or success ends it', async () => {
