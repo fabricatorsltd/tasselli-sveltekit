@@ -39,8 +39,7 @@ type Handler = Response | ((request: Request) => Response | Promise<Response>);
 const prefix = '__Host-tasselli-';
 const elevatePath = 'POST /auth/session/browser/elevate';
 
-function setup(routes: Record<string, Handler[]>, extra: Partial<ElevationOptions<null>> = {}) {
-  const store = memoryContextStore();
+function setup(routes: Record<string, Handler[]>, extra: Partial<ElevationOptions<null>> = {}, store = memoryContextStore()) {
   const layer = createContextLayer({ config, store });
   const fake = fakeSend(async (request) => {
     const key = `${request.method} ${new URL(request.url).pathname}`;
@@ -61,7 +60,12 @@ function setup(routes: Record<string, Handler[]>, extra: Partial<ElevationOption
     }
   };
   const calls = () => fake.calls.map((request) => `${request.method} ${new URL(request.url).pathname}`);
-  return { steps, run, calls, requests: fake.calls };
+  // Another tab or process: the same browser id, its own layer and session, the same store.
+  const tab = <T>(browser: string, action: (context: Ctx, event: ReturnType<typeof requestEvent>) => Promise<T>) => {
+    const event = requestEvent({ url: 'https://app.example/api/x', cookies: { '__Host-app-context': browser } });
+    return layer.withContext(event, (context) => action(context, event));
+  };
+  return { steps, run, tab, calls, requests: fake.calls, browserId: () => id };
 }
 
 function signedIn(context: Ctx, proof?: string) {
@@ -433,4 +437,37 @@ test('revokeAll sends a held proof once in the header and forgets this session; 
   assert.strictEqual(requests[0]!.headers.get('x-tasselli-step-up'), 'proof-1');
   assert.strictEqual(requests[1]!.headers.get('x-tasselli-step-up'), 'proof-2');
   assert.isNull(requests[1]!.headers.get('content-type'), 'no body');
+});
+
+test('two processes racing for one held proof: exactly one request carries it', async () => {
+  for (const order of ['after-send', 'together'] as const) {
+    const store = memoryContextStore();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let arrived!: () => void;
+    const inFlight = new Promise<void>((resolve) => (arrived = resolve));
+    // The backend admits a write with the proof and asks for a step-up without one.
+    const backend = async (request: Request) => {
+      if (request.headers.get('x-tasselli-step-up') !== 'proof-1') return tasselliSessionErrorResponse('Authentication.StepUpRequired', { status: 403 });
+      arrived();
+      await gate;
+      return ok();
+    };
+    const a = setup({ 'POST /settings': [backend, backend] }, { strategy: proofHeader() }, store);
+    const b = setup({ 'POST /settings': [backend, backend] }, { strategy: proofHeader() }, store);
+    await a.run(async (context) => signedIn(context, 'proof-1'));
+    const browser = a.browserId()!;
+    const first = a.tab(browser, (context, event) => a.steps.stepUpWrite(event, context, '/settings', {}));
+    if (order === 'after-send') await inFlight;
+    const second = b.tab(browser, (context, event) => b.steps.stepUpWrite(event, context, '/settings', {})).catch((error: unknown) => error);
+    if (order === 'together') await Promise.race([inFlight, second]);
+    release();
+    const results = await Promise.all([first.catch((error: unknown) => error), second]);
+    const sent = [...a.requests, ...b.requests].filter((request) => new URL(request.url).pathname === '/settings');
+    assert.strictEqual(sent.filter((request) => request.headers.get('x-tasselli-step-up') === 'proof-1').length, 1, order);
+    // The loser either saw the proof spent (and the backend asked for a step-up) or lost the store write before sending.
+    const failed = results.filter((result): result is AppError => result instanceof AppError);
+    assert.strictEqual(failed.length, 1, order);
+    assert.include(['Bff.StepUpRequired', 'Bff.ContextConflict'], failed[0]!.code, order);
+  }
 });
