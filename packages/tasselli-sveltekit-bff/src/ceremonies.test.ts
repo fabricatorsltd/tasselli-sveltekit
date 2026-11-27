@@ -1457,3 +1457,28 @@ test('getState keeps the Kit shape unless the product shapes it', async () => {
   const plain = await (await send(ceremonies.getState, {})).json();
   assert.deepEqual(Object.keys(plain).sort(), ['csrf', 'status']);
 });
+
+test('a product begin/complete pair holds its challenge server-side, spends it once, and cancel drops it', async () => {
+  const table = ceremonyTable({
+    enable: [],
+    entries: {
+      '/device/begin': { kind: 'start', access: 'session', method: 'POST', path: '/device/begin', fields: {}, holds: 'device', answer: ['expiresAt'] },
+      '/device/complete': { kind: 'write', access: 'session', method: 'POST', path: '/device/complete', fields: { response: field.text(10) }, uses: 'device', consume: true, input: ({ response }) => ({ code: response }) } as CeremonyEntry,
+    },
+  });
+  const begin = () => tasselliSuccessResponse({ challengeId: 'challenge-1', expiresAt: in5() });
+  const { op, withContext, requests, ceremonies, send, csrf } = setup(
+    { 'POST /device/begin': [begin(), begin()], 'POST /device/complete': [new Response(null, { status: 204 })], 'GET /auth/identity/state': [stateAnswer(), stateAnswer()] },
+    { table },
+  );
+  await withContext((context) => signedIn(context));
+  const started = await op('/device/begin', {});
+  assert.deepEqual(Object.keys(started.body.value), ['expiresAt'], 'the challenge id stays in the BFF');
+  assert.strictEqual((await op('/device/complete', { response: '42' })).status, 200);
+  assert.deepEqual(await json(requests[1]!), { code: '42', challengeId: 'challenge-1' });
+  assert.deepEqual([(await op('/device/complete', { response: '42' })).body.code], ['Bff.ChallengeExpired'], 'spent once');
+  await op('/device/begin', {});
+  const cancelled = await send(ceremonies.cancel, { method: 'POST', url: 'https://app.example/api/cancel', headers: { origin: 'https://app.example', 'x-app-csrf': csrf()! } });
+  assert.strictEqual(cancelled.status, 200);
+  assert.isUndefined(await withContext((context) => context.enrollment));
+});
