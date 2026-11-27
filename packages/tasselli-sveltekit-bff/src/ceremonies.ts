@@ -91,6 +91,11 @@ export interface CeremonyEntry {
   /** The provider an `oidc-begin` entry starts. */
   readonly provider?: string;
   /**
+   * The local page an `oidc-begin` flow returns to after the provider, instead of `oidc.returnPath`: for example the
+   * security settings for a link started there. Checked by `returnTarget` at construction.
+   */
+  readonly returnPath?: string;
+  /**
    * A `write` whose refusals must not tell their reasons apart: every upstream 400, 409, 410 or 422 answers this code
    * with status 400 and no params, and so does a field that fails its pattern. 401, 403, 404, 429 and 5xx pass as they
    * are, so a rejected client, a missing route or a full limit still says what to fix, and so do the codes with a
@@ -410,8 +415,17 @@ export function emailConfirmation(options: { path: string; token?: RegExp; passw
 export { linkPageHeaders };
 
 /** An entry for a product route that starts an OIDC login for `provider` (Tasselli's `OidcLoginBridge.BeginAsync`). */
-export function oidcBegin(options: { provider: string; path: string; access?: 'anonymous' | 'session'; stepUp?: 'proof' }): CeremonyEntry {
-  return entry({ kind: 'oidc-begin', access: options.access ?? 'anonymous', method: 'POST', path: options.path, fields: {}, provider: options.provider, ...(options.stepUp ? { stepUp: options.stepUp } : {}) });
+export function oidcBegin(options: { provider: string; path: string; access?: 'anonymous' | 'session'; stepUp?: 'proof'; returnPath?: string }): CeremonyEntry {
+  return entry({
+    kind: 'oidc-begin',
+    access: options.access ?? 'anonymous',
+    method: 'POST',
+    path: options.path,
+    fields: {},
+    provider: options.provider,
+    ...(options.stepUp ? { stepUp: options.stepUp } : {}),
+    ...(options.returnPath === undefined ? {} : { returnPath: options.returnPath }),
+  });
 }
 
 export interface CeremonyTable {
@@ -495,6 +509,9 @@ function checkEntry(key: string, value: CeremonyEntry) {
   if (value.kind === 'login' && value.answer !== undefined) fail('a login step answers its outcome');
   if (value.kind === 'oidc-begin' ? !value.provider || !providerId.test(value.provider) : value.provider !== undefined) fail('provider belongs to an oidc-begin entry');
   if (value.kind === 'oidc-begin' && value.answer !== undefined) fail('an oidc-begin entry answers the navigation');
+  if (value.returnPath !== undefined && (value.kind !== 'oidc-begin' || typeof value.returnPath !== 'string' || !/^\/(?:[A-Za-z0-9._~-]+\/?)*$/.test(value.returnPath) || value.returnPath.includes('//'))) {
+    fail('returnPath belongs to an oidc-begin entry and is a local path');
+  }
   if (value.refusal !== undefined && (value.kind !== 'write' || value.proof || typeof value.refusal !== 'string' || !codePattern.test(value.refusal))) fail('refusal belongs to a write and is a code');
   if (value.input !== undefined && typeof value.input !== 'function') fail('input is a function');
   if (value.shape !== undefined && typeof value.shape !== 'function') fail('shape is a function');
@@ -770,6 +787,9 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     if (options.returnTarget && options.returnTarget(wanted) === undefined) throw new TypeError('returnTarget refuses oidc.returnPath.');
     if (!localPath.test(navigatePath) || navigatePath.includes('//')) throw new TypeError('oidc.navigatePath must be a local path.');
     returnPath = wanted;
+    for (const [key, value] of Object.entries(table.entries)) {
+      if (value.returnPath !== undefined && options.returnTarget && options.returnTarget(value.returnPath) === undefined) throw new TypeError(`returnTarget refuses the returnPath of ${key}.`);
+    }
   }
 
   async function respond(event: RequestEvent, what: string, action: (context: KitContext<Product>) => Promise<Response>): Promise<Response> {
@@ -875,7 +895,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     } catch {
       invalid();
     }
-    context.pending = { kind: 'oidc', provider, navigation, cookies: flowCookies, expiresAt: Date.now() + 5 * 60_000 };
+    context.pending = { kind: 'oidc', provider, navigation, cookies: flowCookies, ...(value.returnPath ? { returnPath: value.returnPath } : {}), expiresAt: Date.now() + 5 * 60_000 };
     return { navigate: navigatePath };
   }
 
@@ -1120,18 +1140,23 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     });
 
   const redirect = (location: string) => new Response(null, { status: 303, headers: { location, 'cache-control': 'private, no-store' } });
+  // The flow's own return page, kept from its entry; only a local path set by the product's table.
+  const flowReturn = (pending: KitContext<Product>['pending']) => {
+    const wanted = pending?.kind === 'oidc' ? pending.returnPath : undefined;
+    return typeof wanted === 'string' && Object.values(table.entries).some((value) => value.returnPath === wanted) ? wanted : returnPath;
+  };
 
   const navigate: RequestHandler = async (event) => {
     try {
       return await layer.withContext(event, async (context) => {
         const pending = context.pending;
-        if (pending?.kind !== 'oidc' || typeof pending.navigation !== 'string' || typeof pending.provider !== 'string' || !options.providers) return redirect(returnPath);
+        if (pending?.kind !== 'oidc' || typeof pending.navigation !== 'string' || typeof pending.provider !== 'string' || !options.providers) return redirect(flowReturn(pending));
         const navigation = pending.navigation;
         delete pending.navigation;
         try {
           return redirect(options.providers.redirect(pending.provider, navigation));
         } catch {
-          return redirect(returnPath);
+          return redirect(flowReturn(pending));
         }
       });
     } catch (error) {
@@ -1146,6 +1171,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return async (event) => {
       try {
         return await layer.withContext(event, async (context) => {
+          // The page of the flow this callback belongs to; any other callback lands on the configured one.
+          const back = context.pending?.kind === 'oidc' && context.pending.provider === provider ? flowReturn(context.pending) : returnPath;
           try {
             const pending = context.pending;
             if (pending?.kind !== 'oidc' || pending.provider !== provider) throw new AppError('Bff.FlowExpired', 409);
@@ -1193,7 +1220,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
             logUnexpected(event, 'OIDC callback', error);
             context.flowError = error instanceof AppError ? error.code : 'Bff.OidcCallbackRejected';
           }
-          return redirect(returnPath);
+          return redirect(back);
         });
       } catch (error) {
         logUnexpected(event, 'OIDC callback', error);

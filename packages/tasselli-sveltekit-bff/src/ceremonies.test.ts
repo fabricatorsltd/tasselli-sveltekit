@@ -1574,3 +1574,26 @@ test('a denied consent or a state mismatch keeps the flow for a retry or a cance
   await withContext((context) => void (context.pending!.expiresAt = Date.now() - 1));
   assert.deepEqual(await withContext((context) => [context.pending, Object.keys(context.cookies).filter((name) => !name.startsWith(prefix))]), [undefined, []]);
 });
+
+test('an oidc-begin entry may return to its own page: a link started in the settings comes back there', async () => {
+  const table = ceremonyTable({
+    entries: {
+      '/oidc/google/begin': oidcBegin({ provider: 'google', path: '/auth/oidc/google/begin' }),
+      '/oidc/microsoft/link': oidcBegin({ provider: 'microsoft', path: '/auth/oidc/microsoft/link', access: 'session', returnPath: '/settings/security' }),
+    },
+  });
+  const { op, send, ceremonies, withContext } = setup(
+    {
+      'POST /auth/oidc/microsoft/link': [flowBegin('microsoft', 'm1')],
+      'GET /auth/oidc/callback/microsoft': [new Response(null, { status: 302, headers: { location: '/settings/security' } })],
+    },
+    { table, config: bothProviders, registry: providerRegistry([google(), microsoft()]) },
+  );
+  await withContext((context) => signedIn(context));
+  await op('/oidc/microsoft/link');
+  const back = await send(ceremonies.oidcCallback('microsoft'), { url: 'https://app.example/auth/oidc/callback/microsoft?code=c&state=m' });
+  assert.strictEqual(back.headers.get('location'), '/settings/security');
+  const stray = await send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google?code=c&state=y' });
+  assert.strictEqual(stray.headers.get('location'), '/login/oidc', 'a callback without its flow lands on the configured page');
+  assert.throws(() => ceremonyTable({ entries: { '/oidc/x/begin': oidcBegin({ provider: 'google', path: '/x', returnPath: 'https://evil.example/' }) } }), TypeError);
+});
