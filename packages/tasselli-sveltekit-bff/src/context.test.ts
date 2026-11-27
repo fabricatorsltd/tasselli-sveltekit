@@ -310,12 +310,12 @@ test('namespaced stores share one store and never see or replace each other\'s r
   assert.throws(() => namespacedStore(memoryContextStore(), 'a:b'), TypeError);
   assert.throws(() => namespacedStore(memoryContextStore(), ''), TypeError);
   const shared = memoryContextStore();
-  const erp = setup(namespacedStore(shared, 'erp')).layer;
+  const appA = setup(namespacedStore(shared, 'app-a')).layer;
   const site = setup(namespacedStore(shared, 'site')).layer;
   const first = requestEvent();
-  await erp.withContext(first, async (context) => void (context.product.theme = 'erp'));
+  await appA.withContext(first, async (context) => void (context.product.theme = 'app-a'));
   const id = cookieOf(first)!.value!;
-  assert.deepEqual([...shared.records.keys()], [`erp:${id}`]);
+  assert.deepEqual([...shared.records.keys()], [`app-a:${id}`]);
   // The same browser id under the other namespace is a new browser, and its write does not touch the first record.
   const other = requestEvent({ cookies: { '__Host-app-context': id } });
   const seen = await site.withContext(other, async (context) => {
@@ -324,12 +324,12 @@ test('namespaced stores share one store and never see or replace each other\'s r
     return theme;
   });
   assert.isNull(seen);
-  assert.sameMembers([...shared.records.keys()], [`erp:${id}`, `site:${id}`]);
+  assert.sameMembers([...shared.records.keys()], [`app-a:${id}`, `site:${id}`]);
   const again = requestEvent({ cookies: { '__Host-app-context': id } });
-  assert.strictEqual(await erp.withContext(again, async (context) => context.product.theme), 'erp');
+  assert.strictEqual(await appA.withContext(again, async (context) => context.product.theme), 'app-a');
   // Rotation moves the record inside its namespace.
   const rotate = requestEvent({ cookies: { '__Host-app-context': id } });
-  await erp.withContext(rotate, async (context) => erp.rotateContext(rotate, context));
+  await appA.withContext(rotate, async (context) => appA.rotateContext(rotate, context));
   const moved = cookieOf(rotate)!.value!;
-  assert.sameMembers([...shared.records.keys()], [`erp:${moved}`, `site:${id}`]);
+  assert.sameMembers([...shared.records.keys()], [`app-a:${moved}`, `site:${id}`]);
 });

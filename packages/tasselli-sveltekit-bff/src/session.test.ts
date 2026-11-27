@@ -1384,46 +1384,46 @@ test('the accepted cookie set is configurable; a kept cookie still meets the con
   assert.throws(() => sealedContext({ cookies: ['bad name'] }), TypeError);
   const lines = [
     tasselliCookie('__Host-tasselli.oidc.intent1', 'i'),
-    tasselliCookie('__Host-erp-device', 'd', { maxAge: 60 }),
-    tasselliCookie('__Host-erp-gone', 'g', { maxAge: 0 }),
-    tasselliCookie('__Host-erp-past', 'p', { expires: new Date(Date.now() - 1_000) }),
+    tasselliCookie('__Host-app-device', 'd', { maxAge: 60 }),
+    tasselliCookie('__Host-app-gone', 'g', { maxAge: 0 }),
+    tasselliCookie('__Host-app-past', 'p', { expires: new Date(Date.now() - 1_000) }),
   ];
   const { session, run, requests } = setup(
     {
       'POST /orders': [
         tasselliSessionResponse({}, { cookies: lines }),
-        tasselliSessionResponse({}, { cookies: [tasselliCookie('__Host-erp-device', 'd2', { domain: 'api.example' })] }),
-        tasselliSessionErrorResponse('Orders.Gone', { status: 410, cookies: [tasselliCookieDeletion('__Host-erp-device')] }),
+        tasselliSessionResponse({}, { cookies: [tasselliCookie('__Host-app-device', 'd2', { domain: 'api.example' })] }),
+        tasselliSessionErrorResponse('Orders.Gone', { status: 410, cookies: [tasselliCookieDeletion('__Host-app-device')] }),
       ],
       'GET /orders': [tasselliSessionResponse({}), tasselliSessionResponse({})],
     },
-    { session: sealedContext({ cookies: ['__Host-erp-device', /^__Host-erp-(?:gone|past)$/] }) },
+    { session: sealedContext({ cookies: ['__Host-app-device', /^__Host-app-(?:gone|past)$/] }) },
   );
   await run(async (context, event) => {
     signedInJar(context);
     await session.upstream(event, context, '/orders', { method: 'POST', body: {} });
-    assert.sameMembers(Object.keys(context.cookies), [`${prefix}access`, `${prefix}refresh`, `${prefix}client`, '__Host-erp-device'], 'the bridge default is replaced; Max-Age=0 and a past Expires delete');
-    assert.approximately(context.cookies['__Host-erp-device']!.expiresAt!, Date.now() + 60_000, 2_000);
+    assert.sameMembers(Object.keys(context.cookies), [`${prefix}access`, `${prefix}refresh`, `${prefix}client`, '__Host-app-device'], 'the bridge default is replaced; Max-Age=0 and a past Expires delete');
+    assert.approximately(context.cookies['__Host-app-device']!.expiresAt!, Date.now() + 60_000, 2_000);
     // A recognized name with an invalid attribute is refused, and the jar stays as it was.
     assert.strictEqual((await rejected(session.upstream(event, context, '/orders', { method: 'POST', body: {} }))).code, 'Bff.InvalidBackendResponse');
-    assert.strictEqual(context.cookies['__Host-erp-device']!.value, 'd');
+    assert.strictEqual(context.cookies['__Host-app-device']!.value, 'd');
     await session.upstream(event, context, '/orders');
-    context.cookies['__Host-erp-device']!.expiresAt = Date.now() - 1;
+    context.cookies['__Host-app-device']!.expiresAt = Date.now() - 1;
     await session.upstream(event, context, '/orders');
     await rejected(session.upstream(event, context, '/orders', { method: 'POST', body: {} }));
-    assert.notProperty(context.cookies, '__Host-erp-device');
+    assert.notProperty(context.cookies, '__Host-app-device');
   });
-  assert.include(requests[2]!.headers.get('cookie')!, '__Host-erp-device=d');
-  assert.notInclude(requests[3]!.headers.get('cookie')!, '__Host-erp-device', 'an expired cookie is not sent');
+  assert.include(requests[2]!.headers.get('cookie')!, '__Host-app-device=d');
+  assert.notInclude(requests[3]!.headers.get('cookie')!, '__Host-app-device', 'an expired cookie is not sent');
 });
 
 test('an accepted cookie pattern counts only when it matches the whole name', async () => {
   const { session, run } = setup(
-    { 'GET /orders': [tasselliSessionResponse({}, { cookies: [tasselliCookie('__Host-erp-device-and-more', 'x'), tasselliCookie('__Host-erp-device', 'd')] })] },
-    { session: sealedContext({ cookies: [/^__Host-erp-device|unused$/] }) },
+    { 'GET /orders': [tasselliSessionResponse({}, { cookies: [tasselliCookie('__Host-app-device-and-more', 'x'), tasselliCookie('__Host-app-device', 'd')] })] },
+    { session: sealedContext({ cookies: [/^__Host-app-device|unused$/] }) },
   );
   await run(async (context, event) => {
     await session.upstream(event, context, '/orders');
-    assert.deepEqual(Object.keys(context.cookies), ['__Host-erp-device']);
+    assert.deepEqual(Object.keys(context.cookies), ['__Host-app-device']);
   });
 });
