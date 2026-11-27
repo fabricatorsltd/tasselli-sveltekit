@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto';
 import { afterEach, assert, test, vi } from 'vitest';
 import { createBff } from '@fabricatorsltd/tasselli-sveltekit-bff';
-import { ceremonyTable, emailConfirmation, emailConfirmationOperation, oidcBegin } from '@fabricatorsltd/tasselli-sveltekit-bff/ceremonies';
+import { ceremonyTable, emailConfirmation, emailConfirmationOperation, field, oidcBegin } from '@fabricatorsltd/tasselli-sveltekit-bff/ceremonies';
 import { defineBffConfig } from '@fabricatorsltd/tasselli-sveltekit-bff/config';
 import { tasselliLinkToken } from '@fabricatorsltd/tasselli-sveltekit-bff/links';
 import { defineProductContext, type IdentityEventInfo, type KitContext } from '@fabricatorsltd/tasselli-sveltekit-bff/context';
@@ -93,6 +93,9 @@ function browser(options: { product?: ReturnType<typeof defineProductContext<any
         '/oidc/stub/begin': oidcBegin({ provider: 'stub', path: '/contract/oidc/begin' }),
         [emailConfirmationOperation]: emailConfirmation({ path: '/contract/sign-ups/confirm', token: tasselliLinkToken }),
         '/registration/complete': emailConfirmation({ path: '/contract/sign-ups/complete', token: tasselliLinkToken, password: 'password' }),
+        // The host's product stand-ins: one route certified idempotent, one not.
+        '/notes/add': { kind: 'write', access: 'session', method: 'POST', path: '/contract/notes', fields: { text: field.text(20) }, answer: ['id'], retry: 'idempotent' },
+        '/notes/plain': { kind: 'write', access: 'session', method: 'POST', path: '/contract/notes/plain', fields: { text: field.text(20) }, answer: ['id'] },
       },
     }),
     oidc: { returnPath: '/login/oidc' },
@@ -141,12 +144,14 @@ function browser(options: { product?: ReturnType<typeof defineProductContext<any
     return body;
   }
 
+  let lastId = '';
   async function op(path: string, body: unknown = {}, options: { requestId?: string } = {}) {
     if (!csrf) await state();
+    lastId = options.requestId ?? requestId();
     const response = await send(bff.operation(path), {
       method: 'POST',
       url: `${publicOrigin}/api${path}`,
-      headers: { origin: publicOrigin, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'x-app-csrf': csrf!, 'x-app-request-id': options.requestId ?? requestId() },
+      headers: { origin: publicOrigin, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'x-app-csrf': csrf!, 'x-app-request-id': lastId },
       body: JSON.stringify(body),
     });
     const json = await response.json();
@@ -174,7 +179,7 @@ function browser(options: { product?: ReturnType<typeof defineProductContext<any
     return answer;
   }
 
-  return { bff, store, send, state, op, within, context, signIn, id: () => id, csrf: () => csrf, writes, exchanges, answers };
+  return { bff, store, send, state, op, within, context, signIn, id: () => id, csrf: () => csrf, lastRequestId: () => lastId, writes, exchanges, answers };
 }
 
 function held(context: KitContext<null>, name: string): string {
@@ -480,6 +485,43 @@ test('the real host replays a lost refresh under the same request id, and a sign
   const context = await b.context();
   assert.deepEqual(context.product, { notes: [] }, 'the first person\'s notes do not reach the second');
   assert.equal(context.subject, '5d1c9a3e-7b2f-4e60-8a41-2c3d4e5f6a7b');
+});
+
+test('a dropped answer of a product write: the certified idempotent route runs once on retry, the other answers OutcomeUnknown', async () => {
+  // The second person signs in: the main login's attempt limit stays for the tests that follow.
+  const b = browser();
+  assert.equal((await b.op('/login/password', { login: 'reset@contract.test', password })).status, 200);
+  const executions = async () => (await (await fetch(`${backend}/contract/test/notes`)).json()).executions as number;
+  const dropNext = async () => assert.equal((await fetch(`${backend}/contract/test/drop-next-note`, { method: 'POST' })).status, 204);
+  const before = await executions();
+
+  await dropNext();
+  const lost = await b.op('/notes/add', { text: 'hello' }, { requestId: 'contract-note-idempotent-01' });
+  assert.equal(lost.status, 503, JSON.stringify(lost.body));
+  assert.equal(await executions(), before + 1, 'the write happened, its answer was lost');
+  const retried = await b.op('/notes/add', { text: 'hello' }, { requestId: 'contract-note-idempotent-01' });
+  assert.equal(retried.status, 200, JSON.stringify(retried.body));
+  assert.deepEqual(retried.body.value, { id: `note-${before + 1}` }, 'the first outcome');
+  assert.equal(await executions(), before + 1, 'not run twice');
+
+  await dropNext();
+  assert.equal((await b.op('/notes/plain', { text: 'hello' }, { requestId: 'contract-note-plain-0001' })).status, 503);
+  const unknown = await b.op('/notes/plain', { text: 'hello' }, { requestId: 'contract-note-plain-0001' });
+  assert.deepEqual([unknown.status, unknown.body.code], [409, 'Bff.OutcomeUnknown']);
+  assert.equal(await executions(), before + 2);
+});
+
+test('a TOTP enrollment secret reaches the browser once and never the stored context, against the real host', async () => {
+  const b = browser();
+  assert.equal((await b.op('/login/password', { login: 'reset@contract.test', password })).status, 200);
+  assert.equal((await b.op('/reauthentication/password', { password })).status, 200);
+  const begun = await b.op('/factors/totp/enrollment', { name: 'Phone' });
+  assert.equal(begun.status, 200, JSON.stringify(begun.body));
+  const secret = begun.body.value.sharedSecret as string;
+  assert.ok(secret && secret.length >= 16);
+  assert.notInclude(JSON.stringify(await b.context()), secret);
+  const again = await b.op('/factors/totp/enrollment', { name: 'Phone' }, { requestId: b.lastRequestId() });
+  assert.deepEqual([again.status, again.body.code], [409, 'Bff.OneTimeResponseAlreadyDelivered']);
 });
 
 test('the /testing session fixtures have the shape of the host\'s answers', async () => {

@@ -326,6 +326,22 @@ app.MapPost("/contract/orders/cancel", () => Results.Ok(Envelope.Of(new { cancel
     .RequireAuthorization()
     .RequireTasselliAssurance(AuthenticationAssurance.Primary, TimeSpan.FromMinutes(2), allowElevation: false);
 
+// A product stand-in, not Tasselli behaviour: a write that honours Idempotency-Key (a repeated key answers the first
+// outcome without running again) and one that does not; both count executions, and the next answer can be dropped.
+var notes = new ContractNotes();
+app.MapPost("/contract/test/drop-next-note", () =>
+{
+    notes.DropNext();
+    return Results.NoContent();
+});
+app.MapGet("/contract/test/notes", () => Results.Ok(new { executions = notes.Executions }));
+app.MapPost(
+        "/contract/notes",
+        (HttpContext http) => notes.Write(http, http.Request.Headers["Idempotency-Key"].ToString())
+    )
+    .RequireAuthorization();
+app.MapPost("/contract/notes/plain", (HttpContext http) => notes.Write(http, null)).RequireAuthorization();
+
 app.Run();
 
 internal static class ContractDefaults
@@ -560,5 +576,53 @@ internal sealed class ContractContext(DbContextOptions<ContractContext> options)
         modelBuilder.ApplyConfiguration(new ActionLimitConfiguration());
         modelBuilder.ApplyConfiguration(new LoginContinuationConfiguration());
         modelBuilder.ApplyConfiguration(new OneTimeIntentConfiguration());
+    }
+}
+
+internal sealed class ContractNotes
+{
+    private readonly object gate = new();
+    private readonly Dictionary<string, string> answered = new();
+    private bool dropNext;
+
+    public int Executions { get; private set; }
+
+    public void DropNext()
+    {
+        lock (gate)
+        {
+            dropNext = true;
+        }
+    }
+
+    public IResult Write(HttpContext http, string? key)
+    {
+        string id;
+        bool drop;
+        lock (gate)
+        {
+            if (!string.IsNullOrEmpty(key) && answered.TryGetValue(key, out var first))
+            {
+                id = first;
+            }
+            else
+            {
+                Executions++;
+                id = $"note-{Executions}";
+                if (!string.IsNullOrEmpty(key))
+                {
+                    answered[key] = id;
+                }
+            }
+            drop = dropNext;
+            dropNext = false;
+        }
+        if (drop)
+        {
+            // The write happened; its answer never reaches the caller.
+            http.Abort();
+            return Results.Empty;
+        }
+        return Results.Ok(Envelope.Of(new { id }));
     }
 }
