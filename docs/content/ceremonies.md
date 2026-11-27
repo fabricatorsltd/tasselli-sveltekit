@@ -121,7 +121,10 @@ guesses), and lives 10 minutes (at most 32 per browser; `receipts: { lifetimeMs,
   `requestId` (login steps, refresh, session login), which the Kit already repeats with their held id. The transport
   sends the key only on a route marked `idempotent`, and takes the first matching route: `createBff` refuses a product
   route listed for the same path without `idempotent: true`; a product that builds the session itself keeps
-  `table.routes` ahead of its own for those paths.
+  `table.routes` ahead of its own for those paths. At send time the transport refuses to drop the key: a retried write
+  whose matched route is not idempotent answers 503 `Bff.InvalidConfiguration` and sends nothing. Two processes that
+  repeat the same request id at once may both send the key; that is safe only because the route is certified to answer
+  a repeated key with its first outcome, which is what `retry: 'idempotent'` declares.
 - A refusal below 500 removes the receipt, so the same id can run again.
 - A success keeps the answer and the digest of the backend binding. A retry replays it without calling the backend;
   for a signed-in operation only while the person is still signed in (else 401 `Bff.SignInRequired`) and on the same
@@ -145,7 +148,8 @@ requestId }` that returns `{ status, body }`:
 - it runs only on success, so an error always answers the Kit's error body and can never become a success;
 - `status` must be 2xx (200 by default); 204 and 205 carry no body; anything else answers 500;
 - it never sees an upstream header;
-- `replayed` (a replay from a receipt) and `requestId` reach the browser only when the product puts them in `body`.
+- `replayed` (a replay from a receipt) and `requestId` reach the browser only when the product puts them in `body`;
+- `shapeState` never shapes an `unavailable` state, which keeps the Kit's shape.
 
 The Kit's own components and presentation client read the default shape, so an operation they call keeps it.
 

@@ -173,7 +173,12 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   (403 `Bff.SessionRestricted`, `Bff.OperationRefused`), `methods` and PUT or PATCH upstream methods,
   `endsSession: 'securityResetFinished'` and `shape`; the `refresh` kind; `ceremonyTable({ aliases })`;
   `createCeremonies` and `createBff` take `shapeState`. New types `CeremonyRestriction`, `CeremonyReply`,
-  `CeremonyShaped`. `CeremonyKind` and `CeremonyEntry.method` are wider. The default table and answers are unchanged.
+  `CeremonyShaped`. The default table and answers are unchanged.
+- `/ceremonies` (consumer-facing type change): `CeremonyKind` gains `refresh` and `CeremonyEntry.method` gains `PUT`
+  and `PATCH`. Code that writes entries is unaffected; code that reads entries with an exhaustive `switch` (a `never`
+  check) meets the new cases at compile time. The runtime and the default table are unchanged.
+- `/transport`: `requireIdempotent` makes a call with an `idempotencyKey` fail with 503 `Bff.InvalidConfiguration`,
+  sending nothing, when the matched route is not idempotent; retried ceremonies set it.
 - `/testing`: `tasselliTestUserId`; `tasselliAuthenticationState` and `tasselliSessionInfo` write it as `userId`
   instead of `'u1'`.
 - `/links` (new, Workers-safe, no imports): `buildLink` (an absolute fragment link on the configured origin),
