@@ -1,6 +1,6 @@
 import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
-import { createContextLayer, defineProductContext, type ContextStore } from './context.ts';
+import { createContextLayer, defineProductContext, namespacedStore, type ContextStore } from './context.ts';
 import { AppError } from './internal/app-error.ts';
 import { memoryContextStore, requestEvent, type TestRequestEvent } from './testing.ts';
 
@@ -304,4 +304,32 @@ test('a product validator that throws resets only the product state', async () =
   explode = true;
   const seen = await layer.withContext(requestEvent({ cookies: { '__Host-app-context': cookieOf(first)!.value! } }), async (context) => ({ cookies: Object.keys(context.cookies), theme: context.product.theme }));
   assert.deepEqual(seen, { cookies: ['kept'], theme: null });
+});
+
+test('namespaced stores share one store and never see or replace each other\'s records', async () => {
+  assert.throws(() => namespacedStore(memoryContextStore(), 'a:b'), TypeError);
+  assert.throws(() => namespacedStore(memoryContextStore(), ''), TypeError);
+  const shared = memoryContextStore();
+  const erp = setup(namespacedStore(shared, 'erp')).layer;
+  const site = setup(namespacedStore(shared, 'site')).layer;
+  const first = requestEvent();
+  await erp.withContext(first, async (context) => void (context.product.theme = 'erp'));
+  const id = cookieOf(first)!.value!;
+  assert.deepEqual([...shared.records.keys()], [`erp:${id}`]);
+  // The same browser id under the other namespace is a new browser, and its write does not touch the first record.
+  const other = requestEvent({ cookies: { '__Host-app-context': id } });
+  const seen = await site.withContext(other, async (context) => {
+    const theme = context.product.theme;
+    context.product.theme = 'site';
+    return theme;
+  });
+  assert.isNull(seen);
+  assert.sameMembers([...shared.records.keys()], [`erp:${id}`, `site:${id}`]);
+  const again = requestEvent({ cookies: { '__Host-app-context': id } });
+  assert.strictEqual(await erp.withContext(again, async (context) => context.product.theme), 'erp');
+  // Rotation moves the record inside its namespace.
+  const rotate = requestEvent({ cookies: { '__Host-app-context': id } });
+  await erp.withContext(rotate, async (context) => erp.rotateContext(rotate, context));
+  const moved = cookieOf(rotate)!.value!;
+  assert.sameMembers([...shared.records.keys()], [`erp:${moved}`, `site:${id}`]);
 });

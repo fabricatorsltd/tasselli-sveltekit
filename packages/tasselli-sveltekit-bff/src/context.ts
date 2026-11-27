@@ -30,6 +30,24 @@ export interface ContextStore {
   remove(browserId: string): Promise<void>;
 }
 
+const namespacePattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+/**
+ * A view of `store` whose records live under `namespace` (`<namespace>:<browser id>`), so several products, or the
+ * environments of one, can share one store without reading or replacing each other's records. Storage only: the
+ * records stay sealed with the configured key, so give each product its own `stateKey` as well.
+ */
+export function namespacedStore(store: ContextStore, namespace: string): ContextStore {
+  if (!namespacePattern.test(namespace)) throw new TypeError('A store namespace is 1 to 64 letters, digits, - or _, starting with a letter or digit.');
+  const key = (browserId: string) => `${namespace}:${browserId}`;
+  return Object.freeze({
+    read: (browserId: string) => store.read(key(browserId)),
+    write: (browserId: string, sealed: Uint8Array, expectedVersion: number | null) => store.write(key(browserId), sealed, expectedVersion),
+    rotate: (fromId: string, toId: string, sealed: Uint8Array, expectedVersion: number | null) => store.rotate(key(fromId), key(toId), sealed, expectedVersion),
+    remove: (browserId: string) => store.remove(key(browserId)),
+  });
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The record
 
