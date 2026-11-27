@@ -1416,3 +1416,14 @@ test('the accepted cookie set is configurable; a kept cookie still meets the con
   assert.include(requests[2]!.headers.get('cookie')!, '__Host-erp-device=d');
   assert.notInclude(requests[3]!.headers.get('cookie')!, '__Host-erp-device', 'an expired cookie is not sent');
 });
+
+test('an accepted cookie pattern counts only when it matches the whole name', async () => {
+  const { session, run } = setup(
+    { 'GET /orders': [tasselliSessionResponse({}, { cookies: [tasselliCookie('__Host-erp-device-and-more', 'x'), tasselliCookie('__Host-erp-device', 'd')] })] },
+    { session: sealedContext({ cookies: [/^__Host-erp-device|unused$/] }) },
+  );
+  await run(async (context, event) => {
+    await session.upstream(event, context, '/orders');
+    assert.deepEqual(Object.keys(context.cookies), ['__Host-erp-device']);
+  });
+});

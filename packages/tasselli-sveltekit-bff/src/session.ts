@@ -196,7 +196,9 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
       throw new TypeError('An accepted cookie pattern must be anchored with ^ and $ and carry no g or y flag.');
     }
   }
-  const allowed = (name: string) => fixed.has(name) || patterns.some((pattern) => pattern.test(name));
+  // A pattern must match the whole name: `^a|b$` is anchored in its text, not in what it matches.
+  const whole = (pattern: RegExp, name: string) => pattern.exec(name)?.[0] === name;
+  const allowed = (name: string) => fixed.has(name) || patterns.some((pattern) => whole(pattern, name));
   const exact = (path: string) => new RegExp(`^${escape(path)}$`);
   const routes: RouteMatcher[] = [
     { method: 'GET', path: exact(paths.context) },
