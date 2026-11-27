@@ -21,6 +21,9 @@ const headerName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const proofPattern = /^[\x21-\x7e]{1,128}$/;
 const instantPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
+/** The context fields step-up owns: the held proof, the elevation window and proof freshness. */
+export const elevationContextFields = Object.freeze(['stepUp', 'elevatedUntil', 'freshProof'] as const);
+
 /** Tasselli's step-up header (0.29 and later). */
 export const tasselliStepUpHeader = 'X-Tasselli-Step-Up';
 

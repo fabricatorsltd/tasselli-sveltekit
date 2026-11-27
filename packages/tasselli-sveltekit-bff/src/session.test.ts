@@ -1,9 +1,12 @@
 import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
-import { createContextLayer, defineProductContext, type ContextStore, type KitContext } from './context.ts';
+import { createContextLayer, defineProductContext, identityContextFields, kitContextFields, type ContextStore, type IdentityEventInfo, type KitContext } from './context.ts';
+import { csrfContextFields } from './csrf.ts';
+import { elevationContextFields } from './elevation.ts';
+import { ceremonyContextFields } from './ceremonies.ts';
 import { tasselliSession } from './csrf.ts';
 import { AppError } from './internal/app-error.ts';
-import { createSession, parseAuthenticationState, sealedContext, type AuthenticationState, type SessionOptions } from './session.ts';
+import { createSession, parseAuthenticationState, sealedContext, sessionContextFields, type AuthenticationState, type SessionOptions } from './session.ts';
 import {
   fakeSend,
   tasselliAuthenticationState,
@@ -54,9 +57,9 @@ const client = (value = 'binding-1') => tasselliCookie(`${prefix}client`, value,
 const contextAnswer = (csrfToken = 'csrf-1', cookies: string[] = [client()]) => tasselliSessionResponse(tasselliSessionContext({ csrfToken }), { cookies });
 const stateAnswer = (overrides: Record<string, unknown> = {}) => tasselliSuccessResponse(tasselliAuthenticationState(overrides));
 
-function setup(routes: Record<string, Handler[]>, extra: Partial<SessionOptions<Drafts>> & { store?: ContextStore } = {}) {
+function setup(routes: Record<string, Handler[]>, extra: Partial<SessionOptions<Drafts>> & { store?: ContextStore; product?: typeof drafts } = {}) {
   const store = extra.store ?? memoryContextStore();
-  const layer = createContextLayer({ config, store, product: drafts });
+  const layer = createContextLayer({ config, store, product: extra.product ?? drafts });
   const fake = fakeSend(async (request) => {
     const key = `${request.method} ${new URL(request.url).pathname}`;
     const next = routes[key]?.shift();
@@ -338,13 +341,14 @@ test('a revoked refresh ends the session: credentials dropped, sessionExpired, o
     context.product = { mine: [{ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 'kept' }], theme: 'dark' };
     context.preferredLocale = 'de';
     context.elevatedUntil = Date.now() + 60_000;
+    context.stepUp = { token: 'held-proof', expiresAt: Date.now() + 60_000 };
+    context.enrollment = { kind: 'totp', challengeId: 'c-1', expiresAt: Date.now() + 60_000 };
     const error = await rejected(session.authenticatedUpstream(event, context, '/orders', { method: 'POST', body: {} }));
     assert.strictEqual(error.code, 'Bff.SessionExpired');
     assert.strictEqual(error.status, 401);
     assert.deepEqual(Object.keys(context.cookies), [`${prefix}client`], 'the binding survives, the credentials do not');
     assert.isUndefined(context.refreshRetry);
-    assert.isUndefined(context.preferredLocale);
-    assert.isUndefined(context.elevatedUntil);
+    for (const name of identityContextFields) assert.isUndefined(context[name], name);
     assert.deepEqual(context.product, { mine: [], theme: null }, 'no sessionExpired hook: the product state resets');
   });
   assert.strictEqual(unauthorized.length, 1);
@@ -596,7 +600,7 @@ test('a signed-in login value rotates the context, clears the previous session s
     assert.isUndefined(context.stepUp);
     assert.isUndefined(context.receipts);
     assert.isUndefined(context.elevatedUntil);
-    assert.strictEqual(context.preferredLocale, 'de', 'kept until the state says otherwise');
+    assert.isUndefined(context.preferredLocale, 'the language of an unknown previous person is not kept');
     assert.strictEqual(context.authReturn, 'orders', 'kept for the redirect after login');
     assert.deepEqual(context.product, { mine: [], theme: null });
     return result;
@@ -1141,5 +1145,136 @@ test('a refused state clears what the last good one left: elevation window, save
     context.enrollment = { kind: 'totp', challengeId: 'c-1', expiresAt: Date.now() + 60_000 };
     assert.strictEqual((await session.readState(event, context)).status, 'unavailable');
     for (const name of ['elevatedUntil', 'preferredLocale', 'freshProof', 'stepUp', 'enrollment'] as const) assert.isUndefined(context[name], name);
+  });
+});
+
+test('every context field belongs to one module namespace, and the identity fields to the modules that own them', () => {
+  const owned = [...kitContextFields, ...sessionContextFields, ...csrfContextFields, ...elevationContextFields, ...ceremonyContextFields];
+  // Compile-time: a new KitContext field fails here until a namespace lists it.
+  const every: Record<Exclude<keyof KitContext, (typeof owned)[number]>, never> = {};
+  assert.deepEqual(every, {});
+  const once = owned.filter((field) => field !== 'enrollment');
+  assert.strictEqual(new Set(once).size, once.length, 'no field in two namespaces');
+  for (const field of identityContextFields) assert.include(owned, field);
+});
+
+const reducers = () => {
+  const seen: Array<[string, IdentityEventInfo]> = [];
+  const product = defineProductContext<Drafts>({
+    initial: () => ({ mine: [], theme: null }),
+    validate: (value) => (value && typeof value === 'object' && Array.isArray((value as Drafts).mine) ? (value as Drafts) : undefined),
+    on: {
+      // Person-scoped drafts survive only for the same person; the theme belongs to the browser.
+      signIn: (state, info) => (seen.push(['signIn', info]), { mine: state.mine.filter((draft) => draft.userId === info.userId && info.userId === info.previousUserId), theme: state.theme }),
+      sessionExpired: (state) => (seen.push(['sessionExpired', {}]), { mine: [], theme: state.theme }),
+      noSession: (state) => state,
+    },
+  });
+  return { product, seen };
+};
+
+test('sign-in as another person: the reducer learns the previous subject and drops that person\'s drafts and language', async () => {
+  const first = '0b7e6f2a-3c41-4d5e-9f60-1a2b3c4d5e6f';
+  const { product, seen } = reducers();
+  const { session, run } = setup({ 'GET /auth/session/browser/context': [contextAnswer()], 'GET /auth/identity/state': [tasselliSuccessResponse(capturedState)] }, { product });
+  await run(async (context, event) => {
+    signedInJar(context);
+    assert.strictEqual((await session.readState(event, context)).status, 'authenticated');
+    assert.strictEqual(context.subject, first);
+    context.product = { mine: [{ userId: first, text: 'draft of the first person' }], theme: 'dark' };
+    context.preferredLocale = 'de';
+    await session.establishSession(event, context, tasselliSessionGrant({ session: { userId: actorId } }));
+    assert.deepEqual(seen.at(-1), ['signIn', { userId: actorId, previousUserId: first }]);
+    assert.deepEqual(context.product, { mine: [], theme: 'dark' });
+    assert.isUndefined(context.preferredLocale);
+    assert.strictEqual(context.subject, actorId);
+  });
+});
+
+test('sign-in of the same person again keeps that person\'s drafts and language', async () => {
+  const first = '0b7e6f2a-3c41-4d5e-9f60-1a2b3c4d5e6f';
+  const { product, seen } = reducers();
+  const { session, run } = setup({}, { product });
+  await run(async (context, event) => {
+    signedInJar(context);
+    context.subject = first;
+    context.product = { mine: [{ userId: first, text: 'kept' }], theme: null };
+    context.preferredLocale = 'de';
+    await session.establishSession(event, context, tasselliSessionGrant({ session: { userId: first } }));
+    assert.deepEqual(seen.at(-1), ['signIn', { userId: first, previousUserId: first }]);
+    assert.deepEqual(context.product.mine, [{ userId: first, text: 'kept' }]);
+    assert.strictEqual(context.preferredLocale, 'de');
+  });
+});
+
+test('a state refused for the same subject withholds the product state from pages and gives it back once accepted', async () => {
+  const first = capturedState.userId;
+  const good = withState((state) => (state.product = { profileId: state.userId, locale: 'en', showProviders: false }));
+  const bad = withState((state) => (state.product = { profileId: actorId, locale: 'en', showProviders: false }));
+  const { product, seen } = reducers();
+  const { session, run } = setup(
+    { 'GET /auth/session/browser/context': [contextAnswer()], 'GET /auth/identity/state': [tasselliSuccessResponse(good), tasselliSuccessResponse(bad), tasselliSuccessResponse(good)] },
+    { product, stateProduct: profileOf as never, stateCheck: sameProfile as never },
+  );
+  const drafted = { mine: [{ userId: first, text: 'mine' }], theme: 'dark' };
+  await run(async (context, event) => {
+    signedInJar(context);
+    assert.strictEqual((await session.readState(event, context)).status, 'authenticated');
+    context.product = structuredClone(drafted);
+    assert.strictEqual((await session.readState(event, context)).status, 'unavailable');
+    assert.deepEqual(context.product, { mine: [], theme: null }, 'pages see the initial state');
+    assert.deepEqual(context.heldProduct, drafted);
+    assert.strictEqual(context.subject, first);
+  });
+  assert.deepEqual(seen, [], 'no reducer ran for the same subject');
+  await run(async (context, event) => {
+    assert.deepEqual(context.heldProduct, drafted, 'validated and kept across requests');
+    assert.strictEqual((await session.readState(event, context)).status, 'authenticated');
+    assert.deepEqual(context.product, drafted);
+    assert.isUndefined(context.heldProduct);
+  });
+});
+
+test('a state refused for another or an unknown subject ends the last person\'s product state as an expiry does', async () => {
+  const first = capturedState.userId;
+  const good = withState((state) => (state.product = { profileId: state.userId, locale: 'en', showProviders: false }));
+  const other = withState((state) => {
+    state.userId = actorId;
+    state.product = { profileId: first, locale: 'en', showProviders: false };
+  });
+  for (const refused of [other, { version: 2, userId: 'NOT-A-GUID' }]) {
+    const { product, seen } = reducers();
+    const { session, run } = setup(
+      { 'GET /auth/session/browser/context': [contextAnswer()], 'GET /auth/identity/state': [tasselliSuccessResponse(good), tasselliSuccessResponse(refused), tasselliSuccessResponse(good)] },
+      { product, stateProduct: profileOf as never, stateCheck: sameProfile as never },
+    );
+    await run(async (context, event) => {
+      signedInJar(context);
+      await session.readState(event, context);
+      context.product = { mine: [{ userId: first, text: 'mine' }], theme: 'dark' };
+      assert.strictEqual((await session.readState(event, context)).status, 'unavailable');
+      assert.deepEqual(seen.map(([name]) => name), ['sessionExpired']);
+      assert.isUndefined(context.subject);
+      assert.deepEqual(context.product, { mine: [], theme: null }, 'still withheld');
+      assert.deepEqual(context.heldProduct, { mine: [], theme: 'dark' }, 'only what the expiry hook keeps');
+      assert.strictEqual((await session.readState(event, context)).status, 'authenticated');
+      assert.deepEqual(context.product, { mine: [], theme: 'dark' });
+    });
+  }
+});
+
+test('an accepted state naming another subject than the last one ends the last person\'s product state', async () => {
+  const first = capturedState.userId;
+  const other = withState((state) => (state.userId = actorId));
+  const { product, seen } = reducers();
+  const { session, run } = setup({ 'GET /auth/session/browser/context': [contextAnswer()], 'GET /auth/identity/state': [tasselliSuccessResponse(capturedState), tasselliSuccessResponse(other)] }, { product });
+  await run(async (context, event) => {
+    signedInJar(context);
+    await session.readState(event, context);
+    context.product = { mine: [{ userId: first, text: 'mine' }], theme: 'dark' };
+    await session.readState(event, context);
+    assert.deepEqual(seen.map(([name]) => name), ['sessionExpired']);
+    assert.deepEqual(context.product, { mine: [], theme: 'dark' });
+    assert.strictEqual(context.subject, actorId);
   });
 });

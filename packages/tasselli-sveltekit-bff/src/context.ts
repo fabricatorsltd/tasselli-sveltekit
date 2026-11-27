@@ -70,8 +70,28 @@ export interface KitContext<Product = unknown> {
   authReturnExpiresAt?: number;
   /** Set by rotateContext; the record moves to this id when the request ends. */
   rotation?: string;
+  /**
+   * The subject (lowercase Guid) of the last accepted state or grant. Kept across expiry and sign-out, so the next
+   * sign-in tells the product whether the same person came back (`previousUserId`).
+   */
+  subject?: string;
+  /**
+   * The product state withheld while the backend state is refused: pages then see `initial()` in `product`, and the
+   * held state comes back with the next accepted state of the same subject.
+   */
+  heldProduct?: Product;
   product: Product;
 }
+
+/** The fields the context layer itself owns. */
+export const kitContextFields = Object.freeze(['schema', 'expiresAt', 'requestSalt', 'rotation', 'product', 'heldProduct'] as const);
+
+/**
+ * The values tied to the person of the current session (an in-progress enrollment, the saved language, the elevation
+ * window, proof freshness and a held proof). The session functions drop them whenever that person may change or is no
+ * longer known: expiry, sign-out, sign-in and a refused state.
+ */
+export const identityContextFields = Object.freeze(['enrollment', 'preferredLocale', 'stepUp', 'elevatedUntil', 'freshProof'] as const);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Product state
@@ -82,6 +102,11 @@ export type IdentityEvent = 'signIn' | 'signOut' | 'revokeAll' | 'sessionExpired
 export interface IdentityEventInfo {
   /** The person signing in (signIn), when the backend named them. */
   userId?: string;
+  /**
+   * On signIn, the subject of the last state or grant this browser accepted before, when known. A product keeps state
+   * scoped to a person only when it equals `userId`.
+   */
+  previousUserId?: string;
 }
 
 export interface ProductContextDefinition<T> {
@@ -242,6 +267,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     // Records written before the token was derived from the id still carry the stored one.
     delete (value as { csrf?: unknown }).csrf;
     const context = { ...value, product: validated(value.product) } as KitContext<Product>;
+    if (value.heldProduct !== undefined) context.heldProduct = validated(value.heldProduct);
     if (context.expiresAt <= Date.now()) return { context: fresh(), version: stored.version, discarded: false, stored: false };
     return { context, version: stored.version, discarded: false, stored: true };
   }

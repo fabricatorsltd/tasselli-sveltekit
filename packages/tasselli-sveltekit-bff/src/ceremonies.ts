@@ -308,6 +308,9 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
 });
 
 /** The operation path the `EmailConfirmation` component of the UI package calls by default. */
+/** The context fields the ceremonies own: a factor enrollment under way and the receipts of answered writes. */
+export const ceremonyContextFields = Object.freeze(['enrollment', 'receipts'] as const);
+
 export const emailConfirmationOperation = '/email-confirmation/complete';
 
 /**

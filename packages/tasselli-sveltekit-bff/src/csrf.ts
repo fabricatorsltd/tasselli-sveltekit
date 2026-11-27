@@ -23,6 +23,9 @@ export interface CsrfStrategy {
   identityEvent?(context: KitContext<unknown>, event: IdentityEvent): void;
 }
 
+/** The context fields the CSRF strategies own. */
+export const csrfContextFields = Object.freeze(['backendCsrf', 'backendCsrfAt'] as const);
+
 export interface TasselliSessionOptions {
   /** The header the token travels in. Defaults to `X-Session-CSRF`. */
   header?: string;

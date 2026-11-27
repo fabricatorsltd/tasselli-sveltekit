@@ -1,5 +1,5 @@
 import type { RequestEvent } from '@sveltejs/kit';
-import type { BackendCookie, ContextLayer, IdentityEvent, IdentityEventInfo, KitContext } from './context.ts';
+import { identityContextFields, type BackendCookie, type ContextLayer, type IdentityEvent, type IdentityEventInfo, type KitContext } from './context.ts';
 import { tasselliSession, type CsrfStrategy } from './csrf.ts';
 import { AppError } from './internal/app-error.ts';
 import { randomToken } from './internal/crypto.ts';
@@ -12,6 +12,21 @@ import { createTransport, type RouteMatcher, type Transport, type TransportOptio
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The session strategy port
+
+/** The context fields the session functions own (the backend session, the login in progress, the person's subject). */
+export const sessionContextFields = Object.freeze([
+  'cookies',
+  'bindingId',
+  'pending',
+  'loginRetry',
+  'loginStep',
+  'refreshRetry',
+  'flowError',
+  'preferredLocale',
+  'authReturn',
+  'authReturnExpiresAt',
+  'subject',
+] as const);
 
 /** Backend paths of the session operations. */
 export interface SessionPaths {
@@ -496,7 +511,16 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   const clientCsrfHeader = options.clientHeaders?.csrf ?? 'X-App-CSRF';
   if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(clientCsrfHeader)) throw new TypeError(`"${clientCsrfHeader}" is not a valid header name.`);
 
+  const clearIdentity = (context: KitContext<Product>) => {
+    for (const field of identityContextFields) delete context[field];
+  };
+
   function emit(event: RequestEvent, context: KitContext<Product>, name: IdentityEvent, info?: IdentityEventInfo) {
+    // A withheld product state is the state the product's hooks decide on.
+    if (context.heldProduct !== undefined) {
+      context.product = context.heldProduct;
+      delete context.heldProduct;
+    }
     layer.identityEvent(context, name, info);
     strategy.identityEvent?.(event, context, name);
     csrf.identityEvent?.(context, name);
@@ -543,9 +567,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   async function sessionExpired(event: RequestEvent, context: KitContext<Product>) {
     strategy.forget(event, context, 'credentials');
     delete context.refreshRetry;
-    delete context.preferredLocale;
-    delete context.elevatedUntil;
-    delete context.freshProof;
+    clearIdentity(context);
     emit(event, context, 'sessionExpired');
     await options.onUnauthorized?.(event, context);
   }
@@ -595,14 +617,17 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     delete context.loginRetry;
     delete context.loginStep;
     delete context.pending;
-    delete context.stepUp;
-    delete context.elevatedUntil;
-    delete context.freshProof;
-    delete context.enrollment;
     delete context.receipts;
+    const previousUserId = context.subject;
+    // The saved language stays only for the person who had it, until the state says otherwise.
+    const locale = userId !== undefined && userId === previousUserId ? context.preferredLocale : undefined;
+    clearIdentity(context);
+    if (locale !== undefined) context.preferredLocale = locale;
+    if (userId === undefined) delete context.subject;
+    else context.subject = userId;
     // Rotated first: whatever a product hook does, the new session is never stored under the pre-login id.
     layer.rotateContext(event, context);
-    emit(event, context, 'signIn', userId === undefined ? {} : { userId });
+    emit(event, context, 'signIn', { ...(userId === undefined ? {} : { userId }), ...(previousUserId === undefined ? {} : { previousUserId }) });
     return userId === undefined ? { status: 'signedIn' } : { status: 'signedIn', userId };
   }
 
@@ -684,13 +709,33 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       // A refused snapshot leaves nothing of the last good one behind: no elevation window, no saved language, no
       // proof freshness, no held step-up proof and no factor enrollment under way. Receipts stay: they answer a lost
       // response once the state is good again, and the ceremonies refuse every signed-in replay meanwhile.
-      delete context.elevatedUntil;
-      delete context.preferredLocale;
-      delete context.freshProof;
-      delete context.stepUp;
-      delete context.enrollment;
+      clearIdentity(context);
+      // A refusal for another or an unknown subject ends what the product kept for the last one, as an expiry does.
+      if (context.subject === undefined || refusedSubject(value) !== context.subject) {
+        emit(event, context, 'sessionExpired');
+        delete context.subject;
+      }
+      // Whatever stays is withheld from the pages until a state is accepted again.
+      if (context.heldProduct === undefined) {
+        context.heldProduct = context.product;
+        context.product = layer.product.initial();
+      }
       throw error;
     }
+  }
+
+  const refusedSubject = (value: unknown) => (isObject(value) && typeof value.userId === 'string' && guidPattern.test(value.userId) ? value.userId : undefined);
+
+  // An accepted state of `userId`: a withheld product state comes back, and state kept for another subject ends as
+  // it would on expiry, so it never reaches the pages of the next person.
+  function acceptSubject(event: RequestEvent, context: KitContext<Product>, userId: string) {
+    const known = context.subject;
+    if (context.heldProduct !== undefined) {
+      context.product = context.heldProduct;
+      delete context.heldProduct;
+    }
+    if (known !== undefined && known !== userId) emit(event, context, 'sessionExpired');
+    context.subject = userId;
   }
 
   function checkedState(event: RequestEvent, context: KitContext<Product>, value: unknown): SessionState<State> {
@@ -717,6 +762,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     } catch {
       invalid();
     }
+    acceptSubject(event, context, identity.userId);
     const window = identity.session.elevation ? Date.parse(identity.session.elevation.expiresAt) : undefined;
     if (window === undefined) delete context.elevatedUntil;
     else context.elevatedUntil = window;
@@ -793,9 +839,8 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   function endSession(event: RequestEvent, context: KitContext<Product>, reason: SignOutReason) {
     strategy.forget(event, context, 'all');
     csrf.forget(context);
-    for (const field of ['pending', 'enrollment', 'preferredLocale', 'stepUp', 'elevatedUntil', 'freshProof', 'loginRetry', 'loginStep', 'refreshRetry', 'receipts', 'authReturn', 'authReturnExpiresAt'] as const) {
-      delete context[field];
-    }
+    clearIdentity(context);
+    for (const field of ['pending', 'loginRetry', 'loginStep', 'refreshRetry', 'receipts', 'authReturn', 'authReturnExpiresAt'] as const) delete context[field];
     layer.rotateContext(event, context);
     emit(event, context, reason);
   }
