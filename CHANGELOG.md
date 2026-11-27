@@ -150,6 +150,21 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   answer the same 502 without any upstream call (sign-out still runs); a refused snapshot clears `elevatedUntil`,
   `preferredLocale`, `freshProof`, the held step-up proof and a factor enrollment under way. `SecurityPanel` lists no factor and offers no action
   without a person in the state.
+- `/session`, `/elevation` (behavior change): a call that spends a step-up proof (`proof`, or any `headers`) is sent
+  once. After a lapsed session the Kit refreshes and answers 409 `Bff.StepUpRequired` instead of repeating it with the
+  same proof; a CSRF recovery does the same; a proof held under another binding is never sent. A lost `/elevate`
+  answer is settled by reading the state (an open window lets the write go) instead of a second exchange with the same
+  proof. Held proofs record their binding (`stepUp.binding`; `holdProof` takes the event as an optional third
+  argument). New `SessionRequestOptions` and `OneTimeProof` types.
+- `/session`: a grant's `session.userId` and a legacy `{ userId, proof }` must be lowercase Guids, else 502 with the
+  grant's cookies dropped. An expiry also drops a held proof and an enrollment under way, through the new
+  `identityContextFields`; a sign-in keeps `preferredLocale` only for the subject last accepted. The context keeps
+  that subject (`subject`) and `signIn` hooks receive it as `previousUserId`. While the state is refused the product
+  state is withheld (`heldProduct`, pages read `initial()`); a refusal or an accepted state for another subject runs
+  the `sessionExpired` hook first. New `onBindingChange` option (also on `createBff`) and `sealedContext({ cookies })`
+  with `tasselliBridgeCookies` as the default set.
+- `/context`: `namespacedStore(store, namespace)`, and per-module field lists `kitContextFields`,
+  `sessionContextFields`, `csrfContextFields`, `elevationContextFields`, `ceremonyContextFields`.
 - `/testing`: `tasselliTestUserId`; `tasselliAuthenticationState` and `tasselliSessionInfo` write it as `userId`
   instead of `'u1'`.
 - `/links` (new, Workers-safe, no imports): `buildLink` (an absolute fragment link on the configured origin),

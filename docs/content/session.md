@@ -43,6 +43,7 @@ its own routes. The configuration needs the store settings (`sealedContext: true
 | `stateView(identity)` | none | The product's view of the checked snapshot (factors and providers to offer, whether a security reset is due), sent to the browser as `view` of the authenticated state; keep it to JSON values; a throw rejects the answer (502) |
 | `preferredLocale(product, identity)` | none | The saved language from the checked product state (and the snapshot): a locale, `null` when unset, `undefined` when not reported. A locale outside the configured ones counts as `null` |
 | `clientHeaders.csrf` | `X-App-CSRF` | The header `admitWrite` reads the context's CSRF token from; the same name as the presentation client's `headers.csrf` |
+| `onBindingChange(event, context, { path, bound })` | none | Called when a backend answer replaced or removed the binding, once the strategy accepted its cookies and the Kit dropped the CSRF token and a held proof. A rejected answer (502) calls nothing; a refresh keeps the binding. Synchronous, before the body is read: a throw fails the call |
 
 ## The context store
 
@@ -77,6 +78,44 @@ Within one process a directory has one store, whatever path names it (symbolic l
 `store.close()` stops pruning, releases the directory and deletes the lock if it is still this store's; call it from
 the host's shutdown path, or before opening the directory again in tests. A closed store refuses every call.
 
+### Namespaces
+
+`namespacedStore(store, namespace)` (`/context`) keeps the records of one product under `<namespace>:<browser id>`,
+so several products, or the environments of one, can share a store without reading or replacing each other's records.
+It separates storage only: give each product its own `STATE_KEY` as well.
+
+Each module names the context fields it owns: `kitContextFields` (`/context`), `sessionContextFields` (`/session`),
+`csrfContextFields` (`/csrf`), `elevationContextFields` (`/elevation`) and `ceremonyContextFields` (`/ceremonies`).
+`identityContextFields` (`/context`) lists the values tied to the person of the current session: an enrollment
+under way, `preferredLocale`, `stepUp`, `elevatedUntil` and `freshProof`. The session functions drop them on expiry,
+sign-out, sign-in and a refused state; a sign-in of the same subject keeps `preferredLocale`.
+
+### Product state across identities
+
+`defineProductContext({ initial, validate, on })` declares the product's slot. `on` holds one reducer per identity
+event (`signIn`, `signOut`, `revokeAll`, `sessionExpired`, `noSession`, `securityResetFinished`) that returns the
+state to keep; a missing reducer resets the state to `initial()`. The context remembers the subject of the last
+accepted state or grant (`subject`), across expiry and sign-out, and `signIn` receives it as `previousUserId` next to
+the new `userId`, so a reducer keeps state scoped to a person only when both match:
+
+```ts
+defineProductContext({
+  initial: () => ({ drafts: [], theme: null }),
+  validate,
+  on: {
+    signIn: (state, { userId, previousUserId }) => (userId !== undefined && userId === previousUserId ? state : { drafts: [], theme: state.theme }),
+    sessionExpired: (state) => ({ drafts: [], theme: state.theme }),
+  },
+});
+```
+
+While the backend state is refused (malformed, or refused by `stateProduct` or `stateCheck`), pages never see the
+product state: it moves to `heldProduct` and `product` reads `initial()`. A refusal for the subject last accepted
+keeps it held and gives it back with the next accepted state. A refusal for another or an unknown subject runs the
+`sessionExpired` reducer first and forgets the subject, so only what an expiry keeps comes back. An accepted state
+that names another subject than the last one runs the `sessionExpired` reducer as well. The reducers never see a
+refused snapshot as an identity.
+
 ## Call the backend for a signed-in person
 
 Every session function takes the request event and the context opened by `withContext`. A BFF route that writes
@@ -98,19 +137,38 @@ export const PUT: RequestHandler = (event) =>
 | Function | Does |
 | --- | --- |
 | `admitWrite(event, context)` | Admits a browser write: `Origin` equal to the public origin, `Sec-Fetch-Site` not `cross-site`, and the context's CSRF token in `X-App-CSRF` (`clientHeaders.csrf`, compared in constant time). Otherwise 403 `Bff.CsrfRejected`. The context cookie is `SameSite=None`, so every BFF route that changes anything must call it |
-| `upstream(event, context, path, options)` | The transport call with the backend session (cookies) and, on writes, the CSRF token. A CSRF rejection or an unusable binding (403 `ClientRejected`) binds again and retries once |
+| `upstream(event, context, path, options)` | The transport call with the backend session (cookies) and, on writes, the CSRF token. A CSRF rejection or an unusable binding (403 `ClientRejected`) binds again and retries once, unless the call spends a proof |
 | `ensureBinding(event, context)` | Binds the browser (`GET /auth/session/browser/context`) when it holds no binding or its token is older than 25 minutes |
 | `refresh(event, context)` | Renews the access cookie. The request id is stored before the send, so a retry after a crash or a lost answer reuses it |
-| `authenticatedUpstream(event, context, path, options)` | Refreshes first when the access cookie is missing or expires within 30 seconds, and once after a lapsed session (401 `InvalidSession` or `Unauthorized`); a step-up proof in `options.headers` stays valid across that refresh |
+| `authenticatedUpstream(event, context, path, options)` | Refreshes first when the access cookie is missing or expires within 30 seconds, and once after a lapsed session (401 `InvalidSession` or `Unauthorized`), then repeats the call unless it spends a proof |
 | `call(event, context, path, { query })` | A bound GET that refreshes a lapsed session once, unless a second factor or a legacy login (`loginRetry`) is pending |
 | `readState(event, context)` | The authentication state (below); never throws for backend failures |
 | `currentAuth(event, context)` | The signed-in person, or an `AppError` |
 
 A refresh that the backend refuses (400, 401, or 409 `RefreshSuperseded`) ends the session: the access, refresh and
-context cookies are dropped, together with `refreshRetry`, `preferredLocale`, `elevatedUntil` and `freshProof`; the
-product's `sessionExpired` hook runs, then `onUnauthorized`, and the call answers 401 `Bff.SessionExpired`. Calls of
-one browser run one after the other (`withContext`), so two requests that both find an expired access cookie refresh
-once: the second sees the renewed cookie. On Workers this holds per isolate.
+context cookies are dropped, together with `refreshRetry` and the `identityContextFields`; the product's
+`sessionExpired` hook runs, then `onUnauthorized`, and the call answers 401 `Bff.SessionExpired`. Calls of one
+browser run one after the other (`withContext`), so two requests that both find an expired access cookie refresh once:
+the second sees the renewed cookie. On Workers this holds per isolate.
+
+The refresh request id is stored with the context before the send and dropped only after a grant, so a lost answer, a
+crash or a CSRF recovery sends the same id again, and Tasselli replays the same grant inside its retry window. Two
+processes serving one browser at once read the stored id and send it too; the slower store write then fails with 409
+`Bff.ContextConflict`.
+
+### Calls that spend a proof
+
+A call spends a proof when it carries `options.proof` (`{ value, header, binding }`, what `/elevation` passes) or any
+`options.headers`. Such a call is sent once:
+
+| Case | Answer |
+| --- | --- |
+| The binding at send time differs from `proof.binding` (a refresh or a rebind on the way replaced it) | Nothing is sent; 409 `Bff.StepUpRequired` |
+| A lapsed session (401) after the send | The session is refreshed; the call is not repeated; 409 `Bff.StepUpRequired` |
+| A CSRF or binding rejection (403) after the send | The browser binds again; the call is not repeated; 409 `Bff.StepUpRequired` |
+| An answer that never arrived | It reaches the caller as it is; the proof stays spent |
+
+A call without a proof is repeated after the refresh or the new binding, with headers built anew for that attempt.
 
 Step-up refusals (`StepUpRequired`, `ReauthenticationRequired`, `MfaLoginRequired`) are 401 too, but they never cause
 a refresh; they reach the caller or `/elevation`.
@@ -138,11 +196,14 @@ const outcome = await session.establishSession(event, context, value);
   staff member. Product code that applied the grant without it would keep that state under the old context id.
 - `completeSession(event, context)` exchanges the held proof at `/auth/session/browser/login`; after a failure it
   repeats with the same request id for 60 seconds, then answers 409 `Bff.LoginExpired`.
-- A sign-in drops the previous session's ceremony state (`loginRetry`, `loginStep`, `pending`, `stepUp`,
-  `elevatedUntil`, `freshProof`, `enrollment`, `receipts`), moves the context to a new id (and so a new synchronizer
-  token and a new digest salt), then runs the
-  product's `signIn` hook. `preferredLocale` and `authReturn` stay. A signed-in answer that left no refresh cookie
-  signs nobody in and answers 502 `Bff.InvalidBackendResponse`.
+- A sign-in drops the previous session's ceremony state (`loginRetry`, `loginStep`, `pending`, `receipts` and the
+  `identityContextFields`), moves the context to a new id (and so a new synchronizer token and a new digest salt),
+  then runs the product's `signIn` hook with `userId` and `previousUserId`. `authReturn` stays, and `preferredLocale`
+  stays only when the grant names the subject last accepted. A signed-in answer that left no refresh cookie signs
+  nobody in and answers 502 `Bff.InvalidBackendResponse`.
+- A grant's `session.userId`, and the `userId` of a `{ userId, proof }` answer, must be a lowercase Guid. Any other
+  value answers 502 `Bff.InvalidBackendResponse`; the grant's cookies are dropped first, so no session stays under the
+  pre-login context id.
 - `signOut(event, context)` logs out upstream when there is a refresh cookie. A 401 or 403 answer means the backend
   holds no session for it any more and still signs out; any other failure is thrown and nothing is forgotten.
 - `revokeAll(event, context)` ends every session of the person, this one included; `revokeOthers` keeps this
@@ -151,8 +212,9 @@ const outcome = await session.establishSession(event, context, value);
 - `endSession(event, context, reason)` forgets a session the backend ended elsewhere (`securityResetFinished`).
 
 Ending a session (`signOut`, `revokeAll`, `securityResetFinished`) drops every backend cookie and the backend CSRF
-token, `pending`, `enrollment`, `preferredLocale`, `stepUp`, `elevatedUntil`, `freshProof`, `loginRetry`, `loginStep`,
-`refreshRetry`, `receipts` and `authReturn`, runs the product hook of the event and rotates the context.
+token, the `identityContextFields`, `pending`, `loginRetry`, `loginStep`, `refreshRetry`, `receipts` and
+`authReturn`, runs the product hook of the event and rotates the context. `subject` stays, for the next sign-in's
+`previousUserId`.
 
 ## The authentication state
 
@@ -198,14 +260,16 @@ product policy: restrictions, recovery sessions and setup are the product's deci
 
 ## Strategies
 
-### `sealedContext({ cookiePrefix, paths })`
+### `sealedContext({ cookiePrefix, cookies, paths })`
 
 Keeps the Tasselli cookies in the sealed context; the browser never sees them, and no browser cookie reaches the
 backend. Default `cookiePrefix` is `__Host-tasselli-`.
 
-- Accepted: `access`, `refresh`, `client`, `context`, `continuation` under the prefix; `__Host-tasselli.oidc.*` and
-  `__Host-tasselli.external.*` whatever the prefix, since Tasselli writes those bridge cookies under fixed names;
-  `.AspNetCore.Correlation.*` and `.AspNetCore.OpenIdConnect.Nonce.*`. Any other Set-Cookie is ignored.
+- Accepted: `access`, `refresh`, `client`, `context`, `continuation` under the prefix, always; and the `cookies` set,
+  exact names or patterns anchored with `^` and `$`. The default set, `tasselliBridgeCookies`, holds
+  `__Host-tasselli.oidc.*` and `__Host-tasselli.external.*` whatever the prefix, since Tasselli writes those bridge
+  cookies under fixed names, and `.AspNetCore.Correlation.*` and `.AspNetCore.OpenIdConnect.Nonce.*`. A product
+  without external sign-in passes `cookies: []`. Any other Set-Cookie is ignored.
 - Each Set-Cookie is applied on its own, deletions included, on success and error answers. A cookie without `Secure`
   or `HttpOnly`, with `Domain`, a `__Host-` cookie with a path other than `/`, an unreadable expiry or value, or more
   than 40 cookies answers 502 `Bff.InvalidBackendResponse` and leaves the held cookies unchanged.
@@ -242,18 +306,21 @@ const result = await steps.stepUpWrite(event, context, '/settings/security', inp
 ```
 
 - `elevation({ header })` (default): a held proof first opens the session's elevation window
-  (`/auth/session/browser/elevate`), and the write goes without a proof. An answer that never arrived or a backend 5xx
-  is retried once with the same proof; an answer the Kit rejects (no `elevatedUntil`) is not. `ElevationUnavailable`
-  and 429 send the proof in `header` (default `X-Tasselli-Step-Up`) instead, as do `fresh` writes and writes after
-  a route refused an open window. With `header: null` those cases answer 503 `Bff.InvalidConfiguration` and send
-  nothing.
+  (`/auth/session/browser/elevate`), and the write goes without a proof. The proof is never sent to `/elevate` twice.
+  After an answer that never arrived or a backend 5xx the Kit reads the state: an open window lets the write go
+  without a proof, no window answers 409 `Bff.StepUpRequired`, and an unreadable state passes the first failure on.
+  An answer the Kit rejects (no `elevatedUntil`) is not retried. `ElevationUnavailable` and 429 send the proof in
+  `header` (default `X-Tasselli-Step-Up`) instead: Tasselli refuses both before it reads the proof, so it is still
+  unspent. `fresh` writes and writes after a route refused an open window use the header too. With `header: null`
+  those cases answer 503 `Bff.InvalidConfiguration` and send nothing.
 - `proofHeader({ header })`: the proof always goes in `header`; no window.
 
 `stepUpWrite(event, context, path, input, { method, returnView, fresh, idempotencyKey })`:
 
-- A held proof is redeemed at most once: it is marked used and stored before anything is sent. The same proof is
-  resent only where the backend has not redeemed it: after a lost `/elevate` answer, and after a lapsed session
-  (401 `InvalidSession`) that a refresh renewed. A later `stepUpWrite` never sends it again.
+- A held proof is sent at most once: it is marked used and stored before anything is sent, and travels only under the
+  binding it was held for ([calls that spend a proof](#calls-that-spend-a-proof)). A lapsed session renews and
+  answers 409 `Bff.StepUpRequired`, as does a CSRF recovery; the person verifies again. A later `stepUpWrite` never
+  sends it again.
 - `StepUpRequired`, `ReauthenticationRequired` or `InvalidProof` answer 409 `Bff.StepUpRequired`. When `returnView`
   is given and `returnTarget` accepts it, it is kept as `authReturn` for 30 minutes. A refusal under a window that
   was open marks the next proof for the header for 5 minutes (`freshProof`).
@@ -264,8 +331,9 @@ const result = await steps.stepUpWrite(event, context, '/settings/security', inp
 `revokeAll(event, context, { returnView })` and `revokeOthers` send a held proof in the header (revocation never
 accepts an elevation window); `revokeAll` then forgets this session as `endSession` does.
 
-`holdProof(context, { proof, expiresAt })` keeps a proof for at most `proofLifetimeMs` (60 seconds).
-`elevate(event, context, proof)` opens the window directly and records its end in `elevatedUntil`.
+`holdProof(context, { proof, expiresAt }, event)` keeps a proof for at most `proofLifetimeMs` (60 seconds), with the
+binding it was issued under; pass `event` when a custom strategy's `binding` reads it. `elevate(event, context, proof)`
+opens the window directly and records its end in `elevatedUntil`, under the same send-once rules.
 
 ## Errors added by the session
 
