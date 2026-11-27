@@ -881,7 +881,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     delete context.flowError;
     const before = new Set(Object.keys(context.cookies));
     const result = await call(event, context, value, value.path, {});
-    const flowCookies = Object.keys(context.cookies).filter((name) => !before.has(name) && tasselliBridgeCookies.some((pattern) => pattern.test(name)));
+    const bridge = session.strategy.isBridgeCookie ?? ((name: string) => tasselliBridgeCookies.some((pattern) => pattern.test(name)));
+    const flowCookies = Object.keys(context.cookies).filter((name) => !before.has(name) && bridge(name));
     let url: unknown;
     if (result.status >= 300) url = result.location;
     else if (result.status === 200 && isObject(result.data)) {

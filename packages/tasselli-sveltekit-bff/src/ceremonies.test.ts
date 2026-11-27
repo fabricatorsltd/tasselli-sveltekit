@@ -6,7 +6,7 @@ import type { RouteMatcher } from './transport.ts';
 import { createContextLayer, type KitContext } from './context.ts';
 import { createElevation } from './elevation.ts';
 import { google, microsoft, providerRegistry } from './providers.ts';
-import { createSession } from './session.ts';
+import { createSession, sealedContext, tasselliBridgeCookies } from './session.ts';
 import {
   fakeSend,
   tasselliAuthenticationState,
@@ -75,7 +75,7 @@ const settings = {
 const withoutProviders = defineBffConfig(() => settings, { sealedContext: true });
 const googleTable = () => ceremonyTable({ entries: { '/oidc/google/begin': oidcBegin({ provider: 'google', path: '/auth/oidc/google/begin' }) } });
 
-function setup(routes: Record<string, Handler[]>, options: { table?: CeremonyTable; config?: typeof config; stateCheck?: (identity: { userId: string; product: unknown }) => boolean; stateProduct?: (value: unknown) => unknown; store?: ReturnType<typeof memoryContextStore>; routes?: RouteMatcher[]; shapeState?: () => { body: unknown }; registry?: typeof providers } = {}) {
+function setup(routes: Record<string, Handler[]>, options: { table?: CeremonyTable; config?: typeof config; stateCheck?: (identity: { userId: string; product: unknown }) => boolean; stateProduct?: (value: unknown) => unknown; store?: ReturnType<typeof memoryContextStore>; routes?: RouteMatcher[]; shapeState?: () => { body: unknown }; registry?: typeof providers; strategy?: ReturnType<typeof sealedContext> } = {}) {
   const table = options.table ?? googleTable();
   const config = options.config ?? withGoogle;
   const store = options.store ?? memoryContextStore();
@@ -86,7 +86,7 @@ function setup(routes: Record<string, Handler[]>, options: { table?: CeremonyTab
     if (!next) throw new Error(`unexpected ${key}`);
     return typeof next === 'function' ? next(request) : next;
   });
-  const session = createSession({ layer, transport: { config, send: fake.send, routes: [...(options.routes ?? []), ...table.routes] }, ...(options.stateCheck ? { stateCheck: options.stateCheck } : {}), ...(options.stateProduct ? { stateProduct: options.stateProduct } : {}) });
+  const session = createSession({ layer, ...(options.strategy ? { session: options.strategy } : {}), transport: { config, send: fake.send, routes: [...(options.routes ?? []), ...table.routes] }, ...(options.stateCheck ? { stateCheck: options.stateCheck } : {}), ...(options.stateProduct ? { stateProduct: options.stateProduct } : {}) });
   const elevation = createElevation({ session });
   const ceremonies = createCeremonies({ config, session, elevation, table, providers: options.registry ?? providers, oidc: { returnPath: '/login/oidc' }, ...(options.shapeState ? { shapeState: options.shapeState } : {}) });
   let id: string | undefined;
@@ -1596,4 +1596,35 @@ test('an oidc-begin entry may return to its own page: a link started in the sett
   const stray = await send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google?code=c&state=y' });
   assert.strictEqual(stray.headers.get('location'), '/login/oidc', 'a callback without its flow lands on the configured page');
   assert.throws(() => ceremonyTable({ entries: { '/oidc/x/begin': oidcBegin({ provider: 'google', path: '/x', returnPath: 'https://evil.example/' }) } }), TypeError);
+});
+
+test('a password sign-in or a second-factor answer ends an OIDC flow in progress together with its bridge cookies', async () => {
+  for (const answer of [signedInAnswer(), tasselliSuccessResponse(tasselliLoginSecondFactor())]) {
+    const { op, withContext } = setup({
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /auth/oidc/google/begin': [flowBegin('google', 'g1')],
+      'POST /auth/identity/login/browser/password': [answer],
+      'GET /auth/identity/state': [stateAnswer()],
+    });
+    await op('/oidc/google/begin');
+    await op('/login/password', { login: 'a@b.c', password: 'secret' });
+    const jar = await withContext((context) => ({ names: Object.keys(context.cookies), pending: context.pending?.kind }));
+    assert.notInclude(jar.names, '.AspNetCore.Correlation.g1');
+    assert.notInclude(jar.names, '__Host-tasselli.oidc.g1');
+    assert.notStrictEqual(jar.pending, 'oidc');
+  }
+});
+
+test('flow tracking follows a configured cookie set', async () => {
+  const strategy = sealedContext({ cookies: [...tasselliBridgeCookies, /^__Host-app-bridge\.[a-z0-9]+$/] });
+  const begin = () => {
+    const headers = new Headers({ 'content-type': 'application/json' });
+    headers.append('set-cookie', tasselliCookie('__Host-app-bridge.one', 'b', { maxAge: 300 }));
+    return new Response(JSON.stringify({ authorizationUrl: authorizeUrl }), { headers });
+  };
+  const { op, withContext, send, ceremonies, csrf } = setup({ 'GET /auth/session/browser/context': [contextAnswer()], 'POST /auth/oidc/google/begin': [begin()] }, { strategy });
+  await op('/oidc/google/begin');
+  assert.deepEqual(await withContext((context) => context.pending?.cookies), ['__Host-app-bridge.one']);
+  await send(ceremonies.cancel, { method: 'POST', url: 'https://app.example/api/cancel', headers: { origin: 'https://app.example', 'x-app-csrf': csrf()! } });
+  assert.notInclude(await withContext((context) => Object.keys(context.cookies)), '__Host-app-bridge.one');
 });

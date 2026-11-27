@@ -83,6 +83,11 @@ export interface SessionStrategy {
   forget(event: RequestEvent, context: KitContext<unknown>, scope: 'credentials' | 'all'): void;
   /** Called on every identity event, after the Kit's own clears. */
   identityEvent?(event: RequestEvent, context: KitContext<unknown>, name: IdentityEvent): void;
+  /**
+   * Whether a held cookie belongs to an external login flow (correlation, nonce, intent) rather than to the session.
+   * The ceremonies tie such cookies to the flow that set them. Without it, `tasselliBridgeCookies` decides.
+   */
+  isBridgeCookie?(name: string): boolean;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -256,6 +261,8 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
       }
       return { bindingChanged };
     },
+    // Every accepted cookie but the five session cookies: the configured set, or the Tasselli bridge default.
+    isBridgeCookie: (name: string) => allowed(name) && !Object.values(names).includes(name),
     bindingRejected(error: AppError) {
       return error.status === 403 && error.code === 'Authentication.ClientRejected';
     },
@@ -582,6 +589,13 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   const clientCsrfHeader = options.clientHeaders?.csrf ?? 'X-App-CSRF';
   if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(clientCsrfHeader)) throw new TypeError(`"${clientCsrfHeader}" is not a valid header name.`);
 
+  // Ends the flow in progress; an OIDC flow takes the bridge cookies its begin set with it.
+  const endPending = (context: KitContext<Product>) => {
+    const pending = context.pending;
+    if (pending?.kind === 'oidc' && Array.isArray(pending.cookies)) for (const name of pending.cookies) if (typeof name === 'string') delete context.cookies[name];
+    delete context.pending;
+  };
+
   const clearIdentity = (context: KitContext<Product>) => {
     for (const field of identityContextFields) delete context[field];
   };
@@ -709,7 +723,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     if (!strategy.inspect(event, context).refreshable) invalid();
     delete context.loginRetry;
     delete context.loginStep;
-    delete context.pending;
+    endPending(context);
     delete context.receipts;
     const previousUserId = context.subject;
     // The saved language stays only for the person who had it, until the state says otherwise.
@@ -777,11 +791,12 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       };
       delete context.loginRetry;
       delete context.loginStep;
+      endPending(context);
       context.pending = pending;
       return { status: 'secondFactorRequired', methods: pending.methods, expiresAt: pending.expiresAt };
     }
     if (login.status === undefined && typeof login.userId === 'string' && guidPattern.test(login.userId) && typeof login.proof === 'string' && login.proof) {
-      delete context.pending;
+      endPending(context);
       context.loginRetry = { userId: login.userId, proof: login.proof, requestId: randomToken(), expiresAt: Date.now() + 60_000 };
       return completeSession(event, context);
     }
