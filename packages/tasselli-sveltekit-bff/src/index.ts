@@ -43,6 +43,7 @@ export interface BffOptions<Product, State = unknown> extends Omit<TransportOpti
   ceremonies?: CeremonyTable;
   oidc?: CeremoniesOptions<Product, State>['oidc'];
   receipts?: CeremoniesOptions<Product, State>['receipts'];
+  shapeState?: CeremoniesOptions<Product, State>['shapeState'];
 }
 
 export interface Bff<Product, State = unknown> {
@@ -61,7 +62,7 @@ export interface Bff<Product, State = unknown> {
 }
 
 export function createBff<Product = null, State = unknown>(options: BffOptions<Product, State>): Bff<Product, State> {
-  const { config, store, product, lifetimeMs, routes, providers, session: strategy, csrf, onUnauthorized, stateProduct, stateCheck, stateView, preferredLocale, onBindingChange, clientHeaders, stepUp, returnTarget, ceremonies: table, oidc, receipts } = options;
+  const { config, store, product, lifetimeMs, routes, providers, session: strategy, csrf, onUnauthorized, stateProduct, stateCheck, stateView, preferredLocale, onBindingChange, clientHeaders, stepUp, returnTarget, ceremonies: table, oidc, receipts, shapeState } = options;
   if (typeof config !== 'function') throw new TypeError('createBff needs config, the config(event) function.');
   if (!store || typeof store.read !== 'function') throw new TypeError('createBff needs a context store.');
   const transport: Omit<TransportOptions, 'config' | 'routes'> = {
@@ -108,6 +109,7 @@ export function createBff<Product = null, State = unknown>(options: BffOptions<P
     providers: registry,
     oidc,
     receipts,
+    ...(shapeState ? { shapeState } : {}),
     clientHeaders: { requestId: clientHeaders?.requestId },
   });
   return {
