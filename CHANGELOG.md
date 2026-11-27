@@ -182,7 +182,8 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   flow to its own local page. The contract suite covers Google- and Microsoft-profile flows with a synthetic provider:
   mixing, replay, forged state, denial and cancel.
 - `/ceremonies` (OIDC purposes): `oidcBegin({ purpose: 'login' | 'link' | 'reauthenticate' })`, and the flow's
-  outcome reaches the return page once as `oidc` of `getState` (`OidcOutcome`, `OidcPurpose`); link and
+  outcome reaches the return page once as `oidc` of `getState` (`OidcOutcome`, `OidcPurpose`; a callback without its
+  flow sets none); the presentation `AuthState` types it, and `operation()` sends PUT and PATCH; link and
   reauthentication failures no longer set `flowError`. Ending a flow by a sign-in drops its bridge cookies, and flow
   cookies follow the strategy's new optional `isBridgeCookie` (the configured `sealedContext` cookie set).
   `identityContextFields` and `ceremonyContextFields` gain `oidcOutcome`.
