@@ -1340,3 +1340,26 @@ test('a 429 of the backend drops the receipt and passes Retry-After, so the same
   assert.strictEqual((await op('/notes/add', {}, { requestId: 'browser-request-0300' })).status, 200);
   assert.deepEqual(calls().filter((call) => call === 'POST /notes').length, 2);
 });
+
+test('an alias serves an entry under a product path with receipts of its own; a write may take PUT from the browser and upstream', async () => {
+  const table = ceremonyTable({
+    enable: ['/password/change'],
+    aliases: { '/account/password': '/password/change' },
+    entries: { '/profile/save': { kind: 'write', access: 'session', method: 'PUT', path: '/profile', fields: { name: field.text(40) }, methods: ['PUT'] } as CeremonyEntry },
+  });
+  assert.strictEqual(table.entries['/account/password'], table.entries['/password/change']);
+  const { op, withContext, calls, requests } = setup(
+    { 'POST /auth/identity/password': [new Response(null, { status: 204 })], 'PUT /profile': [new Response(null, { status: 204 })], 'GET /auth/identity/state': [stateAnswer(), stateAnswer()] },
+    { table },
+  );
+  await withContext((context) => signedIn(context));
+  const body = { currentPassword: 'old one', newPassword: 'a new one' };
+  assert.strictEqual((await op('/account/password', body, { requestId: 'browser-request-0400' })).status, 200);
+  assert.deepEqual([(await op('/password/change', body, { requestId: 'browser-request-0400' })).body.code], ['Bff.RequestConflict']);
+  assert.strictEqual((await op('/profile/save', { name: 'A' })).status, 405, 'POST is not listed');
+  assert.strictEqual((await op('/profile/save', { name: 'A' }, { method: 'PUT' })).status, 200);
+  assert.deepEqual(calls().filter((call) => !call.includes('state')), ['POST /auth/identity/password', 'PUT /profile']);
+  assert.deepEqual(await json(requests.at(-2)!), { name: 'A' });
+  assert.throws(() => ceremonyTable({ enable: [], aliases: { '/a': '/missing' } }), TypeError);
+  assert.throws(() => ceremonyTable({ enable: ['/factors'], aliases: { '/factors': '/factors' } }), TypeError);
+});

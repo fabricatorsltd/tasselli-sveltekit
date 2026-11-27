@@ -56,8 +56,10 @@ export interface CeremonyEntry {
   readonly kind: CeremonyKind;
   /** `anonymous`: a bound browser, no session needed (the login routes); `session`: a signed-in person. */
   readonly access: 'anonymous' | 'session';
-  /** The upstream method. A DELETE entry also accepts a DELETE from the browser; a GET entry is a read. */
-  readonly method: 'GET' | 'POST' | 'DELETE';
+  /** The upstream method. A DELETE, PUT or PATCH entry also accepts that method from the browser; a GET entry is a read. */
+  readonly method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  /** The browser methods a write accepts. Defaults to POST and the upstream method. */
+  readonly methods?: readonly ('POST' | 'PUT' | 'PATCH' | 'DELETE')[];
   /** The upstream path; a `{name}` segment takes the browser field `name`. Empty for the session functions. */
   readonly path: string;
   /** The fields the browser may send; anything else answers 400 `Bff.InvalidInput`. */
@@ -395,6 +397,11 @@ export interface CeremonyTable {
 export interface CeremonyTableOptions {
   /** The Tasselli operations to keep. Defaults to all of them. */
   enable?: readonly string[];
+  /**
+   * Product operation paths served by a kept or product entry, `{ '/account/password': '/password/change' }`. An alias
+   * is its own operation: its receipts are its own, so one request id sent to both answers 409 `Bff.RequestConflict`.
+   */
+  aliases?: Readonly<Record<string, string>>;
   /** Product entries, added to the kept ones or replacing an entry of the same path. */
   entries?: Readonly<Record<string, CeremonyEntry>>;
   /** The backend OIDC callback; `{provider}` is the provider id. Defaults to `/auth/oidc/callback/{provider}`. */
@@ -423,7 +430,10 @@ function checkEntry(key: string, value: CeremonyEntry) {
   if (!operationPattern.test(key)) fail('the operation path must be lower-case segments');
   if (!kinds.has(value.kind)) fail('unknown kind');
   if (value.access !== 'anonymous' && value.access !== 'session') fail('access must be anonymous or session');
-  if (!['GET', 'POST', 'DELETE'].includes(value.method)) fail('method must be GET, POST or DELETE');
+  if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(value.method)) fail('method must be GET, POST, PUT, PATCH or DELETE');
+  if (value.methods !== undefined && (value.kind === 'read' || !Array.isArray(value.methods) || !value.methods.length || value.methods.some((method) => !['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)))) {
+    fail('methods lists the browser methods of a write: POST, PUT, PATCH or DELETE');
+  }
   if ((value.method === 'GET') !== (value.kind === 'read')) fail('a read is a GET and a GET is a read');
   if (sessionFunctions.has(value.kind)) {
     if (value.path !== '' || value.method !== 'POST' || Object.keys(value.fields).length) fail('a session function has no path or fields');
@@ -478,6 +488,12 @@ export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable
     entries[key] = found;
   }
   for (const [key, value] of Object.entries(options.entries ?? {})) entries[key] = entry(value);
+  for (const [alias, target] of Object.entries(options.aliases ?? {})) {
+    const found = entries[target];
+    if (!found) throw new TypeError(`Alias ${alias}: ${target} is not in the table.`);
+    if (entries[alias]) throw new TypeError(`Alias ${alias} is already an operation.`);
+    entries[alias] = found;
+  }
   for (const [key, value] of Object.entries(entries)) checkEntry(key, value);
   const callback = options.oidcCallbackPath ?? '/auth/oidc/callback/{provider}';
   if (!templatePattern.test(callback) || parameters(callback).join() !== 'provider') throw new TypeError('oidcCallbackPath must be an absolute path with one {provider} segment.');
@@ -940,7 +956,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           const answer = await execute(event, context, key, value, {}, '');
           return reply({ state: await readState(event, context), ...(answer === undefined ? {} : { value: answer }) });
         }
-        if (method !== 'POST' && !(method === 'DELETE' && value.method === 'DELETE')) throw new AppError('Bff.MethodNotAllowed', 405);
+        const accepted: readonly string[] = value.methods ?? (value.method === 'POST' ? ['POST'] : ['POST', value.method]);
+        if (!accepted.includes(method)) throw new AppError('Bff.MethodNotAllowed', 405);
         session.admitWrite(event, context);
         const type = (event.request.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
         if (type !== 'application/json') throw new AppError('Bff.JsonRequired', 415);
