@@ -6,7 +6,7 @@ import { createBff } from '@fabricatorsltd/tasselli-sveltekit-bff';
 import { ceremonyTable, emailConfirmation, emailConfirmationOperation, oidcBegin } from '@fabricatorsltd/tasselli-sveltekit-bff/ceremonies';
 import { defineBffConfig } from '@fabricatorsltd/tasselli-sveltekit-bff/config';
 import { tasselliLinkToken } from '@fabricatorsltd/tasselli-sveltekit-bff/links';
-import type { KitContext } from '@fabricatorsltd/tasselli-sveltekit-bff/context';
+import { defineProductContext, type IdentityEventInfo, type KitContext } from '@fabricatorsltd/tasselli-sveltekit-bff/context';
 import { AppError } from '@fabricatorsltd/tasselli-sveltekit-bff/transport';
 import { defineProvider } from '@fabricatorsltd/tasselli-sveltekit-bff/providers';
 import {
@@ -70,11 +70,12 @@ let exchanged: string[] = [];
 const requestId = () => `contract-${Date.now()}-${String(++counter).padStart(6, '0')}`;
 
 // One browser: the BFF with its own store, the context cookie and the synchronizer token it was handed.
-function browser() {
+function browser(options: { product?: ReturnType<typeof defineProductContext<any>> } = {}) {
   const store = memoryContextStore();
-  const bff = createBff({
+  const bff = createBff<any, Profile>({
     config,
     store,
+    ...(options.product ? { product: options.product } : {}),
     send: () => ({ origin: backend, fetch: traced }),
     routes: [
       { method: 'GET', path: /^\/contract\/orders$/ },
@@ -423,6 +424,62 @@ test('an oidc login runs through the begin route, navigate, the callback and the
     'GET /auth/identity/state 200',
   ]);
   assert.ok(b.writes.every((name) => name === contextCookie), `the browser got only the context cookie: ${b.writes.join(', ')}`);
+});
+
+test('the real host replays a lost refresh under the same request id, and a sign-in as another person tells the product who was there', async () => {
+  const seen: Array<[string, IdentityEventInfo]> = [];
+  const b = browser({
+    product: defineProductContext<{ notes: string[] }>({
+      initial: () => ({ notes: [] }),
+      validate: (value) => (value && typeof value === 'object' && Array.isArray((value as { notes: unknown }).notes) ? (value as { notes: string[] }) : undefined),
+      on: {
+        signIn: (state, info) => (seen.push(['signIn', info]), info.userId !== undefined && info.userId === info.previousUserId ? state : { notes: [] }),
+        noSession: (state) => state,
+      },
+    }),
+  });
+  await b.signIn();
+  const first = (await b.state()).identity.userId;
+
+  // A refresh whose answer is lost: the jar still holds the spent refresh token, and the checkpointed id goes again.
+  const fixed = randomBytes(32).toString('base64url');
+  const { before, renewed } = await b.within(async (event, context) => {
+    const before = structuredClone(context.cookies);
+    context.refreshRetry = fixed;
+    await b.bff.session.refresh(event, context);
+    return { before, renewed: context.cookies[`${prefix}access`]!.value };
+  });
+  const replayed = await b.within(async (event, context) => {
+    context.cookies = structuredClone(before);
+    context.refreshRetry = fixed;
+    await b.bff.session.refresh(event, context);
+    return context.cookies[`${prefix}access`]!.value;
+  });
+  assert.equal(replayed, renewed, 'the same grant');
+  assert.deepEqual(b.exchanges.slice(-2), ['POST /auth/session/browser/refresh 200', 'POST /auth/session/browser/refresh 200']);
+  // Another id for the spent token is a conflict, not a second grant.
+  const conflict = await failure(
+    b.within(async (event, context) => {
+      const kept = structuredClone(context.cookies);
+      context.cookies = structuredClone(before);
+      try {
+        await b.bff.session.refresh(event, context);
+      } finally {
+        context.cookies = kept;
+      }
+    }),
+  );
+  assert.equal(conflict.code, 'Authentication.RefreshConflict');
+  assert.equal((await b.state()).status, 'authenticated', 'the replayed grant is the live session');
+
+  await b.within(async (_event, context) => void ((context.product as unknown as { notes: string[] }).notes = ['a note of the first person']));
+  const other = await b.op('/login/password', { login: 'reset@contract.test', password });
+  assert.equal(other.status, 200, JSON.stringify(other.body));
+  assert.equal(other.body.state.identity.userId, '5d1c9a3e-7b2f-4e60-8a41-2c3d4e5f6a7b');
+  assert.deepEqual(seen.at(-1), ['signIn', { userId: '5d1c9a3e-7b2f-4e60-8a41-2c3d4e5f6a7b', previousUserId: first }]);
+  const context = await b.context();
+  assert.deepEqual(context.product, { notes: [] }, 'the first person\'s notes do not reach the second');
+  assert.equal(context.subject, '5d1c9a3e-7b2f-4e60-8a41-2c3d4e5f6a7b');
 });
 
 test('the /testing session fixtures have the shape of the host\'s answers', async () => {
