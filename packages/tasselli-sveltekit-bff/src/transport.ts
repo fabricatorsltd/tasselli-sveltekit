@@ -64,6 +64,11 @@ export interface UpstreamOptions {
   contentType?: string;
   /** Sent in the idempotency header when the route is marked idempotent. */
   idempotencyKey?: string;
+  /**
+   * The key must travel: when the matched route is not marked idempotent, the call fails with 503
+   * `Bff.InvalidConfiguration` and sends nothing, instead of dropping the key.
+   */
+  requireIdempotent?: boolean;
   /** Strategy headers (CSRF, step-up proof, cookies) set by Kit strategies; product code uses `extraHeaders`. */
   headers?: HeadersInit;
   /**
@@ -219,6 +224,7 @@ export function createTransport(options: TransportOptions): Transport {
     const hasBody = request.body !== undefined || request.rawBody !== undefined;
     if (hasBody && method === 'GET') throw new TypeError('A GET request cannot carry a body.');
     if (hasBody || (method !== 'GET' && !route.bodyless)) headers.set('Content-Type', request.contentType ?? 'application/json');
+    if (request.idempotencyKey !== undefined && request.requireIdempotent && !route.idempotent) throw new AppError('Bff.InvalidConfiguration', 503);
     if (request.idempotencyKey !== undefined && route.idempotent) {
       if (!idempotencyKeyPattern.test(request.idempotencyKey)) throw new AppError('Bff.InvalidRequest', 400);
       headers.set(idempotencyHeader, request.idempotencyKey);

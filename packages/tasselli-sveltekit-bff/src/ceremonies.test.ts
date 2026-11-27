@@ -2,6 +2,7 @@ import { assert, test } from 'vitest';
 import { ceremonyTable, createCeremonies, emailConfirmation, emailConfirmationOperation, field, linkPageHeaders, tasselliCeremonies, oidcBegin, type CeremonyEntry, type CeremonyTable } from './ceremonies.ts';
 import { defineBffConfig } from './config.ts';
 import { AppError } from './internal/app-error.ts';
+import type { RouteMatcher } from './transport.ts';
 import { createContextLayer, type KitContext } from './context.ts';
 import { createElevation } from './elevation.ts';
 import { google, providerRegistry } from './providers.ts';
@@ -73,7 +74,7 @@ const settings = {
 const withoutProviders = defineBffConfig(() => settings, { sealedContext: true });
 const googleTable = () => ceremonyTable({ entries: { '/oidc/google/begin': oidcBegin({ provider: 'google', path: '/auth/oidc/google/begin' }) } });
 
-function setup(routes: Record<string, Handler[]>, options: { table?: CeremonyTable; config?: typeof config; stateCheck?: (identity: { userId: string; product: unknown }) => boolean; stateProduct?: (value: unknown) => unknown; store?: ReturnType<typeof memoryContextStore> } = {}) {
+function setup(routes: Record<string, Handler[]>, options: { table?: CeremonyTable; config?: typeof config; stateCheck?: (identity: { userId: string; product: unknown }) => boolean; stateProduct?: (value: unknown) => unknown; store?: ReturnType<typeof memoryContextStore>; routes?: RouteMatcher[] } = {}) {
   const table = options.table ?? googleTable();
   const config = options.config ?? withGoogle;
   const store = options.store ?? memoryContextStore();
@@ -84,7 +85,7 @@ function setup(routes: Record<string, Handler[]>, options: { table?: CeremonyTab
     if (!next) throw new Error(`unexpected ${key}`);
     return typeof next === 'function' ? next(request) : next;
   });
-  const session = createSession({ layer, transport: { config, send: fake.send, routes: table.routes }, ...(options.stateCheck ? { stateCheck: options.stateCheck } : {}), ...(options.stateProduct ? { stateProduct: options.stateProduct } : {}) });
+  const session = createSession({ layer, transport: { config, send: fake.send, routes: [...(options.routes ?? []), ...table.routes] }, ...(options.stateCheck ? { stateCheck: options.stateCheck } : {}), ...(options.stateProduct ? { stateProduct: options.stateProduct } : {}) });
   const elevation = createElevation({ session });
   const ceremonies = createCeremonies({ config, session, elevation, table, providers, oidc: { returnPath: '/login/oidc' } });
   let id: string | undefined;
@@ -1481,4 +1482,19 @@ test('a product begin/complete pair holds its challenge server-side, spends it o
   const cancelled = await send(ceremonies.cancel, { method: 'POST', url: 'https://app.example/api/cancel', headers: { origin: 'https://app.example', 'x-app-csrf': csrf()! } });
   assert.strictEqual(cancelled.status, 200);
   assert.isUndefined(await withContext((context) => context.enrollment));
+});
+
+test('an idempotent ceremony whose value-specific path a product route claims first fails closed and sends nothing', async () => {
+  const table = ceremonyTable({
+    enable: [],
+    entries: { '/notes/edit': { kind: 'write', access: 'session', method: 'POST', path: '/notes/{id}', fields: { id: field.text(10, { pattern: /^[0-9a-z]+$/ }), text: field.text(10) }, retry: 'idempotent' } as CeremonyEntry },
+  });
+  // Listed first and matching /notes/42 but not the /notes/x a construction-time sample would try.
+  const { op, withContext, calls } = setup({ 'POST /notes/42': [tasselliSuccessResponse(null), tasselliSuccessResponse(null)] }, { table, routes: [{ method: 'POST', path: /^\/notes\/[0-9]+$/ }] });
+  await withContext((context) => signedIn(context));
+  const first = await op('/notes/edit', { id: '42', text: 'a' }, { requestId: 'browser-request-0800' });
+  assert.deepEqual([first.status, first.body.code], [503, 'Bff.InvalidConfiguration']);
+  const retry = await op('/notes/edit', { id: '42', text: 'a' }, { requestId: 'browser-request-0800' });
+  assert.deepEqual([retry.status, retry.body.code], [503, 'Bff.InvalidConfiguration']);
+  assert.deepEqual(calls(), [], 'the write never ran, so it cannot run twice');
 });

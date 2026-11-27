@@ -824,11 +824,11 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     if (value.access === 'anonymous') {
       if (method === 'GET') return session.upstream(event, context, path);
       await session.ensureBinding(event, context);
-      return session.upstream(event, context, path, { method, body: sent, onError, ...(idempotencyKey ? { idempotencyKey } : {}) });
+      return session.upstream(event, context, path, { method, body: sent, onError, ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}) });
     }
     if (value.stepUp) return elevation.stepUpWrite(event, context, path, sent, { method: method as Exclude<HttpMethod, 'GET'>, fresh: true });
     if (method === 'GET') return session.call(event, context, path);
-    return session.authenticatedUpstream(event, context, path, { method, body: sent, onError, ...(idempotencyKey ? { idempotencyKey } : {}) });
+    return session.authenticatedUpstream(event, context, path, { method, body: sent, onError, ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}) });
   }
 
   const answerOf = (value: CeremonyEntry, result: UpstreamResult): unknown => {

@@ -365,3 +365,11 @@ test('onResponse sees the headers of success and failure answers; its AppError f
 test('backend cookies can never be passed to the browser', () => {
   assert.throws(() => createTransport({ config, routes, responseHeaders: ['content-type', 'Set-Cookie'] }), /set-cookie/);
 });
+
+test('a required idempotency key never goes silently missing: a route that is not idempotent sends nothing', async () => {
+  const { transport, event, calls } = setup(() => new Response(null, { status: 204 }));
+  const error = await rejected(transport.upstream(event, '/orders/0123abcd/cancel', { method: 'POST', idempotencyKey: 'k'.repeat(24), requireIdempotent: true }));
+  assert.deepEqual([error.code, error.status, calls.length], ['Bff.InvalidConfiguration', 503, 0]);
+  await transport.upstream(event, '/orders', { method: 'POST', body: {}, idempotencyKey: 'k'.repeat(24), requireIdempotent: true });
+  assert.strictEqual(calls[0]!.headers.get('idempotency-key'), 'k'.repeat(24));
+});
