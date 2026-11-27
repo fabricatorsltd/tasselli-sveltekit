@@ -438,6 +438,13 @@ export interface SessionOptions<Product, State = unknown> {
   preferredLocale?: (product: State | null, identity: AuthenticationState<State>) => string | null | undefined;
   /** Headers between the browser and the BFF, as the presentation client sends them. `csrf` defaults to `X-App-CSRF`. */
   clientHeaders?: { csrf?: string };
+  /**
+   * Called when a backend answer replaced or removed the binding, after the strategy accepted its cookies (a rejected
+   * answer changes nothing and calls nothing) and after the Kit dropped the CSRF token and a held proof. `path` is the
+   * backend path that answered; `bound` is false when the binding is gone. Synchronous, before the answer's body is
+   * read: a throw fails the call. A login also renews the binding and reports here before its `signIn` event.
+   */
+  onBindingChange?: (event: RequestEvent, context: KitContext<Product>, change: { path: string; bound: boolean }) => void;
 }
 
 export type SignOutReason = 'signOut' | 'revokeAll' | 'securityResetFinished';
@@ -569,6 +576,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       if (strategy.acceptResponse(event, context, answer, path).bindingChanged) {
         csrf.forget(context);
         delete context.stepUp;
+        options.onBindingChange?.(event, context, { path, bound: strategy.inspect(event, context).bound });
       }
       request.onResponse?.(answer, status);
     };

@@ -1352,3 +1352,28 @@ test('a call carrying step-up headers is never repeated after a lapse: the sessi
   assert.deepEqual(calls(), ['POST /orders', 'POST /auth/session/browser/refresh']);
   assert.strictEqual(requests[0]!.headers.get('x-tasselli-step-up'), 'proof-1');
 });
+
+test('a binding change is reported once its answer was accepted; a refresh or a rejected answer reports nothing', async () => {
+  const changes: Array<{ path: string; bound: boolean; csrf: string | undefined; stepUp: unknown }> = [];
+  const { session, run } = setup(
+    {
+      'GET /auth/session/browser/context': [contextAnswer('csrf-1', [client('binding-2')]), contextAnswer('csrf-2', [`${prefix}client=b3; Path=/; HttpOnly`])],
+      'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant(), { cookies: [...tasselliGrantCookies(), client('binding-2')] })],
+    },
+    { onBindingChange: (_event, context, change) => changes.push({ ...change, csrf: context.backendCsrf, stepUp: context.stepUp }) },
+  );
+  await run(async (context, event) => {
+    signedInJar(context);
+    context.stepUp = { token: 'held', expiresAt: Date.now() + 60_000, binding: null };
+    delete context.backendCsrf;
+    await session.ensureBinding(event, context);
+    assert.deepEqual(changes, [{ path: '/auth/session/browser/context', bound: true, csrf: undefined, stepUp: undefined }]);
+    await session.refresh(event, context);
+    assert.strictEqual(changes.length, 1, 'a refresh keeps the binding');
+    delete context.backendCsrf;
+    // A client cookie without Secure is a contract violation: refused, nothing applied, nothing reported.
+    assert.strictEqual((await rejected(session.ensureBinding(event, context))).code, 'Bff.InvalidBackendResponse');
+    assert.strictEqual(changes.length, 1);
+    assert.strictEqual(context.cookies[`${prefix}client`]!.value, 'binding-2');
+  });
+});
