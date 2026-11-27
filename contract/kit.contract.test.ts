@@ -43,7 +43,7 @@ const config = defineBffConfig(
     bffSecret,
     locales: ['en'],
     baseLocale: 'en',
-    providers: ['stub'],
+    providers: ['stub', 'stub-ms'],
     stateDirectory: '/var/lib/contract',
     stateKey,
     singleNode: 'true',
@@ -87,10 +87,11 @@ function browser(options: { product?: ReturnType<typeof defineProductContext<any
     stateView: (identity) => ({ factors: identity.mfa.allowedFactors, securityReset: identity.password?.changeRequired === true }),
     preferredLocale: (profile) => profile?.locale,
     // The host's stub provider; its authorization endpoint is never opened, the test signs in there itself.
-    providers: [defineProvider({ id: 'stub', authorizeHosts: ['idp.contract.test'] })],
+    providers: [defineProvider({ id: 'stub', authorizeHosts: ['idp.contract.test'] }), defineProvider({ id: 'stub-ms', authorizeHosts: ['idp.contract.test'] })],
     ceremonies: ceremonyTable({
       entries: {
         '/oidc/stub/begin': oidcBegin({ provider: 'stub', path: '/contract/oidc/begin' }),
+        '/oidc/stub-ms/begin': oidcBegin({ provider: 'stub-ms', path: '/contract/oidc/microsoft/begin' }),
         [emailConfirmationOperation]: emailConfirmation({ path: '/contract/sign-ups/confirm', token: tasselliLinkToken }),
         '/registration/complete': emailConfirmation({ path: '/contract/sign-ups/complete', token: tasselliLinkToken, password: 'password' }),
         // The host's product stand-ins: one route certified idempotent, one not.
@@ -429,6 +430,81 @@ test('an oidc login runs through the begin route, navigate, the callback and the
     'GET /auth/identity/state 200',
   ]);
   assert.ok(b.writes.every((name) => name === contextCookie), `the browser got only the context cookie: ${b.writes.join(', ')}`);
+});
+
+// Begins a flow and has the synthetic provider sign the person in: the callback URL the provider would send back.
+async function providerCallback(b: ReturnType<typeof browser>, provider: 'stub' | 'stub-ms') {
+  const begin = await b.op(`/oidc/${provider}/begin`);
+  assert.equal(begin.status, 200, JSON.stringify(begin.body));
+  const navigate = await b.send(b.bff.navigate, { url: `${publicOrigin}/api/oidc/navigate` });
+  const authorization = new URL(navigate.headers.get('location')!);
+  assert.equal(authorization.searchParams.get('redirect_uri'), `${publicOrigin}/auth/oidc/callback/${provider}`);
+  assert.ok(authorization.searchParams.get('code_challenge') && authorization.searchParams.get('nonce') && authorization.searchParams.get('state'), 'PKCE, nonce and state');
+  const signedIn = await fetch(`${backend}/contract/test/idp/authorize`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: authorization.href }) });
+  const { code } = await signedIn.json();
+  const url = new URL(`${publicOrigin}/auth/oidc/callback/${provider}`);
+  url.searchParams.set('code', code);
+  url.searchParams.set('state', authorization.searchParams.get('state')!);
+  return { url, state: authorization.searchParams.get('state')! };
+}
+
+test('two OIDC flows in one browser never mix: the Microsoft-profile flow completes, the superseded Google one finds no flow, and a replay reaches no backend', async () => {
+  const b = browser();
+  await b.state();
+  const google = await providerCallback(b, 'stub');
+  const googleCookies = (await b.context()).pending!.cookies as string[];
+  assert.ok(googleCookies.length > 0, 'the flow keeps its own bridge cookies');
+  const microsoft = await providerCallback(b, 'stub-ms');
+  const jar = Object.keys((await b.context()).cookies);
+  for (const name of googleCookies) assert.notInclude(jar, name, 'the superseded flow left no cookie');
+
+  await b.send(b.bff.oidcCallback('stub'), { url: google.url.href });
+  assert.equal((await b.state()).flowError, 'Bff.FlowExpired');
+  assert.notInclude(b.exchanges.join('\n'), '/auth/oidc/callback/stub ', 'the superseded callback reaches no backend');
+
+  const back = await b.send(b.bff.oidcCallback('stub-ms'), { url: microsoft.url.href });
+  assert.equal(back.status, 303);
+  assert.isNotOk((await b.state()).flowError);
+  const complete = await b.op('/login/oidc/complete');
+  assert.equal(complete.status, 200, JSON.stringify(complete.body));
+  assert.equal(complete.body.state.identity.userId, '0b7e6f2a-3c41-4d5e-9f60-1a2b3c4d5e6f');
+  assert.deepEqual(Object.keys((await b.context()).cookies).filter((name) => !name.startsWith(prefix)), [], 'no bridge cookie outlives the flow');
+
+  const calls = b.exchanges.filter((line) => line.includes('/auth/oidc/callback/')).length;
+  await b.send(b.bff.oidcCallback('stub-ms'), { url: microsoft.url.href });
+  assert.equal((await b.state()).flowError, 'Bff.FlowExpired');
+  assert.equal(b.exchanges.filter((line) => line.includes('/auth/oidc/callback/')).length, calls, 'a replayed callback reaches no backend');
+});
+
+test('a forged state is refused by the real host without ending the flow; a denied consent spends the state, and cancel clears the flow', async () => {
+  const b = browser();
+  await b.state();
+  const genuine = await providerCallback(b, 'stub-ms');
+  const forged = new URL(genuine.url);
+  forged.searchParams.set('state', 'forged-state');
+  await b.send(b.bff.oidcCallback('stub-ms'), { url: forged.href });
+  assert.equal((await b.state()).flowError, 'Authentication.ExternalRejected');
+  assert.equal((await b.context()).pending?.kind, 'oidc', 'a request anyone can send does not end the flow');
+  await b.send(b.bff.oidcCallback('stub-ms'), { url: genuine.url.href });
+  assert.isNotOk((await b.state()).flowError, 'the genuine callback still completes');
+  assert.equal((await b.op('/login/oidc/complete')).body.state.status, 'authenticated');
+
+  const other = browser();
+  await other.state();
+  const refused = await providerCallback(other, 'stub');
+  const denied = new URL(`${publicOrigin}/auth/oidc/callback/stub`);
+  denied.searchParams.set('error', 'access_denied');
+  denied.searchParams.set('state', refused.state);
+  await other.send(other.bff.oidcCallback('stub'), { url: denied.href });
+  assert.equal((await other.state()).flowError, 'Authentication.ExternalRejected');
+  // The provider's refusal spent the state at the host: the code that follows is refused as well.
+  await other.send(other.bff.oidcCallback('stub'), { url: refused.url.href });
+  assert.equal((await other.state()).flowError, 'Authentication.ExternalRejected');
+  const cancelled = await other.send(other.bff.cancel, { method: 'POST', url: `${publicOrigin}/api/cancel`, headers: { origin: publicOrigin, 'sec-fetch-site': 'same-origin', 'x-app-csrf': other.csrf()! } });
+  assert.equal(cancelled.status, 200);
+  const context = await other.context();
+  assert.isUndefined(context.pending);
+  assert.deepEqual(Object.keys(context.cookies).filter((name) => !name.startsWith(prefix)), [], 'cancel takes the flow cookies');
 });
 
 test('the real host replays a lost refresh under the same request id, and a sign-in as another person tells the product who was there', async () => {

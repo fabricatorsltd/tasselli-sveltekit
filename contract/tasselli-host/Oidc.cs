@@ -134,25 +134,35 @@ internal sealed class StubIdentityProvider
 
 internal static class ContractOidc
 {
+    // A single-tenant Microsoft profile (a tenant Guid): Tasselli's multi-tenant issuer rules do not apply, so the
+    // synthetic provider stands in for it as it does for Google.
+    public const string MicrosoftTenant = "6f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5";
+
     public static OidcProvider Provider(string publicOrigin) =>
         new("stub", OidcProviderProfile.Google, StubIdentityProvider.ClientId, new Uri(publicOrigin));
 
-    public static void AddServices(IServiceCollection services, OidcProvider provider, StubIdentityProvider idp, AuthenticationSubject subject)
+    public static OidcProvider MicrosoftProvider(string publicOrigin) =>
+        new("stub-ms", OidcProviderProfile.Microsoft, StubIdentityProvider.ClientId, new Uri(publicOrigin), MicrosoftTenant);
+
+    public static void AddServices(IServiceCollection services, OidcProvider[] providers, StubIdentityProvider idp, AuthenticationSubject subject)
     {
         services.AddSingleton<IOidcLoginIntentStore, ContractIntents>();
         services.AddSingleton<IOidcClientSecretSource, ContractSecrets>();
         services.AddSingleton<ILoginProviderLinks>(new ContractLinks(subject));
-        services.AddTasselliOidc(provider);
-        services.Configure<OpenIdConnectOptions>(
-            provider.Scheme,
-            options =>
-            {
-                options.Authority = StubIdentityProvider.Issuer;
-                options.MetadataAddress = StubIdentityProvider.Issuer + "/.well-known/openid-configuration";
-                options.TokenValidationParameters.ValidIssuer = StubIdentityProvider.Issuer;
-                options.Backchannel = new HttpClient(idp.Handler);
-            }
-        );
+        services.AddTasselliOidc(providers);
+        foreach (OidcProvider provider in providers)
+        {
+            services.Configure<OpenIdConnectOptions>(
+                provider.Scheme,
+                options =>
+                {
+                    options.Authority = StubIdentityProvider.Issuer;
+                    options.MetadataAddress = StubIdentityProvider.Issuer + "/.well-known/openid-configuration";
+                    options.TokenValidationParameters.ValidIssuer = StubIdentityProvider.Issuer;
+                    options.Backchannel = new HttpClient(idp.Handler);
+                }
+            );
+        }
         services.AddTasselliIdentityOidcLogin();
     }
 }
@@ -192,11 +202,11 @@ internal sealed class ContractSecrets : IOidcClientSecretSource
 internal sealed class ContractLinks(AuthenticationSubject subject) : ILoginProviderLinks
 {
     public Task<ImmutableArray<string>> ListLinkedProvidersAsync(AuthenticationSubject value, CancellationToken cancellationToken) =>
-        Task.FromResult<ImmutableArray<string>>(value == subject ? ["stub"] : []);
+        Task.FromResult<ImmutableArray<string>>(value == subject ? ["stub", "stub-ms"] : []);
 
     public Task<AccountResolution?> ResolveAsync(OidcExternalIdentity identity, CancellationToken cancellationToken) =>
         Task.FromResult<AccountResolution?>(
-            identity.ProviderId == "stub" && identity.Subject == StubIdentityProvider.ExternalSubject
+            identity.ProviderId is "stub" or "stub-ms" && identity.Subject == StubIdentityProvider.ExternalSubject
                 ? new(subject, AccountResolutionStatus.Active)
                 : null
         );

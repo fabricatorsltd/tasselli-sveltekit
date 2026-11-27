@@ -103,7 +103,8 @@ services.AddTasselliIdentity(options =>
 });
 var idp = new StubIdentityProvider();
 OidcProvider provider = ContractOidc.Provider(publicOrigin);
-ContractOidc.AddServices(services, provider, idp, subject);
+OidcProvider microsoftProvider = ContractOidc.MicrosoftProvider(publicOrigin);
+ContractOidc.AddServices(services, [provider, microsoftProvider], idp, subject);
 
 WebApplication app = builder.Build();
 
@@ -296,10 +297,13 @@ app.MapPost(
     }
 );
 
-// The product's OIDC begin route, called by the BFF with the session's CSRF token.
-app.MapPost(
-    "/contract/oidc/begin",
-    async (HttpContext http, OidcLoginBridge bridge) =>
+// The product's OIDC begin routes, called by the BFF with the session's CSRF token: the Google-profile stub and the
+// Microsoft-profile stub, both answered by the synthetic identity provider.
+app.MapPost("/contract/oidc/begin", (HttpContext http, OidcLoginBridge bridge) => BeginAsync(http, bridge, provider));
+app.MapPost("/contract/oidc/microsoft/begin", (HttpContext http, OidcLoginBridge bridge) => BeginAsync(http, bridge, microsoftProvider));
+
+static async Task BeginAsync(HttpContext http, OidcLoginBridge bridge, OidcProvider provider)
+{
     {
         OidcLoginContext context;
         try
@@ -313,7 +317,7 @@ app.MapPost(
         }
         await bridge.BeginAsync(http, provider, context);
     }
-);
+}
 
 // A product read, and product writes behind a step-up younger than two minutes: one also takes the session's
 // elevation window, the other only a proof.
