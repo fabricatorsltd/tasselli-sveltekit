@@ -1628,3 +1628,49 @@ test('flow tracking follows a configured cookie set', async () => {
   await send(ceremonies.cancel, { method: 'POST', url: 'https://app.example/api/cancel', headers: { origin: 'https://app.example', 'x-app-csrf': csrf()! } });
   assert.notInclude(await withContext((context) => Object.keys(context.cookies)), '__Host-app-bridge.one');
 });
+
+test('a link flow reports its own outcome once, and its failure never reaches the login page as flowError', async () => {
+  const table = ceremonyTable({
+    entries: {
+      '/oidc/google/begin': oidcBegin({ provider: 'google', path: '/auth/oidc/google/begin' }),
+      '/oidc/microsoft/link': oidcBegin({ provider: 'microsoft', path: '/auth/oidc/microsoft/link', access: 'session', purpose: 'link', returnPath: '/settings/security' }),
+    },
+  });
+  const { op, send, ceremonies, withContext } = setup(
+    {
+      'POST /auth/oidc/microsoft/link': [flowBegin('microsoft', 'm1'), flowBegin('microsoft', 'm2')],
+      'GET /auth/oidc/callback/microsoft': [new Response(null, { status: 302, headers: { location: '/settings/security' } }), tasselliErrorResponse('Authentication.ExternalRejected', { status: 401 })],
+      'GET /auth/identity/state': [stateAnswer(), stateAnswer(), stateAnswer(), stateAnswer(), stateAnswer()],
+    },
+    { table, config: bothProviders, registry: providerRegistry([google(), microsoft()]) },
+  );
+  const read = async () => (await send(ceremonies.getState, {})).json();
+  await withContext((context) => signedIn(context));
+  await op('/oidc/microsoft/link');
+  await send(ceremonies.oidcCallback('microsoft'), { url: 'https://app.example/auth/oidc/callback/microsoft?code=c&state=m' });
+  const done = await read();
+  assert.deepEqual(done.oidc, { provider: 'microsoft', purpose: 'link', outcome: 'completed' });
+  assert.notProperty(await read(), 'oidc', 'read once');
+  await op('/oidc/microsoft/link');
+  await send(ceremonies.oidcCallback('microsoft'), { url: 'https://app.example/auth/oidc/callback/microsoft?code=c&state=m' });
+  const failed = await read();
+  assert.deepEqual(failed.oidc, { provider: 'microsoft', purpose: 'link', outcome: 'rejected', code: 'Authentication.ExternalRejected' });
+  assert.notProperty(failed, 'flowError', 'the login page reads nothing of a failed link');
+});
+
+test('a login flow keeps flowError and adds its outcome; a callback without a flow is expired', async () => {
+  const { op, send, ceremonies } = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/oidc/google/begin': [flowBegin('google', 'g1')],
+    'GET /auth/oidc/callback/google': [tasselliErrorResponse('Authentication.ExternalRejected', { status: 401 })],
+  });
+  const read = async () => (await send(ceremonies.getState, {})).json();
+  await op('/oidc/google/begin');
+  await send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google?code=c&state=y' });
+  const failed = await read();
+  assert.deepEqual([failed.flowError, failed.oidc], ['Authentication.ExternalRejected', { provider: 'google', purpose: 'login', outcome: 'rejected', code: 'Authentication.ExternalRejected' }]);
+  const { send: other, ceremonies: second } = setup({});
+  await other(second.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google?code=c&state=y' });
+  assert.deepEqual((await (await other(second.getState, {})).json()).oidc, { provider: 'google', outcome: 'expired', code: 'Bff.FlowExpired' });
+  assert.throws(() => ceremonyTable({ entries: { '/oidc/x/link': oidcBegin({ provider: 'google', path: '/x', purpose: 'link' }) } }), TypeError, /session/);
+});

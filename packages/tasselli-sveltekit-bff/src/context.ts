@@ -99,6 +99,8 @@ export interface KitContext<Product = unknown> {
    * held state comes back with the next accepted state of the same subject.
    */
   heldProduct?: Product;
+  /** How the last OIDC callback ended, until the return page reads it (at most 5 minutes). */
+  oidcOutcome?: { provider: string; purpose?: string; outcome: string; code?: string; expiresAt: number };
   product: Product;
 }
 
@@ -110,7 +112,7 @@ export const kitContextFields = Object.freeze(['schema', 'expiresAt', 'requestSa
  * window, proof freshness and a held proof). The session functions drop them whenever that person may change or is no
  * longer known: expiry, sign-out, sign-in and a refused state.
  */
-export const identityContextFields = Object.freeze(['enrollment', 'preferredLocale', 'stepUp', 'elevatedUntil', 'freshProof'] as const);
+export const identityContextFields = Object.freeze(['enrollment', 'preferredLocale', 'stepUp', 'elevatedUntil', 'freshProof', 'oidcOutcome'] as const);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Product state

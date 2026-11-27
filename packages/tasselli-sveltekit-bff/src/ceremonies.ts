@@ -96,6 +96,13 @@ export interface CeremonyEntry {
    */
   readonly returnPath?: string;
   /**
+   * What an `oidc-begin` flow is for, as the product's begin route sets it on the Tasselli 0.29 context:
+   * `login` (default; it finishes with `/login/oidc/complete`), `link` or `reauthenticate` (both signed-in; Tasselli
+   * finishes them during the callback through the product's `IOidcLoginCompletion` or
+   * `IOidcReauthenticationAuthority`). The return page reads the flow's outcome from the state (`oidc`).
+   */
+  readonly purpose?: OidcPurpose;
+  /**
    * A `write` whose refusals must not tell their reasons apart: every upstream 400, 409, 410 or 422 answers this code
    * with status 400 and no params, and so does a field that fails its pattern. 401, 403, 404, 429 and 5xx pass as they
    * are, so a rejected client, a missing route or a full limit still says what to fix, and so do the codes with a
@@ -162,6 +169,21 @@ export interface CeremonyReply<State = unknown> {
 export interface CeremonyShaped {
   status?: number;
   body?: unknown;
+}
+
+/** What an OIDC flow is for. */
+export type OidcPurpose = 'login' | 'link' | 'reauthenticate';
+
+/**
+ * How the last OIDC flow ended, read once by the return page through the state: `completed` (the backend accepted
+ * the callback and, for a link or a reauthentication, finished it), `rejected` (the backend refused it; `code` says
+ * how) or `expired` (no flow of this provider was in progress, so nothing was sent).
+ */
+export interface OidcOutcome {
+  provider: string;
+  purpose?: OidcPurpose;
+  outcome: 'completed' | 'rejected' | 'expired';
+  code?: string;
 }
 
 /** A session restriction a ceremony entry may run under. */
@@ -380,7 +402,7 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
 
 /** The operation path the `EmailConfirmation` component of the UI package calls by default. */
 /** The context fields the ceremonies own: a factor enrollment under way and the receipts of answered writes. */
-export const ceremonyContextFields = Object.freeze(['enrollment', 'receipts'] as const);
+export const ceremonyContextFields = Object.freeze(['enrollment', 'receipts', 'oidcOutcome'] as const);
 
 export const emailConfirmationOperation = '/email-confirmation/complete';
 
@@ -415,7 +437,7 @@ export function emailConfirmation(options: { path: string; token?: RegExp; passw
 export { linkPageHeaders };
 
 /** An entry for a product route that starts an OIDC login for `provider` (Tasselli's `OidcLoginBridge.BeginAsync`). */
-export function oidcBegin(options: { provider: string; path: string; access?: 'anonymous' | 'session'; stepUp?: 'proof'; returnPath?: string }): CeremonyEntry {
+export function oidcBegin(options: { provider: string; path: string; access?: 'anonymous' | 'session'; stepUp?: 'proof'; returnPath?: string; purpose?: OidcPurpose }): CeremonyEntry {
   return entry({
     kind: 'oidc-begin',
     access: options.access ?? 'anonymous',
@@ -425,6 +447,7 @@ export function oidcBegin(options: { provider: string; path: string; access?: 'a
     provider: options.provider,
     ...(options.stepUp ? { stepUp: options.stepUp } : {}),
     ...(options.returnPath === undefined ? {} : { returnPath: options.returnPath }),
+    ...(options.purpose === undefined ? {} : { purpose: options.purpose }),
   });
 }
 
@@ -509,6 +532,9 @@ function checkEntry(key: string, value: CeremonyEntry) {
   if (value.kind === 'login' && value.answer !== undefined) fail('a login step answers its outcome');
   if (value.kind === 'oidc-begin' ? !value.provider || !providerId.test(value.provider) : value.provider !== undefined) fail('provider belongs to an oidc-begin entry');
   if (value.kind === 'oidc-begin' && value.answer !== undefined) fail('an oidc-begin entry answers the navigation');
+  if (value.purpose !== undefined && (value.kind !== 'oidc-begin' || !['login', 'link', 'reauthenticate'].includes(value.purpose) || (value.purpose !== 'login' && value.access !== 'session'))) {
+    fail('purpose belongs to an oidc-begin entry; link and reauthenticate need a session');
+  }
   if (value.returnPath !== undefined && (value.kind !== 'oidc-begin' || typeof value.returnPath !== 'string' || !/^\/(?:[A-Za-z0-9._~-]+\/?)*$/.test(value.returnPath) || value.returnPath.includes('//'))) {
     fail('returnPath belongs to an oidc-begin entry and is a local path');
   }
@@ -572,7 +598,7 @@ export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable
 // The operations
 
 /** The state the browser reads: the session state, the synchronizer token for `X-App-CSRF`, and a failed flow's code. */
-export type CeremonyState<State = unknown> = SessionState<State> & { csrf: string; flowError?: string };
+export type CeremonyState<State = unknown> = SessionState<State> & { csrf: string; flowError?: string; oidc?: OidcOutcome };
 
 /** The JSON answer of an operation. */
 export interface CeremonyAnswer<State = unknown> {
@@ -896,7 +922,16 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     } catch {
       invalid();
     }
-    context.pending = { kind: 'oidc', provider, navigation, cookies: flowCookies, ...(value.returnPath ? { returnPath: value.returnPath } : {}), expiresAt: Date.now() + 5 * 60_000 };
+    delete context.oidcOutcome;
+    context.pending = {
+      kind: 'oidc',
+      provider,
+      navigation,
+      cookies: flowCookies,
+      purpose: value.purpose ?? 'login',
+      ...(value.returnPath ? { returnPath: value.returnPath } : {}),
+      expiresAt: Date.now() + 5 * 60_000,
+    };
     return { navigate: navigatePath };
   }
 
@@ -1126,6 +1161,15 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   const getState: RequestHandler = (event) =>
     respond(event, 'State read', async (context) => {
       const state = await readState(event, context);
+      // The last OIDC flow's outcome, once, for the page it returned to.
+      const outcome = context.oidcOutcome;
+      if (outcome) {
+        delete context.oidcOutcome;
+        if (typeof outcome.expiresAt === 'number' && outcome.expiresAt > Date.now()) {
+          const { expiresAt: _expiresAt, ...shown } = outcome;
+          state.oidc = shown as unknown as OidcOutcome;
+        }
+      }
       // An unavailable state keeps the Kit's shape: a product shaper never presents a refused or failed state as something else.
       return options.shapeState && state.status !== 'unavailable' ? shaped(options.shapeState, { state, replayed: false }) : reply(state);
     });
@@ -1174,6 +1218,10 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         return await layer.withContext(event, async (context) => {
           // The page of the flow this callback belongs to; any other callback lands on the configured one.
           const back = context.pending?.kind === 'oidc' && context.pending.provider === provider ? flowReturn(context.pending) : returnPath;
+          const purpose = context.pending?.kind === 'oidc' && context.pending.provider === provider ? (context.pending.purpose as OidcPurpose | undefined) : undefined;
+          const settle = (outcome: OidcOutcome['outcome'], code?: string) => {
+            context.oidcOutcome = { provider, ...(purpose ? { purpose } : {}), outcome, ...(code ? { code } : {}), expiresAt: Date.now() + 5 * 60_000 };
+          };
           try {
             const pending = context.pending;
             if (pending?.kind !== 'oidc' || pending.provider !== provider) throw new AppError('Bff.FlowExpired', 409);
@@ -1216,10 +1264,14 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
             dropFlowCookies(context);
             delete context.pending;
             delete context.flowError;
+            settle('completed');
           } catch (error) {
             // The flow stays pending until it expires: a request anyone can send (a cross-site GET) must not end it.
             logUnexpected(event, 'OIDC callback', error);
-            context.flowError = error instanceof AppError ? error.code : 'Bff.OidcCallbackRejected';
+            const code = error instanceof AppError ? error.code : 'Bff.OidcCallbackRejected';
+            settle(code === 'Bff.FlowExpired' ? 'expired' : 'rejected', code);
+            // The login page reads flowError; a link or a reauthentication reports through its own outcome only.
+            if (purpose === undefined || purpose === 'login') context.flowError = code;
           }
           return redirect(back);
         });
