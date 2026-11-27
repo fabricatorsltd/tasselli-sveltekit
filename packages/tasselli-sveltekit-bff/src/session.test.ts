@@ -1427,3 +1427,43 @@ test('an accepted cookie pattern counts only when it matches the whole name', as
     assert.deepEqual(Object.keys(context.cookies), ['__Host-app-device']);
   });
 });
+
+test('a throwing onBindingChange is reported and the call goes on', async () => {
+  const logged: string[] = [];
+  const original = console.error;
+  console.error = (line: string) => void logged.push(line);
+  try {
+    const { session, run } = setup(
+      { 'GET /auth/session/browser/context': [contextAnswer('csrf-2', [client('binding-2')])] },
+      {
+        onBindingChange: () => {
+          throw new AppError('Product.Broken', 500);
+        },
+      },
+    );
+    await run(async (context, event) => {
+      signedInJar(context);
+      delete context.backendCsrf;
+      await session.ensureBinding(event, context);
+      assert.strictEqual(context.backendCsrf, 'csrf-2');
+      assert.strictEqual(context.cookies[`${prefix}client`]!.value, 'binding-2');
+    });
+  } finally {
+    console.error = original;
+  }
+  assert.strictEqual(logged.length, 1);
+  assert.match(logged[0]!, /onBindingChange failed: Product\.Broken$/);
+});
+
+test('prototype names are never kept, even under a pattern that matches every name', async () => {
+  assert.throws(() => sealedContext({ cookies: ['__proto__'] }), TypeError);
+  const { session, run } = setup(
+    { 'GET /orders': [tasselliSessionResponse({}, { cookies: [tasselliCookie('__proto__', 'x'), tasselliCookie('constructor', 'y'), tasselliCookie('prototype', 'z'), tasselliCookie('kept', 'k')] })] },
+    { session: sealedContext({ cookies: [/^.*$/] }) },
+  );
+  await run(async (context, event) => {
+    await session.upstream(event, context, '/orders');
+    assert.deepEqual(Object.keys(context.cookies), ['kept']);
+    assert.strictEqual(Object.getPrototypeOf(context.cookies), Object.prototype);
+  });
+});

@@ -43,7 +43,7 @@ its own routes. The configuration needs the store settings (`sealedContext: true
 | `stateView(identity)` | none | The product's view of the checked snapshot (factors and providers to offer, whether a security reset is due), sent to the browser as `view` of the authenticated state; keep it to JSON values; a throw rejects the answer (502) |
 | `preferredLocale(product, identity)` | none | The saved language from the checked product state (and the snapshot): a locale, `null` when unset, `undefined` when not reported. A locale outside the configured ones counts as `null` |
 | `clientHeaders.csrf` | `X-App-CSRF` | The header `admitWrite` reads the context's CSRF token from; the same name as the presentation client's `headers.csrf` |
-| `onBindingChange(event, context, { path, bound })` | none | Called when a backend answer replaced or removed the binding, once the strategy accepted its cookies and the Kit dropped the CSRF token and a held proof. A rejected answer (502) calls nothing; a refresh keeps the binding. Synchronous, before the body is read: a throw fails the call |
+| `onBindingChange(event, context, { path, bound })` | none | Called when a backend answer replaced or removed the binding, once the strategy accepted its cookies and the Kit dropped the CSRF token and a held proof. A rejected answer (502) calls nothing; a refresh keeps the binding. Synchronous, before the body is read. A throw is logged (code or error name, trace id) and the call goes on, since the backend change already happened |
 
 ## The context store
 
@@ -269,7 +269,8 @@ backend. Default `cookiePrefix` is `__Host-tasselli-`.
   exact names or patterns anchored with `^` and `$`. The default set, `tasselliBridgeCookies`, holds
   `__Host-tasselli.oidc.*` and `__Host-tasselli.external.*` whatever the prefix, since Tasselli writes those bridge
   cookies under fixed names, and `.AspNetCore.Correlation.*` and `.AspNetCore.OpenIdConnect.Nonce.*`. A product
-  without external sign-in passes `cookies: []`. Any other Set-Cookie is ignored.
+  without external sign-in passes `cookies: []`. Any other Set-Cookie is ignored, and so are `__proto__`,
+  `constructor` and `prototype` whatever the pattern.
 - Each Set-Cookie is applied on its own, deletions included, on success and error answers. A cookie without `Secure`
   or `HttpOnly`, with `Domain`, a `__Host-` cookie with a path other than `/`, an unreadable expiry or value, or more
   than 40 cookies answers 502 `Bff.InvalidBackendResponse` and leaves the held cookies unchanged.

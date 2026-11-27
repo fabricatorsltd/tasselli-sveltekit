@@ -3,6 +3,7 @@ import { identityContextFields, type BackendCookie, type ContextLayer, type Iden
 import { tasselliSession, type CsrfStrategy } from './csrf.ts';
 import { AppError } from './internal/app-error.ts';
 import { randomToken } from './internal/crypto.ts';
+import { visibleTraceId, type TraceLocals } from './trace.ts';
 import { createTransport, type RouteMatcher, type Transport, type TransportOptions, type UpstreamOptions, type UpstreamResult } from './transport.ts';
 
 // The browser session against the backend: the session strategy carries the backend session (cookies held in the
@@ -121,6 +122,9 @@ export const tasselliBridgeCookies: readonly RegExp[] = Object.freeze([
   /^\.AspNetCore\.(?:OpenIdConnect\.Nonce|Correlation)\.[A-Za-z0-9_.-]{1,1024}$/,
 ]);
 
+// Names that would reach an object's prototype; never kept, whatever pattern a product configures.
+const reservedNames = new Set(['__proto__', 'constructor', 'prototype']);
+
 // RFC 6265 cookie-name token.
 const cookieName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,1024}$/;
 
@@ -188,7 +192,7 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
   const patterns: RegExp[] = [];
   for (const entry of options.cookies ?? tasselliBridgeCookies) {
     if (typeof entry === 'string') {
-      if (!cookieName.test(entry)) throw new TypeError(`"${entry}" is not a cookie name.`);
+      if (!cookieName.test(entry) || reservedNames.has(entry)) throw new TypeError(`"${entry}" is not a cookie name.`);
       fixed.add(entry);
     } else if (entry instanceof RegExp && entry.source.startsWith('^') && entry.source.endsWith('$') && !entry.global && !entry.sticky) {
       patterns.push(entry);
@@ -198,7 +202,7 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
   }
   // A pattern must match the whole name: `^a|b$` is anchored in its text, not in what it matches.
   const whole = (pattern: RegExp, name: string) => pattern.exec(name)?.[0] === name;
-  const allowed = (name: string) => fixed.has(name) || patterns.some((pattern) => whole(pattern, name));
+  const allowed = (name: string) => !reservedNames.has(name) && (fixed.has(name) || patterns.some((pattern) => whole(pattern, name)));
   const exact = (path: string) => new RegExp(`^${escape(path)}$`);
   const routes: RouteMatcher[] = [
     { method: 'GET', path: exact(paths.context) },
@@ -471,7 +475,8 @@ export interface SessionOptions<Product, State = unknown> {
    * Called when a backend answer replaced or removed the binding, after the strategy accepted its cookies (a rejected
    * answer changes nothing and calls nothing) and after the Kit dropped the CSRF token and a held proof. `path` is the
    * backend path that answered; `bound` is false when the binding is gone. Synchronous, before the answer's body is
-   * read: a throw fails the call. A login also renews the binding and reports here before its `signIn` event.
+   * read. A throw is logged (its code or error name, with the trace id) and the call goes on, since the backend change
+   * already happened. A login also renews the binding and reports here before its `signIn` event.
    */
   onBindingChange?: (event: RequestEvent, context: KitContext<Product>, change: { path: string; bound: boolean }) => void;
 }
@@ -606,7 +611,14 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       if (strategy.acceptResponse(event, context, answer, path).bindingChanged) {
         csrf.forget(context);
         delete context.stepUp;
-        options.onBindingChange?.(event, context, { path, bound: strategy.inspect(event, context).bound });
+        try {
+          options.onBindingChange?.(event, context, { path, bound: strategy.inspect(event, context).bound });
+        } catch (error) {
+          // The backend change already happened (a login's session exists): a failing notification is reported and
+          // the call goes on.
+          const name = (error as { code?: unknown })?.code ?? (error instanceof Error ? error.name : 'unknown');
+          console.error(`[trace ${visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown'}] onBindingChange failed: ${String(name)}`);
+        }
       }
       request.onResponse?.(answer, status);
     };
