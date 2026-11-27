@@ -6,7 +6,7 @@ import { hmacSha256, randomToken } from './internal/crypto.ts';
 import type { BffConfig } from './internal/settings.ts';
 import { linkPageHeaders, tasselliLinkToken } from './links.ts';
 import type { ProviderRegistry } from './providers.ts';
-import { envelopeValue, type SecondFactorPending, type Session, type SessionState } from './session.ts';
+import { envelopeValue, type AuthenticationState, type SecondFactorPending, type Session, type SessionState } from './session.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 import { errorResponse, type HttpMethod, type RouteMatcher, type UpstreamOptions, type UpstreamResult } from './transport.ts';
 
@@ -115,7 +115,23 @@ export interface CeremonyEntry {
    * A one-time answer is still never stored, adapted or not.
    */
   readonly output?: (answer: unknown) => unknown;
+  /**
+   * The restricted sessions the operation may run in: Tasselli's restriction kinds (`setupRequired`, `enrollmentOnly`,
+   * `passwordChangeRequired`) and `recovery` (a session signed in with a recovery code). A session under another
+   * restriction answers 403 `Bff.SessionRestricted` with `params.restriction`, before any upstream call; an
+   * unrestricted session always passes. Unset, the Kit checks nothing and the backend decides.
+   */
+  readonly restrictions?: readonly CeremonyRestriction[];
+  /**
+   * The product's policy for the signed-in person, from the checked state. Anything but `true`, or a throw, answers
+   * 403 `Bff.OperationRefused` before any upstream call.
+   */
+  readonly allow?: (identity: AuthenticationState<unknown>) => boolean;
 }
+
+/** A session restriction a ceremony entry may run under. */
+export type CeremonyRestriction = 'setupRequired' | 'enrollmentOnly' | 'passwordChangeRequired' | 'recovery';
+const restrictionKinds = new Set<string>(['setupRequired', 'enrollmentOnly', 'passwordChangeRequired', 'recovery']);
 
 const identity = '/auth/identity';
 const loginInformation = field.object(4096, { optional: true });
@@ -443,6 +459,10 @@ function checkEntry(key: string, value: CeremonyEntry) {
   if (value.kind === 'oidc-begin' && value.answer !== undefined) fail('an oidc-begin entry answers the navigation');
   if (value.refusal !== undefined && (value.kind !== 'write' || value.proof || typeof value.refusal !== 'string' || !codePattern.test(value.refusal))) fail('refusal belongs to a write and is a code');
   if (value.input !== undefined && typeof value.input !== 'function') fail('input is a function');
+  if (value.restrictions !== undefined && (value.access !== 'session' || !Array.isArray(value.restrictions) || value.restrictions.some((kind) => !restrictionKinds.has(kind)))) {
+    fail('restrictions belong to a session operation and name restriction kinds');
+  }
+  if (value.allow !== undefined && (value.access !== 'session' || typeof value.allow !== 'function')) fail('allow is a function of a session operation');
   if (value.output !== undefined && (typeof value.output !== 'function' || value.kind === 'login' || value.proof || value.kind === 'oidc-begin')) fail('output is a function and not for a login step, a proof or an oidc-begin entry');
   if (value.retry !== undefined && (value.retry !== 'idempotent' || value.kind !== 'write' || value.oneTime || value.proof || value.stepUp || value.uses || value.method === 'DELETE')) {
     fail('retry belongs to a write with a body, no one-time answer, proof, step-up or challenge');
@@ -869,15 +889,35 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return projected(value, answer);
   }
 
-  // With a product check of the snapshot (`stateCheck`), a signed-in operation runs only while the state names a person:
-  // a refused or malformed state refuses the operation with the state's own answer, before any upstream call of it.
+  // One state read, before any upstream call of a signed-in operation, when the product checks the snapshot or the
+  // entry has restrictions or a policy. A refused or malformed state refuses the operation with the state's own answer;
+  // a restricted session or a policy refusal answers 403.
   async function requirePerson(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry) {
-    if (value.access !== 'session' || !session.checksState) return;
+    const policy = value.restrictions !== undefined || value.allow !== undefined;
+    if (value.access !== 'session' || (!session.checksState && !policy)) return;
     const state = await session.readState(event, context);
-    if (state.status !== 'unavailable') return;
-    const wait = state.error.retryAt === undefined ? undefined : Math.min(300, Math.max(1, Math.ceil((state.error.retryAt - Date.now()) / 1000)));
-    if (state.error.status === 429) throw new AppError(state.error.code, 429, { source: 'backend', retryAfterSeconds: wait });
-    throw new AppError(state.error.code, state.error.status);
+    if (state.status === 'unavailable') {
+      const wait = state.error.retryAt === undefined ? undefined : Math.min(300, Math.max(1, Math.ceil((state.error.retryAt - Date.now()) / 1000)));
+      if (state.error.status === 429) throw new AppError(state.error.code, 429, { source: 'backend', retryAfterSeconds: wait });
+      throw new AppError(state.error.code, state.error.status);
+    }
+    if (!policy) return;
+    if (state.status !== 'authenticated') throw new AppError('Bff.SignInRequired', 401);
+    const identity = state.identity as AuthenticationState<unknown>;
+    if (value.restrictions !== undefined) {
+      const kinds = [identity.session.restriction?.kind, identity.degradedRecovery ? 'recovery' : undefined].filter((kind) => kind !== undefined);
+      const restriction = kinds.find((kind) => !value.restrictions!.includes(kind as CeremonyRestriction));
+      if (restriction !== undefined) throw new AppError('Bff.SessionRestricted', 403, { params: { restriction } });
+    }
+    if (value.allow !== undefined) {
+      let allowed = false;
+      try {
+        allowed = value.allow(identity) === true;
+      } catch {
+        allowed = false;
+      }
+      if (!allowed) throw new AppError('Bff.OperationRefused', 403);
+    }
   }
 
   function remember(context: KitContext<Product>, receipt: Receipt) {

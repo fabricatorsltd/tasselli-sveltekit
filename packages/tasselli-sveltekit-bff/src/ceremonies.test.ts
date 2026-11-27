@@ -1289,3 +1289,54 @@ test('recovery codes reach the browser once and never the stored context, adapte
   assert.notInclude(stored, 'CODE-BBBB');
   assert.strictEqual((await op('/codes/fresh', {}, { requestId: 'browser-request-0201' })).body.code, 'Bff.OneTimeResponseAlreadyDelivered');
 });
+
+const guarded = (extra: Partial<CeremonyEntry>) =>
+  ceremonyTable({ enable: [], entries: { '/notes/add': { kind: 'write', access: 'session', method: 'POST', path: '/notes', fields: {}, ...extra } as CeremonyEntry } });
+const restricted = (kind: string | null, recovery = false) =>
+  tasselliSuccessResponse(tasselliAuthenticationState({ degradedRecovery: recovery, session: { restriction: kind ? { kind, expiresAt: null } : null } }));
+
+test('restrictions refuse each restricted session kind and a recovery session they do not list, before the upstream call', async () => {
+  for (const [kind, recovery] of [['setupRequired', false], ['enrollmentOnly', false], ['passwordChangeRequired', false], [null, true]] as const) {
+    const { op, withContext, calls } = setup({ 'GET /auth/identity/state': [restricted(kind, recovery)] }, { table: guarded({ restrictions: [] }) });
+    await withContext((context) => signedIn(context));
+    const refused = await op('/notes/add', {});
+    assert.deepEqual([refused.status, refused.body.code, refused.body.params], [403, 'Bff.SessionRestricted', { restriction: kind ?? 'recovery' }]);
+    assert.deepEqual(calls(), ['GET /auth/identity/state'], 'no upstream call');
+  }
+  const { op, withContext, calls } = setup(
+    { 'GET /auth/identity/state': [restricted('setupRequired'), stateAnswer(), restricted('setupRequired', true)], 'POST /notes': [tasselliSuccessResponse(null)] },
+    { table: guarded({ restrictions: ['setupRequired'] }) },
+  );
+  await withContext((context) => signedIn(context));
+  assert.strictEqual((await op('/notes/add', {})).status, 200, 'a listed kind runs');
+  const both = await op('/notes/add', {});
+  assert.deepEqual([both.status, both.body.params], [403, { restriction: 'recovery' }], 'every restriction of the session must be listed');
+  assert.deepEqual(calls(), ['GET /auth/identity/state', 'POST /notes', 'GET /auth/identity/state', 'GET /auth/identity/state']);
+});
+
+test('a product policy refuses with one code, a throw counts as a refusal, and an anonymous browser signs in first', async () => {
+  for (const allow of [() => false, () => { throw new Error('policy bug'); }]) {
+    const { op, withContext, calls } = setup({ 'GET /auth/identity/state': [stateAnswer()] }, { table: guarded({ allow }) });
+    await withContext((context) => signedIn(context));
+    const refused = await op('/notes/add', {});
+    assert.deepEqual([refused.status, refused.body.code], [403, 'Bff.OperationRefused']);
+    assert.deepEqual(calls(), ['GET /auth/identity/state']);
+  }
+  const { op, calls } = setup({}, { table: guarded({ allow: () => true }) });
+  assert.deepEqual([(await op('/notes/add', {})).status, calls()], [401, []]);
+  assert.throws(() => guarded({ access: 'anonymous', allow: () => true }), TypeError);
+  assert.throws(() => guarded({ restrictions: ['locked' as never] }), TypeError);
+});
+
+test('a 429 of the backend drops the receipt and passes Retry-After, so the same request id runs once more later', async () => {
+  const { op, withContext, calls } = setup(
+    { 'POST /notes': [tasselliErrorResponse('Authentication.RateLimited', { status: 429, headers: { 'retry-after': '7' } }), tasselliSuccessResponse(null)], 'GET /auth/identity/state': [stateAnswer()] },
+    { table: guarded({}) },
+  );
+  await withContext((context) => signedIn(context));
+  const limited = await op('/notes/add', {}, { requestId: 'browser-request-0300' });
+  assert.deepEqual([limited.status, limited.body.retryAfterSeconds, limited.response.headers.get('retry-after')], [429, 7, '7']);
+  assert.isUndefined(await withContext((context) => context.receipts?.find((receipt) => receipt.id === 'browser-request-0300')));
+  assert.strictEqual((await op('/notes/add', {}, { requestId: 'browser-request-0300' })).status, 200);
+  assert.deepEqual(calls().filter((call) => call === 'POST /notes').length, 2);
+});
