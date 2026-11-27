@@ -74,7 +74,7 @@ const settings = {
 const withoutProviders = defineBffConfig(() => settings, { sealedContext: true });
 const googleTable = () => ceremonyTable({ entries: { '/oidc/google/begin': oidcBegin({ provider: 'google', path: '/auth/oidc/google/begin' }) } });
 
-function setup(routes: Record<string, Handler[]>, options: { table?: CeremonyTable; config?: typeof config; stateCheck?: (identity: { userId: string; product: unknown }) => boolean; stateProduct?: (value: unknown) => unknown; store?: ReturnType<typeof memoryContextStore>; routes?: RouteMatcher[] } = {}) {
+function setup(routes: Record<string, Handler[]>, options: { table?: CeremonyTable; config?: typeof config; stateCheck?: (identity: { userId: string; product: unknown }) => boolean; stateProduct?: (value: unknown) => unknown; store?: ReturnType<typeof memoryContextStore>; routes?: RouteMatcher[]; shapeState?: () => { body: unknown } } = {}) {
   const table = options.table ?? googleTable();
   const config = options.config ?? withGoogle;
   const store = options.store ?? memoryContextStore();
@@ -87,7 +87,7 @@ function setup(routes: Record<string, Handler[]>, options: { table?: CeremonyTab
   });
   const session = createSession({ layer, transport: { config, send: fake.send, routes: [...(options.routes ?? []), ...table.routes] }, ...(options.stateCheck ? { stateCheck: options.stateCheck } : {}), ...(options.stateProduct ? { stateProduct: options.stateProduct } : {}) });
   const elevation = createElevation({ session });
-  const ceremonies = createCeremonies({ config, session, elevation, table, providers, oidc: { returnPath: '/login/oidc' } });
+  const ceremonies = createCeremonies({ config, session, elevation, table, providers, oidc: { returnPath: '/login/oidc' }, ...(options.shapeState ? { shapeState: options.shapeState } : {}) });
   let id: string | undefined;
   let csrf: string | undefined;
 
@@ -1497,4 +1497,13 @@ test('an idempotent ceremony whose value-specific path a product route claims fi
   const retry = await op('/notes/edit', { id: '42', text: 'a' }, { requestId: 'browser-request-0800' });
   assert.deepEqual([retry.status, retry.body.code], [503, 'Bff.InvalidConfiguration']);
   assert.deepEqual(calls(), [], 'the write never ran, so it cannot run twice');
+});
+
+test('shapeState shapes a readable state and leaves an unavailable one in the Kit shape', async () => {
+  const { send, ceremonies, withContext } = setup({ 'GET /auth/identity/state': [stateAnswer(), new Response(null, { status: 500 })] }, { shapeState: () => ({ body: { shaped: true } }) });
+  await withContext((context) => signedIn(context));
+  assert.deepEqual(await (await send(ceremonies.getState, {})).json(), { shaped: true });
+  const unavailable = await (await send(ceremonies.getState, {})).json();
+  assert.strictEqual(unavailable.status, 'unavailable');
+  assert.notProperty(unavailable, 'shaped');
 });

@@ -584,7 +584,10 @@ export interface CeremoniesOptions<Product, State = unknown> {
   receipts?: { lifetimeMs?: number; max?: number };
   /** `requestId` defaults to `X-App-Request-ID`; the CSRF header is the session's `clientHeaders.csrf`. */
   clientHeaders?: { requestId?: string };
-  /** The product's shape of the `getState` answer, under the rules of an entry's `shape`. The Kit's own UI reads the default. */
+  /**
+   * The product's shape of the `getState` answer, under the rules of an entry's `shape`; an `unavailable` state keeps
+   * the Kit's shape. The Kit's own UI reads the default.
+   */
   shapeState?: (reply: CeremonyReply<State>) => CeremonyShaped;
 }
 
@@ -1089,7 +1092,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   const getState: RequestHandler = (event) =>
     respond(event, 'State read', async (context) => {
       const state = await readState(event, context);
-      return options.shapeState ? shaped(options.shapeState, { state, replayed: false }) : reply(state);
+      // An unavailable state keeps the Kit's shape: a product shaper never presents a refused or failed state as something else.
+      return options.shapeState && state.status !== 'unavailable' ? shaped(options.shapeState, { state, replayed: false }) : reply(state);
     });
 
   const cancel: RequestHandler = (event) =>
