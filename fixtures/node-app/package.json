@@ -12,13 +12,13 @@
     "test:browser": "playwright test"
   },
   "dependencies": {
-    "@tasselli/sveltekit-bff": "0.1.0",
-    "@tasselli/sveltekit-presentation": "0.1.0",
-    "@tasselli/sveltekit-seo": "0.1.0",
-    "@tasselli/sveltekit-ui": "0.1.0"
+    "@tasselli/sveltekit-bff": "0.2.0",
+    "@tasselli/sveltekit-presentation": "0.2.0",
+    "@tasselli/sveltekit-seo": "0.2.0",
+    "@tasselli/sveltekit-ui": "0.2.0"
   },
   "devDependencies": {
-    "@tasselli/sveltekit-tools": "0.1.0",
+    "@tasselli/sveltekit-tools": "0.2.0",
     "@sveltejs/adapter-node": "6.0.2"
   }
 }

@@ -5,7 +5,7 @@ backend runs on the Tasselli .NET packages. The Kit models a
 browser, a session, a signed-in person and the Tasselli wire contracts; product concepts (tenants, workspaces,
 roles, branding, navigation) stay in the product and reach the Kit through options and callbacks.
 
-Status: `0.2.0` in progress. Not published yet.
+Status: `0.2.0`. Not published yet.
 Releases go to the public npm registry under `@tasselli` ([releasing](docs/content/releasing.md)).
 
 ## Documentation
@@ -31,7 +31,7 @@ Each subpath is Workers-safe unless marked Node-only; the marking lives in each 
 release only `@tasselli/sveltekit-bff/config/node` and `/context/file-store` are Node-only; `@tasselli/sveltekit-tools` runs at build
 time only.
 
-## Known limits in 0.1.0
+## Known limits in 0.2.0
 
 - No shared or Workers-compatible context store: the session, ceremonies and step-up run on one Node process with
   the sealed-file store (`/context/file-store`). On Workers, only the parts that need no store work.

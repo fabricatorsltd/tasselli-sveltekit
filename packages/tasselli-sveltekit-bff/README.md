@@ -96,7 +96,7 @@ Hosts add `TraceLocals` to `App.Locals`.
   `errorType`, `tasselliContract`. Product extensions of the error envelope are a parameter (`extension` at the top
   level, `error` inside the error object).
 
-## `/context` and `/context/file-store` (Node-only)
+## `/context` (Workers-safe) and `/context/file-store` (Node-only)
 
 - `createContextLayer({ config, store, product })`: the sealed per-browser context behind the session, CSRF and
   step-up. A context is stored only when it changed; the CSRF token is derived, not stored.
