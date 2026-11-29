@@ -262,7 +262,8 @@ Upstream paths are under `/auth/identity/`. `credential` is the WebAuthn respons
 A start keeps its challenge id in `context.enrollment` (at most 15 minutes) and its completion sends it; a held
 challenge of another kind, or none, answers 409 `Bff.ChallengeExpired`. A signed-in completion checks its held
 challenge before the state read and the receipt, so a refused challenge makes no upstream request; a request id with a
-receipt still answers from it. A step-up completion under a strategy with `binding()` also needs its challenge held
+receipt still answers from it. Without a session credential the state is known locally, so a policy still answers its
+401 `Bff.SignInRequired` first. A step-up completion under a strategy with `binding()` also needs its challenge held
 under the current binding: one started under another binding of the same session, held without one, or with no
 binding to match answers 409 `Bff.ChallengeExpired` and is never sent. Step-up completions and password
 reauthentication hand the proof to `elevation.holdProof`: it never reaches the browser. Writes marked with a proof go
@@ -291,8 +292,9 @@ so the person can still finish with the right method. A missing or expired chall
 binding or held without one (started before this release) and one of another kind still answer 409
 `Bff.ChallengeExpired`. Every name must be held by a start of the table. The match needs a session strategy with
 `binding()` (`sealedContext` has one): `createCeremonies` throws `TypeError` for a table with `alternatives` under a
-strategy without it, and a binding that reads as none at the completion answers 503 `Bff.InvalidConfiguration` and
-sends nothing, so the option never silently falls back to 409. A product that refused a wrong method with
+strategy without it. A binding that reads as none at the completion (a browser signed out) leaves no challenge to
+match: the completion answers 409 `Bff.ChallengeExpired` (or a policy's 401 `Bff.SignInRequired` when no session
+credential is held) and sends nothing. A product that refused a wrong method with
 its own 400 maps `Bff.ChallengeMethodMismatch` to it in its route wrapper or client:
 
 ```ts

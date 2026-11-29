@@ -313,17 +313,17 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   the completion answers 400 `Bff.ChallengeMethodMismatch` before any receipt or upstream call and the challenge stays
   for its own completion; anything else answers 409 `Bff.ChallengeExpired` as before. A start now keeps a keyed digest
   of its binding with the held challenge. It needs a session strategy with `binding()`: `createCeremonies` refuses a
-  table with `alternatives` without one, and a binding that reads as none answers 503 `Bff.InvalidConfiguration`
-  before any upstream call. Unset by default.
+  table with `alternatives` without one, and a binding that reads as none (a signed-out browser) answers 409
+  `Bff.ChallengeExpired` before any upstream call. Unset by default.
 - `/ceremonies`: a step-up completion (`proof`, or one with `alternatives`) under a strategy with `binding()` checks
   its own held challenge's binding: a challenge started under another binding of the same session, held without one,
   or with no current binding to match answers 409 `Bff.ChallengeExpired` and sends nothing, where the completion was
   sent and the backend refused it (400 `Authentication.InvalidProof`). A strategy without `binding()` is unchanged.
 - `/ceremonies`: a signed-in completion checks its held challenge (another method's, missing, expired, or under another
   binding) before the state read and the receipt, so such a refusal makes no upstream request even with a state check
-  or a policy; a signed-out completion without a held challenge now answers 409 `Bff.ChallengeExpired` instead of 401
-  `Bff.SignInRequired` when the entry has a policy. A request id with a receipt still answers from it, and an
-  admitted completion still passes the state and policy checks before it is sent.
+  or a policy. A browser without a session credential answers as before, with no upstream request: a policy's 401
+  `Bff.SignInRequired`, otherwise 409 `Bff.ChallengeExpired`. A request id with a receipt still answers from it, and
+  an admitted completion still passes the state and policy checks before it is sent.
 - `/ceremonies`: `CeremonyEntry.stateless` on a signed-in one-time write (recovery codes) answers `state: null`: the
   committed answer reaches the browser with no state read after it. The checks before the send and the value-less
   receipt are unchanged. Off by default.
