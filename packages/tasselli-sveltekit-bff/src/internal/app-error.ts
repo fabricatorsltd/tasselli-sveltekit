@@ -9,6 +9,8 @@ export interface AppErrorDetails {
   retryAt?: number;
   /** Optional values the message may name (a limit, a wait): short strings and finite numbers only. */
   params?: Readonly<Record<string, string | number>>;
+  /** The person a bulk operation stopped at: a canonical lowercase Guid, from a route that declares it. */
+  userId?: string;
 }
 
 /** An error with a stable code (`Area.Reason`) and an HTTP status, answered to the browser as a JSON envelope. */
@@ -19,6 +21,7 @@ export class AppError extends Error {
   readonly retryAfterSeconds: number | undefined;
   readonly retryAt: number | undefined;
   readonly params: Readonly<Record<string, string | number>> | undefined;
+  readonly userId: string | undefined;
 
   constructor(code: string, status = 400, details: AppErrorDetails = {}) {
     super(code);
@@ -29,5 +32,6 @@ export class AppError extends Error {
     this.retryAfterSeconds = details.retryAfterSeconds;
     this.retryAt = details.retryAt;
     this.params = details.params;
+    this.userId = details.userId;
   }
 }

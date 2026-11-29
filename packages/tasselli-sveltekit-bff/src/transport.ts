@@ -34,6 +34,12 @@ export interface RouteMatcher {
    * reaches the caller (`status: 304`, `data: null`) instead of failing. Only such a route takes a validator.
    */
   conditional?: boolean;
+  /**
+   * The route's error answers may name the person a bulk operation stopped at, as a top-level `userId`. Only on such a
+   * route, and only as a canonical lowercase "D" Guid, is it kept (`AppError.userId`, and `userId` of the error body);
+   * any other value or route drops it.
+   */
+  errorUserId?: boolean;
 }
 
 export interface TransportHeaderNames {
@@ -151,6 +157,7 @@ const localePattern = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,4}$/;
 const zonePattern = /^[A-Za-z0-9_+\-/]{1,64}$/;
 const idempotencyKeyPattern = /^[A-Za-z0-9_-]{16,128}$/;
 // One entity tag, strong or weak, of visible ASCII without a quote inside (RFC 9110 entity-tag), at most 200 characters.
+const canonicalGuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const entityTag = /^(?:W\/)?"[\x21\x23-\x7e]{1,200}"$/;
 
 // Headers neither strategies nor product code may send: transport and hop-by-hop headers. Product code may not send
@@ -331,7 +338,7 @@ export function createTransport(options: TransportOptions): Transport {
       }
       if (response.status >= 400) {
         request.onError?.(data, response.status);
-        const body = (data && typeof data === 'object' ? data : {}) as { code?: unknown; isSuccess?: unknown; error?: { code?: unknown }; traceId?: unknown; params?: unknown };
+        const body = (data && typeof data === 'object' ? data : {}) as { code?: unknown; isSuccess?: unknown; error?: { code?: unknown }; traceId?: unknown; params?: unknown; userId?: unknown };
         // Bff.* codes are decisions of the BFF itself; a backend cannot answer with one.
         const named = (value: unknown) => (typeof value === 'string' && codePattern.test(value) && !value.startsWith('Bff.') ? value : undefined);
         const code =
@@ -343,7 +350,8 @@ export function createTransport(options: TransportOptions): Transport {
         const limited = response.status === 429 || response.status === 503;
         const wait = limited ? retryAfter(response) : undefined;
         const deadline = limited ? retryDeadline(response) : undefined;
-        throw new AppError(code, response.status, { source: 'backend', retryAfterSeconds: wait, ...(deadline === undefined ? {} : { retryAt: deadline }), params: errorParams(body.params) });
+        const userId = route.errorUserId && typeof body.userId === 'string' && canonicalGuid.test(body.userId) ? body.userId : undefined;
+        throw new AppError(code, response.status, { source: 'backend', retryAfterSeconds: wait, ...(deadline === undefined ? {} : { retryAt: deadline }), params: errorParams(body.params), ...(userId ? { userId } : {}) });
       }
       const browser = new Headers();
       for (const [name, value] of response.headers) if (passed.has(name)) browser.set(name, value);
@@ -384,7 +392,7 @@ export function createTransport(options: TransportOptions): Transport {
 
 /**
  * The JSON answer for an error: `{ code, source, status, traceId }`, plus `retryAfterSeconds` (capped at 300),
- * `retryAt` (the exact deadline, ms since the epoch) and `params` when set, with Retry-After. Unknown errors answer 500 `Bff.Unexpected` without detail.
+ * `retryAt` (the exact deadline, ms since the epoch), `params` and `userId` when set, with Retry-After. Unknown errors answer 500 `Bff.Unexpected` without detail.
  */
 export function errorResponse(error: unknown, event: Pick<RequestEvent, 'locals'>): Response {
   const known = error instanceof AppError ? error : new AppError('Bff.Unexpected', 500);
@@ -393,6 +401,7 @@ export function errorResponse(error: unknown, event: Pick<RequestEvent, 'locals'
   if (known.retryAfterSeconds !== undefined) body.retryAfterSeconds = known.retryAfterSeconds;
   if (known.retryAt !== undefined) body.retryAt = known.retryAt;
   if (known.params) body.params = known.params;
+  if (known.userId !== undefined && canonicalGuid.test(known.userId)) body.userId = known.userId;
   const headers = new Headers({ 'content-type': 'application/json', 'cache-control': 'private, no-store' });
   if (known.retryAfterSeconds !== undefined) headers.set('retry-after', String(known.retryAfterSeconds));
   return new Response(JSON.stringify(body), { status: known.status, headers });

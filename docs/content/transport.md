@@ -33,7 +33,7 @@ export const transport = createTransport({
 | `presentation(event, settings)` | the chosen language and the resolved zone | What to send as `x-locale` and `x-timezone` |
 | `timeoutMs` | 30000 | After it, 503 `Bff.BackendUnavailable` |
 
-A route matcher is `{ method, path, query?, idempotent?, bodyless?, redirect?, conditional? }`. `path` and `query` must be anchored (`^...$`),
+A route matcher is `{ method, path, query?, idempotent?, bodyless?, redirect?, conditional?, errorUserId? }`. `path` and `query` must be anchored (`^...$`),
 or `createTransport` throws. Without `query`, a request with a query string is rejected. Methods are `GET`, `POST`,
 `PUT`, `PATCH` and `DELETE`.
 
@@ -108,7 +108,7 @@ origin.
 
 ## Errors
 
-Failures throw `AppError` (`code`, `status`, `source`, `retryAfterSeconds`, `retryAt`, `params`):
+Failures throw `AppError` (`code`, `status`, `source`, `retryAfterSeconds`, `retryAt`, `params`, `userId`):
 
 | Situation | Code and status |
 | --- | --- |
@@ -130,8 +130,14 @@ refusal, a 429) or both, each valid. `parse(data)` in the call options is the pr
 body: the caller gets what it returns as `data`, and a throw answers 502 with no detail, so no unchecked member
 passes. `session.call(..., { parse })` takes it too.
 
+A bulk operation that stops at one person (for example a role assignment for several people) can name that person:
+on a route marked `errorUserId: true` (a ceremony entry takes `errorUserId: true` for its route), a top-level `userId`
+of the error body that is a canonical lowercase "D" Guid becomes `AppError.userId`. Any other spelling, any other
+type and any other route drop it, and no other member of the body (a name, an email address) passes. The presentation
+client exposes it as `AppRequestError.userId`, so the screen names the person from its own data.
+
 `errorResponse(error, event)` answers the browser with `{ code, source, status, traceId }`, plus
-`retryAfterSeconds` (and `Retry-After`), `retryAt` and `params` when set. Any other error answers 500 `Bff.Unexpected` with no
+`retryAfterSeconds` (and `Retry-After`), `retryAt`, `params` and `userId` when set. Any other error answers 500 `Bff.Unexpected` with no
 detail.
 
 ## Identity providers: `/providers`

@@ -18,12 +18,14 @@ export class AppRequestError extends Error {
   readonly retryAt: number | undefined;
   readonly traceId: string | undefined;
   readonly params: Readonly<Record<string, string | number>> | undefined;
+  /** The person a bulk operation stopped at (a canonical lowercase Guid), when the BFF route names one. */
+  readonly userId: string | undefined;
 
   constructor(
     code: string,
     source: ErrorSource,
     status: number,
-    details: { outcomeUnknown?: boolean; retryAfterSeconds?: number; retryAt?: number; traceId?: string; params?: Readonly<Record<string, string | number>> } = {},
+    details: { outcomeUnknown?: boolean; retryAfterSeconds?: number; retryAt?: number; traceId?: string; params?: Readonly<Record<string, string | number>>; userId?: string } = {},
   ) {
     super(code);
     this.name = 'AppRequestError';
@@ -35,6 +37,7 @@ export class AppRequestError extends Error {
     this.retryAt = details.retryAt ?? (details.retryAfterSeconds === undefined ? undefined : Date.now() + details.retryAfterSeconds * 1000);
     this.traceId = details.traceId;
     this.params = details.params;
+    this.userId = details.userId;
   }
 }
 
@@ -83,7 +86,7 @@ function params(value: unknown): Record<string, string | number> | undefined {
 
 /** The typed error of a non-2xx answer. Error bodies are optional and never shown verbatim. */
 export async function requestError(response: Response): Promise<AppRequestError> {
-  let body: { code?: unknown; source?: unknown; traceId?: unknown; params?: unknown; retryAfterSeconds?: unknown; retryAt?: unknown } = {};
+  let body: { code?: unknown; source?: unknown; traceId?: unknown; params?: unknown; retryAfterSeconds?: unknown; retryAt?: unknown; userId?: unknown } = {};
   try {
     const parsed: unknown = await response.json();
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) body = parsed as typeof body;
@@ -105,6 +108,7 @@ export async function requestError(response: Response): Promise<AppRequestError>
       ...(retryAt === undefined ? {} : { retryAt }),
       traceId: traceCode(body.traceId) ?? traceCode(response.headers.get('x-trace-id')),
       params: params(body.params),
+      ...(typeof body.userId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(body.userId) ? { userId: body.userId } : {}),
     },
   );
 }

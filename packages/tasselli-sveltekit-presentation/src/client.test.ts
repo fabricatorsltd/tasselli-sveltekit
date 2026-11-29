@@ -283,3 +283,10 @@ test('typed outcomes tell an unknown outcome, a rate limit with its absolute dea
   for (const [response, outcome] of cases) assert.strictEqual(operationOutcome(await requestError(response)), outcome, outcome);
   assert.strictEqual(operationOutcome(new Error('x')), 'unknown');
 });
+
+test('a bulk refusal keeps the canonical person it names and nothing else', async () => {
+  const person = '6f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5';
+  const named = await requestError(Response.json({ code: 'Roles.VersionConflict', userId: person, traceId: 'a'.repeat(32) }, { status: 409 }));
+  assert.deepEqual([named.userId, named.traceId], [person, 'a'.repeat(32)]);
+  for (const userId of [person.toUpperCase(), 'jane', 7]) assert.isUndefined((await requestError(Response.json({ code: 'Roles.VersionConflict', userId }, { status: 409 }))).userId);
+});

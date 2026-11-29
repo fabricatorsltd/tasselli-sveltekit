@@ -120,6 +120,11 @@ export interface CeremonyEntry {
    */
   readonly flowContinuation?: string;
   /**
+   * The upstream route's error answers may name the person a bulk operation stopped at (`userId`); see
+   * `RouteMatcher.errorUserId`. A canonical lowercase Guid reaches the browser as `userId` of the error.
+   */
+  readonly errorUserId?: boolean;
+  /**
    * A `write` whose refusals must not tell their reasons apart: every upstream 400, 409, 410 or 422 answers this code
    * with status 400 and no params, and so does a field that fails its pattern. 401, 403, 404, 429 and 5xx pass as they
    * are, so a rejected client, a missing route or a full limit still says what to fix, and so do the codes with a
@@ -587,6 +592,7 @@ function checkEntry(key: string, value: CeremonyEntry) {
     }
     if (value.fields[value.flowContinuation] !== undefined || value.continuation || value.method !== 'POST') fail('flowContinuation is added by the Kit to a POST body');
   }
+  if (value.errorUserId !== undefined && (value.errorUserId !== true || !['write', 'read'].includes(value.kind) || value.refusal)) fail('errorUserId belongs to a write or read without a uniform refusal');
   if (value.kind === 'oidc-resume' && (!value.flowContinuation || value.answer !== undefined || value.output !== undefined || value.oneTime || value.retry)) fail('an oidc-resume entry sends the flow continuation and answers its status');
   if (value.continuation && value.access !== 'anonymous') fail('a continuation belongs to an anonymous login');
   if (value.holds !== undefined && (value.kind !== 'start' || !challengeName.test(value.holds))) fail('holds belongs to a start');
@@ -647,6 +653,7 @@ export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable
       ...(value.method === 'DELETE' ? { bodyless: true } : {}),
       ...(value.kind === 'oidc-begin' ? { redirect: true } : {}),
       ...(value.retry === 'idempotent' ? { idempotent: true } : {}),
+      ...(value.errorUserId ? { errorUserId: true } : {}),
     });
     if (value.prepare) add({ method: 'POST', path: routeOf(value.prepare.path) });
     if (value.kind === 'oidc-begin') {

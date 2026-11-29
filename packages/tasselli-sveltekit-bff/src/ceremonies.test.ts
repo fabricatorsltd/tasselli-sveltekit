@@ -1867,3 +1867,16 @@ test('bridge entries are checked at construction', () => {
   for (const [name, value] of bad) assert.throws(() => ceremonyTable({ enable: [], entries: { '/x': value } }), TypeError, undefined, name);
   assert.ok(ceremonyTable({ enable: [], entries: { '/b': oidcBegin({ provider: 'google', path: '/b', prepare: { path: '/p', member: 'token', field: 'code' } }) } }).routes.some((route) => route.path.test('/p')));
 });
+
+test('a bulk write declares errorUserId, and its refusal names the canonical person to the browser', async () => {
+  const person = '6f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5';
+  const table = ceremonyTable({ enable: [], entries: { '/roles/assign': { kind: 'write', access: 'session', method: 'POST', path: '/roles/assignments', fields: { roleId: field.text(40) }, errorUserId: true } } });
+  assert.isTrue(table.routes.some((route) => route.errorUserId === true));
+  const refusal = () => new Response(JSON.stringify({ code: 'Roles.VersionConflict', userId: person, name: 'Jane' }), { status: 409, headers: { 'content-type': 'application/json' } });
+  const { op, withContext } = setup({ 'POST /roles/assignments': [refusal()] }, { table });
+  await withContext((context) => signedIn(context));
+  const answer = await op('/roles/assign', { roleId: 'r1' });
+  assert.deepEqual([answer.status, answer.body.code, answer.body.userId], [409, 'Roles.VersionConflict', person]);
+  assert.notProperty(answer.body, 'name');
+  assert.throws(() => ceremonyTable({ enable: [], entries: { '/x': { kind: 'write', access: 'session', method: 'POST', path: '/x', fields: {}, errorUserId: true, refusal: 'Authentication.InvalidProof' } } }), TypeError);
+});

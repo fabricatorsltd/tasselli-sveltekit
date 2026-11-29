@@ -454,3 +454,24 @@ test('a rate limit keeps its exact deadline apart from the capped wait, and erro
   assert.strictEqual(body.retryAt, error.retryAt);
   assert.isUndefined((await rejected(transport.upstream(event, '/orders/0123abcd'))).retryAt, 'a deadline beyond a day is dropped');
 });
+
+test('a bulk refusal names its person only on a declared route and only as a canonical Guid', async () => {
+  const bulk: RouteMatcher = { method: 'POST', path: /^\/roles\/assignments$/, errorUserId: true };
+  const person = '6f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5';
+  const refusal = (userId: unknown, status = 409) =>
+    new Response(JSON.stringify({ code: 'Roles.VersionConflict', userId, name: 'Jane', email: 'jane@example.test', traceId: '0af7651916cd43dd8448eb211c80319c' }), { status, headers: { 'content-type': 'application/json', 'retry-after': '30' } });
+  const { transport, event } = setup([refusal(person), refusal(person.toUpperCase()), refusal(`${person} `), refusal(42), refusal(person, 429), refusal(person)], { routes: [...routes, bulk] });
+  const named = await rejected(transport.upstream(event, '/roles/assignments', { method: 'POST', body: {} }));
+  assert.strictEqual(named.userId, person);
+  const body = await errorResponse(named, event).json();
+  assert.strictEqual(body.userId, person);
+  assert.notProperty(body, 'name');
+  assert.notProperty(body, 'email');
+  assert.strictEqual(body.traceId, '0af7651916cd43dd8448eb211c80319c', 'the trace is kept');
+  for (const label of ['upper case', 'padded', 'not a string']) assert.isUndefined((await rejected(transport.upstream(event, '/roles/assignments', { method: 'POST', body: {} }))).userId, label);
+  const limited = await rejected(transport.upstream(event, '/roles/assignments', { method: 'POST', body: {} }));
+  assert.deepEqual([limited.userId, limited.retryAfterSeconds], [person, 30], 'Retry-After is kept beside it');
+  // The same answer on a route that does not declare it drops the person.
+  const plain = setup([refusal(person)]);
+  assert.isUndefined((await rejected(plain.transport.upstream(plain.event, '/orders', { method: 'POST', body: {} }))).userId);
+});
