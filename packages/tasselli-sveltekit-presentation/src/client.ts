@@ -336,6 +336,12 @@ export function createClient(options: ClientOptions = {}): Client {
     if (pending.size > 32) pending.delete(pending.keys().next().value!);
     for (let attempt = 0; ; attempt++) {
       const token = csrf ?? (await state()).csrf;
+      // Checked before every send: a state read on the way (a CSRF recovery) may have found another person, and the
+      // call must never run under them.
+      if (epoch !== started) {
+        pending.delete(key);
+        throw new AppRequestError('Bff.StaleResponse', 'bff', 0);
+      }
       let response: Response;
       try {
         response = await call(`${apiBase}${path}`, {

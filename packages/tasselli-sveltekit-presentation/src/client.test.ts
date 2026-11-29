@@ -290,3 +290,15 @@ test('a bulk refusal keeps the canonical person it names and nothing else', asyn
   assert.deepEqual([named.userId, named.traceId], [person, 'a'.repeat(32)]);
   for (const userId of [person.toUpperCase(), 'jane', 7]) assert.isUndefined((await requestError(Response.json({ code: 'Roles.VersionConflict', userId }, { status: 409 }))).userId);
 });
+
+test('a call whose CSRF recovery finds another person is never sent under them', async () => {
+  const calls: string[] = [];
+  const answers = [Response.json(person('a', 'old')), Response.json({ code: 'Bff.CsrfRejected' }, { status: 403 }), Response.json(person('b', 'new'))];
+  const fetch = (async (url: string) => (calls.push(url), answers.shift()!)) as unknown as typeof globalThis.fetch;
+  const client = createClient({ fetch });
+  await client.state();
+  const failure = await rejected(client.operation('/notes/add', { text: 'a' }));
+  assert.deepEqual([failure.code, operationOutcome(failure)], ['Bff.StaleResponse', 'stale']);
+  assert.deepEqual(calls, ['/api/state', '/api/notes/add', '/api/state'], 'no second write');
+  assert.strictEqual(client.owner(), 'b');
+});
