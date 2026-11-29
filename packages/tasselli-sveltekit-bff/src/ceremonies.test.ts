@@ -2597,20 +2597,23 @@ test('keepInvalidProof and alternatives are checked at construction', () => {
   assert.doesNotThrow(() => keepingInvalidProof());
 });
 
-test('alternatives need a strategy with binding(): refused at construction without one, and a binding that reads as none answers 503 before anything is sent', async () => {
+test('alternatives need a strategy with binding(): refused at construction without one, and a signed-in binding that reads as none answers 409 ChallengeExpired before anything is sent', async () => {
   const { binding: _binding, ...unbound } = sealedContext();
   assert.throws(() => setup({}, { table: stepUpAlternatives(), strategy: unbound }), TypeError, /binding\(\)/);
   assert.doesNotThrow(() => setup({}, { table: ceremonyTable(), strategy: unbound }), 'a table without alternatives needs no binding');
 
-  const { op, withContext, calls } = setup({ 'POST /auth/identity/step-up/totp': [tasselliSuccessResponse({ challengeId: 'ch-totp', expiresAt: in5() })] }, { table: stepUpAlternatives(), strategy: { ...sealedContext(), binding: () => null } });
+  const { op, withContext, calls } = setup(
+    { 'POST /auth/identity/step-up/totp': [tasselliSuccessResponse({ challengeId: 'ch-totp', expiresAt: in5() })], 'GET /auth/identity/state': [stateAnswer()] },
+    { table: stepUpAlternatives(), strategy: { ...sealedContext(), binding: () => null }, ...checked },
+  );
   await withContext(signedIn);
   await op('/step-up/totp');
   for (const [path, body] of [['/step-up/passkey/complete', { credential: { id: 'c' } }], ['/step-up/totp/complete', { code: '123456' }]] as const) {
     const answer = await op(path, body);
-    assert.deepEqual([answer.status, answer.body.code], [503, 'Bff.InvalidConfiguration'], path);
+    assert.deepEqual([answer.status, answer.body.code], [409, 'Bff.ChallengeExpired'], path);
   }
   assert.strictEqual(await withContext((context) => context.enrollment?.challengeId), 'ch-totp', 'the held challenge is untouched');
-  assert.deepEqual(calls(), ['POST /auth/identity/step-up/totp'], 'no completion reached the backend');
+  assert.deepEqual(calls(), ['GET /auth/identity/state', 'POST /auth/identity/step-up/totp'], 'neither a state read nor a completion after the begin');
 });
 
 test('a kept invalid-proof refusal reaches the browser as the Kit error body: code, source, status, trace id and only the sanitized params', async () => {
@@ -2742,13 +2745,27 @@ test('an admitted step-up completion still passes the state and the policy befor
   }
 });
 
-test('a signed-out completion with no held challenge answers 409 ChallengeExpired before the state read, even with a policy', async () => {
+test('a signed-out step-up completion answers as before: the policy\'s 401 SignInRequired, otherwise 409 ChallengeExpired, with zero upstream requests', async () => {
   for (const mode of stepUpModes) {
-    const table = ceremonyTable({ entries: { [mode.own.path]: { ...tasselliCeremonies[mode.own.path]!, allow: () => true } } });
-    const { op, calls } = setup({}, { table, ...checked });
-    const answer = await op(mode.own.path, mode.own.body);
-    assert.deepEqual([answer.status, answer.body.code], [409, 'Bff.ChallengeExpired'], mode.held);
-    assert.deepEqual(calls(), [], mode.held);
+    for (const [name, base] of [['default', {}], ['alternatives', { alternatives: [mode.held === 'totp' ? 'step-up-passkey' : 'step-up-totp'] }]] as const) {
+      for (const [policy, extra, expected] of [
+        ['policy', { allow: () => true }, [401, 'Bff.SignInRequired']],
+        ['no policy', {}, [409, 'Bff.ChallengeExpired']],
+      ] as const) {
+        for (const check of [{}, checked]) {
+          const why = `${mode.held} ${name} ${policy}${check === checked ? ' state check' : ''}`;
+          const table = ceremonyTable({ entries: { [mode.own.path]: { ...tasselliCeremonies[mode.own.path]!, ...base, ...extra } } });
+          const { op, withContext, calls } = setup({}, { table, ...check });
+          const answer = await op(mode.own.path, mode.own.body);
+          assert.deepEqual([answer.status, answer.body.code], expected, why);
+          // A challenge left in a signed-out context is never sent either.
+          await withContext((context) => void (context.enrollment = { kind: `step-up-${mode.held}`, challengeId: 'left', expiresAt: Date.now() + 60_000, binding: 'x' }));
+          const left = await op(mode.own.path, mode.own.body);
+          assert.deepEqual([left.status, left.body.code], expected, `${why}, challenge left`);
+          assert.deepEqual(calls(), [], why);
+        }
+      }
+    }
   }
 });
 

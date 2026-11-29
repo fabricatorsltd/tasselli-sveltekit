@@ -104,7 +104,7 @@ export interface CeremonyEntry {
    * for its own completion. A missing or expired challenge, one held under another binding, or one of another kind
    * still answers 409 `Bff.ChallengeExpired`. Each name must be held by a start of the table. Needs a session strategy
    * with `binding()`: `createCeremonies` refuses such a table without one, and a binding that reads as none at the
-   * completion answers 503 `Bff.InvalidConfiguration` before anything is sent. Unset by default.
+   * completion (a signed-out browser) answers 409 `Bff.ChallengeExpired` before anything is sent. Unset by default.
    */
   readonly alternatives?: readonly string[];
   /**
@@ -1224,9 +1224,9 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   // anything else falls through to the expiry answer of `challengeOf`.
   async function admitChallenge(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry) {
     if (!value.alternatives) return;
-    // Fails closed: with no binding to match, the check could only ever fall through, so nothing is sent.
+    // With no binding to match (a signed-out browser), no challenge is live here: `challengeOf` answers it as expired.
     const binding = await bindingDigest(event, context);
-    if (binding === undefined) throw new AppError('Bff.InvalidConfiguration', 503);
+    if (binding === undefined) return;
     const held = context.enrollment;
     if (held === undefined || held.kind === value.uses || !value.alternatives.includes(held.kind) || typeof held.challengeId !== 'string' || held.expiresAt <= Date.now()) return;
     if (typeof held.binding !== 'string' || held.binding !== binding) return;
@@ -1489,7 +1489,9 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         // A signed-in completion is refused for its held challenge (another method's, missing, expired or under
         // another binding) before the state is read or a receipt stored: such a refusal reaches nothing upstream. A
         // request id with a receipt still answers from it. An admitted completion still passes the state and policy.
-        if (!prior && value.access === 'session' && value.uses !== undefined) {
+        // Without a session credential the state is read locally, so a policy answers its 401 first, as before.
+        const facts = session.strategy.inspect(event, context);
+        if (!prior && value.access === 'session' && value.uses !== undefined && (facts.refreshable || facts.accessExpiresAt !== null)) {
           await admitChallenge(event, context, value);
           await challengeOf(event, context, value.uses, value);
         }
