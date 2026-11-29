@@ -250,7 +250,11 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   `userId`, `AppRequestError.userId`); other spellings, routes and members are dropped.
 
 Migration note: a product that reads `/api/state` with its own fetch treats a 502 whose body has `status:
-'unavailable'` as the refused state (keep its `csrf`), or uses `client.state()`. A route declared public no longer sees the locale cookie, the zone cookie or `Accept-Language`; give such
+'unavailable'` as the refused state (keep its `csrf`), or uses `client.state()`. A backend that sends `x-resolved-locale`
+without `x-resolved-timezone`, or the reverse, now gets 502 `Bff.InvalidBackendResponse` on every call: send both
+(Tasselli 0.29 does) or neither. An `extraHeaders` hook that set `If-None-Match`, `If-Match`, `If-Modified-Since`,
+`If-Unmodified-Since` or `If-Range` now throws `TypeError` at send time: declare the route `conditional: true` and pass
+`ifNoneMatch` instead; write preconditions have no replacement yet. A route declared public no longer sees the locale cookie, the zone cookie or `Accept-Language`; give such
 a page its locale in the URL (`defineRoutes({ localized })`) or leave it private. Declare each public pattern as the id
 of the route that serves it, matcher included (`/items/[id=int]`), and pass the request or load event to `routePolicy`,
 not `event.url`. Unit tests that build events with `requestEvent` set `routeId` for a public page.
