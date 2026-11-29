@@ -421,24 +421,26 @@ test('a public response with a CSP nonce is never shared-cacheable, and the down
 
 test('the account language found while the page loads decides the same render, and a parallel render keeps its own', async () => {
   const browserGerman = { cookies: { PARAGLIDE_LOCALE: 'de', tz: 'Europe/Berlin' }, headers: { 'accept-language': 'de' } };
-  // A load reads the session and finds the saved account language (English, New York), then the page renders.
+  const message = (event: RequestEvent) => ((event.locals as HandleLocals).presentation!.locale === 'en' ? 'Orders' : 'Bestellungen');
+  // The anonymous render reads its presentation only after the signed-in one adopted English: a shared (module-level)
+  // adoption would reach it.
+  let adopted!: () => void;
+  const afterAdoption = new Promise<void>((resolve) => (adopted = resolve));
   const signedIn = run({ presentation: { account: true } }, { url: 'https://app.example/orders', routeId: '/orders', ...browserGerman }, async (event, transform) => {
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    adoptAccountPresentation(event, { locale: 'en', timeZone: 'America/New_York' });
-    const locale = (event.locals as HandleLocals).presentation!.locale;
-    return new Response(transform(page.replace('<head>', `<head><p>${locale === 'en' ? 'Orders' : 'Bestellungen'}</p>`)), { headers: { 'content-type': 'text/html' } });
-  });
-  // An anonymous render runs at the same time with the same browser language and adopts nothing.
-  const anonymous = run({ presentation: { account: true } }, { url: 'https://app.example/login', routeId: '/login', ...browserGerman }, async (event, transform) => {
     await new Promise((resolve) => setTimeout(resolve, 1));
-    const locale = (event.locals as HandleLocals).presentation!.locale;
-    return new Response(transform(page.replace('<head>', `<head><p>${locale === 'en' ? 'Orders' : 'Bestellungen'}</p>`)), { headers: { 'content-type': 'text/html' } });
+    adoptAccountPresentation(event, { locale: 'en', timeZone: 'America/New_York' });
+    adopted();
+    return new Response(transform(page.replace('<head>', `<head><p>${message(event)}</p>`)), { headers: { 'content-type': 'text/html' } });
+  });
+  const anonymous = run({ presentation: { account: true } }, { url: 'https://app.example/login', routeId: '/login', ...browserGerman }, async (event, transform) => {
+    await afterAdoption;
+    return new Response(transform(page.replace('<head>', `<head><p>${message(event)}</p>`)), { headers: { 'content-type': 'text/html' } });
   });
   const [mine, theirs] = await Promise.all([signedIn.response, anonymous.response]);
   assert.strictEqual(await mine.text(), '<html lang="en" data-timezone="America/New_York" ><head><p>Orders</p><meta name="robots" content="noindex, nofollow"></head></html>');
   assert.deepEqual([mine.headers.get('content-language'), mine.headers.get('x-resolved-locale'), mine.headers.get('x-resolved-timezone')], ['en', 'en', 'America/New_York']);
   assert.strictEqual(await theirs.text(), '<html lang="de" data-timezone="Europe/Berlin" ><head><p>Bestellungen</p><meta name="robots" content="noindex, nofollow"></head></html>');
-  assert.strictEqual(theirs.headers.get('content-language'), 'de');
+  assert.deepEqual([theirs.headers.get('content-language'), theirs.headers.get('x-resolved-timezone')], ['de', 'Europe/Berlin']);
   assert.isUndefined((signedIn.event.locals as HandleLocals).adoptPresentation, 'the hook ends with the render');
 });
 
