@@ -286,6 +286,7 @@ malformed one throws `TypeError`.
 | `fields` | `field.text(max, { pattern, optional })`, `field.flag({ optional })`, `field.object(maxBytes, { optional })`, `field.password(maxBytes = 4096)` (a new password: over its JSON-encoded UTF-8 size it answers 422 `Bff.PasswordTooLong`; used by `/password-reset/complete`, `/password/change` and `emailConfirmation({ password })`) |
 | `requestId` | `step` or `once`, for login steps |
 | `continuation`, `holds`, `uses`, `consume` | the pending continuation; keep, send or spend a challenge |
+| `within`, `holdsContinuation`, `usesContinuation` | a start whose answer nests the challenge, keeps a product continuation with it, and the completion that sends it ([passkey sign-in for a named person](#passkey-sign-in-for-a-named-person)) |
 | `factor` | the second-factor method of a step with `continuation`: `totp`, `recovery` or `passkey`, checked against the pending login before anything is sent ([login steps](#login-steps)) |
 | `stepUp` | `proof` or `begin` (an enrollment whose completion sends none) |
 | `proof`, `oneTime`, `answer`, `envelope` | the answer is a proof to hold; a one-time answer; the members passed as `value` (or `'value'`); a result envelope (default) |
@@ -312,6 +313,44 @@ link, under the operation `emailConfirmationOperation` (`/email-confirmation/com
 `refusal: 'Authentication.InvalidProof'`. A 204 answer passes no value. `/links` holds what such a link needs on every
 side: `linkPageHeaders` for its page, `buildLink` for its mail, `tasselliLinkToken` and `base64UrlToken` for its shape.
 See [confirm an email address](email-confirmation.md) and [password links](password-links.md).
+
+### Passkey sign-in for a named person
+
+Tasselli 0.29's `/passkey-login/browser/begin` makes discoverable options only (it begins with no subject), so a
+passkey the browser cannot offer by itself (a non-resident credential from an older enrollment) cannot sign in there.
+A product route that resolves the person and calls `StrongAuthenticationService.BeginPasskeyLoginAsync(subject)`
+answers options whose `allowCredentials` list that person's credentials; no .NET change is needed.
+`passkeyIdentifierLogin` makes the two entries for it, `/login/passkey/identifier` and
+`/login/passkey/identifier/complete` (`passkeyIdentifierOperations`), beside the discoverable `/login/passkey`:
+
+```ts
+ceremonyTable({
+  entries: {
+    ...passkeyIdentifierLogin({
+      begin: { path: '/identity/passkey/login/begin', input: ({ login }) => ({ username: login }), within: 'options', continuation: 'continuation', envelope: false },
+      complete: { path: '/identity/passkey/login/complete', input: ({ credential }) => ({ response: JSON.stringify(credential) }), continuation: 'continuation', envelope: false },
+      rule: field.text(64),
+    }),
+  },
+});
+```
+
+- The begin takes one browser field (`login`, or `field`, under `rule`, 256 characters by default) and sends it,
+  through `begin.input`, to the product route only. It holds the challenge under a kind of its own
+  (`passkey-identifier-login`) and answers `{ publicKey, expiresAt }`: the options as the route made them,
+  `allowCredentials` included.
+- `begin.within` names the member that nests the challenge, for a route that answers `{ continuation, options: {
+  challengeId, publicKey, expiresAt } }`. `begin.continuation` names a product continuation in the answer. The Kit keeps
+  it with the challenge (entry fields `within`, `holdsContinuation`) and never hands it to the browser, a receipt or an
+  `output`. `complete.continuation` sends it back under that body field (`usesContinuation`). A completion can be
+  Tasselli's own `/auth/identity/passkey-login/browser/complete`, without a continuation: the challenge names the
+  subject.
+- Only this completion spends the identifier challenge, and only before its send (`requestId: 'once'`). The
+  discoverable completion refuses it with 409 `Bff.ChallengeExpired`, and so does this one for a discoverable
+  challenge. Nothing is sent in either case.
+- A refusal of the product route passes as the route answers it, and the Kit keeps no copy of the identifier.
+  Whether an unknown person reads differently from a known one is the route's choice, and the Kit adds no difference
+  of its own.
 
 Tasselli 0.29 answers a one-time intent token whose unused base64url bits are set with a 500 instead of its uniform
 400 (its parser throws). `tasselliLinkToken` accepts only the canonical spelling, so the reset completion, the email

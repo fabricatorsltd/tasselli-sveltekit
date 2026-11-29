@@ -1,5 +1,5 @@
 import { assert, test } from 'vitest';
-import { ceremonyTable, createCeremonies, emailConfirmation, emailConfirmationOperation, field, linkPageHeaders, tasselliCeremonies, oidcBegin, oidcResume, type CeremonyEntry, type CeremonyTable } from './ceremonies.ts';
+import { ceremonyTable, createCeremonies, emailConfirmation, emailConfirmationOperation, field, linkPageHeaders, passkeyIdentifierLogin, tasselliCeremonies, oidcBegin, oidcResume, type CeremonyEntry, type CeremonyTable } from './ceremonies.ts';
 import { defineBffConfig } from './config.ts';
 import { AppError } from './internal/app-error.ts';
 import type { RouteMatcher } from './transport.ts';
@@ -987,6 +987,119 @@ test('a factor belongs to a second-factor step of a pending login', () => {
     ['/login/second-factor/totp', '/login/second-factor/recovery', '/login/second-factor/passkey', '/login/second-factor/passkey/complete'].map((path) => tasselliCeremonies[path]!.factor),
     ['totp', 'recovery', 'passkey', 'passkey'],
   );
+});
+
+// A product's identifier-selected passkey sign-in: its begin answers a continuation and the options Tasselli made for
+// the person it found, with their credentials in allowCredentials; its completion takes both back.
+const identifierTable = () =>
+  ceremonyTable({
+    entries: passkeyIdentifierLogin({
+      begin: { path: '/identity/passkey/login/begin', input: ({ login }) => ({ username: login }), within: 'options', continuation: 'continuation', envelope: false },
+      complete: { path: '/identity/passkey/login/complete', input: ({ credential }) => ({ response: JSON.stringify(credential) }), continuation: 'continuation', envelope: false },
+      rule: field.text(64),
+    }),
+  });
+const productContinuation = 'flow_'.padEnd(43, 'k');
+const allowList = { challenge: 'abc', rpId: 'app.example', allowCredentials: [{ type: 'public-key', id: 'Y3JlZC0x' }], userVerification: 'preferred' };
+const identifierBegin = (continuation = productContinuation) => new Response(JSON.stringify({ continuation, options: { challengeId: 'ch-id-1', publicKey: allowList, expiresAt: in5() } }), { status: 200, headers: { 'content-type': 'application/json' } });
+const loginProof = () => new Response(JSON.stringify({ userId: '9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a', proof: 'login-proof' }), { status: 200, headers: { 'content-type': 'application/json' } });
+
+test('an identifier-selected passkey sign-in sends the identifier to the product begin and hands the browser only the allow-list options', async () => {
+  const { op, requests, withContext, calls } = setup(
+    {
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /identity/passkey/login/begin': [identifierBegin()],
+      'POST /identity/passkey/login/complete': [loginProof()],
+      'POST /auth/session/browser/login': [tasselliSessionResponse(tasselliSessionGrant({ csrfToken: 'csrf-l', session: { userId: '9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a' } }), { cookies: [...tasselliGrantCookies(), client('binding-2')] })],
+      'GET /auth/identity/state': [stateAnswer()],
+    },
+    { table: identifierTable() },
+  );
+  const begin = await op('/login/passkey/identifier', { login: 'ada' }, { requestId: 'identifier-begin-0001' });
+  assert.strictEqual(begin.status, 200, JSON.stringify(begin.body));
+  assert.deepEqual(begin.body, { state: null, value: { publicKey: allowList, expiresAt: begin.body.value.expiresAt } }, 'the allow-list reaches the browser as the product made it');
+  assert.notInclude(JSON.stringify(begin.body), productContinuation);
+  assert.notInclude(JSON.stringify(begin.body), 'ch-id-1');
+  assert.deepEqual(await json(requests[1]!), { username: 'ada' });
+  const stored = await withContext((context) => ({ enrollment: context.enrollment, receipts: JSON.stringify(context.receipts) }));
+  assert.deepEqual([stored.enrollment?.kind, stored.enrollment?.challengeId, stored.enrollment?.continuation], ['passkey-identifier-login', 'ch-id-1', productContinuation]);
+  assert.notInclude(stored.receipts, productContinuation, 'no receipt keeps the continuation');
+  assert.notInclude(stored.receipts, 'ada', 'nor the identifier');
+  const replay = await op('/login/passkey/identifier', { login: 'ada' }, { requestId: 'identifier-begin-0001' });
+  assert.deepEqual(replay.body.value, begin.body.value, 'a replay answers the same options');
+
+  const done = await op('/login/passkey/identifier/complete', { credential: { id: 'Y3JlZC0x', response: { signature: 's' } } });
+  assert.strictEqual(done.body.state.status, 'authenticated', JSON.stringify(calls()));
+  const sent = await json(requests[2]!);
+  assert.deepEqual([sent.continuation, sent.challengeId, sent.response], [productContinuation, 'ch-id-1', JSON.stringify({ id: 'Y3JlZC0x', response: { signature: 's' } })]);
+  assert.match(sent.requestId, /^[A-Za-z0-9_-]{43}$/);
+  assert.isUndefined(await withContext((context) => context.enrollment), 'the challenge is spent');
+  assert.deepEqual(calls(), ['GET /auth/session/browser/context', 'POST /identity/passkey/login/begin', 'POST /identity/passkey/login/complete', 'POST /auth/session/browser/login', 'GET /auth/identity/state']);
+});
+
+test('an identifier challenge completes only through its own completion, and a discoverable one never through it', async () => {
+  const table = ceremonyTable({ entries: identifierTable().entries });
+  const { op, calls } = setup(
+    {
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /identity/passkey/login/begin': [identifierBegin(), identifierBegin()],
+      'POST /auth/identity/passkey-login/browser/begin': [tasselliSuccessResponse({ challengeId: 'ch-disc', publicKey: { challenge: 'd' }, expiresAt: in5() })],
+      'POST /identity/passkey/login/complete': [new Response(null, { status: 502 })],
+    },
+    { table },
+  );
+  await op('/login/passkey/identifier', { login: 'ada' });
+  const crossed = await op('/login/passkey/complete', { credential: { id: 'c' } });
+  assert.deepEqual([crossed.status, crossed.body.code], [409, 'Bff.ChallengeExpired'], 'the discoverable completion never spends an identifier challenge');
+  await op('/login/passkey');
+  const reverse = await op('/login/passkey/identifier/complete', { credential: { id: 'c' } });
+  assert.deepEqual([reverse.status, reverse.body.code], [409, 'Bff.ChallengeExpired'], 'the identifier completion never spends a discoverable challenge');
+  await op('/login/passkey/identifier', { login: 'ada' });
+  assert.strictEqual((await op('/login/passkey/identifier/complete', { credential: { id: 'c' } })).status, 502);
+  const again = await op('/login/passkey/identifier/complete', { credential: { id: 'c' } });
+  assert.deepEqual([again.status, again.body.code], [409, 'Bff.ChallengeExpired'], 'spent before the send, as the discoverable one');
+  assert.deepEqual(calls().filter((call) => call.includes('complete')), ['POST /identity/passkey/login/complete']);
+});
+
+test('the product begin\'s refusal passes as it is, a malformed answer is refused, and the identifier follows its rule', async () => {
+  const { op, calls, withContext } = setup(
+    {
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /identity/passkey/login/begin': [
+        tasselliErrorResponse('Authentication.Denied', { status: 403 }),
+        new Response(JSON.stringify({ options: { challengeId: 'ch', publicKey: {}, expiresAt: in5() } }), { status: 200, headers: { 'content-type': 'application/json' } }),
+        identifierBegin('short'),
+      ],
+    },
+    { table: identifierTable() },
+  );
+  const denied = await op('/login/passkey/identifier', { login: 'nobody' });
+  assert.deepEqual([denied.status, denied.body.code], [403, 'Authentication.Denied']);
+  for (const _ of [1, 2]) {
+    const malformed = await op('/login/passkey/identifier', { login: 'ada' });
+    assert.deepEqual([malformed.status, malformed.body.code], [502, 'Bff.InvalidBackendResponse'], 'a missing or malformed continuation');
+  }
+  assert.isUndefined(await withContext((context) => context.enrollment));
+  const before = calls().length;
+  for (const body of [{}, { login: '' }, { login: 'x'.repeat(65) }, { login: 'ada', extra: 1 }]) {
+    assert.strictEqual((await op('/login/passkey/identifier', body)).body.code, 'Bff.InvalidInput', JSON.stringify(body));
+  }
+  assert.strictEqual(calls().length, before, 'nothing reaches the product route');
+});
+
+test('an identifier begin and its continuation are checked at construction', () => {
+  const base = { kind: 'start', access: 'anonymous', method: 'POST', path: '/b', fields: {}, holds: 'h' } as const;
+  assert.throws(() => ceremonyTable({ enable: [], entries: { '/b': { ...base, holdsContinuation: 'continuation' } } }), /holdsContinuation/, 'a shared answer needs an answer list');
+  assert.throws(() => ceremonyTable({ enable: [], entries: { '/b': { ...base, holdsContinuation: 'continuation', answer: ['publicKey', 'continuation'] } } }), /holdsContinuation/);
+  assert.throws(() => ceremonyTable({ enable: [], entries: { '/b': { ...base, within: 'options', holdsContinuation: 'options' } } }), /holdsContinuation/);
+  assert.throws(() => ceremonyTable({ enable: [], entries: { '/b': { kind: 'write', access: 'anonymous', method: 'POST', path: '/b', fields: {}, within: 'options' } } }), /within/);
+  assert.throws(() => ceremonyTable({ enable: [], entries: { '/c': { kind: 'login', access: 'anonymous', method: 'POST', path: '/c', fields: {}, requestId: 'once', usesContinuation: 'continuation' } } }), /usesContinuation/);
+  assert.throws(() => ceremonyTable({ enable: [], entries: { '/c': { kind: 'login', access: 'anonymous', method: 'POST', path: '/c', fields: {}, requestId: 'once', uses: 'h', usesContinuation: 'challengeId' } } }), /usesContinuation/);
+  assert.throws(() => passkeyIdentifierLogin({ begin: { path: '/b', continuation: 'continuation' }, complete: { path: '/c' } }), /continuation/);
+  ceremonyTable({ enable: [], entries: { '/b': { ...base, holdsContinuation: 'continuation', answer: ['publicKey'] } } });
+  const plain = passkeyIdentifierLogin({ begin: { path: '/b' }, complete: { path: '/auth/identity/passkey-login/browser/complete' } });
+  assert.deepEqual(Object.keys(plain), ['/login/passkey/identifier', '/login/passkey/identifier/complete']);
+  assert.deepEqual(plain['/login/passkey/identifier']!.fields, { login: field.text(256) });
 });
 
 // The token of an emailed confirmation link, in the format of Tasselli's one-time intents: selector, dot, secret.

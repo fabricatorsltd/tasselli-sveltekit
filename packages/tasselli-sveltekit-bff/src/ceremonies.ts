@@ -79,8 +79,25 @@ export interface CeremonyEntry {
   readonly factor?: SecondFactorMethod;
   /** Keeps the challenge id of the answer under this name (`start`). */
   readonly holds?: string;
+  /**
+   * A `start` whose answer nests the challenge (`challengeId`, `expiresAt` and the browser members) under this member,
+   * as a product begin that answers `{ continuation, options: { ... } }` does. `answer` and `output` then see only
+   * that object.
+   */
+  readonly within?: string;
+  /**
+   * A `start` keeps this member of the answer (a product continuation, a string) server-side with its challenge; it
+   * never reaches the browser, a receipt or `output`. Its completion sends it with `usesContinuation`.
+   */
+  readonly holdsContinuation?: string;
   /** Adds the challenge id kept under this name. */
   readonly uses?: string;
+  /**
+   * A completion sends the continuation its held challenge carries (`holdsContinuation`) under this body field. A held
+   * challenge with a continuation is completed only by an entry that sends it, and the reverse: otherwise 409
+   * `Bff.ChallengeExpired`, and nothing is sent.
+   */
+  readonly usesContinuation?: string;
   /**
    * The challenge is single use. With `requestId: 'once'` it is dropped before the send, so a failure needs a new
    * start; with `step` it is kept until a success or a refusal, so a repeated step resends it with the same request id.
@@ -529,6 +546,60 @@ export function oidcResume(options: { path: string; field?: string; fields?: Rea
   });
 }
 
+/** The operation paths `passkeyIdentifierLogin` serves by default. */
+export const passkeyIdentifierOperations = Object.freeze({ begin: '/login/passkey/identifier', complete: '/login/passkey/identifier/complete' });
+
+/**
+ * A passkey sign-in for a person the browser names first: the begin sends the identifier the person typed (`login` by
+ * default) to a product route that answers request options listing that person's credentials (`allowCredentials`), as
+ * Tasselli's `BeginPasskeyLoginAsync(subject)` makes them, so a passkey the browser cannot offer by itself (one that
+ * is not discoverable) signs in. Tasselli's own begin route makes discoverable options only; keep
+ * `/login/passkey` for those. The challenge, and a product continuation the begin names (`begin.continuation`), stay
+ * server-side under a challenge kind of their own: only this completion spends it, and it spends it before the send,
+ * as the discoverable one does. The identifier reaches only the product route; the Kit keeps no copy, and passes a
+ * refusal as the route answers it, so the Kit tells no more about an account than the route does.
+ */
+export function passkeyIdentifierLogin(options: {
+  begin: { path: string; input?: CeremonyEntry['input']; within?: string; continuation?: string; envelope?: boolean };
+  complete: { path: string; input?: CeremonyEntry['input']; continuation?: string; envelope?: boolean };
+  /** The browser field of the identifier. Defaults to `login`, at most 256 characters. */
+  field?: string;
+  rule?: FieldRule;
+  operations?: { begin: string; complete: string };
+}): Readonly<Record<string, CeremonyEntry>> {
+  const name = options.field ?? 'login';
+  const paths = options.operations ?? passkeyIdentifierOperations;
+  if ((options.begin.continuation === undefined) !== (options.complete.continuation === undefined)) throw new TypeError('passkeyIdentifierLogin: a continuation the begin keeps is sent by the completion, and only then.');
+  return Object.freeze({
+    [paths.begin]: entry({
+      kind: 'start',
+      access: 'anonymous',
+      method: 'POST',
+      path: options.begin.path,
+      fields: { [name]: options.rule ?? field.text(256) },
+      holds: 'passkey-identifier-login',
+      answer: ['publicKey', 'expiresAt'],
+      ...(options.begin.input ? { input: options.begin.input } : {}),
+      ...(options.begin.within ? { within: options.begin.within } : {}),
+      ...(options.begin.continuation ? { holdsContinuation: options.begin.continuation } : {}),
+      ...(options.begin.envelope === undefined ? {} : { envelope: options.begin.envelope }),
+    }),
+    [paths.complete]: entry({
+      kind: 'login',
+      access: 'anonymous',
+      method: 'POST',
+      path: options.complete.path,
+      fields: { credential, loginInformation },
+      uses: 'passkey-identifier-login',
+      consume: true,
+      requestId: 'once',
+      ...(options.complete.input ? { input: options.complete.input } : {}),
+      ...(options.complete.continuation ? { usesContinuation: options.complete.continuation } : {}),
+      ...(options.complete.envelope === undefined ? {} : { envelope: options.complete.envelope }),
+    }),
+  });
+}
+
 export interface CeremonyTable {
   readonly entries: Readonly<Record<string, CeremonyEntry>>;
   /** The upstream routes the entries call; add them to the session's transport routes (`createBff` does). */
@@ -622,6 +693,16 @@ function checkEntry(key: string, value: CeremonyEntry) {
   if (value.kind === 'start' && !value.holds) fail('a start holds a challenge');
   if (value.uses !== undefined && (!challengeName.test(value.uses) || value.kind === 'start' || value.kind === 'read')) fail('uses belongs to a completion');
   if (value.consume && !value.uses) fail('consume needs uses');
+  if (value.within !== undefined && (value.kind !== 'start' || !fieldName.test(value.within))) fail('within belongs to a start and names a member');
+  if (value.holdsContinuation !== undefined) {
+    if (value.kind !== 'start' || !fieldName.test(value.holdsContinuation) || value.holdsContinuation === value.within) fail('holdsContinuation belongs to a start and names a member outside the challenge');
+    // Without `within` the challenge and the continuation share the answer: only listed members, never it, pass.
+    if (value.within === undefined && (!Array.isArray(value.answer) || value.answer.includes(value.holdsContinuation) || value.output !== undefined)) fail('holdsContinuation without within needs an answer list that leaves it out and no output');
+  }
+  // `continuation` is allowed, as for flowContinuation: a product names its continuation so, and the entry sends no second-factor one.
+  if (value.usesContinuation !== undefined && (!value.uses || !fieldName.test(value.usesContinuation) || (kitFields.has(value.usesContinuation) && value.usesContinuation !== 'continuation') || value.fields[value.usesContinuation] !== undefined || value.continuation || value.flowContinuation)) {
+    fail('usesContinuation belongs to a completion and names a body field the Kit adds');
+  }
   if (value.stepUp !== undefined && (value.access !== 'session' || !['proof', 'begin'].includes(value.stepUp))) fail('a step-up needs a session');
   if (value.proof && (value.kind !== 'write' || value.answer !== undefined || value.oneTime)) fail('a proof answer is a write with no value');
   if (value.answer !== undefined && value.answer !== 'value' && (!Array.isArray(value.answer) || value.answer.some((name) => !fieldName.test(name)))) fail('answer must list member names');
@@ -1015,9 +1096,11 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return pending.continuation;
   }
 
-  function challengeOf(context: KitContext<Product>, name: string): string {
+  function challengeOf(context: KitContext<Product>, name: string, value?: CeremonyEntry): string {
     const held = context.enrollment;
     if (held?.kind !== name || typeof held.challengeId !== 'string' || held.expiresAt <= Date.now()) throw new AppError('Bff.ChallengeExpired', 409);
+    // A challenge issued with a product continuation belongs to the completion that sends it, and only to that one.
+    if ((typeof held.continuation === 'string') !== (value?.usesContinuation !== undefined)) throw new AppError('Bff.ChallengeExpired', 409);
     return held.challengeId;
   }
 
@@ -1181,7 +1264,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     if (value.flowContinuation) body[value.flowContinuation] = await flowContinuationOf(event, context, value);
     const spendFirst = value.consume && value.requestId !== 'step';
     if (value.uses) {
-      body.challengeId = challengeOf(context, value.uses);
+      body.challengeId = challengeOf(context, value.uses, value);
+      if (value.usesContinuation) body[value.usesContinuation] = context.enrollment!.continuation;
       if (spendFirst) delete context.enrollment;
     }
     const step = await stepOf(context, key, value, digest);
@@ -1237,10 +1321,17 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     if (value.kind === 'login') return session.establishSession(event, context, answer);
     if (value.kind === 'oidc-resume') return resumed(event, context, answer, value);
     if (value.kind === 'start') {
-      if (!isObject(answer) || typeof answer.challengeId !== 'string' || !answer.challengeId || answer.challengeId.length > 512) invalid();
-      const expiresAt = Math.min(instantOf(answer.expiresAt), Date.now() + 15 * 60_000);
-      context.enrollment = { kind: value.holds!, challengeId: answer.challengeId, expiresAt };
-      return projected(value, answer);
+      const challenge = value.within === undefined ? answer : isObject(answer) ? answer[value.within] : undefined;
+      if (!isObject(challenge) || typeof challenge.challengeId !== 'string' || !challenge.challengeId || challenge.challengeId.length > 512) invalid();
+      const expiresAt = Math.min(instantOf(challenge.expiresAt), Date.now() + 15 * 60_000);
+      let continuation: string | undefined;
+      if (value.holdsContinuation !== undefined) {
+        const kept = (answer as Record<string, unknown>)[value.holdsContinuation];
+        if (typeof kept !== 'string' || !continuationPattern.test(kept)) invalid();
+        continuation = kept;
+      }
+      context.enrollment = { kind: value.holds!, challengeId: challenge.challengeId, expiresAt, ...(continuation === undefined ? {} : { continuation }) };
+      return projected(value, challenge);
     }
     if (value.proof) {
       if (!isObject(answer)) invalid();

@@ -1,7 +1,8 @@
 // A minimal Tasselli 0.29.0 host for the Kit's contract test: the browser session routes, the identity, login and
 // password routes, one seeded person, two product writes that need a step-up, a product sign-up whose email address
 // is confirmed by an emailed link (a one-time intent), Tasselli's password reset for a second seeded person, a
-// third seeded person for the session-scoped cancel and a fourth for second-factor logins. Every
+// third seeded person for the session-scoped cancel, a fourth for second-factor logins and a fifth for passkey
+// sign-ins. Every
 // mail is synthetic and kept in memory. It listens on plain HTTP on the
 // loopback address and stands in for a TLS-terminating proxy itself, because Tasselli's browser routes require
 // HTTPS. Never deploy it: the clock route moves its time for everyone.
@@ -34,6 +35,7 @@ var subject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefa
 var resetSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.ResetUserId);
 var tabsSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.TabsUserId);
 var factorSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.FactorUserId);
+var passkeySubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.PasskeyUserId);
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
@@ -54,6 +56,7 @@ services.AddSingleton<IAuthenticationAccountResolver>(
         [ContractDefaults.ResetLogin] = resetSubject,
         [ContractDefaults.TabsLogin] = tabsSubject,
         [ContractDefaults.FactorLogin] = factorSubject,
+        [ContractDefaults.PasskeyLogin] = passkeySubject,
     })
 );
 services.AddSingleton<ContractProfiles>();
@@ -65,7 +68,8 @@ services.AddStrongAuthentication(options =>
     options.Methods =
         StrongAuthenticationMethods.Primary
         | StrongAuthenticationMethods.Totp
-        | StrongAuthenticationMethods.Recovery;
+        | StrongAuthenticationMethods.Recovery
+        | StrongAuthenticationMethods.Passkey;
     // Outlives a lapsed access token, so a held proof is still good after the refresh it causes.
     options.CompletionLifetime = TimeSpan.FromMinutes(3);
 });
@@ -97,7 +101,7 @@ services.AddTasselliSessionHttp(options => options.BrowserOrigins = [publicOrigi
 services.AddTasselliIdentity(options =>
 {
     options.ElevationLifetime = TimeSpan.FromMinutes(5);
-    options.LoginMethods |= LoginMethods.ExternalProvider | LoginMethods.EmailLink;
+    options.LoginMethods |= LoginMethods.ExternalProvider | LoginMethods.EmailLink | LoginMethods.Passkey;
     options.EmailLink.MinimumDuration = TimeSpan.Zero;
     // Reset links for the second person; limits far above what the test sends, and the shortest lifetime Tasselli allows.
     options.Password.ResetEnabled = true;
@@ -107,6 +111,12 @@ services.AddTasselliIdentity(options =>
     options.Password.ResetAccountLimits = [new(TimeSpan.FromHours(1), 1000)];
     options.Password.ResetNetworkLimit = new(TimeSpan.FromHours(1), 1000);
     options.Password.ResetMinimumDuration = TimeSpan.Zero;
+});
+// WebAuthn for the public origin; the test signs as a synthetic authenticator.
+services.AddNativePasskeys(options =>
+{
+    options.RelyingPartyId = new Uri(publicOrigin).Host;
+    options.Origins = [publicOrigin];
 });
 var idp = new StubIdentityProvider(clock);
 OidcProvider provider = ContractOidc.Provider(publicOrigin);
@@ -136,6 +146,9 @@ await using (AsyncServiceScope scope = app.Services.CreateAsyncScope())
     await scope
         .ServiceProvider.GetRequiredService<PasswordCredentialService>()
         .SetPasswordAsync(factorSubject, password, "contract:seed", FactorChangeSessionEffect.Preserve);
+    await scope
+        .ServiceProvider.GetRequiredService<PasswordCredentialService>()
+        .SetPasswordAsync(passkeySubject, password, "contract:seed", FactorChangeSessionEffect.Preserve);
 }
 
 // The proxy in front of a real host terminates TLS; this host is its own proxy.
@@ -406,6 +419,7 @@ app.MapPost(
     }
 );
 ContractBridgeRoutes.Map(app, bridgeFlows, [provider, microsoftProvider]);
+ContractPasskeyLogin.Map(app);
 // Test control: the next sign-in at the stub provider names an external person no account is linked to.
 app.MapPost("/contract/test/idp/next-unlinked", () =>
 {
@@ -475,6 +489,10 @@ internal static class ContractDefaults
     // A fourth person, who enrolls an authenticator app and then signs in with a second factor.
     public const string FactorLogin = "factor@contract.test";
     public static readonly Guid FactorUserId = Guid.Parse("3e8f1a2b-6c7d-4e9f-8a0b-1c2d3e4f5a6b");
+
+    // A fifth person, who enrolls passkeys and signs in with them.
+    public const string PasskeyLogin = "passkey@contract.test";
+    public static readonly Guid PasskeyUserId = Guid.Parse("7c2d9e4f-1a3b-4c5d-8e6f-0a1b2c3d4e5f");
 }
 
 internal sealed record ClockShift(int AdvanceSeconds);

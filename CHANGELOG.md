@@ -266,6 +266,11 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   it drops the flow, the enrollment and the step-up proof only while the state names that session, and otherwise
   answers 200 with the current state and drops nothing. An empty body or `{}` cancels as before; any other body
   answers 400 `Bff.InvalidInput` (415 `Bff.JsonRequired` when it is not JSON) and drops nothing.
+- `/ceremonies`: `passkeyIdentifierLogin` serves a passkey sign-in for a person named first
+  (`/login/passkey/identifier` and its completion): a product begin answers Tasselli's options for that subject, with
+  `allowCredentials`, so a non-resident passkey signs in. Its challenge has a kind of its own; a product continuation
+  stays server-side (entry fields `within`, `holdsContinuation`, `usesContinuation`). The discoverable `/login/passkey`
+  is unchanged.
 - `/ceremonies`: a signed-in state names its backend binding (`binding`, opaque, renewed with the binding), and
   `cancel` takes `{ "session", "binding" }`: it drops anything only while both are current, so a new binding under
   the same session keeps its work. `{ "session" }` alone keeps its meaning.

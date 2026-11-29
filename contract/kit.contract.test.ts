@@ -1,9 +1,9 @@
 // The Kit's BFF, composed with createBff as a product composes it, against a running Tasselli 0.29.0 host
 // (contract/tasselli-host). Started by `npm run test:contract`, which sets the CONTRACT_* variables.
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHash, createHmac, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
 import { afterEach, assert, test, vi } from 'vitest';
 import { createBff } from '@fabricatorsltd/tasselli-sveltekit-bff';
-import { ceremonyTable, emailConfirmation, emailConfirmationOperation, field, oidcBegin, oidcResume } from '@fabricatorsltd/tasselli-sveltekit-bff/ceremonies';
+import { ceremonyTable, emailConfirmation, emailConfirmationOperation, field, oidcBegin, oidcResume, passkeyIdentifierLogin } from '@fabricatorsltd/tasselli-sveltekit-bff/ceremonies';
 import { defineBffConfig } from '@fabricatorsltd/tasselli-sveltekit-bff/config';
 import { tasselliLinkToken } from '@fabricatorsltd/tasselli-sveltekit-bff/links';
 import { defineProductContext, type IdentityEventInfo, type KitContext } from '@fabricatorsltd/tasselli-sveltekit-bff/context';
@@ -107,6 +107,8 @@ function browser(options: { product?: ReturnType<typeof defineProductContext<any
         // The host's product stand-ins: one route certified idempotent, one not.
         '/notes/add': { kind: 'write', access: 'session', method: 'POST', path: '/contract/notes', fields: { text: field.text(20) }, answer: ['id'], retry: 'idempotent' },
         '/notes/plain': { kind: 'write', access: 'session', method: 'POST', path: '/contract/notes/plain', fields: { text: field.text(20) }, answer: ['id'] },
+        // The host's product begin for a person named first, completed by Tasselli's own passkey login route.
+        ...passkeyIdentifierLogin({ begin: { path: '/contract/passkey-login/begin', input: ({ login }) => ({ username: login }) }, complete: { path: '/auth/identity/passkey-login/browser/complete' } }),
       },
     }),
     oidc: { returnPath: '/login/oidc' },
@@ -746,6 +748,116 @@ test('a second factor whose answer was lost signs in on an edited code under the
   assert.equal(replayed.status, 200, JSON.stringify(replayed.body));
   assert.equal(replayed.body.state.status, 'authenticated');
   assert.equal(replayed.body.state.identity.userId, '3e8f1a2b-6c7d-4e9f-8a0b-1c2d3e4f5a6b');
+});
+
+// A synthetic WebAuthn authenticator: ES256 keys, a "none" attestation and assertions over the relying party of the
+// public origin. Whether a credential is discoverable is the authenticator's choice; a non-resident one answers no
+// user handle, so only options that name it (allowCredentials) let the backend find its owner.
+function cbor(value: unknown): Buffer {
+  const head = (major: number, length: number) =>
+    length < 24 ? Buffer.from([(major << 5) | length]) : length < 256 ? Buffer.from([(major << 5) | 24, length]) : Buffer.from([(major << 5) | 25, length >> 8, length & 255]);
+  if (typeof value === 'number') return value >= 0 ? head(0, value) : head(1, -1 - value);
+  if (Buffer.isBuffer(value)) return Buffer.concat([head(2, value.length), value]);
+  if (typeof value === 'string') return Buffer.concat([head(3, Buffer.byteLength(value)), Buffer.from(value)]);
+  const entries = [...(value as Map<unknown, unknown>).entries()];
+  return Buffer.concat([head(5, entries.length), ...entries.flatMap(([key, item]) => [cbor(key), cbor(item)])]);
+}
+
+const rpHash = createHash('sha256').update(new URL(publicOrigin).hostname).digest();
+const b64 = (bytes: Buffer) => bytes.toString('base64url');
+
+interface SyntheticPasskey {
+  id: Buffer;
+  key: KeyObject;
+  userHandle?: string;
+  counter: number;
+}
+
+function createCredential(options: { challenge: string; user: { id: string } }, resident: boolean) {
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const jwk = publicKey.export({ format: 'jwk' });
+  const id = randomBytes(16);
+  const cose = cbor(new Map<number, unknown>([[1, 2], [3, -7], [-1, 1], [-2, Buffer.from(jwk.x!, 'base64url')], [-3, Buffer.from(jwk.y!, 'base64url')]]));
+  const length = Buffer.from([id.length >> 8, id.length & 255]);
+  const authData = Buffer.concat([rpHash, Buffer.from([0x45]), Buffer.alloc(4), Buffer.alloc(16), length, id, cose]);
+  const clientData = Buffer.from(JSON.stringify({ type: 'webauthn.create', challenge: options.challenge, origin: publicOrigin, crossOrigin: false }));
+  const attestation = cbor(new Map<string, unknown>([['fmt', 'none'], ['attStmt', new Map()], ['authData', authData]]));
+  const passkey: SyntheticPasskey = { id, key: privateKey, counter: 0, ...(resident ? { userHandle: options.user.id } : {}) };
+  const credential = { id: b64(id), rawId: b64(id), type: 'public-key', authenticatorAttachment: 'platform', clientExtensionResults: {}, response: { clientDataJSON: b64(clientData), attestationObject: b64(attestation), transports: ['internal'] } };
+  return { passkey, credential };
+}
+
+function assertion(passkey: SyntheticPasskey, options: { challenge: string }) {
+  passkey.counter += 1;
+  const counter = Buffer.alloc(4);
+  counter.writeUInt32BE(passkey.counter);
+  const authData = Buffer.concat([rpHash, Buffer.from([0x05]), counter]);
+  const clientData = Buffer.from(JSON.stringify({ type: 'webauthn.get', challenge: options.challenge, origin: publicOrigin, crossOrigin: false }));
+  const signature = sign('sha256', Buffer.concat([authData, createHash('sha256').update(clientData).digest()]), passkey.key);
+  return {
+    id: b64(passkey.id),
+    rawId: b64(passkey.id),
+    type: 'public-key',
+    authenticatorAttachment: 'platform',
+    clientExtensionResults: {},
+    response: { clientDataJSON: b64(clientData), authenticatorData: b64(authData), signature: b64(signature), ...(passkey.userHandle ? { userHandle: passkey.userHandle } : {}) },
+  };
+}
+
+test('a non-resident passkey signs in only from the allow-list a product begin gets from Tasselli for the named person; a resident one also discoverably, against the real host', async () => {
+  const b = browser();
+  const passkeyLogin = 'passkey@contract.test';
+  assert.equal((await b.op('/login/password', { login: passkeyLogin, password })).body.state.status, 'authenticated');
+  const enrolled: SyntheticPasskey[] = [];
+  for (const resident of [true, false]) {
+    // With a passkey enrolled, Tasselli wants the step-up from it rather than the password.
+    if (enrolled.length === 0) assert.equal((await b.op('/reauthentication/password', { password })).status, 200);
+    else {
+      const stepUp = await b.op('/step-up/passkey');
+      assert.equal(stepUp.status, 200, JSON.stringify(stepUp.body));
+      const proof = await b.op('/step-up/passkey/complete', { credential: assertion(enrolled[0]!, stepUp.body.value.publicKey) });
+      assert.equal(proof.status, 200, JSON.stringify(proof.body));
+    }
+    const begun = await b.op('/factors/passkeys/enrollment');
+    assert.equal(begun.status, 200, JSON.stringify(begun.body));
+    const { passkey, credential } = createCredential(begun.body.value.publicKey, resident);
+    const done = await b.op('/factors/passkeys/enrollment/complete', { credential, name: resident ? 'Resident' : 'Non-resident' });
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    enrolled.push(passkey);
+  }
+  const [resident, nonResident] = enrolled as [SyntheticPasskey, SyntheticPasskey];
+  assert.equal((await b.op('/session/sign-out')).status, 200);
+
+  // Tasselli's own begin: discoverable options, no allow-list. The non-resident credential answers no user handle and
+  // finds no owner; the resident one signs in.
+  const discoverable = await b.op('/login/passkey');
+  assert.equal(discoverable.status, 200, JSON.stringify(discoverable.body));
+  assert.deepEqual(discoverable.body.value.publicKey.allowCredentials ?? [], [], 'no allow-list');
+  const refused = await b.op('/login/passkey/complete', { credential: assertion(nonResident, discoverable.body.value.publicKey) });
+  assert.isAtLeast(refused.status, 400);
+  assert.isBelow(refused.status, 500, JSON.stringify(refused.body));
+  assert.equal((await b.state()).status, 'anonymous');
+  const again = await b.op('/login/passkey');
+  const residentIn = await b.op('/login/passkey/complete', { credential: assertion(resident, again.body.value.publicKey) });
+  assert.equal(residentIn.status, 200, JSON.stringify(residentIn.body));
+  assert.equal(residentIn.body.state.identity.userId, '7c2d9e4f-1a3b-4c5d-8e6f-0a1b2c3d4e5f');
+  assert.equal((await b.op('/session/sign-out')).status, 200);
+
+  // The person names themselves: the product begin answers Tasselli's options for that subject, which list both
+  // credentials, and the non-resident one signs in through Tasselli's completion.
+  const named = await b.op('/login/passkey/identifier', { login: passkeyLogin });
+  assert.equal(named.status, 200, JSON.stringify(named.body));
+  assert.sameMembers((named.body.value.publicKey.allowCredentials as Array<{ id: string }>).map((item) => item.id), enrolled.map((item) => b64(item.id)));
+  assert.notInclude(JSON.stringify(named.body), 'challengeId');
+  const signedIn = await b.op('/login/passkey/identifier/complete', { credential: assertion(nonResident, named.body.value.publicKey) });
+  assert.equal(signedIn.status, 200, JSON.stringify(signedIn.body));
+  assert.equal(signedIn.body.state.identity.userId, '7c2d9e4f-1a3b-4c5d-8e6f-0a1b2c3d4e5f');
+  assert.equal((await b.op('/session/sign-out')).status, 200);
+
+  // An unknown login: the product's refusal passes as it is, and no challenge is held.
+  const unknown = await b.op('/login/passkey/identifier', { login: 'nobody@contract.test' });
+  assert.deepEqual([unknown.status, unknown.body.code], [400, 'Authentication.InvalidCredentials']);
+  assert.isUndefined((await b.context()).enrollment);
 });
 
 test('the /testing session fixtures have the shape of the host\'s answers', async () => {
