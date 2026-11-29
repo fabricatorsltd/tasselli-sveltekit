@@ -1485,6 +1485,63 @@ test('a product begin/complete pair holds its challenge server-side, spends it o
   assert.isUndefined(await withContext((context) => context.enrollment));
 });
 
+test('a cancel scoped to a session drops nothing under another session or none, and drops everything under its own', async () => {
+  const current = '8f0c1e2a-0000-4000-8000-000000000001';
+  const stale = '8f0c1e2a-0000-4000-8000-000000000002';
+  const { ceremonies, send, withContext, csrf, state, calls } = setup({ 'GET /auth/identity/state': Array.from({ length: 5 }, () => stateAnswer()) });
+  await state();
+  const hold = (context: Ctx) => {
+    signedIn(context);
+    context.cookies[`${prefix}oidc.p1`] = { value: 'flow', path: '/' };
+    context.pending = { kind: 'oidc', provider: 'google', expiresAt: Date.now() + 60_000, cookies: [`${prefix}oidc.p1`] } as Ctx['pending'];
+    context.enrollment = { kind: 'passkey', challengeId: 'challenge-new', expiresAt: Date.now() + 60_000 };
+    context.stepUp = { token: 'proof-new', expiresAt: Date.now() + 60_000, binding: null };
+  };
+  const held = () => withContext((context) => ({ pending: context.pending?.kind, enrollment: context.enrollment?.challengeId, stepUp: context.stepUp?.token, flow: context.cookies[`${prefix}oidc.p1`]?.value }));
+  const cancel = (body?: string, type = 'application/json') =>
+    send(ceremonies.cancel, { method: 'POST', url: 'https://app.example/api/cancel', headers: { origin: 'https://app.example', 'x-app-csrf': csrf()!, ...(body === undefined ? {} : { 'content-type': type }) }, body });
+  const kept = { pending: 'oidc', enrollment: 'challenge-new', stepUp: 'proof-new', flow: 'flow' };
+  const gone = { pending: undefined, enrollment: undefined, stepUp: undefined, flow: undefined };
+
+  await withContext(hold);
+  const other = await cancel(JSON.stringify({ session: stale }));
+  assert.strictEqual(other.status, 200);
+  assert.strictEqual((await other.json()).state.identity.session.id, current, 'the answer names the session that is there');
+  assert.deepEqual(await held(), kept, 'a stale session ends nothing of the current one');
+
+  for (const [body, type, code] of [
+    ['{"session":"8F0C1E2A-0000-4000-8000-000000000002"}', 'application/json', 'Bff.InvalidInput'],
+    ['{"session":null}', 'application/json', 'Bff.InvalidInput'],
+    ['{"sessionId":"' + stale + '"}', 'application/json', 'Bff.InvalidInput'],
+    ['[]', 'application/json', 'Bff.InvalidInput'],
+    ['{', 'application/json', 'Bff.InvalidInput'],
+    [JSON.stringify({ session: current }), 'text/plain', 'Bff.JsonRequired'],
+  ] as const) {
+    const refused = await cancel(body, type);
+    assert.strictEqual((await refused.json()).code, code, body);
+    assert.deepEqual(await held(), kept, `${body} drops nothing`);
+  }
+
+  const own = await cancel(JSON.stringify({ session: current }));
+  assert.strictEqual(own.status, 200);
+  assert.deepEqual(await held(), gone, 'its own session drops the work');
+
+  await withContext(hold);
+  await cancel('{}');
+  assert.deepEqual(await held(), gone, 'an unscoped cancel ends the work as before');
+  await withContext(hold);
+  await cancel();
+  assert.deepEqual(await held(), gone, 'a bodyless cancel ends the work as before');
+
+  await withContext((context) => {
+    hold(context);
+    context.cookies = { [`${prefix}oidc.p1`]: { value: 'flow', path: '/' } };
+  });
+  await cancel(JSON.stringify({ session: current }));
+  assert.deepEqual(await held(), kept, 'without a session nothing is scoped to one');
+  assert.deepEqual(calls(), Array.from({ length: 5 }, () => 'GET /auth/identity/state'), 'one state read checks the session; the other answers');
+});
+
 test('an idempotent ceremony whose value-specific path a product route claims first fails closed and sends nothing', async () => {
   const table = ceremonyTable({
     enable: [],

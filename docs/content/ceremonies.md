@@ -74,6 +74,15 @@ export const POST = bff.oidcCallback('google'); // Apple's form_post
 
 `operation(path)` throws `TypeError` for a path the table does not hold.
 
+`cancel` (POST) drops what the context holds for a flow under way: the pending login or OIDC flow with its bridge
+cookies, an enrollment challenge, the step-up proof and `flowError`, and answers `{ state }`. The context is shared by
+the browser's tabs, so a page that began the work names its session to scope the cancel: with
+`{ "session": "<identity.session.id>" }` it drops anything only while the state names that session, and under another
+session or none it answers 200 with the current state and drops nothing. An empty body or `{}` cancels whatever is
+held, as a login screen does before anyone is signed in. Any other body answers 400 `Bff.InvalidInput` (415
+`Bff.JsonRequired` when it is not JSON) and drops nothing. The scoped cancel reads the state once more to check the
+session.
+
 ## The state
 
 `getState` answers the [session state](session.md#the-authentication-state) with two members:

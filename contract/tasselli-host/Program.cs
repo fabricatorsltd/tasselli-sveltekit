@@ -1,6 +1,7 @@
 // A minimal Tasselli 0.29.0 host for the Kit's contract test: the browser session routes, the identity, login and
 // password routes, one seeded person, two product writes that need a step-up, a product sign-up whose email address
-// is confirmed by an emailed link (a one-time intent), and Tasselli's password reset for a second seeded person. Every
+// is confirmed by an emailed link (a one-time intent), Tasselli's password reset for a second seeded person, and a
+// third seeded person for the session-scoped cancel. Every
 // mail is synthetic and kept in memory. It listens on plain HTTP on the
 // loopback address and stands in for a TLS-terminating proxy itself, because Tasselli's browser routes require
 // HTTPS. Never deploy it: the clock route moves its time for everyone.
@@ -31,6 +32,7 @@ string login = Setting("CONTRACT_LOGIN");
 string password = Setting("CONTRACT_PASSWORD");
 var subject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.UserId);
 var resetSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.ResetUserId);
+var tabsSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.TabsUserId);
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
@@ -49,6 +51,7 @@ services.AddSingleton<IAuthenticationAccountResolver>(
     {
         [login] = subject,
         [ContractDefaults.ResetLogin] = resetSubject,
+        [ContractDefaults.TabsLogin] = tabsSubject,
     })
 );
 services.AddSingleton<ContractProfiles>();
@@ -125,6 +128,9 @@ await using (AsyncServiceScope scope = app.Services.CreateAsyncScope())
     await scope
         .ServiceProvider.GetRequiredService<PasswordCredentialService>()
         .SetPasswordAsync(resetSubject, password, "contract:seed", FactorChangeSessionEffect.Preserve);
+    await scope
+        .ServiceProvider.GetRequiredService<PasswordCredentialService>()
+        .SetPasswordAsync(tabsSubject, password, "contract:seed", FactorChangeSessionEffect.Preserve);
 }
 
 // The proxy in front of a real host terminates TLS; this host is its own proxy.
@@ -456,6 +462,10 @@ internal static class ContractDefaults
     public static readonly Guid UserId = Guid.Parse("0b7e6f2a-3c41-4d5e-9f60-1a2b3c4d5e6f");
     public const string ResetLogin = "reset@contract.test";
     public static readonly Guid ResetUserId = Guid.Parse("5d1c9a3e-7b2f-4e60-8a41-2c3d4e5f6a7b");
+
+    // A third person for the session-scoped cancel, so its sign-ins leave the other two their attempt limits.
+    public const string TabsLogin = "tabs@contract.test";
+    public static readonly Guid TabsUserId = Guid.Parse("9a6b2c1d-4e3f-4a50-8b61-7c8d9e0f1a2b");
 }
 
 internal sealed record ClockShift(int AdvanceSeconds);

@@ -258,6 +258,10 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
 - `/transport`, `/ceremonies`, presentation `/client`: `RouteMatcher.errorUserId` and `CeremonyEntry.errorUserId`
   keep the top-level `userId` of a bulk refusal as a canonical lowercase Guid (`AppError.userId`, the error body's
   `userId`, `AppRequestError.userId`); other spellings, routes and members are dropped.
+- `/ceremonies`: `cancel` takes an optional JSON body `{ "session": "<session id>" }` that scopes it to that session:
+  it drops the flow, the enrollment and the step-up proof only while the state names that session, and otherwise
+  answers 200 with the current state and drops nothing. An empty body or `{}` cancels as before; any other body
+  answers 400 `Bff.InvalidInput` (415 `Bff.JsonRequired` when it is not JSON) and drops nothing.
 
 Migration note: a product that reads `/api/state` with its own fetch treats a 502 whose body has `status:
 'unavailable'` as the refused state (keep its `csrf`), or uses `client.state()`. A backend that sends `x-resolved-locale`

@@ -772,6 +772,8 @@ function invalid(): never {
   throw new AppError('Bff.InvalidBackendResponse', 502);
 }
 
+const sessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 function badInput(): never {
   throw new AppError('Bff.InvalidInput', 400);
 }
@@ -871,6 +873,25 @@ function projected(value: CeremonyEntry, answer: unknown): unknown {
   } catch {
     invalid();
   }
+}
+
+// The session a cancel is scoped to: none for an empty body or `{}`, the lowercase Guid of `{ "session" }` otherwise.
+// Any other body is refused before anything is dropped.
+async function cancelScope(request: Request): Promise<string | undefined> {
+  const raw = await readLimited(request, bodyLimit);
+  if (raw === '') return undefined;
+  const type = (request.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+  if (type !== 'application/json') throw new AppError('Bff.JsonRequired', 415);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    badInput();
+  }
+  if (!isObject(parsed) || Object.keys(parsed).some((name) => name !== 'session')) badInput();
+  if (parsed.session === undefined) return undefined;
+  if (typeof parsed.session !== 'string' || !sessionIdPattern.test(parsed.session)) badInput();
+  return parsed.session;
 }
 
 // The bridge cookies an OIDC flow's begin answer set, kept with the flow so they leave with it.
@@ -1341,6 +1362,14 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     respond(event, 'Cancel', async (context) => {
       if (event.request.method !== 'POST') throw new AppError('Bff.MethodNotAllowed', 405);
       session.admitWrite(event, context);
+      // An optional `{ "session": "<id>" }` scopes the cancel to the session that began the work: the context is shared
+      // by the browser's tabs, so a tab that has not yet noticed a sign-out or another sign-in would otherwise end the
+      // new session's pending login, step-up proof or enrollment. Under any other session (or none) nothing is dropped.
+      const scope = await cancelScope(event.request);
+      if (scope !== undefined) {
+        const state = await readState(event, context);
+        if (state.status !== 'authenticated' || state.identity.session.id !== scope) return reply({ state });
+      }
       dropFlowCookies(context);
       for (const name of ['pending', 'enrollment', 'stepUp', 'loginRetry', 'loginStep', 'flowError'] as const) delete context[name];
       await layer.checkpoint(event, context);
