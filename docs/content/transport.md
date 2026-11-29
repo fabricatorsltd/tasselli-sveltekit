@@ -120,9 +120,11 @@ Failures throw `AppError` (`code`, `status`, `source`, `retryAfterSeconds`, `ret
 | Network failure, or a timeout before the answer or its body completes | `Bff.BackendUnavailable`, 503 |
 
 A backend error adopts the backend trace id (`X-Tasselli-TraceId`, else the body `traceId`), so the visible id
-matches the backend logs. `Retry-After` (delta seconds) on a 429 or 503 becomes `retryAfterSeconds`, capped at 300
-for the wait the browser shows, and `retryAt`, the exact deadline in milliseconds since the epoch (dropped beyond a
-day), so a long lockout keeps its real end. Optional `params` (at most 8 short strings or finite numbers) are kept for
+matches the backend logs. `Retry-After` (delta seconds) on a 429 or 503, or on a 401 whose code is
+`Authentication.AttemptsExceeded` (an authentication lockout), becomes `retryAfterSeconds`, capped at 300 for the wait
+the browser shows, and `retryAt`, the exact deadline in milliseconds since the epoch (dropped beyond a day), so a long
+lockout keeps its real end. Any other 401 drops it, and so does an HTTP date or a value that is not a positive whole
+number of seconds; the status stays the backend's. Optional `params` (at most 8 short strings or finite numbers) are kept for
 the message; no other member of an error body passes.
 
 The resolved presentation is a pair: an answer carries neither `x-resolved-locale` nor `x-resolved-timezone` (an early

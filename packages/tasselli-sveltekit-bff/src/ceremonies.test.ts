@@ -1575,6 +1575,24 @@ test('a 429 of the backend drops the receipt and passes Retry-After, so the same
   assert.deepEqual(calls().filter((call) => call === 'POST /notes').length, 2);
 });
 
+test('a 401 authentication lockout of the backend passes Retry-After to the browser; another 401 does not', async () => {
+  const { op, withContext } = setup(
+    {
+      'POST /notes': [
+        new Response(JSON.stringify({ code: 'Authentication.AttemptsExceeded' }), { status: 401, headers: { 'content-type': 'application/json', 'retry-after': '7' } }),
+        tasselliErrorResponse('Authentication.StepUpRequired', { status: 401, headers: { 'retry-after': '7' } }),
+      ],
+      'GET /auth/identity/state': [stateAnswer()],
+    },
+    { table: guarded({}) },
+  );
+  await withContext((context) => signedIn(context));
+  const locked = await op('/notes/add', {}, { requestId: 'browser-request-0310' });
+  assert.deepEqual([locked.status, locked.body.code, locked.body.retryAfterSeconds, locked.response.headers.get('retry-after')], [401, 'Authentication.AttemptsExceeded', 7, '7']);
+  const refused = await op('/notes/add', {}, { requestId: 'browser-request-0311' });
+  assert.deepEqual([refused.status, refused.body.code, refused.body.retryAfterSeconds, refused.response.headers.get('retry-after')], [401, 'Authentication.StepUpRequired', undefined, null]);
+});
+
 test('an alias serves an entry under a product path with receipts of its own; a write may take PUT from the browser and upstream', async () => {
   const table = ceremonyTable({
     enable: ['/password/change'],

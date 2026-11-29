@@ -455,6 +455,74 @@ test('a rate limit keeps its exact deadline apart from the capped wait, and erro
   assert.isUndefined((await rejected(transport.upstream(event, '/orders/0123abcd'))).retryAt, 'a deadline beyond a day is dropped');
 });
 
+test('a 401 authentication lockout keeps its Retry-After, flat or in an envelope, with the status unchanged', async () => {
+  const flat = new Response(JSON.stringify({ code: 'Authentication.AttemptsExceeded', traceId: '0af7651916cd43dd8448eb211c80319c' }), { status: 401, headers: { 'content-type': 'application/json', 'retry-after': '30', 'x-internal': 'secret' } });
+  const enveloped = tasselliErrorResponse('Authentication.AttemptsExceeded', { status: 401, headers: { 'retry-after': '3600' } });
+  const { transport, event } = setup([flat, enveloped]);
+  const before = Date.now();
+  const error = await rejected(transport.upstream(event, '/orders/0123abcd'));
+  assert.deepEqual([error.code, error.status, error.source, error.retryAfterSeconds], ['Authentication.AttemptsExceeded', 401, 'backend', 30]);
+  assert.ok(error.retryAt! >= before + 30_000 && error.retryAt! <= Date.now() + 30_000, 'the deadline is exact');
+  const response = errorResponse(error, event);
+  assert.strictEqual(response.status, 401);
+  assert.deepEqual([...response.headers.keys()].sort(), ['cache-control', 'content-type', 'retry-after'], 'no other upstream header passes');
+  assert.strictEqual(response.headers.get('retry-after'), '30');
+  assert.strictEqual(response.headers.get('cache-control'), 'private, no-store');
+  const body = await response.json();
+  assert.deepEqual(Object.keys(body).sort(), ['code', 'retryAfterSeconds', 'retryAt', 'source', 'status', 'traceId']);
+  assert.deepEqual([body.status, body.retryAfterSeconds], [401, 30]);
+  const capped = await rejected(transport.upstream(event, '/orders/0123abcd'));
+  assert.deepEqual([capped.code, capped.status, capped.retryAfterSeconds], ['Authentication.AttemptsExceeded', 401, 300], 'the envelope code counts too, capped as a 429');
+});
+
+test('a 401 lockout reads Retry-After exactly as a 429 does', async () => {
+  const values = ['1', '30', '86400', '100000', '0', '-5', '1.5', ' 30', '30 ', '+30', '0x1e', '9999999999', '', 'Wed, 21 Oct 2026 07:28:00 GMT'];
+  const answer = (status: number, value: string) =>
+    new Response(JSON.stringify({ code: 'Authentication.AttemptsExceeded' }), { status, headers: { 'content-type': 'application/json', 'retry-after': value } });
+  for (const value of values) {
+    const { transport, event } = setup([answer(429, value), answer(401, value)]);
+    const limited = await rejected(transport.upstream(event, '/orders/0123abcd'));
+    const locked = await rejected(transport.upstream(event, '/orders/0123abcd'));
+    assert.strictEqual(locked.retryAfterSeconds, limited.retryAfterSeconds, `wait for "${value}"`);
+    assert.strictEqual(locked.retryAt === undefined, limited.retryAt === undefined, `deadline for "${value}"`);
+    if (limited.retryAt !== undefined) assert.ok(Math.abs(locked.retryAt! - limited.retryAt) < 1_000, `deadline for "${value}"`);
+    assert.strictEqual(errorResponse(locked, event).headers.get('retry-after'), errorResponse(limited, event).headers.get('retry-after'), `header for "${value}"`);
+  }
+  const { transport, event } = setup([answer(401, '30'), answer(401, '0'), answer(401, '-5'), answer(401, '100000'), answer(401, 'Wed, 21 Oct 2026 07:28:00 GMT')]);
+  const seen = [];
+  for (let index = 0; index < 5; index++) {
+    const error = await rejected(transport.upstream(event, '/orders/0123abcd'));
+    seen.push([error.retryAfterSeconds, error.retryAt === undefined]);
+  }
+  assert.deepEqual(seen, [[30, false], [undefined, true], [undefined, true], [300, true], [undefined, true]], 'zero, negative and dates are dropped; beyond a day only the capped wait stays');
+});
+
+test('any other 401, and a lockout code on any other status, drops Retry-After', async () => {
+  const header = { 'content-type': 'application/json', 'retry-after': '30' };
+  const answers = [
+    new Response(JSON.stringify({ code: 'Authentication.InvalidSession' }), { status: 401, headers: header }),
+    new Response(JSON.stringify({ code: 'Authentication.Unauthorized' }), { status: 401, headers: header }),
+    new Response(JSON.stringify({ code: 'Authentication.MfaLoginRequired' }), { status: 401, headers: header }),
+    new Response(null, { status: 401, headers: { 'retry-after': '30' } }),
+    new Response('{"code":"Authentication.AttemptsExceeded"}', { status: 401, headers: { 'content-type': 'text/plain', 'retry-after': '30' } }),
+    new Response(JSON.stringify({ code: 'authentication.attemptsexceeded' }), { status: 401, headers: header }),
+    new Response(JSON.stringify({ code: 'Authentication.AttemptsExceededNow' }), { status: 401, headers: header }),
+    new Response(JSON.stringify({ code: 'Bff.AttemptsExceeded' }), { status: 401, headers: header }),
+    new Response(JSON.stringify({ isSuccess: true, error: { code: 'Authentication.AttemptsExceeded' } }), { status: 401, headers: header }),
+    new Response(JSON.stringify({ code: 'Authentication.AttemptsExceeded' }), { status: 400, headers: header }),
+    new Response(JSON.stringify({ code: 'Authentication.AttemptsExceeded' }), { status: 403, headers: header }),
+    new Response(JSON.stringify({ code: 'Authentication.AttemptsExceeded' }), { status: 422, headers: header }),
+  ];
+  const { transport, event } = setup(answers);
+  for (const [index] of answers.entries()) {
+    const error = await rejected(transport.upstream(event, '/orders/0123abcd'));
+    assert.deepEqual([error.retryAfterSeconds, error.retryAt], [undefined, undefined], `answer ${index}`);
+    const response = errorResponse(error, event);
+    assert.isNull(response.headers.get('retry-after'), `answer ${index}`);
+    assert.notProperty(await response.json(), 'retryAfterSeconds', `answer ${index}`);
+  }
+});
+
 test('a bulk refusal names its person only on a declared route and only as a canonical Guid', async () => {
   const bulk: RouteMatcher = { method: 'POST', path: /^\/roles\/assignments$/, errorUserId: true };
   const person = '6f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5';
