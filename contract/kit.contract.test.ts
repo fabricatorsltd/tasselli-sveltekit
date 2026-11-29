@@ -765,11 +765,23 @@ test('a second factor whose answer was lost signs in on an edited code under the
   assert.equal(enrolled.status, 200, JSON.stringify(enrolled.body));
   assert.equal((await b.op('/session/sign-out')).status, 200);
 
+  const abandoned = await b.op('/login/password', { login: factorLogin, password });
+  assert.equal(abandoned.body.state.status, 'second-factor-required');
+  const cancel = (flow: unknown) => b.send(b.bff.cancel, { method: 'POST', url: `${publicOrigin}/api/cancel`, headers: {
+    origin: publicOrigin, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'x-app-csrf': b.csrf()!,
+  }, body: JSON.stringify({ flow }) });
+  const beforeCancel = b.exchanges.length;
+  assert.equal((await (await cancel(abandoned.body.state.flow)).json()).state.status, 'anonymous');
+  assert.equal(b.exchanges.length, beforeCancel);
+  assert.isUndefined((await b.context()).pending);
+
   const first = await b.op('/login/password', { login: factorLogin, password });
   assert.equal(first.status, 200, JSON.stringify(first.body));
   assert.deepEqual(first.body.state.methods, ['totp']);
   // The pending login offers only TOTP: a recovery code or a passkey is refused by the BFF and no host route runs.
   const sentBefore = b.exchanges.length;
+  assert.deepEqual(await (await cancel(abandoned.body.state.flow)).json(), { state: null });
+  assert.equal((await b.context()).pending?.kind, 'second-factor');
   for (const [path, body] of [['/login/second-factor/recovery', { code: 'aaaa-bbbb' }], ['/login/second-factor/passkey', {}]] as const) {
     const refused = await b.op(path, body);
     assert.deepEqual([refused.status, refused.body.code], [400, 'Bff.MethodNotOffered'], path);
