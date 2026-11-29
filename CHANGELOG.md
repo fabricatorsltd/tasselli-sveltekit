@@ -272,18 +272,22 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   `allowCredentials`, so a non-resident passkey signs in. Its challenge has a kind of its own; a product continuation
   stays server-side (entry fields `within`, `holdsContinuation`, `usesContinuation`). The discoverable `/login/passkey`
   is unchanged.
-- `/ceremonies`: a signed-in state names its backend binding (`binding`, opaque, renewed with the binding), and
-  `cancel` takes `{ "session", "binding" }`: it drops anything only while both are current, so a new binding under
-  the same session keeps its work. `{ "session" }` alone keeps its meaning.
+- `/ceremonies` (breaking for direct callers): a signed-in state names its backend binding (`binding`, opaque,
+  renewed with the binding), and a scoped `cancel` needs `{ "session", "binding" }`: it drops anything only while both
+  are current, so a new binding under the same session keeps its work. A `{ "session" }` body without `binding` now
+  answers 400 `Bff.InvalidInput` and drops nothing. An empty body or `{}` keeps its meaning.
 - `/ceremonies`: `CeremonyEntry.factor` names the second-factor method of a step with the continuation (set on the
   Tasselli TOTP, recovery and passkey presets). A pending login that does not offer it answers 400
   `Bff.MethodNotOffered` before any receipt, held step id or upstream call. A second-factor step keeps one backend
   `requestId` per pending login, operation and (for a passkey) held challenge, across edited bodies: an edited code
   after a lost answer, a 5xx or 409 `Authentication.Conflict` goes out under the id of the first send, so Tasselli
-  replays that send's outcome instead of refusing a continuation it already spent. A refusal, a new pending login,
-  another method or a new challenge starts a new id; a refused edited code keeps the pending login.
+  replays that send's outcome instead of refusing a continuation it already spent. A refusal, a new pending login
+  or a new challenge starts a new id, and so does a switch of method, which is a new attempt rather than a retry; a
+  refused edited code keeps the pending login.
 
-Migration note: a product that reads `/api/state` with its own fetch treats a 502 whose body has `status:
+Migration note: a product that calls `/cancel` itself with `{ "session" }` adds the `binding` of the state it read
+before its begin (`{ session, binding }`); a session-only body is now refused with 400 `Bff.InvalidInput` and drops
+nothing. A product that shapes the state keeps `binding` in it. A product that reads `/api/state` with its own fetch treats a 502 whose body has `status:
 'unavailable'` as the refused state (keep its `csrf`), or uses `client.state()`. A backend that sends `x-resolved-locale`
 without `x-resolved-timezone`, or the reverse, now gets 502 `Bff.InvalidBackendResponse` on every call: send both
 (Tasselli 0.29 does) or neither. An `extraHeaders` hook that set `If-None-Match`, `If-Match`, `If-Modified-Since`,

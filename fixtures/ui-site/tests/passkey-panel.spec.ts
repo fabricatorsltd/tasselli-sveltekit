@@ -187,9 +187,8 @@ test('a tab that notices another tab signed in again drops its own options witho
 });
 
 // One browser, two tabs, one BFF context, as the sealed context is shared. The server below keeps the contract of
-// `/cancel`: a cancel naming a session drops the held work only while that session is signed in, and with a binding
-// only while that binding is the current one; one naming none drops it as before. `held` is whose work the BFF holds
-// now.
+// `/cancel`: a cancel naming a session and a binding drops the held work only while both are current, a session without
+// a binding is refused, and one naming none drops it as before. `held` is whose work the BFF holds now.
 async function sharedBff(context: BrowserContext) {
   const world = { session: 's1' as string | undefined, binding: 'binding-1', held: undefined as string | undefined, cancels: [] as unknown[], completes: 0, begins: 0 };
   await context.route('**/api/**', async (route) => {
@@ -210,7 +209,8 @@ async function sharedBff(context: BrowserContext) {
       const text = request.postData();
       const body = text ? (JSON.parse(text) as { session?: string; binding?: string }) : {};
       world.cancels.push(body);
-      if (body.session === undefined || (world.session !== undefined && body.session === world.session && (body.binding === undefined || body.binding === world.binding))) world.held = undefined;
+      if (body.session !== undefined && body.binding === undefined) return json({ code: 'Bff.InvalidInput', source: 'bff' }, 400);
+      if (body.session === undefined || (world.session !== undefined && body.session === world.session && body.binding === world.binding)) world.held = undefined;
       return json({ state: state() });
     }
     return json({ code: 'Test.Unexpected' }, 500);

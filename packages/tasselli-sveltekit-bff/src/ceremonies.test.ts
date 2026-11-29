@@ -1698,7 +1698,7 @@ test('a product begin/complete pair holds its challenge server-side, spends it o
 test('a cancel scoped to a session drops nothing under another session or none, and drops everything under its own', async () => {
   const current = '8f0c1e2a-0000-4000-8000-000000000001';
   const stale = '8f0c1e2a-0000-4000-8000-000000000002';
-  const { ceremonies, send, withContext, csrf, state, calls } = setup({ 'GET /auth/identity/state': Array.from({ length: 5 }, () => stateAnswer()) });
+  const { ceremonies, send, withContext, csrf, state, calls } = setup({ 'GET /auth/identity/state': Array.from({ length: 6 }, () => stateAnswer()) });
   await state();
   const hold = (context: Ctx) => {
     signedIn(context);
@@ -1714,25 +1714,28 @@ test('a cancel scoped to a session drops nothing under another session or none, 
   const gone = { pending: undefined, enrollment: undefined, stepUp: undefined, flow: undefined };
 
   await withContext(hold);
-  const other = await cancel(JSON.stringify({ session: stale }));
+  const binding = (await state()).binding as string;
+  const other = await cancel(JSON.stringify({ session: stale, binding }));
   assert.strictEqual(other.status, 200);
   assert.strictEqual((await other.json()).state.identity.session.id, current, 'the answer names the session that is there');
   assert.deepEqual(await held(), kept, 'a stale session ends nothing of the current one');
 
   for (const [body, type, code] of [
+    [JSON.stringify({ session: current }), 'application/json', 'Bff.InvalidInput'],
+    [JSON.stringify({ session: stale }), 'application/json', 'Bff.InvalidInput'],
     ['{"session":"8F0C1E2A-0000-4000-8000-000000000002"}', 'application/json', 'Bff.InvalidInput'],
     ['{"session":null}', 'application/json', 'Bff.InvalidInput'],
     ['{"sessionId":"' + stale + '"}', 'application/json', 'Bff.InvalidInput'],
     ['[]', 'application/json', 'Bff.InvalidInput'],
     ['{', 'application/json', 'Bff.InvalidInput'],
-    [JSON.stringify({ session: current }), 'text/plain', 'Bff.JsonRequired'],
+    [JSON.stringify({ session: current, binding }), 'text/plain', 'Bff.JsonRequired'],
   ] as const) {
     const refused = await cancel(body, type);
-    assert.strictEqual((await refused.json()).code, code, body);
+    assert.deepEqual([refused.status, (await refused.json()).code], [code === 'Bff.JsonRequired' ? 415 : 400, code], body);
     assert.deepEqual(await held(), kept, `${body} drops nothing`);
   }
 
-  const own = await cancel(JSON.stringify({ session: current }));
+  const own = await cancel(JSON.stringify({ session: current, binding }));
   assert.strictEqual(own.status, 200);
   assert.deepEqual(await held(), gone, 'its own session drops the work');
 
@@ -1747,9 +1750,9 @@ test('a cancel scoped to a session drops nothing under another session or none, 
     hold(context);
     context.cookies = { [`${prefix}oidc.p1`]: { value: 'flow', path: '/' } };
   });
-  await cancel(JSON.stringify({ session: current }));
+  await cancel(JSON.stringify({ session: current, binding }));
   assert.deepEqual(await held(), kept, 'without a session nothing is scoped to one');
-  assert.deepEqual(calls(), Array.from({ length: 5 }, () => 'GET /auth/identity/state'), 'one state read checks the session; the other answers');
+  assert.deepEqual(calls(), Array.from({ length: 6 }, () => 'GET /auth/identity/state'), 'one read gives the binding, one checks each scoped cancel, one answers after the drop');
 });
 
 test('a cancel naming its session and binding drops nothing once the binding changed under the same session', async () => {
@@ -1798,6 +1801,27 @@ test('a cancel naming its session and binding drops nothing once the binding cha
 
   await cancel({ session: current, binding: now.binding });
   assert.deepEqual(await held(), gone, 'the current session and binding drop the work');
+});
+
+test('a cancel that names its session without the binding is refused and drops nothing; the current session and binding still cancel', async () => {
+  const current = '8f0c1e2a-0000-4000-8000-000000000001';
+  const { ceremonies, send, withContext, csrf, state } = setup({ 'GET /auth/identity/state': Array.from({ length: 6 }, () => stateAnswer()) });
+  await state();
+  await withContext((context) => {
+    signedIn(context);
+    context.enrollment = { kind: 'passkey', challengeId: 'challenge-own', expiresAt: Date.now() + 60_000 };
+    context.stepUp = { token: 'proof-own', expiresAt: Date.now() + 60_000, binding: null };
+  });
+  const held = () => withContext((context) => ({ enrollment: context.enrollment?.challengeId, stepUp: context.stepUp?.token }));
+  const cancel = (body: unknown) =>
+    send(ceremonies.cancel, { method: 'POST', url: 'https://app.example/api/cancel', headers: { origin: 'https://app.example', 'x-app-csrf': csrf()!, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const { binding } = await state();
+  const refused = await cancel({ session: current });
+  assert.deepEqual([refused.status, (await refused.json()).code], [400, 'Bff.InvalidInput'], 'the shape of every refused cancel body');
+  assert.deepEqual(await held(), { enrollment: 'challenge-own', stepUp: 'proof-own' }, 'the session alone owns nothing');
+  const own = await cancel({ session: current, binding });
+  assert.strictEqual(own.status, 200);
+  assert.deepEqual(await held(), { enrollment: undefined, stepUp: undefined }, 'the current owner still cancels');
 });
 
 test('an idempotent ceremony whose value-specific path a product route claims first fails closed and sends nothing', async () => {

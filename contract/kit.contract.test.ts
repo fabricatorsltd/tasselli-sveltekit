@@ -682,10 +682,13 @@ test('a cancel naming the session that began the work leaves the work of a later
   assert.equal(held.proof, true);
   assert.isString(held.enrollment);
 
-  const stale = await cancel(earlier);
+  const stale = await cancel(earlier, bindings[0]);
   assert.equal(stale.status, 200);
   assert.equal((await stale.json()).state.identity.session.id, later);
   assert.deepEqual(await work(), held, 'the earlier session\'s cancel ends nothing of the later one');
+  const bare = await cancel(later);
+  assert.deepEqual([bare.status, (await bare.json()).code], [400, 'Bff.InvalidInput']);
+  assert.deepEqual(await work(), held, 'the current session named without its binding is refused and ends nothing');
   assert.equal((await cancel(later, bindings[0])).status, 200);
   assert.deepEqual(await work(), held, 'the later session named with a binding it no longer has ends nothing');
 

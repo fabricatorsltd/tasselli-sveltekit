@@ -973,8 +973,9 @@ function projected(value: CeremonyEntry, answer: unknown): unknown {
 
 const bindingTokenPattern = /^[A-Za-z0-9_-]{43}$/;
 
-// What a cancel is scoped to: nothing for an empty body or `{}`; the session of `{ "session" }` (the lowercase Guid),
-// and with `binding` also the state's binding the page saw. Any other body is refused before anything is dropped.
+// What a cancel is scoped to: nothing for an empty body or `{}`; otherwise the session (the lowercase Guid) and the
+// state's binding the page saw, both required. Any other body, a session without its binding included, is refused
+// before anything is dropped.
 async function cancelScope(request: Request): Promise<{ session?: string; binding?: string }> {
   const raw = await readLimited(request, bodyLimit);
   if (raw === '') return {};
@@ -992,7 +993,6 @@ async function cancelScope(request: Request): Promise<{ session?: string; bindin
     return {};
   }
   if (typeof parsed.session !== 'string' || !sessionIdPattern.test(parsed.session)) badInput();
-  if (parsed.binding === undefined) return { session: parsed.session };
   if (typeof parsed.binding !== 'string' || !bindingTokenPattern.test(parsed.binding)) badInput();
   return { session: parsed.session, binding: parsed.binding };
 }
@@ -1508,16 +1508,14 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     respond(event, 'Cancel', async (context) => {
       if (event.request.method !== 'POST') throw new AppError('Bff.MethodNotAllowed', 405);
       session.admitWrite(event, context);
-      // An optional `{ "session": "<id>" }` scopes the cancel to the session that began the work: the context is shared
-      // by the browser's tabs, so a tab that has not yet noticed a sign-out or another sign-in would otherwise end the
-      // new session's pending login, step-up proof or enrollment. Under any other session (or none) nothing is dropped.
-      // With `binding` the backend binding the page saw must still be the current one too: a new binding under the same
-      // session holds work the page never began.
+      // A body `{ "session": "<id>", "binding": "<state binding>" }` scopes the cancel to the session and the backend
+      // binding that began the work: the context is shared by the browser's tabs, so a tab that has not yet noticed a
+      // sign-out, another sign-in or a new binding would otherwise end the work held there now (a pending login, a
+      // step-up proof, an enrollment). Under any other session, binding or none, nothing is dropped.
       const scope = await cancelScope(event.request);
       if (scope.session !== undefined) {
         const state = await readState(event, context);
-        if (state.status !== 'authenticated' || state.identity.session.id !== scope.session) return reply({ state });
-        if (scope.binding !== undefined && state.binding !== scope.binding) return reply({ state });
+        if (state.status !== 'authenticated' || state.identity.session.id !== scope.session || state.binding === undefined || state.binding !== scope.binding) return reply({ state });
       }
       dropFlowCookies(context);
       for (const name of ['pending', 'enrollment', 'stepUp', 'loginRetry', 'loginStep', 'flowError'] as const) delete context[name];

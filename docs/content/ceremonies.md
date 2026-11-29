@@ -76,15 +76,15 @@ export const POST = bff.oidcCallback('google'); // Apple's form_post
 
 `cancel` (POST) drops what the context holds for a flow under way: the pending login or OIDC flow with its bridge
 cookies, an enrollment challenge, the step-up proof and `flowError`, and answers `{ state }`. The context is shared by
-the browser's tabs, so a page that began the work names its session to scope the cancel: with
-`{ "session": "<identity.session.id>" }` it drops anything only while the state names that session, and under another
-session or none it answers 200 with the current state and drops nothing. An empty body or `{}` cancels whatever is
+the browser's tabs, so a page that began the work names its owner to scope the cancel:
+`{ "session": "<identity.session.id>", "binding": "<state binding>" }`, both from the state it held before its begin.
+It drops anything only while the state names that session and that binding. Under another session, another binding (a
+new backend binding under the same session holds work the page never began) or none, it answers 200 with the current
+state and drops nothing; so does a state read that fails (`unavailable`). An empty body or `{}` cancels whatever is
 held, as a login screen does before anyone is signed in. Any other body answers 400 `Bff.InvalidInput` (415
-`Bff.JsonRequired` when it is not JSON) and drops nothing. The scoped cancel reads the state once more to check the
-session. With `{ "session": "<id>", "binding": "<state binding>" }` it also needs the binding the page saw to be the
-current one: a new backend binding under the same session holds work the page never began, and that cancel answers 200
-and drops nothing. `binding` without `session`, or not 43 base64url characters, answers 400. A state read that fails
-(`unavailable`) drops nothing either. `SecurityPanel` sends both.
+`Bff.JsonRequired` when it is not JSON) and drops nothing: a `session` without its `binding` (the earlier
+session-only form is refused), a `binding` without a `session`, a binding that is not 43 base64url characters, or
+another member. The scoped cancel reads the state once more to check the owner. `SecurityPanel` sends both.
 
 ## The state
 
@@ -220,8 +220,10 @@ Upstream paths are under `/auth/identity/`. `credential` is the WebAuthn respons
   `Authentication.Conflict` goes out under the held id of the first send, as a new browser request with its own
   receipt. Tasselli answers a repeated id on a spent continuation with the grant of the first send, without checking
   the new code: that is its lost-answer contract, and the code it verified was the first one. On a continuation not
-  yet spent it checks the new code as an attempt (one of its 5). A refusal frees the id, and a new pending login,
-  another method or a new passkey challenge starts another. Only a resend of the same body under the held id counts
+  yet spent it checks the new code as an attempt (one of its 5). A refusal frees the id, and a new pending login or a
+  new passkey challenge starts another. Switching method (from TOTP to a recovery code, say) is a new attempt with a
+  new backend id, not a retry: the held id of one method is never sent with another, so a replay never mixes the
+  outcome of one method with the request of the next. Only a resend of the same body under the held id counts
   as a repeat for the `InvalidProof` rule below, so a wrong edited code keeps the pending login.
 - An entry's `factor` (`totp`, `recovery` or `passkey`, set on the Tasselli presets) is checked against the methods
   the pending login offers before any receipt, held id or upstream call: an unoffered method answers 400
