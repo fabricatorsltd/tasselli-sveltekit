@@ -378,7 +378,8 @@ ceremonyTable({
 ```
 
 1. **Begin.** `oidcBegin({ prepare: { path, member?, field? } })` first POSTs `{}` to `prepare.path` (anonymous, or
-   signed-in for `access: 'session'`), takes `member` (default `continuation`) from a plain body or a Tasselli
+   signed-in for `access: 'session'`; with `stepUp: 'proof'` the held step-up proof goes with this call, where the
+   product checks the assurance of a link, and the begin sends none), takes `member` (default `continuation`) from a plain body or a Tasselli
    envelope (16 to 2048 characters of `A-Z a-z 0-9 . _ ~ + / = -`, else 502 `Bff.InvalidBackendResponse`), and
    sends `{ [field]: continuation }` (default `token`) to the begin route. The flow keeps the continuation and the
    digest of the browser binding it was issued under. The navigation is checked as for any begin.

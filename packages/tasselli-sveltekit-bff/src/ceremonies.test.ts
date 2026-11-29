@@ -1880,3 +1880,22 @@ test('a bulk write declares errorUserId, and its refusal names the canonical per
   assert.notProperty(answer.body, 'name');
   assert.throws(() => ceremonyTable({ enable: [], entries: { '/x': { kind: 'write', access: 'session', method: 'POST', path: '/x', fields: {}, errorUserId: true, refusal: 'Authentication.InvalidProof' } } }), TypeError);
 });
+
+test('a signed-in bridge sends the held step-up proof with its prepare call and none with its begin', async () => {
+  const table = ceremonyTable({
+    enable: [],
+    entries: { '/oidc/google/link': oidcBegin({ provider: 'google', path: '/identity/oidc/google/begin', access: 'session', purpose: 'link', stepUp: 'proof', prepare: { path: '/identity/oidc/google/link' } }) },
+  });
+  const { op, withContext, requests } = setup({ 'POST /identity/oidc/google/link': [Response.json({ continuation: bridgeContinuation })], 'POST /identity/oidc/google/begin': [bridgeBegin()] }, { table });
+  await withContext((context) => {
+    signedIn(context);
+    context.stepUp = { token: 'proof-link-1', expiresAt: Date.now() + 60_000, binding: (context.bindingId ??= 'binding-l') };
+  });
+  const begin = await op('/oidc/google/link');
+  assert.strictEqual(begin.status, 200, JSON.stringify(begin.body));
+  const prepare = requests.find((request) => new URL(request.url).pathname === '/identity/oidc/google/link')!;
+  const start = requests.find((request) => new URL(request.url).pathname === '/identity/oidc/google/begin')!;
+  assert.strictEqual(prepare.headers.get('x-tasselli-step-up'), 'proof-link-1', 'the assurance is checked where the continuation is issued');
+  assert.isNull(start.headers.get('x-tasselli-step-up'), 'the begin spends no proof');
+  assert.deepEqual(await json(start), { token: bridgeContinuation });
+});

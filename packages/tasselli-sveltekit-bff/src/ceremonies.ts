@@ -106,7 +106,7 @@ export interface CeremonyEntry {
   readonly purpose?: OidcPurpose;
   /**
    * A product bridge for an `oidc-begin` entry: before the begin, the Kit POSTs to `path` (anonymous or signed-in, as
-   * the entry) and keeps the continuation the answer names (`member`, default `continuation`; a plain body or a
+   * the entry, with the held step-up proof when the entry has `stepUp: 'proof'`; the begin then sends none) and keeps the continuation the answer names (`member`, default `continuation`; a plain body or a
    * Tasselli envelope) in the server-held flow, with the browser binding it was issued under. The begin route then
    * receives `{ [field]: continuation }` (`field` defaults to `token`). The continuation never reaches the browser;
    * after the callback the flow waits for its `oidc-resume` entry and the entries that name `flowContinuation`.
@@ -1024,7 +1024,9 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     delete context.flowError;
     let continuation: string | undefined;
     if (value.prepare) {
-      const prepared = await call(event, context, { ...value, kind: 'write', stepUp: undefined }, value.prepare.path, {});
+      // A held step-up proof goes with the prepare call, where the product checks the assurance (a link); the begin
+      // that follows only consumes the continuation and gets none.
+      const prepared = await call(event, context, { ...value, kind: 'write' }, value.prepare.path, {});
       const data = prepared.status === 200 && isObject(prepared.data) ? prepared.data : undefined;
       const body = data && data.isSuccess === true && isObject(data.value) ? data.value : data;
       const held = body?.[value.prepare.member ?? 'continuation'];
@@ -1032,7 +1034,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       continuation = held;
     }
     const before = new Set(Object.keys(context.cookies));
-    const result = await call(event, context, value, value.path, continuation === undefined ? {} : { [value.prepare!.field ?? 'token']: continuation });
+    const result = await call(event, context, continuation === undefined ? value : { ...value, stepUp: undefined }, value.path, continuation === undefined ? {} : { [value.prepare!.field ?? 'token']: continuation });
     const bridge = session.strategy.isBridgeCookie ?? ((name: string) => tasselliBridgeCookies.some((pattern) => pattern.test(name)));
     const flowCookies = Object.keys(context.cookies).filter((name) => !before.has(name) && bridge(name));
     let url: unknown;
