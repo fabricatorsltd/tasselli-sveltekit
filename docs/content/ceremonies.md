@@ -394,7 +394,9 @@ ceremonyTable({
    through the session like a login step and ends the flow. Any other answer passes only `status` (a lower-case name)
    as `value`: `registration-required` keeps the flow for the registration entries, every other status (`linked`, a
    reauthentication result) ends it. A `proof` in the answer (a string or `{ token, expiresAt }`) is held as the
-   step-up proof and never reaches the browser. A refused resume (a 4xx) ends the flow.
+   step-up proof and never reaches the browser. A status listed in `proofStatuses` (default `reauthenticated`) must
+   carry a valid proof; `registration-required` may name an empty one (`proof` absent or `null`), and any other
+   value of `proof` is checked strictly and refused with 502 `Bff.InvalidBackendResponse` when malformed. A refused resume (a 4xx) ends the flow.
 4. **Registration.** An anonymous `write` or `login` entry with `flowContinuation: '<field>'` gets the continuation
    under that field. Its own browser fields cannot name it. A login entry (`requestId: 'step'`) signs the new person
    in and ends the flow; a refusal (a wrong code) keeps it.

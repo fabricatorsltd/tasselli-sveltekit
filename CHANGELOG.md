@@ -230,7 +230,8 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   409 `Bff.FlowExpired` without a returned flow (or out of order: the resume first, the registration entries only after
   `registration-required`) and `Bff.BindingChanged` under another binding. A callback for a flow that already came
   back reaches no backend; bridge cookies of the prepare and begin answers leave with the flow. A resume answers a
-  sign-in through the session, or only its `status`, holding any proof. The presentation `OidcOutcome` gains `next`.
+  sign-in through the session, or only its `status`, holding any proof; `registration-required` accepts an absent or
+  null `proof`, and `oidcResume({ proofStatuses })` (default `reauthenticated`) names the statuses that need one. The presentation `OidcOutcome` gains `next`.
   `CeremonyKind` gains `oidc-resume`.
 - `/providers`: `localProvider({ id, origin, allowLoopback: true })` for a synthetic provider on the loopback address;
   only that origin is accepted, `providerRegistry` refuses any other `localOrigin`, and the policy of every other

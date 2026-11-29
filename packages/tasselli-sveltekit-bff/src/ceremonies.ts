@@ -125,6 +125,11 @@ export interface CeremonyEntry {
    */
   readonly errorUserId?: boolean;
   /**
+   * The statuses of an `oidc-resume` answer that must carry a step-up proof (default `reauthenticated`): without a
+   * valid one the answer is refused (502 `Bff.InvalidBackendResponse`).
+   */
+  readonly proofStatuses?: readonly string[];
+  /**
    * A `write` whose refusals must not tell their reasons apart: every upstream 400, 409, 410 or 422 answers this code
    * with status 400 and no params, and so does a field that fails its pattern. 401, 403, 404, 429 and 5xx pass as they
    * are, so a rejected client, a missing route or a full limit still says what to fix, and so do the codes with a
@@ -495,9 +500,11 @@ export function oidcBegin(options: {
  * A sign-in or second-factor answer goes through the session like a login step; any other answer passes only its
  * `status` (a lower-case camelCase or kebab-case name) to the browser. `registration-required` keeps the flow for
  * the registration entries; every other status ends it. A `proof` in the answer (a string, or `{ token, expiresAt }`)
- * is held as a step-up proof, never sent to the browser. The answer is a plain body unless `envelope: true`.
+ * is held as a step-up proof, never sent to the browser; a status in `proofStatuses` (default `reauthenticated`)
+ * must carry one. `registration-required` carries none: an absent or null `proof` is accepted there, and any other
+ * value is refused. The answer is a plain body unless `envelope: true`.
  */
-export function oidcResume(options: { path: string; field?: string; fields?: Readonly<Record<string, FieldRule>>; envelope?: boolean }): CeremonyEntry {
+export function oidcResume(options: { path: string; field?: string; fields?: Readonly<Record<string, FieldRule>>; envelope?: boolean; proofStatuses?: readonly string[] }): CeremonyEntry {
   return entry({
     kind: 'oidc-resume',
     access: 'anonymous',
@@ -507,6 +514,7 @@ export function oidcResume(options: { path: string; field?: string; fields?: Rea
     requestId: 'step',
     flowContinuation: options.field ?? 'token',
     envelope: options.envelope ?? false,
+    ...(options.proofStatuses === undefined ? {} : { proofStatuses: Object.freeze([...options.proofStatuses]) }),
   });
 }
 
@@ -593,6 +601,9 @@ function checkEntry(key: string, value: CeremonyEntry) {
     if (value.fields[value.flowContinuation] !== undefined || value.continuation || value.method !== 'POST') fail('flowContinuation is added by the Kit to a POST body');
   }
   if (value.errorUserId !== undefined && (value.errorUserId !== true || !['write', 'read'].includes(value.kind) || value.refusal)) fail('errorUserId belongs to a write or read without a uniform refusal');
+  if (value.proofStatuses !== undefined && (value.kind !== 'oidc-resume' || !Array.isArray(value.proofStatuses) || value.proofStatuses.some((name) => typeof name !== 'string' || !statusName.test(name) || name === 'registration-required'))) {
+    fail('proofStatuses belongs to an oidc-resume entry and names statuses other than registration-required');
+  }
   if (value.kind === 'oidc-resume' && (!value.flowContinuation || value.answer !== undefined || value.output !== undefined || value.oneTime || value.retry)) fail('an oidc-resume entry sends the flow continuation and answers its status');
   if (value.continuation && value.access !== 'anonymous') fail('a continuation belongs to an anonymous login');
   if (value.holds !== undefined && (value.kind !== 'start' || !challengeName.test(value.holds))) fail('holds belongs to a start');
@@ -974,10 +985,14 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
 
   // A resume answer: a sign-in or second factor through the session; otherwise only the product's status reaches the
   // browser, and a proof is held server-side.
-  async function resumed(event: RequestEvent, context: KitContext<Product>, answer: unknown): Promise<unknown> {
+  async function resumed(event: RequestEvent, context: KitContext<Product>, answer: unknown, value: CeremonyEntry): Promise<unknown> {
     if (!isObject(answer) || typeof answer.status !== 'string' || !statusName.test(answer.status) || answer.status.length > 40) invalid();
     if (answer.status === 'signedIn' || answer.status === 'secondFactorRequired') return session.establishSession(event, context, answer);
-    if (answer.proof !== undefined) {
+    const required = (value.proofStatuses ?? ['reauthenticated']).includes(answer.status);
+    // A registration is not a verification: its answer may name an empty proof (absent or null), and nothing is held.
+    const none = answer.status === 'registration-required' && (answer.proof === undefined || answer.proof === null);
+    if (required && (answer.proof === undefined || answer.proof === null)) invalid();
+    if (answer.proof !== undefined && !none) {
       const proof = isObject(answer.proof) ? { proof: answer.proof.token, expiresAt: answer.proof.expiresAt } : { proof: answer.proof, expiresAt: answer.expiresAt };
       elevation.holdProof(context, proof, event);
     }
@@ -1141,7 +1156,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     if (value.uses && context.enrollment?.kind === value.uses) delete context.enrollment;
 
     if (value.kind === 'login') return session.establishSession(event, context, answer);
-    if (value.kind === 'oidc-resume') return resumed(event, context, answer);
+    if (value.kind === 'oidc-resume') return resumed(event, context, answer, value);
     if (value.kind === 'start') {
       if (!isObject(answer) || typeof answer.challengeId !== 'string' || !answer.challengeId || answer.challengeId.length > 512) invalid();
       const expiresAt = Math.min(instantOf(answer.expiresAt), Date.now() + 15 * 60_000);

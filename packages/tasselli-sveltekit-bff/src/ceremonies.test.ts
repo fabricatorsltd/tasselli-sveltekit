@@ -1966,3 +1966,64 @@ test('a bridge runs in order: no registration before the resume asked for one, a
   assert.deepEqual([(await op('/oidc/resume')).body.code], ['Bff.FlowExpired'], 'the resume ran once');
   assert.strictEqual((await op('/oidc/registration', { username: 'person' })).status, 200);
 });
+
+test('a registration-required resume with an absent or null proof reaches registration for Google and Microsoft; any other proof stays strict', async () => {
+  const providerTable = (provider: 'google' | 'microsoft') =>
+    ceremonyTable({
+      enable: [],
+      entries: {
+        [`/oidc/${provider}/begin`]: oidcBegin({ provider, path: `/identity/oidc/${provider}/begin`, prepare: { path: `/identity/oidc/${provider}/prepare` } }),
+        '/oidc/resume': oidcResume({ path: '/identity/oidc/resume' }),
+      },
+    });
+  const resumeWith = async (provider: 'google' | 'microsoft', body: unknown) => {
+    const begin = () => {
+      const headers = new Headers({ location: provider === 'google' ? authorizeUrl : 'https://login.microsoftonline.com/t/oauth2/v2.0/authorize?state=m' });
+      headers.append('set-cookie', tasselliCookie(`.AspNetCore.Correlation.${provider}`, 'c', { path: '/' }));
+      return new Response(null, { status: 302, headers });
+    };
+    const harness = setup(
+      {
+        'GET /auth/session/browser/context': [contextAnswer()],
+        [`POST /identity/oidc/${provider}/prepare`]: [Response.json({ continuation: bridgeContinuation })],
+        [`POST /identity/oidc/${provider}/begin`]: [begin()],
+        [`GET /auth/oidc/callback/${provider}`]: [new Response(null, { status: 302, headers: { location: '/identity/oidc/return' } })],
+        'POST /identity/oidc/resume': [Response.json(body)],
+      },
+      { table: providerTable(provider), config: bothProviders, registry: providerRegistry([google(), microsoft()]) },
+    );
+    await harness.op(`/oidc/${provider}/begin`);
+    await harness.send(harness.ceremonies.oidcCallback(provider), { url: `https://app.example/auth/oidc/callback/${provider}?code=c&state=y` });
+    const answer = await harness.op('/oidc/resume');
+    return { answer, phase: await harness.withContext((context) => context.pending?.phase), held: await harness.withContext((context) => context.stepUp) };
+  };
+  for (const provider of ['google', 'microsoft'] as const) {
+    for (const body of [{ status: 'registration-required', proof: null }, { status: 'registration-required' }]) {
+      const { answer, phase, held } = await resumeWith(provider, body);
+      assert.strictEqual(answer.status, 200, `${provider} ${JSON.stringify(body)} ${JSON.stringify(answer.body)}`);
+      assert.deepEqual(answer.body.value, { status: 'registration-required' }, 'the same safe projection');
+      assert.notProperty(answer.body.value, 'proof');
+      assert.strictEqual(phase, 'registration', provider);
+      assert.isUndefined(held, 'nothing is held for an empty proof');
+    }
+  }
+  // Negatives: a present proof that is malformed, and a proof-required outcome without one, fail closed.
+  for (const body of [
+    { status: 'registration-required', proof: 42 },
+    { status: 'registration-required', proof: { token: 'bad proof with spaces' } },
+    { status: 'registration-required', proof: '' },
+    { status: 'reauthenticated' },
+    { status: 'reauthenticated', proof: null },
+    { status: 'reauthenticated', proof: { token: 42 } },
+    { status: 'linked', proof: null },
+  ]) {
+    const { answer, phase } = await resumeWith('google', body);
+    assert.deepEqual([answer.status, answer.body.code], [502, 'Bff.InvalidBackendResponse'], JSON.stringify(body));
+    assert.notStrictEqual(phase, 'registration', JSON.stringify(body));
+  }
+  const valid = await resumeWith('microsoft', { status: 'reauthenticated', proof: 'proof-'.padEnd(40, 'q') });
+  assert.deepEqual([valid.answer.status, valid.answer.body.value], [200, { status: 'reauthenticated' }]);
+  assert.strictEqual(valid.held?.token, 'proof-'.padEnd(40, 'q'), 'a valid proof stays server-side');
+  assert.throws(() => ceremonyTable({ enable: [], entries: { '/r': oidcResume({ path: '/r', proofStatuses: ['registration-required'] }) } }), TypeError);
+  assert.throws(() => ceremonyTable({ enable: [], entries: { '/w': { kind: 'write', access: 'session', method: 'POST', path: '/w', fields: {}, proofStatuses: ['x'] } } }), TypeError);
+});
