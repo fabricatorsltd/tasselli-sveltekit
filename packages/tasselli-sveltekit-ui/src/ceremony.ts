@@ -25,6 +25,8 @@ export type CeremonyAuthState = (
 ) & {
   csrf: string;
   flowError?: string;
+  /** The backend binding of a signed-in state, opaque: a page names it with its session to scope `/cancel`. */
+  binding?: string;
 };
 
 export interface CeremonyAnswer<V = unknown> {

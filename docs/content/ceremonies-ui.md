@@ -312,8 +312,12 @@ rereads the state before the ceremony on a press. Expired options, or a state wi
 session sends a best-effort `/cancel`: after a session change the BFF context, shared by the browser's tabs, belongs to
 the new session, so the panel drops its own state and leaves that session's pending login, step-up proof or enrollment
 alone. Every `/cancel` the panel sends (Cancel, unmount, expiry, for a passkey or an authenticator app) names the
-session that began the enrollment, and the BFF drops nothing under any other: a tab that has not yet noticed a sign-out
-or another sign-in in the same browser cannot end the new session's work. The fallback press needs `expiresAt` in the begin answer (Tasselli's carries it); without it the panel shows the
+session and the backend binding (`binding` of the state) the enrollment began under, taken from the state the panel
+holds before its begin, and the BFF drops nothing under any other: a tab that has not yet noticed a sign-out, another
+sign-in or a new binding in the same browser cannot end the work held there now. A state without `binding` (a product
+`shapeState` that leaves it out) makes the panel send no `/cancel`; its challenge lapses at its own expiry. After the
+teardown cancel of an unmount the panel sends nothing more: an expiry check or a step-up verification that ends later
+runs no `/cancel` and no begin again. A held passkey enrollment also ends when a state names another binding. The fallback press needs `expiresAt` in the begin answer (Tasselli's carries it); without it the panel shows the
 error instead of the press.
 
 When the BFF does refuse with 409 `Bff.StepUpRequired`, the panel (for an enrollment begin) or the confirmation (for the

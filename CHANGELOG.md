@@ -106,8 +106,10 @@ passkey through `createPasskeyEnrollment`: after a step-up it attempts the brows
 a press only when the browser refuses it for lack of one (that press reuses the options, no second begin); held options
 are dropped on expiry or when the state names another session or none, and nothing they began completes; only an
 expiry under the same session sends `/cancel`, so a session change never cancels the new session's work. Cancel,
-unmount and expiry send `/cancel` scoped to the session that began the enrollment, so a tab that has not yet noticed
-a sign-out or another sign-in ends nothing of the new session.
+unmount and expiry send `/cancel` scoped to the session and the binding that began the enrollment, so a tab that has
+not yet noticed a sign-out, another sign-in or a new binding ends nothing of the work held now; without a `binding` in
+the state it sends none. Nothing is sent after the panel's teardown cancel (an expiry check or a step-up that ends
+later).
 
 ### @fabricatorsltd/tasselli-sveltekit-seo
 

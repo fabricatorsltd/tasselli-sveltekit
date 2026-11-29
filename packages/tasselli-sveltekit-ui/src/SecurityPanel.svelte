@@ -67,8 +67,11 @@
     void reload();
   });
 
+  // Set once the panel is gone: nothing it began sends anything after its own teardown cancel.
+  let destroyed = false;
+
   // What the BFF delivered once does not outlive the panel, nor does an enrollment left half way: its challenge is
-  // dropped as Cancel drops it (best effort, scoped to the session that began it).
+  // dropped as Cancel drops it (best effort, scoped to the session and binding that began it).
   onDestroy(() => {
     const dropping = enrolment !== undefined;
     stopWatch();
@@ -78,17 +81,27 @@
     enrolment = undefined;
     code = '';
     if (dropping) dropServerWork(target);
+    destroyed = true;
   });
 
-  // The session an enrollment began under, kept from its start.
+  // The session and the backend binding an enrollment began under, kept from its start.
   let enrolSession: string | undefined;
+  let enrolBinding: string | undefined;
 
-  // Asks the BFF to drop what the enrollment holds there, best effort. The cancel names the session that began the
-  // enrollment and the BFF drops nothing under any other: the BFF context is shared by the browser's tabs, so a panel
-  // that has not yet noticed a sign-out or another sign-in never ends the new session's login, step-up proof or
-  // enrollment. Without a session nothing of the panel's is held there.
+  // Asks the BFF to drop what the enrollment holds there, best effort. The cancel names the session and the binding
+  // that began the enrollment, and the BFF drops nothing under any other: the BFF context is shared by the browser's
+  // tabs, so a panel that has not yet noticed a sign-out, another sign-in or a new binding never ends the work held
+  // there now. Without both nothing is sent, and the challenge lapses at its own expiry. A panel already torn down
+  // sends nothing more.
   function dropServerWork(target = api) {
-    if (enrolSession !== undefined) void target?.operation('/cancel', { session: enrolSession }).catch(() => {});
+    if (destroyed || enrolSession === undefined || enrolBinding === undefined) return;
+    void target?.operation('/cancel', { session: enrolSession, binding: enrolBinding }).catch(() => {});
+  }
+
+  // Keeps who the enrollment belongs to, from the state the panel holds before its begin.
+  function own(state: CeremonyAuthState | undefined) {
+    enrolSession = sessionOf(state);
+    enrolBinding = enrolSession === undefined ? undefined : state?.binding;
   }
 
   async function reload() {
@@ -118,7 +131,8 @@
   async function guarded<T>(work: () => Promise<T>): Promise<{ value: T; steppedUp: boolean }> {
     let steppedUp = false;
     const handler = ui.stepUp;
-    const outcome = await runAction(work, {
+    // A verification that ends after the panel is gone does not run the write again.
+    const outcome = await runAction(() => (destroyed ? Promise.reject(new DOMException('The panel is gone.', 'AbortError')) : work()), {
       stepUp: handler
         ? (request) => {
             steppedUp = true;
@@ -168,7 +182,7 @@
     name = ui.t('kit.security.default_totp_name');
     code = '';
     missing = false;
-    enrolSession = sessionOf(current);
+    own(current);
     enrolment = { kind: 'totp', phase: 'name' };
     void focusAfter(() => panel?.querySelector<HTMLElement>('[data-kit-initial]') ?? undefined);
   }
@@ -176,7 +190,7 @@
   async function beginTotp(event: SubmitEvent) {
     event.preventDefault();
     const label = name.trim() || ui.t('kit.security.default_totp_name');
-    enrolSession = sessionOf(current);
+    own(current);
     const ok = await act(async () => {
       const {
         value: { value },
@@ -228,7 +242,7 @@
     failure = undefined;
     status = '';
     name = ui.t('kit.security.default_passkey_name');
-    enrolSession = sessionOf(current);
+    own(current);
     enrolment = { kind: 'passkey', phase: 'name' };
     void focusAfter(() => panel?.querySelector<HTMLElement>('[data-kit-initial]') ?? undefined);
   }
@@ -288,14 +302,15 @@
     }
   }
 
-  // Asks the BFF whether the session that began the enrollment is still the one signed in.
+  // Asks the BFF whether the session and binding that began the enrollment are still the ones signed in.
   async function sameSession(): Promise<boolean> {
+    if (destroyed) return false;
     try {
       read = await api!.state();
     } catch {
       return false;
     }
-    return enrolSession !== undefined && sessionOf(read) === enrolSession;
+    return !destroyed && enrolSession !== undefined && sessionOf(read) === enrolSession && (enrolBinding === undefined || read?.binding === enrolBinding);
   }
 
   // While options wait for a press: their lifetime every second, the session every five and when the page comes back.
@@ -309,9 +324,11 @@
   }
 
   $effect(() => {
-    // A state the host or a read hands the panel that names another session (or none) ends a held enrollment.
+    // A state the host or a read hands the panel that names another session (or none), or another binding, ends a held
+    // enrollment.
     const now = sessionOf(current);
-    if (enrolment?.kind === 'passkey' && enrolment.phase === 'ready' && now !== enrolSession) dropPending('session');
+    const moved = now !== enrolSession || (enrolBinding !== undefined && current?.binding !== enrolBinding);
+    if (enrolment?.kind === 'passkey' && enrolment.phase === 'ready' && moved) dropPending('session');
   });
 
   function onVisible() {
@@ -321,7 +338,7 @@
   async function beginPasskey(event: SubmitEvent) {
     event.preventDefault();
     passkeyLabel = name.trim() || ui.t('kit.security.default_passkey_name');
-    enrolSession = sessionOf(current);
+    own(current);
     let ok = false;
     await act(async () => {
       lastError = undefined;

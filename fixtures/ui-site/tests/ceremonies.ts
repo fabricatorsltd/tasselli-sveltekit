@@ -16,7 +16,7 @@ export const identity = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-export const authenticated = (overrides: Record<string, unknown> = {}) => ({ status: 'authenticated', identity: identity(overrides), csrf: 'csrf-1' });
+export const authenticated = (overrides: Record<string, unknown> = {}, binding = 'binding-1') => ({ status: 'authenticated', identity: identity(overrides), csrf: 'csrf-1', binding });
 export const anonymous = (extra: Record<string, unknown> = {}) => ({ status: 'anonymous', csrf: 'csrf-1', ...extra });
 
 export interface Seen {
