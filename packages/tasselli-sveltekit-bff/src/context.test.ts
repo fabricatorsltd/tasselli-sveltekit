@@ -187,7 +187,8 @@ test('calls for one browser run one after the other', async () => {
 const loadsOf = (event: TestRequestEvent, count: number) => Array.from({ length: count }, () => ({ ...event }) as TestRequestEvent);
 
 test('parallel loads of one request from a new browser share one id and one CSRF token', async () => {
-  const { layer, store } = setup();
+  const store = memoryContextStore();
+  const { layer } = setup(store);
   const event = requestEvent();
   const tokens = await Promise.all(
     loadsOf(event, 3).map((load) =>
@@ -207,7 +208,8 @@ test('parallel loads of one request from a new browser share one id and one CSRF
 });
 
 test('parallel loads of one request from a new browser run one after the other and see what the first stored', async () => {
-  const { layer, store } = setup();
+  const store = memoryContextStore();
+  const { layer } = setup(store);
   const event = requestEvent();
   const order: string[] = [];
   const seen = await Promise.all(
@@ -230,7 +232,8 @@ test('parallel loads of one request from a new browser run one after the other a
 });
 
 test('a load that waited behind a rotation of the same request follows the rotated id', async () => {
-  const { layer, store } = setup();
+  const store = memoryContextStore();
+  const { layer } = setup(store);
   const event = requestEvent();
   const [, [rotatedToken, laterToken, theme]] = await Promise.all([
     layer.withContext(event, async (context) => {
