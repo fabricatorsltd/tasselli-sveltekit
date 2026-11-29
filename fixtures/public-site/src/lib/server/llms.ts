@@ -1,5 +1,5 @@
 import type { RequestEvent } from '@sveltejs/kit';
-import { llmsHandler } from '@fabricatorsltd/tasselli-sveltekit-seo/llms';
+import { llmsHandler } from '@tasselli/sveltekit-seo/llms';
 import { m } from '../messages';
 import { routes } from '../routes';
 import { config } from './bff';

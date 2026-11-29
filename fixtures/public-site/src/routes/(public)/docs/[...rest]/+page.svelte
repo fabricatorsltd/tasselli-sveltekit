@@ -1,7 +1,7 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import { localizedPath } from '@fabricatorsltd/tasselli-sveltekit-seo/head';
-  import Seo from '@fabricatorsltd/tasselli-sveltekit-seo/Seo.svelte';
+  import { localizedPath } from '@tasselli/sveltekit-seo/head';
+  import Seo from '@tasselli/sveltekit-seo/Seo.svelte';
   import { docs } from '../../../../lib/content';
   import { m } from '../../../../lib/messages';
   import { routes } from '../../../../lib/routes';

@@ -38,7 +38,25 @@ names `__Host-tasselli.oidc.*` and `__Host-tasselli.external.*` whatever the pre
 the pin. Access tokens issued before the cutover still carry the old claim types and are rejected. Without a pin,
 every browser user signs in again after the cutover.
 
-### @fabricatorsltd/tasselli-sveltekit-presentation
+### npm scope (breaking)
+
+Every package moves to the `@tasselli` scope on the public npm registry (`https://registry.npmjs.org/`), published
+from CI with npm trusted publishing ([releasing](docs/content/releasing.md)). Exports, subpaths, the license
+(MPL-2.0), the `tasselli-sveltekit-tools` bin and its options file keep their names.
+
+| Before (GitHub Packages) | Now (npm) |
+| --- | --- |
+| `@fabricatorsltd/tasselli-sveltekit-bff` | `@tasselli/sveltekit-bff` |
+| `@fabricatorsltd/tasselli-sveltekit-presentation` | `@tasselli/sveltekit-presentation` |
+| `@fabricatorsltd/tasselli-sveltekit-seo` | `@tasselli/sveltekit-seo` |
+| `@fabricatorsltd/tasselli-sveltekit-tools` | `@tasselli/sveltekit-tools` |
+| `@fabricatorsltd/tasselli-sveltekit-ui` | `@tasselli/sveltekit-ui` |
+
+Migration note: replace each old name with the new one in `package.json` and in every import specifier (the subpath
+after the name is unchanged), and drop the `@fabricatorsltd:registry=https://npm.pkg.github.com` mapping and its token
+from `.npmrc` unless other packages still need them. Install all Kit packages at the same exact version.
+
+### @tasselli/sveltekit-presentation
 
 | Subpath | Runtime | Surface |
 | --- | --- | --- |
@@ -64,7 +82,7 @@ cleared on an owner change, invalidated per scope prefix; a read that outlived i
 `OwnerChangedError` and never fills the cache) and
 `reconcileLostSave` (`saved`, `not-applied` or `conflict` from a revisioned read).
 
-### @fabricatorsltd/tasselli-sveltekit-ui (new)
+### @tasselli/sveltekit-ui (new)
 
 | Subpath | Runtime | Surface |
 | --- | --- | --- |
@@ -86,7 +104,7 @@ cleared on an owner change, invalidated per scope prefix; a read that outlived i
 | `/EmailConfirmation.svelte`, `/link` | Workers-safe | `<EmailConfirmation>`: the page an emailed confirmation link opens; it takes the token from the fragment, removes it from the address, sends it only when the person presses the button, reads every refusal the same, stops on an unknown outcome and shows a `<noscript>` line instead of a button without JavaScript; `captureLinkToken` (for `init` in `hooks.client.ts`, before the router reads the address) and `takeLinkToken`. See [confirm an email address](docs/content/email-confirmation.md) |
 | `/LinkPassword.svelte` | Workers-safe | `<LinkPassword>`: the page an emailed password link opens, for Tasselli's reset or a registration wire with a password; the same link handling, a policy refusal that keeps the link, and a refused write, a refused link or an unknown outcome that end the form. See [password links](docs/content/password-links.md) |
 
-Peer dependencies: `svelte` ^5.57.3 and, optionally, `@fabricatorsltd/tasselli-sveltekit-presentation` (only `/AccessibilityPanel.svelte` and
+Peer dependencies: `svelte` ^5.57.3 and, optionally, `@tasselli/sveltekit-presentation` (only `/AccessibilityPanel.svelte` and
 `/preferences` import it). No runtime dependency is added: the ceremony screens call the presentation client through a
 structural type, and the Kit ships no QR encoder. `UiProvider` gains `client`, `apiBase` and `qr`; a mounted
 `<StepUpDialog>` registers as the provider's step-up handler. The components follow the accessibility preferences (`data-contrast`, `data-motion`,
@@ -112,7 +130,7 @@ the state it sends none. Nothing is sent after the panel's teardown cancel (an e
 later). `AuthFlow` takes `passkeyByLogin`: with a login typed, the passkey button asks `/login/passkey/identifier` for
 that person's passkeys; with the field empty it stays discoverable.
 
-### @fabricatorsltd/tasselli-sveltekit-seo
+### @tasselli/sveltekit-seo
 
 | Subpath | Runtime | Surface |
 | --- | --- | --- |
@@ -141,7 +159,7 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
 `reroute` and `localizedPath` handle routes without a literal first segment (`/[page]`). `sitemapHandler` takes
 `reserved`. `reportWebVitals` takes an `include(path)` filter. `llmsHandler` answers 404 outside `llmsPaths`.
 
-### @fabricatorsltd/tasselli-sveltekit-bff
+### @tasselli/sveltekit-bff
 
 - `createHandle` renders a public route from its URL alone: the locale is the URL prefix, the zone the configured
   default, no cookie or `Accept-Language` is read, and `Vary` carries neither. A public response without its own
@@ -325,7 +343,7 @@ a page its locale in the URL (`defineRoutes({ localized })`) or leave it private
 of the route that serves it, matcher included (`/items/[id=int]`), and pass the request or load event to `routePolicy`,
 not `event.url`. Unit tests that build events with `requestEvent` set `routeId` for a public page.
 
-### @fabricatorsltd/tasselli-sveltekit-tools
+### @tasselli/sveltekit-tools
 
 - `/seo-checks`: `createSiteClient`, `parsePage`, `checkPublicPage`, `checkPrivateResponse`, `checkNoCookie`,
   `checkNoLeak`, `checkRobotsTxt`, `parseSitemap`, `checkSitemap`, `checkHreflangReciprocity`, `crawl`,
@@ -349,12 +367,12 @@ not `event.url`. Unit tests that build events with `requestEvent` set `routeId` 
   JSON file as a package export.
 - Dev dependencies: `jsdom` 29.1.1, `@testing-library/svelte` 5.4.2, `@testing-library/dom` 10.4.2,
   `@testing-library/user-event` 14.6.13.
-- `@fabricatorsltd/tasselli-sveltekit-ui`: `captureLinkToken` paths ignore a trailing slash and accept a function
+- `@tasselli/sveltekit-ui`: `captureLinkToken` paths ignore a trailing slash and accept a function
   (`LinkPath`), for `paths.base`, `trailingSlash` and locale prefixes; `LinkPassword` keeps the link after
   `Bff.PasswordTooLong` (`kit.error.password_too_long`).
 - `npm run test:browser`: the emailed-link pages of the built node fixture in Chromium, with JavaScript off and on;
   CI runs it in the `ui` job. The contract host maps Tasselli's email login link, and the contract test runs it.
-- `@fabricatorsltd/tasselli-sveltekit-ui`, behavior change: `AuthFlow`'s `reset-complete` screen ends after 409
+- `@tasselli/sveltekit-ui`, behavior change: `AuthFlow`'s `reset-complete` screen ends after 409
   `Authentication.PasswordWriteRefused` (code and password cleared, no form, new instructions offered, key
   `kit.auth.reset_refused`) instead of keeping the form; `ceremonyErrorMessage` gains words for
   `Authentication.PasswordPolicy` and `Authentication.PasswordWriteRefused`.

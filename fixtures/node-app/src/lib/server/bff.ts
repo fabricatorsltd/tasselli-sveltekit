@@ -1,8 +1,8 @@
-import { createBff } from '@fabricatorsltd/tasselli-sveltekit-bff';
-import { ceremonyTable, emailConfirmation, emailConfirmationOperation } from '@fabricatorsltd/tasselli-sveltekit-bff/ceremonies';
-import { bffConfigFromEnv } from '@fabricatorsltd/tasselli-sveltekit-bff/config/node';
-import { tasselliLinkToken } from '@fabricatorsltd/tasselli-sveltekit-bff/links';
-import { fileContextStore } from '@fabricatorsltd/tasselli-sveltekit-bff/context/file-store';
+import { createBff } from '@tasselli/sveltekit-bff';
+import { ceremonyTable, emailConfirmation, emailConfirmationOperation } from '@tasselli/sveltekit-bff/ceremonies';
+import { bffConfigFromEnv } from '@tasselli/sveltekit-bff/config/node';
+import { tasselliLinkToken } from '@tasselli/sveltekit-bff/links';
+import { fileContextStore } from '@tasselli/sveltekit-bff/context/file-store';
 import { providers } from '../providers';
 import { fakeBackend } from './backend';
 

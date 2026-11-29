@@ -2,9 +2,9 @@
   // Not rendered: svelte-check (npm run check) proves what a product's editor sees from the package's .svelte.d.ts
   // files: Row is inferred from `rows`, and the two ConfirmDialog forms are accepted. The rejected combination is in
   // types.ts, where `@ts-expect-error` can be written.
-  import ConfirmDialog from '@fabricatorsltd/tasselli-sveltekit-ui/ConfirmDialog.svelte';
-  import DataTable from '@fabricatorsltd/tasselli-sveltekit-ui/DataTable.svelte';
-  import SecurityPanel from '@fabricatorsltd/tasselli-sveltekit-ui/SecurityPanel.svelte';
+  import ConfirmDialog from '@tasselli/sveltekit-ui/ConfirmDialog.svelte';
+  import DataTable from '@tasselli/sveltekit-ui/DataTable.svelte';
+  import SecurityPanel from '@tasselli/sveltekit-ui/SecurityPanel.svelte';
 
   type Person = { id: string; name: string };
   const rows: Person[] = [{ id: '1', name: 'Ada' }];

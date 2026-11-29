@@ -2,12 +2,12 @@
 
 Every request gets a W3C trace, like a Cloudflare Ray ID. The BFF forwards it to the backend with a new span per
 call and shows the trace id as the reference of any error, so a person can quote it and an operator can find the
-request in the backend logs. `@fabricatorsltd/tasselli-sveltekit-bff/trace` uses Web Crypto only and is Workers-safe.
+request in the backend logs. `@tasselli/sveltekit-bff/trace` uses Web Crypto only and is Workers-safe.
 
 ## Start a trace per request
 
 ```ts
-import { traceFromRequest } from '@fabricatorsltd/tasselli-sveltekit-bff/trace';
+import { traceFromRequest } from '@tasselli/sveltekit-bff/trace';
 
 event.locals.trace = await traceFromRequest(event.request.headers);
 ```

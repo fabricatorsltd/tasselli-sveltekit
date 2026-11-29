@@ -1,4 +1,4 @@
-import { AccessibilityController, AccountPreferencesError, createAccessibilityStorage, type AccessibilityOverrides, type AccessibilityRecord, type AccountPreferences } from '@fabricatorsltd/tasselli-sveltekit-presentation/accessibility';
+import { AccessibilityController, AccountPreferencesError, createAccessibilityStorage, type AccessibilityOverrides, type AccessibilityRecord, type AccountPreferences } from '@tasselli/sveltekit-presentation/accessibility';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccessibilityEditor, type PreferencesSnapshot } from './preferences.js';
 

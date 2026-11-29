@@ -1,6 +1,6 @@
 # Serve the login and security ceremonies
 
-`@fabricatorsltd/tasselli-sveltekit-bff/ceremonies` turns the Tasselli identity routes into BFF operations the
+`@tasselli/sveltekit-bff/ceremonies` turns the Tasselli identity routes into BFF operations the
 browser calls: password, second-factor, passkey, email-link and OIDC login, password reset and change, step-up,
 factor enrollment and removal, recovery codes and the session functions. Each operation admits the browser write,
 keeps a receipt of it, adds what only the BFF holds (backend request ids, the login continuation, challenge ids,
@@ -14,10 +14,10 @@ options object:
 
 ```ts
 // src/lib/server/bff.ts
-import { createBff } from '@fabricatorsltd/tasselli-sveltekit-bff';
-import { bffConfigFromEnv } from '@fabricatorsltd/tasselli-sveltekit-bff/config/node';
-import { fileContextStore } from '@fabricatorsltd/tasselli-sveltekit-bff/context/file-store';
-import { google } from '@fabricatorsltd/tasselli-sveltekit-bff/providers';
+import { createBff } from '@tasselli/sveltekit-bff';
+import { bffConfigFromEnv } from '@tasselli/sveltekit-bff/config/node';
+import { fileContextStore } from '@tasselli/sveltekit-bff/context/file-store';
+import { google } from '@tasselli/sveltekit-bff/providers';
 
 export const config = bffConfigFromEnv({ envPrefix: 'APP_', defaults: { locales: ['en', 'de'], baseLocale: 'en' }, sealedContext: true });
 
@@ -269,7 +269,7 @@ the entries it wants it for; the proof is dropped all the same, and a write with
 `Bff.StepUpRequired`, the fresh step-up path:
 
 ```ts
-import { ceremonyTable, tasselliCeremonies } from '@fabricatorsltd/tasselli-sveltekit-bff/ceremonies';
+import { ceremonyTable, tasselliCeremonies } from '@tasselli/sveltekit-bff/ceremonies';
 
 const strict = (path: string) => ({ ...tasselliCeremonies[path]!, keepInvalidProof: true });
 const table = ceremonyTable({
@@ -306,7 +306,7 @@ certificate chain and every transport (about 5 KB).
 ## Restrict and extend the table
 
 ```ts
-import { ceremonyTable, field, oidcBegin } from '@fabricatorsltd/tasselli-sveltekit-bff/ceremonies';
+import { ceremonyTable, field, oidcBegin } from '@tasselli/sveltekit-bff/ceremonies';
 
 const ceremonies = ceremonyTable({
   enable: ['/login/password', '/login/second-factor/totp', '/login/oidc/complete', '/session/sign-out'],

@@ -1,4 +1,4 @@
-import type { AuthState, OperationAnswer } from '@fabricatorsltd/tasselli-sveltekit-presentation/client';
+import type { AuthState, OperationAnswer } from '@tasselli/sveltekit-presentation/client';
 import { assert, test } from 'vitest';
 import type { CeremonyAnswer, CeremonyState } from './ceremonies.ts';
 

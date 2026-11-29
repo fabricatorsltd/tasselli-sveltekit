@@ -1,5 +1,5 @@
 import { defineConfig } from '@playwright/test';
-import type { LighthouseFixtures, LighthouseWorkerFixtures } from '@fabricatorsltd/tasselli-sveltekit-tools/seo-checks/playwright';
+import type { LighthouseFixtures, LighthouseWorkerFixtures } from '@tasselli/sveltekit-tools/seo-checks/playwright';
 
 // The built app (adapter-node, not a dev server) on a fixed local port. Its public origin is https://app.example, which
 // the host check enforces, so Chromium maps that name to the local port instead of the app relaxing the check.

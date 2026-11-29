@@ -1,5 +1,5 @@
 import type { RequestEvent } from '@sveltejs/kit';
-import { sitemapHandler } from '@fabricatorsltd/tasselli-sveltekit-seo/sitemap';
+import { sitemapHandler } from '@tasselli/sveltekit-seo/sitemap';
 import { docs, pages, posts } from '../../lib/content';
 import { privatePaths, routes } from '../../lib/routes';
 import { config } from '../../lib/server/bff';

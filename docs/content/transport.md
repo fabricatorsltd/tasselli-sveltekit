@@ -1,6 +1,6 @@
 # Call the backend through the transport
 
-`@fabricatorsltd/tasselli-sveltekit-bff/transport` is the only way BFF code reaches the backend. It builds every request
+`@tasselli/sveltekit-bff/transport` is the only way BFF code reaches the backend. It builds every request
 from scratch, accepts only the routes the product registers, and turns backend answers into typed results or
 `AppError`s. It is runtime-neutral: it never calls the global `fetch` itself, only the send port.
 
@@ -8,7 +8,7 @@ from scratch, accepts only the routes the product registers, and turns backend a
 
 ```ts
 // src/lib/server/bff.ts
-import { createTransport } from '@fabricatorsltd/tasselli-sveltekit-bff/transport';
+import { createTransport } from '@tasselli/sveltekit-bff/transport';
 
 export const transport = createTransport({
   config, // from bffConfigFromEnv or bffConfigFromBindings
@@ -40,7 +40,7 @@ or `createTransport` throws. Without `query`, a request with a query string is r
 ## Send a request
 
 ```ts
-import { errorResponse } from '@fabricatorsltd/tasselli-sveltekit-bff/transport';
+import { errorResponse } from '@tasselli/sveltekit-bff/transport';
 
 export const GET: RequestHandler = async (event) => {
   try {
@@ -144,7 +144,7 @@ detail.
 
 ```ts
 // src/lib/providers.ts
-import { google, microsoft, defineProvider, providerRegistry } from '@fabricatorsltd/tasselli-sveltekit-bff/providers';
+import { google, microsoft, defineProvider, providerRegistry } from '@tasselli/sveltekit-bff/providers';
 
 export const providers = providerRegistry([google(), microsoft(), defineProvider({ id: 'acme', authorizeHosts: ['sso.acme.example'] })]);
 ```

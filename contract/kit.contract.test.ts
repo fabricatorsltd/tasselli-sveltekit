@@ -2,13 +2,13 @@
 // (contract/tasselli-host). Started by `npm run test:contract`, which sets the CONTRACT_* variables.
 import { createHash, createHmac, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
 import { afterEach, assert, test, vi } from 'vitest';
-import { createBff } from '@fabricatorsltd/tasselli-sveltekit-bff';
-import { ceremonyTable, emailConfirmation, emailConfirmationOperation, field, oidcBegin, oidcResume, passkeyIdentifierLogin, tasselliCeremonies } from '@fabricatorsltd/tasselli-sveltekit-bff/ceremonies';
-import { defineBffConfig } from '@fabricatorsltd/tasselli-sveltekit-bff/config';
-import { tasselliLinkToken } from '@fabricatorsltd/tasselli-sveltekit-bff/links';
-import { defineProductContext, type IdentityEventInfo, type KitContext } from '@fabricatorsltd/tasselli-sveltekit-bff/context';
-import { AppError } from '@fabricatorsltd/tasselli-sveltekit-bff/transport';
-import { defineProvider } from '@fabricatorsltd/tasselli-sveltekit-bff/providers';
+import { createBff } from '@tasselli/sveltekit-bff';
+import { ceremonyTable, emailConfirmation, emailConfirmationOperation, field, oidcBegin, oidcResume, passkeyIdentifierLogin, tasselliCeremonies } from '@tasselli/sveltekit-bff/ceremonies';
+import { defineBffConfig } from '@tasselli/sveltekit-bff/config';
+import { tasselliLinkToken } from '@tasselli/sveltekit-bff/links';
+import { defineProductContext, type IdentityEventInfo, type KitContext } from '@tasselli/sveltekit-bff/context';
+import { AppError } from '@tasselli/sveltekit-bff/transport';
+import { defineProvider } from '@tasselli/sveltekit-bff/providers';
 import {
   tasselliAuthenticationState,
   tasselliErrorBody,
@@ -18,7 +18,7 @@ import {
   tasselliSessionErrorResponse,
   memoryContextStore,
   requestEvent,
-} from '@fabricatorsltd/tasselli-sveltekit-bff/testing';
+} from '@tasselli/sveltekit-bff/testing';
 
 function setting(name: string): string {
   const value = process.env[name];

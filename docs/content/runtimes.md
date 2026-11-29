@@ -6,13 +6,13 @@ never call the global `fetch` and read configuration per request. Each `package.
 
 | Subpath | Runtime |
 | --- | --- |
-| `@fabricatorsltd/tasselli-sveltekit-presentation/time`, `/locale`, `/presentation`, `/accessibility`, `/prefs`, `/client`, `/scope` | Workers-safe |
-| `@fabricatorsltd/tasselli-sveltekit-bff` (root, `createBff`), `/config`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing` | Workers-safe |
-| `@fabricatorsltd/tasselli-sveltekit-seo/policy`, `/head`, `/schema`, `/sitemap`, `/robots`, `/llms`, `/vitals`, `/Seo.svelte` | Workers-safe (`/vitals` runs in the browser) |
-| `@fabricatorsltd/tasselli-sveltekit-bff/config/node` | Node only (`process.env`) |
-| `@fabricatorsltd/tasselli-sveltekit-bff/context/file-store` | Node only (sealed files) |
-| `@fabricatorsltd/tasselli-sveltekit-ui` (every subpath) | Workers-safe: components render on the server and behave in the browser |
-| `@fabricatorsltd/tasselli-sveltekit-tools`, `/seo-checks`, `/seo-checks/playwright` | Build time only (Node, dev dependency); never part of the deployed app |
+| `@tasselli/sveltekit-presentation/time`, `/locale`, `/presentation`, `/accessibility`, `/prefs`, `/client`, `/scope` | Workers-safe |
+| `@tasselli/sveltekit-bff` (root, `createBff`), `/config`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing` | Workers-safe |
+| `@tasselli/sveltekit-seo/policy`, `/head`, `/schema`, `/sitemap`, `/robots`, `/llms`, `/vitals`, `/Seo.svelte` | Workers-safe (`/vitals` runs in the browser) |
+| `@tasselli/sveltekit-bff/config/node` | Node only (`process.env`) |
+| `@tasselli/sveltekit-bff/context/file-store` | Node only (sealed files) |
+| `@tasselli/sveltekit-ui` (every subpath) | Workers-safe: components render on the server and behave in the browser |
+| `@tasselli/sveltekit-tools`, `/seo-checks`, `/seo-checks/playwright` | Build time only (Node, dev dependency); never part of the deployed app |
 
 ## Node
 

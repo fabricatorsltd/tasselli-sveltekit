@@ -1,8 +1,8 @@
 // What a product's editor sees from the package's .svelte.d.ts files; checked by svelte-check, never run. An unused
 // `@ts-expect-error` is an error, so the directive must keep catching the mistake.
 import type { ComponentProps } from 'svelte';
-import type ConfirmDialog from '@fabricatorsltd/tasselli-sveltekit-ui/ConfirmDialog.svelte';
-import type { DataTableProps } from '@fabricatorsltd/tasselli-sveltekit-ui/DataTable.svelte';
+import type ConfirmDialog from '@tasselli/sveltekit-ui/ConfirmDialog.svelte';
+import type { DataTableProps } from '@tasselli/sveltekit-ui/DataTable.svelte';
 
 type Props = ComponentProps<typeof ConfirmDialog>;
 const action = async () => {};

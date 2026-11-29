@@ -1,5 +1,5 @@
 import type { RequestEvent } from '@sveltejs/kit';
-import { robotsHandler } from '@fabricatorsltd/tasselli-sveltekit-seo/robots';
+import { robotsHandler } from '@tasselli/sveltekit-seo/robots';
 import { aiCrawlers, routes } from '../../lib/routes';
 import { config } from '../../lib/server/bff';
 import type { RequestHandler } from './$types';

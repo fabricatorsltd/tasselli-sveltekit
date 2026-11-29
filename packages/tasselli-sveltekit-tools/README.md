@@ -1,4 +1,4 @@
-# @fabricatorsltd/tasselli-sveltekit-tools
+# @tasselli/sveltekit-tools
 
 Build-time tools for SvelteKit products on Tasselli. Install as a dev dependency; it never ships
 in the deployed app.

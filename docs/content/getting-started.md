@@ -2,29 +2,36 @@
 
 ## Install
 
-The packages are published to GitHub Packages under the `@fabricatorsltd` scope. Map the scope in the product's
-`.npmrc` and authenticate with a token that has `read:packages`, read from your secret store; never commit it.
+The packages are published to the public npm registry under the `@tasselli` scope and install without a registry
+mapping or token. The earlier names on GitHub Packages are not continued:
 
-```ini
-@fabricatorsltd:registry=https://npm.pkg.github.com
-//npm.pkg.github.com/:_authToken=${GITHUB_PACKAGES_TOKEN}
-```
+| Before | Now |
+| --- | --- |
+| `@fabricatorsltd/tasselli-sveltekit-bff` | `@tasselli/sveltekit-bff` |
+| `@fabricatorsltd/tasselli-sveltekit-presentation` | `@tasselli/sveltekit-presentation` |
+| `@fabricatorsltd/tasselli-sveltekit-seo` | `@tasselli/sveltekit-seo` |
+| `@fabricatorsltd/tasselli-sveltekit-tools` | `@tasselli/sveltekit-tools` |
+| `@fabricatorsltd/tasselli-sveltekit-ui` | `@tasselli/sveltekit-ui` |
+
+Replace each old name in `package.json` and in every import (the subpath after the name is unchanged) and drop the
+`@fabricatorsltd` registry mapping and token from `.npmrc` unless other packages need them; see the
+[changelog](../../CHANGELOG.md).
 
 All Kit packages share one version. Pin it exactly:
 
 ```sh
-npm install --save-exact @fabricatorsltd/tasselli-sveltekit-bff@0.1.0 @fabricatorsltd/tasselli-sveltekit-presentation@0.1.0
+npm install --save-exact @tasselli/sveltekit-bff@0.1.0 @tasselli/sveltekit-presentation@0.1.0
 ```
 
 Requirements: Node 22.17 or later, `svelte` 5.57.3 or later, `@sveltejs/kit` 3.2.0 or later. The packages are ESM
-only and import by subpath; the one root entry point is `createBff` of `@fabricatorsltd/tasselli-sveltekit-bff`,
+only and import by subpath; the one root entry point is `createBff` of `@tasselli/sveltekit-bff`,
 which composes the session and the ceremonies ([ceremonies](ceremonies.md)).
 
 ## Wire the server hook (Node)
 
 ```ts
 // src/lib/server/bff.ts
-import { bffConfigFromEnv } from '@fabricatorsltd/tasselli-sveltekit-bff/config/node';
+import { bffConfigFromEnv } from '@tasselli/sveltekit-bff/config/node';
 
 export const config = bffConfigFromEnv({ envPrefix: 'APP_', defaults: { locales: ['en', 'de'], baseLocale: 'en' } });
 ```
@@ -32,8 +39,8 @@ export const config = bffConfigFromEnv({ envPrefix: 'APP_', defaults: { locales:
 ```ts
 // src/hooks.server.ts
 import { getRequestEvent } from '$app/server';
-import { createHandle, createHandleError } from '@fabricatorsltd/tasselli-sveltekit-bff/hooks';
-import { usePresentation } from '@fabricatorsltd/tasselli-sveltekit-presentation/time';
+import { createHandle, createHandleError } from '@tasselli/sveltekit-bff/hooks';
+import { usePresentation } from '@tasselli/sveltekit-presentation/time';
 import { config } from './lib/server/bff';
 
 // Dates formatted during SSR use the presentation of the request being rendered.
@@ -51,7 +58,7 @@ Declare the locals the Kit reads and writes:
 
 ```ts
 // src/app.d.ts
-import type { HandleLocals } from '@fabricatorsltd/tasselli-sveltekit-bff/hooks';
+import type { HandleLocals } from '@tasselli/sveltekit-bff/hooks';
 
 declare global {
   namespace App {
@@ -72,7 +79,7 @@ bindings come from `cloudflare:workers`, and the request URL carries the host th
 
 ```ts
 import { env } from 'cloudflare:workers';
-import { bffConfigFromBindings } from '@fabricatorsltd/tasselli-sveltekit-bff/config';
+import { bffConfigFromBindings } from '@tasselli/sveltekit-bff/config';
 
 export const config = bffConfigFromBindings({ envPrefix: 'APP_', bindings: () => env });
 export const handle = createHandle({ config, hostCheck: 'url', trace: { trust: 'cf-ray' } });
@@ -94,7 +101,7 @@ export const load = ({ locals }) => ({ presentation: locals.presentation });
 <!-- src/routes/+layout.svelte -->
 <script lang="ts">
   import { page } from '$app/state';
-  import { usePresentation } from '@fabricatorsltd/tasselli-sveltekit-presentation/time';
+  import { usePresentation } from '@tasselli/sveltekit-presentation/time';
 
   let { children } = $props();
   usePresentation(() => page.data.presentation);

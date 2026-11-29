@@ -1,7 +1,7 @@
 import type { Handle } from '@sveltejs/kit/hooks';
 import { sequence } from '@sveltejs/kit/hooks';
-import { createHandle, createHandleError } from '@fabricatorsltd/tasselli-sveltekit-bff/hooks';
-import { routePolicy } from '@fabricatorsltd/tasselli-sveltekit-seo/policy';
+import { createHandle, createHandleError } from '@tasselli/sveltekit-bff/hooks';
+import { routePolicy } from '@tasselli/sveltekit-seo/policy';
 import { routes } from './lib/routes';
 import { config } from './lib/server/bff';
 

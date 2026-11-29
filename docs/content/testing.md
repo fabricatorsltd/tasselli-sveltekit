@@ -1,12 +1,12 @@
 # Test product code that uses the Kit
 
-`@fabricatorsltd/tasselli-sveltekit-bff/testing` provides request events, a fake send port and Tasselli response fixtures.
+`@tasselli/sveltekit-bff/testing` provides request events, a fake send port and Tasselli response fixtures.
 It runs under Vitest, `node:test` and workerd. Install the Kit as usual; import `/testing` from test files only.
 
 ## Request events
 
 ```ts
-import { requestEvent } from '@fabricatorsltd/tasselli-sveltekit-bff/testing';
+import { requestEvent } from '@tasselli/sveltekit-bff/testing';
 
 const event = requestEvent({
   url: 'https://app.example/orders?page=2',
@@ -33,7 +33,7 @@ The Kit reaches the backend only through a send port, `(event) => ({ origin, fet
 test instead of a backend and records every request:
 
 ```ts
-import { fakeSend, tasselliSuccessResponse } from '@fabricatorsltd/tasselli-sveltekit-bff/testing';
+import { fakeSend, tasselliSuccessResponse } from '@tasselli/sveltekit-bff/testing';
 
 const { send, calls } = fakeSend([tasselliSuccessResponse({ id: 1 })]); // a queue, consumed in order
 const { send: echo } = fakeSend((request) => Response.json({ path: new URL(request.url).pathname }));

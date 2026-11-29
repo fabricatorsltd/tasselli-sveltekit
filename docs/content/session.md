@@ -1,6 +1,6 @@
 # Keep the browser session and step up for sensitive writes
 
-`@fabricatorsltd/tasselli-sveltekit-bff/session` binds the browser to the backend, keeps its session, refreshes it,
+`@tasselli/sveltekit-bff/session` binds the browser to the backend, keeps its session, refreshes it,
 signs people in and out and reads the authentication state. `/csrf` proves writes, `/elevation` handles step-up.
 Each concern is a strategy; 0.1 ships the Tasselli strategies, written against Tasselli 0.29.0 (the first release
 with the Tasselli header and cookie names). All three subpaths are runtime-neutral; the Tasselli session strategy
@@ -10,10 +10,10 @@ keeps cookies in the sealed context, so it needs a context store.
 
 ```ts
 // src/lib/server/session.ts
-import { createContextLayer } from '@fabricatorsltd/tasselli-sveltekit-bff/context';
-import { fileContextStore } from '@fabricatorsltd/tasselli-sveltekit-bff/context/file-store';
-import { createSession } from '@fabricatorsltd/tasselli-sveltekit-bff/session';
-import { createElevation } from '@fabricatorsltd/tasselli-sveltekit-bff/elevation';
+import { createContextLayer } from '@tasselli/sveltekit-bff/context';
+import { fileContextStore } from '@tasselli/sveltekit-bff/context/file-store';
+import { createSession } from '@tasselli/sveltekit-bff/session';
+import { createElevation } from '@tasselli/sveltekit-bff/elevation';
 
 export const layer = createContextLayer({ config, store: fileContextStore({ directory }), product: productContext });
 

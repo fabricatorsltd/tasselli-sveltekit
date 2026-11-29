@@ -1,6 +1,6 @@
 # Build screens with the UI primitives
 
-`@fabricatorsltd/tasselli-sveltekit-ui` holds the Svelte 5 primitives every product screen needs: `Dialog`,
+`@tasselli/sveltekit-ui` holds the Svelte 5 primitives every product screen needs: `Dialog`,
 `ConfirmDialog`, `Field`, `DataTable`, `Toast`, `Select` and `Notice`. They carry no product concept, no brand and no
 copy of their own: the theme is a table of CSS custom properties with neutral defaults, the text is the reserved `kit`
 catalog namespace with product overrides, and icons and error messages come from callbacks the product passes. The
@@ -8,10 +8,10 @@ ceremony screens (step-up, sign-in, security and accessibility panels) have [the
 `ConfirmDialog` has the hook the step-up dialog plugs into.
 
 ```sh
-npm install --save-exact @fabricatorsltd/tasselli-sveltekit-ui@0.1.0
+npm install --save-exact @tasselli/sveltekit-ui@0.1.0
 ```
 
-Peer dependencies: `svelte` ^5.57.3, and optionally `@fabricatorsltd/tasselli-sveltekit-presentation` (only the accessibility
+Peer dependencies: `svelte` ^5.57.3, and optionally `@tasselli/sveltekit-presentation` (only the accessibility
 panel and `/preferences` import it). Every subpath is Workers-safe; the components render on the server (no `window` or
 `document` at module scope) and take their browser behavior from `onMount`, effects and event handlers. Components ship
 as Svelte source in `dist`, so a product's Vite compiles them.
@@ -21,9 +21,9 @@ as Svelte source in `dist`, so a product's Vite compiles them.
 ```svelte
 <!-- src/routes/+layout.svelte -->
 <script lang="ts">
-  import UiProvider from '@fabricatorsltd/tasselli-sveltekit-ui/UiProvider.svelte';
-  import Toast from '@fabricatorsltd/tasselli-sveltekit-ui/Toast.svelte';
-  import { createToaster } from '@fabricatorsltd/tasselli-sveltekit-ui/toast';
+  import UiProvider from '@tasselli/sveltekit-ui/UiProvider.svelte';
+  import Toast from '@tasselli/sveltekit-ui/Toast.svelte';
+  import { createToaster } from '@tasselli/sveltekit-ui/toast';
   import { afterNavigate } from '$app/navigation';
   import { m } from '$lib/paraglide/messages.js';
   import { productIcons } from '$lib/icons';
@@ -65,14 +65,14 @@ Import the stylesheet once if you want the defaults to load before your own CSS 
 and its rules have zero specificity, so yours win in any order):
 
 ```ts
-import '@fabricatorsltd/tasselli-sveltekit-ui/theme.css';
+import '@tasselli/sveltekit-ui/theme.css';
 ```
 
 ## Copy: the `kit` catalog
 
-The package ships its English strings as `@fabricatorsltd/tasselli-sveltekit-ui/messages/en.json`, flat inlang keys under
+The package ships its English strings as `@tasselli/sveltekit-ui/messages/en.json`, flat inlang keys under
 the reserved `kit` namespace. Copy the file into the product's message directory (or merge it), translate it, and the
-catalog check of `@fabricatorsltd/tasselli-sveltekit-tools` validates it like any other (`namespace: 'kit'` next to the
+catalog check of `@tasselli/sveltekit-tools` validates it like any other (`namespace: 'kit'` next to the
 product's own). `kitMessages` and `kitMessageKeys` (from `/messages`) expose the same table in code.
 
 | Key | English default | Read by |
@@ -184,7 +184,7 @@ component adds the wiring around it.
 
 ```svelte
 <script lang="ts">
-  import Dialog from '@fabricatorsltd/tasselli-sveltekit-ui/Dialog.svelte';
+  import Dialog from '@tasselli/sveltekit-ui/Dialog.svelte';
   let open = $state(false);
 </script>
 
@@ -421,8 +421,8 @@ in the dialog itself (a `Notice`, or the `ConfirmDialog` error line), or raise t
 Every component accepts `class` on its root. The parts a product changes are snippets: `Dialog` (`children`, `footer`,
 `header`), `ConfirmDialog` (`trigger`, `children`), `Field` (`suffix`), `DataTable` (`cell`, `empty`), `Notice`
 (`children`, `actions`). Types are exported from each component's module:
-`import type { DataColumn } from '@fabricatorsltd/tasselli-sveltekit-ui/DataTable.svelte'`,
-`import type { ConfirmDialogProps } from '@fabricatorsltd/tasselli-sveltekit-ui/ConfirmDialog.svelte'`.
+`import type { DataColumn } from '@tasselli/sveltekit-ui/DataTable.svelte'`,
+`import type { ConfirmDialogProps } from '@tasselli/sveltekit-ui/ConfirmDialog.svelte'`.
 
 ## Subpaths
 

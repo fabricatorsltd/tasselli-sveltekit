@@ -1,4 +1,4 @@
-import { routePolicy } from '@fabricatorsltd/tasselli-sveltekit-seo/policy';
+import { routePolicy } from '@tasselli/sveltekit-seo/policy';
 import { routes } from '../lib/routes';
 import type { LayoutServerLoad } from './$types';
 

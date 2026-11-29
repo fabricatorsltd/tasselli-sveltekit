@@ -6,6 +6,7 @@ browser, a session, a signed-in person and the Tasselli wire contracts; product 
 roles, branding, navigation) stay in the product and reach the Kit through options and callbacks.
 
 Status: `0.2.0` in progress. Not published yet.
+Releases go to the public npm registry under `@tasselli`.
 
 ## Documentation
 
@@ -19,15 +20,15 @@ All packages share one version (lockstep). Consumers pin exact versions.
 
 | Package | Kind | In this release |
 | --- | --- | --- |
-| `@fabricatorsltd/tasselli-sveltekit-presentation` | runtime, isomorphic | `/time`, `/locale`, `/presentation`, `/accessibility`, `/prefs`, `/client`, `/scope` |
-| `@fabricatorsltd/tasselli-sveltekit-bff` | runtime, server only | `.` (`createBff`), `/config`, `/config/node`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/context/file-store`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing` |
-| `@fabricatorsltd/tasselli-sveltekit-tools` | dev dependency | catalog checks, catalog text guard, dev server hardening, instance lock, `tasselli-sveltekit-tools` CLI; 0.2.0: `/seo-checks`, `/seo-checks/playwright` |
-| `@fabricatorsltd/tasselli-sveltekit-seo` | runtime, isomorphic | `/policy`, `/robots`; 0.2.0: `/head`, `/schema`, `/sitemap`, `/llms`, `/vitals`, `/Seo.svelte` |
-| `@fabricatorsltd/tasselli-sveltekit-ui` | runtime, isomorphic (Svelte 5) | 0.2.0: `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/UiProvider.svelte`, `/context`, `/messages`, `/messages/en.json`, `/toast`, `/confirm`, `/focus`, `/ceremony`, `/passkeys`, `/stepup`, `/preferences`, `/theme.css` |
+| `@tasselli/sveltekit-presentation` | runtime, isomorphic | `/time`, `/locale`, `/presentation`, `/accessibility`, `/prefs`, `/client`, `/scope` |
+| `@tasselli/sveltekit-bff` | runtime, server only | `.` (`createBff`), `/config`, `/config/node`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/context/file-store`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing` |
+| `@tasselli/sveltekit-tools` | dev dependency | catalog checks, catalog text guard, dev server hardening, instance lock, `tasselli-sveltekit-tools` CLI; 0.2.0: `/seo-checks`, `/seo-checks/playwright` |
+| `@tasselli/sveltekit-seo` | runtime, isomorphic | `/policy`, `/robots`; 0.2.0: `/head`, `/schema`, `/sitemap`, `/llms`, `/vitals`, `/Seo.svelte` |
+| `@tasselli/sveltekit-ui` | runtime, isomorphic (Svelte 5) | 0.2.0: `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/UiProvider.svelte`, `/context`, `/messages`, `/messages/en.json`, `/toast`, `/confirm`, `/focus`, `/ceremony`, `/passkeys`, `/stepup`, `/preferences`, `/theme.css` |
 
 Each subpath is Workers-safe unless marked Node-only; the marking lives in each `package.json` under
 `fabricators.runtime`, next to the Tasselli wire range each concern speaks (`fabricators.tasselli`). In this
-release only `@fabricatorsltd/tasselli-sveltekit-bff/config/node` and `/context/file-store` are Node-only; `@fabricatorsltd/tasselli-sveltekit-tools` runs at build
+release only `@tasselli/sveltekit-bff/config/node` and `/context/file-store` are Node-only; `@tasselli/sveltekit-tools` runs at build
 time only.
 
 ## Known limits in 0.1.0

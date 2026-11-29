@@ -1,6 +1,6 @@
 // The state machine behind `<AccessibilityPanel>`: where an edit goes (the device, the account, this session only), the
 // debounced and serialized save to the account, the conflict a save can meet, and the live application of the result.
-// It is built from the pieces of `@fabricatorsltd/tasselli-sveltekit-presentation/accessibility` and holds no DOM of its own, so a
+// It is built from the pieces of `@tasselli/sveltekit-presentation/accessibility` and holds no DOM of its own, so a
 // product can drive its own screen with it. Plain TypeScript; the browser pieces (storage, applier) are passed in.
 import {
   AccessibilityController,
@@ -19,7 +19,7 @@ import {
   type AccessibilityRecord,
   type AccessibilityStorage,
   type AccountPreferences,
-} from '@fabricatorsltd/tasselli-sveltekit-presentation/accessibility';
+} from '@tasselli/sveltekit-presentation/accessibility';
 
 /** What the editor needs of the applier: `AccessibilityApplier` satisfies it. */
 export interface PreferencesApplier {

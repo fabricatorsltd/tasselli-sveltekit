@@ -1,11 +1,11 @@
 # Keep user-visible text in the message catalogs
 
-`@fabricatorsltd/tasselli-sveltekit-tools` checks the message catalogs and guards the rule "no user-visible text outside the
+`@tasselli/sveltekit-tools` checks the message catalogs and guards the rule "no user-visible text outside the
 catalogs", in any language. It is a build-time package: install it as a dev dependency. It needs Node and the host's
 `svelte` and `vite`.
 
 ```sh
-npm install --save-dev --save-exact @fabricatorsltd/tasselli-sveltekit-tools@0.1.0
+npm install --save-dev --save-exact @tasselli/sveltekit-tools@0.1.0
 ```
 
 ## Fail the build on a missing message
@@ -16,7 +16,7 @@ error:
 
 ```ts
 // vite.config.ts
-import { requireMessages } from '@fabricatorsltd/tasselli-sveltekit-tools';
+import { requireMessages } from '@tasselli/sveltekit-tools';
 
 export default defineConfig({
   plugins: [paraglideVitePlugin(paraglideOptions), requireMessages(), sveltekit({ adapter: adapter() })],
@@ -42,7 +42,7 @@ message) and returns every issue it finds:
 | Placeholders and selector inputs agree with the base locale | `CatalogPlaceholderMismatch` |
 
 ```ts
-import { checkCatalogDirectory } from '@fabricatorsltd/tasselli-sveltekit-tools';
+import { checkCatalogDirectory } from '@tasselli/sveltekit-tools';
 
 const issues = await checkCatalogDirectory('messages', { namespace: 'app', locales: ['en', 'de'], baseLocale: 'en' });
 // [{ code: 'CatalogMissingKey', locale: 'de', key: 'app.title', message: 'Message is missing in this locale.' }]

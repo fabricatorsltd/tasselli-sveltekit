@@ -7,9 +7,9 @@ Every Kit module receives its settings through one function of the request, `con
 
 | Factory | Subpath | Runtime | Reads |
 | --- | --- | --- | --- |
-| `bffConfigFromEnv(options)` | `@fabricatorsltd/tasselli-sveltekit-bff/config/node` | Node only | `process.env`, on every call |
-| `bffConfigFromBindings(options)` | `@fabricatorsltd/tasselli-sveltekit-bff/config` | Workers-safe | the object `options.bindings(event)` returns |
-| `defineBffConfig(read, options)` | `@fabricatorsltd/tasselli-sveltekit-bff/config` | Workers-safe | any source: `read(event)` returns the raw settings |
+| `bffConfigFromEnv(options)` | `@tasselli/sveltekit-bff/config/node` | Node only | `process.env`, on every call |
+| `bffConfigFromBindings(options)` | `@tasselli/sveltekit-bff/config` | Workers-safe | the object `options.bindings(event)` returns |
+| `defineBffConfig(read, options)` | `@tasselli/sveltekit-bff/config` | Workers-safe | any source: `read(event)` returns the raw settings |
 
 ```ts
 // Node

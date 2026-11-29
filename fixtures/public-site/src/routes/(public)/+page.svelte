@@ -1,10 +1,10 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import { organization, website } from '@fabricatorsltd/tasselli-sveltekit-seo/schema';
-  import Seo from '@fabricatorsltd/tasselli-sveltekit-seo/Seo.svelte';
+  import { organization, website } from '@tasselli/sveltekit-seo/schema';
+  import Seo from '@tasselli/sveltekit-seo/Seo.svelte';
   import { m } from '../../lib/messages';
   import { posts } from '../../lib/content';
-  import { localizedPath } from '@fabricatorsltd/tasselli-sveltekit-seo/head';
+  import { localizedPath } from '@tasselli/sveltekit-seo/head';
   import { routes } from '../../lib/routes';
 
   const locale = $derived(page.data.seo.locale as string);

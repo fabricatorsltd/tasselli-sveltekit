@@ -1,7 +1,7 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
-import { presentationFor, type PresentationSource, type ResolvedPresentation } from '@fabricatorsltd/tasselli-sveltekit-presentation/presentation';
-import { defineRoutes, publicRedirect, robotsHeaders, robotsMeta, routePolicy, type RoutePolicy, type RouteTable, type Visibility } from '@fabricatorsltd/tasselli-sveltekit-seo/policy';
+import { presentationFor, type PresentationSource, type ResolvedPresentation } from '@tasselli/sveltekit-presentation/presentation';
+import { defineRoutes, publicRedirect, robotsHeaders, robotsMeta, routePolicy, type RoutePolicy, type RouteTable, type Visibility } from '@tasselli/sveltekit-seo/policy';
 import { AppError } from './internal/app-error.ts';
 import { BffConfigurationError, type BffConfig, type BffSettings } from './internal/settings.ts';
 import { traceFromRequest, visibleTraceId, type TraceLocals, type TraceTrust } from './trace.ts';
@@ -53,7 +53,7 @@ export interface PageMarkup {
 export interface HandleOptions {
   config: BffConfig;
   /**
-   * The indexing policy from `@fabricatorsltd/tasselli-sveltekit-seo/policy`. Defaults to every route private. A request
+   * The indexing policy from `@tasselli/sveltekit-seo/policy`. Defaults to every route private. A request
    * is public when its URL matches a public pattern and SvelteKit serves it with that route (`event.route.id`). A public
    * route is rendered from its URL alone: its locale is the URL prefix (the base locale when there is none), its zone the
    * configured default, and neither cookie nor `Accept-Language` is read or added to `Vary`. In a localized table the

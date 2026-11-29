@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkCatalogs, findUncataloguedText } from '@fabricatorsltd/tasselli-sveltekit-tools';
+import { checkCatalogs, findUncataloguedText } from '@tasselli/sveltekit-tools';
 import { readFile, readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,7 +40,7 @@ describe('the optional peer', () => {
   it('is imported only by the accessibility panel and the preferences editor, so the other components load without it', async () => {
     const files = (await readdir(join(root, 'src'))).filter((name) => /\.(svelte|ts)$/.test(name) && !/\.test\./.test(name));
     const importing: string[] = [];
-    for (const name of files) if ((await readFile(join(root, 'src', name), 'utf8')).includes('tasselli-sveltekit-presentation')) importing.push(name);
+    for (const name of files) if ((await readFile(join(root, 'src', name), 'utf8')).includes('@tasselli/sveltekit-presentation')) importing.push(name);
     expect(importing.sort()).toEqual(['AccessibilityPanel.svelte', 'accessibility-props.ts', 'preferences.ts']);
   });
 });

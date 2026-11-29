@@ -1,4 +1,4 @@
-import { seo } from '@fabricatorsltd/tasselli-sveltekit-seo/head';
+import { seo } from '@tasselli/sveltekit-seo/head';
 import { routes } from '../../lib/routes';
 import { config } from '../../lib/server/bff';
 import type { LayoutServerLoad } from './$types';

@@ -1,4 +1,4 @@
-import { hardenDevServer, requireMessages } from '@fabricatorsltd/tasselli-sveltekit-tools';
+import { hardenDevServer, requireMessages } from '@tasselli/sveltekit-tools';
 import adapter from '@sveltejs/adapter-node';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';

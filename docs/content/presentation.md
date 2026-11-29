@@ -1,6 +1,6 @@
 # Resolve the request presentation and format dates
 
-`@fabricatorsltd/tasselli-sveltekit-presentation` decides which locale and time zone a request uses, formats dates with them
+`@tasselli/sveltekit-presentation` decides which locale and time zone a request uses, formats dates with them
 on the server and in the browser, and keeps the UI locale cookie aligned with the person's saved language. Every
 subpath is isomorphic and Workers-safe. `/client` is for the browser. Accessibility preferences and the theme
 they set on `<html>` have [their own guide](accessibility.md).
@@ -8,7 +8,7 @@ they set on `<html>` have [their own guide](accessibility.md).
 ## Resolve locale and zone: `/presentation`
 
 ```ts
-import { presentationFor } from '@fabricatorsltd/tasselli-sveltekit-presentation/presentation';
+import { presentationFor } from '@tasselli/sveltekit-presentation/presentation';
 
 const presentation = presentationFor(settings, [
   { source: 'account', locale: saved?.locale, timeZone: saved?.timeZone },
@@ -86,7 +86,7 @@ Options for every cookie helper: `localeCookie`, `localeSourceCookie`, `maxAge` 
 ## Call the BFF from the browser: `/client`
 
 ```ts
-import { createClient, AppRequestError, errorReference } from '@fabricatorsltd/tasselli-sveltekit-presentation/client';
+import { createClient, AppRequestError, errorReference } from '@tasselli/sveltekit-presentation/client';
 
 const client = createClient(); // apiBase '/api', headers X-App-CSRF and X-App-Request-ID
 
@@ -109,7 +109,7 @@ const saved = await client.post<Order>('/api/orders', state.csrf, { item: 1 });
 ### The authentication state and the ceremonies
 
 ```ts
-import { createClient, type AuthState } from '@fabricatorsltd/tasselli-sveltekit-presentation/client';
+import { createClient, type AuthState } from '@tasselli/sveltekit-presentation/client';
 
 const client = createClient();
 const state: AuthState<ProductState> = await client.state(); // GET /api/state, keeps state.csrf

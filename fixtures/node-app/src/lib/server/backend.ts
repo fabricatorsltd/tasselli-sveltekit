@@ -1,4 +1,4 @@
-import type { Send } from '@fabricatorsltd/tasselli-sveltekit-bff/transport';
+import type { Send } from '@tasselli/sveltekit-bff/transport';
 
 // An in-process backend behind the send port, as a service binding would be. It answers Tasselli envelopes and
 // echoes what the BFF sent, so the smoke test can check the request the transport built. The session routes answer as

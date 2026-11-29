@@ -1,14 +1,14 @@
 # Wire the server hooks
 
-`@fabricatorsltd/tasselli-sveltekit-bff/hooks` gives the server handle every response needs. Product hooks compose
+`@tasselli/sveltekit-bff/hooks` gives the server handle every response needs. Product hooks compose
 after it.
 
 ```ts
 // src/hooks.server.ts
 import { sequence } from '@sveltejs/kit/hooks';
 import { getRequestEvent } from '$app/server';
-import { createHandle, createHandleError } from '@fabricatorsltd/tasselli-sveltekit-bff/hooks';
-import { usePresentation } from '@fabricatorsltd/tasselli-sveltekit-presentation/time';
+import { createHandle, createHandleError } from '@tasselli/sveltekit-bff/hooks';
+import { usePresentation } from '@tasselli/sveltekit-presentation/time';
 import { paraglideMiddleware } from './lib/paraglide/server.js';
 import { routes } from './lib/routes';
 import { config } from './lib/server/bff';
@@ -21,7 +21,7 @@ export const handleError = createHandleError();
 
 ```ts
 // src/app.d.ts
-import type { HandleLocals } from '@fabricatorsltd/tasselli-sveltekit-bff/hooks';
+import type { HandleLocals } from '@tasselli/sveltekit-bff/hooks';
 
 declare global {
   namespace App {
@@ -82,7 +82,7 @@ Page placeholders for `src/app.html`:
 | Option | Default | Purpose |
 | --- | --- | --- |
 | `config` | required | The `config(event)` function |
-| `routes` | everything private | The policy from `@fabricatorsltd/tasselli-sveltekit-seo/policy` |
+| `routes` | everything private | The policy from `@tasselli/sveltekit-seo/policy` |
 | `publicCacheControl` | `private, max-age=60` | `Cache-Control` of a successful public response that sets none: a dynamic page has a CSP nonce a shared cache must not reuse. Loads and `+server` endpoints of public routes still get the full event: with a shared-cacheable value, never read cookies or the session there |
 | `trace.trust` | none | `'traceparent'` or `'cf-ray'` |
 | `paraglide.middleware` | none | The host's `paraglideMiddleware`; the Kit bundles no Paraglide. On a public route it gets the request without `Cookie` and `Accept-Language`, so list `url` first in the Paraglide strategy |

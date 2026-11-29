@@ -1,5 +1,5 @@
 import type { RequestEvent } from '@sveltejs/kit';
-import { accessibilityMarkup, type AccessibilityTheme } from '@fabricatorsltd/tasselli-sveltekit-presentation/accessibility';
+import { accessibilityMarkup, type AccessibilityTheme } from '@tasselli/sveltekit-presentation/accessibility';
 
 // A product theme: the fonts and colors are the product's, resolved here and handed to the Kit.
 const theme: AccessibilityTheme = {

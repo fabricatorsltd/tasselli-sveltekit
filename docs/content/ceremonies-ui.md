@@ -1,20 +1,20 @@
 # Build the sign-in and security screens
 
-`@fabricatorsltd/tasselli-sveltekit-ui` also holds the screens that talk to the BFF ceremonies of
+`@tasselli/sveltekit-ui` also holds the screens that talk to the BFF ceremonies of
 [`/ceremonies`](ceremonies.md): `StepUpDialog`, `AuthFlow`, `EmailConfirmation`, `SecurityPanel` and
 `AccessibilityPanel`. They carry no product concept, no brand and no copy of their own, as the [primitives](ui.md)
 do: the theme is the same `--kit-*` table, the text is the reserved `kit` catalog namespace, and icons and error
 messages come from the product's `UiProvider`. They are written against the presentation client of
-`@fabricatorsltd/tasselli-sveltekit-presentation/client` and Tasselli 0.29.0.
+`@tasselli/sveltekit-presentation/client` and Tasselli 0.29.0.
 
 ## Give the components a client
 
 ```svelte
 <!-- src/routes/+layout.svelte -->
 <script lang="ts">
-  import { createClient } from '@fabricatorsltd/tasselli-sveltekit-presentation/client';
-  import UiProvider from '@fabricatorsltd/tasselli-sveltekit-ui/UiProvider.svelte';
-  import StepUpDialog from '@fabricatorsltd/tasselli-sveltekit-ui/StepUpDialog.svelte';
+  import { createClient } from '@tasselli/sveltekit-presentation/client';
+  import UiProvider from '@tasselli/sveltekit-ui/UiProvider.svelte';
+  import StepUpDialog from '@tasselli/sveltekit-ui/StepUpDialog.svelte';
 
   let { children } = $props();
   const client = createClient(); // browser only: it reads `crypto`; create it where the page runs
@@ -87,7 +87,7 @@ password reset, as one component that moves between its own screens.
 ```svelte
 <script lang="ts">
   import { goto } from '$app/navigation';
-  import AuthFlow from '@fabricatorsltd/tasselli-sveltekit-ui/AuthFlow.svelte';
+  import AuthFlow from '@tasselli/sveltekit-ui/AuthFlow.svelte';
 
   let { data } = $props(); // data.auth: the state the root load read, for the first paint
   let mode = $state('login');
@@ -187,7 +187,7 @@ flow, the product's backend route and the policy it keeps are in [confirm an ema
 ```svelte
 <script lang="ts">
   import { goto } from '$app/navigation';
-  import EmailConfirmation from '@fabricatorsltd/tasselli-sveltekit-ui/EmailConfirmation.svelte';
+  import EmailConfirmation from '@tasselli/sveltekit-ui/EmailConfirmation.svelte';
 </script>
 
 <EmailConfirmation onConfirmed={() => goto('/login')} validateToken={(token) => tasselliLinkToken.test(token)}>
@@ -272,7 +272,7 @@ app or a passkey, removing a factor, replacing the recovery codes, and ending se
 ```svelte
 <script lang="ts">
   import QRCode from 'qrcode'; // the product's choice; the Kit ships no encoder
-  import SecurityPanel from '@fabricatorsltd/tasselli-sveltekit-ui/SecurityPanel.svelte';
+  import SecurityPanel from '@tasselli/sveltekit-ui/SecurityPanel.svelte';
 </script>
 
 <UiProvider {client} qr={(uri) => QRCode.toDataURL(uri, { width: 180, margin: 1 })}>
@@ -373,8 +373,8 @@ keyboard. Each change applies at once and is kept on the device, or saved to the
 
 ```svelte
 <script lang="ts">
-  import { AccessibilityApplier } from '@fabricatorsltd/tasselli-sveltekit-presentation/accessibility';
-  import AccessibilityPanel from '@fabricatorsltd/tasselli-sveltekit-ui/AccessibilityPanel.svelte';
+  import { AccessibilityApplier } from '@tasselli/sveltekit-presentation/accessibility';
+  import AccessibilityPanel from '@tasselli/sveltekit-ui/AccessibilityPanel.svelte';
 
   // `applier` is the started one of the root layout; `port` is the product's AccountPreferences.
   let { data, applier, port } = $props();
@@ -427,7 +427,7 @@ Mount them as the [primitives' tests](ui.md#test-screens-that-use-the-components
 no WebAuthn: stand in for `navigator.credentials` and `window.PublicKeyCredential`, and set `window.isSecureContext`,
 for a passkey test. To check the answers a real BFF gives, wire the presentation client to the handlers of `createBff`
 through an in-memory browser, as the Kit's `ceremonies.node.test.ts` does with the fakes of
-`@fabricatorsltd/tasselli-sveltekit-bff/testing`, or use the contract test against a real Tasselli host
+`@tasselli/sveltekit-bff/testing`, or use the contract test against a real Tasselli host
 ([testing](testing.md)). `fixtures/ui-site` drives the real presentation client in Chromium with `page.route` answering
 the `/api` calls: that is where a stacked step-up dialog and a sign-in are proven.
 

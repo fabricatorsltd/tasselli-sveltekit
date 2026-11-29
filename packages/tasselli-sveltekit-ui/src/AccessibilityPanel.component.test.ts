@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
-import { AccountPreferencesError, createAccessibilityStorage, type AccessibilityOverrides, type AccessibilityRecord, type AccountPreferences } from '@fabricatorsltd/tasselli-sveltekit-presentation/accessibility';
+import { AccountPreferencesError, createAccessibilityStorage, type AccessibilityOverrides, type AccessibilityRecord, type AccountPreferences } from '@tasselli/sveltekit-presentation/accessibility';
 import { describe, expect, it, vi } from 'vitest';
 import AccessibilityPanel from './AccessibilityPanel.svelte';
 import type { AccessibilityPanelProps } from './accessibility-props.js';

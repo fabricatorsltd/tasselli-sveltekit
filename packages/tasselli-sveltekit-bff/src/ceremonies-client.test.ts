@@ -1,4 +1,4 @@
-import { createClient } from '@fabricatorsltd/tasselli-sveltekit-presentation/client';
+import { createClient } from '@tasselli/sveltekit-presentation/client';
 import type { RequestHandler } from '@sveltejs/kit';
 import { assert, test } from 'vitest';
 import { ceremonyTable, createCeremonies, field } from './ceremonies.ts';

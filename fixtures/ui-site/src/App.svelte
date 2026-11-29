@@ -1,13 +1,13 @@
 <script lang="ts">
-  import ConfirmDialog from '@fabricatorsltd/tasselli-sveltekit-ui/ConfirmDialog.svelte';
-  import Dialog from '@fabricatorsltd/tasselli-sveltekit-ui/Dialog.svelte';
-  import Toast from '@fabricatorsltd/tasselli-sveltekit-ui/Toast.svelte';
-  import DataTable from '@fabricatorsltd/tasselli-sveltekit-ui/DataTable.svelte';
-  import Field from '@fabricatorsltd/tasselli-sveltekit-ui/Field.svelte';
-  import Notice from '@fabricatorsltd/tasselli-sveltekit-ui/Notice.svelte';
-  import Select from '@fabricatorsltd/tasselli-sveltekit-ui/Select.svelte';
-  import UiProvider from '@fabricatorsltd/tasselli-sveltekit-ui/UiProvider.svelte';
-  import { createToaster } from '@fabricatorsltd/tasselli-sveltekit-ui/toast';
+  import ConfirmDialog from '@tasselli/sveltekit-ui/ConfirmDialog.svelte';
+  import Dialog from '@tasselli/sveltekit-ui/Dialog.svelte';
+  import Toast from '@tasselli/sveltekit-ui/Toast.svelte';
+  import DataTable from '@tasselli/sveltekit-ui/DataTable.svelte';
+  import Field from '@tasselli/sveltekit-ui/Field.svelte';
+  import Notice from '@tasselli/sveltekit-ui/Notice.svelte';
+  import Select from '@tasselli/sveltekit-ui/Select.svelte';
+  import UiProvider from '@tasselli/sveltekit-ui/UiProvider.svelte';
+  import { createToaster } from '@tasselli/sveltekit-ui/toast';
 
   const toaster = createToaster();
   const counts = $state({ plain: 0, danger: 0, skip: 0, stepUp: 0, typed: 0, retried: 0, refused: 0, failing: 0 });

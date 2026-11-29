@@ -1,5 +1,5 @@
 {
-  "name": "@fabricatorsltd/tasselli-sveltekit-seo",
+  "name": "@tasselli/sveltekit-seo",
   "version": "0.1.0",
   "description": "Route indexing policy, public-page SEO (head, structured data, sitemap, llms.txt) and crawler rules for SvelteKit products on Tasselli.",
   "license": "MPL-2.0",
@@ -11,7 +11,8 @@
     "directory": "packages/tasselli-sveltekit-seo"
   },
   "publishConfig": {
-    "registry": "https://npm.pkg.github.com"
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
   },
   "files": [
     "dist",

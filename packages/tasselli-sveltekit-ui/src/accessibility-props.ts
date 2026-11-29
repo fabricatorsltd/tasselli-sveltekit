@@ -1,6 +1,6 @@
 // The props of `<AccessibilityPanel>`, apart from `props.ts`: they name types of the presentation package, which only the
 // accessibility panel needs (an optional peer), so no other component's declarations may import it.
-import type { AccessibilityOverrides, AccessibilityOwner, AccessibilityStorage, AccountPreferences } from '@fabricatorsltd/tasselli-sveltekit-presentation/accessibility';
+import type { AccessibilityOverrides, AccessibilityOwner, AccessibilityStorage, AccountPreferences } from '@tasselli/sveltekit-presentation/accessibility';
 import type { PreferencesApplier } from './preferences.js';
 
 export interface AccessibilityPanelProps {

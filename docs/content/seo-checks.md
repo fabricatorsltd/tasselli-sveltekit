@@ -1,11 +1,11 @@
 # Check SEO, crawler rules and Core Web Vitals
 
-`@fabricatorsltd/tasselli-sveltekit-tools/seo-checks` holds the checks that prove the policy of
+`@tasselli/sveltekit-tools/seo-checks` holds the checks that prove the policy of
 [indexing](indexing.md) and the pages of [public pages](public-pages.md) on a built app. `/seo-checks/playwright`
 adds Playwright fixtures that drive Lighthouse. Both are build-time only.
 
 ```sh
-npm install --save-dev --save-exact @fabricatorsltd/tasselli-sveltekit-tools @playwright/test lighthouse@12.8.2
+npm install --save-dev --save-exact @tasselli/sveltekit-tools @playwright/test lighthouse@12.8.2
 npx playwright install chromium
 ```
 
@@ -37,8 +37,8 @@ report the real values with the [web vitals reporter](public-pages.md).
 
 ```ts
 // tests/seo.spec.ts
-import { createSiteClient, checkPublicPage, checkNoLeak, checkLighthousePublic } from '@fabricatorsltd/tasselli-sveltekit-tools/seo-checks';
-import { expect, test } from '@fabricatorsltd/tasselli-sveltekit-tools/seo-checks/playwright';
+import { createSiteClient, checkPublicPage, checkNoLeak, checkLighthousePublic } from '@tasselli/sveltekit-tools/seo-checks';
+import { expect, test } from '@tasselli/sveltekit-tools/seo-checks/playwright';
 
 const client = createSiteClient({ base: 'http://127.0.0.1:4173', host: 'app.example' });
 

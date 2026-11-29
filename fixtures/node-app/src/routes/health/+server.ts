@@ -1,5 +1,5 @@
 import { json } from '@sveltejs/kit';
-import { visibleTraceId } from '@fabricatorsltd/tasselli-sveltekit-bff/trace';
+import { visibleTraceId } from '@tasselli/sveltekit-bff/trace';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = ({ locals }) =>

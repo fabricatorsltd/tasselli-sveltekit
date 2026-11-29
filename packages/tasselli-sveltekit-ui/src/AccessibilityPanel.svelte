@@ -15,7 +15,7 @@
     type AccessibilityPreferenceKey,
     type AccessibilityPresetId,
     type EffectiveAccessibility,
-  } from '@fabricatorsltd/tasselli-sveltekit-presentation/accessibility';
+  } from '@tasselli/sveltekit-presentation/accessibility';
   import { getUiContext } from './context.js';
   import { AccessibilityEditor, type PreferencesSnapshot } from './preferences.js';
   import Button from './Button.svelte';

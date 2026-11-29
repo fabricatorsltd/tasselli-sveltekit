@@ -1,8 +1,8 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import { createClient } from '@fabricatorsltd/tasselli-sveltekit-presentation/client';
-  import EmailConfirmation from '@fabricatorsltd/tasselli-sveltekit-ui/EmailConfirmation.svelte';
-  import UiProvider from '@fabricatorsltd/tasselli-sveltekit-ui/UiProvider.svelte';
+  import { createClient } from '@tasselli/sveltekit-presentation/client';
+  import EmailConfirmation from '@tasselli/sveltekit-ui/EmailConfirmation.svelte';
+  import UiProvider from '@tasselli/sveltekit-ui/UiProvider.svelte';
 
   const client = createClient();
 </script>

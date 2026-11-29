@@ -1,8 +1,8 @@
 import { env } from 'cloudflare:workers';
-import { createBff } from '@fabricatorsltd/tasselli-sveltekit-bff';
-import { bffConfigFromBindings } from '@fabricatorsltd/tasselli-sveltekit-bff/config';
-import { memoryContextStore } from '@fabricatorsltd/tasselli-sveltekit-bff/testing';
-import { createTransport } from '@fabricatorsltd/tasselli-sveltekit-bff/transport';
+import { createBff } from '@tasselli/sveltekit-bff';
+import { bffConfigFromBindings } from '@tasselli/sveltekit-bff/config';
+import { memoryContextStore } from '@tasselli/sveltekit-bff/testing';
+import { createTransport } from '@tasselli/sveltekit-bff/transport';
 import { providers } from '../providers';
 import { fakeBackend } from './backend';
 

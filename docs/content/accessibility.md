@@ -1,6 +1,6 @@
 # Apply accessibility preferences before the first paint
 
-`@fabricatorsltd/tasselli-sveltekit-presentation/accessibility` models a person's accessibility preferences (text size,
+`@tasselli/sveltekit-presentation/accessibility` models a person's accessibility preferences (text size,
 spacing, fonts, contrast, motion, reading aids), stores them on the device, saves them to the person's account through a
 port, and puts them on `<html>` twice: in the first HTML the server answers, and live in the browser. `/prefs` holds
 small per-device UI preferences. Both subpaths are isomorphic and Workers-safe; the applier and the storage helpers run
@@ -46,8 +46,8 @@ preferences: no flash of the default presentation, no reflow after hydration.
 
 ```ts
 // src/hooks.server.ts
-import { createHandle } from '@fabricatorsltd/tasselli-sveltekit-bff/hooks';
-import { accessibilityMarkup, type AccessibilityTheme } from '@fabricatorsltd/tasselli-sveltekit-presentation/accessibility';
+import { createHandle } from '@tasselli/sveltekit-bff/hooks';
+import { accessibilityMarkup, type AccessibilityTheme } from '@tasselli/sveltekit-presentation/accessibility';
 
 const theme: AccessibilityTheme = {
   fonts: {
@@ -137,7 +137,7 @@ import {
   AccessibilityApplier,
   createAccessibilityStorage,
   resolveAccessibilityHydration,
-} from '@fabricatorsltd/tasselli-sveltekit-presentation/accessibility';
+} from '@tasselli/sveltekit-presentation/accessibility';
 
 // `data` is the root layout's data: `account` is the record the server read (its overrides are what
 // accessibilityMarkup rendered), `owner` is the signed-in person; both are absent when signed out.
@@ -185,13 +185,13 @@ is already saved.
 Without a port, preferences stay on the device. With one, the product implements two functions against its own API:
 
 ```ts
-import { AppRequestError } from '@fabricatorsltd/tasselli-sveltekit-presentation/client';
+import { AppRequestError } from '@tasselli/sveltekit-presentation/client';
 import {
   AccountPreferencesError,
   readAccountPreferences,
   writeAccountPreferences,
   type AccountPreferences,
-} from '@fabricatorsltd/tasselli-sveltekit-presentation/accessibility';
+} from '@tasselli/sveltekit-presentation/accessibility';
 
 const port: AccountPreferences = {
   read: () => client.get('/api/accessibility'), // { record, pending? }
@@ -250,7 +250,7 @@ and a company, outermost first). Nothing here persists; the product injects its 
 ## Per-device UI preferences: `/prefs`
 
 ```ts
-import { clearUserPrefs, definePref, readPref, writePref } from '@fabricatorsltd/tasselli-sveltekit-presentation/prefs';
+import { clearUserPrefs, definePref, readPref, writePref } from '@tasselli/sveltekit-presentation/prefs';
 
 const density = definePref<'compact' | 'roomy'>({
   name: 'table-density',

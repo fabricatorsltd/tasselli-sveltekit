@@ -1,12 +1,12 @@
 # Harden the development server
 
-Two build-time helpers from `@fabricatorsltd/tasselli-sveltekit-tools`, for `vite dev` and local scripts.
+Two build-time helpers from `@tasselli/sveltekit-tools`, for `vite dev` and local scripts.
 
 ## hardenDevServer
 
 ```ts
 // vite.config.ts
-import { hardenDevServer } from '@fabricatorsltd/tasselli-sveltekit-tools';
+import { hardenDevServer } from '@tasselli/sveltekit-tools';
 
 export default defineConfig({ plugins: [hardenDevServer(), sveltekit({ adapter: adapter() })] });
 ```
@@ -27,7 +27,7 @@ a Vite restart cannot turn it off. `redactQuery(text)` applies the same rule to 
 ```ts
 // scripts/dev.mjs
 import { createServer } from 'vite';
-import { acquireInstance } from '@fabricatorsltd/tasselli-sveltekit-tools';
+import { acquireInstance } from '@tasselli/sveltekit-tools';
 
 const release = await acquireInstance('.dev-state'); // throws when another process owns the directory
 const server = await createServer({ configFile: 'vite.config.ts' });

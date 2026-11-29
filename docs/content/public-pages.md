@@ -3,11 +3,11 @@
 A product with public pages (marketing, documentation, a public catalog) declares them in the route table. The
 Kit then gives them a locale prefix, translated slugs, canonical and `hreflang` tags, structured data, a sitemap,
 crawler rules and `llms.txt`, and keeps them free of cookies and private data. Everything undeclared stays
-private. Package: `@fabricatorsltd/tasselli-sveltekit-seo`; the policy itself is in [indexing](indexing.md), the
+private. Package: `@tasselli/sveltekit-seo`; the policy itself is in [indexing](indexing.md), the
 tests in [SEO checks](seo-checks.md).
 
 ```sh
-npm install --save-exact @fabricatorsltd/tasselli-sveltekit-seo@0.1.0 @fabricatorsltd/tasselli-sveltekit-bff@0.1.0
+npm install --save-exact @tasselli/sveltekit-seo@0.1.0 @tasselli/sveltekit-bff@0.1.0
 npm install --save-exact web-vitals   # only with the field metrics reporter
 ```
 
@@ -17,7 +17,7 @@ npm install --save-exact web-vitals   # only with the field metrics reporter
 
 ```ts
 // src/lib/routes.ts
-import { defineRoutes } from '@fabricatorsltd/tasselli-sveltekit-seo/policy';
+import { defineRoutes } from '@tasselli/sveltekit-seo/policy';
 import * as m from './paraglide/messages.js';
 
 export const routes = defineRoutes({
@@ -80,7 +80,7 @@ Keep `src/routes/(public)/pricing/+page.svelte` untranslated and map the localiz
 
 ```ts
 // src/hooks.ts
-import { reroute as rerouteLocalized } from '@fabricatorsltd/tasselli-sveltekit-seo/policy';
+import { reroute as rerouteLocalized } from '@tasselli/sveltekit-seo/policy';
 import { routes } from './lib/routes';
 
 export const reroute = rerouteLocalized(routes); // /de/preise and the alias /de/preisliste to /pricing, /de to /
@@ -157,14 +157,14 @@ the text part comes from message functions called with the page's locale.
 
 ```ts
 // src/routes/(public)/+layout.server.ts
-import { seo } from '@fabricatorsltd/tasselli-sveltekit-seo/head';
+import { seo } from '@tasselli/sveltekit-seo/head';
 
 export const load = (event) => ({ seo: seo(routes, event, { origin: config(event).publicOrigin }) });
 ```
 
 ```svelte
 <script>
-  import Seo from '@fabricatorsltd/tasselli-sveltekit-seo/Seo.svelte';
+  import Seo from '@tasselli/sveltekit-seo/Seo.svelte';
   import * as m from '$lib/paraglide/messages.js';
 </script>
 
@@ -198,7 +198,7 @@ not use Svelte. `<Seo>` needs `@sveltejs/kit` and `svelte` (optional peers) beca
 ## Structured data
 
 ```ts
-import { organization, website, breadcrumbList, article, product, faqPage, softwareApplication } from '@fabricatorsltd/tasselli-sveltekit-seo/schema';
+import { organization, website, breadcrumbList, article, product, faqPage, softwareApplication } from '@tasselli/sveltekit-seo/schema';
 
 const graph = [organization({ name: 'Acme', url: 'https://acme.example' }), breadcrumbList([{ name: 'Home', url: 'https://acme.example/en' }, { name: 'Pricing' }])];
 ```
@@ -272,8 +272,8 @@ origin)` returns the `link rel="alternate" type="text/markdown"` attributes of a
 // src/routes/(public)/+layout.svelte
 import { onMount } from 'svelte';
 import { page } from '$app/state';
-import { routePolicy } from '@fabricatorsltd/tasselli-sveltekit-seo/policy';
-import { reportWebVitals } from '@fabricatorsltd/tasselli-sveltekit-seo/vitals';
+import { routePolicy } from '@tasselli/sveltekit-seo/policy';
+import { reportWebVitals } from '@tasselli/sveltekit-seo/vitals';
 
 const isPublic = () => routePolicy(routes, { url: page.url, route: page.route }).visibility === 'public';
 onMount(() => void reportWebVitals({ endpoint: '/api/vitals', sampleRate: 0.25, include: isPublic }));

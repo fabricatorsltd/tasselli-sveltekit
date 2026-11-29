@@ -1,5 +1,5 @@
 import type { RequestEvent } from '@sveltejs/kit';
-import { chosenLocale } from '@fabricatorsltd/tasselli-sveltekit-presentation/locale';
+import { chosenLocale } from '@tasselli/sveltekit-presentation/locale';
 import { AppError } from './internal/app-error.ts';
 import type { BffConfig, BffSettings } from './internal/settings.ts';
 import type { Send, Upstream } from './internal/send.ts';

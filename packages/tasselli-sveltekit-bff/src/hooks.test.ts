@@ -1,5 +1,5 @@
 import type { RequestEvent } from '@sveltejs/kit';
-import { defineRoutes } from '@fabricatorsltd/tasselli-sveltekit-seo/policy';
+import { defineRoutes } from '@tasselli/sveltekit-seo/policy';
 import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
 import { adoptAccountPresentation, createHandle, createHandleError, securityHeaders, type HandleLocals, type HandleOptions } from './hooks.ts';

@@ -1,5 +1,5 @@
 import { json } from '@sveltejs/kit';
-import { errorResponse } from '@fabricatorsltd/tasselli-sveltekit-bff/transport';
+import { errorResponse } from '@tasselli/sveltekit-bff/transport';
 import { transport } from '../../../../lib/server/bff';
 import type { RequestHandler } from './$types';
 

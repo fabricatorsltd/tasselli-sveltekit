@@ -1,4 +1,4 @@
-import { defineRoutes } from '@fabricatorsltd/tasselli-sveltekit-seo/policy';
+import { defineRoutes } from '@tasselli/sveltekit-seo/policy';
 import { m } from './messages';
 
 export const locales = ['en', 'de'] as const;

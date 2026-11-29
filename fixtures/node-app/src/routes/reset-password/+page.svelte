@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { createClient } from '@fabricatorsltd/tasselli-sveltekit-presentation/client';
-  import LinkPassword from '@fabricatorsltd/tasselli-sveltekit-ui/LinkPassword.svelte';
-  import UiProvider from '@fabricatorsltd/tasselli-sveltekit-ui/UiProvider.svelte';
+  import { createClient } from '@tasselli/sveltekit-presentation/client';
+  import LinkPassword from '@tasselli/sveltekit-ui/LinkPassword.svelte';
+  import UiProvider from '@tasselli/sveltekit-ui/UiProvider.svelte';
 
   const client = createClient();
 </script>

@@ -1,4 +1,4 @@
-# @fabricatorsltd/tasselli-sveltekit-seo
+# @tasselli/sveltekit-seo
 
 Route indexing policy, public-page SEO and crawler rules for SvelteKit products. Isomorphic and Workers-safe; depends
 on no other Kit package.

@@ -1,5 +1,5 @@
 import { json } from '@sveltejs/kit';
-import { visibleTraceId } from '@fabricatorsltd/tasselli-sveltekit-bff/trace';
+import { visibleTraceId } from '@tasselli/sveltekit-bff/trace';
 import { bff } from '../../lib/server/bff';
 import type { RequestHandler } from './$types';
 

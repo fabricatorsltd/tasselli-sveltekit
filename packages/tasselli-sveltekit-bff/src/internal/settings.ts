@@ -3,7 +3,7 @@ import { AppError } from './app-error.ts';
 import {
   presentationSettingsIssues,
   type PresentationSettings,
-} from '@fabricatorsltd/tasselli-sveltekit-presentation/presentation';
+} from '@tasselli/sveltekit-presentation/presentation';
 
 /** Settings for the sealed context store; present only when the host uses `sealedContext()`. */
 export interface BffStoreSettings {

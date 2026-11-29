@@ -1,7 +1,7 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import { article, breadcrumbList } from '@fabricatorsltd/tasselli-sveltekit-seo/schema';
-  import Seo from '@fabricatorsltd/tasselli-sveltekit-seo/Seo.svelte';
+  import { article, breadcrumbList } from '@tasselli/sveltekit-seo/schema';
+  import Seo from '@tasselli/sveltekit-seo/Seo.svelte';
   import { posts } from '../../../../lib/content';
   import { m } from '../../../../lib/messages';
   import type { PageProps } from './$types';

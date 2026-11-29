@@ -1,14 +1,14 @@
 <script lang="ts">
   // The ceremony components against the real presentation client; the spec answers the `/api` calls it makes
   // (page.route), so the wire shapes are the BFF's. `?scene=` picks what the page shows.
-  import { createClient } from '@fabricatorsltd/tasselli-sveltekit-presentation/client';
-  import AuthFlow from '@fabricatorsltd/tasselli-sveltekit-ui/AuthFlow.svelte';
-  import ConfirmDialog from '@fabricatorsltd/tasselli-sveltekit-ui/ConfirmDialog.svelte';
-  import EmailConfirmation from '@fabricatorsltd/tasselli-sveltekit-ui/EmailConfirmation.svelte';
-  import LinkPassword from '@fabricatorsltd/tasselli-sveltekit-ui/LinkPassword.svelte';
-  import SecurityPanel from '@fabricatorsltd/tasselli-sveltekit-ui/SecurityPanel.svelte';
-  import StepUpDialog from '@fabricatorsltd/tasselli-sveltekit-ui/StepUpDialog.svelte';
-  import UiProvider from '@fabricatorsltd/tasselli-sveltekit-ui/UiProvider.svelte';
+  import { createClient } from '@tasselli/sveltekit-presentation/client';
+  import AuthFlow from '@tasselli/sveltekit-ui/AuthFlow.svelte';
+  import ConfirmDialog from '@tasselli/sveltekit-ui/ConfirmDialog.svelte';
+  import EmailConfirmation from '@tasselli/sveltekit-ui/EmailConfirmation.svelte';
+  import LinkPassword from '@tasselli/sveltekit-ui/LinkPassword.svelte';
+  import SecurityPanel from '@tasselli/sveltekit-ui/SecurityPanel.svelte';
+  import StepUpDialog from '@tasselli/sveltekit-ui/StepUpDialog.svelte';
+  import UiProvider from '@tasselli/sveltekit-ui/UiProvider.svelte';
 
   const scene = new URLSearchParams(location.search).get('scene') ?? 'stepup';
   const client = createClient();

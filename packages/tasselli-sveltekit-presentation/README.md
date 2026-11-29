@@ -1,4 +1,4 @@
-# @fabricatorsltd/tasselli-sveltekit-presentation
+# @tasselli/sveltekit-presentation
 
 Isomorphic time and locale helpers, request presentation resolution, accessibility preferences, per-device preference
 helpers and browser helpers for calls to the BFF. Every subpath is Workers-safe.
@@ -12,7 +12,7 @@ host lists them; the first allowed value wins, separately for locale and zone. T
 value, so it can be forwarded to Tasselli as `x-locale` and `x-timezone`.
 
 ```ts
-import { presentationFor } from '@fabricatorsltd/tasselli-sveltekit-presentation/presentation';
+import { presentationFor } from '@tasselli/sveltekit-presentation/presentation';
 
 const settings = { locales: ['en', 'de'], baseLocale: 'en', defaultTimeZone: 'UTC' }; // reuse one object
 
@@ -36,7 +36,7 @@ reads it from the source registered with `usePresentation`, which on the server 
 
 ```ts
 import { getRequestEvent } from '$app/server';
-import { usePresentation } from '@fabricatorsltd/tasselli-sveltekit-presentation/time';
+import { usePresentation } from '@tasselli/sveltekit-presentation/time';
 
 usePresentation(() => getRequestEvent().locals.presentation);
 ```
@@ -65,7 +65,7 @@ keeps `<html>` current in the browser, and `accessibilityMarkup` for the server,
 the preferences. The Kit names no font, color or brand: the product passes a theme of resolved CSS values.
 
 ```ts
-import { accessibilityMarkup } from '@fabricatorsltd/tasselli-sveltekit-presentation/accessibility';
+import { accessibilityMarkup } from '@tasselli/sveltekit-presentation/accessibility';
 
 // In the server handle's pageMarkup: attributes for <html> and the head markup of this request's preferences.
 const { attributes, head, colors } = accessibilityMarkup(overrides, theme);

@@ -1,7 +1,7 @@
 import { join } from 'node:path';
-import { aiAgents, defaultAiCrawlers } from '@fabricatorsltd/tasselli-sveltekit-seo/robots';
-import { llmsPaths } from '@fabricatorsltd/tasselli-sveltekit-seo/llms';
-import { localizedPath, routePolicy, slugMapCheck } from '@fabricatorsltd/tasselli-sveltekit-seo/policy';
+import { aiAgents, defaultAiCrawlers } from '@tasselli/sveltekit-seo/robots';
+import { llmsPaths } from '@tasselli/sveltekit-seo/llms';
+import { localizedPath, routePolicy, slugMapCheck } from '@tasselli/sveltekit-seo/policy';
 import {
   budgets,
   checkHreflangReciprocity,
@@ -22,8 +22,8 @@ import {
   parsePage,
   parseSitemap,
   type SiteResponse,
-} from '@fabricatorsltd/tasselli-sveltekit-tools/seo-checks';
-import { expect, lighthouseAvailable, test } from '@fabricatorsltd/tasselli-sveltekit-tools/seo-checks/playwright';
+} from '@tasselli/sveltekit-tools/seo-checks';
+import { expect, lighthouseAvailable, test } from '@tasselli/sveltekit-tools/seo-checks/playwright';
 import { aiCrawlers, locales, privatePaths, routes } from '../src/lib/routes';
 
 const port = Number(process.env.FIXTURE_PORT ?? 41731);

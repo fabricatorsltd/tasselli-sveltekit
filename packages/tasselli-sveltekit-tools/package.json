@@ -1,5 +1,5 @@
 {
-  "name": "@fabricatorsltd/tasselli-sveltekit-tools",
+  "name": "@tasselli/sveltekit-tools",
   "version": "0.1.0",
   "description": "Build-time tools for SvelteKit products on Tasselli: message catalog checks, the catalog text guard and SEO checks.",
   "license": "MPL-2.0",
@@ -11,7 +11,8 @@
     "directory": "packages/tasselli-sveltekit-tools"
   },
   "publishConfig": {
-    "registry": "https://npm.pkg.github.com"
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
   },
   "files": [
     "dist",

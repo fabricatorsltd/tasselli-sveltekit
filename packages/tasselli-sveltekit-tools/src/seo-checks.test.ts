@@ -1,6 +1,6 @@
-import { aiAgents, defaultAiCrawlers, robotsTxt } from '@fabricatorsltd/tasselli-sveltekit-seo/robots';
-import { alternates, defineRoutes, localizedPath, matchPublicPath, publicRedirect, reroute, routePolicy } from '@fabricatorsltd/tasselli-sveltekit-seo/policy';
-import { sitemapHandler } from '@fabricatorsltd/tasselli-sveltekit-seo/sitemap';
+import { aiAgents, defaultAiCrawlers, robotsTxt } from '@tasselli/sveltekit-seo/robots';
+import { alternates, defineRoutes, localizedPath, matchPublicPath, publicRedirect, reroute, routePolicy } from '@tasselli/sveltekit-seo/policy';
+import { sitemapHandler } from '@tasselli/sveltekit-seo/sitemap';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

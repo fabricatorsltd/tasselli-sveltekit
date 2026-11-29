@@ -1,8 +1,8 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import { localizedPath } from '@fabricatorsltd/tasselli-sveltekit-seo/head';
-  import { routePolicy } from '@fabricatorsltd/tasselli-sveltekit-seo/policy';
-  import { reportWebVitals } from '@fabricatorsltd/tasselli-sveltekit-seo/vitals';
+  import { localizedPath } from '@tasselli/sveltekit-seo/head';
+  import { routePolicy } from '@tasselli/sveltekit-seo/policy';
+  import { reportWebVitals } from '@tasselli/sveltekit-seo/vitals';
   import { onMount } from 'svelte';
   import { m } from '../../lib/messages';
   import { routes } from '../../lib/routes';

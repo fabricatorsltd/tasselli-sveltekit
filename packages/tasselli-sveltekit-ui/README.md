@@ -1,4 +1,4 @@
-# @fabricatorsltd/tasselli-sveltekit-ui
+# @tasselli/sveltekit-ui
 
 Customizable Svelte 5 primitives and ceremony screens for SvelteKit products: `Dialog`, `ConfirmDialog` (with Shift to
 skip and a step-up hook), `Field`, `DataTable`, `Toast`, `Select` and `Notice`, and on the BFF ceremonies `StepUpDialog`,
@@ -18,6 +18,6 @@ https://github.com/fabricatorsltd/tasselli-sveltekit/blob/main/docs/content/cere
   codecs), `/stepup` (the step-up operations), `/preferences` (`AccessibilityEditor`), `/link` (`captureLinkToken`, `takeLinkToken`),
   `/theme.css`.
 
-Peer dependencies: `svelte` ^5.57.3, and optionally `@fabricatorsltd/tasselli-sveltekit-presentation` (needed only by
+Peer dependencies: `svelte` ^5.57.3, and optionally `@tasselli/sveltekit-presentation` (needed only by
 `/AccessibilityPanel.svelte` and `/preferences`). The ceremony screens call a presentation client structurally and ship no
 QR encoder.

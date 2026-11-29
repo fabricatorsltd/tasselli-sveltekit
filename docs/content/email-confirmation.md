@@ -26,13 +26,13 @@ Tasselli 0.29.0. A link that also sets a password (a reset, or a registration fi
 
 | Part | Where | What it does |
 | --- | --- | --- |
-| `emailConfirmation({ path, token?, password?, answer? })` | `@fabricatorsltd/tasselli-sveltekit-bff/ceremonies` | The ceremony entry: an anonymous POST of `{ token }` (at most 512 characters) to the product route `path`, with `refusal: 'Authentication.InvalidProof'`. `token` is the strict shape (a `RegExp`); a token that fails it reads like any refused one and is never sent. `password` names a password field sent with it ([password links](password-links.md)). `answer` lists the success members the browser may see; none by default, and none for a 204 |
+| `emailConfirmation({ path, token?, password?, answer? })` | `@tasselli/sveltekit-bff/ceremonies` | The ceremony entry: an anonymous POST of `{ token }` (at most 512 characters) to the product route `path`, with `refusal: 'Authentication.InvalidProof'`. `token` is the strict shape (a `RegExp`); a token that fails it reads like any refused one and is never sent. `password` names a password field sent with it ([password links](password-links.md)). `answer` lists the success members the browser may see; none by default, and none for a 204 |
 | `emailConfirmationOperation` | same | `'/email-confirmation/complete'`, the operation path the component calls by default |
-| `linkPageHeaders` | `@fabricatorsltd/tasselli-sveltekit-bff/links` (also exported by `/ceremonies`) | `Referrer-Policy: no-referrer`, `Cache-Control: private, no-store`, `X-Robots-Tag: noindex` for the page's `load` |
+| `linkPageHeaders` | `@tasselli/sveltekit-bff/links` (also exported by `/ceremonies`) | `Referrer-Policy: no-referrer`, `Cache-Control: private, no-store`, `X-Robots-Tag: noindex` for the page's `load` |
 | `tasselliLinkToken`, `base64UrlToken(length)` | same | The canonical shape of a Tasselli one-time intent token; a base64url token of a fixed length (43 for 32 random bytes) |
 | `buildLink(settings, path, token, { parameter? })` | same | The absolute link for a mail: `config(event).publicOrigin`, a local path and the token in the fragment. Throws for anything else |
-| `EmailConfirmation` | `@fabricatorsltd/tasselli-sveltekit-ui/EmailConfirmation.svelte` | The page: intake, the button, the outcome, a `<noscript>` message, `<meta name="referrer" content="no-referrer">`. See [the ceremony screens](ceremonies-ui.md#emailconfirmation) |
-| `captureLinkToken({ paths, name? })`, `takeLinkToken(name?)` | `@fabricatorsltd/tasselli-sveltekit-ui/link` | Take the token from the fragment at client boot, and hand it to the page once |
+| `EmailConfirmation` | `@tasselli/sveltekit-ui/EmailConfirmation.svelte` | The page: intake, the button, the outcome, a `<noscript>` message, `<meta name="referrer" content="no-referrer">`. See [the ceremony screens](ceremonies-ui.md#emailconfirmation) |
+| `captureLinkToken({ paths, name? })`, `takeLinkToken(name?)` | `@tasselli/sveltekit-ui/link` | Take the token from the fragment at client boot, and hand it to the page once |
 
 `/links` imports nothing, so a universal `load` can use it without pulling the BFF into the browser bundle.
 
@@ -122,8 +122,8 @@ record Confirmation(string? Token);
 
 ```ts
 // src/lib/server/bff.ts
-import { ceremonyTable, emailConfirmation, emailConfirmationOperation } from '@fabricatorsltd/tasselli-sveltekit-bff/ceremonies';
-import { tasselliLinkToken } from '@fabricatorsltd/tasselli-sveltekit-bff/links';
+import { ceremonyTable, emailConfirmation, emailConfirmationOperation } from '@tasselli/sveltekit-bff/ceremonies';
+import { tasselliLinkToken } from '@tasselli/sveltekit-bff/links';
 
 export const bff = createBff({
   // ...
@@ -135,7 +135,7 @@ export const bff = createBff({
 
 ```ts
 // src/routes/api/email-confirmation/complete/+server.ts
-import { emailConfirmationOperation } from '@fabricatorsltd/tasselli-sveltekit-bff/ceremonies';
+import { emailConfirmationOperation } from '@tasselli/sveltekit-bff/ceremonies';
 import { bff } from '$lib/server/bff';
 
 export const POST = bff.operation(emailConfirmationOperation);
@@ -149,7 +149,7 @@ no backend. For a token of another shape, pass its pattern instead (`base64UrlTo
 ```ts
 // src/hooks.client.ts
 import { base } from '$app/paths';
-import { captureLinkToken } from '@fabricatorsltd/tasselli-sveltekit-ui/link';
+import { captureLinkToken } from '@tasselli/sveltekit-ui/link';
 
 // SvelteKit awaits init before the router reads the address: page.url never holds the token.
 export const init = () => captureLinkToken({ paths: [`${base}/confirm-email`] });
@@ -162,7 +162,7 @@ component then takes the token when it mounts.
 
 ```ts
 // src/routes/confirm-email/+page.server.ts
-import { linkPageHeaders } from '@fabricatorsltd/tasselli-sveltekit-bff/links';
+import { linkPageHeaders } from '@tasselli/sveltekit-bff/links';
 
 export const load = ({ setHeaders }) => {
   setHeaders(linkPageHeaders);
@@ -172,8 +172,8 @@ export const load = ({ setHeaders }) => {
 ```svelte
 <!-- src/routes/confirm-email/+page.svelte -->
 <script lang="ts">
-  import { tasselliLinkToken } from '@fabricatorsltd/tasselli-sveltekit-bff/links';
-  import EmailConfirmation from '@fabricatorsltd/tasselli-sveltekit-ui/EmailConfirmation.svelte';
+  import { tasselliLinkToken } from '@tasselli/sveltekit-bff/links';
+  import EmailConfirmation from '@tasselli/sveltekit-ui/EmailConfirmation.svelte';
 </script>
 
 <EmailConfirmation validateToken={(token) => tasselliLinkToken.test(token)}>
@@ -198,7 +198,7 @@ over `setHeaders`. The component's `<meta name="referrer">` applies whatever the
 The template is the product's. Build the link from the configured origin, never from the request:
 
 ```ts
-import { buildLink } from '@fabricatorsltd/tasselli-sveltekit-bff/links';
+import { buildLink } from '@tasselli/sveltekit-bff/links';
 
 const link = buildLink(config(event), '/confirm-email', token); // https://app.example/confirm-email#token=...
 ```

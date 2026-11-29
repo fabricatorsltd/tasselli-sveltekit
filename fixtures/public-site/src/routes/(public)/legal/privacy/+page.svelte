@@ -1,6 +1,6 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import Seo from '@fabricatorsltd/tasselli-sveltekit-seo/Seo.svelte';
+  import Seo from '@tasselli/sveltekit-seo/Seo.svelte';
   import { m } from '../../../../lib/messages';
 
   const locale = $derived(page.data.seo.locale as string);

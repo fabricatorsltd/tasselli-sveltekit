@@ -3,8 +3,8 @@
 // `value.sharedSecret`, the state after a login) is asserted on the BFF's own answers, so a wrong member name here
 // is a failing test, not a screen that silently shows nothing. The backend is a fake that answers Tasselli 0.29.0
 // shapes (`/testing`), as the contract test's real host does.
-import { createBff } from '@fabricatorsltd/tasselli-sveltekit-bff';
-import { defineBffConfig } from '@fabricatorsltd/tasselli-sveltekit-bff/config';
+import { createBff } from '@tasselli/sveltekit-bff';
+import { defineBffConfig } from '@tasselli/sveltekit-bff/config';
 import {
   fakeSend,
   tasselliAuthenticationState,
@@ -18,8 +18,8 @@ import {
   tasselliSuccessResponse,
   memoryContextStore,
   requestEvent,
-} from '@fabricatorsltd/tasselli-sveltekit-bff/testing';
-import { createClient } from '@fabricatorsltd/tasselli-sveltekit-presentation/client';
+} from '@tasselli/sveltekit-bff/testing';
+import { createClient } from '@tasselli/sveltekit-presentation/client';
 import type { RequestHandler } from '@sveltejs/kit';
 import { afterEach, assert, describe, test } from 'vitest';
 import type { CeremonyClient } from './ceremony.js';

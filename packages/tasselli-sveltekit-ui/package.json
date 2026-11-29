@@ -1,5 +1,5 @@
 {
-  "name": "@fabricatorsltd/tasselli-sveltekit-ui",
+  "name": "@tasselli/sveltekit-ui",
   "version": "0.1.0",
   "description": "Customizable Svelte 5 primitives and ceremony screens for SvelteKit products on Tasselli: dialog, confirmation, field, table, toast, select, notice, step-up, sign-in, email confirmation, password link, security and accessibility panels.",
   "license": "MPL-2.0",
@@ -14,7 +14,8 @@
     "directory": "packages/tasselli-sveltekit-ui"
   },
   "publishConfig": {
-    "registry": "https://npm.pkg.github.com"
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
   },
   "files": [
     "dist",
@@ -181,11 +182,11 @@
     "check": "svelte-check --tsconfig ./tsconfig.json"
   },
   "peerDependencies": {
-    "@fabricatorsltd/tasselli-sveltekit-presentation": "0.1.0",
+    "@tasselli/sveltekit-presentation": "0.1.0",
     "svelte": "^5.57.3"
   },
   "peerDependenciesMeta": {
-    "@fabricatorsltd/tasselli-sveltekit-presentation": {
+    "@tasselli/sveltekit-presentation": {
       "optional": true
     }
   }

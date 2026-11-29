@@ -1,20 +1,20 @@
 # Keep private pages out of search and AI answers
 
-`@fabricatorsltd/tasselli-sveltekit-seo` makes indexing a declared policy per route. Every route is private unless the
+`@tasselli/sveltekit-seo` makes indexing a declared policy per route. Every route is private unless the
 product declares it public. Private responses carry `X-Robots-Tag: noindex, nofollow` and HTML pages the matching
 meta tag; `robots.txt` disallows only the API. A product with public pages adds a locale prefix, translated slugs,
 head metadata, structured data, a sitemap and `llms.txt` ([public pages](public-pages.md)) and checks all of it on a
 built app ([SEO checks](seo-checks.md)). The package is isomorphic, Workers-safe and depends on no other Kit package.
 
 ```sh
-npm install --save-exact @fabricatorsltd/tasselli-sveltekit-seo@0.1.0
+npm install --save-exact @tasselli/sveltekit-seo@0.1.0
 ```
 
 ## Declare the policy: `/policy`
 
 ```ts
 // src/lib/routes.ts
-import { defineRoutes } from '@fabricatorsltd/tasselli-sveltekit-seo/policy';
+import { defineRoutes } from '@tasselli/sveltekit-seo/policy';
 
 export const routes = defineRoutes(); // a product with only signed-in pages: everything private
 
@@ -56,7 +56,7 @@ invalid configuration:
 
 ```ts
 // src/hooks.server.ts
-import { robotsHeaders, robotsMeta, routePolicy } from '@fabricatorsltd/tasselli-sveltekit-seo/policy';
+import { robotsHeaders, robotsMeta, routePolicy } from '@tasselli/sveltekit-seo/policy';
 import { routes } from './lib/routes';
 
 export const handle: Handle = async ({ event, resolve }) => {
@@ -84,7 +84,7 @@ sees its `noindex` and can still index the bare URL.
 
 ```ts
 // src/routes/robots.txt/+server.ts
-import { robotsHandler } from '@fabricatorsltd/tasselli-sveltekit-seo/robots';
+import { robotsHandler } from '@tasselli/sveltekit-seo/robots';
 import { routes } from '../../lib/routes';
 
 export const GET = robotsHandler({ routes, sitemap: 'https://app.example/sitemap.xml' });

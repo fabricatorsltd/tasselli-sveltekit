@@ -1,4 +1,4 @@
-# @fabricatorsltd/tasselli-sveltekit-bff
+# @tasselli/sveltekit-bff
 
 Runtime-neutral server core for SvelteKit BFF products on Tasselli. This prerelease ships the
 configuration, trace, transport, providers, request input, hooks and testing subpaths; the sealed context, session,
@@ -14,12 +14,12 @@ on every request; its `issues` name the variables and never echo values, for the
 
 ```ts
 // Node
-import { bffConfigFromEnv } from '@fabricatorsltd/tasselli-sveltekit-bff/config/node';
+import { bffConfigFromEnv } from '@tasselli/sveltekit-bff/config/node';
 export const config = bffConfigFromEnv({ envPrefix: 'APP_', defaults: { locales: ['en', 'de'], baseLocale: 'en' } });
 
 // Cloudflare Workers (SvelteKit 3 has no event.platform there; bindings come from cloudflare:workers)
 import { env } from 'cloudflare:workers';
-import { bffConfigFromBindings } from '@fabricatorsltd/tasselli-sveltekit-bff/config';
+import { bffConfigFromBindings } from '@tasselli/sveltekit-bff/config';
 export const config = bffConfigFromBindings({ envPrefix: 'APP_', bindings: () => env });
 ```
 

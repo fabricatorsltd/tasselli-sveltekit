@@ -1,4 +1,4 @@
-import type { HandleLocals } from '@fabricatorsltd/tasselli-sveltekit-bff/hooks';
+import type { HandleLocals } from '@tasselli/sveltekit-bff/hooks';
 
 declare global {
   namespace App {
