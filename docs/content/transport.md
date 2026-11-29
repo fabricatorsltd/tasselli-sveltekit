@@ -33,7 +33,7 @@ export const transport = createTransport({
 | `presentation(event, settings)` | the chosen language and the resolved zone | What to send as `x-locale` and `x-timezone` |
 | `timeoutMs` | 30000 | After it, 503 `Bff.BackendUnavailable` |
 
-A route matcher is `{ method, path, query?, idempotent?, bodyless?, redirect? }`. `path` and `query` must be anchored (`^...$`),
+A route matcher is `{ method, path, query?, idempotent?, bodyless?, redirect?, conditional? }`. `path` and `query` must be anchored (`^...$`),
 or `createTransport` throws. Without `query`, a request with a query string is rejected. Methods are `GET`, `POST`,
 `PUT`, `PATCH` and `DELETE`.
 
@@ -68,6 +68,17 @@ Redirects are never followed (`redirect: 'manual'`). A 3xx answer fails closed w
 unless its route is marked `redirect: true`; then the result carries the status and the raw `Location` in
 `location` (null on any other answer). Validate it before use: it is the backend's word, and the ceremonies accept
 one only from an OIDC begin route (checked against the provider's hosts) and an OIDC callback (a local path).
+Conditional reads are per route. A GET route marked `conditional: true` takes `ifNoneMatch`, one entity tag the
+caller holds (`"..."` or `W/"..."`, at most 200 visible characters), sent as `If-None-Match`; `session.call(event,
+context, path, { ifNoneMatch })` passes it through. A bodyless 304 to that call reaches the caller as `status: 304`
+and `data: null`, so it keeps its prior copy; the answer's well-formed `ETag` is in `etag` (null on other routes or
+when malformed). A validator for a route that does not declare it fails with 503 `Bff.InvalidConfiguration` and sends
+nothing; a malformed one answers 400 `Bff.InvalidInput`. A 304 to a call that sent no validator, a 304 with a body
+and a 304 on any other route answer 502 `Bff.InvalidBackendResponse`. Neither strategies nor `extraHeaders` may set
+`If-None-Match`, `If-Match` or the other conditional headers. The tag is the backend's: key what you hold by route,
+locale and app version, so a catalog of one language or release is never revalidated with another's tag. Write
+preconditions (`If-Match`) are not offered.
+
 A GET with a body throws `TypeError` before anything is sent. A JSON `body` is serialized; `rawBody` is sent as is with `contentType`. An
 `idempotencyKey` (16 to 128 characters of `A-Z a-z 0-9 _ -`) is sent only to routes marked `idempotent`.
 
@@ -105,7 +116,7 @@ Failures throw `AppError` (`code`, `status`, `source`, `retryAfterSeconds`, `par
 | Malformed idempotency key | `Bff.InvalidRequest`, 400 |
 | Backend error answer | the envelope's `error.code` (or a product's top-level `code`), the backend status, `source: 'backend'`; a `Bff.*` code is never taken from the backend |
 | Backend error answer without a usable code | `Backend.RateLimited` for 429, `Backend.RequestFailed` otherwise |
-| Malformed JSON, a malformed resolved zone, a resolved locale that is neither an allowed locale nor a region of one, or a redirect on a route not marked `redirect` | `Bff.InvalidBackendResponse`, 502 |
+| Malformed JSON, a malformed resolved zone, a resolved locale that is neither an allowed locale nor a region of one, a redirect on a route not marked `redirect`, or a 304 that is not the answer to this call's validator | `Bff.InvalidBackendResponse`, 502 |
 | Network failure, or a timeout before the answer or its body completes | `Bff.BackendUnavailable`, 503 |
 
 A backend error adopts the backend trace id (`X-Tasselli-TraceId`, else the body `traceId`), so the visible id

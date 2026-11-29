@@ -231,6 +231,11 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   timeZone })` let the account language found during loads decide the same SSR render (`lang`, zone placeholder,
   `Content-Language`, `x-resolved-*`); the session's state read adopts `preferredLocale` by itself. Private routes
   only; off by default. `HandleLocals` gains `adoptPresentation`.
+- `/transport`: route-scoped conditional reads. `RouteMatcher.conditional`, `UpstreamOptions.ifNoneMatch` (one
+  validated entity tag) and `session.call(..., { ifNoneMatch })` send `If-None-Match`; a bodyless 304 to that call
+  answers `status: 304` with no data, and `UpstreamResult.etag` reports a well-formed ETag. A validator elsewhere
+  answers 503 `Bff.InvalidConfiguration` and sends nothing; a malformed one 400 `Bff.InvalidInput`; any other 304
+  stays 502. Conditional request headers are now Kit-owned, so `extraHeaders` cannot set them.
 
 Migration note: a product that reads `/api/state` with its own fetch treats a 502 whose body has `status:
 'unavailable'` as the refused state (keep its `csrf`), or uses `client.state()`. A route declared public no longer sees the locale cookie, the zone cookie or `Accept-Language`; give such

@@ -373,3 +373,41 @@ test('a required idempotency key never goes silently missing: a route that is no
   await transport.upstream(event, '/orders', { method: 'POST', body: {}, idempotencyKey: 'k'.repeat(24), requireIdempotent: true });
   assert.strictEqual(calls[0]!.headers.get('idempotency-key'), 'k'.repeat(24));
 });
+
+// A 304 that carries a body anyway: Response refuses to build one, so the status is set on a 200.
+const withBody304 = () => Object.defineProperty(new Response('{}', { headers: { 'content-type': 'application/json' } }), 'status', { value: 304 });
+
+test('a conditional route sends one validator, keeps a bodyless 304 and reports the entity tag; anything else fails closed', async () => {
+  const catalog: RouteMatcher = { method: 'GET', path: /^\/catalog\/[a-z]{2}$/, conditional: true };
+  const fresh = new Response(JSON.stringify({ labels: { a: 'A' } }), { headers: { 'content-type': 'application/json', etag: '"v7-en"' } });
+  const { transport, event, calls } = setup([fresh, new Response(null, { status: 304, headers: { etag: '"v7-en"' } }), new Response(null, { status: 304 }), withBody304()], { routes: [...routes, catalog] });
+  const first = await transport.upstream(event, '/catalog/en');
+  assert.deepEqual([first.status, first.etag, first.data], [200, '"v7-en"', { labels: { a: 'A' } }]);
+  assert.isNull(new Headers(calls[0]!.headers).get('if-none-match'), 'no validator unless the caller holds one');
+  const again = await transport.upstream(event, '/catalog/en', { ifNoneMatch: '"v7-en"' });
+  assert.deepEqual([again.status, again.data, again.etag], [304, null, '"v7-en"']);
+  assert.strictEqual(new Headers(calls[1]!.headers).get('if-none-match'), '"v7-en"');
+  // A 304 to a call that sent no validator, and a 304 with a body, are not answers to this read.
+  assert.strictEqual((await rejected(transport.upstream(event, '/catalog/en'))).code, 'Bff.InvalidBackendResponse');
+  assert.strictEqual((await rejected(transport.upstream(event, '/catalog/en', { ifNoneMatch: 'W/"v7"' }))).code, 'Bff.InvalidBackendResponse');
+  assert.strictEqual(calls.length, 4);
+  for (const tag of ['v7', '"a"b"', '*', '"a", "b"', `"${'x'.repeat(201)}"`, '"tab\t"']) {
+    const error = await rejected(transport.upstream(event, '/catalog/en', { ifNoneMatch: tag }));
+    assert.deepEqual([error.code, error.status], ['Bff.InvalidInput', 400], tag);
+  }
+  const elsewhere = await rejected(transport.upstream(event, '/orders/0123abcd', { ifNoneMatch: '"v1"' }));
+  assert.deepEqual([elsewhere.code, elsewhere.status], ['Bff.InvalidConfiguration', 503], 'a route that does not declare it never gets a validator');
+  assert.strictEqual(calls.length, 4, 'refused validators send nothing');
+});
+
+test('a 304 on a route that is not conditional is a backend fault, and product headers cannot add a validator', async () => {
+  const { transport, event } = setup([new Response(null, { status: 304 })]);
+  assert.strictEqual((await rejected(transport.upstream(event, '/orders/0123abcd'))).code, 'Bff.InvalidBackendResponse');
+  const product = setup([tasselliSuccessResponse({})], { extraHeaders: () => ({ 'If-None-Match': '"x"' }) });
+  try {
+    await product.transport.upstream(product.event, '/orders/0123abcd');
+    assert.fail('expected a TypeError');
+  } catch (error) {
+    assert.instanceOf(error, TypeError);
+  }
+});

@@ -542,8 +542,11 @@ export interface Session<Product, State = unknown> {
    * session (`sessionExpired`, `onUnauthorized`) and answers 401 `Bff.SessionExpired`.
    */
   authenticatedUpstream<T = unknown>(event: RequestEvent, context: KitContext<Product>, path: string, options?: SessionRequestOptions): Promise<UpstreamResult<T>>;
-  /** A bound GET that refreshes a lapsed session once and repeats the read. */
-  call<T = unknown>(event: RequestEvent, context: KitContext<Product>, path: string, options?: { query?: string }): Promise<UpstreamResult<T>>;
+  /**
+   * A bound GET that refreshes a lapsed session once and repeats the read. `ifNoneMatch` makes it a conditional read
+   * on a `conditional` route: a 304 answers `status: 304` with no data.
+   */
+  call<T = unknown>(event: RequestEvent, context: KitContext<Product>, path: string, options?: { query?: string; ifNoneMatch?: string }): Promise<UpstreamResult<T>>;
   /** Takes a login answer value: signed in, second factor required, or a legacy `{ userId, proof }` to exchange. */
   establishSession(event: RequestEvent, context: KitContext<Product>, login: unknown): Promise<LoginOutcome>;
   /** Exchanges the held `{ userId, proof }` for a session; repeated with the same request id after a failure. */
@@ -707,14 +710,15 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     }
   }
 
-  async function call<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: { query?: string } = {}): Promise<UpstreamResult<T>> {
+  async function call<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: { query?: string; ifNoneMatch?: string } = {}): Promise<UpstreamResult<T>> {
     await ensureBinding(event, context);
+    const read = { query: request.query, ...(request.ifNoneMatch === undefined ? {} : { ifNoneMatch: request.ifNoneMatch }) };
     try {
-      return await upstream<T>(event, context, path, { query: request.query });
+      return await upstream<T>(event, context, path, read);
     } catch (error) {
       if (!sessionLapsed(error) || !strategy.inspect(event, context).refreshable || context.pending?.kind === 'second-factor' || context.loginRetry) throw error;
       await renew(event, context);
-      return upstream<T>(event, context, path, { query: request.query });
+      return upstream<T>(event, context, path, read);
     }
   }
 

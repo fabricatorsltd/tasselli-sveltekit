@@ -29,6 +29,11 @@ export interface RouteMatcher {
    * followed. On any other route a 3xx answers 502 `Bff.InvalidBackendResponse`.
    */
   redirect?: boolean;
+  /**
+   * A GET that honors a conditional read: the caller's `ifNoneMatch` is sent as `If-None-Match`, and a bodyless 304
+   * reaches the caller (`status: 304`, `data: null`) instead of failing. Only such a route takes a validator.
+   */
+  conditional?: boolean;
 }
 
 export interface TransportHeaderNames {
@@ -69,6 +74,12 @@ export interface UpstreamOptions {
    * `Bff.InvalidConfiguration` and sends nothing, instead of dropping the key.
    */
   requireIdempotent?: boolean;
+  /**
+   * One entity tag the caller holds for this representation (`"..."` or `W/"..."`, at most 200 characters), sent as
+   * `If-None-Match`. Only on a `conditional` GET route: elsewhere the call fails with 503 `Bff.InvalidConfiguration`
+   * and sends nothing; a malformed tag answers 400 `Bff.InvalidInput`. Key held tags by route, locale and app version.
+   */
+  ifNoneMatch?: string;
   /** Strategy headers (CSRF, step-up proof, cookies) set by Kit strategies; product code uses `extraHeaders`. */
   headers?: HeadersInit;
   /**
@@ -98,6 +109,8 @@ export interface UpstreamResult<T = unknown> {
   upstreamHeaders: Headers;
   /** The raw Location of a redirect on a route that allows one, else null. Validate it before any use. */
   location: string | null;
+  /** The answer's entity tag on a `conditional` route, when well formed; else null. */
+  etag: string | null;
 }
 
 export interface TransportOptions {
@@ -131,6 +144,8 @@ const codePattern = /^[A-Za-z][A-Za-z0-9]*\.[A-Za-z][A-Za-z0-9]*$/;
 const localePattern = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,4}$/;
 const zonePattern = /^[A-Za-z0-9_+\-/]{1,64}$/;
 const idempotencyKeyPattern = /^[A-Za-z0-9_-]{16,128}$/;
+// One entity tag, strong or weak, of visible ASCII without a quote inside (RFC 9110 entity-tag), at most 200 characters.
+const entityTag = /^(?:W\/)?"[\x21\x23-\x7e]{1,200}"$/;
 
 // Headers neither strategies nor product code may send: transport and hop-by-hop headers. Product code may not send
 // browser-style authority either (cookies, Authorization, Host, forwarding); only Kit strategies set cookies.
@@ -187,7 +202,7 @@ export function createTransport(options: TransportOptions): Transport {
   // Backend session cookies stay in the BFF; a product cannot pass them to the browser.
   if (passed.has('set-cookie')) throw new TypeError('responseHeaders cannot pass set-cookie to the browser.');
   // Every header the transport may set, whether or not it does on a given request.
-  const kitOwned = new Set([...Object.values(names), idempotencyHeader, 'accept', 'origin', 'content-type'].map((name) => name.toLowerCase()));
+  const kitOwned = new Set([...Object.values(names), idempotencyHeader, 'accept', 'origin', 'content-type', 'if-none-match', 'if-match', 'if-modified-since', 'if-unmodified-since', 'if-range'].map((name) => name.toLowerCase()));
   const send = options.send ?? defaultSend(options.config);
   const timeoutMs = options.timeoutMs ?? 30_000;
   const presentation =
@@ -229,6 +244,11 @@ export function createTransport(options: TransportOptions): Transport {
       if (!idempotencyKeyPattern.test(request.idempotencyKey)) throw new AppError('Bff.InvalidRequest', 400);
       headers.set(idempotencyHeader, request.idempotencyKey);
     }
+    if (request.ifNoneMatch !== undefined) {
+      if (!route.conditional || method !== 'GET') throw new AppError('Bff.InvalidConfiguration', 503);
+      if (typeof request.ifNoneMatch !== 'string' || !entityTag.test(request.ifNoneMatch)) throw new AppError('Bff.InvalidInput', 400);
+      headers.set('If-None-Match', request.ifNoneMatch);
+    }
     for (const [name, value] of new Headers(request.headers)) {
       if (kitOwned.has(name) || hopByHop.has(name)) throw new TypeError(`Strategy header "${name}" is owned by the Kit transport.`);
       headers.set(name, value);
@@ -266,9 +286,11 @@ export function createTransport(options: TransportOptions): Transport {
     }
 
     try {
-      const redirected = response.status >= 300 && response.status < 400;
+      // A 304 is the answer to the validator this call sent, on a conditional route, and nothing else.
+      const notModified = response.status === 304 && route.conditional === true && request.ifNoneMatch !== undefined;
+      const redirected = response.status >= 300 && response.status < 400 && !notModified;
       // Refused before any strategy reads the answer, so a refused redirect changes no held cookie.
-      if (redirected && !route.redirect) throw new AppError('Bff.InvalidBackendResponse', 502);
+      if (redirected && (!route.redirect || response.status === 304)) throw new AppError('Bff.InvalidBackendResponse', 502);
       request.onResponse?.(response.headers, response.status);
       const backendTraceId = [response.headers.get('x-tasselli-traceid')].find(isTraceId);
       const resolvedLocale = response.headers.get('x-resolved-locale');
@@ -280,6 +302,7 @@ export function createTransport(options: TransportOptions): Transport {
         throw new AppError('Bff.InvalidBackendResponse', 502);
       }
       const text = await Promise.race([response.text(), aborted]);
+      if (notModified && text !== '') throw new AppError('Bff.InvalidBackendResponse', 502);
       let data: unknown = null;
       if (text && /^application\/(?:[\w.+-]+\+)?json\b/i.test(response.headers.get('content-type') ?? '')) {
         try {
@@ -314,7 +337,15 @@ export function createTransport(options: TransportOptions): Transport {
           browser.delete('location');
         }
       }
-      return { status: response.status, data: data as T, headers: browser, upstreamHeaders: response.headers, location: redirected ? response.headers.get('location') : null };
+      const tag = route.conditional ? response.headers.get('etag') : null;
+      return {
+        status: response.status,
+        data: data as T,
+        headers: browser,
+        upstreamHeaders: response.headers,
+        location: redirected ? response.headers.get('location') : null,
+        etag: tag !== null && entityTag.test(tag) ? tag : null,
+      };
     } catch (error) {
       if (error instanceof AppError) throw error;
       throw new AppError('Bff.BackendUnavailable', 503);
