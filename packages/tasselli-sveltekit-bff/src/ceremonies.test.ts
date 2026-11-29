@@ -2596,3 +2596,19 @@ test('keepInvalidProof and alternatives are checked at construction', () => {
   assert.doesNotThrow(() => stepUpAlternatives());
   assert.doesNotThrow(() => keepingInvalidProof());
 });
+
+test('alternatives need a strategy with binding(): refused at construction without one, and a binding that reads as none answers 503 before anything is sent', async () => {
+  const { binding: _binding, ...unbound } = sealedContext();
+  assert.throws(() => setup({}, { table: stepUpAlternatives(), strategy: unbound }), TypeError, /binding\(\)/);
+  assert.doesNotThrow(() => setup({}, { table: ceremonyTable(), strategy: unbound }), 'a table without alternatives needs no binding');
+
+  const { op, withContext, calls } = setup({ 'POST /auth/identity/step-up/totp': [tasselliSuccessResponse({ challengeId: 'ch-totp', expiresAt: in5() })] }, { table: stepUpAlternatives(), strategy: { ...sealedContext(), binding: () => null } });
+  await withContext(signedIn);
+  await op('/step-up/totp');
+  for (const [path, body] of [['/step-up/passkey/complete', { credential: { id: 'c' } }], ['/step-up/totp/complete', { code: '123456' }]] as const) {
+    const answer = await op(path, body);
+    assert.deepEqual([answer.status, answer.body.code], [503, 'Bff.InvalidConfiguration'], path);
+  }
+  assert.strictEqual(await withContext((context) => context.enrollment?.challengeId), 'ch-totp', 'the held challenge is untouched');
+  assert.deepEqual(calls(), ['POST /auth/identity/step-up/totp'], 'no completion reached the backend');
+});

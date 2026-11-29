@@ -97,7 +97,9 @@ export interface CeremonyEntry {
    * step-up completion. While one of them is live under the binding that started it, this completion answers 400
    * `Bff.ChallengeMethodMismatch` before anything is sent or stored, and the held challenge stays for its own
    * completion. A missing or expired challenge, one held under another binding, or one of another kind still answers
-   * 409 `Bff.ChallengeExpired`. Each name must be held by a start of the table. Unset by default.
+   * 409 `Bff.ChallengeExpired`. Each name must be held by a start of the table. Needs a session strategy with
+   * `binding()`: `createCeremonies` refuses such a table without one, and a binding that reads as none at the
+   * completion answers 503 `Bff.InvalidConfiguration` before anything is sent. Unset by default.
    */
   readonly alternatives?: readonly string[];
   /**
@@ -1043,6 +1045,10 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   const { session, elevation } = options;
   const layer = session.layer;
   const table = options.table ?? ceremonyTable();
+  // A challenge is matched to the binding that started it; without one, `alternatives` could never answer.
+  if (Object.values(table.entries).some((value) => value.alternatives !== undefined) && typeof session.strategy.binding !== 'function') {
+    throw new TypeError('Ceremony alternatives need a session strategy with binding().');
+  }
   const receiptLifetime = options.receipts?.lifetimeMs ?? 10 * 60_000;
   const receiptMax = options.receipts?.max ?? 32;
   if (!Number.isFinite(receiptLifetime) || receiptLifetime <= 0) throw new TypeError('receipts.lifetimeMs must be a positive number.');
@@ -1200,10 +1206,12 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   // anything else falls through to the expiry answer of `challengeOf`.
   async function admitChallenge(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry) {
     if (!value.alternatives) return;
+    // Fails closed: with no binding to match, the check could only ever fall through, so nothing is sent.
+    const binding = await bindingDigest(event, context);
+    if (binding === undefined) throw new AppError('Bff.InvalidConfiguration', 503);
     const held = context.enrollment;
     if (held === undefined || held.kind === value.uses || !value.alternatives.includes(held.kind) || typeof held.challengeId !== 'string' || held.expiresAt <= Date.now()) return;
-    const binding = await bindingDigest(event, context);
-    if (typeof held.binding !== 'string' || binding === undefined || held.binding !== binding) return;
+    if (typeof held.binding !== 'string' || held.binding !== binding) return;
     throw new AppError('Bff.ChallengeMethodMismatch', 400);
   }
 
