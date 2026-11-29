@@ -53,6 +53,12 @@ through an `AccountPreferences` port; without it the preferences stay on the dev
 hydrated page agree. Theme output is validated before it reaches a `style` attribute or a `<style>` element. Preferences
 kept only on the device and `/prefs` values never reach the server; see [the guide](docs/content/accessibility.md).
 
+Client lifecycle (`/client`): `operation(path, body, { signal })` cancels a superseded call without losing its request
+id; `owner()` and `Bff.StaleResponse` discard an answer that arrives after the signed-in person changed;
+`AppRequestError.retryAt` carries the absolute retry deadline; `operationOutcome(error)` and `OperationOutcome` type a
+failure (`aborted`, `stale`, `unknown`, `rate-limited`, `password-write-refused`, `conflict`, `refused`);
+`OperationOptions` is exported.
+
 ### @fabricatorsltd/tasselli-sveltekit-ui (new)
 
 | Subpath | Runtime | Surface |

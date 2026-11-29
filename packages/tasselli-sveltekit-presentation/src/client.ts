@@ -14,6 +14,8 @@ export class AppRequestError extends Error {
   readonly outcomeUnknown: boolean;
   /** Seconds to wait before retrying, capped at 300. */
   readonly retryAfterSeconds: number | undefined;
+  /** The absolute time (ms since the epoch) before which a retry is refused, from the answer; not capped. */
+  readonly retryAt: number | undefined;
   readonly traceId: string | undefined;
   readonly params: Readonly<Record<string, string | number>> | undefined;
 
@@ -21,7 +23,7 @@ export class AppRequestError extends Error {
     code: string,
     source: ErrorSource,
     status: number,
-    details: { outcomeUnknown?: boolean; retryAfterSeconds?: number; traceId?: string; params?: Readonly<Record<string, string | number>> } = {},
+    details: { outcomeUnknown?: boolean; retryAfterSeconds?: number; retryAt?: number; traceId?: string; params?: Readonly<Record<string, string | number>> } = {},
   ) {
     super(code);
     this.name = 'AppRequestError';
@@ -30,6 +32,7 @@ export class AppRequestError extends Error {
     this.status = status;
     this.outcomeUnknown = details.outcomeUnknown ?? false;
     this.retryAfterSeconds = details.retryAfterSeconds;
+    this.retryAt = details.retryAt ?? (details.retryAfterSeconds === undefined ? undefined : Date.now() + details.retryAfterSeconds * 1000);
     this.traceId = details.traceId;
     this.params = details.params;
   }
@@ -38,6 +41,29 @@ export class AppRequestError extends Error {
 /** A 32-hex trace id, or undefined. */
 export function traceCode(value: unknown): string | undefined {
   return typeof value === 'string' && /^[0-9a-f]{32}$/.test(value) && !/^0+$/.test(value) ? value : undefined;
+}
+
+/**
+ * What a failed operation means for the person, from its error:
+ * - `aborted`: the caller cancelled it; the request id is kept, so sending the same call again settles the receipt;
+ * - `stale`: the signed-in person changed while it ran, and its answer was discarded;
+ * - `unknown`: it may have run (no answer, a cut-off answer, a 5xx or `Bff.OutcomeUnknown`); send the same call again;
+ * - `rate-limited`: wait until `retryAt`;
+ * - `password-write-refused`: 409 `Authentication.PasswordWriteRefused`, nothing was written;
+ * - `conflict`: any other 409, with its own code;
+ * - `refused`: any other refusal.
+ */
+export type OperationOutcome = 'aborted' | 'stale' | 'unknown' | 'rate-limited' | 'password-write-refused' | 'conflict' | 'refused';
+
+export function operationOutcome(error: unknown): OperationOutcome {
+  if (typeof DOMException !== 'undefined' && error instanceof DOMException && error.name === 'AbortError') return 'aborted';
+  if (!(error instanceof AppRequestError)) return 'unknown';
+  if (error.code === 'Bff.StaleResponse') return 'stale';
+  if (error.status === 429) return 'rate-limited';
+  if (error.outcomeUnknown) return 'unknown';
+  if (error.status === 409 && error.code === 'Authentication.PasswordWriteRefused') return 'password-write-refused';
+  if (error.status === 409) return 'conflict';
+  return 'refused';
 }
 
 /** The trace id of a failed request, to show as its reference. */
@@ -57,7 +83,7 @@ function params(value: unknown): Record<string, string | number> | undefined {
 
 /** The typed error of a non-2xx answer. Error bodies are optional and never shown verbatim. */
 export async function requestError(response: Response): Promise<AppRequestError> {
-  let body: { code?: unknown; source?: unknown; traceId?: unknown; params?: unknown; retryAfterSeconds?: unknown } = {};
+  let body: { code?: unknown; source?: unknown; traceId?: unknown; params?: unknown; retryAfterSeconds?: unknown; retryAt?: unknown } = {};
   try {
     const parsed: unknown = await response.json();
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) body = parsed as typeof body;
@@ -67,6 +93,8 @@ export async function requestError(response: Response): Promise<AppRequestError>
   const raw = response.headers.get('retry-after') ?? '';
   const retryAfterSeconds = /^[1-9][0-9]{0,8}$/.test(raw) ? Math.min(300, Number(raw)) : undefined;
   const code = typeof body.code === 'string' && codePattern.test(body.code) ? body.code : 'Bff.RequestRejected';
+  // The BFF's exact deadline: a time within the next 24 hours, else the capped wait.
+  const retryAt = typeof body.retryAt === 'number' && Number.isSafeInteger(body.retryAt) && body.retryAt > Date.now() && body.retryAt <= Date.now() + 86_400_000 ? body.retryAt : undefined;
   return new AppRequestError(
     code,
     body.source === 'backend' ? 'backend' : 'bff',
@@ -74,6 +102,7 @@ export async function requestError(response: Response): Promise<AppRequestError>
     {
       outcomeUnknown: response.status >= 500 || code === 'Bff.OutcomeUnknown',
       retryAfterSeconds,
+      ...(retryAt === undefined ? {} : { retryAt }),
       traceId: traceCode(body.traceId) ?? traceCode(response.headers.get('x-trace-id')),
       params: params(body.params),
     },
@@ -143,6 +172,16 @@ export interface OidcOutcome {
 /** The browser methods of a BFF operation: POST by default, and the methods an entry lists (`methods`). */
 export type OperationMethod = 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
+/** Options of one operation. */
+export interface OperationOptions {
+  method?: OperationMethod;
+  /**
+   * Cancels the call. A cancelled call rejects with an `AbortError` and keeps its request id: whether or not the BFF
+   * ran it, sending the same call again (same method, path and body) is answered from its receipt.
+   */
+  signal?: AbortSignal;
+}
+
 /** The answer of a BFF operation: the state after it (null after a ceremony start) and the value for the browser. */
 export interface OperationAnswer<V = unknown, P = unknown> {
   state: AuthState<P> | null;
@@ -178,7 +217,12 @@ export interface Client {
    * a network failure, a cut-off answer or a 5xx; a 4xx (409 `Bff.OutcomeUnknown` included) or a success ends it. A
    * stale token is read again and the call repeated once. The token of the answer's state is kept.
    */
-  operation<V = unknown, P = unknown>(path: string, body?: unknown, options?: { method?: OperationMethod }): Promise<OperationAnswer<V, P>>;
+  operation<V = unknown, P = unknown>(path: string, body?: unknown, options?: OperationOptions): Promise<OperationAnswer<V, P>>;
+  /**
+   * The signed-in person the client last saw (`identity.userId` of a state), or null. When it changes while an
+   * operation runs, that operation's answer is discarded with `Bff.StaleResponse`.
+   */
+  owner(): string | null;
   /** A JSON read. */
   get<T>(path: string, init?: { signal?: AbortSignal }): Promise<T>;
   /**
@@ -260,11 +304,25 @@ export function createClient(options: ClientOptions = {}): Client {
     }
     if (!value || typeof value !== 'object' || typeof value.csrf !== 'string') throw new AppRequestError('Bff.InvalidResponse', 'bff', 200);
     csrf = value.csrf;
+    observe(value);
     return value;
   }
 
-  async function operation<V, P>(path: string, body: unknown = {}, request: { method?: OperationMethod } = {}): Promise<OperationAnswer<V, P>> {
+  // The person behind the states this client saw; a change starts a new epoch, which makes answers in flight stale.
+  let owner: string | null | undefined;
+  let epoch = 0;
+  function observe(value: AuthState<unknown, unknown> | null | undefined) {
+    if (!value || value.status === 'unavailable') return;
+    const seen = value.status === 'authenticated' && typeof value.identity?.userId === 'string' ? value.identity.userId : null;
+    if (owner !== undefined && seen !== owner) epoch += 1;
+    owner = seen;
+  }
+
+  async function operation<V, P>(path: string, body: unknown = {}, request: OperationOptions = {}): Promise<OperationAnswer<V, P>> {
     const method = request.method ?? 'POST';
+    const signal = request.signal;
+    signal?.throwIfAborted();
+    const started = epoch;
     const serialized = JSON.stringify(body);
     const key = `${method} ${apiBase}${path}:${await sha256(serialized)}`;
     const now = Date.now();
@@ -282,9 +340,17 @@ export function createClient(options: ClientOptions = {}): Client {
           cache: 'no-store',
           headers: { Accept: 'application/json', 'Content-Type': 'application/json', [csrfHeader]: token, [requestIdHeader]: held.id },
           body: serialized,
+          signal,
         });
-      } catch {
+      } catch (error) {
+        // Cancelled: the id stays with the call, so its receipt settles the outcome when the same call is sent again.
+        if (signal?.aborted) throw signal.reason instanceof DOMException ? signal.reason : new DOMException('The operation was cancelled.', 'AbortError');
         throw new AppRequestError('Bff.NetworkFailure', 'bff', 0, { outcomeUnknown: true });
+      }
+      if (epoch !== started) {
+        // Another call saw a different person meanwhile: this answer belongs to the previous one.
+        pending.delete(key);
+        throw new AppRequestError('Bff.StaleResponse', 'bff', response.status);
       }
       if (!response.ok) {
         const error = await requestError(response);
@@ -306,6 +372,7 @@ export function createClient(options: ClientOptions = {}): Client {
       }
       pending.delete(key);
       if (answer?.state && typeof answer.state.csrf === 'string') csrf = answer.state.csrf;
+      observe(answer?.state);
       return answer;
     }
   }
@@ -314,6 +381,7 @@ export function createClient(options: ClientOptions = {}): Client {
     readState: <T>() => read<T>(`${apiBase}/state`),
     state,
     operation,
+    owner: () => owner ?? null,
     get: <T>(path: string, init?: { signal?: AbortSignal }) => read<T>(path, init?.signal),
     async post<T>(path: string, csrf: string, body: unknown = {}): Promise<T> {
       const serialized = JSON.stringify(body);

@@ -1,5 +1,5 @@
 import { assert, test } from 'vitest';
-import { AppRequestError, createClient, errorReference, requestError, traceCode, type AuthState } from './client.ts';
+import { AppRequestError, createClient, errorReference, operationOutcome, requestError, traceCode, type AuthState } from './client.ts';
 
 function recorder(responses: (Response | Error)[]) {
   const calls: { url: string; init: RequestInit }[] = [];
@@ -204,4 +204,82 @@ test('state takes a refused state (502) as unavailable with its token, so sign-o
   const envelope = await rejected(client.state());
   assert.deepEqual([envelope.code, envelope.status], ['Bff.InvalidBackendResponse', 502]);
   assert.deepEqual([(await rejected(client.state())).code], ['Bff.RequestRejected']);
+});
+
+const person = (userId: string, csrf = 't') => ({ status: 'authenticated', identity: { userId }, csrf });
+
+test('a cancelled operation rejects with AbortError and keeps its request id, so the same call settles its receipt', async () => {
+  const controller = new AbortController();
+  const calls: RequestInit[] = [];
+  const fetch = (async (_url: string, init: RequestInit) => {
+    calls.push(init);
+    if (calls.length === 1) return Response.json(anonymous('t'));
+    if (calls.length === 2) {
+      controller.abort();
+      throw new DOMException('aborted', 'AbortError');
+    }
+    return Response.json({ state: anonymous('t'), value: { replayed: true } });
+  }) as unknown as typeof globalThis.fetch;
+  const client = createClient({ fetch });
+  let failure: unknown;
+  try {
+    await client.operation('/notes/add', { text: 'a' }, { signal: controller.signal });
+  } catch (error) {
+    failure = error;
+  }
+  assert.strictEqual(operationOutcome(failure), 'aborted');
+  assert.strictEqual(calls[1]!.signal, controller.signal);
+  const answer = await client.operation('/notes/add', { text: 'a' });
+  assert.deepEqual(answer.value, { replayed: true });
+  assert.strictEqual(new Headers(calls[2]!.headers).get('x-app-request-id'), new Headers(calls[1]!.headers).get('x-app-request-id'), 'the logical receipt survives the cancel');
+  const already = new AbortController();
+  already.abort();
+  let early: unknown;
+  try {
+    await client.operation('/notes/add', { text: 'b' }, { signal: already.signal });
+  } catch (error) {
+    early = error;
+  }
+  assert.strictEqual(operationOutcome(early), 'aborted');
+  assert.strictEqual(calls.length, 3, 'nothing is sent for a call cancelled before it starts');
+});
+
+test('an answer that arrives after the signed-in person changed is discarded as stale', async () => {
+  let release!: (response: Response) => void;
+  let sent!: () => void;
+  const writing = new Promise<void>((resolve) => (sent = resolve));
+  const states = [Response.json(person('a')), Response.json(person('b'))];
+  const fetch = (async (url: string) => {
+    if (url === '/api/state') return states.shift()!;
+    sent();
+    return new Promise<Response>((resolve) => (release = resolve));
+  }) as unknown as typeof globalThis.fetch;
+  const client = createClient({ fetch });
+  await client.state();
+  assert.strictEqual(client.owner(), 'a');
+  const write = client.operation('/notes/add', { text: 'a' });
+  await writing;
+  await client.state();
+  assert.strictEqual(client.owner(), 'b');
+  release(Response.json({ state: person('a'), value: { id: 'note-1' } }));
+  const failure = await rejected(write);
+  assert.deepEqual([failure.code, operationOutcome(failure)], ['Bff.StaleResponse', 'stale']);
+  assert.strictEqual(client.owner(), 'b', 'the stale answer did not move the owner back');
+});
+
+test('typed outcomes tell an unknown outcome, a rate limit with its absolute deadline, a refused password write and other conflicts apart', async () => {
+  const at = Date.now() + 3_600_000;
+  const limited = await requestError(Response.json({ code: 'Authentication.AttemptsExceeded', retryAt: at }, { status: 429, headers: { 'retry-after': '300' } }));
+  assert.deepEqual([operationOutcome(limited), limited.retryAt, limited.retryAfterSeconds], ['rate-limited', at, 300]);
+  const fallback = await requestError(Response.json({ code: 'Backend.RateLimited', retryAt: Date.now() + 10 * 86_400_000 }, { status: 429, headers: { 'retry-after': '7' } }));
+  assert.ok(fallback.retryAt! <= Date.now() + 7_000 && fallback.retryAt! > Date.now(), 'a deadline beyond a day falls back to Retry-After');
+  const cases: [Response, string][] = [
+    [Response.json({ code: 'Bff.OutcomeUnknown' }, { status: 409 }), 'unknown'],
+    [Response.json({ code: 'Bff.BackendUnavailable' }, { status: 503 }), 'unknown'],
+    [Response.json({ code: 'Authentication.PasswordWriteRefused' }, { status: 409 }), 'password-write-refused'],
+    [Response.json({ code: 'Authentication.Conflict' }, { status: 409 }), 'conflict'],
+    [Response.json({ code: 'Authentication.InvalidCredentials' }, { status: 400 }), 'refused'],
+  ];
+  for (const [response, outcome] of cases) assert.strictEqual(operationOutcome(await requestError(response)), outcome, outcome);
+  assert.strictEqual(operationOutcome(new Error('x')), 'unknown');
 });

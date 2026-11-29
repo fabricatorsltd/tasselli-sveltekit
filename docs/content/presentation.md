@@ -133,6 +133,20 @@ await client.operation('/factors/remove', { factorId }, { method: 'DELETE' });
   Tasselli replays the first outcome; any other write answers 409 `Bff.OutcomeUnknown` once. A 4xx (that 409
   included) or a success ends the id, so the next try is a new call. A 403 `Bff.CsrfRejected` (another tab signed in)
   reads the state again and sends the same call once more.
+- `operation(path, body, { signal })` takes an `AbortSignal` for a superseded call (a closed dialog, a newer
+  request). A cancelled call rejects with `AbortError` and keeps its request id, so the logical receipt is not lost:
+  sending the same call again is answered from the BFF's receipt (or `Bff.OutcomeUnknown` for a write the backend
+  cannot replay). A signal already aborted sends nothing.
+- Ownership: the client remembers the person of the last state it saw (`owner()`, the `identity.userId`, or null). When
+  another call sees a different person while an operation runs (an account switch in this tab), that operation's
+  answer is discarded with `AppRequestError` `Bff.StaleResponse` and its request id ends; the stale answer changes
+  neither the token nor the owner.
+- `AppRequestError.retryAt` is the absolute deadline of a refusal: the BFF's `retryAt` when it sends one within a
+  day, else now plus `retryAfterSeconds` (capped at 300). A pending session after a 429 on the state read is the
+  `unavailable` state with `error.retryAt`.
+- `operationOutcome(error)` types a failure: `aborted`, `stale`, `unknown` (may have run: send the same call again),
+  `rate-limited` (wait for `retryAt`), `password-write-refused` (409 `Authentication.PasswordWriteRefused`, nothing
+  written), `conflict` (any other 409, its code unchanged) or `refused`.
 
 Options: `apiBase`, `headers: { csrf, requestId }`, `requestIdLifetimeMs` and `fetch`. Turning codes into messages is
 product copy: map `error.code` to catalog messages.
