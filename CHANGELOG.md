@@ -294,7 +294,9 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   (`['step-up-passkey']` on `/step-up/totp/complete`). While one of them is live under the binding that started it,
   the completion answers 400 `Bff.ChallengeMethodMismatch` before any receipt or upstream call and the challenge stays
   for its own completion; anything else answers 409 `Bff.ChallengeExpired` as before. A start now keeps a keyed digest
-  of its binding with the held challenge. Unset by default.
+  of its binding with the held challenge. It needs a session strategy with `binding()`: `createCeremonies` refuses a
+  table with `alternatives` without one, and a binding that reads as none answers 503 `Bff.InvalidConfiguration`
+  before any upstream call. Unset by default.
 - `/context`: the parallel server loads of one request from a new browser share one context id. The layer mints it
   once per request (per SvelteKit cookie jar, which every load's copy of the event shares) before its first `await`,
   so the loads queue behind each other and `csrfToken` hands out one token, for the id the cookie names; the first

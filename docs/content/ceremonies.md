@@ -283,7 +283,10 @@ its step's other methods: while one of them is live and was started under the cu
 400 `Bff.ChallengeMethodMismatch` before any receipt or upstream call and leaves the challenge for its own completion,
 so the person can still finish with the right method. A missing or expired challenge, one started under another
 binding or held without one (started before this release) and one of another kind still answer 409
-`Bff.ChallengeExpired`. Every name must be held by a start of the table. A product that refused a wrong method with
+`Bff.ChallengeExpired`. Every name must be held by a start of the table. The match needs a session strategy with
+`binding()` (`sealedContext` has one): `createCeremonies` throws `TypeError` for a table with `alternatives` under a
+strategy without it, and a binding that reads as none at the completion answers 503 `Bff.InvalidConfiguration` and
+sends nothing, so the option never silently falls back to 409. A product that refused a wrong method with
 its own 400 maps `Bff.ChallengeMethodMismatch` to it in its route wrapper or client:
 
 ```ts
