@@ -428,20 +428,21 @@ const segmentsOfPattern = (pattern: string) => pattern.split('/').filter((segmen
  * Finds `export const ssr = false` in a page or layout module that serves a public route: a crawler without JavaScript
  * would get an empty document. A `+page` module covers its own route, a `+layout` module every route below it (the
  * root layout covers all). `publicPatterns` are the public route patterns in SvelteKit syntax, `routes.public` of the
- * route table.
+ * route table. Each problem names the module by its path under `routesDirectory`, with `/` separators on every platform.
  */
 export async function findSsrDisabledPublicRoutes(options: { routesDirectory: string; publicPatterns: readonly string[] }): Promise<string[]> {
   const problems: string[] = [];
   const patterns = options.publicPatterns.map((pattern) => ({ pattern, segments: segmentsOfPattern(pattern) }));
   for (const entry of await readdir(options.routesDirectory, { recursive: true })) {
     const parts = entry.split(/[\\/]/);
+    const path = parts.join('/');
     const file = parts.pop()!;
     const kind = routeModule.exec(file)?.[1];
     if (!kind || !ssrOff.test(await readFile(`${options.routesDirectory}/${entry}`, 'utf8'))) continue;
     const directory = parts.filter((segment) => !group.test(segment));
     for (const { pattern, segments } of patterns) {
       const covered = kind === 'page' ? segments.length === directory.length && directory.every((segment, index) => segments[index] === segment) : directory.every((segment, index) => segments[index] === segment);
-      if (covered) problems.push(`${entry}: ssr = false on the public route ${pattern}; public pages must render on the server`);
+      if (covered) problems.push(`${path}: ssr = false on the public route ${pattern}; public pages must render on the server`);
     }
   }
   return problems;
