@@ -546,7 +546,7 @@ export interface Session<Product, State = unknown> {
    * A bound GET that refreshes a lapsed session once and repeats the read. `ifNoneMatch` makes it a conditional read
    * on a `conditional` route: a 304 answers `status: 304` with no data.
    */
-  call<T = unknown>(event: RequestEvent, context: KitContext<Product>, path: string, options?: { query?: string; ifNoneMatch?: string }): Promise<UpstreamResult<T>>;
+  call<T = unknown>(event: RequestEvent, context: KitContext<Product>, path: string, options?: { query?: string; ifNoneMatch?: string; parse?: (data: unknown) => T }): Promise<UpstreamResult<T>>;
   /** Takes a login answer value: signed in, second factor required, or a legacy `{ userId, proof }` to exchange. */
   establishSession(event: RequestEvent, context: KitContext<Product>, login: unknown): Promise<LoginOutcome>;
   /** Exchanges the held `{ userId, proof }` for a session; repeated with the same request id after a failure. */
@@ -710,9 +710,9 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     }
   }
 
-  async function call<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: { query?: string; ifNoneMatch?: string } = {}): Promise<UpstreamResult<T>> {
+  async function call<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: { query?: string; ifNoneMatch?: string; parse?: (data: unknown) => T } = {}): Promise<UpstreamResult<T>> {
     await ensureBinding(event, context);
-    const read = { query: request.query, ...(request.ifNoneMatch === undefined ? {} : { ifNoneMatch: request.ifNoneMatch }) };
+    const read = { query: request.query, ...(request.ifNoneMatch === undefined ? {} : { ifNoneMatch: request.ifNoneMatch }), ...(request.parse ? { parse: request.parse } : {}) };
     try {
       return await upstream<T>(event, context, path, read);
     } catch (error) {
@@ -932,7 +932,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       return withoutSession(event, context);
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
-      const retryAt = error.status === 429 && error.retryAfterSeconds !== undefined ? Date.now() + error.retryAfterSeconds * 1000 : undefined;
+      const retryAt = error.status !== 429 ? undefined : (error.retryAt ?? (error.retryAfterSeconds !== undefined ? Date.now() + error.retryAfterSeconds * 1000 : undefined));
       return { status: 'unavailable', error: retryAt === undefined ? { code: error.code, status: error.status } : { code: error.code, status: error.status, retryAt } };
     }
   }
@@ -943,7 +943,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     if (state.status === 'unavailable') {
       if (state.error.status === 429) {
         const wait = state.error.retryAt === undefined ? undefined : Math.min(300, Math.max(1, Math.ceil((state.error.retryAt - Date.now()) / 1000)));
-        throw new AppError(state.error.code, 429, { source: 'backend', retryAfterSeconds: wait });
+        throw new AppError(state.error.code, 429, { source: 'backend', retryAfterSeconds: wait, retryAt: state.error.retryAt });
       }
       throw new AppError('Bff.BackendUnavailable', 503);
     }

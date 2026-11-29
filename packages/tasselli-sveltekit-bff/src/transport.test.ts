@@ -411,3 +411,46 @@ test('a 304 on a route that is not conditional is a backend fault, and product h
     assert.instanceOf(error, TypeError);
   }
 });
+
+test('the resolved presentation is a pair: neither or both valid pass, one alone or either malformed is a 502', async () => {
+  const answer = (headers: Record<string, string>) => new Response(null, { status: 204, headers });
+  const cases: [Record<string, string>, boolean][] = [
+    [{}, true],
+    [{ 'x-resolved-locale': 'de', 'x-resolved-timezone': 'Europe/Berlin' }, true],
+    [{ 'x-resolved-locale': 'de' }, false],
+    [{ 'x-resolved-timezone': 'Europe/Berlin' }, false],
+    [{ 'x-resolved-locale': 'xx', 'x-resolved-timezone': 'Europe/Berlin' }, false],
+    [{ 'x-resolved-locale': 'de', 'x-resolved-timezone': 'Europe/Berlin<' }, false],
+  ];
+  for (const [headers, ok] of cases) {
+    const { transport, event } = setup([answer(headers)]);
+    if (ok) assert.strictEqual((await transport.upstream(event, '/orders/0123abcd')).status, 204, JSON.stringify(headers));
+    else assert.deepEqual([(await rejected(transport.upstream(event, '/orders/0123abcd'))).status], [502], JSON.stringify(headers));
+  }
+});
+
+test('a typed projection replaces the success body, and an invalid member answers a 502 without detail', async () => {
+  const parse = (data: unknown) => {
+    const value = (data as { value?: { total?: unknown } }).value;
+    if (typeof value?.total !== 'number') throw new TypeError('total');
+    return { total: value.total };
+  };
+  const { transport, event } = setup([tasselliSuccessResponse({ total: 3, secret: 'x' }), tasselliSuccessResponse({ total: '3' })]);
+  assert.deepEqual((await transport.upstream(event, '/orders/0123abcd', { parse })).data, { total: 3 }, 'nothing unparsed passes');
+  const error = await rejected(transport.upstream(event, '/orders/0123abcd', { parse }));
+  assert.deepEqual([error.code, error.status, error.params], ['Bff.InvalidBackendResponse', 502, undefined]);
+});
+
+test('a rate limit keeps its exact deadline apart from the capped wait, and errors stay bounded', async () => {
+  const limited = (seconds: string) => new Response(JSON.stringify({ code: 'Authentication.AttemptsExceeded', params: { limit: 5, note: 'x'.repeat(101), stack: { deep: true } }, detail: 'internal' }), { status: 429, headers: { 'content-type': 'application/json', 'retry-after': seconds } });
+  const { transport, event } = setup([limited('3600'), limited('172800')]);
+  const before = Date.now();
+  const error = await rejected(transport.upstream(event, '/orders/0123abcd'));
+  assert.strictEqual(error.retryAfterSeconds, 300, 'the wait the browser shows is capped');
+  assert.ok(error.retryAt! >= before + 3_600_000 && error.retryAt! <= Date.now() + 3_600_000, 'the deadline is exact');
+  assert.deepEqual(error.params, { limit: 5 }, 'only short strings and finite numbers');
+  const body = await errorResponse(error, event).json();
+  assert.deepEqual(Object.keys(body).sort(), ['code', 'params', 'retryAfterSeconds', 'retryAt', 'source', 'status', 'traceId']);
+  assert.strictEqual(body.retryAt, error.retryAt);
+  assert.isUndefined((await rejected(transport.upstream(event, '/orders/0123abcd'))).retryAt, 'a deadline beyond a day is dropped');
+});

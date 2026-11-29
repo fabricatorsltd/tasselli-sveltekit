@@ -240,6 +240,11 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   answers `status: 304` with no data, and `UpstreamResult.etag` reports a well-formed ETag. A validator elsewhere
   answers 503 `Bff.InvalidConfiguration` and sends nothing; a malformed one 400 `Bff.InvalidInput`; any other 304
   stays 502. Conditional request headers are now Kit-owned, so `extraHeaders` cannot set them.
+- `/transport` (breaking): an answer with only one of `x-resolved-locale` and `x-resolved-timezone` now answers 502
+  `Bff.InvalidBackendResponse`; neither or both, each valid, pass. `UpstreamOptions.parse` (and `session.call(...,
+  { parse })`) is a typed projection of a success body, refused as a redacted 502. `AppError.retryAt` and the error
+  body's `retryAt` carry the exact Retry-After deadline (at most a day) beside the capped `retryAfterSeconds`; the
+  state read, `currentAuth` and the ceremonies keep it.
 
 Migration note: a product that reads `/api/state` with its own fetch treats a 502 whose body has `status:
 'unavailable'` as the refused state (keep its `csrf`), or uses `client.state()`. A route declared public no longer sees the locale cookie, the zone cookie or `Accept-Language`; give such

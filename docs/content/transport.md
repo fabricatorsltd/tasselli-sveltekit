@@ -108,7 +108,7 @@ origin.
 
 ## Errors
 
-Failures throw `AppError` (`code`, `status`, `source`, `retryAfterSeconds`, `params`):
+Failures throw `AppError` (`code`, `status`, `source`, `retryAfterSeconds`, `retryAt`, `params`):
 
 | Situation | Code and status |
 | --- | --- |
@@ -116,15 +116,22 @@ Failures throw `AppError` (`code`, `status`, `source`, `retryAfterSeconds`, `par
 | Malformed idempotency key | `Bff.InvalidRequest`, 400 |
 | Backend error answer | the envelope's `error.code` (or a product's top-level `code`), the backend status, `source: 'backend'`; a `Bff.*` code is never taken from the backend |
 | Backend error answer without a usable code | `Backend.RateLimited` for 429, `Backend.RequestFailed` otherwise |
-| Malformed JSON, a malformed resolved zone, a resolved locale that is neither an allowed locale nor a region of one, a redirect on a route not marked `redirect`, or a 304 that is not the answer to this call's validator | `Bff.InvalidBackendResponse`, 502 |
+| Malformed JSON; `x-resolved-locale` without `x-resolved-timezone` or the reverse, a malformed resolved zone, a resolved locale that is neither an allowed locale nor a region of one; a success body the call's `parse` refuses; a redirect on a route not marked `redirect`, or a 304 that is not the answer to this call's validator | `Bff.InvalidBackendResponse`, 502 |
 | Network failure, or a timeout before the answer or its body completes | `Bff.BackendUnavailable`, 503 |
 
 A backend error adopts the backend trace id (`X-Tasselli-TraceId`, else the body `traceId`), so the visible id
-matches the backend logs. `Retry-After` on a 429 or 503 becomes `retryAfterSeconds`, capped at 300. Optional
-`params` (at most 8 short strings or finite numbers) are kept for the message.
+matches the backend logs. `Retry-After` (delta seconds) on a 429 or 503 becomes `retryAfterSeconds`, capped at 300
+for the wait the browser shows, and `retryAt`, the exact deadline in milliseconds since the epoch (dropped beyond a
+day), so a long lockout keeps its real end. Optional `params` (at most 8 short strings or finite numbers) are kept for
+the message; no other member of an error body passes.
+
+The resolved presentation is a pair: an answer carries neither `x-resolved-locale` nor `x-resolved-timezone` (an early
+refusal, a 429) or both, each valid. `parse(data)` in the call options is the product's typed projection of a success
+body: the caller gets what it returns as `data`, and a throw answers 502 with no detail, so no unchecked member
+passes. `session.call(..., { parse })` takes it too.
 
 `errorResponse(error, event)` answers the browser with `{ code, source, status, traceId }`, plus
-`retryAfterSeconds` (and `Retry-After`) and `params` when set. Any other error answers 500 `Bff.Unexpected` with no
+`retryAfterSeconds` (and `Retry-After`), `retryAt` and `params` when set. Any other error answers 500 `Bff.Unexpected` with no
 detail.
 
 ## Identity providers: `/providers`

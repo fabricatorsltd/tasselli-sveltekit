@@ -1156,7 +1156,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     const state = await session.readState(event, context);
     if (state.status === 'unavailable') {
       const wait = state.error.retryAt === undefined ? undefined : Math.min(300, Math.max(1, Math.ceil((state.error.retryAt - Date.now()) / 1000)));
-      if (state.error.status === 429) throw new AppError(state.error.code, 429, { source: 'backend', retryAfterSeconds: wait });
+      if (state.error.status === 429) throw new AppError(state.error.code, 429, { source: 'backend', retryAfterSeconds: wait, retryAt: state.error.retryAt });
       throw new AppError(state.error.code, state.error.status);
     }
     if (!policy) return;

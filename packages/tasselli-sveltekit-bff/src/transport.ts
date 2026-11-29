@@ -80,6 +80,12 @@ export interface UpstreamOptions {
    * and sends nothing; a malformed tag answers 400 `Bff.InvalidInput`. Key held tags by route, locale and app version.
    */
   ifNoneMatch?: string;
+  /**
+   * The product's typed projection of a success body: returns the value the caller gets as `data`. A throw (a missing
+   * or ill-typed member) answers 502 `Bff.InvalidBackendResponse` with no detail; nothing of the body passes unparsed.
+   * Not called for a 204, a 304 or a redirect.
+   */
+  parse?: (data: unknown) => unknown;
   /** Strategy headers (CSRF, step-up proof, cookies) set by Kit strategies; product code uses `extraHeaders`. */
   headers?: HeadersInit;
   /**
@@ -172,6 +178,13 @@ function retryAfter(response: Response): number | undefined {
   const raw = response.headers.get('retry-after');
   if (raw === null || !/^[1-9][0-9]{0,8}$/.test(raw)) return undefined;
   return Math.min(300, Number(raw));
+}
+
+// The exact deadline of Retry-After (delta seconds), kept apart from the capped wait; beyond a day it is dropped.
+function retryDeadline(response: Response): number | undefined {
+  const raw = response.headers.get('retry-after');
+  if (raw === null || !/^[1-9][0-9]{0,8}$/.test(raw) || Number(raw) > 86_400) return undefined;
+  return Date.now() + Number(raw) * 1000;
 }
 
 function errorParams(value: unknown): Record<string, string | number> | undefined {
@@ -298,7 +311,12 @@ export function createTransport(options: TransportOptions): Transport {
       // The backend may resolve a locale to a region of an allowed one (de to de-DE), never to another language.
       const allowedLocale = (value: string) =>
         localePattern.test(value) && settings.presentation.locales.some((locale) => value === locale || value.toLowerCase().startsWith(`${locale.toLowerCase()}-`));
-      if ((resolvedLocale !== null && !allowedLocale(resolvedLocale)) || (resolvedZone !== null && !zonePattern.test(resolvedZone))) {
+      // The resolved presentation is a pair: neither (an early answer, a 429) or both, each valid; one alone is a fault.
+      if (
+        (resolvedLocale === null) !== (resolvedZone === null) ||
+        (resolvedLocale !== null && !allowedLocale(resolvedLocale)) ||
+        (resolvedZone !== null && !zonePattern.test(resolvedZone))
+      ) {
         throw new AppError('Bff.InvalidBackendResponse', 502);
       }
       const text = await Promise.race([response.text(), aborted]);
@@ -322,8 +340,10 @@ export function createTransport(options: TransportOptions): Transport {
           (response.status === 429 ? 'Backend.RateLimited' : 'Backend.RequestFailed');
         const traceId = backendTraceId ?? (isTraceId(body.traceId) ? body.traceId : undefined);
         if (traceId && locals?.trace) locals.trace.backendTraceId = traceId;
-        const wait = response.status === 429 || response.status === 503 ? retryAfter(response) : undefined;
-        throw new AppError(code, response.status, { source: 'backend', retryAfterSeconds: wait, params: errorParams(body.params) });
+        const limited = response.status === 429 || response.status === 503;
+        const wait = limited ? retryAfter(response) : undefined;
+        const deadline = limited ? retryDeadline(response) : undefined;
+        throw new AppError(code, response.status, { source: 'backend', retryAfterSeconds: wait, ...(deadline === undefined ? {} : { retryAt: deadline }), params: errorParams(body.params) });
       }
       const browser = new Headers();
       for (const [name, value] of response.headers) if (passed.has(name)) browser.set(name, value);
@@ -335,6 +355,13 @@ export function createTransport(options: TransportOptions): Transport {
           if (named === new URL(target!.origin).origin || named === new URL(settings.backendOrigin).origin) browser.delete('location');
         } catch {
           browser.delete('location');
+        }
+      }
+      if (request.parse && response.status >= 200 && response.status < 300 && response.status !== 204) {
+        try {
+          data = request.parse(data);
+        } catch {
+          throw new AppError('Bff.InvalidBackendResponse', 502);
         }
       }
       const tag = route.conditional ? response.headers.get('etag') : null;
@@ -356,14 +383,15 @@ export function createTransport(options: TransportOptions): Transport {
 }
 
 /**
- * The JSON answer for an error: `{ code, source, status, traceId }`, plus `retryAfterSeconds` and `params` when set,
- * with Retry-After. Unknown errors answer 500 `Bff.Unexpected` without detail.
+ * The JSON answer for an error: `{ code, source, status, traceId }`, plus `retryAfterSeconds` (capped at 300),
+ * `retryAt` (the exact deadline, ms since the epoch) and `params` when set, with Retry-After. Unknown errors answer 500 `Bff.Unexpected` without detail.
  */
 export function errorResponse(error: unknown, event: Pick<RequestEvent, 'locals'>): Response {
   const known = error instanceof AppError ? error : new AppError('Bff.Unexpected', 500);
   const traceId = visibleTraceId((event.locals as TraceLocals).trace);
   const body: Record<string, unknown> = { code: known.code, source: known.source, status: known.status, traceId };
   if (known.retryAfterSeconds !== undefined) body.retryAfterSeconds = known.retryAfterSeconds;
+  if (known.retryAt !== undefined) body.retryAt = known.retryAt;
   if (known.params) body.params = known.params;
   const headers = new Headers({ 'content-type': 'application/json', 'cache-control': 'private, no-store' });
   if (known.retryAfterSeconds !== undefined) headers.set('retry-after', String(known.retryAfterSeconds));
