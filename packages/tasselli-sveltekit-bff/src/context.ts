@@ -74,8 +74,8 @@ export interface KitContext<Product = unknown> {
   elevatedUntil?: number;
   freshProof?: number;
   loginRetry?: Record<string, unknown> & { expiresAt: number };
-  /** The backend request id of the login step in progress, kept while the same step is repeated. */
-  loginStep?: { key: string; requestId: string; expiresAt: number };
+  /** The backend request id of the login step in progress, kept while the same step is repeated, and the digest of the body it last went out with. */
+  loginStep?: { key: string; requestId: string; expiresAt: number; digest?: string };
   /** Random key of the digests the context keeps of request bodies (receipts, login steps); renewed on rotation. */
   requestSalt?: string;
   refreshRetry?: string;

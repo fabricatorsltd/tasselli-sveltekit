@@ -6,7 +6,7 @@ import { hmacSha256, randomToken } from './internal/crypto.ts';
 import type { BffConfig } from './internal/settings.ts';
 import { linkPageHeaders, tasselliLinkToken } from './links.ts';
 import type { ProviderRegistry } from './providers.ts';
-import { envelopeValue, tasselliBridgeCookies, type AuthenticationState, type SecondFactorPending, type Session, type SessionState } from './session.ts';
+import { envelopeValue, tasselliBridgeCookies, type AuthenticationState, type SecondFactorMethod, type SecondFactorPending, type Session, type SessionState } from './session.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 import { errorResponse, type HttpMethod, type RouteMatcher, type UpstreamOptions, type UpstreamResult } from './transport.ts';
 
@@ -71,6 +71,12 @@ export interface CeremonyEntry {
   readonly requestId?: 'step' | 'once';
   /** Adds the continuation of the pending second factor. */
   readonly continuation?: boolean;
+  /**
+   * The second-factor method this step of a pending login uses (with `continuation`). A pending login that does not
+   * offer it answers 400 `Bff.MethodNotOffered` before any upstream call; without a pending login the step answers 409
+   * `Bff.FlowExpired` as before.
+   */
+  readonly factor?: SecondFactorMethod;
   /** Keeps the challenge id of the answer under this name (`start`). */
   readonly holds?: string;
   /** Adds the challenge id kept under this name. */
@@ -252,6 +258,7 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
     path: `${identity}/login/browser/second-factor/totp`,
     fields: { code, loginInformation },
     continuation: true,
+    factor: 'totp',
     requestId: 'step',
   }),
   '/login/second-factor/recovery': entry({
@@ -261,6 +268,7 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
     path: `${identity}/login/browser/second-factor/recovery`,
     fields: { code, loginInformation },
     continuation: true,
+    factor: 'recovery',
     requestId: 'step',
   }),
   '/login/second-factor/passkey': entry({
@@ -270,6 +278,7 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
     path: `${identity}/login/browser/second-factor/passkey`,
     fields: {},
     continuation: true,
+    factor: 'passkey',
     holds: 'second-factor-passkey',
     answer: ['publicKey', 'expiresAt'],
   }),
@@ -280,6 +289,7 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
     path: `${identity}/login/browser/second-factor/passkey/complete`,
     fields: { credential, loginInformation },
     continuation: true,
+    factor: 'passkey',
     uses: 'second-factor-passkey',
     consume: true,
     requestId: 'step',
@@ -607,6 +617,7 @@ function checkEntry(key: string, value: CeremonyEntry) {
   }
   if (value.kind === 'oidc-resume' && (!value.flowContinuation || value.answer !== undefined || value.output !== undefined || value.oneTime || value.retry)) fail('an oidc-resume entry sends the flow continuation and answers its status');
   if (value.continuation && value.access !== 'anonymous') fail('a continuation belongs to an anonymous login');
+  if (value.factor !== undefined && (!value.continuation || !['totp', 'recovery', 'passkey'].includes(value.factor))) fail('factor names the second-factor method of a step with the continuation');
   if (value.holds !== undefined && (value.kind !== 'start' || !challengeName.test(value.holds))) fail('holds belongs to a start');
   if (value.kind === 'start' && !value.holds) fail('a start holds a challenge');
   if (value.uses !== undefined && (!challengeName.test(value.uses) || value.kind === 'start' || value.kind === 'read')) fail('uses belongs to a completion');
@@ -1026,12 +1037,35 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return { status: answer.status };
   }
 
-  function stepRequestId(context: KitContext<Product>, key: string): string {
+  // The identity of a login step's backend request id. A step of a pending second factor is the pending login, the
+  // operation and (for a passkey) its held challenge: an edited code keeps the id the first send went out with, so after
+  // a lost answer Tasselli replays the outcome of that send instead of refusing a continuation it already spent. A new
+  // pending login, another method or a new challenge is another step. Every other step is its operation and body.
+  async function stepOf(context: KitContext<Product>, key: string, value: CeremonyEntry, digest: string): Promise<string> {
+    const pending = context.pending as SecondFactorPending | undefined;
+    if (!value.continuation || value.requestId !== 'step' || pending?.kind !== 'second-factor' || typeof pending.continuation !== 'string') return `${key}:${digest}`;
+    const held = value.uses && context.enrollment?.kind === value.uses && typeof context.enrollment.challengeId === 'string' ? `:${await digestOf(context, context.enrollment.challengeId)}` : '';
+    return `${key}:flow:${await digestOf(context, `second-factor:${pending.continuation}`)}${held}`;
+  }
+
+  // The held request id of the step, kept with the digest of the body it last went out with.
+  function stepRequestId(context: KitContext<Product>, key: string, digest: string): string {
     const held = context.loginStep;
-    if (held?.key === key) return held.requestId;
+    if (held?.key === key) {
+      held.digest = digest;
+      return held.requestId;
+    }
     const requestId = randomToken();
-    context.loginStep = { key, requestId, expiresAt: Date.now() + 5 * 60_000 };
+    context.loginStep = { key, requestId, digest, expiresAt: Date.now() + 5 * 60_000 };
     return requestId;
+  }
+
+  // A pending login offers the method of a second-factor step: checked before anything is held or sent.
+  function admitFactor(context: KitContext<Product>, value: CeremonyEntry) {
+    if (value.factor === undefined) return;
+    const pending = context.pending as SecondFactorPending | undefined;
+    if (pending?.kind !== 'second-factor' || pending.expiresAt <= Date.now()) throw new AppError('Bff.FlowExpired', 409);
+    if (!Array.isArray(pending.methods) || !pending.methods.includes(value.factor)) throw new AppError('Bff.MethodNotOffered', 400);
   }
 
   async function call(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, path: string, body: unknown, onError?: UpstreamOptions['onError'], idempotencyKey?: string): Promise<UpstreamResult> {
@@ -1131,10 +1165,11 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       body.challengeId = challengeOf(context, value.uses);
       if (spendFirst) delete context.enrollment;
     }
-    const step = `${key}:${digest}`;
-    const repeat = value.requestId === 'step' && context.loginStep?.key === step;
+    const step = await stepOf(context, key, value, digest);
+    // A repeat is the same body under the held id; an edited code under it is a new attempt that Tasselli checks.
+    const repeat = value.requestId === 'step' && context.loginStep?.key === step && context.loginStep.digest === digest;
     if (value.requestId === 'once') body.requestId = randomToken();
-    else if (value.requestId === 'step') body.requestId = stepRequestId(context, step);
+    else if (value.requestId === 'step') body.requestId = stepRequestId(context, step, digest);
     if (value.kind === 'login') delete context.flowError;
     // Stored before the send: a held request id or a spent challenge must survive a crash during the call.
     if (value.requestId || spendFirst) await layer.checkpoint(event, context);
@@ -1281,7 +1316,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         const prior = (context.receipts ?? []).find((item) => item.id === id && item.expiresAt > now) as Receipt | undefined;
         // A login step whose outcome is unknown runs again with the request id it holds: Tasselli answers a repeated
         // step id with the outcome of the first send, so nothing happens twice.
-        const repeatStep = prior?.outcome === 'unknown' && prior.path === key && prior.digest === digest && value.requestId === 'step' && context.loginStep?.key === `${key}:${digest}`;
+        const repeatStep = prior?.outcome === 'unknown' && prior.path === key && prior.digest === digest && value.requestId === 'step' && context.loginStep?.key === (await stepOf(context, key, value, digest));
         // A certified idempotent write whose outcome is unknown runs again with the key it was first sent with, but
         // only under the binding it was sent from: a stale repeat from another binding never reaches the backend.
         const repeatWrite = prior?.outcome === 'unknown' && prior.path === key && prior.digest === digest && value.retry === 'idempotent' && typeof prior.key === 'string';
@@ -1299,6 +1334,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           return shaped(value.shape, { state: startsCeremony ? null : state, ...(prior.value === undefined ? {} : { value: prior.value }), replayed: true, requestId: id });
         }
 
+        admitFactor(context, value);
         let idempotencyKey = repeatWrite ? prior.key : undefined;
         if (!repeatStep && !repeatWrite) {
           const sentFrom = value.retry === 'idempotent' ? await bindingDigest(event, context) : undefined;

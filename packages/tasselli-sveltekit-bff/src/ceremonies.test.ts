@@ -892,6 +892,103 @@ test('a repeated second factor refused with InvalidProof ends the spent login; a
   assert.isUndefined(await withContext((context) => context.pending));
 });
 
+const secondFactorLogin = (continuation: string, methods: string[]) => tasselliSuccessResponse(tasselliLoginSecondFactor({ continuation, methods }));
+
+test('an edited code after a lost answer goes out under the held backend id, so the backend replays the first outcome', async () => {
+  const { op, requests } = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/identity/login/browser/password': [secondFactorLogin('cont-1', ['totp'])],
+    'POST /auth/identity/login/browser/second-factor/totp': [new Response(null, { status: 502 }), tasselliErrorResponse('Authentication.Conflict', { status: 409 }), signedInAnswer()],
+    'GET /auth/identity/state': [stateAnswer()],
+  });
+  await op('/login/password', { login: 'a', password: 'p' });
+  assert.strictEqual((await op('/login/second-factor/totp', { code: '111111' })).status, 502);
+  assert.strictEqual((await op('/login/second-factor/totp', { code: '222222' })).body.code, 'Authentication.Conflict', 'a new browser request with an edited code');
+  assert.strictEqual((await op('/login/second-factor/totp', { code: '333333' })).body.state.status, 'authenticated');
+  const sent = await Promise.all(requests.filter((request) => request.url.endsWith('/second-factor/totp')).map((request) => json(request)));
+  assert.deepEqual(sent.map((body) => body.code), ['111111', '222222', '333333']);
+  assert.strictEqual(sent[1].requestId, sent[0].requestId, 'held across the lost answer');
+  assert.strictEqual(sent[2].requestId, sent[0].requestId, 'and across 409 Conflict');
+});
+
+test('an edited wrong code is a new attempt: its refusal keeps the pending login and the next attempt gets a new id', async () => {
+  const { op, requests, state, withContext } = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/identity/login/browser/password': [secondFactorLogin('cont-1', ['totp'])],
+    'POST /auth/identity/login/browser/second-factor/totp': [new Response(null, { status: 502 }), tasselliErrorResponse('Authentication.InvalidProof', { status: 400 }), new Response(null, { status: 503 })],
+  });
+  await op('/login/password', { login: 'a', password: 'p' });
+  assert.strictEqual((await op('/login/second-factor/totp', { code: '111111' })).status, 502);
+  assert.strictEqual((await op('/login/second-factor/totp', { code: '222222' })).body.code, 'Authentication.InvalidProof');
+  const after = await state();
+  assert.deepEqual([after.status, after.flowError], ['second-factor-required', undefined], 'a wrong code under the held id is not a spent login');
+  assert.isUndefined(await withContext((context) => context.loginStep), 'the refusal ends the step');
+  await op('/login/second-factor/totp', { code: '333333' });
+  const ids = await Promise.all(requests.slice(2).map(async (request) => (await json(request)).requestId));
+  assert.strictEqual(ids[1], ids[0]);
+  assert.notStrictEqual(ids[2], ids[0], 'a definitive refusal frees the id');
+});
+
+test('another method, a new pending login or a new passkey challenge is another step with its own backend id', async () => {
+  const challenge = (id: string) => tasselliSuccessResponse({ challengeId: id, publicKey: { challenge: id }, expiresAt: in5() });
+  const { op, requests } = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/identity/login/browser/password': [secondFactorLogin('cont-1', ['totp', 'recovery', 'passkey']), secondFactorLogin('cont-2', ['totp', 'recovery', 'passkey'])],
+    'POST /auth/identity/login/browser/second-factor/totp': [new Response(null, { status: 502 }), new Response(null, { status: 502 })],
+    'POST /auth/identity/login/browser/second-factor/recovery': [new Response(null, { status: 502 })],
+    'POST /auth/identity/login/browser/second-factor/passkey': [challenge('ch-1'), challenge('ch-2')],
+    'POST /auth/identity/login/browser/second-factor/passkey/complete': [new Response(null, { status: 502 }), new Response(null, { status: 502 }), new Response(null, { status: 502 })],
+  });
+  await op('/login/password', { login: 'a', password: 'p' });
+  await op('/login/second-factor/totp', { code: '111111' });
+  await op('/login/second-factor/recovery', { code: 'aaaa-bbbb' });
+  await op('/login/second-factor/passkey');
+  await op('/login/second-factor/passkey/complete', { credential: { id: 'c', signature: 'one' } });
+  await op('/login/second-factor/passkey/complete', { credential: { id: 'c', signature: 'two' } });
+  await op('/login/second-factor/passkey');
+  await op('/login/second-factor/passkey/complete', { credential: { id: 'c', signature: 'three' } });
+  await op('/login/password', { login: 'a', password: 'p' });
+  await op('/login/second-factor/totp', { code: '111111' });
+  const sent = await Promise.all(requests.map(async (request) => [new URL(request.url).pathname.split('/browser/')[1], request.method === 'POST' ? (await json(request)).requestId : undefined]));
+  const id = (path: string, nth = 0) => sent.filter(([name]) => name === path)[nth]![1];
+  assert.notStrictEqual(id('second-factor/recovery'), id('second-factor/totp'), 'another method');
+  assert.strictEqual(id('second-factor/passkey/complete', 1), id('second-factor/passkey/complete'), 'a new assertion for the same challenge keeps the id');
+  assert.notStrictEqual(id('second-factor/passkey/complete', 2), id('second-factor/passkey/complete'), 'a new challenge');
+  assert.notStrictEqual(id('second-factor/totp', 1), id('second-factor/totp'), 'a new pending login');
+});
+
+test('a second-factor method the pending login does not offer is refused before anything is held or sent', async () => {
+  const { op, calls, withContext, state } = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/identity/login/browser/password': [secondFactorLogin('cont-1', ['totp'])],
+    'POST /auth/identity/login/browser/second-factor/totp': [signedInAnswer()],
+    'GET /auth/identity/state': [stateAnswer(), stateAnswer()],
+  });
+  await op('/login/password', { login: 'a', password: 'p' });
+  const before = calls().length;
+  for (const [path, body] of [['/login/second-factor/recovery', { code: 'aaaa-bbbb' }], ['/login/second-factor/passkey', {}], ['/login/second-factor/passkey/complete', { credential: { id: 'c' } }]] as const) {
+    const answer = await op(path, body, { requestId: 'unoffered-request-0001' });
+    assert.deepEqual([answer.status, answer.body.code], [400, 'Bff.MethodNotOffered'], path);
+  }
+  assert.strictEqual(calls().length, before, 'no upstream call');
+  const held = await withContext((context) => ({ receipts: context.receipts?.length ?? 0, step: context.loginStep, pending: context.pending?.kind }));
+  assert.deepEqual(held, { receipts: 1, step: undefined, pending: 'second-factor' }, 'no receipt, no held step id; the pending login stays');
+  assert.strictEqual((await state()).status, 'second-factor-required');
+  const signed = await op('/login/second-factor/totp', { code: '123456' }, { requestId: 'offered-request-00001' });
+  assert.strictEqual(signed.body.state.status, 'authenticated');
+  const replay = await op('/login/second-factor/totp', { code: '123456' }, { requestId: 'offered-request-00001' });
+  assert.deepEqual([replay.status, replay.body.state.status], [200, 'authenticated'], 'a replay of the finished step answers from its receipt without a pending login');
+});
+
+test('a factor belongs to a second-factor step of a pending login', () => {
+  assert.throws(() => ceremonyTable({ enable: [], entries: { '/x': { kind: 'login', access: 'anonymous', method: 'POST', path: '/x', fields: {}, requestId: 'step', factor: 'totp' } } }), /factor/);
+  assert.throws(() => ceremonyTable({ enable: [], entries: { '/x': { kind: 'login', access: 'anonymous', method: 'POST', path: '/x', fields: {}, requestId: 'step', continuation: true, factor: 'sms' as never } } }), /factor/);
+  assert.deepEqual(
+    ['/login/second-factor/totp', '/login/second-factor/recovery', '/login/second-factor/passkey', '/login/second-factor/passkey/complete'].map((path) => tasselliCeremonies[path]!.factor),
+    ['totp', 'recovery', 'passkey', 'passkey'],
+  );
+});
+
 // The token of an emailed confirmation link, in the format of Tasselli's one-time intents: selector, dot, secret.
 const confirmationToken = `${'s'.repeat(22)}.${'t'.repeat(43)}`;
 const confirmationTable = () => ceremonyTable({ enable: [], entries: { [emailConfirmationOperation]: emailConfirmation({ path: '/account/email-confirmation' }) } });

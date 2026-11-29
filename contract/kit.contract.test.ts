@@ -1,6 +1,6 @@
 // The Kit's BFF, composed with createBff as a product composes it, against a running Tasselli 0.29.0 host
 // (contract/tasselli-host). Started by `npm run test:contract`, which sets the CONTRACT_* variables.
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { afterEach, assert, test, vi } from 'vitest';
 import { createBff } from '@fabricatorsltd/tasselli-sveltekit-bff';
 import { ceremonyTable, emailConfirmation, emailConfirmationOperation, field, oidcBegin, oidcResume } from '@fabricatorsltd/tasselli-sveltekit-bff/ceremonies';
@@ -120,9 +120,17 @@ function browser(options: { product?: ReturnType<typeof defineProductContext<any
   // The raw answers, for comparing the /testing fixtures with what the host sends.
   const answers: Array<{ method: string; path: string; status: number; headers: Headers; text: string }> = [];
 
+  // An answer the host sent and the network then lost: the host ran the call, the BFF never reads the answer.
+  let dropAnswerOf: string | undefined;
   async function traced(input: RequestInfo | URL, init?: RequestInit) {
     const response = await fetch(input, init);
     const path = new URL(input instanceof Request ? input.url : input).pathname;
+    if (dropAnswerOf === path) {
+      dropAnswerOf = undefined;
+      exchanges.push(`${init?.method ?? 'GET'} ${path} ${response.status} (answer lost)`);
+      await response.body?.cancel();
+      throw new TypeError('The connection closed before the answer.');
+    }
     answers.push({ method: init?.method ?? 'GET', path, status: response.status, headers: response.headers, text: await response.clone().text() });
     let line = `${init?.method ?? 'GET'} ${path} ${response.status}`;
     if (new Headers(init?.headers).has('x-tasselli-step-up')) line = `${line} (proof)`;
@@ -190,7 +198,7 @@ function browser(options: { product?: ReturnType<typeof defineProductContext<any
     return answer;
   }
 
-  return { bff, store, send, state, op, within, context, signIn, id: () => id, csrf: () => csrf, lastRequestId: () => lastId, writes, exchanges, answers };
+  return { bff, store, send, state, op, within, context, signIn, id: () => id, csrf: () => csrf, lastRequestId: () => lastId, writes, exchanges, answers, dropAnswerOf: (path: string) => void (dropAnswerOf = path) };
 }
 
 function held(context: KitContext<null>, name: string): string {
@@ -675,6 +683,63 @@ test('a cancel naming the session that began the work leaves the work of a later
 
   assert.equal((await cancel(later)).status, 200);
   assert.deepEqual(await work(), { proof: false, enrollment: undefined }, 'the later session\'s own cancel drops it');
+});
+
+// RFC 6238 with Tasselli's parameters (SHA-1, 6 digits, 30 seconds) for a base32 secret, at the host's time.
+function totp(secret: string, at: number): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = '';
+  for (const char of secret.replace(/=+$/, '').toUpperCase()) bits += alphabet.indexOf(char).toString(2).padStart(5, '0');
+  const key = Buffer.from(bits.match(/.{8}/g)!.map((byte) => parseInt(byte, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigInt64BE(BigInt(Math.floor(at / 30_000)));
+  const digest = createHmac('sha1', key).update(counter).digest();
+  const offset = digest[digest.length - 1]! & 15;
+  return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, '0');
+}
+
+async function hostNow(advanceSeconds = 0): Promise<number> {
+  const response = await fetch(`${backend}/contract/test/clock`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ advanceSeconds }) });
+  assert.equal(response.status, 200);
+  return Date.parse(((await response.json()) as { now: string }).now);
+}
+
+test('a second factor whose answer was lost signs in on an edited code under the held step id, and an unoffered method reaches no host route, against the real host', async () => {
+  const b = browser();
+  const factorLogin = 'factor@contract.test';
+  assert.equal((await b.op('/login/password', { login: factorLogin, password })).body.state.status, 'authenticated');
+  assert.equal((await b.op('/reauthentication/password', { password })).status, 200);
+  const begun = await b.op('/factors/totp/enrollment', { name: 'Phone' });
+  assert.equal(begun.status, 200, JSON.stringify(begun.body));
+  const secret = begun.body.value.sharedSecret as string;
+  const enrolled = await b.op('/factors/totp/enrollment/complete', { code: totp(secret, await hostNow()) });
+  assert.equal(enrolled.status, 200, JSON.stringify(enrolled.body));
+  assert.equal((await b.op('/session/sign-out')).status, 200);
+
+  const first = await b.op('/login/password', { login: factorLogin, password });
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.deepEqual(first.body.state.methods, ['totp']);
+  // The pending login offers only TOTP: a recovery code or a passkey is refused by the BFF and no host route runs.
+  const sentBefore = b.exchanges.length;
+  for (const [path, body] of [['/login/second-factor/recovery', { code: 'aaaa-bbbb' }], ['/login/second-factor/passkey', {}]] as const) {
+    const refused = await b.op(path, body);
+    assert.deepEqual([refused.status, refused.body.code], [400, 'Bff.MethodNotOffered'], path);
+  }
+  assert.equal(b.exchanges.length, sentBefore, 'nothing reached the host');
+
+  // A later time step than the enrollment's, which Tasselli has spent.
+  const code = totp(secret, await hostNow(31));
+  b.dropAnswerOf('/auth/identity/login/browser/second-factor/totp');
+  const lost = await b.op('/login/second-factor/totp', { code });
+  assert.isAtLeast(lost.status, 500, JSON.stringify(lost.body));
+  assert.equal((await b.state()).status, 'second-factor-required', 'the BFF never saw the grant');
+  // The person edits the code (a new browser request with another body). The held step id goes out with it, so the
+  // host replays the grant of the first send, whose continuation it already spent, instead of refusing it.
+  const edited = code === '000000' ? '000001' : '000000';
+  const replayed = await b.op('/login/second-factor/totp', { code: edited });
+  assert.equal(replayed.status, 200, JSON.stringify(replayed.body));
+  assert.equal(replayed.body.state.status, 'authenticated');
+  assert.equal(replayed.body.state.identity.userId, '3e8f1a2b-6c7d-4e9f-8a0b-1c2d3e4f5a6b');
 });
 
 test('the /testing session fixtures have the shape of the host\'s answers', async () => {

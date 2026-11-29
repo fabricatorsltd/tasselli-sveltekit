@@ -209,6 +209,17 @@ Upstream paths are under `/auth/identity/`. `credential` is the WebAuthn respons
   repeated (same operation and body): after a 5xx, a lost answer or 409 `Authentication.Conflict` Tasselli then
   replays the same outcome. Any other 4xx ends it. A sign-in, a second-factor answer, `cancel` and every end of a
   session drop it. A held step does not stop `readState` or `call` from refreshing a lapsed session.
+- A second-factor step (an entry with `continuation`) is the pending login, the operation and, for a passkey, its held
+  challenge; the body is not part of it. An edited code sent after a lost answer, a 5xx or 409
+  `Authentication.Conflict` goes out under the held id of the first send, as a new browser request with its own
+  receipt. Tasselli answers a repeated id on a spent continuation with the grant of the first send, without checking
+  the new code: that is its lost-answer contract, and the code it verified was the first one. On a continuation not
+  yet spent it checks the new code as an attempt (one of its 5). A refusal frees the id, and a new pending login,
+  another method or a new passkey challenge starts another. Only a resend of the same body under the held id counts
+  as a repeat for the `InvalidProof` rule below, so a wrong edited code keeps the pending login.
+- An entry's `factor` (`totp`, `recovery` or `passkey`, set on the Tasselli presets) is checked against the methods
+  the pending login offers before any receipt, held id or upstream call: an unoffered method answers 400
+  `Bff.MethodNotOffered`. A replay of a finished step still answers from its receipt.
 - A passkey login completion gets a new id each time and its challenge is spent before the send (Tasselli answers a
   repeat with 400 `InvalidProof`). A second-factor passkey completion keeps its challenge with its step id until a
   success or a refusal, because Tasselli replays continuation and request id before it checks the challenge.
@@ -269,6 +280,7 @@ malformed one throws `TypeError`.
 | `fields` | `field.text(max, { pattern, optional })`, `field.flag({ optional })`, `field.object(maxBytes, { optional })`, `field.password(maxBytes = 4096)` (a new password: over its JSON-encoded UTF-8 size it answers 422 `Bff.PasswordTooLong`; used by `/password-reset/complete`, `/password/change` and `emailConfirmation({ password })`) |
 | `requestId` | `step` or `once`, for login steps |
 | `continuation`, `holds`, `uses`, `consume` | the pending continuation; keep, send or spend a challenge |
+| `factor` | the second-factor method of a step with `continuation`: `totp`, `recovery` or `passkey`, checked against the pending login before anything is sent ([login steps](#login-steps)) |
 | `stepUp` | `proof` or `begin` (an enrollment whose completion sends none) |
 | `proof`, `oneTime`, `answer`, `envelope` | the answer is a proof to hold; a one-time answer; the members passed as `value` (or `'value'`); a result envelope (default) |
 | `refusal` | a `write` whose refusals must read the same: every upstream 400, 409, 410 or 422, and a field that fails its pattern, answer this code with status 400 and no params; 401, 403, 404, 429 and 5xx pass unchanged, and so do `Authentication.Conflict`, `Authentication.PasswordWriteRefused` and `Authentication.PasswordPolicy` |
@@ -440,6 +452,7 @@ continuation is refused as an unknown field; another browser has no flow.
 | `Bff.BindingChanged`, 409 | A replay under another backend binding; a bridge continuation used under another binding |
 | `Bff.FlowExpired`, 409 | A second factor or an OIDC callback without its flow; a bridge entry without a returned flow |
 | `Bff.ChallengeExpired`, 409 | A completion without its held challenge |
+| `Bff.MethodNotOffered`, 400 | A second-factor step whose `factor` the pending login does not offer |
 | `Bff.ProviderUnavailable`, 409 | An OIDC begin for a provider the configuration does not enable |
 | `Bff.PasswordTooLong`, 422 | A `field.password()` over its size; `params.field` names it |
 | `Bff.InputTooLarge`, 413 | A body over 65536 bytes (32 KB for a callback) |

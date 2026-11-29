@@ -264,6 +264,13 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   it drops the flow, the enrollment and the step-up proof only while the state names that session, and otherwise
   answers 200 with the current state and drops nothing. An empty body or `{}` cancels as before; any other body
   answers 400 `Bff.InvalidInput` (415 `Bff.JsonRequired` when it is not JSON) and drops nothing.
+- `/ceremonies`: `CeremonyEntry.factor` names the second-factor method of a step with the continuation (set on the
+  Tasselli TOTP, recovery and passkey presets). A pending login that does not offer it answers 400
+  `Bff.MethodNotOffered` before any receipt, held step id or upstream call. A second-factor step keeps one backend
+  `requestId` per pending login, operation and (for a passkey) held challenge, across edited bodies: an edited code
+  after a lost answer, a 5xx or 409 `Authentication.Conflict` goes out under the id of the first send, so Tasselli
+  replays that send's outcome instead of refusing a continuation it already spent. A refusal, a new pending login,
+  another method or a new challenge starts a new id; a refused edited code keeps the pending login.
 
 Migration note: a product that reads `/api/state` with its own fetch treats a 502 whose body has `status:
 'unavailable'` as the refused state (keep its `csrf`), or uses `client.state()`. A backend that sends `x-resolved-locale`
