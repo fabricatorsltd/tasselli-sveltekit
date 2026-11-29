@@ -1615,7 +1615,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         if (context.oidcOutcome?.cancelNonce === pending.cancelNonce) delete context.oidcOutcome;
         if (pending.kind === 'oidc') {
           endFlow(context);
-          delete context.flowError;
+          if (pending.cancelError === true) delete context.flowError;
         } else delete context.pending;
         await layer.checkpoint(event, context);
         return reply({ state: { status: 'anonymous', csrf: await layer.csrfToken(event, context) } });
@@ -1737,7 +1737,10 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
             // Without its flow nothing was sent and nothing ended: no outcome, so a forged callback cannot show one.
             if (purpose !== undefined) settle('rejected', code);
             // The login page reads flowError; a link or a reauthentication reports through its own outcome only.
-            if (!waiting && (purpose === undefined || purpose === 'login')) context.flowError = code;
+            if (!waiting && (purpose === undefined || purpose === 'login')) {
+              context.flowError = code;
+              if (context.pending?.kind === 'oidc') context.pending.cancelError = atProvider;
+            }
           }
           return redirect(back);
         });
