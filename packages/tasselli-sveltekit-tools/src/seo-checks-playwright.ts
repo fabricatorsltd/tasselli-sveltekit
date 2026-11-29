@@ -5,7 +5,10 @@ import { runLighthouse, type LighthouseResult } from './seo-checks.ts';
 // Playwright fixtures for the Lighthouse budgets: a Chromium that Playwright launches with a remote debugging port,
 // which Lighthouse then drives. Use `test` instead of Playwright's, set `lighthouseArgs` in `use`, and call `audit`.
 
-/** True when the `lighthouse` package can be imported (version 13 needs Node 22.19 or later). */
+/**
+ * True when the `lighthouse` package can be imported (version 13 needs Node 22.19 or later; under Playwright, Node 22.17
+ * fails the import with a module loader assertion fixed in Node 22.18.0).
+ */
 export async function lighthouseAvailable(): Promise<boolean> {
   try {
     await import('lighthouse');

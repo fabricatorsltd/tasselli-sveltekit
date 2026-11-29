@@ -10,8 +10,9 @@ npx playwright install chromium
 ```
 
 `@playwright/test` and `lighthouse` are optional peers of the tools package: a product that does not use these
-checks installs neither. Lighthouse 12.8 runs on Node 18.16 or later; version 13 needs Node 22.19. The module imports
-Lighthouse only when `runLighthouse` runs, so importing the checks needs nothing but Node.
+checks installs neither. Lighthouse 12.8 runs on Node 18.16 or later; version 13 needs Node 22.19. Under Playwright, Node
+22.17 cannot import Lighthouse (a module loader assertion fixed in Node 22.18.0), so run the Lighthouse tests on Node 22.18
+or later. The module imports Lighthouse only when `runLighthouse` runs, so importing the checks needs nothing but Node.
 
 ## What is checked
 
