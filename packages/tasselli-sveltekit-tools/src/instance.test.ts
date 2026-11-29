@@ -70,6 +70,10 @@ function lockScript(module: string, directory: string, before: string, after = '
   return `const { acquireInstance } = await import(${JSON.stringify(module)}); ${before} const release = await acquireInstance(${JSON.stringify(directory)}); ${after} console.log('locked'); setInterval(() => {}, 1000);`;
 }
 
+// POSIX signals only: on Windows child.kill(signal) ends the child at once without running any handler, so the
+// child tests below cannot deliver a signal the lock code sees there.
+const posixSignals = process.platform !== 'win32';
+
 async function runChild(script: string, signal: NodeJS.Signals) {
   const [major, minor] = process.versions.node.split('.').map(Number) as [number, number];
   const strip = major === 22 && minor < 18 ? ['--experimental-strip-types'] : [];
@@ -82,7 +86,7 @@ async function runChild(script: string, signal: NodeJS.Signals) {
   return { code, endedBy, output };
 }
 
-test('a host that handles the signal keeps the lock until its own shutdown releases it', async () => {
+test.runIf(posixSignals)('a host that handles the signal keeps the lock until its own shutdown releases it', async () => {
   directory = await mkdtemp(join(tmpdir(), 'kit-instance-'));
   const module = new URL('./instance.ts', import.meta.url).href;
   const lock = join(directory, 'instance.lock');
@@ -95,7 +99,7 @@ test('a host that handles the signal keeps the lock until its own shutdown relea
   assert.isFalse(left, 'process.exit released it');
 });
 
-test('after a host once handler took the first signal, a second one ends the process', async () => {
+test.runIf(posixSignals)('after a host once handler took the first signal, a second one ends the process', async () => {
   directory = await mkdtemp(join(tmpdir(), 'kit-instance-'));
   const module = new URL('./instance.ts', import.meta.url).href;
   // The host handler swallows the first signal and hangs; the second must still end the process.
@@ -105,7 +109,7 @@ test('after a host once handler took the first signal, a second one ends the pro
   assert.include(result.output, 'first');
 });
 
-test('a child process killed with SIGINT that nothing else handles leaves no lock behind', async () => {
+test.runIf(posixSignals)('a child process killed with SIGINT that nothing else handles leaves no lock behind', async () => {
   directory = await mkdtemp(join(tmpdir(), 'kit-instance-'));
   const module = new URL('./instance.ts', import.meta.url).href;
   const result = await runChild(lockScript(module, directory, ''), 'SIGINT');

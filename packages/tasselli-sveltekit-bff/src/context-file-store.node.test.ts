@@ -66,8 +66,11 @@ test('versions, rotation and removal follow the port rules; files are private', 
   assert.strictEqual(await store.write(id, new Uint8Array([3]), 1), 2);
   assert.deepEqual(await store.read(id), { sealed: new Uint8Array([3]), version: 2 });
   const file = join(directory, `${createHash('sha256').update(id).digest('hex')}.sealed`);
-  assert.strictEqual((await stat(file)).mode & 0o777, 0o600);
-  assert.strictEqual((await stat(directory)).mode & 0o777, 0o700);
+  // Windows has no Unix modes: Node maps them to the read-only flag and ACLs decide access, so only POSIX checks them.
+  if (process.platform !== 'win32') {
+    assert.strictEqual((await stat(file)).mode & 0o777, 0o600);
+    assert.strictEqual((await stat(directory)).mode & 0o777, 0o700);
+  }
   const next = 'c'.repeat(43);
   assert.strictEqual(await store.rotate(id, next, new Uint8Array([4]), 1), false, 'a stale version cannot rotate');
   assert.strictEqual(await store.rotate(id, next, new Uint8Array([4]), 2), 1);
@@ -140,7 +143,8 @@ test('the stale lock of another process id is reported, or replaced with replace
   assert.deepEqual((await readdir(directory)).filter((name) => name.includes('.stale-')), [], 'nothing left aside');
 });
 
-test('an existing directory open to others is made private', async () => {
+// Unix modes only; on Windows Node maps them to the read-only flag and ACLs decide access.
+test.skipIf(process.platform === 'win32')('an existing directory open to others is made private', async () => {
   directory = await mkdtemp(join(tmpdir(), 'kit-store-'));
   const inner = join(directory, 'state');
   await mkdir(inner, { mode: 0o755 });
