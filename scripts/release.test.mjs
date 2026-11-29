@@ -112,7 +112,7 @@ describe('release-publish', () => {
 });
 
 describe('the publish gate', () => {
-  const workflow = readFileSync(join(root, '.github', 'workflows', 'publish.yml'), 'utf8');
+  const workflow = readFileSync(join(root, '.github', 'workflows', 'publish.yaml'), 'utf8');
   const step = '- name: Check the npmjs-push environment and the v* tag ruleset';
   // The step's run block, as the runner gets it.
   const script = (() => {

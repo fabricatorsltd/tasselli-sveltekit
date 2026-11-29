@@ -1,4 +1,4 @@
-// The publish step of .github/workflows/publish.yml. Publishes the tarballs the verify job packed, with npm trusted
+// The publish step of .github/workflows/publish.yaml. Publishes the tarballs the verify job packed, with npm trusted
 // publishing (OIDC), in dependency order. Trusts nothing in the artifact but the bytes listed in SHA256SUMS: names,
 // versions and order come from each tarball's own package.json and the release rules, checked against the tag. A
 // version that is already public is skipped when it holds the same bytes, so a rerun after a partial release finishes

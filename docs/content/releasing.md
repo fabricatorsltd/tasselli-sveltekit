@@ -1,7 +1,7 @@
 # Release the packages
 
 The five packages are published to the public npm registry under the `@tasselli` scope, all at one version, by
-[publish.yml](../../.github/workflows/publish.yml) with npm trusted publishing (OIDC). No npm token is stored in the
+[publish.yaml](../../.github/workflows/publish.yaml) with npm trusted publishing (OIDC). No npm token is stored in the
 repository.
 
 | Package | Before 0.2.0 (GitHub Packages) | Directory | Depends on (Kit) |
@@ -66,7 +66,7 @@ settings themselves make the publish job wait for a reviewer.
 - GitHub environment `npmjs-push`: required reviewers, deployment tags limited to `v*`, no branches.
 - A tag ruleset on `refs/tags/v*` that restricts creation, update and deletion to maintainers.
 - Per package on npmjs.com (Settings, Trusted publishing, GitHub Actions): organization `fabricatorsltd`, repository
-  `tasselli-sveltekit`, workflow `publish.yml`, environment `npmjs-push`, allowed action "npm publish". The environment
+  `tasselli-sveltekit`, workflow `publish.yaml`, environment `npmjs-push`, allowed action "npm publish". The environment
   name matters: a workflow edited to drop or rename the environment no longer matches the trusted publisher.
 - After the first release through the workflow: Settings, Publishing access, "Require two-factor authentication and
   disallow tokens" per package.

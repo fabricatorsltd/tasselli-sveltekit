@@ -3,7 +3,7 @@ name: publish
 # Publishes the Kit packages to the public npm registry with npm trusted publishing (OIDC); no npm token is stored.
 # Runs on a release tag v<version> whose commit is on main and passed the exact main ci run, or by hand on such a tag.
 # The publish job waits in the `npmjs-push` environment (required reviewers, v* tags only). Each package's trusted
-# publisher on npmjs.com names this repository, this file (publish.yml) and that environment. See
+# publisher on npmjs.com names this repository, this file (publish.yaml) and that environment. See
 # docs/content/releasing.md.
 
 on:
