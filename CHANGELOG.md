@@ -227,6 +227,10 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   `CeremonyKind` gains `oidc-resume`.
 - `/providers`: `localProvider({ id, origin, allowLoopback: true })` for a synthetic provider on the loopback address;
   only that origin is accepted, and the policy of every other provider is unchanged.
+- `/hooks`: `createHandle({ presentation: { account: true } })` and `adoptAccountPresentation(event, { locale,
+  timeZone })` let the account language found during loads decide the same SSR render (`lang`, zone placeholder,
+  `Content-Language`, `x-resolved-*`); the session's state read adopts `preferredLocale` by itself. Private routes
+  only; off by default. `HandleLocals` gains `adoptPresentation`.
 
 Migration note: a product that reads `/api/state` with its own fetch treats a 502 whose body has `status:
 'unavailable'` as the refused state (keep its `csrf`), or uses `client.state()`. A route declared public no longer sees the locale cookie, the zone cookie or `Accept-Language`; give such

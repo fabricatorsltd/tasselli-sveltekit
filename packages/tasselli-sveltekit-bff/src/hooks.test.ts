@@ -2,7 +2,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { defineRoutes } from '@fabricatorsltd/tasselli-sveltekit-seo/policy';
 import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
-import { createHandle, createHandleError, securityHeaders, type HandleOptions } from './hooks.ts';
+import { adoptAccountPresentation, createHandle, createHandleError, securityHeaders, type HandleLocals, type HandleOptions } from './hooks.ts';
 import { requestEvent, type TestRequestEventInit } from './testing.ts';
 import type { Trace } from './trace.ts';
 
@@ -417,4 +417,42 @@ test('a public response with a CSP nonce is never shared-cacheable, and the down
   } finally {
     console.error = original;
   }
+});
+
+test('the account language found while the page loads decides the same render, and a parallel render keeps its own', async () => {
+  const browserGerman = { cookies: { PARAGLIDE_LOCALE: 'de', tz: 'Europe/Berlin' }, headers: { 'accept-language': 'de' } };
+  // A load reads the session and finds the saved account language (English, New York), then the page renders.
+  const signedIn = run({ presentation: { account: true } }, { url: 'https://app.example/orders', routeId: '/orders', ...browserGerman }, async (event, transform) => {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    adoptAccountPresentation(event, { locale: 'en', timeZone: 'America/New_York' });
+    const locale = (event.locals as HandleLocals).presentation!.locale;
+    return new Response(transform(page.replace('<head>', `<head><p>${locale === 'en' ? 'Orders' : 'Bestellungen'}</p>`)), { headers: { 'content-type': 'text/html' } });
+  });
+  // An anonymous render runs at the same time with the same browser language and adopts nothing.
+  const anonymous = run({ presentation: { account: true } }, { url: 'https://app.example/login', routeId: '/login', ...browserGerman }, async (event, transform) => {
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    const locale = (event.locals as HandleLocals).presentation!.locale;
+    return new Response(transform(page.replace('<head>', `<head><p>${locale === 'en' ? 'Orders' : 'Bestellungen'}</p>`)), { headers: { 'content-type': 'text/html' } });
+  });
+  const [mine, theirs] = await Promise.all([signedIn.response, anonymous.response]);
+  assert.strictEqual(await mine.text(), '<html lang="en" data-timezone="America/New_York" ><head><p>Orders</p><meta name="robots" content="noindex, nofollow"></head></html>');
+  assert.deepEqual([mine.headers.get('content-language'), mine.headers.get('x-resolved-locale'), mine.headers.get('x-resolved-timezone')], ['en', 'en', 'America/New_York']);
+  assert.strictEqual(await theirs.text(), '<html lang="de" data-timezone="Europe/Berlin" ><head><p>Bestellungen</p><meta name="robots" content="noindex, nofollow"></head></html>');
+  assert.strictEqual(theirs.headers.get('content-language'), 'de');
+  assert.isUndefined((signedIn.event.locals as HandleLocals).adoptPresentation, 'the hook ends with the render');
+});
+
+test('account adoption is off by default, never on a public page, and ignores a language or zone outside the configuration', async () => {
+  const visitor = { cookies: { PARAGLIDE_LOCALE: 'de' } };
+  const adopt = (preferred: { locale?: string; timeZone?: string }) => async (event: RequestEvent, transform: (html: string) => string) => {
+    adoptAccountPresentation(event, preferred);
+    return new Response(transform(page), { headers: { 'content-type': 'text/html' } });
+  };
+  const off = await run({}, { url: 'https://app.example/orders', routeId: '/orders', ...visitor }, adopt({ locale: 'en' })).response;
+  assert.strictEqual(off.headers.get('content-language'), 'de');
+  const routes = defineRoutes({ public: ['/'] });
+  const open = await run({ routes, presentation: { account: true } }, { routeId: '/', ...visitor }, adopt({ locale: 'de' })).response;
+  assert.strictEqual(open.headers.get('content-language'), 'en', 'a public page renders from its URL alone');
+  const foreign = await run({ presentation: { account: true } }, { url: 'https://app.example/orders', routeId: '/orders', ...visitor }, adopt({ locale: 'fr', timeZone: 'Not/AZone' })).response;
+  assert.deepEqual([foreign.headers.get('content-language'), foreign.headers.get('x-resolved-timezone')], ['de', 'UTC']);
 });

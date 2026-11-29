@@ -470,6 +470,20 @@ test('readState parses the authentication state, the product slot and the elevat
   });
 });
 
+test('a state read hands the saved language to the render in progress', async () => {
+  const { session, run } = setup(
+    { 'GET /auth/session/browser/context': [contextAnswer()], 'GET /auth/identity/state': [stateAnswer({ product: { locale: 'de' } })] },
+    { preferredLocale: (product) => (product as { locale?: string }).locale },
+  );
+  const adopted: unknown[] = [];
+  await run(async (context, event) => {
+    (event.locals as { adoptPresentation?: unknown }).adoptPresentation = (preferred: unknown) => adopted.push(preferred);
+    signedInJar(context);
+    await session.readState(event, context);
+  });
+  assert.deepEqual(adopted, [{ locale: 'de' }]);
+});
+
 test('a locale outside the configured ones counts as null; an unreported one is dropped', async () => {
   const { session, run } = setup(
     { 'GET /auth/session/browser/context': [contextAnswer()], 'GET /auth/identity/state': [stateAnswer({ product: { locale: 'fr' } }), stateAnswer({ product: {} })] },

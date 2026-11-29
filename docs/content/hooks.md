@@ -88,10 +88,26 @@ Page placeholders for `src/app.html`:
 | `paraglide.middleware` | none | The host's `paraglideMiddleware`; the Kit bundles no Paraglide. On a public route it gets the request without `Cookie` and `Accept-Language`, so list `url` first in the Paraglide strategy |
 | `presentation.timeZoneCookie`, `presentation.localeCookie` | `tz`, `PARAGLIDE_LOCALE` | Cookie names |
 | `presentation.sources(event, { uiLocale, settings })` | UI locale, then zone cookie | The source order for `presentationFor`, for example a saved preference first. Not used for public routes |
+| `presentation.account` | off | The signed-in person's saved language and zone, found while the page loads, decide the same render; see [the account language](#the-account-language-in-the-same-render). Private routes only |
 | `pageMarkup(event, { visibility })` | none | `{ attributes, head }` for the page, for example theme attributes; [`accessibilityMarkup`](accessibility.md#put-the-preferences-in-the-first-html) builds them from the person's accessibility preferences. On a public route `event` is a view of the URL alone: `url`, `params`, `route`, `locals.presentation`; no cookies, no request headers, no `platform`; `getClientAddress`, `fetch`, `setHeaders` and cookie writes throw |
 | `errorPage(status, traceId)` | status and trace id only | The HTML for pages the handle itself fails (503 invalid configuration, 500 presentation or Paraglide failure); pass the product's catalog-translated page |
 | `hostCheck` | `'header'` | `'url'` compares the request URL instead of the Host header. Use `'url'` on Cloudflare Workers, where the URL carries the Host the edge received; keep `'header'` on Node, where the URL may come from the adapter's ORIGIN setting |
 | `securityHeaders` | none | Headers to add, or remove with `null` |
+
+### The account language in the same render
+
+With `presentation: { account: true }`, a private request gets `locals.adoptPresentation`, and
+`adoptAccountPresentation(event, { locale, timeZone })` (from a load, before the page renders) replaces
+`locals.presentation` for this response. The session's state read calls it with the `preferredLocale` the product's
+hook returns, so a page whose load reads the state renders in the account's language at once: `<html lang>`,
+`%kit.timezone%`, `Content-Language`, `x-resolved-locale` and `x-resolved-timezone` follow it, with no reload. A
+locale or zone outside the configured ones changes nothing, and a public route never adopts. The hook lives in the
+request's own locals, so a parallel render (another person, an anonymous visitor) keeps its own language.
+
+The Kit bundles no Paraglide: for messages to follow, point Paraglide's locale at the request's presentation, for
+example `overwriteGetLocale(() => getRequestEvent().locals.presentation?.locale ?? baseLocale)` on the server, and
+format dates with `locals.presentation.timeZone`. The Paraglide middleware's own locale (the cookie or the URL) still
+decides the request until an adoption.
 
 `securityHeaders` (exported) are `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
 `X-Frame-Options: DENY` and `Permissions-Policy: camera=(), microphone=(), geolocation=()`.

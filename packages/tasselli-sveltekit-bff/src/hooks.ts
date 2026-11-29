@@ -18,6 +18,23 @@ export const securityHeaders: Readonly<Record<string, string>> = Object.freeze({
 /** Locals the handle writes. Hosts add this to `App.Locals`. */
 export interface HandleLocals extends TraceLocals {
   presentation?: ResolvedPresentation;
+  /**
+   * Set by the handle on a private request when `presentation.account` is on: adopts the signed-in person's saved
+   * locale and zone for this response. Use `adoptAccountPresentation`.
+   */
+  adoptPresentation?: (preferred: { locale?: string | null; timeZone?: string | null }) => ResolvedPresentation;
+}
+
+/**
+ * Adopts the signed-in person's saved locale (and zone) for the response being rendered, from a load or the session's
+ * state read, before the page renders: `<html lang>`, `%kit.timezone%`, `Content-Language` and `x-resolved-locale`
+ * follow it, as do messages that read `locals.presentation` (wire Paraglide's `overwriteGetLocale` to it). Only on a
+ * private route of a handle created with `presentation: { account: true }`; anywhere else, or for a value outside the
+ * configured locales and zones, nothing changes. Returns the presentation in force.
+ */
+export function adoptAccountPresentation(event: Pick<RequestEvent, 'locals'>, preferred: { locale?: string | null; timeZone?: string | null }): ResolvedPresentation | undefined {
+  const locals = event.locals as HandleLocals;
+  return locals.adoptPresentation ? locals.adoptPresentation(preferred) : locals.presentation;
 }
 
 /** The host's Paraglide server middleware, passed in so the host keeps one runtime. */
@@ -70,6 +87,11 @@ export interface HandleOptions {
      * the zone cookie. A saved preference read before the handle runs can go first.
      */
     sources?: (event: RequestEvent, context: { uiLocale: string | undefined; settings: Readonly<BffSettings> }) => PresentationSource[];
+    /**
+     * Lets the signed-in person's saved locale and zone, found while the page loads, decide the same render
+     * (`adoptAccountPresentation`; the session's state read adopts `preferredLocale` by itself). Private routes only.
+     */
+    account?: boolean;
   };
   /**
    * Product markup for the page, for example theme attributes. Called once per rendered page. On a public route the
@@ -275,19 +297,34 @@ export function createHandle(options: HandleOptions): Handle {
         return finish(event, refusalPolicy, answer);
       }
       locals.presentation = presentation;
+      if (options.presentation?.account && !isPublic) {
+        // Request-scoped: a parallel render has its own locals, so one person's language never reaches another page.
+        const first = presentation;
+        locals.adoptPresentation = (preferred) => {
+          const adopted = presentationFor(settings.presentation, [
+            { source: 'account', locale: preferred.locale ?? undefined, timeZone: preferred.timeZone ?? undefined },
+            { source: first.origin.locale, locale: first.locale },
+            { source: first.origin.timeZone, timeZone: first.timeZone },
+          ]);
+          locals.presentation = adopted;
+          return adopted;
+        };
+      }
       let markup: PageMarkup | undefined;
+      const current = () => locals.presentation ?? presentation;
       const response = await resolve(request === event.request ? event : { ...event, request }, {
         transformPageChunk: ({ html }) => {
           markup ??= options.pageMarkup?.(isPublic ? publicView(event, presentation) : event, { visibility: policy.visibility }) ?? {};
           return html
-            .replace('%kit.lang%', () => presentation.locale)
-            .replace('%kit.timezone%', () => presentation.timeZone)
+            .replace('%kit.lang%', () => current().locale)
+            .replace('%kit.timezone%', () => current().timeZone)
             .replace('%kit.robots%', () => robotsMeta(policy))
             .replace('%kit.attributes%', () => markup?.attributes ?? '')
             .replace('%kit.head%', () => markup?.head ?? '');
         },
       });
-      return finish(event, policy, response, presentation);
+      delete locals.adoptPresentation;
+      return finish(event, policy, response, current());
     };
 
     if (options.paraglide) {

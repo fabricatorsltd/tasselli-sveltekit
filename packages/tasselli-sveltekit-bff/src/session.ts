@@ -879,6 +879,8 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       const locales = options.transport.config(event).presentation.locales;
       if (locale === undefined) delete context.preferredLocale;
       else context.preferredLocale = typeof locale === 'string' && locales.includes(locale) ? locale : null;
+      // The page being rendered follows the saved language at once (a handle with `presentation: { account: true }`).
+      if (typeof context.preferredLocale === 'string') (event.locals as { adoptPresentation?: (preferred: { locale: string }) => unknown }).adoptPresentation?.({ locale: context.preferredLocale });
     }
     return options.stateView ? { status: 'authenticated', identity, view } : { status: 'authenticated', identity };
   }
