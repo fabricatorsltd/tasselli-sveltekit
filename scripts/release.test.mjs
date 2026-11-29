@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join, parse, resolve } from 'node:path';
@@ -107,5 +108,105 @@ describe('release-publish', () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('npm 10.9.2 is older than 11.5.1');
     expect(result.stdout).not.toContain('publishing');
+  });
+});
+
+describe('the publish gate', () => {
+  const workflow = readFileSync(join(root, '.github', 'workflows', 'publish.yml'), 'utf8');
+  const step = '- name: Check the npmjs-push environment and the v* tag ruleset';
+  // The step's run block, as the runner gets it.
+  const script = (() => {
+    const lines = workflow.split('\n');
+    const start = lines.findIndex((line) => line.trim() === step);
+    const run = lines.findIndex((line, index) => index > start && line.trim() === 'run: |');
+    const indent = lines[run].search(/\S/);
+    const body = [];
+    for (const line of lines.slice(run + 1)) {
+      if (line.trim() && line.search(/\S/) <= indent) break;
+      body.push(line);
+    }
+    const depth = Math.min(...body.filter((line) => line.trim()).map((line) => line.search(/\S/)));
+    return start < 0 ? '' : body.map((line) => line.slice(depth)).join('\n');
+  })();
+  const repository = 'fabricatorsltd/tasselli-sveltekit';
+  const reviewed = { protection_rules: [{ type: 'required_reviewers', reviewers: [{ type: 'User' }] }], deployment_branch_policy: { protected_branches: false, custom_branch_policies: true } };
+  const settings = (environment = 'npmjs-push', overrides = {}) => ({
+    [`repos/${repository}/environments/${environment}`]: reviewed,
+    [`repos/${repository}/environments/${environment}/deployment-branch-policies`]: { branch_policies: [{ name: 'v*', type: 'tag' }] },
+    [`repos/${repository}/rulesets?includes_parents=true`]: [{ id: 1, target: 'branch', enforcement: 'active' }, { id: 2, target: 'tag', enforcement: 'active' }],
+    [`repos/${repository}/rulesets/2`]: { conditions: { ref_name: { include: ['refs/tags/v*'] } }, rules: [{ type: 'creation' }, { type: 'update' }, { type: 'deletion' }] },
+    ...overrides,
+  });
+  // Runs the step with a gh that answers only the given API paths (any other path fails, as a 404 does) and the real jq.
+  async function gate(responses) {
+    const bin = await scratch();
+    const gh = [
+      `#!${process.execPath}`,
+      "const { execFileSync } = require('node:child_process');",
+      'const [, path, ...rest] = process.argv.slice(2);',
+      'const responses = JSON.parse(process.env.FAKE_GH);',
+      "if (!(path in responses)) { console.error('gh: Not Found (HTTP 404)'); process.exit(1); }",
+      'const body = JSON.stringify(responses[path]);',
+      "const jq = rest.indexOf('--jq');",
+      "process.stdout.write(jq < 0 ? body : execFileSync('jq', ['-r', rest[jq + 1]], { input: body }));",
+    ].join('\n');
+    await writeFile(join(bin, 'gh'), gh, { mode: 0o755 });
+    return spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
+      encoding: 'utf8',
+      env: { PATH: `${bin}${delimiter}${process.env.PATH}`, REPOSITORY: repository, FAKE_GH: JSON.stringify(responses) },
+    });
+  }
+  const hasJq = spawnSync('jq', ['--version']).status === 0;
+
+  it('deploys the publish job to the npmjs-push environment the gate reads, and names no other environment', () => {
+    expect(workflow.match(/^\s*environment:\s*(\S+)\s*$/gm)?.map((line) => line.trim())).toEqual(['environment: npmjs-push']);
+    expect(script).toContain('repos/$REPOSITORY/environments/npmjs-push"');
+    expect(script).toContain('repos/$REPOSITORY/environments/npmjs-push/deployment-branch-policies"');
+    expect([...workflow.matchAll(/environments\/([\w-]+)/g)].map((match) => match[1])).toEqual(['npmjs-push', 'npmjs-push']);
+  });
+
+  it.skipIf(!hasJq)('passes with the npmjs-push environment reviewed, v* tags only and an active v* tag ruleset', async () => {
+    const result = await gate(settings());
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+  });
+
+  it.skipIf(!hasJq)('refuses when only the former npm environment exists', async () => {
+    const result = await gate(settings('npm'));
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('Create the npmjs-push environment');
+  });
+
+  it.skipIf(!hasJq)('refuses the environment without required reviewers or without custom deployment rules', async () => {
+    const path = `repos/${repository}/environments/npmjs-push`;
+    for (const environment of [{ ...reviewed, protection_rules: [] }, { ...reviewed, deployment_branch_policy: { protected_branches: true, custom_branch_policies: false } }]) {
+      const result = await gate(settings('npmjs-push', { [path]: environment }));
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain('needs required reviewers and custom deployment rules');
+    }
+  });
+
+  it.skipIf(!hasJq)('refuses a deployment rule for a branch or for a tag pattern other than v*', async () => {
+    const path = `repos/${repository}/environments/npmjs-push/deployment-branch-policies`;
+    for (const policies of [[], [{ name: 'v*', type: 'tag' }, { name: 'main', type: 'branch' }], [{ name: '*', type: 'tag' }]]) {
+      const result = await gate(settings('npmjs-push', { [path]: { branch_policies: policies } }));
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain('Only the tag pattern v* may deploy');
+    }
+  });
+
+  it.skipIf(!hasJq)('refuses without an active tag ruleset on v* that restricts creation, update and deletion', async () => {
+    const rulesets = `repos/${repository}/rulesets?includes_parents=true`;
+    const ruleset = `repos/${repository}/rulesets/2`;
+    for (const overrides of [
+      { [rulesets]: [{ id: 1, target: 'branch', enforcement: 'active' }] },
+      { [rulesets]: [{ id: 2, target: 'tag', enforcement: 'evaluate' }] },
+      { [ruleset]: { conditions: { ref_name: { include: ['refs/tags/release-*'] } }, rules: [{ type: 'creation' }, { type: 'update' }, { type: 'deletion' }] } },
+      { [ruleset]: { conditions: { ref_name: { include: ['refs/tags/v*'] } }, rules: [{ type: 'creation' }, { type: 'update' }] } },
+    ]) {
+      const result = await gate(settings('npmjs-push', overrides));
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain('Add an active tag ruleset on refs/tags/v*');
+    }
   });
 });
