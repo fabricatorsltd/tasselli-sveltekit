@@ -37,6 +37,14 @@ export interface StateOwner {
   scope?: readonly string[];
 }
 
+/** A read that was in flight when the owner changed: its answer belongs to the previous owner and is withheld. */
+export class OwnerChangedError extends Error {
+  constructor() {
+    super('The owner changed while the read ran.');
+    this.name = 'OwnerChangedError';
+  }
+}
+
 export interface ScopedCacheOptions {
   now?: () => number;
   /** Defaults to true in a browser only: on a server a module-level cache would be shared by every person's request. */
@@ -58,8 +66,9 @@ const part = (value: string) => {
 /**
  * An in-memory stale-while-revalidate cache for stable reads (catalogs, lookup tables), scoped to one owner. Keys are
  * `[name, version]` under the current owner and scope; nothing is cached without a signed-in owner. `setOwner` with
- * another user drops every entry and makes reads in flight unable to fill the cache; `invalidate(scope)` drops only
- * the entries under that scope prefix. Not for volatile or permission-bearing reads (the state, permissions, members).
+ * another user drops every entry, and a read in flight then rejects with `OwnerChangedError` instead of answering
+ * the previous owner's data (it never fills the cache either); `invalidate(scope)` drops only the entries under that
+ * scope prefix. Not for volatile or permission-bearing reads (the state, permissions, members).
  */
 export function createScopedCache(options: ScopedCacheOptions = {}) {
   const now = options.now ?? Date.now;
@@ -68,6 +77,8 @@ export function createScopedCache(options: ScopedCacheOptions = {}) {
   const inflight = new Map<string, Promise<unknown>>();
   let owner: StateOwner = { userId: null };
   let generation = 0;
+  // Moves only when the owner's user changes: a read that started under another one never answers.
+  let ownerGeneration = 0;
   const scopeGeneration = new Map<string, number>();
   const scopeKey = (scope: readonly string[]) => scope.map(part).join('\u0000');
   const keyOf = (scope: readonly string[], name: string, version: number) => {
@@ -106,6 +117,7 @@ export function createScopedCache(options: ScopedCacheOptions = {}) {
       const scope = [...(next.scope ?? [])].map(part);
       if (next.userId !== owner.userId) {
         generation += 1;
+        ownerGeneration += 1;
         entries.clear();
         inflight.clear();
       }
@@ -113,12 +125,17 @@ export function createScopedCache(options: ScopedCacheOptions = {}) {
     },
     /** Reads `name` at `version` under the owner's scope (or `scope`), from the cache while fresh. */
     async load<T>(name: string, version: number, fetcher: () => Promise<T>, ttlMs: number, scope: readonly string[] = owner.scope ?? []): Promise<ScopedLoad<T>> {
-      if (!enabled || owner.userId === null) return { value: await fetcher(), fromCache: false };
+      const started = ownerGeneration;
+      const sameOwner = <V>(value: V): V => {
+        if (ownerGeneration !== started) throw new OwnerChangedError();
+        return value;
+      };
+      if (!enabled || owner.userId === null) return { value: sameOwner(await fetcher()), fromCache: false };
       const key = keyOf(scope, name, version);
       const entry = entries.get(key);
-      if (!entry || entry.generation !== generation) return { value: await fetchInto(key, scope, fetcher, ttlMs), fromCache: false };
+      if (!entry || entry.generation !== generation) return { value: sameOwner(await fetchInto(key, scope, fetcher, ttlMs)), fromCache: false };
       if (now() - entry.savedAt < entry.ttl) return { value: entry.value as T, fromCache: true };
-      const refreshing = fetchInto(key, scope, fetcher, ttlMs);
+      const refreshing = fetchInto(key, scope, fetcher, ttlMs).then(sameOwner);
       refreshing.catch(() => {});
       return { value: entry.value as T, fromCache: true, refreshing };
     },

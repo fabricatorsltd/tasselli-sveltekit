@@ -237,8 +237,8 @@ and a company, outermost first). Nothing here persists; the product injects its 
 - `createScopedCache({ now?, enabled? })`: `setOwner({ userId, scope })`, `load(name, version, fetcher, ttlMs,
   scope?)`, `invalidate(scope?)`. A fresh entry answers from memory; a stale one answers at once and refreshes in the
   background, a failed refresh keeping the last good value; one read per key runs at a time. Another user (or a
-  sign-out, `userId: null`) drops every entry, and a read that was in flight answers its caller but never fills the
-  cache. `invalidate(['tenant', 'company'])` drops only that scope (a prefix by parts, so `c1` never matches `c10`)
+  sign-out, `userId: null`) drops every entry, and a read that was in flight (a background refresh included) rejects
+  with `OwnerChangedError` instead of answering the previous owner's data, and never fills the cache. `invalidate(['tenant', 'company'])` drops only that scope (a prefix by parts, so `c1` never matches `c10`)
   and keeps its reads in flight from refilling. Without an owner, and by default outside a browser (a module-level
   cache on a server would be shared by every request), nothing is kept. Use it for stable, non-sensitive reads only:
   never the authentication state, permissions or members.

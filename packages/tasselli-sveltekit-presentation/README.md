@@ -84,5 +84,5 @@ request id reused across retries of the same write), and failures throw `AppRequ
 ## `/scope`
 
 Owner-scoped client state: `LifecycleLease` (stale work after a newer start or an unmount), `createScopedCache` (an
-in-memory stale-while-revalidate cache for one signed-in owner and scope, cleared on an owner change, invalidated per
+in-memory stale-while-revalidate cache for one signed-in owner and scope, cleared on an owner change, a read that outlived its owner rejecting with `OwnerChangedError`, invalidated per
 scope prefix) and `reconcileLostSave` (settles a save whose answer was lost from a fresh revisioned read).

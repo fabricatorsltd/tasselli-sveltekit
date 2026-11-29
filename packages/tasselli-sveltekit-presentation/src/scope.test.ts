@@ -1,5 +1,5 @@
 import { assert, test } from 'vitest';
-import { createScopedCache, LifecycleLease, reconcileLostSave } from './scope.ts';
+import { createScopedCache, LifecycleLease, OwnerChangedError, reconcileLostSave } from './scope.ts';
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
@@ -36,8 +36,14 @@ test('the cache serves one owner: an owner switch while a read is pending discar
   const pending = cache.load('vat', 1, () => slow.promise, 60_000);
   cache.setOwner({ userId: 'u-2', scope: ['tenant-1', 'company-1'] });
   slow.resolve(['old owner']);
-  assert.deepEqual((await pending).value, ['old owner'], 'the caller that asked still gets its answer');
-  assert.strictEqual(cache.size, 0, 'but it never fills the next owner\'s cache');
+  let failure: unknown;
+  try {
+    await pending;
+  } catch (error) {
+    failure = error;
+  }
+  assert.instanceOf(failure, OwnerChangedError, 'the previous owner\'s answer never reaches the caller');
+  assert.strictEqual(cache.size, 0, 'nor the next owner\'s cache');
   assert.isFalse((await cache.load('countries', 1, async () => ['u2'], 60_000)).fromCache, 'u-1 entries are gone');
 
   // Stale entries answer at once and refresh in the background; a failed refresh keeps the last good value.
@@ -86,4 +92,29 @@ test('a lost save is settled from a fresh read without sending a different paylo
   assert.strictEqual(reconcileLostSave(sent, { revision: 6, values: { a: 2 } }, same), 'conflict');
   assert.strictEqual(reconcileLostSave(sent, { revision: 3, values: { a: 1 } }, same), 'conflict');
   assert.strictEqual(reconcileLostSave(sent, { revision: Number.NaN, values: { a: 1 } }, same), 'conflict');
+});
+
+test('a background refresh that outlives its owner rejects instead of answering, also without a cache', async () => {
+  let clock = 0;
+  const cache = createScopedCache({ now: () => clock, enabled: true });
+  cache.setOwner({ userId: 'u-1' });
+  await cache.load('labels', 1, async () => 'a', 1_000);
+  clock += 2_000;
+  const slow = deferred<string>();
+  const stale = await cache.load('labels', 1, () => slow.promise, 1_000);
+  cache.setOwner({ userId: 'u-2' });
+  slow.resolve('u-1 refreshed');
+  let refreshed: unknown;
+  await stale.refreshing!.catch((error: unknown) => (refreshed = error));
+  assert.instanceOf(refreshed, OwnerChangedError);
+
+  const server = createScopedCache({ enabled: false });
+  server.setOwner({ userId: 'u-1' });
+  const answer = deferred<string>();
+  const read = server.load('labels', 1, () => answer.promise, 1_000);
+  server.setOwner({ userId: 'u-2' });
+  answer.resolve('u-1');
+  let uncached: unknown;
+  await read.catch((error: unknown) => (uncached = error));
+  assert.instanceOf(uncached, OwnerChangedError);
 });
