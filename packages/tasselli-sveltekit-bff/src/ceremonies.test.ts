@@ -2406,3 +2406,193 @@ test('a linked resume naming a null proof answers its status for Google and Micr
     }
   }
 });
+
+// The four factor writes that spend a held step-up proof, with a success answer and the browser body of each.
+const factorWrites = [
+  { path: '/factors/totp/enrollment', upstream: 'POST /auth/identity/factors/totp/enrollment', body: { name: 'Phone' }, method: 'POST', ok: () => tasselliSuccessResponse({ challengeId: 'ch-t', sharedSecret: 'SECRETBASE32', provisioningUri: 'otpauth://totp/x', expiresAt: in5() }) },
+  { path: '/factors/passkeys/enrollment', upstream: 'POST /auth/identity/factors/passkeys/enrollment', body: {}, method: 'POST', ok: () => tasselliSuccessResponse({ challengeId: 'ch-p', publicKey: { challenge: 'c' }, expiresAt: in5() }) },
+  { path: '/factors/remove', upstream: 'DELETE /auth/identity/factors/f-1', body: { factorId: 'f-1' }, method: 'DELETE', ok: () => new Response(null, { status: 204 }) },
+  { path: '/factors/recovery-codes', upstream: 'POST /auth/identity/factors/recovery-codes', body: {}, method: 'POST', ok: () => tasselliSuccessResponse({ codes: ['aaaa-bbbb'] }) },
+] as const;
+const keepingInvalidProof = () => ceremonyTable({ entries: Object.fromEntries(factorWrites.map(({ path }) => [path, { ...tasselliCeremonies[path]!, keepInvalidProof: true }])) });
+const holdProof = (token: string) => (context: Ctx) => {
+  signedIn(context);
+  context.stepUp = { token, expiresAt: Date.now() + 60_000, binding: (context.bindingId ??= 'binding-t') };
+};
+
+test('a factor write that keeps the invalid-proof refusal answers its 400 for the proof it sent, drops the proof, and a retry needs a fresh step-up', async () => {
+  for (const write of factorWrites) {
+    const { op, withContext, calls, requests } = setup(
+      { [write.upstream]: [tasselliErrorResponse('Authentication.InvalidProof', { status: 400 }), tasselliErrorResponse('Authentication.StepUpRequired', { status: 401 })] },
+      { table: keepingInvalidProof() },
+    );
+    await withContext(holdProof('proof-refused'));
+    const refused = await op(write.path, write.body, { method: write.method, requestId: 'browser-request-0300' });
+    assert.deepEqual([refused.status, refused.body.code, refused.body.source], [400, 'Authentication.InvalidProof', 'backend'], write.path);
+    assert.isUndefined(await withContext((context) => context.stepUp), `${write.path}: the refused proof is dropped`);
+    assert.deepEqual(await withContext((context) => (context.receipts ?? []).map((item) => item.id)), [], `${write.path}: the refusal leaves no receipt`);
+    const retry = await op(write.path, write.body, { method: write.method, requestId: 'browser-request-0300' });
+    assert.deepEqual([retry.status, retry.body.code], [409, 'Bff.StepUpRequired'], `${write.path}: the retry asks for a fresh step-up`);
+    assert.deepEqual(calls(), [write.upstream, write.upstream], write.path);
+    assert.strictEqual(requests[0]!.headers.get('x-tasselli-step-up'), 'proof-refused', write.path);
+    assert.isNull(requests[1]!.headers.get('x-tasselli-step-up'), `${write.path}: the refused proof is never sent again`);
+  }
+});
+
+test('without keepInvalidProof a factor write answers a refused proof with 409 StepUpRequired, as before', async () => {
+  for (const write of factorWrites) {
+    const { op, withContext, calls } = setup({ [write.upstream]: [tasselliErrorResponse('Authentication.InvalidProof', { status: 400 })] }, { table: ceremonyTable() });
+    await withContext(holdProof('proof-refused'));
+    const refused = await op(write.path, write.body, { method: write.method });
+    assert.deepEqual([refused.status, refused.body.code], [409, 'Bff.StepUpRequired'], write.path);
+    assert.isUndefined(await withContext((context) => context.stepUp), write.path);
+    assert.deepEqual(calls(), [write.upstream], write.path);
+  }
+});
+
+test('a factor write that keeps the invalid-proof refusal still succeeds with its proof, and a write without one takes the fresh step-up path', async () => {
+  for (const write of factorWrites) {
+    const { op, withContext, requests } = setup(
+      {
+        [write.upstream]: [tasselliErrorResponse('Authentication.StepUpRequired', { status: 401 }), write.ok()],
+        'POST /auth/identity/step-up/totp': [tasselliSuccessResponse({ challengeId: 'ch-9', expiresAt: in5() })],
+        'POST /auth/identity/step-up/totp/complete': [tasselliSuccessResponse({ proof: 'proof-fresh', assurance: 'multiFactor', expiresAt: in5() })],
+        'GET /auth/identity/state': [stateAnswer(), stateAnswer(), stateAnswer()],
+      },
+      { table: keepingInvalidProof() },
+    );
+    await withContext(signedIn);
+    const first = await op(write.path, write.body, { method: write.method });
+    assert.deepEqual([first.status, first.body.code], [409, 'Bff.StepUpRequired'], `${write.path}: no proof held, a step-up is needed`);
+    assert.isNull(requests[0]!.headers.get('x-tasselli-step-up'));
+    await op('/step-up/totp');
+    assert.strictEqual((await op('/step-up/totp/complete', { code: '123456' })).status, 200);
+    const done = await op(write.path, write.body, { method: write.method });
+    assert.strictEqual(done.status, 200, write.path);
+    const sent = requests.filter((request) => `${request.method} ${new URL(request.url).pathname}` === write.upstream);
+    assert.deepEqual(sent.map((request) => request.headers.get('x-tasselli-step-up')), [null, 'proof-fresh'], write.path);
+    assert.isTrue(await withContext((context) => context.stepUp?.used), `${write.path}: the proof is spent once`);
+  }
+});
+
+const stepUpAlternatives = () =>
+  ceremonyTable({
+    entries: {
+      '/step-up/totp/complete': { ...tasselliCeremonies['/step-up/totp/complete']!, alternatives: ['step-up-passkey'] },
+      '/step-up/passkey/complete': { ...tasselliCeremonies['/step-up/passkey/complete']!, alternatives: ['step-up-totp'] },
+    },
+  });
+const stepUpModes = [
+  {
+    held: 'totp',
+    begin: '/step-up/totp',
+    upstreamBegin: 'POST /auth/identity/step-up/totp',
+    beginAnswer: () => tasselliSuccessResponse({ challengeId: 'ch-totp', expiresAt: in5() }),
+    own: { path: '/step-up/totp/complete', body: { code: '123456' }, upstream: 'POST /auth/identity/step-up/totp/complete' },
+    other: { path: '/step-up/passkey/complete', body: { credential: { id: 'c' } } },
+  },
+  {
+    held: 'passkey',
+    begin: '/step-up/passkey',
+    upstreamBegin: 'POST /auth/identity/step-up/passkey',
+    beginAnswer: () => tasselliSuccessResponse({ challengeId: 'ch-passkey', publicKey: { challenge: 'c' }, expiresAt: in5() }),
+    own: { path: '/step-up/passkey/complete', body: { credential: { id: 'c' } }, upstream: 'POST /auth/identity/step-up/passkey/complete' },
+    other: { path: '/step-up/totp/complete', body: { code: '123456' } },
+  },
+] as const;
+
+test('a step-up completion of the other method on a live held challenge answers 400 ChallengeMethodMismatch, sends nothing and keeps the challenge for its own method', async () => {
+  for (const mode of stepUpModes) {
+    const { op, withContext, calls, requests } = setup(
+      {
+        [mode.upstreamBegin]: [mode.beginAnswer()],
+        [mode.own.upstream]: [tasselliSuccessResponse({ proof: `proof-${mode.held}`, assurance: 'multiFactor', expiresAt: in5() })],
+        'GET /auth/identity/state': [stateAnswer()],
+      },
+      { table: stepUpAlternatives() },
+    );
+    await withContext(signedIn);
+    await op(mode.begin);
+    const held = await withContext((context) => ({ ...context.enrollment }));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const wrong = await op(mode.other.path, mode.other.body, { requestId: 'browser-request-0400' });
+      assert.deepEqual([wrong.status, wrong.body.code], [400, 'Bff.ChallengeMethodMismatch'], `${mode.held} held, attempt ${attempt}`);
+    }
+    assert.deepEqual(await withContext((context) => ({ ...context.enrollment })), held, `${mode.held}: the held challenge is untouched`);
+    assert.deepEqual(await withContext((context) => (context.receipts ?? []).filter((item) => item.id === 'browser-request-0400')), [], 'no receipt for a refused method');
+    assert.deepEqual(calls(), [mode.upstreamBegin], `${mode.held}: nothing reached the backend`);
+    const own = await op(mode.own.path, mode.own.body);
+    assert.strictEqual(own.status, 200, `${mode.held}: its own completion still completes`);
+    assert.strictEqual((await json(requests[1]!)).challengeId, held.challengeId);
+    assert.strictEqual(await withContext((context) => context.stepUp?.token), `proof-${mode.held}`);
+  }
+});
+
+test('a missing, expired, unbound, other-binding or other-kind challenge still answers 409 ChallengeExpired and drops nothing', async () => {
+  for (const mode of stepUpModes) {
+    const kind = `step-up-${mode.held}`;
+    const { op, withContext, calls } = setup({ [mode.upstreamBegin]: [mode.beginAnswer(), mode.beginAnswer()] }, { table: stepUpAlternatives() });
+    await withContext(signedIn);
+    const expect409 = async (why: string) => {
+      const before = await withContext((context) => (context.enrollment ? { ...context.enrollment } : undefined));
+      const answer = await op(mode.other.path, mode.other.body);
+      assert.deepEqual([answer.status, answer.body.code], [409, 'Bff.ChallengeExpired'], `${mode.held}: ${why}`);
+      assert.deepEqual(await withContext((context) => (context.enrollment ? { ...context.enrollment } : undefined)), before, `${mode.held}: ${why} drops nothing`);
+    };
+    await expect409('no challenge');
+    await op(mode.begin);
+    await withContext((context) => void (context.enrollment!.expiresAt = Date.now() - 1));
+    await expect409('an expired challenge');
+    await op(mode.begin);
+    await withContext((context) => void (context.bindingId = 'binding-after-change'));
+    await expect409('a challenge started under another binding');
+    await withContext((context) => void (context.enrollment = { kind, challengeId: 'from-before', expiresAt: Date.now() + 60_000 }));
+    await expect409('a challenge held without a binding');
+    await withContext((context) => void (context.enrollment = { kind: 'totp-enrollment', challengeId: 'enroll', expiresAt: Date.now() + 60_000, binding: 'x' }));
+    await expect409('a challenge of another kind');
+    assert.deepEqual(calls(), [mode.upstreamBegin, mode.upstreamBegin], `${mode.held}: nothing but the begins reached the backend`);
+  }
+});
+
+test('without alternatives the other method on a live held challenge answers 409 ChallengeExpired, as before', async () => {
+  for (const mode of stepUpModes) {
+    const { op, withContext, calls } = setup({ [mode.upstreamBegin]: [mode.beginAnswer()] }, { table: ceremonyTable() });
+    await withContext(signedIn);
+    await op(mode.begin);
+    const answer = await op(mode.other.path, mode.other.body);
+    assert.deepEqual([answer.status, answer.body.code], [409, 'Bff.ChallengeExpired'], mode.held);
+    assert.deepEqual(calls(), [mode.upstreamBegin]);
+  }
+});
+
+test('a held challenge stays with the browser binding that started it: a wrong method under the start binding is admitted, under a sibling binding it reads as expired', async () => {
+  const { op, withContext } = setup({ 'POST /auth/identity/step-up/totp': [tasselliSuccessResponse({ challengeId: 'ch-totp', expiresAt: in5() })] }, { table: stepUpAlternatives() });
+  await withContext(signedIn);
+  await op('/step-up/totp');
+  const started = await withContext((context) => context.bindingId);
+  assert.strictEqual((await op('/step-up/passkey/complete', { credential: { id: 'c' } })).body.code, 'Bff.ChallengeMethodMismatch');
+  await withContext((context) => void (context.bindingId = 'binding-other-tab'));
+  assert.strictEqual((await op('/step-up/passkey/complete', { credential: { id: 'c' } })).body.code, 'Bff.ChallengeExpired');
+  await withContext((context) => void (context.bindingId = started));
+  assert.strictEqual((await op('/step-up/passkey/complete', { credential: { id: 'c' } })).body.code, 'Bff.ChallengeMethodMismatch', 'back under the start binding');
+  assert.notInclude(JSON.stringify(await withContext((context) => context.enrollment)), started!, 'only a keyed digest of the binding is held');
+});
+
+test('keepInvalidProof and alternatives are checked at construction', () => {
+  const totpComplete = tasselliCeremonies['/step-up/totp/complete']!;
+  for (const [name, build] of [
+    ['keepInvalidProof without stepUp', () => ceremonyTable({ entries: { '/x': { kind: 'write', access: 'session', method: 'POST', path: '/x', fields: {}, keepInvalidProof: true } } })],
+    ['keepInvalidProof on a read', () => ceremonyTable({ entries: { '/x': { kind: 'read', access: 'session', method: 'GET', path: '/x', fields: {}, stepUp: 'proof', keepInvalidProof: true } } })],
+    ['keepInvalidProof false', () => ceremonyTable({ entries: { '/x': { ...tasselliCeremonies['/factors/recovery-codes']!, keepInvalidProof: false as unknown as true } } })],
+    ['keepInvalidProof on an oidc begin', () => ceremonyTable({ entries: { '/oidc/x': { ...oidcBegin({ provider: 'google', path: '/auth/oidc/google/begin' }), access: 'session', stepUp: 'proof', keepInvalidProof: true } } })],
+    ['alternatives without uses', () => ceremonyTable({ entries: { '/x': { kind: 'write', access: 'session', method: 'POST', path: '/x', fields: {}, alternatives: ['step-up-totp'] } } })],
+    ['alternatives naming its own challenge', () => ceremonyTable({ entries: { '/step-up/totp/complete': { ...totpComplete, alternatives: ['step-up-totp'] } } })],
+    ['empty alternatives', () => ceremonyTable({ entries: { '/step-up/totp/complete': { ...totpComplete, alternatives: [] } } })],
+    ['an alternative no start holds', () => ceremonyTable({ entries: { '/step-up/totp/complete': { ...totpComplete, alternatives: ['step-up-pasky'] } } })],
+    ['an alternative whose start is not enabled', () => ceremonyTable({ enable: ['/step-up/totp', '/step-up/totp/complete'], entries: { '/step-up/totp/complete': { ...totpComplete, alternatives: ['step-up-passkey'] } } })],
+  ] as const) {
+    assert.throws(build, TypeError, undefined, name);
+  }
+  assert.doesNotThrow(() => stepUpAlternatives());
+  assert.doesNotThrow(() => keepingInvalidProof());
+});

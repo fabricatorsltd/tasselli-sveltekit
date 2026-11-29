@@ -93,6 +93,14 @@ export interface CeremonyEntry {
   /** Adds the challenge id kept under this name. */
   readonly uses?: string;
   /**
+   * The challenges other methods of the same step hold (a completion with `uses`): `['step-up-passkey']` on the TOTP
+   * step-up completion. While one of them is live under the binding that started it, this completion answers 400
+   * `Bff.ChallengeMethodMismatch` before anything is sent or stored, and the held challenge stays for its own
+   * completion. A missing or expired challenge, one held under another binding, or one of another kind still answers
+   * 409 `Bff.ChallengeExpired`. Each name must be held by a start of the table. Unset by default.
+   */
+  readonly alternatives?: readonly string[];
+  /**
    * A completion sends the continuation its held challenge carries (`holdsContinuation`) under this body field. A held
    * challenge with a continuation is completed only by an entry that sends it, and the reverse: otherwise 409
    * `Bff.ChallengeExpired`, and nothing is sent.
@@ -105,6 +113,12 @@ export interface CeremonyEntry {
   readonly consume?: boolean;
   /** `proof`: a held step-up proof goes in the step-up header; `begin`: the same, for an enrollment whose completion sends none. */
   readonly stepUp?: 'proof' | 'begin';
+  /**
+   * A step-up write or start (`stepUp`) answers the backend's definitive refusal of the proof it sent (400
+   * `Authentication.InvalidProof`) as it is, instead of 409 `Bff.StepUpRequired`; see `keepInvalidProof` of
+   * `stepUpWrite`. The proof is dropped all the same and never sent again. Off by default.
+   */
+  readonly keepInvalidProof?: boolean;
   /** The answer is a step-up proof, held by the Kit and never sent to the browser. */
   readonly proof?: boolean;
   /** The answer holds a secret: it is delivered once and a replay answers 409 `Bff.OneTimeResponseAlreadyDelivered`. */
@@ -693,6 +707,9 @@ function checkEntry(key: string, value: CeremonyEntry) {
   if (value.kind === 'start' && !value.holds) fail('a start holds a challenge');
   if (value.uses !== undefined && (!challengeName.test(value.uses) || value.kind === 'start' || value.kind === 'read')) fail('uses belongs to a completion');
   if (value.consume && !value.uses) fail('consume needs uses');
+  if (value.alternatives !== undefined && (!value.uses || !Array.isArray(value.alternatives) || !value.alternatives.length || value.alternatives.some((name) => typeof name !== 'string' || !challengeName.test(name) || name === value.uses))) {
+    fail('alternatives belong to a completion and name the challenges of its other methods');
+  }
   if (value.within !== undefined && (value.kind !== 'start' || !fieldName.test(value.within))) fail('within belongs to a start and names a member');
   if (value.holdsContinuation !== undefined) {
     if (value.kind !== 'start' || !fieldName.test(value.holdsContinuation) || value.holdsContinuation === value.within) fail('holdsContinuation belongs to a start and names a member outside the challenge');
@@ -704,6 +721,7 @@ function checkEntry(key: string, value: CeremonyEntry) {
     fail('usesContinuation belongs to a completion and names a body field the Kit adds');
   }
   if (value.stepUp !== undefined && (value.access !== 'session' || !['proof', 'begin'].includes(value.stepUp))) fail('a step-up needs a session');
+  if (value.keepInvalidProof !== undefined && (value.keepInvalidProof !== true || !value.stepUp || (value.kind !== 'write' && value.kind !== 'start'))) fail('keepInvalidProof belongs to a step-up write or start');
   if (value.proof && (value.kind !== 'write' || value.answer !== undefined || value.oneTime)) fail('a proof answer is a write with no value');
   if (value.answer !== undefined && value.answer !== 'value' && (!Array.isArray(value.answer) || value.answer.some((name) => !fieldName.test(name)))) fail('answer must list member names');
   if (value.kind === 'login' && value.answer !== undefined) fail('a login step answers its outcome');
@@ -745,6 +763,10 @@ export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable
     entries[alias] = found;
   }
   for (const [key, value] of Object.entries(entries)) checkEntry(key, value);
+  const held = new Set(Object.values(entries).map((value) => value.holds));
+  for (const [key, value] of Object.entries(entries)) {
+    for (const name of value.alternatives ?? []) if (!held.has(name)) throw new TypeError(`Ceremony ${key}: no start holds the alternative ${name}.`);
+  }
   const callback = options.oidcCallbackPath ?? '/auth/oidc/callback/{provider}';
   if (!templatePattern.test(callback) || parameters(callback).join() !== 'provider') throw new TypeError('oidcCallbackPath must be an absolute path with one {provider} segment.');
   const routes = new Map<string, RouteMatcher>();
@@ -1173,6 +1195,18 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     if (!Array.isArray(pending.methods) || !pending.methods.includes(value.factor)) throw new AppError('Bff.MethodNotOffered', 400);
   }
 
+  // A completion whose step holds the challenge of another of its methods: refused before anything is stored or sent,
+  // leaving that challenge for its own completion. Only a live challenge started under the current binding counts;
+  // anything else falls through to the expiry answer of `challengeOf`.
+  async function admitChallenge(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry) {
+    if (!value.alternatives) return;
+    const held = context.enrollment;
+    if (held === undefined || held.kind === value.uses || !value.alternatives.includes(held.kind) || typeof held.challengeId !== 'string' || held.expiresAt <= Date.now()) return;
+    const binding = await bindingDigest(event, context);
+    if (typeof held.binding !== 'string' || binding === undefined || held.binding !== binding) return;
+    throw new AppError('Bff.ChallengeMethodMismatch', 400);
+  }
+
   async function call(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, path: string, body: unknown, onError?: UpstreamOptions['onError'], idempotencyKey?: string): Promise<UpstreamResult> {
     const method = value.method as HttpMethod;
     const sent = method === 'DELETE' || method === 'GET' ? undefined : body;
@@ -1181,7 +1215,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       await session.ensureBinding(event, context);
       return session.upstream(event, context, path, { method, body: sent, onError, ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}) });
     }
-    if (value.stepUp) return elevation.stepUpWrite(event, context, path, sent, { method: method as Exclude<HttpMethod, 'GET'>, fresh: true });
+    if (value.stepUp) return elevation.stepUpWrite(event, context, path, sent, { method: method as Exclude<HttpMethod, 'GET'>, fresh: true, ...(value.keepInvalidProof === true ? { keepInvalidProof: true } : {}) });
     if (method === 'GET') return session.call(event, context, path);
     return session.authenticatedUpstream(event, context, path, { method, body: sent, onError, ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}) });
   }
@@ -1333,7 +1367,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         if (typeof kept !== 'string' || !continuationPattern.test(kept)) invalid();
         continuation = kept;
       }
-      context.enrollment = { kind: value.holds!, challengeId: challenge.challengeId, expiresAt, ...(continuation === undefined ? {} : { continuation }) };
+      const binding = await bindingDigest(event, context);
+      context.enrollment = { kind: value.holds!, challengeId: challenge.challengeId, expiresAt, ...(continuation === undefined ? {} : { continuation }), ...(binding ? { binding } : {}) };
       return projected(value, challenge);
     }
     if (value.proof) {
@@ -1448,6 +1483,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         }
 
         admitFactor(context, value);
+        await admitChallenge(event, context, value);
         let idempotencyKey = repeatWrite ? prior.key : undefined;
         if (!repeatStep && !repeatWrite) {
           const sentFrom = value.retry === 'idempotent' ? await bindingDigest(event, context) : undefined;

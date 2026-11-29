@@ -3,7 +3,7 @@
 import { createHash, createHmac, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
 import { afterEach, assert, test, vi } from 'vitest';
 import { createBff } from '@fabricatorsltd/tasselli-sveltekit-bff';
-import { ceremonyTable, emailConfirmation, emailConfirmationOperation, field, oidcBegin, oidcResume, passkeyIdentifierLogin } from '@fabricatorsltd/tasselli-sveltekit-bff/ceremonies';
+import { ceremonyTable, emailConfirmation, emailConfirmationOperation, field, oidcBegin, oidcResume, passkeyIdentifierLogin, tasselliCeremonies } from '@fabricatorsltd/tasselli-sveltekit-bff/ceremonies';
 import { defineBffConfig } from '@fabricatorsltd/tasselli-sveltekit-bff/config';
 import { tasselliLinkToken } from '@fabricatorsltd/tasselli-sveltekit-bff/links';
 import { defineProductContext, type IdentityEventInfo, type KitContext } from '@fabricatorsltd/tasselli-sveltekit-bff/context';
@@ -107,6 +107,8 @@ function browser(options: { product?: ReturnType<typeof defineProductContext<any
         // The host's product stand-ins: one route certified idempotent, one not.
         '/notes/add': { kind: 'write', access: 'session', method: 'POST', path: '/contract/notes', fields: { text: field.text(20) }, answer: ['id'], retry: 'idempotent' },
         '/notes/plain': { kind: 'write', access: 'session', method: 'POST', path: '/contract/notes/plain', fields: { text: field.text(20) }, answer: ['id'] },
+        // A product's TOTP enrollment that keeps the host's definitive refusal of the proof it sent.
+        '/factors/totp/enrollment/strict': { ...tasselliCeremonies['/factors/totp/enrollment']!, keepInvalidProof: true },
         // The host's product begin for a person named first, completed by Tasselli's own passkey login route.
         ...passkeyIdentifierLogin({ begin: { path: '/contract/passkey-login/begin', input: ({ login }) => ({ username: login }) }, complete: { path: '/auth/identity/passkey-login/browser/complete' } }),
       },
@@ -651,6 +653,26 @@ test('a TOTP enrollment secret reaches the browser once and never the stored con
   assert.notInclude(JSON.stringify(await b.context()), secret);
   const again = await b.op('/factors/totp/enrollment', { name: 'Phone' }, { requestId: b.lastRequestId() });
   assert.deepEqual([again.status, again.body.code], [409, 'Bff.OneTimeResponseAlreadyDelivered']);
+});
+
+test('a factor write that keeps the invalid-proof refusal answers the host\'s 400 for a spent proof and drops it; the default entry answers 409, against the real host', async () => {
+  // The third person: one more sign-in leaves the reset person its attempt limit.
+  const b = browser();
+  assert.equal((await b.op('/login/password', { login: 'tabs@contract.test', password })).status, 200);
+  assert.equal((await b.op('/reauthentication/password', { password })).status, 200);
+  const token = (await b.context()).stepUp!.token;
+  const begun = await b.op('/factors/totp/enrollment/strict', { name: 'Phone' });
+  assert.equal(begun.status, 200, JSON.stringify(begun.body));
+  // The spent proof held again: the host refuses it as a used proof.
+  const holdSpent = () => b.within(async (event, context) => b.bff.elevation.holdProof(context, { proof: token }, event));
+  await holdSpent();
+  const refused = await b.op('/factors/totp/enrollment/strict', { name: 'Phone' });
+  assert.deepEqual([refused.status, refused.body.code, refused.body.source], [400, 'Authentication.InvalidProof', 'backend'], b.exchanges.join('\n'));
+  assert.isUndefined((await b.context()).stepUp, 'the refused proof is dropped');
+  await holdSpent();
+  const plain = await b.op('/factors/totp/enrollment', { name: 'Phone' });
+  assert.deepEqual([plain.status, plain.body.code], [409, 'Bff.StepUpRequired'], b.exchanges.join('\n'));
+  assert.isUndefined((await b.context()).stepUp);
 });
 
 test('a cancel naming the session that began the work leaves the work of a later session in the same browser, against the real host', async () => {
