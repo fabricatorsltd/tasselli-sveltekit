@@ -1,5 +1,5 @@
 import { assert, test } from 'vitest';
-import { ceremonyTable, createCeremonies, emailConfirmation, emailConfirmationOperation, field, linkPageHeaders, tasselliCeremonies, oidcBegin, type CeremonyEntry, type CeremonyTable } from './ceremonies.ts';
+import { ceremonyTable, createCeremonies, emailConfirmation, emailConfirmationOperation, field, linkPageHeaders, tasselliCeremonies, oidcBegin, oidcResume, type CeremonyEntry, type CeremonyTable } from './ceremonies.ts';
 import { defineBffConfig } from './config.ts';
 import { AppError } from './internal/app-error.ts';
 import type { RouteMatcher } from './transport.ts';
@@ -1723,4 +1723,147 @@ test('a login flow keeps flowError and adds its outcome; a callback without a fl
   await other(second.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google?code=c&state=y' });
   assert.notProperty(await (await other(second.getState, {})).json(), 'oidc', 'a forged callback cannot set an outcome');
   assert.throws(() => ceremonyTable({ entries: { '/oidc/x/link': oidcBegin({ provider: 'google', path: '/x', purpose: 'link' }) } }), TypeError, /session/);
+});
+
+// A product bridge: prepare hands out a continuation, begin takes it, the callback returns to the product's page, and
+// resume, an external registration and its completion carry the continuation the BFF holds.
+const bridgeContinuation = 'cont_'.padEnd(43, 'x');
+const bridgeTable = () =>
+  ceremonyTable({
+    enable: [],
+    entries: {
+      '/oidc/google/begin': oidcBegin({ provider: 'google', path: '/identity/oidc/google/begin', prepare: { path: '/identity/oidc/google/prepare' } }),
+      '/oidc/resume': oidcResume({ path: '/identity/oidc/resume' }),
+      '/oidc/registration': { kind: 'write', access: 'anonymous', method: 'POST', path: '/identity/oidc/registration', fields: { username: field.text(64) }, flowContinuation: 'continuation', envelope: false },
+      '/oidc/registration/complete': { kind: 'login', access: 'anonymous', method: 'POST', path: '/identity/oidc/registration/complete', fields: { token: field.text(12) }, requestId: 'step', flowContinuation: 'continuation' },
+    },
+  });
+const bridgeBegin = () => {
+  const headers = new Headers({ location: authorizeUrl });
+  headers.append('set-cookie', tasselliCookie('.AspNetCore.Correlation.b1', 'c', { path: '/' }));
+  headers.append('set-cookie', tasselliCookie('__Host-tasselli.oidc.b1', 'i', { maxAge: 300 }));
+  return new Response(null, { status: 302, headers });
+};
+const bridgeCallback = () => {
+  const headers = new Headers({ location: '/identity/oidc/return' });
+  headers.append('set-cookie', tasselliCookieDeletion('__Host-tasselli.oidc.b1'));
+  headers.append('set-cookie', tasselliCookie('__Host-tasselli.external.b1', 'e', { maxAge: 600 }));
+  return new Response(null, { status: 302, headers });
+};
+
+test('a product bridge keeps its continuation server-side through prepare, begin, callback, resume, registration and completion', async () => {
+  const { op, send, ceremonies, requests, calls, withContext } = setup(
+    {
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /identity/oidc/google/prepare': [Response.json({ continuation: bridgeContinuation })],
+      'POST /identity/oidc/google/begin': [bridgeBegin()],
+      'GET /auth/oidc/callback/google': [bridgeCallback()],
+      'POST /identity/oidc/resume': [Response.json({ status: 'registration-required' })],
+      'POST /identity/oidc/registration': [new Response(null, { status: 202 })],
+      'POST /identity/oidc/registration/complete': [signedInAnswer()],
+      'GET /auth/identity/state': [stateAnswer()],
+    },
+    { table: bridgeTable() },
+  );
+  const begin = await op('/oidc/google/begin');
+  assert.deepEqual(begin.body, { state: null, value: { navigate: '/api/oidc/navigate' } });
+  assert.notInclude(JSON.stringify(begin.body), bridgeContinuation);
+  assert.deepEqual(await json(requests[1]!), {}, 'prepare');
+  assert.deepEqual(await json(requests[2]!), { token: bridgeContinuation }, 'begin carries the held continuation');
+
+  const early = await op('/oidc/resume');
+  assert.deepEqual([early.status, early.body.code], [409, 'Bff.FlowExpired'], 'no resume before the provider returned');
+  assert.notInclude(calls(), 'POST /identity/oidc/resume');
+
+  const back = await send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google?code=c&state=y' });
+  assert.deepEqual([back.status, back.headers.get('location')], [303, '/login/oidc']);
+  const flow = await withContext((context) => structuredClone(context.pending));
+  assert.deepEqual([flow?.phase, flow?.cookies], ['returned', ['__Host-tasselli.external.b1']], 'spent correlation cookies leave; the callback cookies stay with the flow');
+  const jar = await withContext((context) => Object.keys(context.cookies));
+  assert.notInclude(jar, '.AspNetCore.Correlation.b1');
+  assert.include(jar, '__Host-tasselli.external.b1');
+  const read = await (await send(ceremonies.getState, {})).json();
+  assert.deepEqual(read.oidc, { provider: 'google', purpose: 'login', outcome: 'completed', next: 'resume' });
+  assert.notInclude(JSON.stringify(read), bridgeContinuation);
+
+  const resumed = await op('/oidc/resume');
+  assert.deepEqual([resumed.status, resumed.body.value], [200, { status: 'registration-required' }]);
+  const resumeBody = await json(requests.find((request) => new URL(request.url).pathname === '/identity/oidc/resume')!);
+  assert.deepEqual(Object.keys(resumeBody).sort(), ['requestId', 'token']);
+  assert.strictEqual(resumeBody.token, bridgeContinuation);
+  assert.match(resumeBody.requestId, /^[A-Za-z0-9_-]{20,}$/);
+  assert.strictEqual(await withContext((context) => context.pending?.phase), 'registration');
+
+  const registration = await op('/oidc/registration', { username: 'person' });
+  assert.strictEqual(registration.status, 200);
+  assert.deepEqual(await json(requests.find((request) => new URL(request.url).pathname === '/identity/oidc/registration')!), { username: 'person', continuation: bridgeContinuation });
+  const complete = await op('/oidc/registration/complete', { token: '123456' });
+  assert.strictEqual(complete.status, 200, JSON.stringify(complete.body));
+  assert.strictEqual(complete.body.state.status, 'authenticated');
+  const finish = await json(requests.find((request) => new URL(request.url).pathname === '/identity/oidc/registration/complete')!);
+  assert.deepEqual([finish.token, finish.continuation, typeof finish.requestId], ['123456', bridgeContinuation, 'string']);
+  assert.isUndefined(await withContext((context) => context.pending), 'the sign-in ended the flow');
+  assert.notInclude(await withContext((context) => Object.keys(context.cookies)), '__Host-tasselli.external.b1', 'and its cookies');
+  assert.deepEqual([(await op('/oidc/resume')).body.code], ['Bff.FlowExpired'], 'spent');
+});
+
+test('a bridge flow refuses another binding, ends on a refused resume, answers only a status and holds a proof', async () => {
+  const flowTo = async (answers: Handler[]) => {
+    const harness = setup(
+      {
+        'GET /auth/session/browser/context': [contextAnswer()],
+        'POST /identity/oidc/google/prepare': [tasselliSuccessResponse({ continuation: bridgeContinuation })],
+        'POST /identity/oidc/google/begin': [bridgeBegin()],
+        'GET /auth/oidc/callback/google': [bridgeCallback()],
+        'POST /identity/oidc/resume': answers,
+        'GET /auth/identity/state': [stateAnswer(), stateAnswer()],
+      },
+      { table: bridgeTable() },
+    );
+    await harness.op('/oidc/google/begin');
+    await harness.send(harness.ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google?code=c&state=y' });
+    return harness;
+  };
+
+  const moved = await flowTo([]);
+  // A new backend binding (a new client cookie) renews the binding id the flow was issued under.
+  await moved.withContext((context) => void (context.bindingId = 'binding-renewed-000000000000000000000'));
+  const refused = await moved.op('/oidc/resume');
+  assert.deepEqual([refused.status, refused.body.code], [409, 'Bff.BindingChanged']);
+  assert.notInclude(moved.calls(), 'POST /identity/oidc/resume');
+  assert.isUndefined(await moved.withContext((context) => context.pending));
+
+  const denied = await flowTo([tasselliErrorResponse('Authentication.InvalidProof', { status: 400 })]);
+  assert.deepEqual([(await denied.op('/oidc/resume')).status], [400]);
+  assert.isUndefined(await denied.withContext((context) => context.pending), 'a refused resume ends the flow');
+
+  const linked = await flowTo([Response.json({ status: 'linked', userId: tasselliTestUserId, secret: 'x' })]);
+  const answer = await linked.op('/oidc/resume');
+  assert.deepEqual(answer.body.value, { status: 'linked' }, 'nothing but the status');
+  assert.isUndefined(await linked.withContext((context) => context.pending));
+
+  const proof = 'proof-'.padEnd(40, 'p');
+  const reauth = await flowTo([Response.json({ status: 'reauthenticated', proof: { token: proof, expiresAt: in5() } })]);
+  await reauth.withContext((context) => signedIn(context));
+  const reauthenticated = await reauth.op('/oidc/resume');
+  assert.deepEqual(reauthenticated.body.value, { status: 'reauthenticated' });
+  assert.notInclude(JSON.stringify(reauthenticated.body), proof);
+  assert.strictEqual(await reauth.withContext((context) => context.stepUp?.token), proof, 'the proof is held server-side');
+
+  const malformed = await flowTo([Response.json({ status: 'Linked<script>' })]);
+  assert.deepEqual([(await malformed.op('/oidc/resume')).status], [502]);
+});
+
+test('bridge entries are checked at construction', () => {
+  const bad: [string, CeremonyEntry][] = [
+    ['prepare on a write', { kind: 'write', access: 'anonymous', method: 'POST', path: '/x', fields: {}, prepare: { path: '/p' } }],
+    ['prepare with a parameter', oidcBegin({ provider: 'google', path: '/b', prepare: { path: '/p/{id}' } })],
+    ['flowContinuation on a session write', { kind: 'write', access: 'session', method: 'POST', path: '/x', fields: {}, flowContinuation: 'continuation' }],
+    ['flowContinuation over a browser field', { kind: 'write', access: 'anonymous', method: 'POST', path: '/x', fields: { token: field.text(10) }, flowContinuation: 'token' }],
+    ['flowContinuation as a kit field', { kind: 'write', access: 'anonymous', method: 'POST', path: '/x', fields: {}, flowContinuation: 'requestId' }],
+    ['resume without a continuation', { ...oidcResume({ path: '/r' }), flowContinuation: undefined }],
+    ['resume with an answer list', { ...oidcResume({ path: '/r' }), answer: ['status'] }],
+  ];
+  for (const [name, value] of bad) assert.throws(() => ceremonyTable({ enable: [], entries: { '/x': value } }), TypeError, undefined, name);
+  assert.ok(ceremonyTable({ enable: [], entries: { '/b': oidcBegin({ provider: 'google', path: '/b', prepare: { path: '/p', member: 'token', field: 'code' } }) } }).routes.some((route) => route.path.test('/p')));
 });

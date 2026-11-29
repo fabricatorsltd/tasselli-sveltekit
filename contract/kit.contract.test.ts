@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto';
 import { afterEach, assert, test, vi } from 'vitest';
 import { createBff } from '@fabricatorsltd/tasselli-sveltekit-bff';
-import { ceremonyTable, emailConfirmation, emailConfirmationOperation, field, oidcBegin } from '@fabricatorsltd/tasselli-sveltekit-bff/ceremonies';
+import { ceremonyTable, emailConfirmation, emailConfirmationOperation, field, oidcBegin, oidcResume } from '@fabricatorsltd/tasselli-sveltekit-bff/ceremonies';
 import { defineBffConfig } from '@fabricatorsltd/tasselli-sveltekit-bff/config';
 import { tasselliLinkToken } from '@fabricatorsltd/tasselli-sveltekit-bff/links';
 import { defineProductContext, type IdentityEventInfo, type KitContext } from '@fabricatorsltd/tasselli-sveltekit-bff/context';
@@ -95,6 +95,12 @@ function browser(options: { product?: ReturnType<typeof defineProductContext<any
         '/oidc/stub-ms/begin': oidcBegin({ provider: 'stub-ms', path: '/contract/oidc/microsoft/begin' }),
         '/oidc/stub/link': oidcBegin({ provider: 'stub', path: '/contract/oidc/link/begin', access: 'session', purpose: 'link', returnPath: '/settings/security' }),
         '/oidc/stub/reauth': oidcBegin({ provider: 'stub', path: '/contract/oidc/reauth/begin', access: 'session', purpose: 'reauthenticate', returnPath: '/settings/security' }),
+        // A product bridge (prepare, begin, resume, external registration) on the host's stand-in routes.
+        '/oidc/stub/bridge': oidcBegin({ provider: 'stub', path: '/contract/bridge/stub/begin', prepare: { path: '/contract/bridge/stub/prepare' } }),
+        '/oidc/stub-ms/bridge': oidcBegin({ provider: 'stub-ms', path: '/contract/bridge/stub-ms/begin', prepare: { path: '/contract/bridge/stub-ms/prepare' } }),
+        '/oidc/resume': oidcResume({ path: '/contract/bridge/resume' }),
+        '/oidc/registration': { kind: 'write', access: 'anonymous', method: 'POST', path: '/contract/bridge/registration', fields: { username: field.text(100) }, flowContinuation: 'continuation', envelope: false },
+        '/oidc/registration/complete': { kind: 'login', access: 'anonymous', method: 'POST', path: '/contract/bridge/registration/complete', fields: { token: field.text(6, { pattern: /^[0-9]{6}$/ }) }, requestId: 'step', flowContinuation: 'continuation', envelope: false },
         [emailConfirmationOperation]: emailConfirmation({ path: '/contract/sign-ups/confirm', token: tasselliLinkToken }),
         '/registration/complete': emailConfirmation({ path: '/contract/sign-ups/complete', token: tasselliLinkToken, password: 'password' }),
         // The host's product stand-ins: one route certified idempotent, one not.
@@ -1010,4 +1016,71 @@ test('the public state route answers a real 502 with no person for a version 1, 
     // The next canonical answer reads as before: the session itself was never touched.
     assert.equal((await person.state()).status, 'authenticated', mode);
   }
+});
+
+test('a product bridge with the Google- and Microsoft-profile providers: prepare, begin, callback and resume sign the linked person in, with the continuation never in the browser', async () => {
+  for (const provider of ['stub', 'stub-ms'] as const) {
+    const b = browser();
+    await b.state();
+    const flow = await providerCallback(b, provider, `/oidc/${provider}/bridge`);
+    const held = (await b.context()).pending!;
+    assert.equal(held.phase, 'provider', provider);
+    const continuation = held.continuation as string;
+    assert.match(continuation, /^[A-Za-z0-9_-]{43}$/);
+    const early = await b.op('/oidc/resume');
+    assert.deepEqual([early.status, early.body.code], [409, 'Bff.FlowExpired'], 'no resume before the provider returned');
+    const back = await b.send(b.bff.oidcCallback(provider), { url: flow.url.href });
+    assert.deepEqual([back.status, back.headers.get('location')], [303, '/login/oidc'], provider);
+    const waiting = await b.state();
+    assert.deepEqual(waiting.oidc, { provider, purpose: 'login', outcome: 'completed', next: 'resume' }, provider);
+    assert.equal(waiting.status, 'anonymous');
+    const resumed = await b.op('/oidc/resume');
+    assert.equal(resumed.status, 200, JSON.stringify(resumed.body));
+    assert.equal(resumed.body.state.status, 'authenticated');
+    assert.equal(resumed.body.state.identity.userId, '0b7e6f2a-3c41-4d5e-9f60-1a2b3c4d5e6f');
+    assert.isUndefined((await b.context()).pending, 'the sign-in ended the flow');
+    assert.deepEqual(Object.keys((await b.context()).cookies).filter((name) => !name.startsWith(prefix)), [], 'no bridge cookie outlives the flow');
+    const trail = b.exchanges.join('\n');
+    for (const step of [`POST /contract/bridge/${provider}/prepare 200`, `POST /contract/bridge/${provider}/begin 302`, `GET /auth/oidc/callback/${provider} 302`, 'POST /contract/bridge/resume 200']) assert.include(trail, step, provider);
+    // The continuation stayed server-side: no browser-facing answer carried it.
+    assert.notInclude(JSON.stringify([waiting, resumed.body]), continuation);
+    assert.deepEqual([(await b.op('/oidc/resume')).body.code], ['Bff.FlowExpired'], 'spent');
+  }
+});
+
+test('a product bridge for an unlinked person asks for a registration, finished with the mailed code; the browser cannot supply a continuation and another browser has no flow', async () => {
+  const b = browser();
+  await b.state();
+  assert.equal((await fetch(`${backend}/contract/test/idp/next-unlinked`, { method: 'POST' })).status, 204);
+  const flow = await providerCallback(b, 'stub', '/oidc/stub/bridge');
+  await b.send(b.bff.oidcCallback('stub'), { url: flow.url.href });
+  const forged = await b.op('/oidc/resume', { token: 'from-the-browser-0000000000000' });
+  assert.deepEqual([forged.status, forged.body.code], [400, 'Bff.InvalidInput'], 'the continuation is never a browser field');
+  const resumed = await b.op('/oidc/resume');
+  assert.deepEqual([resumed.status, resumed.body.value], [200, { status: 'registration-required' }], JSON.stringify(resumed.body));
+  assert.equal((await b.context()).pending?.phase, 'registration');
+
+  // Another browser holds no flow: nothing is sent for it.
+  const other = browser();
+  await other.state();
+  const stranger = await other.op('/oidc/registration', { username: 'stranger@contract.test' });
+  assert.deepEqual([stranger.status, stranger.body.code], [409, 'Bff.FlowExpired']);
+  assert.notInclude(other.exchanges.join('\n'), '/contract/bridge/registration');
+
+  const email = `bridge-${Date.now()}@contract.test`;
+  const registration = await b.op('/oidc/registration', { username: email });
+  assert.equal(registration.status, 200, JSON.stringify(registration.body));
+  const mail = (await (await fetch(`${backend}/contract/test/outbox?to=${encodeURIComponent(email)}`)).json()) as { text: string };
+  const code = /([0-9]{6})/.exec(mail.text)![1]!;
+  const wrong = await b.op('/oidc/registration/complete', { token: code === '000000' ? '111111' : '000000' });
+  assert.equal(wrong.status, 400);
+  assert.equal((await b.context()).pending?.phase, 'registration', 'a wrong code keeps the flow');
+  const complete = await b.op('/oidc/registration/complete', { token: code });
+  assert.equal(complete.status, 200, JSON.stringify(complete.body));
+  assert.equal(complete.body.state.status, 'authenticated');
+  assert.notEqual(complete.body.state.identity.userId, '0b7e6f2a-3c41-4d5e-9f60-1a2b3c4d5e6f', 'a new person');
+  assert.match(complete.body.state.identity.userId, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  assert.isUndefined((await b.context()).pending);
+  const registrations = (await (await fetch(`${backend}/contract/test/bridge`)).json()) as { registrations: number };
+  assert.equal(registrations.registrations, 1);
 });

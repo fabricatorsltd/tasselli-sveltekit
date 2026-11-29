@@ -136,6 +136,8 @@ export interface OidcOutcome {
   purpose?: OidcPurpose;
   outcome: 'completed' | 'rejected';
   code?: string;
+  /** Set when a product bridge flow came back from its provider and waits for its resume operation. */
+  next?: 'resume';
 }
 
 /** The browser methods of a BFF operation: POST by default, and the methods an entry lists (`methods`). */

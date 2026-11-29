@@ -8,6 +8,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using Tasselli.Application.Security;
+using Tasselli.Authentication;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
@@ -34,6 +35,11 @@ internal sealed class StubIdentityProvider
 
     public HttpMessageHandler Handler => new Backchannel(this);
 
+    // The external person the next sign-in names: the linked one unless a test asks for an unlinked one, once.
+    private string? _nextSubject;
+
+    public void NextSubject(string subject) => Interlocked.Exchange(ref _nextSubject, subject);
+
     // What the provider does when the person signs in: checks the authorization request and issues a code for it.
     public string Authorize(Uri authorization)
     {
@@ -48,7 +54,7 @@ internal sealed class StubIdentityProvider
             throw new InvalidOperationException("Not an authorization request of this client.");
         }
         string code = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
-        _codes[code] = new(query["nonce"].ToString(), query["code_challenge"].ToString(), query["redirect_uri"].ToString());
+        _codes[code] = new(query["nonce"].ToString(), query["code_challenge"].ToString(), query["redirect_uri"].ToString(), Interlocked.Exchange(ref _nextSubject, null) ?? ExternalSubject);
         return code;
     }
 
@@ -74,7 +80,7 @@ internal sealed class StubIdentityProvider
                 Audience = ClientId,
                 Claims = new Dictionary<string, object>
                 {
-                    ["sub"] = ExternalSubject,
+                    ["sub"] = code.Subject,
                     ["nonce"] = code.Nonce,
                     ["email"] = "person@contract.test",
                     ["email_verified"] = true,
@@ -111,7 +117,7 @@ internal sealed class StubIdentityProvider
 
     private static HttpResponseMessage Json(object value) => new(HttpStatusCode.OK) { Content = JsonContent.Create(value) };
 
-    private sealed record IssuedCode(string Nonce, string Challenge, string RedirectUri);
+    private sealed record IssuedCode(string Nonce, string Challenge, string RedirectUri, string Subject);
 
     private sealed class Backchannel(StubIdentityProvider provider) : HttpMessageHandler
     {
@@ -240,10 +246,15 @@ internal sealed class ContractOidcRecords
     }
 }
 
-internal sealed class ContractLoginCompletion(IHttpContextAccessor accessor, ContractOidcRecords records) : IOidcLoginCompletion
+internal sealed class ContractLoginCompletion(IHttpContextAccessor accessor, ContractOidcRecords records, ContractBridge bridge) : IOidcLoginCompletion
 {
     public async Task CompleteAsync(ValidatedOidcLogin login, CancellationToken cancellationToken)
     {
+        if (login.Intent.Context.ContextId.StartsWith("bridge-", StringComparison.Ordinal))
+        {
+            bridge.Complete(login);
+            return;
+        }
         if (login.Intent.Context.Purpose == OidcLoginPurpose.Link)
         {
             records.Admit();
@@ -263,5 +274,248 @@ internal sealed class ContractReauthentication(ContractOidcRecords records) : IO
         records.Admit();
         Interlocked.Increment(ref records.Reauthentications);
         return Task.CompletedTask;
+    }
+}
+
+// A product bridge stand-in, not Tasselli behaviour: a continuation issued by a prepare route and bound to the browser
+// client, an OIDC begin that takes it, a completion that records whether the external person is linked, a resume that
+// signs the linked person in or asks for a registration, and an external registration finished with a mailed code.
+internal sealed class ContractBridge(AuthenticationSubject linked, ContractSignUps outbox)
+{
+    public const string ReturnPath = "/contract/bridge/return";
+    private readonly Lock _gate = new();
+    private readonly Dictionary<string, Flow> _byToken = [];
+    private readonly Dictionary<string, Flow> _byId = [];
+
+    public int Registrations;
+
+    public sealed class Flow
+    {
+        public required string Id;
+        public required string Provider;
+        public required string Client;
+        public required DateTimeOffset ExpiresAt;
+        public string Kind = "prepared";
+        public AuthenticationSubject? Subject;
+        public string? Username;
+        public string? Code;
+    }
+
+    public static string ClientKey(SessionClient client) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{(int)client.Profile}\0{client.ClientId}\0{client.Binding}")));
+
+    public string Prepare(string provider, SessionClient client, DateTimeOffset now)
+    {
+        string token = Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(32));
+        var flow = new Flow { Id = "bridge-" + Guid.NewGuid().ToString("N"), Provider = provider, Client = ClientKey(client), ExpiresAt = now.AddMinutes(10) };
+        lock (_gate)
+        {
+            _byToken[token] = flow;
+            _byId[flow.Id] = flow;
+        }
+        return token;
+    }
+
+    // The flow of a continuation, for this client only and before it expires.
+    public Flow? Find(string? token, SessionClient client, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            return token is not null && _byToken.TryGetValue(token, out Flow? flow) && flow.Client == ClientKey(client) && flow.ExpiresAt > now && flow.Kind != "consumed" ? flow : null;
+        }
+    }
+
+    public void Complete(ValidatedOidcLogin login)
+    {
+        lock (_gate)
+        {
+            if (!_byId.TryGetValue(login.Intent.Context.ContextId, out Flow? flow) || flow.Kind != "begun" || flow.Provider != login.Intent.ProviderId || login.Identity.ProviderId != flow.Provider)
+            {
+                throw new InvalidOperationException("No bridge flow for this callback.");
+            }
+            if (login.Identity.Subject == StubIdentityProvider.ExternalSubject)
+            {
+                flow.Kind = "ready";
+                flow.Subject = linked;
+            }
+            else
+            {
+                flow.Kind = "register";
+            }
+        }
+    }
+
+    public void Mark(Flow flow, string kind)
+    {
+        lock (_gate)
+        {
+            flow.Kind = kind;
+        }
+    }
+
+    public void Register(Flow flow, string username)
+    {
+        string code = RandomNumberGenerator.GetInt32(100_000, 1_000_000).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        lock (_gate)
+        {
+            flow.Username = username;
+            flow.Code = code;
+        }
+        outbox.MailCode(username, code);
+    }
+
+    public AuthenticationSubject? Redeem(Flow flow, string? code)
+    {
+        lock (_gate)
+        {
+            if (flow.Kind != "register" || flow.Code is null || code is null || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(flow.Code), Encoding.UTF8.GetBytes(code)))
+            {
+                return null;
+            }
+            flow.Kind = "consumed";
+            Registrations++;
+            return new AuthenticationSubject(ContractDefaults.Authority, Guid.NewGuid());
+        }
+    }
+}
+
+internal sealed record BridgeBegin(string? Token);
+
+internal sealed record BridgeResume(string? Token, string? RequestId);
+
+internal sealed record BridgeRegistration(string? Continuation, string? Username);
+
+internal sealed record BridgeCompletion(string? Continuation, string? Token, string? RequestId);
+
+internal static class ContractBridgeRoutes
+{
+    public static void Map(WebApplication app, ContractBridge bridge, OidcProvider[] providers)
+    {
+        IResult Refused() => Results.Json(Envelope.Failure("Authentication.InvalidProof"), statusCode: StatusCodes.Status400BadRequest);
+        OidcProvider? Provider(string id) => providers.FirstOrDefault(provider => provider.Id == id);
+
+        app.MapPost(
+            "/contract/bridge/{provider}/prepare",
+            (string provider, HttpContext http, SessionHttpTransport transport, TimeProvider clock) =>
+            {
+                if (Provider(provider) is null)
+                {
+                    return Results.NotFound();
+                }
+                SessionClient client = transport.ReadCurrent(http);
+                transport.ValidateBrowserWrite(http, client);
+                return Results.Ok(new { continuation = bridge.Prepare(provider, client, clock.GetUtcNow()) });
+            }
+        );
+        app.MapPost(
+            "/contract/bridge/{provider}/begin",
+            async (string provider, HttpContext http, SessionHttpTransport transport, OidcLoginBridge oidc, TimeProvider clock) =>
+            {
+                SessionClient client = transport.ReadCurrent(http);
+                transport.ValidateBrowserWrite(http, client);
+                BridgeBegin? input = await http.Request.ReadFromJsonAsync<BridgeBegin>();
+                ContractBridge.Flow? flow = bridge.Find(input?.Token, client, clock.GetUtcNow());
+                if (flow is null || flow.Provider != provider || flow.Kind != "prepared" || Provider(provider) is not { } chosen)
+                {
+                    http.Response.StatusCode = StatusCodes.Status400BadRequest;
+                    return;
+                }
+                bridge.Mark(flow, "begun");
+                await oidc.BeginAsync(http, chosen, new OidcLoginContext(flow.Id, OidcLoginPurpose.Login, ContractBridge.ReturnPath));
+            }
+        );
+        app.MapPost(
+            "/contract/bridge/resume",
+            async (HttpContext http, SessionHttpTransport transport, LoginFlowService logins, IStrongAuthenticationStore store, TimeProvider clock) =>
+            {
+                SessionClient client = transport.ReadCurrent(http);
+                transport.ValidateBrowserWrite(http, client);
+                BridgeResume? input = await http.Request.ReadFromJsonAsync<BridgeResume>();
+                ContractBridge.Flow? flow = bridge.Find(input?.Token, client, clock.GetUtcNow());
+                if (flow is { Kind: "register" })
+                {
+                    return Results.Ok(new { status = "registration-required" });
+                }
+                if (flow is not { Kind: "ready", Subject: { } subject } || input?.RequestId is not { Length: > 0 } requestId)
+                {
+                    return Refused();
+                }
+                bridge.Mark(flow, "consumed");
+                return LoginValue(http, transport, await StartAsync(http, logins, store, clock, client, subject, requestId));
+            }
+        );
+        app.MapPost(
+            "/contract/bridge/registration",
+            async (HttpContext http, SessionHttpTransport transport, TimeProvider clock) =>
+            {
+                SessionClient client = transport.ReadCurrent(http);
+                transport.ValidateBrowserWrite(http, client);
+                BridgeRegistration? input = await http.Request.ReadFromJsonAsync<BridgeRegistration>();
+                ContractBridge.Flow? flow = bridge.Find(input?.Continuation, client, clock.GetUtcNow());
+                if (flow is not { Kind: "register" } || input?.Username is not { Length: > 3 } username)
+                {
+                    return Refused();
+                }
+                bridge.Register(flow, username);
+                return Results.Accepted();
+            }
+        );
+        app.MapPost(
+            "/contract/bridge/registration/complete",
+            async (HttpContext http, SessionHttpTransport transport, LoginFlowService logins, IStrongAuthenticationStore store, TimeProvider clock) =>
+            {
+                SessionClient client = transport.ReadCurrent(http);
+                transport.ValidateBrowserWrite(http, client);
+                BridgeCompletion? input = await http.Request.ReadFromJsonAsync<BridgeCompletion>();
+                ContractBridge.Flow? flow = bridge.Find(input?.Continuation, client, clock.GetUtcNow());
+                if (flow is null || input?.RequestId is not { Length: > 0 } requestId || bridge.Redeem(flow, input.Token) is not { } subject)
+                {
+                    return Refused();
+                }
+                return LoginValue(http, transport, await StartAsync(http, logins, store, clock, client, subject, requestId));
+            }
+        );
+        app.MapGet("/contract/test/bridge", () => Results.Ok(new { registrations = bridge.Registrations }));
+    }
+
+    private static async Task<LoginStep> StartAsync(HttpContext http, LoginFlowService logins, IStrongAuthenticationStore store, TimeProvider clock, SessionClient client, AuthenticationSubject subject, string requestId)
+    {
+        AuthenticationAccount account = await store.ReadAsync(subject, http.RequestAborted) ?? AuthenticationRules.Empty(subject);
+        return await logins.StartAsync(
+            subject,
+            LoginMethods.ExternalProvider,
+            clock.GetUtcNow(),
+            new(account.SecurityVersion, account.SessionVersion, account.CredentialVersion),
+            new LoginStart(client, requestId),
+            http.RequestAborted
+        );
+    }
+
+    // The product's login answer, flat as Tasselli's browser login routes write it.
+    private static IResult LoginValue(HttpContext http, SessionHttpTransport transport, LoginStep step)
+    {
+        if (step.Status == LoginStepStatus.SecondFactorRequired)
+        {
+            return Results.Ok(new { status = "secondFactorRequired", continuation = step.Continuation, methods = new[] { "totp" }, expiresAt = step.ExpiresAt });
+        }
+        SessionGrant grant = step.Grant ?? throw new InvalidOperationException("No grant.");
+        transport.WriteGrant(http, grant);
+        SessionState session = grant.Session;
+        return Results.Ok(
+            new
+            {
+                status = "signedIn",
+                session = new
+                {
+                    session.Id,
+                    UserId = session.Authentication.Subject.UserId.ToString("D"),
+                    session.Authentication.Subject.Authority,
+                    session.Authentication.Assurance,
+                    session.Authentication.AuthenticatedAt,
+                    session.AbsoluteExpiresAt,
+                },
+                csrfToken = transport.CreateCsrf(new(session.Profile, session.ClientId, grant.Binding)),
+            }
+        );
     }
 }

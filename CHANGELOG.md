@@ -206,6 +206,15 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   unavailable state (429, 5xx, an unreachable backend) keeps its 200 answer. The presentation `client.state()`
   resolves that 502 as the `unavailable` state and keeps its token, so sign-out still runs; any other 502 throws.
   Operation answers and `cancel` keep their embedded state as before.
+- `/ceremonies` (product OIDC bridges): `oidcBegin({ prepare })` asks a product prepare route for a continuation,
+  keeps it server-side with the binding digest and sends it to the begin route; the callback keeps such a flow for
+  `oidc.continuationLifetimeMs` (15 minutes) and reports `next: 'resume'` in its outcome; the new `oidc-resume` kind
+  (`oidcResume`) and `flowContinuation` on anonymous login steps and writes carry the held continuation, refused with
+  409 `Bff.FlowExpired` without a returned flow and `Bff.BindingChanged` under another binding. A resume answers a
+  sign-in through the session, or only its `status`, holding any proof. The presentation `OidcOutcome` gains `next`.
+  `CeremonyKind` gains `oidc-resume`.
+- `/providers`: `localProvider({ id, origin, allowLoopback: true })` for a synthetic provider on the loopback address;
+  only that origin is accepted, and the policy of every other provider is unchanged.
 
 Migration note: a product that reads `/api/state` with its own fetch treats a 502 whose body has `status:
 'unavailable'` as the refused state (keep its `csrf`), or uses `client.state()`. A route declared public no longer sees the locale cookie, the zone cookie or `Accept-Language`; give such

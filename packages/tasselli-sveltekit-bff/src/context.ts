@@ -100,7 +100,7 @@ export interface KitContext<Product = unknown> {
    */
   heldProduct?: Product;
   /** How the last OIDC callback ended, until the return page reads it (at most 5 minutes). */
-  oidcOutcome?: { provider: string; purpose?: string; outcome: string; code?: string; expiresAt: number };
+  oidcOutcome?: { provider: string; purpose?: string; outcome: string; code?: string; next?: string; expiresAt: number };
   product: Product;
 }
 

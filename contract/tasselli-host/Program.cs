@@ -107,6 +107,8 @@ var idp = new StubIdentityProvider(clock);
 OidcProvider provider = ContractOidc.Provider(publicOrigin);
 OidcProvider microsoftProvider = ContractOidc.MicrosoftProvider(publicOrigin);
 ContractOidc.AddServices(services, [provider, microsoftProvider], idp, subject);
+var bridgeFlows = new ContractBridge(subject, signUps);
+services.AddSingleton(bridgeFlows);
 
 WebApplication app = builder.Build();
 
@@ -392,6 +394,13 @@ app.MapPost(
         return Results.NoContent();
     }
 );
+ContractBridgeRoutes.Map(app, bridgeFlows, [provider, microsoftProvider]);
+// Test control: the next sign-in at the stub provider names an external person no account is linked to.
+app.MapPost("/contract/test/idp/next-unlinked", () =>
+{
+    idp.NextSubject("external-person-unlinked");
+    return Results.NoContent();
+});
 app.MapGet("/contract/test/oidc-records", (ContractOidcRecords records) => Results.Ok(new { links = records.Links, reauthentications = records.Reauthentications }));
 
 static async Task BeginAsync(HttpContext http, OidcLoginBridge bridge, OidcProvider provider)
@@ -586,6 +595,14 @@ internal sealed class ContractSignUps(string publicOrigin)
         lock (_gate)
         {
             _outbox[to] = $"Sign in: {publicOrigin}/login/link#token={token}";
+        }
+    }
+
+    public void MailCode(string to, string code)
+    {
+        lock (_gate)
+        {
+            _outbox[to] = $"Your registration code: {code}";
         }
     }
 

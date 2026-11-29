@@ -359,6 +359,54 @@ The contract suite runs both flows against a Tasselli 0.29 host with a synthetic
 provider and a single-tenant Microsoft-profile provider (a tenant Guid, so Tasselli's multi-tenant issuer rules do not
 apply). Real provider registrations are not part of the Kit's tests.
 
+### Product bridges: prepare, begin, resume, registration
+
+A product whose OIDC routes take a server-issued continuation (a prepare route that answers `{ continuation }`, a
+begin that takes it, a resume after the provider, and an external registration) declares the bridge in its table. The
+Kit holds the continuation; the browser never sees or sends it.
+
+```ts
+ceremonyTable({
+  entries: {
+    '/oidc/google/begin': oidcBegin({ provider: 'google', path: '/identity/oidc/google/begin', prepare: { path: '/identity/oidc/google/prepare' } }),
+    '/oidc/microsoft/begin': oidcBegin({ provider: 'microsoft', path: '/identity/oidc/microsoft/begin', prepare: { path: '/identity/oidc/microsoft/prepare' } }),
+    '/oidc/resume': oidcResume({ path: '/identity/oidc/resume' }),
+    '/oidc/registration': { kind: 'write', access: 'anonymous', method: 'POST', path: '/identity/oidc/registration', fields: { username: field.text(100), email: field.text(254) }, flowContinuation: 'continuation', envelope: false },
+    '/oidc/registration/complete': { kind: 'login', access: 'anonymous', method: 'POST', path: '/identity/oidc/registration/complete', fields: { token: field.text(12) }, requestId: 'step', flowContinuation: 'continuation', envelope: false },
+  },
+});
+```
+
+1. **Begin.** `oidcBegin({ prepare: { path, member?, field? } })` first POSTs `{}` to `prepare.path` (anonymous, or
+   signed-in for `access: 'session'`), takes `member` (default `continuation`) from a plain body or a Tasselli
+   envelope (16 to 2048 characters of `A-Z a-z 0-9 . _ ~ + / = -`, else 502 `Bff.InvalidBackendResponse`), and
+   sends `{ [field]: continuation }` (default `token`) to the begin route. The flow keeps the continuation and the
+   digest of the browser binding it was issued under. The navigation is checked as for any begin.
+2. **Callback.** On success the begin's spent correlation, nonce and intent cookies leave; bridge cookies the
+   callback itself set stay with the flow. The flow waits in phase `returned` for `oidc.continuationLifetimeMs`
+   (15 minutes by default, at most an hour; the backend's own lifetime still applies), and the return page reads
+   `oidc: { provider, purpose, outcome: 'completed', next: 'resume' }`. A failed callback behaves as for any flow.
+3. **Resume.** `oidcResume({ path, field?, fields?, envelope? })` sends `{ [field]: continuation, requestId }` (the
+   request id is kept across a lost answer, as a login step's). A `signedIn` or `secondFactorRequired` answer goes
+   through the session like a login step and ends the flow. Any other answer passes only `status` (a lower-case name)
+   as `value`: `registration-required` keeps the flow for the registration entries, every other status (`linked`, a
+   reauthentication result) ends it. A `proof` in the answer (a string or `{ token, expiresAt }`) is held as the
+   step-up proof and never reaches the browser. A refused resume (a 4xx) ends the flow.
+4. **Registration.** An anonymous `write` or `login` entry with `flowContinuation: '<field>'` gets the continuation
+   under that field. Its own browser fields cannot name it. A login entry (`requestId: 'step'`) signs the new person
+   in and ends the flow; a refusal (a wrong code) keeps it.
+
+Without a returned flow, after its lifetime, or before the callback, an entry that needs the continuation answers 409
+`Bff.FlowExpired` and sends nothing. Under another backend binding (a new client cookie since the prepare) it answers
+409 `Bff.BindingChanged`, sends nothing and ends the flow. `cancel`, a new begin, a sign-in and a sign-out end it as
+any OIDC flow. Product routing, domain admission (who may register, which domains are admitted) and the meaning of
+each status stay in the product's routes and pages.
+
+The contract suite runs the bridge against stand-in product routes on the Tasselli 0.29 host, with the Google- and
+Microsoft-profile synthetic providers: a linked person signs in through prepare, begin, callback and resume; an
+unlinked one gets `registration-required`, registers and signs in with the mailed code; a browser-supplied
+continuation is refused as an unknown field; another browser has no flow.
+
 ## Errors added by the ceremonies
 
 | Code and status | When |
@@ -372,8 +420,8 @@ apply). Real provider registrations are not part of the Kit's tests.
 | `Bff.RequestConflict`, 409 | A request id reused with another path or body |
 | `Bff.OutcomeUnknown`, 409 | A retry of a write whose outcome is unknown |
 | `Bff.OneTimeResponseAlreadyDelivered`, 409 | A retry of a one-time answer |
-| `Bff.BindingChanged`, 409 | A replay under another backend binding |
-| `Bff.FlowExpired`, 409 | A second factor or an OIDC callback without its flow |
+| `Bff.BindingChanged`, 409 | A replay under another backend binding; a bridge continuation used under another binding |
+| `Bff.FlowExpired`, 409 | A second factor or an OIDC callback without its flow; a bridge entry without a returned flow |
 | `Bff.ChallengeExpired`, 409 | A completion without its held challenge |
 | `Bff.ProviderUnavailable`, 409 | An OIDC begin for a provider the configuration does not enable |
 | `Bff.PasswordTooLong`, 422 | A `field.password()` over its size; `params.field` names it |

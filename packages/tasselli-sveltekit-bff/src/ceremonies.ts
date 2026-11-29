@@ -48,10 +48,12 @@ export const field = Object.freeze({
  * - `start`: a ceremony start; its challenge id stays in the context and the answer carries `state: null`.
  * - `write`: any other write; `read`: a GET.
  * - `oidc-begin`: a product route that starts an OIDC login and answers the authorization URL.
+ * - `oidc-resume`: a product route that resumes a bridge flow (`oidcBegin({ prepare })`) after the provider: a sign-in,
+ *   a second factor, or a product status such as `linked` or `registration-required`.
  * - `sign-out`, `revoke-all`, `revoke-others`, `refresh`: the session functions of `/session` and `/elevation`; a
  *   refused refresh ends the session and answers 401 `Bff.SessionExpired`.
  */
-export type CeremonyKind = 'login' | 'start' | 'write' | 'read' | 'oidc-begin' | 'sign-out' | 'revoke-all' | 'revoke-others' | 'refresh';
+export type CeremonyKind = 'login' | 'start' | 'write' | 'read' | 'oidc-begin' | 'oidc-resume' | 'sign-out' | 'revoke-all' | 'revoke-others' | 'refresh';
 
 export interface CeremonyEntry {
   readonly kind: CeremonyKind;
@@ -102,6 +104,21 @@ export interface CeremonyEntry {
    * `IOidcReauthenticationAuthority`). The return page reads the flow's outcome from the state (`oidc`).
    */
   readonly purpose?: OidcPurpose;
+  /**
+   * A product bridge for an `oidc-begin` entry: before the begin, the Kit POSTs to `path` (anonymous or signed-in, as
+   * the entry) and keeps the continuation the answer names (`member`, default `continuation`; a plain body or a
+   * Tasselli envelope) in the server-held flow, with the browser binding it was issued under. The begin route then
+   * receives `{ [field]: continuation }` (`field` defaults to `token`). The continuation never reaches the browser;
+   * after the callback the flow waits for its `oidc-resume` entry and the entries that name `flowContinuation`.
+   */
+  readonly prepare?: { readonly path: string; readonly member?: string; readonly field?: string };
+  /**
+   * Adds the continuation of the bridge flow that returned from its provider under this body field (`oidc-resume`,
+   * and the login steps or writes that follow it, such as an external registration and its completion). Without such a
+   * flow, after its lifetime, or under another browser binding, the operation answers 409 `Bff.FlowExpired` or
+   * `Bff.BindingChanged` and sends nothing.
+   */
+  readonly flowContinuation?: string;
   /**
    * A `write` whose refusals must not tell their reasons apart: every upstream 400, 409, 410 or 422 answers this code
    * with status 400 and no params, and so does a field that fails its pattern. 401, 403, 404, 429 and 5xx pass as they
@@ -185,6 +202,8 @@ export interface OidcOutcome {
   purpose?: OidcPurpose;
   outcome: 'completed' | 'rejected';
   code?: string;
+  /** Set when a bridge flow's callback completed: the page resumes the flow with its `oidc-resume` operation. */
+  next?: 'resume';
 }
 
 /** A session restriction a ceremony entry may run under. */
@@ -437,8 +456,20 @@ export function emailConfirmation(options: { path: string; token?: RegExp; passw
  */
 export { linkPageHeaders };
 
-/** An entry for a product route that starts an OIDC login for `provider` (Tasselli's `OidcLoginBridge.BeginAsync`). */
-export function oidcBegin(options: { provider: string; path: string; access?: 'anonymous' | 'session'; stepUp?: 'proof'; returnPath?: string; purpose?: OidcPurpose }): CeremonyEntry {
+/**
+ * An entry for a product route that starts an OIDC login for `provider` (Tasselli's `OidcLoginBridge.BeginAsync`).
+ * With `prepare`, a product bridge: the Kit asks the prepare route for a continuation, keeps it server-side and sends
+ * it to the begin route; see `CeremonyEntry.prepare`.
+ */
+export function oidcBegin(options: {
+  provider: string;
+  path: string;
+  access?: 'anonymous' | 'session';
+  stepUp?: 'proof';
+  returnPath?: string;
+  purpose?: OidcPurpose;
+  prepare?: { path: string; member?: string; field?: string };
+}): CeremonyEntry {
   return entry({
     kind: 'oidc-begin',
     access: options.access ?? 'anonymous',
@@ -449,6 +480,28 @@ export function oidcBegin(options: { provider: string; path: string; access?: 'a
     ...(options.stepUp ? { stepUp: options.stepUp } : {}),
     ...(options.returnPath === undefined ? {} : { returnPath: options.returnPath }),
     ...(options.purpose === undefined ? {} : { purpose: options.purpose }),
+    ...(options.prepare === undefined ? {} : { prepare: Object.freeze({ ...options.prepare }) }),
+  });
+}
+
+/**
+ * An entry for the product route that resumes a bridge flow after its provider, sending the held continuation under
+ * `field` (default `token`) and a backend request id under `requestId` (kept across a lost answer, as a login step's).
+ * A sign-in or second-factor answer goes through the session like a login step; any other answer passes only its
+ * `status` (a lower-case camelCase or kebab-case name) to the browser. `registration-required` keeps the flow for
+ * the registration entries; every other status ends it. A `proof` in the answer (a string, or `{ token, expiresAt }`)
+ * is held as a step-up proof, never sent to the browser. The answer is a plain body unless `envelope: true`.
+ */
+export function oidcResume(options: { path: string; field?: string; fields?: Readonly<Record<string, FieldRule>>; envelope?: boolean }): CeremonyEntry {
+  return entry({
+    kind: 'oidc-resume',
+    access: 'anonymous',
+    method: 'POST',
+    path: options.path,
+    fields: options.fields ?? {},
+    requestId: 'step',
+    flowContinuation: options.field ?? 'token',
+    envelope: options.envelope ?? false,
   });
 }
 
@@ -474,7 +527,7 @@ export interface CeremonyTableOptions {
   oidcCallbackPath?: string;
 }
 
-const kinds = new Set<CeremonyKind>(['login', 'start', 'write', 'read', 'oidc-begin', 'sign-out', 'revoke-all', 'revoke-others', 'refresh']);
+const kinds = new Set<CeremonyKind>(['login', 'start', 'write', 'read', 'oidc-begin', 'oidc-resume', 'sign-out', 'revoke-all', 'revoke-others', 'refresh']);
 const sessionFunctions = new Set<CeremonyKind>(['sign-out', 'revoke-all', 'revoke-others', 'refresh']);
 const operationPattern = /^(?:\/[a-z0-9][a-z0-9-]{0,63}){1,8}$/;
 const templatePattern = /^(?:\/(?:[A-Za-z0-9._~-]+|\{[A-Za-z][A-Za-z0-9]{0,31}\}))+$/;
@@ -520,8 +573,21 @@ function checkEntry(key: string, value: CeremonyEntry) {
     if (!rule || rule.type !== 'text' || !rule.pattern || rule.optional) fail(`path parameter ${name} needs a required text field with a pattern`);
   }
   if (value.method === 'DELETE' && Object.keys(value.fields).some((name) => !params.includes(name))) fail('a DELETE sends no body, so every field is a path parameter');
-  if (value.requestId !== undefined && (value.kind !== 'login' || !['step', 'once'].includes(value.requestId))) fail('requestId belongs to a login step');
-  if (value.kind === 'login' && !value.requestId) fail('a login step needs a requestId');
+  if (value.requestId !== undefined && ((value.kind !== 'login' && value.kind !== 'oidc-resume') || !['step', 'once'].includes(value.requestId))) fail('requestId belongs to a login step');
+  if ((value.kind === 'login' || value.kind === 'oidc-resume') && !value.requestId) fail('a login step needs a requestId');
+  if (value.prepare !== undefined) {
+    const { path, member, field: into } = value.prepare;
+    if (value.kind !== 'oidc-begin' || typeof path !== 'string' || !templatePattern.test(path) || parameters(path).length) fail('prepare belongs to an oidc-begin entry and names a fixed absolute path');
+    if ((member !== undefined && !fieldName.test(member)) || (into !== undefined && (!fieldName.test(into) || kitFields.has(into)))) fail('prepare.member and prepare.field are field names');
+  }
+  if (value.flowContinuation !== undefined) {
+    // `continuation` is allowed: a product bridge names its continuation so, and the entry sends no second-factor one.
+    if (!['login', 'write', 'oidc-resume'].includes(value.kind) || value.access !== 'anonymous' || !fieldName.test(value.flowContinuation) || (kitFields.has(value.flowContinuation) && value.flowContinuation !== 'continuation')) {
+      fail('flowContinuation belongs to an anonymous login step, write or oidc-resume and names a field');
+    }
+    if (value.fields[value.flowContinuation] !== undefined || value.continuation || value.method !== 'POST') fail('flowContinuation is added by the Kit to a POST body');
+  }
+  if (value.kind === 'oidc-resume' && (!value.flowContinuation || value.answer !== undefined || value.output !== undefined || value.oneTime || value.retry)) fail('an oidc-resume entry sends the flow continuation and answers its status');
   if (value.continuation && value.access !== 'anonymous') fail('a continuation belongs to an anonymous login');
   if (value.holds !== undefined && (value.kind !== 'start' || !challengeName.test(value.holds))) fail('holds belongs to a start');
   if (value.kind === 'start' && !value.holds) fail('a start holds a challenge');
@@ -582,6 +648,7 @@ export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable
       ...(value.kind === 'oidc-begin' ? { redirect: true } : {}),
       ...(value.retry === 'idempotent' ? { idempotent: true } : {}),
     });
+    if (value.prepare) add({ method: 'POST', path: routeOf(value.prepare.path) });
     if (value.kind === 'oidc-begin') {
       const path = routeOf(callback.replace('{provider}', value.provider!));
       add({ method: 'GET', path, query: /^\?[^#\s]{1,16384}$/, redirect: true });
@@ -623,6 +690,12 @@ export interface CeremoniesOptions<Product, State = unknown> {
     returnPath: string;
     /** The route served by `navigate`. Defaults to `/api/oidc/navigate`. */
     navigatePath?: string;
+    /**
+     * How long a bridge flow (`oidcBegin({ prepare })`) stays resumable after its callback, for the resume and an
+     * external registration that waits for a mailed code. Defaults to 15 minutes, at most 60; the backend's own
+     * continuation lifetime still applies.
+     */
+    continuationLifetimeMs?: number;
   };
   /** Receipt lifetime (10 minutes) and count (32). */
   receipts?: { lifetimeMs?: number; max?: number };
@@ -669,6 +742,8 @@ const headerName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const localPath = /^\/(?:[A-Za-z0-9._~-]+\/?)*$/;
 const instantPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 const handlePattern = /^[A-Za-z0-9_-]{16,100}$/;
+const continuationPattern = /^[A-Za-z0-9._~+/=-]{16,2048}$/;
+const statusName = /^[a-z][a-zA-Z0-9]*(?:-[a-z0-9]+)*$/;
 const encoder = new TextEncoder();
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -786,6 +861,13 @@ function dropFlowCookies(context: KitContext<unknown>) {
   for (const name of pending.cookies) if (typeof name === 'string') delete context.cookies[name];
 }
 
+// Ends an OIDC flow in progress with its bridge cookies.
+function endFlow(context: KitContext<unknown>) {
+  if (context.pending?.kind !== 'oidc') return;
+  dropFlowCookies(context);
+  delete context.pending;
+}
+
 function logUnexpected(event: RequestEvent, what: string, error: unknown) {
   if (error instanceof AppError) return;
   const traceId = visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown';
@@ -805,6 +887,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
 
   const oidcProviders = Object.values(table.entries).filter((value) => value.kind === 'oidc-begin').map((value) => value.provider!);
   const navigatePath = options.oidc?.navigatePath ?? '/api/oidc/navigate';
+  const continuationLifetime = options.oidc?.continuationLifetimeMs ?? 15 * 60_000;
+  if (!Number.isFinite(continuationLifetime) || continuationLifetime <= 0 || continuationLifetime > 60 * 60_000) throw new TypeError('oidc.continuationLifetimeMs must be a positive number of at most an hour.');
   let returnPath = '/';
   if (oidcProviders.length || options.oidc) {
     if (!options.providers) throw new TypeError('OIDC ceremonies need the provider registry.');
@@ -867,6 +951,31 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return held.challengeId;
   }
 
+  // The continuation of the bridge flow back from its provider, under the binding it was issued to.
+  async function flowContinuationOf(event: RequestEvent, context: KitContext<Product>): Promise<string> {
+    const pending = context.pending;
+    if (pending?.kind !== 'oidc' || typeof pending.continuation !== 'string' || pending.phase === 'provider' || pending.expiresAt <= Date.now()) throw new AppError('Bff.FlowExpired', 409);
+    if (pending.binding !== ((await bindingDigest(event, context)) ?? null)) {
+      endFlow(context);
+      throw new AppError('Bff.BindingChanged', 409);
+    }
+    return pending.continuation;
+  }
+
+  // A resume answer: a sign-in or second factor through the session; otherwise only the product's status reaches the
+  // browser, and a proof is held server-side.
+  async function resumed(event: RequestEvent, context: KitContext<Product>, answer: unknown): Promise<unknown> {
+    if (!isObject(answer) || typeof answer.status !== 'string' || !statusName.test(answer.status) || answer.status.length > 40) invalid();
+    if (answer.status === 'signedIn' || answer.status === 'secondFactorRequired') return session.establishSession(event, context, answer);
+    if (answer.proof !== undefined) {
+      const proof = isObject(answer.proof) ? { proof: answer.proof.token, expiresAt: answer.proof.expiresAt } : { proof: answer.proof, expiresAt: answer.expiresAt };
+      elevation.holdProof(context, proof, event);
+    }
+    if (answer.status === 'registration-required' && context.pending?.kind === 'oidc') context.pending.phase = 'registration';
+    else endFlow(context);
+    return { status: answer.status };
+  }
+
   function stepRequestId(context: KitContext<Product>, key: string): string {
     const held = context.loginStep;
     if (held?.key === key) return held.requestId;
@@ -906,8 +1015,17 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       await session.ensureBinding(event, context);
     } else if (context.pending?.kind === 'oidc') delete context.pending;
     delete context.flowError;
+    let continuation: string | undefined;
+    if (value.prepare) {
+      const prepared = await call(event, context, { ...value, kind: 'write', stepUp: undefined }, value.prepare.path, {});
+      const data = prepared.status === 200 && isObject(prepared.data) ? prepared.data : undefined;
+      const body = data && data.isSuccess === true && isObject(data.value) ? data.value : data;
+      const held = body?.[value.prepare.member ?? 'continuation'];
+      if (typeof held !== 'string' || !continuationPattern.test(held)) invalid();
+      continuation = held;
+    }
     const before = new Set(Object.keys(context.cookies));
-    const result = await call(event, context, value, value.path, {});
+    const result = await call(event, context, value, value.path, continuation === undefined ? {} : { [value.prepare!.field ?? 'token']: continuation });
     const bridge = session.strategy.isBridgeCookie ?? ((name: string) => tasselliBridgeCookies.some((pattern) => pattern.test(name)));
     const flowCookies = Object.keys(context.cookies).filter((name) => !before.has(name) && bridge(name));
     let url: unknown;
@@ -931,6 +1049,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       cookies: flowCookies,
       purpose: value.purpose ?? 'login',
       ...(value.returnPath ? { returnPath: value.returnPath } : {}),
+      ...(continuation === undefined ? {} : { continuation, phase: 'provider', binding: (await bindingDigest(event, context)) ?? null }),
       expiresAt: Date.now() + 5 * 60_000,
     };
     return { navigate: navigatePath };
@@ -953,6 +1072,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     for (const [name, item] of Object.entries(fields)) if (!params.includes(name)) body[name] = item;
     if (value.input) body = adapted(value.input, body);
     if (value.continuation) body.continuation = continuationOf(context);
+    if (value.flowContinuation) body[value.flowContinuation] = await flowContinuationOf(event, context);
     const spendFirst = value.consume && value.requestId !== 'step';
     if (value.uses) {
       body.challengeId = challengeOf(context, value.uses);
@@ -984,6 +1104,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       // A refusal ends the step; a lost answer, a 5xx or a request still in flight keep its request id and challenge.
       const refused = error instanceof AppError && error.status >= 400 && error.status < 500 && error.code !== 'Authentication.Conflict';
       if (refused && value.consume && context.enrollment?.kind === value.uses) delete context.enrollment;
+      // A refused resume spent or rejected the continuation: the flow ends, its cookies with it.
+      if (refused && value.kind === 'oidc-resume') endFlow(context);
       if (value.kind === 'login' && error instanceof AppError) {
         if (refused && context.loginStep?.key === step) delete context.loginStep;
         if (value.continuation && error.code === 'Authentication.AccountBlocked') delete context.pending;
@@ -1006,6 +1128,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     if (value.uses && context.enrollment?.kind === value.uses) delete context.enrollment;
 
     if (value.kind === 'login') return session.establishSession(event, context, answer);
+    if (value.kind === 'oidc-resume') return resumed(event, context, answer);
     if (value.kind === 'start') {
       if (!isObject(answer) || typeof answer.challengeId !== 'string' || !answer.challengeId || answer.challengeId.length > 512) invalid();
       const expiresAt = Math.min(instantOf(answer.expiresAt), Date.now() + 15 * 60_000);
@@ -1247,6 +1370,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
             // Straight through the transport, never through the session's rebind-and-retry: the provider's code is
             // sent at most once.
             const strategy = session.strategy;
+            const jar = new Set(Object.keys(context.cookies));
             const result = await session.transport.upstream(event, path, {
               ...request,
               headers: strategy.requestHeaders(event, context, path),
@@ -1270,9 +1394,21 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
             }
             if (!local) throw new AppError('Bff.OidcCallbackRejected', 502);
             dropFlowCookies(context);
-            delete context.pending;
             delete context.flowError;
-            settle('completed');
+            if (typeof pending.continuation === 'string') {
+              // A bridge flow waits for its resume: the begin's correlation cookies are spent, the bridge cookies this
+              // callback set go with the flow, and the continuation stays server-side under its binding.
+              const bridge = strategy.isBridgeCookie ?? ((name: string) => tasselliBridgeCookies.some((pattern) => pattern.test(name)));
+              pending.cookies = Object.keys(context.cookies).filter((name) => !jar.has(name) && bridge(name));
+              pending.phase = 'returned';
+              delete pending.navigation;
+              pending.expiresAt = Date.now() + continuationLifetime;
+              settle('completed');
+              context.oidcOutcome!.next = 'resume';
+            } else {
+              delete context.pending;
+              settle('completed');
+            }
           } catch (error) {
             // The flow stays pending until it expires: a request anyone can send (a cross-site GET) must not end it.
             logUnexpected(event, 'OIDC callback', error);

@@ -134,6 +134,12 @@ The registry feeds:
 - `providers.redirect(id, url)`, which checks an authorization URL before the browser is sent there: HTTPS, one of
   the provider's hosts, no credentials, no port.
 
+A synthetic identity provider on the loopback address (local development, end-to-end tests) is declared with
+`localProvider({ id, origin: 'http://127.0.0.1:5556', allowLoopback: true })`. It accepts only that exact origin
+(`localhost`, `127.0.0.1` or `[::1]`, HTTP or HTTPS, any port) and feeds that origin to `origins`; `allowLoopback:
+true` is required. `defineProvider` and the built-in providers keep refusing loopback hosts, other schemes and
+non-default ports, so leave `localProvider` out of production configuration.
+
 ## Request input: `/input`
 
 - `fromRequestInput(event, read, { notFound, fallback })`: runs code that interprets the path, query or form of a

@@ -6,6 +6,8 @@ export interface Provider {
   readonly id: string;
   /** Hosts the browser may be sent to for authorization, over HTTPS on the default port. */
   readonly authorizeHosts: readonly string[];
+  /** A loopback origin for a local or test provider (`localProvider`); never set by `defineProvider`. */
+  readonly localOrigin?: string;
 }
 
 const idPattern = /^[a-z][a-z0-9-]{0,31}$/;
@@ -18,6 +20,24 @@ export function defineProvider(provider: { id: string; authorizeHosts: readonly 
     throw new TypeError(`Provider ${provider.id} needs fully qualified, lower-case authorization hosts.`);
   }
   return Object.freeze({ id: provider.id, authorizeHosts: Object.freeze([...provider.authorizeHosts]) });
+}
+
+const loopbackOrigin = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::[1-9][0-9]{0,4})?$/;
+
+/**
+ * Declares a provider for local development or tests: its authorization endpoint is on the loopback address, over
+ * HTTP or HTTPS with any port, as a synthetic identity provider runs. Only this exact origin is accepted, never a
+ * public host. Requires `allowLoopback: true` as an explicit opt-in; keep it out of production configuration.
+ */
+export function localProvider(provider: { id: string; origin: string; allowLoopback: true }): Provider {
+  if (!idPattern.test(provider.id)) throw new TypeError(`Provider id "${provider.id}" must be lower case letters, digits and -.`);
+  if (provider.allowLoopback !== true) throw new TypeError(`Provider ${provider.id}: a loopback provider needs allowLoopback: true.`);
+  const port = /:(\d+)$/.exec(provider.origin)?.[1];
+  if (!loopbackOrigin.test(provider.origin) || (port !== undefined && Number(port) > 65_535)) {
+    throw new TypeError(`Provider ${provider.id} needs a loopback origin such as http://127.0.0.1:5556.`);
+  }
+  const host = new URL(provider.origin).hostname;
+  return Object.freeze({ id: provider.id, authorizeHosts: Object.freeze([host]), localOrigin: new URL(provider.origin).origin });
 }
 
 export const google = (): Provider => defineProvider({ id: 'google', authorizeHosts: ['accounts.google.com'] });
@@ -34,7 +54,7 @@ export interface ProviderRegistry {
   /**
    * Validates an authorization URL a backend returned for a provider, before the browser is sent there. Returns
    * the URL, or throws when it is not HTTPS on one of the provider's hosts, carries credentials or a port, or the
-   * provider is not registered.
+   * provider is not registered. A `localProvider` accepts only its own loopback origin.
    */
   redirect(id: string, url: string): string;
 }
@@ -45,7 +65,7 @@ export function providerRegistry(providers: readonly Provider[]): ProviderRegist
     if (byId.has(provider.id)) throw new TypeError(`Provider ${provider.id} is registered twice.`);
     byId.set(provider.id, provider);
   }
-  const origins = [...new Set(providers.flatMap((provider) => provider.authorizeHosts.map((host) => `https://${host}`)))].sort();
+  const origins = [...new Set(providers.flatMap((provider) => (provider.localOrigin ? [provider.localOrigin] : provider.authorizeHosts.map((host) => `https://${host}`))))].sort();
   return Object.freeze({
     providers: Object.freeze([...providers]),
     ids: Object.freeze([...byId.keys()]),
@@ -59,9 +79,10 @@ export function providerRegistry(providers: readonly Provider[]): ProviderRegist
       } catch {
         throw new Error('Unexpected provider navigation.');
       }
-      if (!provider || url.protocol !== 'https:' || !provider.authorizeHosts.includes(url.hostname) || url.username || url.password || url.port) {
-        throw new Error('Unexpected provider navigation.');
-      }
+      if (!provider || url.username || url.password) throw new Error('Unexpected provider navigation.');
+      // A local provider accepts its one loopback origin; every other provider HTTPS on a listed host, default port.
+      const allowed = provider.localOrigin ? url.origin === provider.localOrigin : url.protocol === 'https:' && provider.authorizeHosts.includes(url.hostname) && !url.port;
+      if (!allowed) throw new Error('Unexpected provider navigation.');
       return url.href;
     },
   });
