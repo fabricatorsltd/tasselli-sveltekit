@@ -91,6 +91,7 @@ npm run test:seo                  # the specs of fixtures/public-site against th
 ```
 
 CI runs this in its own job on Ubuntu with Node 24 (`npx playwright install --with-deps chromium`); the matrix job
-that supports Node 22.17 runs the fixture build only. `npm run verify` includes both and needs Chromium installed.
+that supports Node 22.17 runs the fixture build only, and the manual full verification runs the SEO checks on Node 24
+only. `npm run verify` includes both and needs Chromium installed.
 Lab budgets are a gate on a trivial page, not a measure of a product: tune a product's own limits through the
 `limits` argument of `checkPerformanceBudgets`.

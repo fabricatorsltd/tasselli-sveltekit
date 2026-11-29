@@ -74,7 +74,10 @@ jobs:
         run: npm run fixture:ui
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
+      # Node 24 only, as in ci.yml: under Playwright, Node 22.17 cannot import Lighthouse (a module loader assertion,
+      # "Unexpected module status 3", fixed in Node 22.18.0). See docs/content/seo-checks.md.
       - name: SEO checks
+        if: matrix.node == '24'
         run: npm run test:seo
       - name: UI browser tests
         run: npm run test:ui
