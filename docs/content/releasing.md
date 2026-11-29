@@ -22,34 +22,44 @@ npm run build
 npm run release:preflight -- --tag v<version>
 ```
 
-The preflight (`scripts/release-preflight.mjs`) checks that every package carries the same version, that the tag names
-it, that every Kit dependency pins that exact version, and that `license`, `repository` and `publishConfig` (the public
-registry, public access) are in place. It packs each package, checks that every export target, `README.md` and
-`LICENSE` are in the tarball, and runs `npm publish --dry-run` on each tarball in publishing order. It needs no npm
-login and publishes nothing. The tarballs, `release.json` and `SHA256SUMS` land in `.artifacts/release`
-(`--out` changes it). A prerelease version goes to the `next` dist-tag, a release to `latest`; a release below the
-version `latest` names is refused (publish such a backport by hand with another dist-tag).
+The preflight (`scripts/release-preflight.mjs`) checks that the release is exactly the five packages above (none
+marked private), that they carry one version, that the tag names it, that every Kit dependency pins that exact
+version, and that `license`, `repository` and `publishConfig` (the public registry, public access) are in place. It
+packs each package, checks that every export target, `README.md` and `LICENSE` are in the tarball, and runs
+`npm publish --dry-run` on each tarball in publishing order. It needs no npm login and publishes nothing. The
+tarballs, `release.json` and `SHA256SUMS` land in `.artifacts/release`. `--out` changes the folder: it must be new,
+empty or hold only a previous preflight's files, and never the repository root, the home folder or a folder above
+them; the preflight deletes only its own earlier files there. A prerelease version goes to the `next` dist-tag, a
+release to `latest`; a release below the version `latest` names is refused (publish such a backport by hand with
+another dist-tag).
 
 ## The publish workflow
 
 A push of the tag `v<version>`, or a manual run on that tag, starts three jobs:
 
 1. `gate` (read only): the ref is a `v<semver>` tag, its commit is on `main`, and the `ci` run of that commit on `main`
-   passed. Otherwise the run stops; run it again on the tag once `ci` has passed.
+   passed. It also reads the repository settings below and stops unless the `npm` environment exists with required
+   reviewers and only `v*` tags deploying to it, and an active tag ruleset on `refs/tags/v*` restricts creation, update
+   and deletion. Otherwise the run stops; fix the cause and run it again on the tag.
 2. `verify` (read only): `npm ci`, build, `test:dist`, unit tests and the preflight with the tag. The tarballs and
    `SHA256SUMS` are uploaded as the run's artifact.
 3. `publish`: waits in the `npm` environment for a reviewer. It checks out only the publish script and its rules,
    installs nothing, checks each tarball against `SHA256SUMS`, reads names and versions from the tarballs, checks them
    against the tag, and runs `npm publish` per tarball in dependency order. Only this job has `id-token: write`. A
    version already on the registry with the same bytes is skipped, so a run again after a partial release finishes it;
-   one with other bytes stops the run.
+   one with other bytes stops the run. A set of tarballs other than the five packages is refused before anything is
+   published.
 
 npm generates provenance for eligible trusted publishes from a public repository.
 
 ## Repository and npm settings
 
+Set these up in this order, and the first two before the first `v*` tag is pushed. GitHub creates an environment that
+a job names and that does not exist yet, without any protection; the gate refuses to go on in that case, but only the
+settings themselves make the publish job wait for a reviewer.
+
 - GitHub environment `npm`: required reviewers, deployment tags limited to `v*`, no branches.
-- A tag ruleset that limits who can create, move or delete `v*` tags.
+- A tag ruleset on `refs/tags/v*` that restricts creation, update and deletion to maintainers.
 - Per package on npmjs.com (Settings, Trusted publishing, GitHub Actions): organization `fabricatorsltd`, repository
   `tasselli-sveltekit`, workflow `publish.yml`, environment `npm`, allowed action "npm publish". The environment name
   matters: a workflow edited to drop the environment no longer matches the trusted publisher.

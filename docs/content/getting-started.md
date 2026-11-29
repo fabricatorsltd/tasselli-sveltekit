@@ -17,10 +17,11 @@ Replace each old name in `package.json` and in every import (the subpath after t
 `@fabricatorsltd` registry mapping and token from `.npmrc` unless other packages need them; see the
 [changelog](../../CHANGELOG.md).
 
-All Kit packages share one version. Pin it exactly:
+All Kit packages share one version, listed in the [changelog](../../CHANGELOG.md); `<version>` stands for it. Pin it
+exactly:
 
 ```sh
-npm install --save-exact @tasselli/sveltekit-bff@0.1.0 @tasselli/sveltekit-presentation@0.1.0
+npm install --save-exact @tasselli/sveltekit-bff@<version> @tasselli/sveltekit-presentation@<version>
 ```
 
 Requirements: Node 22.17 or later, `svelte` 5.57.3 or later, `@sveltejs/kit` 3.2.0 or later. The packages are ESM
