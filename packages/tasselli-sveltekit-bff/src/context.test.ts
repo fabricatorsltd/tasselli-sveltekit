@@ -251,6 +251,32 @@ test('a load that waited behind a rotation of the same request follows the rotat
   assert.isTrue(await layer.withContext(next, async (context) => layer.matchesCsrf(context, rotatedToken!)));
 });
 
+test('a load that waited behind a rotation of a request that carries the cookie follows the rotated id', async () => {
+  const store = memoryContextStore();
+  const { layer } = setup(store);
+  const first = requestEvent();
+  await layer.withContext(first, async (context) => {
+    context.product.theme = 'light';
+  });
+  const known = cookieOf(first)!.value!;
+  const oldToken = await layer.withContext(requestEvent({ cookies: { '__Host-app-context': known } }), (context) => layer.csrfToken(requestEvent(), context));
+  const event = requestEvent({ cookies: { '__Host-app-context': known } });
+  const [rotatedToken, [laterToken, theme, oldAccepted]] = await Promise.all([
+    layer.withContext({ ...event } as TestRequestEvent, async (context) => {
+      context.product.theme = 'dark';
+      layer.rotateContext(event, context);
+      return layer.csrfToken(event, context);
+    }),
+    layer.withContext({ ...event } as TestRequestEvent, async (context) => [await layer.csrfToken(event, context), context.product.theme, layer.matchesCsrf(context, oldToken)] as const),
+  ]);
+  assert.strictEqual(laterToken, rotatedToken, 'the waiting load hands out the rotated token');
+  assert.strictEqual(theme, 'dark');
+  assert.isFalse(oldAccepted, 'after following, a token for the pre-rotation id is refused');
+  const id = cookieOf(event)!.value!;
+  assert.notStrictEqual(id, known);
+  assert.deepEqual([...store.records.keys()], [id]);
+});
+
 test('parallel loads of a request that carries the cookie keep its id and set no cookie', async () => {
   const { layer } = setup();
   const first = requestEvent();
