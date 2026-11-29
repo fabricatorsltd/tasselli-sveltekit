@@ -327,7 +327,7 @@ describe('SecurityPanel: passkey', () => {
     expect(screen.getByText('Sign in again to use your new method when you sign in.')).toBeTruthy();
   });
 
-  it('asks the person to press again after a verification, because the browser wants its own press', async () => {
+  it('creates the passkey by itself once after a verification, with no second begin', async () => {
     const create = vi.fn(async () => ({ toJSON: () => ({ id: 'new-cred' }) }));
     stubPasskeys(create);
     let attempts = 0;
@@ -336,13 +336,66 @@ describe('SecurityPanel: passkey', () => {
       config: { stepUp: async () => true },
     });
     await begin(user);
+    await waitFor(() => expect(statusText()).toBe('The passkey was added.'));
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(client.count('/factors/passkeys/enrollment')).toBe(2);
+    expect(client.count('/factors/passkeys/enrollment/complete')).toBe(1);
+    expect(screen.queryByRole('button', { name: 'Create the passkey' })).toBeNull();
+  });
+
+  const live = () => ({ state: null, value: { publicKey: { challenge: 'AQ', user: { id: 'AQ' }, timeout: 30_000 }, expiresAt: new Date(Date.now() + 300_000).toISOString() } });
+  const gesture = () => Promise.reject(new DOMException('needs a press', 'NotAllowedError'));
+
+  it('asks for a press when the browser refuses the automatic attempt after a verification, and the press reuses the options', async () => {
+    let creates = 0;
+    const create = vi.fn(async () => (++creates === 1 ? gesture() : { toJSON: () => ({ id: 'new-cred' }) }));
+    stubPasskeys(create);
+    let attempts = 0;
+    const { client, user } = mount({
+      handlers: { '/factors/passkeys/enrollment': () => (++attempts === 1 ? Promise.reject(refusal) : Promise.resolve(live())), '/factors/passkeys/enrollment/complete': { state: null, value: {} } },
+      config: { stepUp: async () => true },
+    });
+    await begin(user);
     const press = await screen.findByRole('button', { name: 'Create the passkey' });
-    expect(create).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(document.activeElement).toBe(press));
     await user.click(press);
     await waitFor(() => expect(client.count('/factors/passkeys/enrollment/complete')).toBe(1));
-    expect(create).toHaveBeenCalledTimes(1);
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(client.count('/factors/passkeys/enrollment')).toBe(2);
   });
+
+  for (const ending of ['session', 'expiry'] as const) {
+    it(`drops held options on ${ending === 'session' ? 'a session change' : 'expiry'}, and nothing completes`, async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        const create = vi.fn(async () => gesture());
+        stubPasskeys(create);
+        let attempts = 0;
+        const { client, user } = mount({
+          handlers: {
+            '/factors/passkeys/enrollment': () => (++attempts === 1 ? Promise.reject(refusal) : Promise.resolve(live())),
+            '/factors/passkeys/enrollment/complete': { state: null, value: {} },
+            '/cancel': { state: null },
+          },
+          config: { stepUp: async () => true },
+        });
+        await begin(user);
+        const press = await screen.findByRole('button', { name: 'Create the passkey' });
+        if (ending === 'session') client.setState({ status: 'anonymous', csrf: 't' } as unknown as CeremonyAuthState);
+        else vi.setSystemTime(Date.now() + 300_000);
+        await user.click(press);
+        await waitFor(() => expect(screen.queryByRole('button', { name: 'Create the passkey' })).toBeNull());
+        expect(statusText()).toBe('This step expired. Start again.');
+        expect(create).toHaveBeenCalledTimes(1);
+        expect(client.count('/factors/passkeys/enrollment/complete')).toBe(0);
+        expect(client.count('/factors/passkeys/enrollment')).toBe(2);
+        expect(client.count('/cancel')).toBe(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  }
 
   it('says when the person cancelled the browser prompt and lets them try again', async () => {
     stubPasskeys(async () => Promise.reject(new DOMException('no', 'NotAllowedError')));

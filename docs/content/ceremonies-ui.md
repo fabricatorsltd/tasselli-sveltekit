@@ -301,6 +301,15 @@ table:
 - Signing out the other sessions or every session carries no step-up: the BFF never refuses them for one.
   `requiresStepUp` on their confirmations only turns off the Shift skip and its hint; it asks for no verification.
 
+A passkey is added through `createPasskeyEnrollment` (see [passkey ceremonies](ui.md#passkey-ceremonies)): the begin,
+one browser ceremony and the completion. After a step-up the panel attempts the ceremony by itself once. When the
+browser refuses it for lack of the person's own press (Safari, iOS after a dialog), the panel keeps the begin's options
+and shows `kit.security.passkey_create`; that press reuses them, with no second begin and no second verification. Held
+options belong to the session that began them and to their `expiresAt`: while they wait, the panel checks their
+lifetime every second and rereads the state every five seconds and when the page becomes visible again, and it
+rereads the state before the ceremony on a press. Expired options, or a state with another session or none, drop them
+(best-effort `/cancel`, `kit.error.flow_expired` as the status), and a ceremony under way then completes nothing.
+
 When the BFF does refuse with 409 `Bff.StepUpRequired`, the panel (for an enrollment begin) or the confirmation (for the
 rest) calls the provider's step-up handler (a mounted [`StepUpDialog`](#stepupdialog)) and runs the write again once when
 the person verified. With no handler, or when the person does not verify, it shows `kit.confirm.step_up_required`;

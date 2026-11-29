@@ -101,7 +101,10 @@ Passkey ceremonies (`/passkeys`, `/stepup`): `getPasskey` and `createPasskey` ta
 on a stalled browser (`TimeoutError`, `AbortError`; both read `kit.passkey.cancelled`), with `runPasskeyCeremony`,
 `passkeyTimeoutMs` and `isActivationFailure`; `createPasskeyEnrollment` keeps options across a missing gesture,
 resumes once after a step-up and drops them on reset or expiry; `verifyWithPasskey(client, { signal })`. Behavior
-change: a ceremony that never settles now ends after the options' timeout plus 5 seconds.
+change: a ceremony that never settles now ends after the options' timeout plus 5 seconds. `SecurityPanel` adds a
+passkey through `createPasskeyEnrollment`: after a step-up it attempts the browser ceremony once by itself and asks for
+a press only when the browser refuses it for lack of one (that press reuses the options, no second begin); held options
+are dropped on expiry or when the state names another session or none, and nothing they began completes.
 
 ### @fabricatorsltd/tasselli-sveltekit-seo
 

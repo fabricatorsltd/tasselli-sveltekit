@@ -479,7 +479,8 @@ focus return, top layer): prove those in a real browser. The Kit does so in `fix
   confirmation and a sign-in with a second step. Firefox and WebKit are not run; the keyup and click guard of the shift
   skip is written for them but untested there. A real passkey ceremony (a hardware or platform authenticator) is not
   run anywhere: the tests stand in for `navigator.credentials`, including a stalled one. `AuthFlow`, `StepUpDialog`
-  and `SecurityPanel` get the default time limit; `SecurityPanel` does not use `createPasskeyEnrollment` yet.
+  and `SecurityPanel` get the default time limit. `SecurityPanel`'s passkey enrollment (automatic attempt after a
+  step-up, press fallback, expiry and session-change fences) is run in Chromium with its virtual authenticator.
 - No screen reader has been run against the components. The roles, names, live regions and focus order are asserted in
   the DOM, which is not the same thing.
 - `::backdrop` does not inherit custom properties in older Safari: the backdrop color has a literal fallback there, so

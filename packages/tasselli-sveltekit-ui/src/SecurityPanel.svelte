@@ -4,7 +4,7 @@
   import { getUiContext } from './context.js';
   import { ceremonyErrorMessage, traceOf, type CeremonyAnswer, type CeremonyAuthState } from './ceremony.js';
   import { runAction } from './confirm.js';
-  import { createPasskey, isPasskeyFailure, passkeyFailureKey, supportsPasskeys } from './passkeys.js';
+  import { createPasskey, createPasskeyEnrollment, isPasskeyFailure, passkeyFailureKey, supportsPasskeys } from './passkeys.js';
   import Button from './Button.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import CopyValue from './CopyValue.svelte';
@@ -43,7 +43,7 @@
     | { kind: 'totp'; phase: 'name' }
     | { kind: 'totp'; phase: 'code'; secret: string; address: string; image?: string | undefined; expiresAt?: number | undefined }
     | { kind: 'passkey'; phase: 'name' }
-    | { kind: 'passkey'; phase: 'ready'; options: unknown }
+    | { kind: 'passkey'; phase: 'ready' }
     | undefined
   >();
   let codes = $state<string[] | undefined>();
@@ -71,6 +71,8 @@
   // dropped as Cancel drops it (best effort).
   onDestroy(() => {
     const dropping = enrolment !== undefined;
+    stopWatch();
+    enrollment.reset();
     const target = api;
     codes = undefined;
     enrolment = undefined;
@@ -217,31 +219,107 @@
     void focusAfter(() => panel?.querySelector<HTMLElement>('[data-kit-initial]') ?? undefined);
   }
 
-  async function createAndComplete(options: unknown, label: string) {
-    const credential = await createPasskey(options);
-    const { value } = await api!.operation<{ signInAgainForMfa?: boolean }>('/factors/passkeys/enrollment/complete', { credential, name: label });
+  // The passkey enrollment runs through the Kit's controller: the begin (with its step-up, rerun once by `guarded`),
+  // one automatic browser ceremony and the completion. When the browser refuses that automatic attempt for lack of the
+  // person's own press (Safari, iOS after a verification dialog), the controller keeps the begin's options and the
+  // panel asks for a press, which reuses them: no second begin, no second verification. The kept options belong to the
+  // session that began them and to their own lifetime; past either, they are dropped and nothing completes.
+  type PasskeyOptions = { publicKey: unknown; expiresAt?: string };
+  let passkeyLabel = '';
+  let passkeySession: string | undefined;
+  let lastError: unknown;
+  let lastSteppedUp = false;
+  let watch: ReturnType<typeof setInterval> | undefined;
+  let watchTicks = 0;
+
+  const enrollment = createPasskeyEnrollment<PasskeyOptions>({
+    begin: async () => {
+      const { value: answer, steppedUp } = await guarded(() => api!.operation<{ publicKey: unknown; expiresAt?: string }>('/factors/passkeys/enrollment'));
+      lastSteppedUp = steppedUp;
+      const expiresAt = answer.value?.expiresAt;
+      return { publicKey: answer.value?.publicKey, ...(typeof expiresAt === 'string' ? { expiresAt } : {}) };
+    },
+    create: (options, signal) => createPasskey(options.publicKey, { signal }),
+    complete: async (credential) => {
+      const { value } = await api!.operation<{ signInAgainForMfa?: boolean }>('/factors/passkeys/enrollment/complete', { credential, name: passkeyLabel });
+      signInAgain = value?.signInAgainForMfa === true;
+      return true;
+    },
+    fail: (error) => {
+      lastError = error;
+    },
+  });
+
+  const sessionOf = (state: CeremonyAuthState | undefined) => (state?.status === 'authenticated' ? state.identity.session.id : undefined);
+
+  function stopWatch() {
+    if (watch !== undefined) clearInterval(watch);
+    watch = undefined;
+  }
+
+  // Drops options held for a press: expired, or begun under another session. Nothing they began can complete.
+  function dropPending() {
+    stopWatch();
+    enrollment.reset();
+    if (enrolment?.kind !== 'passkey') return;
     enrolment = undefined;
-    signInAgain = value?.signInAgainForMfa === true;
-    say(ui.t('kit.security.passkey_done'));
+    failure = undefined;
+    say(ui.t('kit.error.flow_expired'));
+    void api?.operation('/cancel').catch(() => {});
+  }
+
+  // Asks the BFF whether the session that began the enrollment is still the one signed in.
+  async function sameSession(): Promise<boolean> {
+    try {
+      read = await api!.state();
+    } catch {
+      return false;
+    }
+    return passkeySession !== undefined && sessionOf(read) === passkeySession;
+  }
+
+  // While options wait for a press: their lifetime every second, the session every five and when the page comes back.
+  function startWatch() {
+    stopWatch();
+    watchTicks = 0;
+    watch = setInterval(() => {
+      if (!enrollment.ready) return dropPending();
+      if (++watchTicks % 5 === 0) void sameSession().then((same) => !same && dropPending());
+    }, 1000);
+  }
+
+  $effect(() => {
+    // A state the host or a read hands the panel that names another session (or none) ends a held enrollment.
+    const now = sessionOf(current);
+    if (enrolment?.kind === 'passkey' && enrolment.phase === 'ready' && now !== passkeySession) dropPending();
+  });
+
+  function onVisible() {
+    if (document.visibilityState === 'visible' && enrolment?.kind === 'passkey' && enrolment.phase === 'ready') void sameSession().then((same) => !same && dropPending());
   }
 
   async function beginPasskey(event: SubmitEvent) {
     event.preventDefault();
-    const label = name.trim() || ui.t('kit.security.default_passkey_name');
+    passkeyLabel = name.trim() || ui.t('kit.security.default_passkey_name');
+    passkeySession = sessionOf(current);
     let ok = false;
     await act(async () => {
-      const { value: answer, steppedUp } = await guarded(() => api!.operation<{ publicKey: unknown }>('/factors/passkeys/enrollment'));
-      const options = answer.value?.publicKey;
-      // A browser may refuse a passkey ceremony that does not follow the person's own press (Safari, iOS): after a
-      // verification in a dialog, the person presses again.
-      if (steppedUp) {
-        enrolment = { kind: 'passkey', phase: 'ready', options };
+      lastError = undefined;
+      lastSteppedUp = false;
+      ok = await enrollment.run();
+      if (ok) return;
+      // After a verification the browser may want the person's own press: keep the options for it.
+      if (lastSteppedUp && enrollment.ready) {
+        enrolment = { kind: 'passkey', phase: 'ready' };
+        startWatch();
         return;
       }
-      await createAndComplete(options, label);
-      ok = true;
+      enrollment.reset();
+      if (lastError !== undefined) throw lastError;
     });
     if (ok) {
+      enrolment = undefined;
+      say(ui.t('kit.security.passkey_done'));
       await changed();
       void focusAfter(() => listHeading);
     } else if (enrolment?.kind === 'passkey' && enrolment.phase === 'ready') void focusAfter(() => panel?.querySelector<HTMLElement>('[data-kit-initial]') ?? undefined);
@@ -249,16 +327,37 @@
 
   async function finishPasskey() {
     if (enrolment?.kind !== 'passkey' || enrolment.phase !== 'ready') return;
-    const options = enrolment.options;
-    const label = name.trim() || ui.t('kit.security.default_passkey_name');
-    const ok = await act(() => createAndComplete(options, label));
+    let ok = false;
+    let dropped = false;
+    await act(async () => {
+      // Fenced before the ceremony: the same session, and options still alive. The run then reuses them; it never
+      // begins again.
+      if (!(await sameSession()) || !enrollment.ready) {
+        dropped = true;
+        return;
+      }
+      lastError = undefined;
+      ok = await enrollment.run();
+      if (ok) return;
+      if (!enrollment.ready) {
+        stopWatch();
+        enrolment = undefined;
+      }
+      if (lastError !== undefined) throw lastError;
+    });
+    if (dropped) dropPending();
     if (ok) {
+      stopWatch();
+      enrolment = undefined;
+      say(ui.t('kit.security.passkey_done'));
       await changed();
       void focusAfter(() => listHeading);
     }
   }
 
   function cancelEnrolment() {
+    stopWatch();
+    enrollment.reset();
     enrolment = undefined;
     code = '';
     failure = undefined;
@@ -310,6 +409,8 @@
   const timeText = (at: number) => new Intl.DateTimeFormat(document.documentElement.lang || undefined, { timeStyle: 'short' }).format(at);
   const factorName = (factor: SecurityFactor) => factor.name || methodNames[factor.method] || factor.method;
 </script>
+
+<svelte:document onvisibilitychange={onVisible} />
 
 <div class={['kit-security', className]} bind:this={panel} aria-busy={pending}>
   {#if identity?.mfa.setupRequired}

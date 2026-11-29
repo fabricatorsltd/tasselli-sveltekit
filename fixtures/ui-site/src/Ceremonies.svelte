@@ -6,6 +6,7 @@
   import ConfirmDialog from '@fabricatorsltd/tasselli-sveltekit-ui/ConfirmDialog.svelte';
   import EmailConfirmation from '@fabricatorsltd/tasselli-sveltekit-ui/EmailConfirmation.svelte';
   import LinkPassword from '@fabricatorsltd/tasselli-sveltekit-ui/LinkPassword.svelte';
+  import SecurityPanel from '@fabricatorsltd/tasselli-sveltekit-ui/SecurityPanel.svelte';
   import StepUpDialog from '@fabricatorsltd/tasselli-sveltekit-ui/StepUpDialog.svelte';
   import UiProvider from '@fabricatorsltd/tasselli-sveltekit-ui/UiProvider.svelte';
 
@@ -27,6 +28,9 @@
     {:else if scene === 'confirm-email'}
       <EmailConfirmation onConfirmed={() => (result = 'confirmed')} />
       <output data-testid="result">{result}</output>
+    {:else if scene === 'security'}
+      <StepUpDialog />
+      <SecurityPanel sessions={false} />
     {:else if scene === 'link-password'}
       <LinkPassword onDone={() => (result = 'saved')} />
       <output data-testid="result">{result}</output>
