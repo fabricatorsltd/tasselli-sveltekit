@@ -3,8 +3,8 @@
 Route indexing policy, public-page SEO and crawler rules for SvelteKit products. Isomorphic and Workers-safe; depends
 on no other Kit package.
 
-Guides: https://github.com/fabricatorsltd/tasselli-sveltekit/blob/main/docs/content/indexing.md and
-https://github.com/fabricatorsltd/tasselli-sveltekit/blob/main/docs/content/public-pages.md
+Every route is private for crawlers unless the route table names it public. The optional peers are `@sveltejs/kit` and
+`svelte` (for `Seo.svelte` and the handlers) and `web-vitals` (for `/vitals`).
 
 - `/policy`: `defineRoutes` declares the public routes (everything else is private, the API base always);
   `routePolicy(routes, event)` evaluates a request, public only when `event.route.id` is the matched pattern; `robotsHeaders` and `robotsMeta` give the `X-Robots-Tag` header

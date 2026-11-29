@@ -43,6 +43,8 @@ every browser user signs in again after the cutover.
 Every package moves to the `@tasselli` scope on the public npm registry (`https://registry.npmjs.org/`), published
 from CI with npm trusted publishing ([releasing](docs/content/releasing.md)). Exports, subpaths, the license
 (MPL-2.0), the `tasselli-sveltekit-tools` bin and its options file keep their names.
+Each package README, its page on npm, now carries its own usage notes and links only to public pages, and
+`homepage` names https://tassel.li/.
 
 | Before (GitHub Packages) | Now (npm) |
 | --- | --- |

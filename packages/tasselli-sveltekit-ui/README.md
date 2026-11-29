@@ -6,8 +6,9 @@ skip and a step-up hook), `Field`, `DataTable`, `Toast`, `Select` and `Notice`, 
 custom properties, the copy is the reserved `kit` catalog namespace with product overrides, icons and error messages come
 from callbacks. No product concept, token, font or icon. Components render on the server and behave in the browser.
 
-Guides: https://github.com/fabricatorsltd/tasselli-sveltekit/blob/main/docs/content/ui.md (primitives) and
-https://github.com/fabricatorsltd/tasselli-sveltekit/blob/main/docs/content/ceremonies-ui.md (ceremony screens)
+Import `@tasselli/sveltekit-ui/theme.css` once, wrap the app in `<UiProvider>` and import each component from its own
+subpath. The ceremony screens call the operations of `@tasselli/sveltekit-bff` (`createBff`) through the client of
+`@tasselli/sveltekit-presentation/client`, passed as the `client` prop of `UiProvider`.
 
 - Components (each its own subpath): `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`,
   `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`,

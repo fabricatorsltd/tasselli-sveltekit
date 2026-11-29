@@ -1,10 +1,40 @@
 # @tasselli/sveltekit-bff
 
-Runtime-neutral server core for SvelteKit BFF products on Tasselli. This prerelease ships the
-configuration, trace, transport, providers, request input, hooks and testing subpaths; the sealed context, session,
-CSRF and step-up strategies follow in a later prerelease.
+Runtime-neutral server core for SvelteKit BFF products on Tasselli: configuration, trace, transport, identity
+providers, request input, server hooks, the sealed context, sessions, CSRF, step-up, the login and security
+ceremonies, emailed links and test helpers. Every subpath is Workers-safe except `/config/node` and
+`/context/file-store`, which are Node-only.
 
-Full usage guide: https://github.com/fabricatorsltd/tasselli-sveltekit/blob/main/docs/content/getting-started.md
+Requirements: Node 22.17 or later, `svelte` 5.57.3 or later, `@sveltejs/kit` 3.2.0 or later. ESM only; import by
+subpath. All Kit packages share one version; pin it exactly. The backend side of these flows is described in the
+Tasselli guides: [BFF authentication](https://docs.fabricators.dev/tasselli/0.29.1/guides/bff-authentication/),
+[strong authentication](https://docs.fabricators.dev/tasselli/0.29.1/guides/strong-authentication/) and
+[one-time intents](https://docs.fabricators.dev/tasselli/0.29.1/guides/one-time-intents/).
+
+## `.` (`createBff`)
+
+`createBff(options)` composes the context layer, the session and its transport, step-up and the ceremonies from one
+options object (`config`, `store`, `routes`, `product`, `providers`, `returnTarget`, `ceremonies`, `oidc`, ...). It
+returns `config`, `layer`, `session`, `transport`, `elevation`, `ceremonies` and `providers`, plus the route handlers
+`operation`, `getState`, `navigate`, `oidcCallback` and `cancel`:
+
+```ts
+// src/lib/server/bff.ts
+import { createBff } from '@tasselli/sveltekit-bff';
+import { bffConfigFromEnv } from '@tasselli/sveltekit-bff/config/node';
+import { fileContextStore } from '@tasselli/sveltekit-bff/context/file-store';
+
+export const config = bffConfigFromEnv({ envPrefix: 'APP_', defaults: { locales: ['en'], baseLocale: 'en' }, sealedContext: true });
+export const bff = createBff({ config, store: fileContextStore({ directory: process.env.APP_STATE_DIRECTORY! }), routes: productRoutes });
+
+// src/routes/api/state/+server.ts
+export const GET = bff.getState;
+// src/routes/api/login/password/+server.ts
+export const POST = bff.operation('/login/password');
+```
+
+A missing `config` or `store`, or an OIDC ceremony without its provider or `oidc.returnPath`, throws `TypeError` at
+construction. The root entry imports neither the file store nor `/config/node`, so it loads on Workers.
 
 ## `/config` (Workers-safe) and `/config/node` (Node-only)
 
@@ -38,14 +68,12 @@ options)` accepts any other source; a source that throws or returns nothing is a
 
 - `createHandle({ config, routes, paraglide, presentation, pageMarkup, errorPage, hostCheck })` and
   `createHandleError()`: trace, 503 on invalid configuration, 421 on a wrong host, presentation, robots policy,
-  security headers and the trace id on every response. Guide: docs/content/hooks.md.
+  security headers and the trace id on every response.
 - `createTransport({ config, send, routes, ... }).upstream(event, path, options)`: requests built from scratch,
   anchored route allowlist, header allowlists both ways, Tasselli error envelope, `AppError` and `errorResponse`.
 - `providerRegistry([google(), microsoft()])`: ids for configuration, origins for `csrf.trustedOrigins` and CSP,
   redirect validation.
 - `fromRequestInput`, `requestState`, `quietEvent`: malformed input answers 404, one read per request.
-
-Guide for the last three: docs/content/transport.md.
 
 ## `/trace` (Workers-safe)
 
@@ -67,3 +95,37 @@ Hosts add `TraceLocals` to `App.Locals`.
 - Tasselli contract fixtures: `tasselliErrorBody`, `tasselliErrorResponse`, `tasselliSuccessResponse`,
   `errorType`, `tasselliContract`. Product extensions of the error envelope are a parameter (`extension` at the top
   level, `error` inside the error object).
+
+## `/context` and `/context/file-store` (Node-only)
+
+- `createContextLayer({ config, store, product })`: the sealed per-browser context behind the session, CSRF and
+  step-up. A context is stored only when it changed; the CSRF token is derived, not stored.
+- `defineProductContext({ initial, validate, on })`: the product's slot, with one reducer per identity event
+  (`signIn`, `signOut`, `revokeAll`, `sessionExpired`, `noSession`, `securityResetFinished`).
+- `namespacedStore(store, namespace)`: several products or environments share one store without reading each other's
+  records (give each its own `STATE_KEY` too).
+- `fileContextStore({ directory, pruneAfterMs, replaceStale })`: one sealed file per browser in a private directory,
+  for one Node process (a lock file refuses a second one). Call `store.close()` on shutdown. Workers products need
+  another `ContextStore`.
+
+## `/session`, `/csrf`, `/elevation`
+
+- `createSession({ layer, transport, onUnauthorized, stateProduct, stateCheck, stateView, preferredLocale })`: binds
+  the browser to the backend, keeps and refreshes its session, signs people in and out and reads the authentication
+  state. The strategies default to `sealedContext()` (session) and `tasselliSession()` (CSRF, from `/csrf`).
+- `createElevation({ session, returnTarget })`: step-up for sensitive writes; `stepUpWrite` sends a held proof once in
+  the Tasselli step-up header or uses the session's elevation window.
+- Each module names the context fields it owns (`sessionContextFields`, `csrfContextFields`,
+  `elevationContextFields`); `identityContextFields` (`/context`) lists the values dropped when the person changes.
+
+## `/ceremonies` and `/links`
+
+- `createCeremonies(options)` and `ceremonyTable({ enable })`: password, second-factor, passkey, email-link and OIDC
+  login, password reset and change, step-up, factor enrollment and removal, recovery codes and the session functions as
+  BFF operations that answer `{ state, value }`. Each operation admits the browser write, keeps a receipt of it and adds
+  what only the BFF holds (backend request ids, the login continuation, challenge ids, step-up proofs), which never
+  reaches the browser.
+- `/links` (no imports, safe in a universal load): `linkPageHeaders` for the page an emailed link opens
+  (`Referrer-Policy: no-referrer`, `Cache-Control: private, no-store`, `X-Robots-Tag: noindex`), `buildLink(settings,
+  path, token)` for the absolute link a mail carries (token in the fragment), and `tasselliLinkToken` for the token's
+  shape.

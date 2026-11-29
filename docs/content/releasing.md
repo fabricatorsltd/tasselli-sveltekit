@@ -52,6 +52,11 @@ A push of the tag `v<version>`, or a manual run on that tag, starts three jobs:
 
 npm generates provenance for eligible trusted publishes from a public repository.
 
+What npm shows comes from each package: its `README.md` is the package page, so it links only to pages anyone can open,
+and `homepage` names https://tassel.li/. `repository` identifies the GitHub repository used by the trusted publisher,
+because a trusted publisher only accepts a package whose `repository.url` matches the repository it publishes from;
+`bugs` is optional when no issue tracker is specified.
+
 ## Repository and npm settings
 
 Set these up in this order, and the first two before the first `v*` tag is pushed. GitHub creates an environment that
