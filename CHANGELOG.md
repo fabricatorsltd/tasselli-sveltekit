@@ -59,6 +59,10 @@ id; `owner()` and `Bff.StaleResponse` discard an answer that arrives after the s
 failure (`aborted`, `stale`, `unknown`, `rate-limited`, `password-write-refused`, `conflict`, `refused`);
 `OperationOptions` is exported.
 
+Owner-scoped client state (`/scope`, new, Workers-safe): `LifecycleLease`, `createScopedCache` (one owner and scope,
+cleared on an owner change, invalidated per scope prefix, never filled by a read that outlived its owner) and
+`reconcileLostSave` (`saved`, `not-applied` or `conflict` from a revisioned read).
+
 ### @fabricatorsltd/tasselli-sveltekit-ui (new)
 
 | Subpath | Runtime | Surface |

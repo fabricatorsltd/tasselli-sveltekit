@@ -80,3 +80,9 @@ owner-scoped values for the signed-in person. Best effort, browser only.
 
 Browser helpers for calls to the BFF: `createClient()` gives `readState`, `get` and `post` (with `X-App-CSRF` and a
 request id reused across retries of the same write), and failures throw `AppRequestError` with the trace id.
+
+## `/scope`
+
+Owner-scoped client state: `LifecycleLease` (stale work after a newer start or an unmount), `createScopedCache` (an
+in-memory stale-while-revalidate cache for one signed-in owner and scope, cleared on an owner change, invalidated per
+scope prefix) and `reconcileLostSave` (settles a save whose answer was lost from a fresh revisioned read).

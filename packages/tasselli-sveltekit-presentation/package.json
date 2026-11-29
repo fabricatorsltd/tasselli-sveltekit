@@ -51,6 +51,11 @@
       "svelte": "./dist/client.js",
       "default": "./dist/client.js"
     },
+    "./scope": {
+      "types": "./dist/scope.d.ts",
+      "svelte": "./dist/scope.js",
+      "default": "./dist/scope.js"
+    },
     "./package.json": "./package.json"
   },
   "fabricators": {
@@ -60,7 +65,8 @@
       "./presentation": "workers-safe",
       "./client": "workers-safe",
       "./accessibility": "workers-safe",
-      "./prefs": "workers-safe"
+      "./prefs": "workers-safe",
+      "./scope": "workers-safe"
     },
     "tasselli": {
       "presentation": ">=0.22.0"

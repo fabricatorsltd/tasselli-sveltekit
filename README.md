@@ -19,7 +19,7 @@ All packages share one version (lockstep). Consumers pin exact versions.
 
 | Package | Kind | In this release |
 | --- | --- | --- |
-| `@fabricatorsltd/tasselli-sveltekit-presentation` | runtime, isomorphic | `/time`, `/locale`, `/presentation`, `/accessibility`, `/prefs`, `/client` |
+| `@fabricatorsltd/tasselli-sveltekit-presentation` | runtime, isomorphic | `/time`, `/locale`, `/presentation`, `/accessibility`, `/prefs`, `/client`, `/scope` |
 | `@fabricatorsltd/tasselli-sveltekit-bff` | runtime, server only | `.` (`createBff`), `/config`, `/config/node`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/context/file-store`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing` |
 | `@fabricatorsltd/tasselli-sveltekit-tools` | dev dependency | catalog checks, catalog text guard, dev server hardening, instance lock, `tasselli-sveltekit-tools` CLI; 0.2.0: `/seo-checks`, `/seo-checks/playwright` |
 | `@fabricatorsltd/tasselli-sveltekit-seo` | runtime, isomorphic | `/policy`, `/robots`; 0.2.0: `/head`, `/schema`, `/sitemap`, `/llms`, `/vitals`, `/Seo.svelte` |

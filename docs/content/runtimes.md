@@ -6,7 +6,7 @@ never call the global `fetch` and read configuration per request. Each `package.
 
 | Subpath | Runtime |
 | --- | --- |
-| `@fabricatorsltd/tasselli-sveltekit-presentation/time`, `/locale`, `/presentation`, `/accessibility`, `/prefs`, `/client` | Workers-safe |
+| `@fabricatorsltd/tasselli-sveltekit-presentation/time`, `/locale`, `/presentation`, `/accessibility`, `/prefs`, `/client`, `/scope` | Workers-safe |
 | `@fabricatorsltd/tasselli-sveltekit-bff` (root, `createBff`), `/config`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing` | Workers-safe |
 | `@fabricatorsltd/tasselli-sveltekit-seo/policy`, `/head`, `/schema`, `/sitemap`, `/robots`, `/llms`, `/vitals`, `/Seo.svelte` | Workers-safe (`/vitals` runs in the browser) |
 | `@fabricatorsltd/tasselli-sveltekit-bff/config/node` | Node only (`process.env`) |

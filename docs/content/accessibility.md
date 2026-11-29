@@ -227,6 +227,26 @@ makes every pending and running save stale, so a late answer never reaches a dif
 `accessibilityEditPlan`, `accessibilityRetryPlan`, `accessibilityDraftState` and `recoveredAccessibilityState` decide, from the
 current overrides and the account record, whether to schedule, retry, recover or report a conflict.
 
+## Owner-scoped client state: `/scope`
+
+What a tab reuses belongs to one signed-in person (by immutable user id) and one product scope (for example a tenant
+and a company, outermost first). Nothing here persists; the product injects its fetches, keys and clock.
+
+- `LifecycleLease`: `activate()` on mount, `begin()` for each piece of work, `current(generation)` before applying a
+  result, `dispose()` on unmount. A newer `begin()`, an unmount or an owner change makes older work stale.
+- `createScopedCache({ now?, enabled? })`: `setOwner({ userId, scope })`, `load(name, version, fetcher, ttlMs,
+  scope?)`, `invalidate(scope?)`. A fresh entry answers from memory; a stale one answers at once and refreshes in the
+  background, a failed refresh keeping the last good value; one read per key runs at a time. Another user (or a
+  sign-out, `userId: null`) drops every entry, and a read that was in flight answers its caller but never fills the
+  cache. `invalidate(['tenant', 'company'])` drops only that scope (a prefix by parts, so `c1` never matches `c10`)
+  and keeps its reads in flight from refilling. Without an owner, and by default outside a browser (a module-level
+  cache on a server would be shared by every request), nothing is kept. Use it for stable, non-sensitive reads only:
+  never the authentication state, permissions or members.
+- `reconcileLostSave(sent, read, same)`: after a save whose answer was lost, read the record again. `saved` when it
+  holds exactly what was sent at a newer revision; `not-applied` when it is still at the base revision, so the same
+  payload may go again; `conflict` otherwise, to show instead of overwriting. Never send a different payload as a
+  retry.
+
 ## Per-device UI preferences: `/prefs`
 
 ```ts
