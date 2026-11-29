@@ -66,6 +66,13 @@ export interface StepUpWriteOptions {
   /** The route never accepts an elevation window: a proof goes in the header. */
   fresh?: boolean;
   idempotencyKey?: string;
+  /**
+   * The backend's definitive refusal of the proof this write sent in the step-up header (a validated 400
+   * `Authentication.InvalidProof`) passes as it is instead of 409 `Bff.StepUpRequired`. The proof is dropped and the
+   * return target kept as for any refusal, and nothing is sent again. Covers only a proof sent on this request: a
+   * refused elevate, a write without a held proof and every other refusal still answer 409 `Bff.StepUpRequired`.
+   */
+  keepInvalidProof?: boolean;
 }
 
 export interface Elevation<Product> {
@@ -203,6 +210,7 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
         }
       }
       await checkpoint(event, context);
+      if (write.keepInvalidProof === true && proof !== undefined && error.source === 'backend' && error.status === 400 && error.code === 'Authentication.InvalidProof') throw error;
       throw new AppError('Bff.StepUpRequired', 409);
     }
   }

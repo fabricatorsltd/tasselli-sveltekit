@@ -320,6 +320,62 @@ test('fresh writes send the proof in the header; without a header they fail clos
   assert.deepEqual(closed.calls(), []);
 });
 
+test('keepInvalidProof passes the definitive refusal of a proof sent in the header, dropped all the same; every other refusal stays StepUpRequired', async () => {
+  const refused = () => tasselliErrorResponse('Authentication.InvalidProof', { status: 400 });
+  {
+    const { steps, run, calls, requests } = setup({ 'POST /settings': [refused(), tasselliErrorResponse('Authentication.StepUpRequired', { status: 401 })] });
+    await run(async (context, event) => {
+      signedIn(context, 'proof-1');
+      const error = await rejected(steps.stepUpWrite(event, context, '/settings', {}, { fresh: true, keepInvalidProof: true, returnView: '/security' }));
+      assert.deepEqual([error.code, error.status, error.source], ['Authentication.InvalidProof', 400, 'backend']);
+      assert.isUndefined(context.stepUp, 'the refused proof is dropped');
+      assert.strictEqual(context.authReturn, '/security', 'the return target is kept as for any refusal');
+      const again = await rejected(steps.stepUpWrite(event, context, '/settings', {}, { fresh: true, keepInvalidProof: true }));
+      assert.deepEqual([again.code, again.status], ['Bff.StepUpRequired', 409], 'the retry needs a fresh step-up');
+    });
+    assert.deepEqual(calls(), ['POST /settings', 'POST /settings']);
+    assert.strictEqual(requests[0]!.headers.get('x-tasselli-step-up'), 'proof-1');
+    assert.isNull(requests[1]!.headers.get('x-tasselli-step-up'), 'the refused proof is never sent again');
+  }
+  {
+    const { steps, run } = setup({ 'POST /settings': [refused()] });
+    await run(async (context, event) => {
+      signedIn(context, 'proof-1');
+      const error = await rejected(steps.stepUpWrite(event, context, '/settings', {}, { fresh: true }));
+      assert.deepEqual([error.code, error.status], ['Bff.StepUpRequired', 409], 'off by default');
+      assert.isUndefined(context.stepUp);
+    });
+  }
+  {
+    const { steps, run, requests } = setup({ 'POST /settings': [refused()] });
+    await run(async (context, event) => {
+      signedIn(context);
+      const error = await rejected(steps.stepUpWrite(event, context, '/settings', {}, { fresh: true, keepInvalidProof: true }));
+      assert.deepEqual([error.code, error.status], ['Bff.StepUpRequired', 409], 'no proof was sent: a fresh step-up is needed');
+    });
+    assert.isNull(requests[0]!.headers.get('x-tasselli-step-up'));
+  }
+  for (const answer of [tasselliErrorResponse('Authentication.StepUpRequired', { status: 401 }), tasselliErrorResponse('Authentication.ReauthenticationRequired', { status: 401 }), tasselliErrorResponse('Authentication.InvalidProof', { status: 409 })]) {
+    const { steps, run } = setup({ 'POST /settings': [answer] });
+    await run(async (context, event) => {
+      signedIn(context, 'proof-1');
+      const error = await rejected(steps.stepUpWrite(event, context, '/settings', {}, { fresh: true, keepInvalidProof: true }));
+      assert.deepEqual([error.code, error.status], ['Bff.StepUpRequired', 409]);
+      assert.isUndefined(context.stepUp);
+    });
+  }
+  {
+    const { steps, run, calls } = setup({ [elevatePath]: [tasselliSessionErrorResponse('Authentication.InvalidProof')] });
+    await run(async (context, event) => {
+      signedIn(context, 'proof-1');
+      const error = await rejected(steps.stepUpWrite(event, context, '/settings', {}, { keepInvalidProof: true }));
+      assert.deepEqual([error.code, error.status], ['Bff.StepUpRequired', 409], 'a refused elevate is not a header proof');
+      assert.isUndefined(context.stepUp);
+    });
+    assert.deepEqual(calls(), [elevatePath]);
+  }
+});
+
 test('proofHeader sends a held proof in its header and opens no window; the header is renamable', async () => {
   const { steps, run, calls, requests } = setup({ 'POST /settings': [ok(), ok()] }, { strategy: proofHeader({ header: 'X-Acme-Proof' }) });
   await run(async (context, event) => {
