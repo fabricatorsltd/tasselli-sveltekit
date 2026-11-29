@@ -60,7 +60,8 @@ failure (`aborted`, `stale`, `unknown`, `rate-limited`, `password-write-refused`
 `OperationOptions` is exported.
 
 Owner-scoped client state (`/scope`, new, Workers-safe): `LifecycleLease`, `createScopedCache` (one owner and scope,
-cleared on an owner change, invalidated per scope prefix, never filled by a read that outlived its owner) and
+cleared on an owner change, invalidated per scope prefix; a read that outlived its owner rejects with
+`OwnerChangedError` and never fills the cache) and
 `reconcileLostSave` (`saved`, `not-applied` or `conflict` from a revisioned read).
 
 ### @fabricatorsltd/tasselli-sveltekit-ui (new)
@@ -226,11 +227,14 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   keeps it server-side with the binding digest and sends it to the begin route; the callback keeps such a flow for
   `oidc.continuationLifetimeMs` (15 minutes) and reports `next: 'resume'` in its outcome; the new `oidc-resume` kind
   (`oidcResume`) and `flowContinuation` on anonymous login steps and writes carry the held continuation, refused with
-  409 `Bff.FlowExpired` without a returned flow and `Bff.BindingChanged` under another binding. A resume answers a
+  409 `Bff.FlowExpired` without a returned flow (or out of order: the resume first, the registration entries only after
+  `registration-required`) and `Bff.BindingChanged` under another binding. A callback for a flow that already came
+  back reaches no backend; bridge cookies of the prepare and begin answers leave with the flow. A resume answers a
   sign-in through the session, or only its `status`, holding any proof. The presentation `OidcOutcome` gains `next`.
   `CeremonyKind` gains `oidc-resume`.
 - `/providers`: `localProvider({ id, origin, allowLoopback: true })` for a synthetic provider on the loopback address;
-  only that origin is accepted, and the policy of every other provider is unchanged.
+  only that origin is accepted, `providerRegistry` refuses any other `localOrigin`, and the policy of every other
+  provider is unchanged.
 - `/hooks`: `createHandle({ presentation: { account: true } })` and `adoptAccountPresentation(event, { locale,
   timeZone })` let the account language found during loads decide the same SSR render (`lang`, zone placeholder,
   `Content-Language`, `x-resolved-*`); the session's state read adopts `preferredLocale` by itself. Private routes
