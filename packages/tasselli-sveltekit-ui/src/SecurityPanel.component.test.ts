@@ -18,6 +18,7 @@ const plain = authenticated();
 
 const alertText = () => [...document.querySelectorAll('.kit-security > .kit-feedback .kit-feedback__error')].map((element) => element.textContent).join('');
 const statusText = () => [...document.querySelectorAll('.kit-security > .kit-feedback .kit-feedback__status')].map((element) => element.textContent).join('');
+const cancels = (client: FakeClient) => client.calls.filter((call) => call.path === '/cancel').map((call) => call.body);
 const section = (name: string) => screen.getByRole('region', { name });
 
 interface Setup {
@@ -264,6 +265,7 @@ describe('SecurityPanel: authenticator app', () => {
     await screen.findByLabelText('Authenticator code');
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(client.count('/cancel')).toBe(1));
+    expect(cancels(client)).toEqual([{ session: 's1' }]);
     expect(document.body.textContent).not.toContain('JBSWY3DPEHPK3PXP');
     expect(screen.getByRole('button', { name: 'Add an authenticator app' })).toBeTruthy();
   });
@@ -275,6 +277,32 @@ describe('SecurityPanel: authenticator app', () => {
     await screen.findByLabelText('Authenticator code');
     view.unmount();
     await waitFor(() => expect(client.count('/cancel')).toBe(1));
+    expect(cancels(client)).toEqual([{ session: 's1' }]);
+  });
+
+  // The BFF context is shared by the browser's tabs: a panel that has not yet noticed another session in it scopes its
+  // cancel to the session that began the enrollment, and the BFF drops nothing under any other.
+  for (const ending of ['Cancel', 'unmount'] as const) {
+    it(`scopes the ${ending === 'Cancel' ? 'cancel' : 'teardown'} to the session that began the enrollment, not the one the BFF holds now`, async () => {
+      const client = fakeClient({ '/factors/totp/enrollment': enrollment, '/cancel': { state: null } }, plain, { '/api/factors': { state: null, value: [] } });
+      const view = render(SecurityHost, { props: { config: { client } } });
+      const user = userEvent.setup();
+      await begin(user);
+      await screen.findByLabelText('Authenticator code');
+      client.setState(authenticated({ session: { id: 's2', assurance: 'primary' } }));
+      if (ending === 'Cancel') await user.click(screen.getByRole('button', { name: 'Cancel' }));
+      else view.unmount();
+      await waitFor(() => expect(client.count('/cancel')).toBe(1));
+      expect(cancels(client)).toEqual([{ session: 's1' }]);
+    });
+  }
+
+  it('scopes a cancel before any begin to the session the enrollment started under', async () => {
+    const { client, user } = mount({ handlers: { '/cancel': { state: null } } });
+    await user.click(await screen.findByRole('button', { name: 'Add an authenticator app' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(client.count('/cancel')).toBe(1));
+    expect(cancels(client)).toEqual([{ session: 's1' }]);
   });
 
   it('calls nothing when the panel goes away with no enrollment running', async () => {
@@ -393,6 +421,7 @@ describe('SecurityPanel: passkey', () => {
         await new Promise((resolve) => setTimeout(resolve, 50));
         // Only an expiry under the same session cancels: after a session change the BFF context is the new session's.
         await waitFor(() => expect(client.count('/cancel')).toBe(ending === 'expiry' ? 1 : 0));
+        expect(cancels(client)).toEqual(ending === 'expiry' ? [{ session: 's1' }] : []);
       } finally {
         vi.useRealTimers();
       }

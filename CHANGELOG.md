@@ -105,7 +105,9 @@ change: a ceremony that never settles now ends after the options' timeout plus 5
 passkey through `createPasskeyEnrollment`: after a step-up it attempts the browser ceremony once by itself and asks for
 a press only when the browser refuses it for lack of one (that press reuses the options, no second begin); held options
 are dropped on expiry or when the state names another session or none, and nothing they began completes; only an
-expiry under the same session sends `/cancel`, so a session change never cancels the new session's work.
+expiry under the same session sends `/cancel`, so a session change never cancels the new session's work. Cancel,
+unmount and expiry send `/cancel` scoped to the session that began the enrollment, so a tab that has not yet noticed
+a sign-out or another sign-in ends nothing of the new session.
 
 ### @fabricatorsltd/tasselli-sveltekit-seo
 

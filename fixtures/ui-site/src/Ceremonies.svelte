@@ -13,6 +13,7 @@
   const scene = new URLSearchParams(location.search).get('scene') ?? 'stepup';
   const client = createClient();
   let result = $state('none');
+  let panel = $state(true);
 </script>
 
 <UiProvider {client}>
@@ -30,7 +31,8 @@
       <output data-testid="result">{result}</output>
     {:else if scene === 'security'}
       <StepUpDialog />
-      <SecurityPanel sessions={false} />
+      {#if panel}<SecurityPanel sessions={false} />{/if}
+      <button type="button" onclick={() => (panel = false)}>Close the panel</button>
     {:else if scene === 'link-password'}
       <LinkPassword onDone={() => (result = 'saved')} />
       <output data-testid="result">{result}</output>

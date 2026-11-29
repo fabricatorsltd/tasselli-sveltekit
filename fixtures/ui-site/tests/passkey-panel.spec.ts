@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { anonymous, authenticated, bff, refusal, type Seen } from './ceremonies.js';
 
 // The shipped SecurityPanel against Chromium's virtual authenticator (WebAuthn over CDP): a real
@@ -94,6 +94,7 @@ test('held options that expire leave the mounted panel by themselves, and nothin
   await expect(page.getByRole('button', { name: 'Create the passkey' })).toHaveCount(0, { timeout: 10_000 });
   await expect(page.getByText('This step expired. Start again.')).toBeVisible();
   expect(count(seen, '/cancel')).toBe(1);
+  expect(seen.find((call) => call.path === '/cancel')?.body, 'the expiry cancel names the session that began it').toEqual({ session: 's1' });
   expect(count(seen, '/factors/passkeys/enrollment/complete')).toBe(0);
   expect(count(seen, '/factors/passkeys/enrollment')).toBe(2);
   expect(await virtual.credentials()).toBe(0);
@@ -184,3 +185,95 @@ test('a tab that notices another tab signed in again drops its own options witho
   expect(newSessionPending, 'the new session\'s pending work survives').toBe(true);
   expect(seen.filter((call) => call.path === '/factors/passkeys/enrollment/complete')).toHaveLength(0);
 });
+
+// One browser, two tabs, one BFF context, as the sealed context is shared. The server below keeps the contract of
+// `/cancel`: a cancel naming a session drops the held work only while that session is signed in; one naming none drops
+// it as before. `held` is whose work the BFF holds now.
+async function sharedBff(context: BrowserContext) {
+  const world = { session: 's1' as string | undefined, held: undefined as string | undefined, cancels: [] as unknown[], completes: 0, begins: 0 };
+  await context.route('**/api/**', async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.replace(/^\/api/, '');
+    const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+    const state = () => (world.session === undefined ? anonymous() : authenticated({ session: { id: world.session, assurance: 'primary', authenticatedAt: '2026-01-01T00:00:00Z', absoluteExpiresAt: '2026-02-01T00:00:00Z', restriction: null, elevation: null } }));
+    if (path === '/state') return json(state());
+    if (path === '/factors') return json({ state: null, value: [] });
+    if (path === '/factors/passkeys/enrollment') {
+      if (++world.begins === 1) return json({ code: 'Bff.StepUpRequired', source: 'bff' }, 409);
+      world.held = world.session;
+      return json({ state: null, value: options(300_000) });
+    }
+    if (path === '/reauthentication/password') return json({ state: null });
+    if (path === '/factors/passkeys/enrollment/complete') return (world.completes++, json({ state: null, value: {} }));
+    if (path === '/cancel') {
+      const text = request.postData();
+      const body = text ? (JSON.parse(text) as { session?: string }) : {};
+      world.cancels.push(body);
+      if (body.session === undefined || (world.session !== undefined && body.session === world.session)) world.held = undefined;
+      return json({ state: state() });
+    }
+    return json({ code: 'Test.Unexpected' }, 500);
+  });
+  return world;
+}
+
+// Opens the panel in a new tab and holds passkey options for a press after a real step-up.
+async function holdOptions(context: BrowserContext) {
+  const page = await context.newPage();
+  await authenticator(page);
+  await page.addInitScript(() => {
+    const real = navigator.credentials.create.bind(navigator.credentials);
+    let refused = false;
+    navigator.credentials.create = (init?: CredentialCreationOptions) => {
+      if (!refused) {
+        refused = true;
+        return Promise.reject(new DOMException('A user gesture is required.', 'NotAllowedError'));
+      }
+      return real(init);
+    };
+  });
+  await page.goto(`http://localhost:${process.env.FIXTURE_UI_PORT ?? 41732}/ceremonies.html?scene=security`);
+  await page.getByRole('button', { name: 'Add a passkey' }).click();
+  await page.locator('form').getByRole('button', { name: 'Add a passkey' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Verify your identity' });
+  await dialog.getByLabel('Password').fill('right');
+  await dialog.getByLabel('Password').press('Enter');
+  await expect(page.getByRole('button', { name: 'Create the passkey' })).toBeVisible();
+  return page;
+}
+
+async function end(page: Page, ending: 'Cancel' | 'unmount') {
+  if (ending === 'Cancel') await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  else await page.getByRole('button', { name: 'Close the panel' }).click();
+  await expect(page.getByRole('button', { name: 'Create the passkey' })).toHaveCount(0);
+}
+
+for (const ending of ['Cancel', 'unmount'] as const) {
+  test(`a same-session ${ending} still drops the enrollment the BFF holds`, async ({ context }) => {
+    const world = await sharedBff(context);
+    const page = await holdOptions(context);
+    expect(world.held).toBe('s1');
+    await end(page, ending);
+    await expect.poll(() => world.cancels).toEqual([{ session: 's1' }]);
+    expect(world.held, 'the enrollment is dropped').toBeUndefined();
+    expect(world.completes).toBe(0);
+  });
+
+  for (const change of ['another sign-in', 'a sign-out'] as const) {
+    test(`a stale tab's ${ending} right after ${change} elsewhere, before it notices, leaves the new session's work`, async ({ context }) => {
+      const world = await sharedBff(context);
+      const page = await holdOptions(context);
+      // The other tab changes the session and starts work the BFF holds for it; the stale tab acts inside its
+      // detection window (it rereads the state every five seconds while options wait).
+      const other = await context.newPage();
+      await other.goto(`http://localhost:${process.env.FIXTURE_UI_PORT ?? 41732}/ceremonies.html?scene=security`);
+      world.session = change === 'another sign-in' ? 's2' : undefined;
+      world.held = change === 'another sign-in' ? 's2' : 'pending sign-in';
+      await end(page, ending);
+      await expect.poll(() => world.cancels.length).toBe(1);
+      expect(world.held, "the new session's work survives").toBe(change === 'another sign-in' ? 's2' : 'pending sign-in');
+      expect(world.cancels).toEqual([{ session: 's1' }]);
+      expect(world.completes).toBe(0);
+    });
+  }
+}

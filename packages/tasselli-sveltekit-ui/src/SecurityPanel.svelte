@@ -68,7 +68,7 @@
   });
 
   // What the BFF delivered once does not outlive the panel, nor does an enrollment left half way: its challenge is
-  // dropped as Cancel drops it (best effort).
+  // dropped as Cancel drops it (best effort, scoped to the session that began it).
   onDestroy(() => {
     const dropping = enrolment !== undefined;
     stopWatch();
@@ -77,8 +77,19 @@
     codes = undefined;
     enrolment = undefined;
     code = '';
-    if (dropping) void target?.operation('/cancel').catch(() => {});
+    if (dropping) dropServerWork(target);
   });
+
+  // The session an enrollment began under, kept from its start.
+  let enrolSession: string | undefined;
+
+  // Asks the BFF to drop what the enrollment holds there, best effort. The cancel names the session that began the
+  // enrollment and the BFF drops nothing under any other: the BFF context is shared by the browser's tabs, so a panel
+  // that has not yet noticed a sign-out or another sign-in never ends the new session's login, step-up proof or
+  // enrollment. Without a session nothing of the panel's is held there.
+  function dropServerWork(target = api) {
+    if (enrolSession !== undefined) void target?.operation('/cancel', { session: enrolSession }).catch(() => {});
+  }
 
   async function reload() {
     if (!api) return;
@@ -157,6 +168,7 @@
     name = ui.t('kit.security.default_totp_name');
     code = '';
     missing = false;
+    enrolSession = sessionOf(current);
     enrolment = { kind: 'totp', phase: 'name' };
     void focusAfter(() => panel?.querySelector<HTMLElement>('[data-kit-initial]') ?? undefined);
   }
@@ -164,6 +176,7 @@
   async function beginTotp(event: SubmitEvent) {
     event.preventDefault();
     const label = name.trim() || ui.t('kit.security.default_totp_name');
+    enrolSession = sessionOf(current);
     const ok = await act(async () => {
       const {
         value: { value },
@@ -215,6 +228,7 @@
     failure = undefined;
     status = '';
     name = ui.t('kit.security.default_passkey_name');
+    enrolSession = sessionOf(current);
     enrolment = { kind: 'passkey', phase: 'name' };
     void focusAfter(() => panel?.querySelector<HTMLElement>('[data-kit-initial]') ?? undefined);
   }
@@ -226,7 +240,6 @@
   // session that began them and to their own lifetime; past either, they are dropped and nothing completes.
   type PasskeyOptions = { publicKey: unknown; expiresAt?: string };
   let passkeyLabel = '';
-  let passkeySession: string | undefined;
   let lastError: unknown;
   let lastSteppedUp = false;
   let watch: ReturnType<typeof setInterval> | undefined;
@@ -270,7 +283,7 @@
     say(ui.t('kit.error.flow_expired'));
     if (reason === 'expired') {
       void sameSession().then((same) => {
-        if (same) void api?.operation('/cancel').catch(() => {});
+        if (same) dropServerWork();
       });
     }
   }
@@ -282,7 +295,7 @@
     } catch {
       return false;
     }
-    return passkeySession !== undefined && sessionOf(read) === passkeySession;
+    return enrolSession !== undefined && sessionOf(read) === enrolSession;
   }
 
   // While options wait for a press: their lifetime every second, the session every five and when the page comes back.
@@ -298,7 +311,7 @@
   $effect(() => {
     // A state the host or a read hands the panel that names another session (or none) ends a held enrollment.
     const now = sessionOf(current);
-    if (enrolment?.kind === 'passkey' && enrolment.phase === 'ready' && now !== passkeySession) dropPending('session');
+    if (enrolment?.kind === 'passkey' && enrolment.phase === 'ready' && now !== enrolSession) dropPending('session');
   });
 
   function onVisible() {
@@ -308,7 +321,7 @@
   async function beginPasskey(event: SubmitEvent) {
     event.preventDefault();
     passkeyLabel = name.trim() || ui.t('kit.security.default_passkey_name');
-    passkeySession = sessionOf(current);
+    enrolSession = sessionOf(current);
     let ok = false;
     await act(async () => {
       lastError = undefined;
@@ -374,7 +387,7 @@
     failure = undefined;
     status = '';
     // The BFF keeps a challenge until it expires or is dropped; dropping it is best effort.
-    void api?.operation('/cancel').catch(() => {});
+    dropServerWork();
     void focusAfter(() => listHeading);
   }
 
