@@ -1,25 +1,25 @@
 // Release preflight: checks the publishable packages against the release rules (scripts/release-lib.mjs), packs each
 // one from its built dist, checks that every export target, README.md and LICENSE are in the tarball, and runs
 // `npm publish --dry-run` on each tarball in dependency order. Writes the tarballs, release.json and SHA256SUMS to the
-// output directory. Run `npm run build` first. Needs no npm login and publishes nothing.
+// output directory, which must be new, empty or hold only a previous preflight's files. Run `npm run build` first.
+// Needs no npm login and publishes nothing.
 //
 //   node scripts/release-preflight.mjs [--tag v<version>] [--out <directory>]
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { checkManifests, distTag, publishOrder, registry, registryState } from './release-lib.mjs';
+import { checkManifests, distTag, prepareOutput, publishOrder, registry, registryState } from './release-lib.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const { values } = parseArgs({ options: { tag: { type: 'string' }, out: { type: 'string', default: join(root, '.artifacts', 'release') } } });
-const out = resolve(values.out);
 
 const manifests = [];
 const directories = new Map();
 for (const name of (await readdir(join(root, 'packages'))).sort()) {
   const manifest = JSON.parse(await readFile(join(root, 'packages', name, 'package.json'), 'utf8'));
-  if (manifest.private) continue;
+  if (manifest.private) fail([`${manifest.name}: marked private; every package under packages/ is released`]);
   manifests.push(manifest);
   directories.set(manifest.name, join(root, 'packages', name));
 }
@@ -33,8 +33,7 @@ console.log(`release ${version} (dist-tag ${tag}), order: ${order.map((manifest)
 
 // The public registry, whatever scope mapping a user config holds.
 const env = { ...process.env, npm_config_registry: registry };
-await rm(out, { recursive: true, force: true });
-await mkdir(out, { recursive: true });
+const out = await prepareOutput(values.out, { root }).catch((error) => fail([error.message]));
 const packages = [];
 for (const manifest of order) {
   const [packed] = JSON.parse(execFileSync('npm', ['pack', '--json', '--silent', '--pack-destination', out], { cwd: directories.get(manifest.name), env, encoding: 'utf8' }));
@@ -62,6 +61,7 @@ for (const manifest of order) {
 await writeFile(join(out, 'release.json'), `${JSON.stringify({ version, tag: `v${version}`, distTag: tag, packages }, null, 2)}\n`);
 await writeFile(join(out, 'SHA256SUMS'), packages.map((entry) => `${entry.sha256}  ${entry.file}\n`).join(''));
 console.log(`preflight passed: ${packages.length} packages in ${out}`);
+console.log('Before the first v* tag: the npm environment (required reviewers, v* tags only) and the v* tag ruleset must exist; the publish gate refuses otherwise.');
 
 function exportTargets(exports) {
   if (typeof exports === 'string') return [exports];

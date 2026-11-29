@@ -1,9 +1,14 @@
 // Release rules shared by the local preflight (scripts/release-preflight.mjs) and the publish job
 // (scripts/release-publish.mjs). Node built-ins only: the publish job runs it without npm ci.
+import { mkdir, readdir, rm } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { isAbsolute, parse, relative, resolve } from 'node:path';
 
 export const registry = 'https://registry.npmjs.org/';
 export const repositoryUrl = 'git+https://github.com/fabricatorsltd/tasselli-sveltekit.git';
 export const license = 'MPL-2.0';
+// The release is exactly these five packages; any other set is refused.
+export const expectedPackages = ['bff', 'presentation', 'seo', 'tools', 'ui'].map((name) => `@tasselli/sveltekit-${name}`);
 const namePattern = /^@tasselli\/sveltekit-[a-z]+$/;
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
 
@@ -45,6 +50,11 @@ export function tagVersion(tag) {
 export function checkManifests(manifests, { tag } = {}) {
   const problems = [];
   const names = new Set(manifests.map((manifest) => manifest.name));
+  const missing = expectedPackages.filter((name) => !names.has(name));
+  const unexpected = manifests.map((manifest) => manifest.name).filter((name) => !expectedPackages.includes(name));
+  if (missing.length) problems.push(`the release lacks ${missing.join(', ')}`);
+  if (unexpected.length) problems.push(`the release holds packages outside the expected set: ${unexpected.join(', ')}`);
+  if (names.size !== manifests.length) problems.push('the release holds a package twice');
   const versions = new Set(manifests.map((manifest) => manifest.version));
   if (versions.size !== 1) problems.push(`packages must share one version, found ${[...versions].join(', ')}`);
   const [version] = versions;
@@ -97,4 +107,34 @@ export function publishOrder(manifests) {
   };
   for (const name of [...byName.keys()].sort()) visit(name, []);
   return order;
+}
+
+const outputFiles = /^(tasselli-sveltekit-[a-z]+-[0-9A-Za-z.-]+\.tgz|SHA256SUMS|release\.json)$/;
+
+// Makes `out` an empty output directory for the preflight and returns its absolute path. Refuses the file system root,
+// the home folder, the repository root and any folder above one of them, and a folder that holds anything but a
+// previous preflight's files; deletes only those files, never a tree.
+export async function prepareOutput(out, { root, home = homedir() } = {}) {
+  if (typeof out !== 'string' || !out.trim()) throw new Error('--out is empty');
+  const target = resolve(out);
+  // True when `folder` is `target` or lies inside it, that is when `target` is `folder` or above it.
+  const isAbove = (folder) => {
+    const path = relative(target, resolve(folder));
+    return path === '' || (!path.startsWith('..') && !isAbsolute(path));
+  };
+  if (target === parse(target).root) throw new Error(`--out ${target} is the file system root`);
+  for (const [label, folder] of [['home folder', home], ['repository root', root]]) {
+    if (folder && isAbove(folder)) throw new Error(`--out ${target} is the ${label} or above it`);
+  }
+  let entries = [];
+  try {
+    entries = await readdir(target, { withFileTypes: true });
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  const foreign = entries.filter((entry) => !entry.isFile() || !outputFiles.test(entry.name)).map((entry) => entry.name);
+  if (foreign.length) throw new Error(`--out ${target} holds files a preflight did not write: ${foreign.slice(0, 5).join(', ')}`);
+  for (const entry of entries) await rm(resolve(target, entry.name));
+  await mkdir(target, { recursive: true });
+  return target;
 }

@@ -3,7 +3,8 @@ import { svelteTesting } from '@testing-library/svelte/vite';
 import { defineConfig } from 'vitest/config';
 import { sourceAliases } from './scripts/source-aliases.mjs';
 
-// Three projects. `unit` runs in Node (and, for the Workers-safe files, in workerd through scripts/workers-tests.mjs).
+// Three projects. `unit` runs in Node (and, for the Workers-safe files, in workerd through scripts/workers-tests.mjs);
+// it also runs the release script tests (scripts/*.test.mjs).
 // `ssr` renders the Svelte components of tasselli-sveltekit-ui on the server (*.ssr.test.ts) and `components` mounts them in
 // jsdom (*.component.test.ts).
 export default defineConfig({
@@ -11,7 +12,7 @@ export default defineConfig({
     projects: [
       {
         resolve: { alias: sourceAliases() },
-        test: { name: 'unit', include: ['packages/*/src/**/*.test.ts'], exclude: ['**/*.component.test.ts', '**/*.ssr.test.ts', '**/node_modules/**'] },
+        test: { name: 'unit', include: ['packages/*/src/**/*.test.ts', 'scripts/*.test.mjs'], exclude: ['**/*.component.test.ts', '**/*.ssr.test.ts', '**/node_modules/**'] },
       },
       {
         plugins: [svelte()],
