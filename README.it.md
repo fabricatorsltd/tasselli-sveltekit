@@ -91,23 +91,23 @@ Usa la versione di Node indicata nel campo `engines` di [package.json](package.j
 
 ```sh
 npm ci
-npm run build            # build tsc dei pacchetti di runtime in dist/
-npm run check            # svelte-check di ogni pacchetto di runtime
-npm run lint:runtime     # nessun node:*, process, Buffer o fetch globale nei moduli di runtime (sorgente e dist)
-npm run lint:text        # caratteri non ammessi nei file scritti del repository
-npm run test:dist        # importa ogni subpath pubblico da dist in Node
-npm test                 # test unitari (Vitest: Node, rendering lato server dei componenti, test dei componenti con jsdom)
-npm run test:tz          # test unitari con cinque fusi orari del processo
-npm run test:workers     # test unitari compatibili con Workers dentro workerd (Miniflare), senza compatibilità Node.js
-npm run fixture:node     # applicazione di esempio adapter-node: svelte-check, build, avvio e richieste di prova
-npm run fixture:workers  # applicazione di esempio adapter-cloudflare: svelte-check, build, richieste di prova in workerd
-npm run fixture:public   # sito pubblico di esempio: svelte-check e build
-npm run fixture:ui       # pagina di esempio della UI costruita dal dist dei pacchetti: svelte-check e build
-npm run test:seo         # controlli SEO e budget Lighthouse sul sito pubblico compilato (richiede Chromium)
-npm run test:ui          # comportamento del pacchetto UI in Chromium
-npm run test:browser     # pagine dei link via email e primo accesso sull'esempio node compilato in Chromium (prima fixture:node)
-npm run verify           # tutti i comandi precedenti
-npm run test:contract    # il BFF contro un host Tasselli .NET reale (SDK .NET; vedi docs/content/testing.md)
+npm run build            # tsc build of the runtime packages into dist/
+npm run check            # svelte-check of every runtime package
+npm run lint:runtime     # no node:*, process, Buffer or global fetch in runtime modules (source and dist)
+npm run lint:text        # characters the repository does not allow in written files
+npm run test:dist        # import every public subpath from dist in plain Node
+npm test                 # unit tests (Vitest: Node, server rendering of the components, jsdom component tests)
+npm run test:tz          # unit tests under five process time zones
+npm run test:workers     # Workers-safe unit tests inside workerd (Miniflare), Node.js compatibility off
+npm run fixture:node     # adapter-node consumer: svelte-check, build, start and smoke requests
+npm run fixture:workers  # adapter-cloudflare consumer: svelte-check, build, smoke requests in workerd
+npm run fixture:public   # public site fixture: svelte-check and build
+npm run fixture:ui       # UI fixture page built from the packages' dist: svelte-check and build
+npm run test:seo         # SEO checks and Lighthouse budgets against the built public site (needs Chromium)
+npm run test:ui          # UI package behavior in Chromium
+npm run test:browser     # emailed-link pages and a first sign-in on the built node fixture in Chromium (run fixture:node first)
+npm run verify           # all of the above
+npm run test:contract    # the BFF against a real Tasselli .NET host (.NET SDK; see docs/content/testing.md)
 ```
 
 Le suite nel browser richiedono Chromium: esegui `npx playwright install chromium` una volta per macchina.
