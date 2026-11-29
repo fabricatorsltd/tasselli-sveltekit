@@ -382,7 +382,7 @@ ceremonyTable({
    product checks the assurance of a link, and the begin sends none), takes `member` (default `continuation`) from a plain body or a Tasselli
    envelope (16 to 2048 characters of `A-Z a-z 0-9 . _ ~ + / = -`, else 502 `Bff.InvalidBackendResponse`), and
    sends `{ [field]: continuation }` (default `token`) to the begin route. The flow keeps the continuation and the
-   digest of the browser binding it was issued under. The navigation is checked as for any begin.
+   digest of the browser binding it was issued under, and the bridge cookies the prepare and begin answers set. The navigation is checked as for any begin.
 2. **Callback.** On success the begin's spent correlation, nonce and intent cookies leave; bridge cookies the
    callback itself set stay with the flow. The flow waits in phase `returned` for `oidc.continuationLifetimeMs`
    (15 minutes by default, at most an hour; the backend's own lifetime still applies), and the return page reads

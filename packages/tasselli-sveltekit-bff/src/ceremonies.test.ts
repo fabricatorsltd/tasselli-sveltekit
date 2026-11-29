@@ -1920,3 +1920,25 @@ test('a forged callback after a bridge flow came back reaches no backend and kee
   const held = await withContext((context) => structuredClone({ outcome: context.oidcOutcome, flowError: context.flowError, phase: context.pending?.phase }));
   assert.deepEqual([held.outcome?.outcome, held.outcome?.next, held.flowError, held.phase], ['completed', 'resume', undefined, 'returned']);
 });
+
+test('bridge cookies the prepare answer sets belong to the flow and leave with it', async () => {
+  const prepared = () => {
+    const headers = new Headers({ 'content-type': 'application/json' });
+    headers.append('set-cookie', tasselliCookie('__Host-tasselli.oidc.p1', 'intent', { maxAge: 300 }));
+    return new Response(JSON.stringify({ continuation: bridgeContinuation }), { headers });
+  };
+  const { op, send, ceremonies, withContext, csrf } = setup(
+    {
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /identity/oidc/google/prepare': [prepared()],
+      'POST /identity/oidc/google/begin': [bridgeBegin()],
+      'GET /auth/identity/state': [],
+    },
+    { table: bridgeTable() },
+  );
+  await op('/oidc/google/begin');
+  assert.include(await withContext((context) => context.pending?.cookies as string[]), '__Host-tasselli.oidc.p1');
+  const cancelled = await send(ceremonies.cancel, { method: 'POST', url: 'https://app.example/api/cancel', headers: { origin: 'https://app.example', 'x-app-csrf': csrf()! } });
+  assert.strictEqual(cancelled.status, 200);
+  assert.notInclude(await withContext((context) => Object.keys(context.cookies)), '__Host-tasselli.oidc.p1', 'cancel took it with the flow');
+});

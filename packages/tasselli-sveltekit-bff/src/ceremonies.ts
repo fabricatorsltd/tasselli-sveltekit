@@ -1022,6 +1022,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       await session.ensureBinding(event, context);
     } else if (context.pending?.kind === 'oidc') delete context.pending;
     delete context.flowError;
+    // Taken before the prepare call: bridge cookies its answer sets belong to the flow as much as the begin's.
+    const before = new Set(Object.keys(context.cookies));
     let continuation: string | undefined;
     if (value.prepare) {
       // A held step-up proof goes with the prepare call, where the product checks the assurance (a link); the begin
@@ -1033,7 +1035,6 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       if (typeof held !== 'string' || !continuationPattern.test(held)) invalid();
       continuation = held;
     }
-    const before = new Set(Object.keys(context.cookies));
     const result = await call(event, context, continuation === undefined ? value : { ...value, stepUp: undefined }, value.path, continuation === undefined ? {} : { [value.prepare!.field ?? 'token']: continuation });
     const bridge = session.strategy.isBridgeCookie ?? ((name: string) => tasselliBridgeCookies.some((pattern) => pattern.test(name)));
     const flowCookies = Object.keys(context.cookies).filter((name) => !before.has(name) && bridge(name));
