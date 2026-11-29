@@ -1,0 +1,87 @@
+name: full-verify
+
+# The whole verification on Ubuntu, Windows and macOS, run by hand from the Actions tab: npm run verify step by step,
+# then the contract test against a real Tasselli host. Pull requests and pushes keep the faster ci.yml. This workflow
+# reads the repository only: no environment, no OIDC token, no secret, no package write, so it can never publish.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: full-verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: verify (${{ matrix.os }}, node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: ['22.17', '24']
+    # The package scripts use rm, cp and chmod, so every step and every npm script runs in bash (Git Bash on Windows).
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Keep LF on checkout: windows-latest sets core.autocrlf=true and the text rules and fixtures expect LF.
+      - name: Keep LF line endings
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - name: Run npm scripts in Git Bash
+        if: runner.os == 'Windows'
+        run: printf '%s\n' 'npm_config_script_shell=C:\Program Files\Git\bin\bash.exe' >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - run: npm ci
+      - name: Text rules
+        run: npm run lint:text
+      - name: Build
+        run: npm run build
+      - name: svelte-check
+        run: npm run check
+      - name: Runtime imports
+        run: npm run lint:runtime
+      - name: Import every subpath from dist
+        run: npm run test:dist
+      # On Windows the unit project leaves out scripts/release.test.mjs; vitest.config.ts gives the reason.
+      - name: Unit tests
+        run: npm test
+      - name: Unit tests under several process zones
+        run: npm run test:tz
+      - name: Unit tests in workerd
+        run: npm run test:workers
+      - name: Node consumer fixture
+        run: npm run fixture:node
+      - name: Workers consumer fixture
+        run: npm run fixture:workers
+      - name: Public site fixture
+        run: npm run fixture:public
+      - name: UI fixture
+        run: npm run fixture:ui
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: SEO checks
+        run: npm run test:seo
+      - name: UI browser tests
+        run: npm run test:ui
+      # The first sign-in test makes its certificate with openssl req -addext (OpenSSL or LibreSSL 3.1 and later).
+      - name: openssl version
+        run: openssl version
+      - name: Emailed-link pages and first sign-in of the node fixture
+        run: npm run test:browser
+      - name: Contract test against Tasselli 0.29.0
+        run: npm run test:contract

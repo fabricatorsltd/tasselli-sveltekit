@@ -83,8 +83,9 @@ Keep it to that line: no raw prompts or transcripts. Commit messages carry no AI
 
 Run `npm run verify` before opening a pull request. It needs `npm ci` first and, once per machine,
 `npx playwright install chromium`; see [Commands](README.md#commands) for each step. CI runs the same
-steps on Node 22.17 and 24 in [ci.yml](.github/workflows/ci.yml). A missing Lighthouse skips its tests
-locally; report that as a skipped check. `npm run test:contract` needs the .NET 10 SDK and the Tasselli
+steps on Node 22.17 and 24 in [ci.yml](.github/workflows/ci.yml), and
+[full-verify.yml](.github/workflows/full-verify.yml), run by hand from the Actions tab, runs them all with the
+contract test on Ubuntu, Windows and macOS. A missing Lighthouse skips its tests locally; report that as a skipped check. `npm run test:contract` needs the .NET 10 SDK and the Tasselli
 .NET packages, from nuget.org by default or from the source in `TASSELLI_FEED`; see
 [the Kit's contract test](docs/content/testing.md#the-kits-contract-test).
 
