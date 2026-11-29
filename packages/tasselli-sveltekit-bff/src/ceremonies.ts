@@ -90,15 +90,20 @@ export interface CeremonyEntry {
    * never reaches the browser, a receipt or `output`. Its completion sends it with `usesContinuation`.
    */
   readonly holdsContinuation?: string;
-  /** Adds the challenge id kept under this name. */
+  /**
+   * Adds the challenge id kept under this name. A signed-in completion checks its held challenge before the state
+   * read, the receipt and the send. A step-up completion (`proof`, or one with `alternatives`) under a strategy with
+   * `binding()` also needs the challenge held under the current binding: started under another one, held without one,
+   * or with none to match, it answers 409 `Bff.ChallengeExpired` and nothing is sent.
+   */
   readonly uses?: string;
   /**
    * The challenges other methods of the same step hold (a completion with `uses`): `['step-up-passkey']` on the TOTP
    * step-up completion. While one of them is live under the binding that started it, this completion answers 400
-   * `Bff.ChallengeMethodMismatch` before anything is sent or stored, and the held challenge stays for its own
-   * completion. A missing or expired challenge, one held under another binding, or one of another kind still answers
-   * 409 `Bff.ChallengeExpired`. Each name must be held by a start of the table. Needs a session strategy with
-   * `binding()`: `createCeremonies` refuses such a table without one, and a binding that reads as none at the
+   * `Bff.ChallengeMethodMismatch` before the state is read or anything is sent or stored, and the held challenge stays
+   * for its own completion. A missing or expired challenge, one held under another binding, or one of another kind
+   * still answers 409 `Bff.ChallengeExpired`. Each name must be held by a start of the table. Needs a session strategy
+   * with `binding()`: `createCeremonies` refuses such a table without one, and a binding that reads as none at the
    * completion answers 503 `Bff.InvalidConfiguration` before anything is sent. Unset by default.
    */
   readonly alternatives?: readonly string[];
@@ -1124,11 +1129,17 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return pending.continuation;
   }
 
-  function challengeOf(context: KitContext<Product>, name: string, value?: CeremonyEntry): string {
+  async function challengeOf(event: RequestEvent, context: KitContext<Product>, name: string, value: CeremonyEntry): Promise<string> {
     const held = context.enrollment;
     if (held?.kind !== name || typeof held.challengeId !== 'string' || held.expiresAt <= Date.now()) throw new AppError('Bff.ChallengeExpired', 409);
     // A challenge issued with a product continuation belongs to the completion that sends it, and only to that one.
-    if ((typeof held.continuation === 'string') !== (value?.usesContinuation !== undefined)) throw new AppError('Bff.ChallengeExpired', 409);
+    if ((typeof held.continuation === 'string') !== (value.usesContinuation !== undefined)) throw new AppError('Bff.ChallengeExpired', 409);
+    // A step-up challenge belongs to the binding that started it: under another binding, or with none to match it
+    // against, it reads as expired and is never sent. Without `binding()` there is nothing to compare.
+    if (value.access === 'session' && (value.proof || value.alternatives) && typeof session.strategy.binding === 'function') {
+      const binding = await bindingDigest(event, context);
+      if (binding === undefined || held.binding !== binding) throw new AppError('Bff.ChallengeExpired', 409);
+    }
     return held.challengeId;
   }
 
@@ -1309,7 +1320,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     if (value.flowContinuation) body[value.flowContinuation] = await flowContinuationOf(event, context, value);
     const spendFirst = value.consume && value.requestId !== 'step';
     if (value.uses) {
-      body.challengeId = challengeOf(context, value.uses, value);
+      body.challengeId = await challengeOf(event, context, value.uses, value);
       if (value.usesContinuation) body[value.usesContinuation] = context.enrollment!.continuation;
       if (spendFirst) delete context.enrollment;
     }
@@ -1466,10 +1477,17 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           throw error;
         }
         const digest = await digestOf(context, raw);
-        await requirePerson(event, context, value);
-
         const now = Date.now();
         const prior = (context.receipts ?? []).find((item) => item.id === id && item.expiresAt > now) as Receipt | undefined;
+        // A signed-in completion is refused for its held challenge (another method's, missing, expired or under
+        // another binding) before the state is read or a receipt stored: such a refusal reaches nothing upstream. A
+        // request id with a receipt still answers from it. An admitted completion still passes the state and policy.
+        if (!prior && value.access === 'session' && value.uses !== undefined) {
+          await admitChallenge(event, context, value);
+          await challengeOf(event, context, value.uses, value);
+        }
+        await requirePerson(event, context, value);
+
         // A login step whose outcome is unknown runs again with the request id it holds: Tasselli answers a repeated
         // step id with the outcome of the first send, so nothing happens twice.
         const repeatStep = prior?.outcome === 'unknown' && prior.path === key && prior.digest === digest && value.requestId === 'step' && context.loginStep?.key === (await stepOf(context, key, value, digest));

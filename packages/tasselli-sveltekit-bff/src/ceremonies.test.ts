@@ -2629,3 +2629,144 @@ test('a kept invalid-proof refusal reaches the browser as the Kit error body: co
   assert.isTrue(traceId === undefined || typeof traceId === 'string');
   for (const leaked of ['internal detail', 'p-1', 'not for the browser', 'proof-refused', 'deep']) assert.notInclude(JSON.stringify(refused.body), leaked);
 });
+
+// Step-up completions with the product's snapshot check on: every signed-in operation reads the state first, so an
+// upstream request that a local refusal should have avoided shows in the calls.
+const checked = { stateCheck: () => true };
+
+test('an own-method step-up completion whose challenge was started under another binding of the same session answers 409 ChallengeExpired, reads no state and sends nothing', async () => {
+  for (const mode of stepUpModes) {
+    for (const [name, table] of [['default', ceremonyTable()], ['alternatives', stepUpAlternatives()]] as const) {
+      const { op, withContext, calls } = setup(
+        {
+          [mode.upstreamBegin]: [mode.beginAnswer()],
+          [mode.own.upstream]: [tasselliSuccessResponse({ proof: `proof-${mode.held}`, assurance: 'multiFactor', expiresAt: in5() })],
+          'GET /auth/identity/state': [stateAnswer(), stateAnswer(), stateAnswer(), stateAnswer(), stateAnswer()],
+        },
+        { table, ...checked },
+      );
+      await withContext(signedIn);
+      await op(mode.begin);
+      const started = await withContext((context) => ({ binding: context.bindingId, cookies: JSON.stringify(context.cookies), held: { ...context.enrollment } }));
+      await withContext((context) => void (context.bindingId = 'binding-after-change'));
+      const stale = await op(mode.own.path, mode.own.body, { requestId: 'browser-request-0500' });
+      const why = `${mode.held} ${name}`;
+      assert.deepEqual([stale.status, stale.body.code], [409, 'Bff.ChallengeExpired'], why);
+      assert.strictEqual(await withContext((context) => JSON.stringify(context.cookies)), started.cookies, `${why}: the session is the same`);
+      assert.deepEqual(await withContext((context) => ({ ...context.enrollment })), started.held, `${why}: nothing is dropped`);
+      assert.deepEqual(await withContext((context) => (context.receipts ?? []).filter((item) => item.id === 'browser-request-0500')), [], `${why}: no receipt`);
+      assert.isUndefined(await withContext((context) => context.stepUp), `${why}: no proof`);
+      assert.deepEqual(calls(), ['GET /auth/identity/state', mode.upstreamBegin], `${why}: neither a state read nor the completion`);
+
+      await withContext((context) => void (context.enrollment = { kind: `step-up-${mode.held}`, challengeId: 'unbound', expiresAt: Date.now() + 60_000 }));
+      const unbound = await op(mode.own.path, mode.own.body);
+      assert.deepEqual([unbound.status, unbound.body.code], [409, 'Bff.ChallengeExpired'], `${why}: a challenge held without a binding`);
+      assert.deepEqual(calls(), ['GET /auth/identity/state', mode.upstreamBegin], `${why}: still nothing upstream`);
+
+      await withContext((context) => void ((context.bindingId = started.binding), (context.enrollment = started.held as Ctx['enrollment'])));
+      const own = await op(mode.own.path, mode.own.body);
+      assert.strictEqual(own.status, 200, `${why}: back under the start binding it completes`);
+      assert.deepEqual(calls(), ['GET /auth/identity/state', mode.upstreamBegin, 'GET /auth/identity/state', mode.own.upstream, 'GET /auth/identity/state'], `${why}: one state read before and after the completion`);
+    }
+  }
+});
+
+test('an own-method step-up completion with no binding to match answers 409 ChallengeExpired and sends nothing; a strategy without binding() sends it as before', async () => {
+  for (const mode of stepUpModes) {
+    const { op, withContext, calls } = setup({ [mode.upstreamBegin]: [mode.beginAnswer()] }, { table: ceremonyTable(), strategy: { ...sealedContext(), binding: () => null } });
+    await withContext(signedIn);
+    await op(mode.begin);
+    const answer = await op(mode.own.path, mode.own.body);
+    assert.deepEqual([answer.status, answer.body.code], [409, 'Bff.ChallengeExpired'], mode.held);
+    assert.deepEqual(calls(), [mode.upstreamBegin], mode.held);
+
+    const { binding: _binding, ...unbound } = sealedContext();
+    const plain = setup(
+      {
+        [mode.upstreamBegin]: [mode.beginAnswer()],
+        [mode.own.upstream]: [tasselliSuccessResponse({ proof: `proof-${mode.held}`, assurance: 'multiFactor', expiresAt: in5() })],
+        'GET /auth/identity/state': [stateAnswer()],
+      },
+      { table: ceremonyTable(), strategy: unbound },
+    );
+    await plain.withContext(signedIn);
+    await plain.op(mode.begin);
+    assert.strictEqual((await plain.op(mode.own.path, mode.own.body)).status, 200, `${mode.held}: no binding() keeps the default`);
+    assert.deepEqual(plain.calls(), [mode.upstreamBegin, mode.own.upstream, 'GET /auth/identity/state']);
+  }
+});
+
+test('with a state check, a wrong-method, missing or expired step-up challenge is refused with zero upstream requests and the live challenge stays', async () => {
+  for (const mode of stepUpModes) {
+    const { op, withContext, calls } = setup(
+      {
+        [mode.upstreamBegin]: [mode.beginAnswer()],
+        [mode.own.upstream]: [tasselliSuccessResponse({ proof: `proof-${mode.held}`, assurance: 'multiFactor', expiresAt: in5() })],
+        'GET /auth/identity/state': [stateAnswer(), stateAnswer(), stateAnswer(), stateAnswer(), stateAnswer(), stateAnswer()],
+      },
+      { table: stepUpAlternatives(), ...checked },
+    );
+    await withContext(signedIn);
+    const missing = await op(mode.own.path, mode.own.body);
+    assert.deepEqual([missing.status, missing.body.code], [409, 'Bff.ChallengeExpired'], `${mode.held}: missing`);
+    assert.deepEqual(calls(), [], `${mode.held}: a missing challenge reaches nothing`);
+
+    await op(mode.begin);
+    const held = await withContext((context) => ({ ...context.enrollment }));
+    const before = calls().length;
+    const wrong = await op(mode.other.path, mode.other.body, { requestId: 'browser-request-0501' });
+    assert.deepEqual([wrong.status, wrong.body.code], [400, 'Bff.ChallengeMethodMismatch'], `${mode.held}: wrong method`);
+    assert.strictEqual(calls().length - before, 0, `${mode.held}: a wrong method makes zero upstream requests`);
+    assert.deepEqual(await withContext((context) => ({ ...context.enrollment })), held, `${mode.held}: the live challenge stays`);
+    assert.deepEqual(await withContext((context) => (context.receipts ?? []).filter((item) => item.id === 'browser-request-0501')), [], `${mode.held}: no receipt`);
+
+    await withContext((context) => void (context.enrollment!.expiresAt = Date.now() - 1));
+    const expired = await op(mode.own.path, mode.own.body);
+    assert.deepEqual([expired.status, expired.body.code], [409, 'Bff.ChallengeExpired'], `${mode.held}: expired`);
+    assert.deepEqual(calls(), ['GET /auth/identity/state', mode.upstreamBegin], `${mode.held}: only the begin and its state read`);
+  }
+});
+
+test('an admitted step-up completion still passes the state and the policy before it is sent', async () => {
+  for (const mode of stepUpModes) {
+    const own = tasselliCeremonies[mode.own.path]!;
+    const table = ceremonyTable({ entries: { [mode.own.path]: { ...own, allow: () => false } } });
+    const { op, withContext, calls } = setup({ [mode.upstreamBegin]: [mode.beginAnswer()], 'GET /auth/identity/state': [stateAnswer()] }, { table });
+    await withContext(signedIn);
+    await op(mode.begin);
+    const held = await withContext((context) => ({ ...context.enrollment }));
+    const refused = await op(mode.own.path, mode.own.body);
+    assert.deepEqual([refused.status, refused.body.code], [403, 'Bff.OperationRefused'], mode.held);
+    assert.deepEqual(calls(), [mode.upstreamBegin, 'GET /auth/identity/state'], `${mode.held}: the state read, no completion`);
+    assert.deepEqual(await withContext((context) => ({ ...context.enrollment })), held, `${mode.held}: the challenge stays`);
+  }
+});
+
+test('a signed-out completion with no held challenge answers 409 ChallengeExpired before the state read, even with a policy', async () => {
+  for (const mode of stepUpModes) {
+    const table = ceremonyTable({ entries: { [mode.own.path]: { ...tasselliCeremonies[mode.own.path]!, allow: () => true } } });
+    const { op, calls } = setup({}, { table, ...checked });
+    const answer = await op(mode.own.path, mode.own.body);
+    assert.deepEqual([answer.status, answer.body.code], [409, 'Bff.ChallengeExpired'], mode.held);
+    assert.deepEqual(calls(), [], mode.held);
+  }
+});
+
+test('a replayed step-up completion still answers from its receipt after the challenge it spent', async () => {
+  for (const mode of stepUpModes) {
+    const { op, withContext, calls } = setup(
+      {
+        [mode.upstreamBegin]: [mode.beginAnswer()],
+        [mode.own.upstream]: [tasselliSuccessResponse({ proof: `proof-${mode.held}`, assurance: 'multiFactor', expiresAt: in5() })],
+        'GET /auth/identity/state': [stateAnswer(), stateAnswer()],
+      },
+      { table: ceremonyTable() },
+    );
+    await withContext(signedIn);
+    await op(mode.begin);
+    assert.strictEqual((await op(mode.own.path, mode.own.body, { requestId: 'browser-request-0502' })).status, 200);
+    const replay = await op(mode.own.path, mode.own.body, { requestId: 'browser-request-0502' });
+    assert.strictEqual(replay.status, 200, `${mode.held}: the replay answers`);
+    assert.deepEqual(calls(), [mode.upstreamBegin, mode.own.upstream, 'GET /auth/identity/state', 'GET /auth/identity/state'], `${mode.held}: the completion is sent once`);
+  }
+});
