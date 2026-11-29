@@ -386,7 +386,9 @@ ceremonyTable({
 2. **Callback.** On success the begin's spent correlation, nonce and intent cookies leave; bridge cookies the
    callback itself set stay with the flow. The flow waits in phase `returned` for `oidc.continuationLifetimeMs`
    (15 minutes by default, at most an hour; the backend's own lifetime still applies), and the return page reads
-   `oidc: { provider, purpose, outcome: 'completed', next: 'resume' }`. A failed callback behaves as for any flow.
+   `oidc: { provider, purpose, outcome: 'completed', next: 'resume' }`. A failed callback behaves as for any flow. Once
+   the flow came back, any further callback (forged or replayed) reaches no backend and changes neither the outcome
+   nor `flowError`.
 3. **Resume.** `oidcResume({ path, field?, fields?, envelope? })` sends `{ [field]: continuation, requestId }` (the
    request id is kept across a lost answer, as a login step's). A `signedIn` or `secondFactorRequired` answer goes
    through the session like a login step and ends the flow. Any other answer passes only `status` (a lower-case name)

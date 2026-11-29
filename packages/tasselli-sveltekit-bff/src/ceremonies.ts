@@ -1356,15 +1356,20 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return async (event) => {
       try {
         return await layer.withContext(event, async (context) => {
+          // Only a flow still at its provider takes a callback. A bridge flow that already came back (phase `returned`
+          // or `registration`) has spent its correlation: a callback now is forged or replayed, reaches no backend and
+          // changes neither its outcome nor flowError.
+          const waiting = context.pending?.kind === 'oidc' && context.pending.phase !== undefined && context.pending.phase !== 'provider';
+          const atProvider = context.pending?.kind === 'oidc' && context.pending.provider === provider && !waiting;
           // The page of the flow this callback belongs to; any other callback lands on the configured one.
-          const back = context.pending?.kind === 'oidc' && context.pending.provider === provider ? flowReturn(context.pending) : returnPath;
-          const purpose = context.pending?.kind === 'oidc' && context.pending.provider === provider ? (context.pending.purpose as OidcPurpose | undefined) : undefined;
+          const back = atProvider ? flowReturn(context.pending) : returnPath;
+          const purpose = atProvider ? (context.pending!.purpose as OidcPurpose | undefined) : undefined;
           const settle = (outcome: OidcOutcome['outcome'], code?: string) => {
             context.oidcOutcome = { provider, ...(purpose ? { purpose } : {}), outcome, ...(code ? { code } : {}), expiresAt: Date.now() + 5 * 60_000 };
           };
           try {
             const pending = context.pending;
-            if (pending?.kind !== 'oidc' || pending.provider !== provider) throw new AppError('Bff.FlowExpired', 409);
+            if (!atProvider || pending?.kind !== 'oidc') throw new AppError('Bff.FlowExpired', 409);
             const method = event.request.method;
             let request: UpstreamOptions;
             if (method === 'GET') {
@@ -1425,7 +1430,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
             // Without its flow nothing was sent and nothing ended: no outcome, so a forged callback cannot show one.
             if (purpose !== undefined) settle('rejected', code);
             // The login page reads flowError; a link or a reauthentication reports through its own outcome only.
-            if (purpose === undefined || purpose === 'login') context.flowError = code;
+            if (!waiting && (purpose === undefined || purpose === 'login')) context.flowError = code;
           }
           return redirect(back);
         });

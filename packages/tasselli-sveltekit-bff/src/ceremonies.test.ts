@@ -1899,3 +1899,24 @@ test('a signed-in bridge sends the held step-up proof with its prepare call and 
   assert.isNull(start.headers.get('x-tasselli-step-up'), 'the begin spends no proof');
   assert.deepEqual(await json(start), { token: bridgeContinuation });
 });
+
+test('a forged callback after a bridge flow came back reaches no backend and keeps its outcome and flowError', async () => {
+  const { op, send, ceremonies, calls, withContext } = setup(
+    {
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /identity/oidc/google/prepare': [Response.json({ continuation: bridgeContinuation })],
+      'POST /identity/oidc/google/begin': [bridgeBegin()],
+      'GET /auth/oidc/callback/google': [bridgeCallback()],
+    },
+    { table: bridgeTable() },
+  );
+  await op('/oidc/google/begin');
+  await send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google?code=c&state=y' });
+  const callbacks = () => calls().filter((line) => line === 'GET /auth/oidc/callback/google').length;
+  assert.strictEqual(callbacks(), 1);
+  const forged = await send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google?code=forged&state=z' });
+  assert.strictEqual(forged.status, 303);
+  assert.strictEqual(callbacks(), 1, 'the forged code is never sent');
+  const held = await withContext((context) => structuredClone({ outcome: context.oidcOutcome, flowError: context.flowError, phase: context.pending?.phase }));
+  assert.deepEqual([held.outcome?.outcome, held.outcome?.next, held.flowError, held.phase], ['completed', 'resume', undefined, 'returned']);
+});
