@@ -3,6 +3,16 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## Unreleased
+
+- `/elevation`: `stepUpWrite(..., { keepInvalidElevationProof: true })` preserves a definitive 400
+  `Authentication.InvalidProof` from its `/elevate` exchange and drops the held proof and local window timestamp.
+- `/ceremonies`, `AuthFlow`: an anonymous cancel is scoped to the pending login and its browser binding.
+  **Migration:** send `{ flow: state.flow }` from the state shown by the page. Preserve `flow` in custom state
+  projections. Anonymous bodyless and `{}` cancels now leave the pending flow intact. A stale scope or a scope sent
+  under session credentials returns 200 with `{ state: null }`. Existing signed-in session and binding scopes work
+  as before.
+
 ## 0.2.0 (unreleased)
 
 
@@ -350,9 +360,7 @@ Migration note: a product that calls `/cancel` itself with `{ "session" }` adds 
 before its begin (`{ session, binding }`); a session-only body is now refused with 400 `Bff.InvalidInput` and drops
 nothing. A product that shapes the state keeps `binding` in it. A product second-factor entry with `continuation`
 adds `factor: 'totp' | 'recovery' | 'passkey'`, and a product that refused an unoffered method with its own code maps
-`Bff.MethodNotOffered`. `AuthFlow`'s cancel stays unscoped: before anyone is signed in, a stale anonymous tab's Cancel
-still ends a pending login or OIDC flow another tab of the same browser started, until the Kit has an owner for the
-pending flow. A product that reads `/api/state` with its own fetch treats a 502 whose body has `status:
+`Bff.MethodNotOffered`. A product that reads `/api/state` with its own fetch treats a 502 whose body has `status:
 'unavailable'` as the refused state (keep its `csrf`), or uses `client.state()`. A backend that sends `x-resolved-locale`
 without `x-resolved-timezone`, or the reverse, now gets 502 `Bff.InvalidBackendResponse` on every call: send both
 (Tasselli 0.29 does) or neither. An `extraHeaders` hook that set `If-None-Match`, `If-Match`, `If-Modified-Since`,

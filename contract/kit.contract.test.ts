@@ -346,6 +346,17 @@ test('a step-up write needs a proof; a held proof opens the window, survives a r
   const state = await b.state();
   assert.ok(state.identity.session.elevation, 'the state reports the window');
 
+  // The host treats the proof that opened the live window as idempotent. A different proof is refused.
+  await b.within(async (event, context) => {
+    b.bff.elevation.holdProof(context, { proof: 'unissued-contract-proof' }, event);
+  });
+  const refusedElevation = await failure(b.within((event, context) => b.bff.elevation.stepUpWrite(event, context, '/contract/orders/approve', {}, { keepInvalidElevationProof: true })));
+  assert.deepEqual([refusedElevation.code, refusedElevation.status, refusedElevation.source], ['Authentication.InvalidProof', 400, 'backend']);
+  assert.equal(b.exchanges.at(-1), 'POST /auth/session/browser/elevate 400 Authentication.InvalidProof');
+  assert.isUndefined((await b.context()).stepUp);
+  assert.isUndefined((await b.context()).elevatedUntil);
+  assert.ok((await b.state()).identity.session.elevation, 'the host still owns the valid window');
+
   // The window covers the next write on a route that takes it, without a proof.
   const again = await b.within((event, context) => b.bff.elevation.stepUpWrite<{ value: { approved: boolean } }>(event, context, '/contract/orders/approve', {}, { method: 'POST' }));
   assert.deepEqual(again.data.value, { approved: true });
@@ -555,7 +566,12 @@ test('a forged state is refused by the real host without ending the flow; a deni
   // The provider's refusal spent the state at the host: the code that follows is refused as well.
   await other.send(other.bff.oidcCallback('stub'), { url: refused.url.href });
   assert.equal((await other.state()).flowError, 'Authentication.ExternalRejected');
-  const cancelled = await other.send(other.bff.cancel, { method: 'POST', url: `${publicOrigin}/api/cancel`, headers: { origin: publicOrigin, 'sec-fetch-site': 'same-origin', 'x-app-csrf': other.csrf()! } });
+  const flow = (await other.state()).flow;
+  const cancel = (body: object) => other.send(other.bff.cancel, { method: 'POST', url: `${publicOrigin}/api/cancel`, headers: { origin: publicOrigin, 'sec-fetch-site': 'same-origin', 'x-app-csrf': other.csrf()!, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  assert.match(flow, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal((await cancel({})).status, 200);
+  assert.equal((await other.context()).pending?.kind, 'oidc');
+  const cancelled = await cancel({ flow });
   assert.equal(cancelled.status, 200);
   const context = await other.context();
   assert.isUndefined(context.pending);

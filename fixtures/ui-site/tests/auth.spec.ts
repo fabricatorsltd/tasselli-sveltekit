@@ -30,6 +30,22 @@ test('a password login with an authenticator code as the second step, by keyboar
   expect(await page.evaluate(() => document.body.innerHTML.includes('correct horse'))).toBe(false);
 });
 
+test('cancel from a stale second-factor screen sends only the flow that screen shows', async ({ page }) => {
+  const pending = { status: 'second-factor-required', methods: ['totp'], expiresAt: Date.now() + 300_000, csrf: 'csrf-2', flow: 'shown-flow' };
+  const seen = await bff(page, {
+    'GET /state': { body: anonymous() },
+    'POST /login/password': { body: { state: pending } },
+    'POST /cancel': { body: { state: null } },
+  });
+  await page.goto('/ceremonies.html?scene=auth');
+  await page.getByLabel('Username or email').fill('ada');
+  await page.getByLabel('Password').fill('correct horse');
+  await page.getByLabel('Password').press('Enter');
+  await page.getByRole('button', { name: 'Cancel sign-in' }).press('Enter');
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeFocused();
+  expect(seen.filter((call) => call.path === '/cancel').map((call) => call.body)).toEqual([{ flow: 'shown-flow' }]);
+});
+
 test('a pasted password longer than 128 characters reaches the BFF whole', async ({ page }) => {
   const seen = await bff(page, {
     'GET /state': { body: anonymous() },

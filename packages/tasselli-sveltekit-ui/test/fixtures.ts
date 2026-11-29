@@ -17,7 +17,7 @@ export function identity(overrides: Partial<CeremonyIdentity> = {}): CeremonyIde
 }
 
 export const authenticated = (overrides: Partial<CeremonyIdentity> = {}, csrf = 'csrf-1', binding: string | null = 'binding-1'): CeremonyAuthState => ({ status: 'authenticated', identity: identity(overrides), csrf, ...(binding === null ? {} : { binding }) });
-export const anonymous = (extra: { flowError?: string; sessionError?: string } = {}, csrf = 'csrf-1'): CeremonyAuthState => ({ status: 'anonymous', csrf, ...extra });
+export const anonymous = (extra: { flowError?: string; sessionError?: string; flow?: string } = {}, csrf = 'csrf-1'): CeremonyAuthState => ({ status: 'anonymous', csrf, ...extra });
 export const secondFactor = (methods: string[] = ['totp', 'recovery'], expiresAt = Date.now() + 5 * 60_000): CeremonyAuthState => ({ status: 'second-factor-required', methods, expiresAt, csrf: 'csrf-2' });
 
 export type Handler = (body: unknown, attempt: number) => CeremonyAnswer | Promise<CeremonyAnswer>;

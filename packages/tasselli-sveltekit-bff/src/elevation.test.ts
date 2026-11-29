@@ -376,6 +376,49 @@ test('keepInvalidProof passes the definitive refusal of a proof sent in the head
   }
 });
 
+test('only the elevation opt-in keeps a definitive exchange refusal and drops the local window', async () => {
+  for (const status of [400, 409]) {
+    for (const keepInvalidElevationProof of [true, false]) {
+      const { steps, run, calls } = setup({
+        [elevatePath]: [tasselliErrorResponse('Authentication.InvalidProof', { status })],
+        'POST /settings': [tasselliErrorResponse('Authentication.StepUpRequired', { status: 401 })],
+      });
+      const keeps = status === 400 && keepInvalidElevationProof;
+      const until = Date.now() + 60_000;
+      await run(async (context, event) => {
+        signedIn(context, 'proof-1');
+        context.elevatedUntil = until;
+        const error = await rejected(steps.stepUpWrite(event, context, '/settings', {}, { keepInvalidElevationProof, returnView: '/security' }));
+        assert.deepEqual([error.code, error.status, error.source], keeps ? ['Authentication.InvalidProof', 400, 'backend'] : ['Bff.StepUpRequired', 409, 'bff']);
+        assert.isUndefined(context.stepUp);
+        assert.strictEqual(context.elevatedUntil, keeps ? undefined : until);
+        assert.strictEqual(context.authReturn, '/security');
+      });
+      assert.deepEqual(calls(), [elevatePath]);
+      await run(async (context, event) => {
+        assert.isUndefined(context.stepUp);
+        assert.strictEqual(context.elevatedUntil, keeps ? undefined : until);
+        await rejected(steps.stepUpWrite(event, context, '/settings', {}, { keepInvalidElevationProof }));
+      });
+      assert.deepEqual(calls(), [elevatePath, 'POST /settings']);
+    }
+  }
+});
+
+test('the elevation opt-in leaves header proofs and post-exchange refusals under their existing policy', async () => {
+  const refusal = () => tasselliErrorResponse('Authentication.InvalidProof', { status: 400 });
+  for (const fresh of [true, false]) {
+    const { steps, run, calls } = setup({ [elevatePath]: [window()], 'POST /settings': [refusal()] });
+    await run(async (context, event) => {
+      signedIn(context, 'proof-1');
+      const error = await rejected(steps.stepUpWrite(event, context, '/settings', {}, { fresh, keepInvalidElevationProof: true }));
+      assert.deepEqual([error.code, error.status], ['Bff.StepUpRequired', 409]);
+      assert.isUndefined(context.stepUp);
+    });
+    assert.deepEqual(calls(), fresh ? ['POST /settings'] : [elevatePath, 'POST /settings']);
+  }
+});
+
 test('proofHeader sends a held proof in its header and opens no window; the header is renamable', async () => {
   const { steps, run, calls, requests } = setup({ 'POST /settings': [ok(), ok()] }, { strategy: proofHeader({ header: 'X-Acme-Proof' }) });
   await run(async (context, event) => {

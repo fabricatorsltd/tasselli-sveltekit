@@ -74,29 +74,27 @@ export const POST = bff.oidcCallback('google'); // Apple's form_post
 
 `operation(path)` throws `TypeError` for a path the table does not hold.
 
-`cancel` (POST) drops what the context holds for a flow under way: the pending login or OIDC flow with its bridge
-cookies, an enrollment challenge, the step-up proof and `flowError`, and answers `{ state }`. The context is shared by
-the browser's tabs, so a page that began the work names its owner to scope the cancel:
+`cancel` (POST) answers `{ state }`. A signed-in page scopes it with
 `{ "session": "<identity.session.id>", "binding": "<state binding>" }`, both from the state it held before its begin.
-It drops anything only while the state names that session and that binding. Under another session, another binding (a
-new backend binding under the same session holds work the page never began) or none, it answers 200 with the current
-state and drops nothing; so does a state read that fails (`unavailable`). An empty body or `{}` cancels whatever is
-held, as a login screen does before anyone is signed in. Any other body answers 400 `Bff.InvalidInput` (415
-`Bff.JsonRequired` when it is not JSON) and drops nothing: a `session` without its `binding` (the earlier
-session-only form is refused), a `binding` without a `session`, a binding that is not 43 base64url characters, or
-another member. The scoped cancel reads the state once more to check the owner. `SecurityPanel` sends both.
+The BFF checks the current state before dropping pending login or OIDC state and its bridge cookies, enrollment,
+step-up proof and login bookkeeping. If the session or binding differs, or the state is unavailable, the reply
+carries the current state and the cancel drops nothing. `SecurityPanel` sends both members.
 
-An unscoped cancel has no owner to check, and `AuthFlow`'s "Cancel sign-in" and "Start over" send one. Before anyone
-is signed in there is no session to scope to, and a login start does not rotate the context: a stale anonymous tab
-that presses Cancel ends the pending login, OIDC bridge flow (with its cookies), held challenge or step-up proof that
-another tab of the same browser started. It is the same browser and the same person, with no effect across people;
-the other tab starts its sign-in again. Fencing it needs an owner for the pending flow (an opaque flow id issued with
-the pending state, as `binding` is for a signed-in one, and a `{ flow }` cancel scope); the Kit does not have one
-yet.
+`AuthFlow` sends `{ "flow": "<state flow>" }` for the second-factor or OIDC login it is showing. A live pending
+anonymous login under a session strategy with a binding exposes its opaque `flow` in ceremony state. The scope is
+specific to the browser context, current binding and pending flow. A successful cancel clears that flow and only
+its associated challenge, login step and OIDC bridge state. It answers anonymous state. A stale or foreign flow,
+or a context holding session credentials, answers 200 with `{ "state": null }` without a backend request.
+
+Bodyless and `{}` still work for legacy signed-in callers. In an anonymous context they return current state
+without cancelling. Present an existing flow with its scope. If the state has no flow (for example, an already
+expired or pre-upgrade flow), `AuthFlow` returns to login locally. Preserve `flow` in a custom state projection.
+An invalid scope (including a mixed scope, extra fields, or a `session` without `binding`) answers 400
+`Bff.InvalidInput`. A nonempty body with another media type answers 415 `Bff.JsonRequired`.
 
 ## The state
 
-`getState` answers the [session state](session.md#the-authentication-state) with two members:
+`getState` answers the [session state](session.md#the-authentication-state) with these additional members:
 
 - `csrf`: the synchronizer token, sent back as `X-App-CSRF` on every write. It is derived from the browser id and
   never stored ([the context store](session.md#the-context-store)): a new browser that reads the state gets the
@@ -104,6 +102,7 @@ yet.
   the token; the answer of that operation carries the new one.
 - `flowError`: the code of a flow that failed outside an operation (an OIDC callback), until the next login step,
   OIDC begin or `cancel`.
+- `flow` (pending anonymous login only): the opaque scope for the flow shown by this state.
 - `binding` (signed in only): an opaque value of the backend binding, an HMAC under the context's own key. Two reads
   give the same value while the binding stays, and another after a sign-in or a new client binding. It grants nothing;
   a page names it with its session to scope `cancel`.

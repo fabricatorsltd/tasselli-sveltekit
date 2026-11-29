@@ -75,7 +75,7 @@ export interface KitContext<Product = unknown> {
   freshProof?: number;
   loginRetry?: Record<string, unknown> & { expiresAt: number };
   /** The backend request id of the login step in progress, kept while the same step is repeated, and the digest of the body it last went out with. */
-  loginStep?: { key: string; requestId: string; expiresAt: number; digest?: string };
+  loginStep?: { key: string; requestId: string; expiresAt: number; digest?: string; cancelNonce?: string };
   /** Random key of the digests the context keeps of request bodies (receipts, login steps); renewed on rotation. */
   requestSalt?: string;
   refreshRetry?: string;
@@ -100,7 +100,7 @@ export interface KitContext<Product = unknown> {
    */
   heldProduct?: Product;
   /** How the last OIDC callback ended, until the return page reads it (at most 5 minutes). */
-  oidcOutcome?: { provider: string; purpose?: string; outcome: string; code?: string; next?: string; expiresAt: number };
+  oidcOutcome?: { provider: string; purpose?: string; outcome: string; code?: string; next?: string; expiresAt: number; cancelNonce?: string };
   product: Product;
 }
 

@@ -597,19 +597,25 @@ test('AccountNotLinked reaches the browser with the registration handle', async 
   assert.deepEqual(answer.body.params, { registration: 'h'.repeat(43), registrationExpiresAt: '2026-11-23T10:10:00+00:00' });
 });
 
-test('cancel needs an admitted write and drops the flow in progress', async () => {
+test('cancel needs an admitted write and drops only the named flow', async () => {
   const { send, ceremonies, csrf, withContext, state } = setup({});
   await state();
   await withContext((context) => {
-    context.pending = { kind: 'second-factor', continuation: 'c', methods: ['totp'], expiresAt: Date.now() + 60_000 };
+    context.cookies[`${prefix}client`] = { value: 'bound', path: '/' };
+    context.pending = { kind: 'second-factor', continuation: 'c', methods: ['totp'], cancelNonce: 'own-flow', expiresAt: Date.now() + 60_000 };
     context.enrollment = { kind: 'step-up-totp', challengeId: 'x', expiresAt: Date.now() + 60_000 };
     context.flowError = 'Bff.FlowExpired';
   });
-  const refused = await send(ceremonies.cancel, { method: 'POST', headers: { origin: 'https://evil.example', 'x-app-csrf': csrf()! } });
-  assert.strictEqual(refused.status, 403);
-  const answer = await send(ceremonies.cancel, { method: 'POST', headers: { origin: 'https://app.example', 'x-app-csrf': csrf()! } });
+  const flow = (await state()).flow;
+  const cancel = (origin: string) => send(ceremonies.cancel, {
+    method: 'POST',
+    headers: { origin, 'x-app-csrf': csrf()!, 'content-type': 'application/json' },
+    body: JSON.stringify({ flow }),
+  });
+  assert.strictEqual((await cancel('https://evil.example')).status, 403);
+  const answer = await cancel('https://app.example');
   assert.strictEqual((await answer.json()).state.status, 'anonymous');
-  assert.deepEqual(await withContext((context) => [context.pending, context.enrollment, context.flowError]), [undefined, undefined, undefined]);
+  assert.deepEqual(await withContext((context) => [context.pending, context.enrollment?.kind, context.flowError]), [undefined, 'step-up-totp', 'Bff.FlowExpired']);
 });
 
 test('sign-out ends the session and rotates the token', async () => {
@@ -809,12 +815,13 @@ test('an OIDC begin for a signed-in person sends a held proof in the header', as
 });
 
 test('navigate after cancel goes to the return page', async () => {
-  const { op, send, ceremonies, csrf } = setup({
+  const { op, send, ceremonies, csrf, state } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],
     'POST /auth/oidc/google/begin': [Response.json({ authorizationUrl: authorizeUrl })],
   });
   await op('/oidc/google/begin');
-  await send(ceremonies.cancel, { method: 'POST', headers: { origin: 'https://app.example', 'x-app-csrf': csrf()! } });
+  const flow = (await state()).flow;
+  await send(ceremonies.cancel, { method: 'POST', headers: { origin: 'https://app.example', 'x-app-csrf': csrf()!, 'content-type': 'application/json' }, body: JSON.stringify({ flow }) });
   const after = await send(ceremonies.navigate, {});
   assert.deepEqual([after.status, after.headers.get('location')], [303, '/login/oidc']);
 });
@@ -1734,6 +1741,63 @@ test('a product begin/complete pair holds its challenge server-side, spends it o
   assert.isUndefined(await withContext((context) => context.enrollment));
 });
 
+test('anonymous cancel requires the live flow of this context and binding, and drops only its own records', async () => {
+  const browser = () => setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/identity/login/browser/password': [tasselliSuccessResponse(tasselliLoginSecondFactor()), tasselliSuccessResponse(tasselliLoginSecondFactor())],
+  });
+  const first = browser();
+  const second = browser();
+  const start = async (b: typeof first) => (await b.op('/login/password', { login: 'a@b.c', password: 'secret' })).body.state.flow as string;
+  const cancel = (b: typeof first, body?: unknown) =>
+    b.send(b.ceremonies.cancel, { method: 'POST', url: 'https://app.example/api/cancel', headers: {
+      origin: 'https://app.example', 'x-app-csrf': b.csrf()!, 'content-type': 'application/json',
+    }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const stale = await start(first);
+  const current = await start(first);
+  const foreign = await start(second);
+  assert.match(current, /^[A-Za-z0-9_-]{43}$/);
+  assert.notStrictEqual(current, stale);
+  assert.notStrictEqual(current, foreign);
+  const held = () => first.withContext((context) => context.pending?.kind);
+  const beforeCancel = first.calls().length;
+
+  for (const body of [undefined, {}, { flow: stale }, { flow: foreign }]) {
+    assert.strictEqual((await cancel(first, body)).status, 200);
+    assert.strictEqual(await held(), 'second-factor');
+  }
+  for (const body of [{ flow: '' }, { flow: current, binding: current }]) {
+    assert.strictEqual((await cancel(first, body)).status, 400);
+    assert.strictEqual(await held(), 'second-factor');
+  }
+
+  await first.withContext((context) => {
+    context.cookies[`${prefix}refresh`] = { value: 'refresh', path: '/' };
+  });
+  assert.deepEqual(await (await cancel(first, { flow: current })).json(), { state: null });
+  assert.strictEqual(await held(), 'second-factor');
+  await first.withContext((context) => {
+    delete context.cookies[`${prefix}refresh`];
+    context.bindingId = 'another-binding';
+  });
+  assert.deepEqual(await (await cancel(first, { flow: current })).json(), { state: null });
+  assert.strictEqual(await held(), 'second-factor');
+  const rebound = (await first.state()).flow;
+  assert.notStrictEqual(rebound, current);
+
+  await first.withContext((context) => {
+    const expiresAt = Date.now() + 60_000;
+    context.enrollment = { kind: 'second-factor-passkey', expiresAt, cancelNonce: context.pending!.cancelNonce };
+    context.loginStep = { key: 'step', requestId: 'request', expiresAt, cancelNonce: context.pending!.cancelNonce as string };
+    context.stepUp = { token: 'proof', expiresAt, binding: null };
+  });
+  assert.strictEqual((await (await cancel(first, { flow: rebound })).json()).state.status, 'anonymous');
+  assert.deepEqual(await first.withContext((context) => [context.pending, context.enrollment, context.loginStep, context.stepUp?.token]), [undefined, undefined, undefined, 'proof']);
+  assert.deepEqual(await (await cancel(first, { flow: rebound })).json(), { state: null });
+  assert.strictEqual(first.calls().length, beforeCancel);
+  assert.strictEqual(await second.withContext((context) => context.pending?.kind), 'second-factor');
+});
+
 test('a cancel scoped to a session drops nothing under another session or none, and drops everything under its own', async () => {
   const current = '8f0c1e2a-0000-4000-8000-000000000001';
   const stale = '8f0c1e2a-0000-4000-8000-000000000002';
@@ -1996,11 +2060,17 @@ test('a denied consent or a state mismatch keeps the flow for a retry or a cance
   await send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google?code=c&state=forged' });
   assert.strictEqual((await state()).flowError, 'Authentication.ExternalRejected');
   assert.include(await withContext((context) => Object.keys(context.cookies)), '__Host-tasselli.oidc.g1', 'a request anyone can send does not end the flow');
-  await send(ceremonies.cancel, { method: 'POST', url: 'https://app.example/api/cancel', headers: { origin: 'https://app.example', 'x-app-csrf': csrf()! } });
-  assert.deepEqual(await withContext((context) => [context.pending, Object.keys(context.cookies).filter((name) => !name.startsWith(prefix))]), [undefined, []]);
+  const flow = (await state()).flow;
+  await withContext((context) => {
+    context.cookies['__Host-tasselli.oidc.other'] = { value: 'another bridge cookie', path: '/' };
+    context.oidcOutcome = { provider: 'google', purpose: 'login', outcome: 'rejected', expiresAt: Date.now() + 60_000, cancelNonce: context.pending!.cancelNonce as string };
+  });
+  await send(ceremonies.cancel, { method: 'POST', url: 'https://app.example/api/cancel', headers: { origin: 'https://app.example', 'x-app-csrf': csrf()!, 'content-type': 'application/json' }, body: JSON.stringify({ flow }) });
+  assert.deepEqual(await withContext((context) => [context.oidcOutcome, context.flowError, Boolean(context.cookies['__Host-tasselli.oidc.other'])]), [undefined, undefined, true]);
+  assert.deepEqual(await withContext((context) => [context.pending, Object.keys(context.cookies).filter((name) => name !== `${prefix}client` && name !== '__Host-tasselli.oidc.other')]), [undefined, []]);
   await op('/oidc/google/begin');
   await withContext((context) => void (context.pending!.expiresAt = Date.now() - 1));
-  assert.deepEqual(await withContext((context) => [context.pending, Object.keys(context.cookies).filter((name) => !name.startsWith(prefix))]), [undefined, []]);
+  assert.deepEqual(await withContext((context) => [context.pending, Object.keys(context.cookies).filter((name) => name !== `${prefix}client` && name !== '__Host-tasselli.oidc.other')]), [undefined, []]);
 });
 
 test('an oidc-begin entry may return to its own page: a link started in the settings comes back there', async () => {
@@ -2050,10 +2120,11 @@ test('flow tracking follows a configured cookie set', async () => {
     headers.append('set-cookie', tasselliCookie('__Host-app-bridge.one', 'b', { maxAge: 300 }));
     return new Response(JSON.stringify({ authorizationUrl: authorizeUrl }), { headers });
   };
-  const { op, withContext, send, ceremonies, csrf } = setup({ 'GET /auth/session/browser/context': [contextAnswer()], 'POST /auth/oidc/google/begin': [begin()] }, { strategy });
+  const { op, withContext, send, ceremonies, csrf, state } = setup({ 'GET /auth/session/browser/context': [contextAnswer()], 'POST /auth/oidc/google/begin': [begin()] }, { strategy });
   await op('/oidc/google/begin');
+  const flow = (await state()).flow;
   assert.deepEqual(await withContext((context) => context.pending?.cookies), ['__Host-app-bridge.one']);
-  await send(ceremonies.cancel, { method: 'POST', url: 'https://app.example/api/cancel', headers: { origin: 'https://app.example', 'x-app-csrf': csrf()! } });
+  await send(ceremonies.cancel, { method: 'POST', url: 'https://app.example/api/cancel', headers: { origin: 'https://app.example', 'x-app-csrf': csrf()!, 'content-type': 'application/json' }, body: JSON.stringify({ flow }) });
   assert.notInclude(await withContext((context) => Object.keys(context.cookies)), '__Host-app-bridge.one');
 });
 
@@ -2305,7 +2376,7 @@ test('bridge cookies the prepare answer sets belong to the flow and leave with i
     headers.append('set-cookie', tasselliCookie('__Host-tasselli.oidc.p1', 'intent', { maxAge: 300 }));
     return new Response(JSON.stringify({ continuation: bridgeContinuation }), { headers });
   };
-  const { op, send, ceremonies, withContext, csrf } = setup(
+  const { op, send, ceremonies, withContext, csrf, state } = setup(
     {
       'GET /auth/session/browser/context': [contextAnswer()],
       'POST /identity/oidc/google/prepare': [prepared()],
@@ -2315,8 +2386,9 @@ test('bridge cookies the prepare answer sets belong to the flow and leave with i
     { table: bridgeTable() },
   );
   await op('/oidc/google/begin');
+  const flow = (await state()).flow;
   assert.include(await withContext((context) => context.pending?.cookies as string[]), '__Host-tasselli.oidc.p1');
-  const cancelled = await send(ceremonies.cancel, { method: 'POST', url: 'https://app.example/api/cancel', headers: { origin: 'https://app.example', 'x-app-csrf': csrf()! } });
+  const cancelled = await send(ceremonies.cancel, { method: 'POST', url: 'https://app.example/api/cancel', headers: { origin: 'https://app.example', 'x-app-csrf': csrf()!, 'content-type': 'application/json' }, body: JSON.stringify({ flow }) });
   assert.strictEqual(cancelled.status, 200);
   assert.notInclude(await withContext((context) => Object.keys(context.cookies)), '__Host-tasselli.oidc.p1', 'cancel took it with the flow');
 });

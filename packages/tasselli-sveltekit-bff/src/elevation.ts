@@ -73,6 +73,8 @@ export interface StepUpWriteOptions {
    * refused elevate, a write without a held proof and every other refusal still answer 409 `Bff.StepUpRequired`.
    */
   keepInvalidProof?: boolean;
+  /** Keeps a definitive backend 400 InvalidProof from the elevation exchange, after dropping the proof and local window. */
+  keepInvalidElevationProof?: boolean;
 }
 
 export interface Elevation<Product> {
@@ -158,6 +160,7 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
     }
     let proof: string | undefined;
     let elevated = false;
+    let refusedElevationProof = false;
     try {
       if (live && (fresh || !strategy.opensWindow || (context.freshProof ?? 0) > now)) proof = live.token;
       else if (live) {
@@ -170,6 +173,8 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
           // still unspent and goes in the header instead.
           if (error instanceof AppError && (error.code === 'Authentication.ElevationUnavailable' || error.status === 429)) proof = live.token;
           else {
+            refusedElevationProof = write.keepInvalidElevationProof === true && error instanceof AppError &&
+              error.source === 'backend' && error.status === 400 && error.code === 'Authentication.InvalidProof';
             if (error instanceof AppError && error.code === 'Authentication.SessionRestricted') {
               if (context.stepUp?.token === live.token) context.stepUp.used = false;
             } else if (error instanceof AppError && error.status === 400 && error.code !== 'Authentication.InvalidProof') {
@@ -201,6 +206,7 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
         context.freshProof = Date.now() + 5 * 60_000;
       }
       delete context.stepUp;
+      if (refusedElevationProof) delete context.elevatedUntil;
       if (write.returnView !== undefined) {
         if (!options.returnTarget) throw new TypeError('returnView needs a returnTarget in createElevation.');
         const target = options.returnTarget(write.returnView);
@@ -210,7 +216,7 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
         }
       }
       await checkpoint(event, context);
-      if (write.keepInvalidProof === true && proof !== undefined && error.source === 'backend' && error.status === 400 && error.code === 'Authentication.InvalidProof') throw error;
+      if (refusedElevationProof || (write.keepInvalidProof === true && proof !== undefined && error.source === 'backend' && error.status === 400 && error.code === 'Authentication.InvalidProof')) throw error;
       throw new AppError('Bff.StepUpRequired', 409);
     }
   }

@@ -817,7 +817,7 @@ export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable
  * A signed-in state also names its backend binding with `binding`, an opaque value that changes whenever the binding
  * does (a sign-in, a new client binding); a page names it with its session to scope a `cancel`.
  */
-export type CeremonyState<State = unknown> = SessionState<State> & { csrf: string; flowError?: string; oidc?: OidcOutcome; binding?: string };
+export type CeremonyState<State = unknown> = SessionState<State> & { csrf: string; flowError?: string; oidc?: OidcOutcome; binding?: string; flow?: string };
 
 /** The JSON answer of an operation. */
 export interface CeremonyAnswer<State = unknown> {
@@ -869,7 +869,7 @@ export interface Ceremonies {
   navigate: RequestHandler;
   /** GET and POST (form_post): forwards the provider callback, then 303 to the OIDC return path. */
   oidcCallback(provider: string): RequestHandler;
-  /** POST: drops the flow in progress (`pending`, `enrollment`, `stepUp`, `loginRetry`, `loginStep`, `flowError`). */
+  /** POST: cancels a pending anonymous flow or the held work of a signed-in session. */
   cancel: RequestHandler;
 }
 
@@ -1009,10 +1009,8 @@ function projected(value: CeremonyEntry, answer: unknown): unknown {
 
 const bindingTokenPattern = /^[A-Za-z0-9_-]{43}$/;
 
-// What a cancel is scoped to: nothing for an empty body or `{}`; otherwise the session (the lowercase Guid) and the
-// state's binding the page saw, both required. Any other body, a session without its binding included, is refused
-// before anything is dropped.
-async function cancelScope(request: Request): Promise<{ session?: string; binding?: string }> {
+// An empty scope is the legacy signed-in form. A flow scope and a session/binding scope are mutually exclusive.
+async function cancelScope(request: Request): Promise<{ session?: string; binding?: string; flow?: string }> {
   const raw = await readLimited(request, bodyLimit);
   if (raw === '') return {};
   const type = (request.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
@@ -1023,7 +1021,12 @@ async function cancelScope(request: Request): Promise<{ session?: string; bindin
   } catch {
     badInput();
   }
-  if (!isObject(parsed) || Object.keys(parsed).some((name) => name !== 'session' && name !== 'binding')) badInput();
+  if (!isObject(parsed)) badInput();
+  if ('flow' in parsed) {
+    if (Object.keys(parsed).length !== 1 || typeof parsed.flow !== 'string' || !bindingTokenPattern.test(parsed.flow)) badInput();
+    return { flow: parsed.flow };
+  }
+  if (Object.keys(parsed).some((name) => name !== 'session' && name !== 'binding')) badInput();
   if (parsed.session === undefined) {
     if (parsed.binding !== undefined) badInput();
     return {};
@@ -1111,7 +1114,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   async function readState(event: RequestEvent, context: KitContext<Product>): Promise<CeremonyState<State>> {
     const state = await session.readState(event, context);
     const binding = state.status === 'authenticated' ? await bindingToken(event, context) : undefined;
-    return { ...state, csrf: await layer.csrfToken(event, context), ...(context.flowError ? { flowError: context.flowError } : {}), ...(binding ? { binding } : {}) };
+    const flow = state.status === 'anonymous' || state.status === 'second-factor-required' ? await flowToken(event, context) : undefined;
+    return { ...state, csrf: await layer.csrfToken(event, context), ...(flow ? { flow } : {}), ...(context.flowError ? { flowError: context.flowError } : {}), ...(binding ? { binding } : {}) };
   }
 
   // The binding a signed-in page sees: keyed by the context's salt and kept apart from the receipts' binding digest,
@@ -1128,6 +1132,19 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   async function bindingDigest(event: RequestEvent, context: KitContext<Product>): Promise<string | undefined> {
     const binding = session.strategy.binding?.(event, context);
     return binding ? digestOf(context, binding) : undefined;
+  }
+
+  const hasSession = (event: RequestEvent, context: KitContext<Product>) => {
+    const facts = session.strategy.inspect(event, context);
+    return facts.refreshable || facts.accessExpiresAt !== null;
+  };
+
+  async function flowToken(event: RequestEvent, context: KitContext<Product>): Promise<string | undefined> {
+    const pending = context.pending;
+    if (hasSession(event, context) || !pending || pending.expiresAt <= Date.now() || typeof pending.cancelNonce !== 'string') return;
+    if (pending.kind !== 'second-factor' && (pending.kind !== 'oidc' || pending.purpose !== 'login')) return;
+    const binding = session.strategy.binding?.(event, context);
+    if (binding) return digestOf(context, `cancel-flow:${pending.cancelNonce}:${binding}`);
   }
 
   function continuationOf(context: KitContext<Product>): string {
@@ -1197,14 +1214,14 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   }
 
   // The held request id of the step, kept with the digest of the body it last went out with.
-  function stepRequestId(context: KitContext<Product>, key: string, digest: string): string {
+  function stepRequestId(context: KitContext<Product>, key: string, digest: string, cancelNonce: unknown): string {
     const held = context.loginStep;
     if (held?.key === key) {
       held.digest = digest;
       return held.requestId;
     }
     const requestId = randomToken();
-    context.loginStep = { key, requestId, digest, expiresAt: Date.now() + 5 * 60_000 };
+    context.loginStep = { key, requestId, digest, ...(typeof cancelNonce === 'string' ? { cancelNonce } : {}), expiresAt: Date.now() + 5 * 60_000 };
     return requestId;
   }
 
@@ -1300,6 +1317,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       navigation,
       cookies: flowCookies,
       purpose: value.purpose ?? 'login',
+      ...(value.access === 'anonymous' && (value.purpose ?? 'login') === 'login' ? { cancelNonce: randomToken() } : {}),
       ...(value.returnPath ? { returnPath: value.returnPath } : {}),
       ...(continuation === undefined ? {} : { continuation, phase: 'provider', binding: (await bindingDigest(event, context)) ?? null }),
       expiresAt: Date.now() + 5 * 60_000,
@@ -1335,7 +1353,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     // A repeat is the same body under the held id; an edited code under it is a new attempt that Tasselli checks.
     const repeat = value.requestId === 'step' && context.loginStep?.key === step && context.loginStep.digest === digest;
     if (value.requestId === 'once') body.requestId = randomToken();
-    else if (value.requestId === 'step') body.requestId = stepRequestId(context, step, digest);
+    else if (value.requestId === 'step') body.requestId = stepRequestId(context, step, digest, value.continuation ? context.pending?.cancelNonce : undefined);
     if (value.kind === 'login') delete context.flowError;
     // Stored before the send: a held request id or a spent challenge must survive a crash during the call.
     if (value.requestId || spendFirst) await layer.checkpoint(event, context);
@@ -1394,7 +1412,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         continuation = kept;
       }
       const binding = await bindingDigest(event, context);
-      context.enrollment = { kind: value.holds!, challengeId: challenge.challengeId, expiresAt, ...(continuation === undefined ? {} : { continuation }), ...(binding ? { binding } : {}) };
+      const cancelNonce = value.continuation ? context.pending?.cancelNonce : undefined;
+      context.enrollment = { kind: value.holds!, challengeId: challenge.challengeId, expiresAt, ...(typeof cancelNonce === 'string' ? { cancelNonce } : {}), ...(continuation === undefined ? {} : { continuation }), ...(binding ? { binding } : {}) };
       return projected(value, challenge);
     }
     if (value.proof) {
@@ -1571,7 +1590,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       if (outcome) {
         delete context.oidcOutcome;
         if (typeof outcome.expiresAt === 'number' && outcome.expiresAt > Date.now()) {
-          const { expiresAt: _expiresAt, ...shown } = outcome;
+          const { expiresAt: _expiresAt, cancelNonce: _cancelNonce, ...shown } = outcome;
           state.oidc = shown as unknown as OidcOutcome;
         }
       }
@@ -1588,10 +1607,23 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       // sign-out, another sign-in or a new binding would otherwise end the work held there now (a pending login, a
       // step-up proof, an enrollment). Under any other session, binding or none, nothing is dropped.
       const scope = await cancelScope(event.request);
+      if (scope.flow !== undefined) {
+        if ((await flowToken(event, context)) !== scope.flow) return reply({ state: null });
+        const pending = context.pending!;
+        if (context.enrollment?.cancelNonce === pending.cancelNonce) delete context.enrollment;
+        if (context.loginStep?.cancelNonce === pending.cancelNonce) delete context.loginStep;
+        if (context.oidcOutcome?.cancelNonce === pending.cancelNonce) delete context.oidcOutcome;
+        if (pending.kind === 'oidc') {
+          endFlow(context);
+          delete context.flowError;
+        } else delete context.pending;
+        await layer.checkpoint(event, context);
+        return reply({ state: { status: 'anonymous', csrf: await layer.csrfToken(event, context) } });
+      }
       if (scope.session !== undefined) {
         const state = await readState(event, context);
         if (state.status !== 'authenticated' || state.identity.session.id !== scope.session || state.binding === undefined || state.binding !== scope.binding) return reply({ state });
-      }
+      } else if (!hasSession(event, context)) return reply({ state: await readState(event, context) });
       dropFlowCookies(context);
       for (const name of ['pending', 'enrollment', 'stepUp', 'loginRetry', 'loginStep', 'flowError'] as const) delete context[name];
       await layer.checkpoint(event, context);
@@ -1639,7 +1671,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           const back = atProvider ? flowReturn(context.pending) : returnPath;
           const purpose = atProvider ? (context.pending!.purpose as OidcPurpose | undefined) : undefined;
           const settle = (outcome: OidcOutcome['outcome'], code?: string) => {
-            context.oidcOutcome = { provider, ...(purpose ? { purpose } : {}), outcome, ...(code ? { code } : {}), expiresAt: Date.now() + 5 * 60_000 };
+            const cancelNonce = context.pending?.cancelNonce;
+            context.oidcOutcome = { provider, ...(typeof cancelNonce === 'string' ? { cancelNonce } : {}), ...(purpose ? { purpose } : {}), outcome, ...(code ? { code } : {}), expiresAt: Date.now() + 5 * 60_000 };
           };
           try {
             const pending = context.pending;

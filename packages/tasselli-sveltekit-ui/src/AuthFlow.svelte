@@ -256,7 +256,12 @@
 
   async function startOver() {
     await run(async () => {
-      applied(await api!.operation('/cancel'));
+      const shown = current;
+      if (shown?.status === 'anonymous' || shown?.status === 'second-factor-required') {
+        const answer = shown.flow ? await api!.operation('/cancel', { flow: shown.flow }) : undefined;
+        if (answer?.state) applied(answer);
+        else read = { status: 'anonymous', csrf: shown.csrf };
+      }
       expired = false;
       go('login');
     });

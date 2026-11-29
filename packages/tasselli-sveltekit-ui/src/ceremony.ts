@@ -24,7 +24,7 @@ export type CeremonyAuthState = (
   | { status: 'unavailable'; error: { code: string; status: number; retryAt?: number } }
 ) & {
   csrf: string;
-  flowError?: string;
+  flowError?: string; flow?: string;
   /** The backend binding of a signed-in state, opaque: a page names it with its session to scope `/cancel`. */
   binding?: string;
 };

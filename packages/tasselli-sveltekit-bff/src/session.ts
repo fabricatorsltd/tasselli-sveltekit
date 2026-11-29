@@ -789,6 +789,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       }
       const pending: SecondFactorPending = {
         kind: 'second-factor',
+        cancelNonce: randomToken(),
         continuation: login.continuation,
         methods: [...(methods as SecondFactorMethod[])],
         expiresAt: Math.min(expiresAt, Date.now() + 5 * 60_000),

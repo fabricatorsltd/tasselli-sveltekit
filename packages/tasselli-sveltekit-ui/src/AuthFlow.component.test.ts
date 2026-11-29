@@ -210,21 +210,31 @@ describe('AuthFlow: the second factor', () => {
   });
 
   it('lapses: says so and starts again with a cancel', async () => {
-    const client = fakeClient({ '/login/password': { state: secondFactor(['totp'], Date.now() + 40) }, '/cancel': { state: anonymous() } });
+    const client = fakeClient({ '/login/password': { state: { ...secondFactor(['totp'], Date.now() + 40), flow: 'shown-flow' } }, '/cancel': { state: anonymous() } });
     const user = mount(client);
     await login(user);
     await waitFor(() => expect(alertText()).toBe('This sign-in expired. Start again.'));
     await user.click(screen.getByRole('button', { name: 'Start again' }));
     await waitFor(() => expect(heading().textContent).toBe('Sign in'));
-    expect(client.count('/cancel')).toBe(1);
+    expect(client.calls.find(({ path }) => path === '/cancel')?.body).toEqual({ flow: 'shown-flow' });
   });
 
   it('cancels the login on request', async () => {
-    const client = fakeClient({ '/login/password': { state: secondFactor(['totp']) }, '/cancel': { state: anonymous() } });
+    const client = fakeClient({ '/login/password': { state: { ...secondFactor(['totp']), flow: 'shown-flow' } }, '/cancel': { state: null } });
     const user = mount(client);
     await login(user);
     await user.click(await screen.findByRole('button', { name: 'Cancel sign-in' }));
     await waitFor(() => expect(heading().textContent).toBe('Sign in'));
+    expect(client.calls.find(({ path }) => path === '/cancel')?.body).toEqual({ flow: 'shown-flow' });
+  });
+
+  it('goes back locally when the server supplied no cancel scope', async () => {
+    const client = fakeClient({ '/login/password': { state: secondFactor(['totp']) } });
+    const user = mount(client);
+    await login(user);
+    await user.click(await screen.findByRole('button', { name: 'Cancel sign-in' }));
+    await waitFor(() => expect(heading().textContent).toBe('Sign in'));
+    expect(client.count('/cancel')).toBe(0);
   });
 
   it('returns to sign-in with a message when the continuation is gone', async () => {
@@ -501,13 +511,13 @@ describe('AuthFlow: returning from a provider', () => {
   });
 
   it('shows a flow that failed outside the page and goes back without calling complete', async () => {
-    const client = fakeClient({ '/cancel': { state: anonymous() } }, anonymous({ flowError: 'Bff.OidcCallbackRejected' }));
+    const client = fakeClient({ '/cancel': { state: anonymous() } }, anonymous({ flowError: 'Bff.OidcCallbackRejected', flow: 'shown-flow' }));
     const user = mount(client, {}, { mode: 'oidc-return' });
     await waitFor(() => expect(alertText()).toBe('The sign-in with your provider did not finish. Try again.'));
     expect(client.count('/login/oidc/complete')).toBe(0);
     await user.click(screen.getByRole('button', { name: 'Back to sign in' }));
     await waitFor(() => expect(heading().textContent).toBe('Sign in'));
-    expect(client.count('/cancel')).toBe(1);
+    expect(client.calls.find(({ path }) => path === '/cancel')?.body).toEqual({ flow: 'shown-flow' });
   });
 
   it('offers a retry when finishing failed', async () => {

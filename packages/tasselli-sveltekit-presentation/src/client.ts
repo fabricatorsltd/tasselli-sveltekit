@@ -156,6 +156,8 @@ export type AuthState<P = unknown, View = unknown> = (
   csrf: string;
   /** The code of a flow that failed outside an operation (an OIDC callback). */
   flowError?: string;
+  /** The opaque scope for cancelling the pending anonymous flow shown by this state. */
+  flow?: string;
   /** How the last OIDC flow of this browser ended, present once in the state read after its callback. */
   oidc?: OidcOutcome;
 };
