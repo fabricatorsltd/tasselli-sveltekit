@@ -290,8 +290,11 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   once per request (per SvelteKit cookie jar, which every load's copy of the event shares) before its first `await`,
   so the loads queue behind each other and `csrfToken` hands out one token, for the id the cookie names; the first
   write of a new browser was refused with 403 `Bff.CsrfRejected` when the page's token belonged to an id whose cookie
-  another load overwrote. A call that waited behind a rotation of the same request opens the rotated id. Requests
-  that carry the cookie, and separate requests, are unchanged; the cookie is still set only by `csrfToken` or a write.
+  another load overwrote. A call that waited behind a rotation of the same request opens the rotated id, and a
+  token for the id before the rotation is refused there. Requests that carry the cookie keep its id unless a call of
+  the same request rotates it; separate requests are unchanged; the cookie is still set only by `csrfToken` or a
+  write. The id is kept per `cookies` object: a caller outside SvelteKit must not reuse one `cookies` object across
+  requests.
   `fixtures/node-app` gains a sign-in page with three server loads and `tests/sign-in.spec.ts`, served over https
   through a test-only TLS front (`tls-front.mjs`, which needs `openssl`).
 

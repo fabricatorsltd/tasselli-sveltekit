@@ -165,9 +165,10 @@ export interface ContextLayer<Product> {
    * Opens this browser's context, runs `action`, then seals and stores it when it changed. Calls for the same browser
    * run one after the other in this process; a write that loses to another process answers 409 `Bff.ContextConflict`.
    * A new browser gets its cookie once its context is stored, or when its CSRF token is handed out (`csrfToken`),
-   * which stores nothing. Its id is fixed once per request (per `event.cookies`), so parallel server loads of one
-   * request open the same context in turn. The cookie is a browser-session cookie while a backend cookie in the
-   * context has no expiry.
+   * which stores nothing. Its id is fixed once per request (per `event.cookies` object), so parallel server loads of
+   * one request open the same context in turn; pass the request's own `cookies`, never one shared between requests or
+   * kept beyond one, since calls on the same `cookies` object share the new browser's id and its record. The cookie is
+   * a browser-session cookie while a backend cookie in the context has no expiry.
    */
   withContext<T>(event: RequestEvent, action: (context: KitContext<Product>) => Promise<T>): Promise<T>;
   /** Stores the context now, before an upstream call whose outcome must survive a crash. */

@@ -54,7 +54,9 @@ changes whenever the id does (every sign-in and sign-out rotates it). For a new 
 context cookie with a fresh id and still writes no record. That id is fixed once per request, before the first
 `await`, and kept with the request's cookie jar: the server loads SvelteKit runs in parallel for one render (each
 with its own copy of the event, all with the same `cookies`) open the same context one after the other and hand out
-the same token. Pass SvelteKit's event, or a copy that keeps its `cookies`, to `withContext`. `admitWrite` compares
+the same token. Pass SvelteKit's event, or a copy that keeps its `cookies`, to `withContext`. The id is kept per
+`cookies` object, so never pass a `cookies` object shared between requests or kept beyond one (a stub reused by a job
+or a script): every call on it would share one new browser's id and its record. `admitWrite` compares
 the token against the one of the id the browser presented.
 
 `fileContextStore({ directory, pruneAfterMs, replaceStale })` (`/context/file-store`, Node only) keeps one sealed file
