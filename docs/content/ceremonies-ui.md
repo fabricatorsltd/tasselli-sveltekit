@@ -308,7 +308,11 @@ and shows `kit.security.passkey_create`; that press reuses them, with no second 
 options belong to the session that began them and to their `expiresAt`: while they wait, the panel checks their
 lifetime every second and rereads the state every five seconds and when the page becomes visible again, and it
 rereads the state before the ceremony on a press. Expired options, or a state with another session or none, drop them
-(best-effort `/cancel`, `kit.error.flow_expired` as the status), and a ceremony under way then completes nothing.
+(`kit.error.flow_expired` as the status), and a ceremony under way then completes nothing. Only an expiry under the same
+session sends a best-effort `/cancel`: after a session change the BFF context, shared by the browser's tabs, belongs to
+the new session, so the panel drops its own state and leaves that session's pending login, step-up proof or enrollment
+alone. The fallback press needs `expiresAt` in the begin answer (Tasselli's carries it); without it the panel shows the
+error instead of the press.
 
 When the BFF does refuse with 409 `Bff.StepUpRequired`, the panel (for an enrollment begin) or the confirmation (for the
 rest) calls the provider's step-up handler (a mounted [`StepUpDialog`](#stepupdialog)) and runs the write again once when

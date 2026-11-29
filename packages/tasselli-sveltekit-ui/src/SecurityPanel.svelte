@@ -257,15 +257,22 @@
     watch = undefined;
   }
 
-  // Drops options held for a press: expired, or begun under another session. Nothing they began can complete.
-  function dropPending() {
+  // Drops options held for a press: expired, or begun under another session. Nothing they began can complete. Only an
+  // expiry under the same session asks the BFF to drop its challenge: after a session change the BFF context (shared by
+  // the browser's tabs) belongs to the new session, whose pending login, step-up proof or enrollment a cancel would
+  // end, and the old session's challenge is already gone there.
+  function dropPending(reason: 'expired' | 'session') {
     stopWatch();
     enrollment.reset();
     if (enrolment?.kind !== 'passkey') return;
     enrolment = undefined;
     failure = undefined;
     say(ui.t('kit.error.flow_expired'));
-    void api?.operation('/cancel').catch(() => {});
+    if (reason === 'expired') {
+      void sameSession().then((same) => {
+        if (same) void api?.operation('/cancel').catch(() => {});
+      });
+    }
   }
 
   // Asks the BFF whether the session that began the enrollment is still the one signed in.
@@ -283,19 +290,19 @@
     stopWatch();
     watchTicks = 0;
     watch = setInterval(() => {
-      if (!enrollment.ready) return dropPending();
-      if (++watchTicks % 5 === 0) void sameSession().then((same) => !same && dropPending());
+      if (!enrollment.ready) return dropPending('expired');
+      if (++watchTicks % 5 === 0) void sameSession().then((same) => !same && dropPending('session'));
     }, 1000);
   }
 
   $effect(() => {
     // A state the host or a read hands the panel that names another session (or none) ends a held enrollment.
     const now = sessionOf(current);
-    if (enrolment?.kind === 'passkey' && enrolment.phase === 'ready' && now !== passkeySession) dropPending();
+    if (enrolment?.kind === 'passkey' && enrolment.phase === 'ready' && now !== passkeySession) dropPending('session');
   });
 
   function onVisible() {
-    if (document.visibilityState === 'visible' && enrolment?.kind === 'passkey' && enrolment.phase === 'ready') void sameSession().then((same) => !same && dropPending());
+    if (document.visibilityState === 'visible' && enrolment?.kind === 'passkey' && enrolment.phase === 'ready') void sameSession().then((same) => !same && dropPending('session'));
   }
 
   async function beginPasskey(event: SubmitEvent) {
@@ -328,12 +335,16 @@
   async function finishPasskey() {
     if (enrolment?.kind !== 'passkey' || enrolment.phase !== 'ready') return;
     let ok = false;
-    let dropped = false;
+    let dropped: 'expired' | 'session' | undefined;
     await act(async () => {
       // Fenced before the ceremony: the same session, and options still alive. The run then reuses them; it never
       // begins again.
-      if (!(await sameSession()) || !enrollment.ready) {
-        dropped = true;
+      if (!(await sameSession())) {
+        dropped = 'session';
+        return;
+      }
+      if (!enrollment.ready) {
+        dropped = 'expired';
         return;
       }
       lastError = undefined;
@@ -345,7 +356,7 @@
       }
       if (lastError !== undefined) throw lastError;
     });
-    if (dropped) dropPending();
+    if (dropped) dropPending(dropped);
     if (ok) {
       stopWatch();
       enrolment = undefined;

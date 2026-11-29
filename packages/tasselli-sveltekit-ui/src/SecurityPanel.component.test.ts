@@ -390,7 +390,9 @@ describe('SecurityPanel: passkey', () => {
         expect(create).toHaveBeenCalledTimes(1);
         expect(client.count('/factors/passkeys/enrollment/complete')).toBe(0);
         expect(client.count('/factors/passkeys/enrollment')).toBe(2);
-        expect(client.count('/cancel')).toBe(1);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        // Only an expiry under the same session cancels: after a session change the BFF context is the new session's.
+        await waitFor(() => expect(client.count('/cancel')).toBe(ending === 'expiry' ? 1 : 0));
       } finally {
         vi.useRealTimers();
       }

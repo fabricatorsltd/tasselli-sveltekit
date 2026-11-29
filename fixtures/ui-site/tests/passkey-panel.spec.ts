@@ -126,3 +126,61 @@ test('a press after a session change fails closed before the browser ceremony', 
   expect(count(seen, '/factors/passkeys/enrollment/complete')).toBe(0);
   expect(await virtual.credentials()).toBe(0);
 });
+
+test('a tab that notices another tab signed in again drops its own options without cancelling the new session\'s work', async ({ context }) => {
+  // One browser, two tabs, one BFF context: the server below is shared, as the sealed context is.
+  let session = 's1';
+  let newSessionPending = false;
+  const seen: Seen[] = [];
+  let begins = 0;
+  await context.route('**/api/**', async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.replace(/^\/api/, '');
+    seen.push({ method: request.method(), path, body: undefined });
+    const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+    const state = () => authenticated({ session: { id: session, assurance: 'primary', authenticatedAt: '2026-01-01T00:00:00Z', absoluteExpiresAt: '2026-02-01T00:00:00Z', restriction: null, elevation: null } });
+    if (path === '/state') return json(state());
+    if (path === '/factors') return json({ state: null, value: [] });
+    if (path === '/factors/passkeys/enrollment') return ++begins === 1 ? json({ code: 'Bff.StepUpRequired', source: 'bff' }, 409) : json({ state: null, value: options(300_000) });
+    if (path === '/reauthentication/password') return json({ state: null });
+    if (path === '/cancel') {
+      newSessionPending = false;
+      return json({ state: state() });
+    }
+    return json({ code: 'Test.Unexpected' }, 500);
+  });
+  const first = await context.newPage();
+  await authenticator(first);
+  await first.addInitScript(() => {
+    const real = navigator.credentials.create.bind(navigator.credentials);
+    let refused = false;
+    navigator.credentials.create = (init?: CredentialCreationOptions) => {
+      if (!refused) {
+        refused = true;
+        return Promise.reject(new DOMException('A user gesture is required.', 'NotAllowedError'));
+      }
+      return real(init);
+    };
+  });
+  await first.goto(`http://localhost:${process.env.FIXTURE_UI_PORT ?? 41732}/ceremonies.html?scene=security`);
+  await first.getByRole('button', { name: 'Add a passkey' }).click();
+  await first.locator('form').getByRole('button', { name: 'Add a passkey' }).click();
+  const dialog = first.getByRole('dialog', { name: 'Verify your identity' });
+  await dialog.getByLabel('Password').fill('right');
+  await dialog.getByLabel('Password').press('Enter');
+  const press = first.getByRole('button', { name: 'Create the passkey' });
+  await expect(press).toBeVisible();
+
+  // The other tab signs in again (a new session) and starts work the BFF holds for it.
+  const second = await context.newPage();
+  await second.goto(`http://localhost:${process.env.FIXTURE_UI_PORT ?? 41732}/ceremonies.html?scene=security`);
+  session = 's2';
+  newSessionPending = true;
+
+  await expect(press).toHaveCount(0, { timeout: 10_000 });
+  await expect(first.getByText('This step expired. Start again.')).toBeVisible();
+  await first.waitForTimeout(500);
+  expect(seen.filter((call) => call.path === '/cancel')).toHaveLength(0);
+  expect(newSessionPending, 'the new session\'s pending work survives').toBe(true);
+  expect(seen.filter((call) => call.path === '/factors/passkeys/enrollment/complete')).toHaveLength(0);
+});
