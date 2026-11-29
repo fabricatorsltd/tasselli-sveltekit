@@ -23,6 +23,7 @@
     providerLabel = (provider: string) => provider,
     providerPath = (provider: string) => `/oidc/${provider}/begin`,
     passkeys = true,
+    passkeyByLogin = false,
     emailLink = true,
     passwordReset = true,
     headingLevel = 1,
@@ -209,13 +210,19 @@
     );
   }
 
+  // A discoverable passkey, or with `passkeyByLogin` and a login typed, one of the passkeys the BFF lists for it.
   async function passkeyLogin() {
     if (locked) return;
-    await run(async () => {
-      const { value } = await api!.operation<{ publicKey: unknown }>('/login/passkey');
-      const credential = await getPasskey(value?.publicKey);
-      applied(await api!.operation('/login/passkey/complete', { credential }));
-    });
+    const named = passkeyByLogin ? login.trim() : '';
+    const path = named ? '/login/passkey/identifier' : '/login/passkey';
+    await run(
+      async () => {
+        const { value } = await api!.operation<{ publicKey: unknown }>(path, named ? { login: named } : {});
+        const credential = await getPasskey(value?.publicKey);
+        applied(await api!.operation(`${path}/complete`, { credential }));
+      },
+      { fields: named ? ['login'] : [] },
+    );
   }
 
   async function secondStep(event: SubmitEvent) {

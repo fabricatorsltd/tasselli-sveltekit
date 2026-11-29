@@ -200,6 +200,12 @@ export interface AuthFlowProps {
   providerPath?: (provider: string) => string;
   /** Offer the passkey login. Default true; it shows only where the browser supports WebAuthn. */
   passkeys?: boolean;
+  /**
+   * With the login field filled, the passkey button asks `/login/passkey/identifier` for options limited to that
+   * person's passkeys (the BFF's `passkeyIdentifierLogin` entries), so a passkey the browser cannot offer by itself
+   * signs in; with the field empty it signs in with a discoverable passkey as before. Default false.
+   */
+  passkeyByLogin?: boolean;
   /** Offer the email link. Default true. */
   emailLink?: boolean;
   /** Offer the password reset. Default true. */

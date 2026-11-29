@@ -289,6 +289,42 @@ describe('AuthFlow: passkey login', () => {
     await waitFor(() => expect(client.count('/login/passkey')).toBe(2));
   });
 
+  it('with passkeyByLogin and the login field empty, signs in with a discoverable passkey', async () => {
+    stubPasskeys();
+    const client = fakeClient({ '/login/passkey': { state: null, value: { publicKey: { challenge: 'AQ' } } }, '/login/passkey/complete': signedIn });
+    const user = mount(client, { passkeyByLogin: true });
+    await user.click(await screen.findByRole('button', { name: 'Sign in with a passkey' }));
+    await waitFor(() => expect(client.count('/login/passkey/complete')).toBe(1));
+    expect(client.calls.map((call) => call.path)).toEqual(['/login/passkey', '/login/passkey/complete']);
+  });
+
+  it('with passkeyByLogin and a login typed, asks for that person\'s passkeys', async () => {
+    stubPasskeys();
+    const options = { state: null, value: { publicKey: { challenge: 'AQ', allowCredentials: [{ type: 'public-key', id: 'AQID' }] }, expiresAt: 'x' } };
+    const client = fakeClient({ '/login/passkey/identifier': options, '/login/passkey/identifier/complete': signedIn, '/login/passkey': { state: null, value: { publicKey: { challenge: 'AQ' } } }, '/login/passkey/complete': signedIn });
+    const user = mount(client, { passkeyByLogin: true });
+    await user.type(screen.getByLabelText('Username or email'), ' ada ');
+    await user.click(await screen.findByRole('button', { name: 'Sign in with a passkey' }));
+    await waitFor(() => expect(client.count('/login/passkey/identifier/complete')).toBe(1));
+    expect(client.calls.map((call) => [call.path, call.body])).toEqual([
+      ['/login/passkey/identifier', { login: 'ada' }],
+      ['/login/passkey/identifier/complete', { credential: { id: 'cred' } }],
+    ]);
+  });
+
+  it('without passkeyByLogin a typed login is not sent: the passkey stays discoverable', async () => {
+    stubPasskeys();
+    const client = fakeClient({ '/login/passkey': { state: null, value: { publicKey: { challenge: 'AQ' } } }, '/login/passkey/complete': signedIn });
+    const user = mount(client);
+    await user.type(screen.getByLabelText('Username or email'), 'ada');
+    await user.click(await screen.findByRole('button', { name: 'Sign in with a passkey' }));
+    await waitFor(() => expect(client.count('/login/passkey/complete')).toBe(1));
+    expect(client.calls.map((call) => [call.path, call.body])).toEqual([
+      ['/login/passkey', {}],
+      ['/login/passkey/complete', { credential: { id: 'cred' } }],
+    ]);
+  });
+
   it('can be turned off', () => {
     stubPasskeys();
     mount(fakeClient(), { passkeys: false });

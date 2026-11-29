@@ -110,7 +110,7 @@ The screens (`mode`, bindable) and what each calls:
 
 | Screen | Operations | Notes |
 | --- | --- | --- |
-| `login` | `/login/password`; `/login/passkey` then `/login/passkey/complete`; a provider's begin operation | The passkey button shows only where WebAuthn works, the provider rows when `providers` is given. Passkey login is usernameless. |
+| `login` | `/login/password`; `/login/passkey` then `/login/passkey/complete`; a provider's begin operation | The passkey button shows only where WebAuthn works, the provider rows when `providers` is given. Passkey login is usernameless, unless `passkeyByLogin` and a login typed select `/login/passkey/identifier`. |
 | second step (from the state) | `/login/second-factor/totp`, `/recovery`; `/login/second-factor/passkey` then `/complete`; `/cancel` | Shown whenever the state says `second-factor-required`, in any `mode`. Offers the methods the state lists and the browser can run. |
 | `email-link` | `/login/email-link` | The answer never says whether an account matched. |
 | `email-link-complete` | `/login/email-link/complete` | `token` is the code of the link, which the product reads from its URL (a fragment keeps it out of server logs) and binds. |
@@ -153,6 +153,7 @@ History API call; the call keeps `history.state`, so the router's data stays int
 | `providers`, `providerLabel` | none, the id | The providers to offer. |
 | `providerPath(provider)` | `/oidc/<id>/begin` | The ceremony operation that begins a provider's login: the product's `oidcBegin` entry. |
 | `passkeys`, `emailLink`, `passwordReset` | `true` | Switch a way off. |
+| `passkeyByLogin` | `false` | With the login field filled, the passkey button runs `/login/passkey/identifier` with `{ login }` and then its `/complete`: options listing that person's passkeys (the BFF's `passkeyIdentifierLogin`), so a passkey the browser cannot offer by itself signs in. With the field empty it stays discoverable. |
 | `headingLevel` | `1` | The level of the heading. |
 | `navigate(url)` | `location.assign` | Opens the provider's address. Only a path of this site is followed: it starts with `/`, holds no backslash, and resolves to the page's own origin (`//host` and `/\host` do not). |
 | `onSignedIn(state)` | none | Called once the state is `authenticated`; the product navigates. |

@@ -109,7 +109,8 @@ expiry under the same session sends `/cancel`, so a session change never cancels
 unmount and expiry send `/cancel` scoped to the session and the binding that began the enrollment, so a tab that has
 not yet noticed a sign-out, another sign-in or a new binding ends nothing of the work held now; without a `binding` in
 the state it sends none. Nothing is sent after the panel's teardown cancel (an expiry check or a step-up that ends
-later).
+later). `AuthFlow` takes `passkeyByLogin`: with a login typed, the passkey button asks `/login/passkey/identifier` for
+that person's passkeys; with the field empty it stays discoverable.
 
 ### @fabricatorsltd/tasselli-sveltekit-seo
 
