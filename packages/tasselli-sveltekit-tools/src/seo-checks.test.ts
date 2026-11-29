@@ -4,7 +4,7 @@ import { sitemapHandler } from '@tasselli/sveltekit-seo/sitemap';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { assert, test } from 'vitest';
+import { assert, test, vi } from 'vitest';
 import {
   budgets,
   checkHreflangReciprocity,
@@ -217,5 +217,37 @@ test('ssr = false is refused on a public route, through its page or any layout a
     assert.lengthOf(await findSsrDisabledPublicRoutes({ routesDirectory: directory, publicPatterns }), 2 + publicPatterns.length, 'the root layout covers every public route');
   } finally {
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+// A backslash is a valid name character on POSIX, so the diagnostic keeps it; Windows cannot create such a directory.
+test.skipIf(process.platform === 'win32')('a POSIX directory name with a backslash keeps it in the problem', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'seo-routes-'));
+  try {
+    await mkdir(join(directory, 'literal\\backslash'), { recursive: true });
+    await writeFile(join(directory, 'literal\\backslash', '+layout.server.ts'), 'export const ssr = false;\n');
+    const problems = await findSsrDisabledPublicRoutes({ routesDirectory: directory, publicPatterns: ['/literal/backslash'] });
+    assert.deepEqual(problems.map((problem) => problem.split(': ')[0]), ['literal\\backslash/+layout.server.ts']);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('on Windows the problem names the module with / separators', async () => {
+  vi.resetModules();
+  vi.doMock('node:path', async (original) => ({ ...(await original<typeof import('node:path')>()), sep: '\\' }));
+  vi.doMock('node:fs/promises', async (original) => ({
+    ...(await original<typeof import('node:fs/promises')>()),
+    readdir: async () => ['(public)\\blog\\+layout.server.ts'],
+    readFile: async () => 'export const ssr = false;\n',
+  }));
+  try {
+    const windows = await import('./seo-checks.ts');
+    const problems = await windows.findSsrDisabledPublicRoutes({ routesDirectory: 'C:\\routes', publicPatterns: ['/blog/[slug]'] });
+    assert.deepEqual(problems.map((problem) => problem.split(': ')[0]), ['(public)/blog/+layout.server.ts']);
+  } finally {
+    vi.doUnmock('node:path');
+    vi.doUnmock('node:fs/promises');
+    vi.resetModules();
   }
 });

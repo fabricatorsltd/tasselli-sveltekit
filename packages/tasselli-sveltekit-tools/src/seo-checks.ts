@@ -1,6 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
+import { sep } from 'node:path';
 
 // SEO and GEO checks for a built product with public pages. Every check takes responses from a `SiteClient` and returns
 // a list of problems (empty means it passes), so a test runner can print them and unit tests can feed fake sites.
@@ -428,14 +429,16 @@ const segmentsOfPattern = (pattern: string) => pattern.split('/').filter((segmen
  * Finds `export const ssr = false` in a page or layout module that serves a public route: a crawler without JavaScript
  * would get an empty document. A `+page` module covers its own route, a `+layout` module every route below it (the
  * root layout covers all). `publicPatterns` are the public route patterns in SvelteKit syntax, `routes.public` of the
- * route table. Each problem names the module by its path under `routesDirectory`, with `/` separators on every platform.
+ * route table. Each problem names the module by its path under `routesDirectory`, with `/` separators on every platform
+ * (a POSIX name keeps any backslash it contains).
  */
 export async function findSsrDisabledPublicRoutes(options: { routesDirectory: string; publicPatterns: readonly string[] }): Promise<string[]> {
   const problems: string[] = [];
   const patterns = options.publicPatterns.map((pattern) => ({ pattern, segments: segmentsOfPattern(pattern) }));
   for (const entry of await readdir(options.routesDirectory, { recursive: true })) {
     const parts = entry.split(/[\\/]/);
-    const path = parts.join('/');
+    // Only Windows separators are rewritten: on POSIX a backslash is a valid name character and the entry stays as it is.
+    const path = sep === '\\' ? entry.replaceAll('\\', '/') : entry;
     const file = parts.pop()!;
     const kind = routeModule.exec(file)?.[1];
     if (!kind || !ssrOff.test(await readFile(`${options.routesDirectory}/${entry}`, 'utf8'))) continue;
