@@ -199,8 +199,16 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   first: the reset with its new uniform refusal, 400 `Authentication.InvalidProof`, the email login with 400
   `Bff.InvalidInput`. Any other upstream refusal of the reset completion in 400, 409, 410 or 422 that is not one of
   the three codes above now reads `Authentication.InvalidProof`; Tasselli sends none.
+- Breaking (`/ceremonies`): `getState` answers HTTP 502 for a state the Kit refuses (`Bff.InvalidBackendResponse`: a
+  malformed or version 1 state, a subject or actor that is not a lowercase Guid, a snapshot `stateProduct` or
+  `stateCheck` refuses). The body is the redacted `unavailable` state with `csrf`, plus the error envelope's `code`
+  and `source`; it never carries an identity, a view or the OIDC outcome, and `shapeState` never sees it. Every other
+  unavailable state (429, 5xx, an unreachable backend) keeps its 200 answer. The presentation `client.state()`
+  resolves that 502 as the `unavailable` state and keeps its token, so sign-out still runs; any other 502 throws.
+  Operation answers and `cancel` keep their embedded state as before.
 
-Migration note: a route declared public no longer sees the locale cookie, the zone cookie or `Accept-Language`; give such
+Migration note: a product that reads `/api/state` with its own fetch treats a 502 whose body has `status:
+'unavailable'` as the refused state (keep its `csrf`), or uses `client.state()`. A route declared public no longer sees the locale cookie, the zone cookie or `Accept-Language`; give such
 a page its locale in the URL (`defineRoutes({ localized })`) or leave it private. Declare each public pattern as the id
 of the route that serves it, matcher included (`/items/[id=int]`), and pass the request or load event to `routePolicy`,
 not `event.url`. Unit tests that build events with `requestEvent` set `routeId` for a public page.

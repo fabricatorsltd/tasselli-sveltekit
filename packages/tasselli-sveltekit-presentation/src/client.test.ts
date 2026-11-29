@@ -187,3 +187,21 @@ test('state refuses an answer without a token', async () => {
   const { fetch } = recorder([Response.json({ status: 'anonymous' })]);
   assert.strictEqual((await rejected(createClient({ fetch }).state())).code, 'Bff.InvalidResponse');
 });
+
+test('state takes a refused state (502) as unavailable with its token, so sign-out still runs; any other 502 throws', async () => {
+  const refused = { status: 'unavailable', error: { code: 'Bff.InvalidBackendResponse', status: 502 }, csrf: 'kept', code: 'Bff.InvalidBackendResponse', source: 'bff', traceId: 'a'.repeat(32), identity: { userId: 'x' } };
+  const { calls, fetch } = recorder([
+    Response.json(refused, { status: 502 }),
+    new Response(null, { status: 204 }),
+    Response.json({ code: 'Bff.InvalidBackendResponse', status: 502 }, { status: 502 }),
+    new Response('<html>', { status: 502 }),
+  ]);
+  const client = createClient({ fetch });
+  const state = await client.state();
+  assert.deepEqual(state, { status: 'unavailable', error: { code: 'Bff.InvalidBackendResponse', status: 502 }, csrf: 'kept' }, 'only the checked members');
+  await client.operation('/sign-out');
+  assert.strictEqual(new Headers(calls[1]!.init.headers).get('x-app-csrf'), 'kept');
+  const envelope = await rejected(client.state());
+  assert.deepEqual([envelope.code, envelope.status], ['Bff.InvalidBackendResponse', 502]);
+  assert.deepEqual([(await rejected(client.state())).code], ['Bff.RequestRejected']);
+});

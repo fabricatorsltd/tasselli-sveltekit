@@ -165,7 +165,10 @@ export interface ClientOptions {
 export interface Client {
   /** Reads the BFF session state from `<apiBase>/state`. */
   readState<T>(): Promise<T>;
-  /** Reads the authentication state from `<apiBase>/state` and keeps its CSRF token for `operation`. */
+  /**
+   * Reads the authentication state from `<apiBase>/state` and keeps its CSRF token for `operation`. A state the BFF
+   * refused (its 502) resolves as the `unavailable` state with its token; any other failure throws.
+   */
   state<P = unknown, View = unknown>(): Promise<AuthState<P, View>>;
   /**
    * A BFF operation at `<apiBase><path>` (`/login/password` posts to `/api/login/password`), with the kept CSRF token
@@ -195,6 +198,16 @@ async function sha256(value: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+// The 502 body of a refused state: exactly the unavailable state, rebuilt from its checked members only.
+function refusedState(value: unknown): Extract<AuthState, { status: 'unavailable' }> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const body = value as { status?: unknown; error?: { code?: unknown; status?: unknown }; csrf?: unknown };
+  if (body.status !== 'unavailable' || typeof body.csrf !== 'string' || !body.csrf || body.csrf.length > 256) return undefined;
+  const code = body.error?.code;
+  if (typeof code !== 'string' || !codePattern.test(code) || body.error?.status !== 502) return undefined;
+  return { status: 'unavailable', error: { code, status: 502 }, csrf: body.csrf };
+}
+
 export function createClient(options: ClientOptions = {}): Client {
   const apiBase = options.apiBase ?? '/api';
   const csrfHeader = options.headers?.csrf ?? 'X-App-CSRF';
@@ -222,7 +235,27 @@ export function createClient(options: ClientOptions = {}): Client {
   let csrf: string | undefined;
 
   async function state<P, View>(): Promise<AuthState<P, View>> {
-    const value = await read<AuthState<P, View>>(`${apiBase}/state`);
+    let response: Response;
+    try {
+      response = await call(`${apiBase}/state`, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } });
+    } catch {
+      throw new AppRequestError('Bff.NetworkFailure', 'bff', 0);
+    }
+    // A state the BFF refused answers 502 with the redacted unavailable state: no person, only the error and the
+    // token, which keeps sign-out working. Any other failure is an error.
+    if (response.status === 502) {
+      const refused = refusedState(await response.clone().json().catch(() => undefined));
+      if (!refused) throw await requestError(response);
+      csrf = refused.csrf;
+      return refused as AuthState<P, View>;
+    }
+    if (!response.ok) throw await requestError(response);
+    let value: AuthState<P, View>;
+    try {
+      value = (await readBody(response)) as AuthState<P, View>;
+    } catch {
+      throw new AppRequestError('Bff.InvalidResponse', 'bff', response.status);
+    }
     if (!value || typeof value !== 'object' || typeof value.csrf !== 'string') throw new AppRequestError('Bff.InvalidResponse', 'bff', 200);
     csrf = value.csrf;
     return value;

@@ -70,12 +70,13 @@ let exchanged: string[] = [];
 const requestId = () => `contract-${Date.now()}-${String(++counter).padStart(6, '0')}`;
 
 // One browser: the BFF with its own store, the context cookie and the synchronizer token it was handed.
-function browser(options: { product?: ReturnType<typeof defineProductContext<any>> } = {}) {
+function browser(options: { product?: ReturnType<typeof defineProductContext<any>>; shapeState?: (reply: any) => { body: unknown } } = {}) {
   const store = memoryContextStore();
   const bff = createBff<any, Profile>({
     config,
     store,
     ...(options.product ? { product: options.product } : {}),
+    ...(options.shapeState ? { shapeState: options.shapeState } : {}),
     send: () => ({ origin: backend, fetch: traced }),
     routes: [
       { method: 'GET', path: /^\/contract\/orders$/ },
@@ -139,9 +140,9 @@ function browser(options: { product?: ReturnType<typeof defineProductContext<any
     return response;
   }
 
-  async function state() {
+  async function state(expected = 200) {
     const response = await send(bff.getState);
-    assert.equal(response.status, 200);
+    assert.equal(response.status, expected);
     const body = await response.json();
     csrf = body.csrf;
     return body;
@@ -957,7 +958,7 @@ test('the real v2 state: a lowercase Guid subject, the product profile checked a
   };
   await toggle(true);
   try {
-    const refused = await person.state();
+    const refused = await person.state(502);
     assert.deepEqual({ status: refused.status, error: refused.error }, { status: 'unavailable', error: { code: 'Bff.InvalidBackendResponse', status: 502 } });
     assert.notProperty(refused, 'identity');
     assert.notInclude(JSON.stringify(refused), '00000000-0000-0000-0000-000000000000', 'the refused answer is not echoed');
@@ -977,4 +978,36 @@ test('the real v2 state: a lowercase Guid subject, the product profile checked a
   assert.equal((await person.state()).status, 'authenticated');
   // The password did not change.
   await browser().signIn();
+});
+
+test('the public state route answers a real 502 with no person for a version 1, upper-case or actor-broken state from the host', async () => {
+  // The product shapes its state answer; a refused state is never shaped.
+  let shaped = 0;
+  const person = browser({ shapeState: ({ state }) => ((shaped += 1), { body: { ...state, shaped: true } }) });
+  // Signed in through the provider: no password attempt counts against the logins' limits.
+  await person.state();
+  const login = await providerCallback(person, 'stub');
+  await person.send(person.bff.oidcCallback('stub'), { url: login.url.href });
+  const completed = await person.op('/login/oidc/complete');
+  assert.equal(completed.status, 200, JSON.stringify(completed.body));
+  const good = await person.state();
+  assert.deepEqual([good.status, good.shaped], ['authenticated', true]);
+  for (const mode of ['v1', 'upper', 'null-actor', 'malformed-actor']) {
+    assert.equal((await fetch(`${backend}/contract/test/rewrite-next-state/${mode}`, { method: 'POST' })).status, 204);
+    const before = shaped;
+    const response = await person.send(person.bff.getState);
+    const text = await response.text();
+    assert.equal(response.status, 502, mode);
+    assert.equal(shaped, before, `${mode}: not shaped`);
+    assert.notProperty(JSON.parse(text), 'shaped', mode);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store', mode);
+    const body = JSON.parse(text);
+    assert.deepEqual([body.status, body.error, body.code], ['unavailable', { code: 'Bff.InvalidBackendResponse', status: 502 }, 'Bff.InvalidBackendResponse'], mode);
+    assert.notProperty(body, 'identity', mode);
+    assert.notProperty(body, 'view', mode);
+    assert.notInclude(text.toLowerCase(), good.identity.userId, mode);
+    assert.match(body.csrf, /^[A-Za-z0-9_-]{43}$/, mode);
+    // The next canonical answer reads as before: the session itself was never touched.
+    assert.equal((await person.state()).status, 'authenticated', mode);
+  }
 });

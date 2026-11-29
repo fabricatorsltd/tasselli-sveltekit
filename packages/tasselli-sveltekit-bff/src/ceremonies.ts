@@ -1162,6 +1162,13 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   const getState: RequestHandler = (event) =>
     respond(event, 'State read', async (context) => {
       const state = await readState(event, context);
+      // A state the backend answered but the Kit refused (malformed, version 1, a refused product or snapshot) is a
+      // real 502: the redacted unavailable state with the CSRF token, so the person can still sign out, and the error
+      // code. No identity, view, shaper or OIDC outcome (a refused snapshot drops the outcome with the identity).
+      if (state.status === 'unavailable' && state.error.code === 'Bff.InvalidBackendResponse') {
+        const traceId = visibleTraceId((event.locals as TraceLocals).trace);
+        return reply({ status: 'unavailable', error: { code: state.error.code, status: 502 }, csrf: state.csrf, code: state.error.code, source: 'bff', ...(traceId ? { traceId } : {}) }, 502);
+      }
       // The last OIDC flow's outcome, once, for the page it returned to.
       const outcome = context.oidcOutcome;
       if (outcome) {

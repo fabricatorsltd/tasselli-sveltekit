@@ -85,6 +85,13 @@ export const POST = bff.oidcCallback('google'); // Apple's form_post
 - `flowError`: the code of a flow that failed outside an operation (an OIDC callback), until the next login step,
   OIDC begin or `cancel`.
 
+A state the Kit refuses (`unavailable` with `Bff.InvalidBackendResponse`: malformed, version 1, a subject or actor
+that is not a lowercase Guid, a snapshot `stateProduct` or `stateCheck` refuses) answers HTTP 502 with
+`Cache-Control: private, no-store` and only `{ status: 'unavailable', error: { code, status: 502 }, csrf, code,
+source, traceId? }`: no identity, view, `flowError` or OIDC outcome, and `shapeState` never runs. The token stays so
+the person can still sign out. Every other `unavailable` state (a 429 with `retryAt`, a backend 5xx, an unreachable
+backend) answers 200 as before.
+
 The presentation client types it as `AuthState`; see [the client](presentation.md#call-the-bff-from-the-browser-client).
 
 ## What every write goes through
@@ -149,7 +156,8 @@ requestId }` that returns `{ status, body }`:
 - `status` must be 2xx (200 by default); 204 and 205 carry no body; anything else answers 500;
 - it never sees an upstream header;
 - `replayed` (a replay from a receipt) and `requestId` reach the browser only when the product puts them in `body`;
-- `shapeState` never shapes an `unavailable` state, which keeps the Kit's shape.
+- `shapeState` never shapes an `unavailable` state, which keeps the Kit's shape (and, when the Kit refused the
+  state, its 502 status).
 
 The Kit's own components and presentation client read the default shape, so an operation they call keeps it.
 

@@ -241,7 +241,8 @@ be the lowercase "D" text of a Guid, as System.Text.Json writes them; `password`
 has none (it never writes them as `null`), so a `null` actor or password is malformed. A version 1 answer (whose
 `userId` was free text), any other spelling of a Guid, a malformed member, a product `stateProduct` refuses or a
 snapshot `stateCheck` refuses is `unavailable` with `Bff.InvalidBackendResponse` (502): the answer names no detail and
-carries no `identity`, so no screen paints a person from it. `parseAuthenticationState(value)` is the same validation
+carries no `identity`, so no screen paints a person from it. The public state route (`getState` of `/ceremonies`)
+answers that state with HTTP status 502; every other `unavailable` state keeps 200. `parseAuthenticationState(value)` is the same validation
 for a product that reads the state itself: it returns the typed snapshot (product unchecked) or throws that 502. Without a session the product's `noSession` hook runs and `preferredLocale`,
 `elevatedUntil` and `freshProof` are dropped; with one, `elevatedUntil` follows `session.elevation`. A snapshot that
 is malformed or refused also drops what the last good one left in the context: `elevatedUntil`, `preferredLocale`,

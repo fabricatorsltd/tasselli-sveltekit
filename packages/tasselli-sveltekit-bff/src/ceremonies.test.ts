@@ -1509,6 +1509,56 @@ test('shapeState shapes a readable state and leaves an unavailable one in the Ki
   assert.notProperty(unavailable, 'shaped');
 });
 
+test('getState answers a real 502 for a state the Kit refuses, even with shapeState, and 200 for other unavailable states', async () => {
+  const upper = tasselliTestUserId.toUpperCase();
+  const refused = [
+    ['canonical', tasselliAuthenticationState(), 200],
+    ['version 1', tasselliAuthenticationState({ version: 1 }), 502],
+    ['upper-case subject', tasselliAuthenticationState({ userId: upper }), 502],
+    ['null actor', tasselliAuthenticationState({ actor: null }), 502],
+    ['malformed actor', tasselliAuthenticationState({ actor: { userId: 'someone' } }), 502],
+    ['refused snapshot', tasselliAuthenticationState({ product: { owner: 'other' } }), 502],
+  ] as const;
+  let shaped = 0;
+  for (const [name, value, status] of refused) {
+    const { send, ceremonies, withContext } = setup(
+      { 'GET /auth/identity/state': [tasselliSuccessResponse(value)] },
+      { shapeState: () => ((shaped += 1), { body: { shaped: true } }), stateCheck: (identity) => (identity.product as { owner?: string } | null)?.owner !== 'other' },
+    );
+    await withContext((context) => {
+      signedIn(context);
+      context.oidcOutcome = { provider: 'google', purpose: 'login', outcome: 'completed', expiresAt: Date.now() + 60_000 };
+    });
+    const before = shaped;
+    const response = await send(ceremonies.getState, {});
+    const body = await response.json();
+    assert.strictEqual(response.status, status, name);
+    assert.strictEqual(shaped - before, status === 200 ? 1 : 0, `${name}: the shaper runs only for a readable state`);
+    assert.strictEqual(response.headers.get('cache-control'), 'private, no-store', name);
+    if (status === 200) {
+      assert.deepEqual(body, { shaped: true }, name);
+      continue;
+    }
+    assert.deepEqual(Object.keys(body).filter((key) => key !== 'traceId').sort(), ['code', 'csrf', 'error', 'source', 'status'], name);
+    assert.deepEqual([body.status, body.error, body.code, body.source], ['unavailable', { code: 'Bff.InvalidBackendResponse', status: 502 }, 'Bff.InvalidBackendResponse', 'bff'], name);
+    assert.match(body.csrf, /^[A-Za-z0-9_-]{43}$/, name);
+    assert.notInclude(JSON.stringify(body), tasselliTestUserId.slice(0, 8), name);
+    assert.notInclude(JSON.stringify(body), upper.slice(0, 8), name);
+    assert.notProperty(body, 'oidc', name);
+  }
+
+  // Other unavailable states keep their documented 200 answer.
+  const limited = new Response(JSON.stringify({ code: 'Backend.RateLimited' }), { status: 429, headers: { 'content-type': 'application/json', 'retry-after': '7' } });
+  const { send, ceremonies, withContext } = setup({ 'GET /auth/identity/state': [limited, new Response(null, { status: 503 }), () => Promise.reject(new TypeError('down'))] }, { shapeState: () => ({ body: { shaped: true } }) });
+  await withContext((context) => signedIn(context));
+  for (const [code, status] of [['Backend.RateLimited', 429], ['Backend.RequestFailed', 503], ['Bff.BackendUnavailable', 503]] as const) {
+    const response = await send(ceremonies.getState, {});
+    const body = await response.json();
+    assert.strictEqual(response.status, 200, code);
+    assert.deepEqual([body.status, body.error.code, body.error.status], ['unavailable', code, status]);
+  }
+});
+
 const bothProviders = defineBffConfig(() => ({ ...settings, providers: ['google', 'microsoft'] }), { sealedContext: true });
 const bothTable = () =>
   ceremonyTable({

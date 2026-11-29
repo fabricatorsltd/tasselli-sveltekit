@@ -83,6 +83,8 @@ services.AddInteractiveSessions(options =>
     options.Authority = ContractDefaults.Authority;
     options.ApplicationId = ContractDefaults.ApplicationId;
     options.AccessLifetime = TimeSpan.FromMinutes(1);
+    // The suite signs the same person in from many browsers; the default cap would refuse the later ones.
+    options.MaximumSessions = 100;
 });
 services.AddAuthentication(InteractiveSessionDefaults.Scheme);
 services.AddAuthorization();
@@ -129,6 +131,58 @@ app.Use((http, next) =>
     http.Request.Scheme = "https";
     return next(http);
 });
+// Test control: the next state answer is rewritten as a host that breaks the 0.29 contract would write it (version 1,
+// an upper-case subject, a null or malformed actor), so the Kit's refusal is checked on the real wire.
+var stateRewrite = new ContractStateRewrite();
+app.Use(async (http, next) =>
+{
+    string? mode = http.Request.Path == "/auth/identity/state" ? stateRewrite.Take() : null;
+    if (mode is null)
+    {
+        await next(http);
+        return;
+    }
+    Stream original = http.Response.Body;
+    using var buffer = new MemoryStream();
+    http.Response.Body = buffer;
+    await next(http);
+    http.Response.Body = original;
+    byte[] bytes = buffer.ToArray();
+    if (http.Response.StatusCode == StatusCodes.Status200OK && System.Text.Json.Nodes.JsonNode.Parse(bytes) is System.Text.Json.Nodes.JsonObject envelope && envelope["value"] is System.Text.Json.Nodes.JsonObject value)
+    {
+        switch (mode)
+        {
+            case "v1":
+                value["version"] = 1;
+                break;
+            case "upper":
+                value["userId"] = value["userId"]!.GetValue<string>().ToUpperInvariant();
+                break;
+            case "null-actor":
+                value["actor"] = null;
+                break;
+            default:
+                value["actor"] = new System.Text.Json.Nodes.JsonObject { ["userId"] = "not-a-guid" };
+                break;
+        }
+        bytes = System.Text.Encoding.UTF8.GetBytes(envelope.ToJsonString());
+    }
+    http.Response.ContentLength = bytes.Length;
+    await original.WriteAsync(bytes);
+});
+app.MapPost(
+    "/contract/test/rewrite-next-state/{mode}",
+    (string mode) =>
+    {
+        if (mode is not ("v1" or "upper" or "null-actor" or "malformed-actor"))
+        {
+            return Results.NotFound();
+        }
+        stateRewrite.Arm(mode);
+        return Results.NoContent();
+    }
+);
+
 // Only the BFF reaches the identity routes: it proves itself with the shared secret, which UseBffClientIp then
 // removes. The test control routes are called by the test directly.
 app.UseWhen(
@@ -423,6 +477,15 @@ internal sealed class ContractLoginLinkMailer(ContractSignUps outbox) : IEmailLi
         outbox.MailLoginLink(link.Login, link.Token);
         return Task.CompletedTask;
     }
+}
+
+internal sealed class ContractStateRewrite
+{
+    private string? _mode;
+
+    public void Arm(string mode) => Interlocked.Exchange(ref _mode, mode);
+
+    public string? Take() => Interlocked.Exchange(ref _mode, null);
 }
 
 internal sealed class ContractWriteRefusal

@@ -123,7 +123,9 @@ await client.operation('/factors/remove', { factorId }, { method: 'DELETE' });
   `unavailable` with `error`), `csrf` and `flowError?`. `P` types `identity.product`. `OperationAnswer<V, P>` is
   `{ state: AuthState<P> | null, value?: V }`. The package does not import the BFF; a type test there keeps the two
   in step.
-- `state()` reads `<apiBase>/state` and keeps its `csrf` token.
+- `state()` reads `<apiBase>/state` and keeps its `csrf` token. The BFF's 502 for a refused state resolves as the
+  `unavailable` state rebuilt from its checked members (`error.code`, `error.status` 502, `csrf`), so sign-out still
+  has a token; any other non-2xx answer throws `AppRequestError`.
 - `operation(path, body, { method })` sends to `<apiBase><path>` with the kept token (reading the state first when
   none is kept) and keeps the token of the answer's state, which changes on every sign-in and sign-out. The request
   id stays the same while the same call (method, path and body) is retried after a network failure, a cut-off answer
