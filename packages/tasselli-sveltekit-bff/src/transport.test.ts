@@ -497,7 +497,7 @@ test('a 401 lockout reads Retry-After exactly as a 429 does', async () => {
   assert.deepEqual(seen, [[30, false], [undefined, true], [undefined, true], [300, true], [undefined, true]], 'zero, negative and dates are dropped; beyond a day only the capped wait stays');
 });
 
-test('any other 401, and a lockout code on any other status, drops Retry-After', async () => {
+test('any other 401, and a lockout code on a status other than 401, 429 or 503, drops Retry-After', async () => {
   const header = { 'content-type': 'application/json', 'retry-after': '30' };
   const answers = [
     new Response(JSON.stringify({ code: 'Authentication.InvalidSession' }), { status: 401, headers: header }),

@@ -331,8 +331,9 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   receipt are unchanged. Off by default.
 - `/transport`: a 401 `Authentication.AttemptsExceeded` from the backend (an authentication lockout) keeps its
   `Retry-After` as a 429 or 503 does: `retryAfterSeconds` (capped at 300) and `retryAt` on the `AppError`, and
-  `Retry-After` and both members on the `errorResponse` answer, with the same delta-seconds check. Any other 401, and
-  the code on any other status, still drops it. The status and the rest of the body are unchanged.
+  `Retry-After` and both members on the `errorResponse` answer, with the same delta-seconds check. Any other 401 still
+  drops it, a 429 or 503 keeps it as before, and every other status never carries it, whatever the code. The status
+  and the rest of the body are unchanged.
 - `/context`: the parallel server loads of one request from a new browser share one context id. The layer mints it
   once per request (per SvelteKit cookie jar, which every load's copy of the event shares) before its first `await`,
   so the loads queue behind each other and `csrfToken` hands out one token, for the id the cookie names; the first
