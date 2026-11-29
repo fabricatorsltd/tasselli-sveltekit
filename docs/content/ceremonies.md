@@ -264,6 +264,37 @@ through `elevation.stepUpWrite` with `fresh: true`, so a held proof travels once
 accepts no elevation window for enrollment, removal, recovery codes or revocation). An enrollment sends it at begin
 only; its completion sends none.
 
+A product whose own factor writes answered a refused proof with the backend's 400 sets `keepInvalidProof: true` on
+the entries it wants it for; the proof is dropped all the same, and a write with no held proof still answers 409
+`Bff.StepUpRequired`, the fresh step-up path:
+
+```ts
+import { ceremonyTable, tasselliCeremonies } from '@fabricatorsltd/tasselli-sveltekit-bff/ceremonies';
+
+const strict = (path: string) => ({ ...tasselliCeremonies[path]!, keepInvalidProof: true });
+const table = ceremonyTable({
+  entries: Object.fromEntries(['/factors/totp/enrollment', '/factors/passkeys/enrollment', '/factors/remove', '/factors/recovery-codes'].map((path) => [path, strict(path)])),
+});
+```
+
+A step has one challenge at a time, so completing it with the other method's completion (the passkey one while a TOTP
+step-up is held) answers 409 `Bff.ChallengeExpired` by default. `alternatives` on a completion names the challenges of
+its step's other methods: while one of them is live and was started under the current binding, the completion answers
+400 `Bff.ChallengeMethodMismatch` before any receipt or upstream call and leaves the challenge for its own completion,
+so the person can still finish with the right method. A missing or expired challenge, one started under another
+binding or held without one (started before this release) and one of another kind still answer 409
+`Bff.ChallengeExpired`. Every name must be held by a start of the table. A product that refused a wrong method with
+its own 400 maps `Bff.ChallengeMethodMismatch` to it in its route wrapper or client:
+
+```ts
+const table = ceremonyTable({
+  entries: {
+    '/step-up/totp/complete': { ...tasselliCeremonies['/step-up/totp/complete']!, alternatives: ['step-up-passkey'] },
+    '/step-up/passkey/complete': { ...tasselliCeremonies['/step-up/passkey/complete']!, alternatives: ['step-up-totp'] },
+  },
+});
+```
+
 There is one challenge slot (`context.enrollment`) and one pending slot (`context.pending`, a second factor or an
 OIDC flow): starting a step-up drops an enrollment challenge in progress, and an OIDC login begin drops a pending
 second factor. A WebAuthn `credential` may be at most 16384 bytes of JSON, which holds a packed attestation with a
@@ -302,9 +333,11 @@ malformed one throws `TypeError`.
 | `fields` | `field.text(max, { pattern, optional })`, `field.flag({ optional })`, `field.object(maxBytes, { optional })`, `field.password(maxBytes = 4096)` (a new password: over its JSON-encoded UTF-8 size it answers 422 `Bff.PasswordTooLong`; used by `/password-reset/complete`, `/password/change` and `emailConfirmation({ password })`) |
 | `requestId` | `step` or `once`, for login steps |
 | `continuation`, `holds`, `uses`, `consume` | the pending continuation; keep, send or spend a challenge |
+| `alternatives` | on a completion: the challenges of its step's other methods; a live one under the current binding answers 400 `Bff.ChallengeMethodMismatch` and stays held ([challenges and proofs](#challenges-and-proofs)) |
 | `within`, `holdsContinuation`, `usesContinuation` | a start whose answer nests the challenge, keeps a product continuation with it, and the completion that sends it ([passkey sign-in for a named person](#passkey-sign-in-for-a-named-person)) |
 | `factor` | the second-factor method of a step with `continuation`, required there: `totp`, `recovery` or `passkey`, checked against the pending login before anything is sent ([login steps](#login-steps)) |
 | `stepUp` | `proof` or `begin` (an enrollment whose completion sends none) |
+| `keepInvalidProof` | on a step-up write or start: the backend's 400 `Authentication.InvalidProof` for the proof it sent passes as it is instead of 409 `Bff.StepUpRequired`; the proof is dropped all the same |
 | `proof`, `oneTime`, `answer`, `envelope` | the answer is a proof to hold; a one-time answer; the members passed as `value` (or `'value'`); a result envelope (default) |
 | `refusal` | a `write` whose refusals must read the same: every upstream 400, 409, 410 or 422, and a field that fails its pattern, answer this code with status 400 and no params; 401, 403, 404, 429 and 5xx pass unchanged, and so do `Authentication.Conflict`, `Authentication.PasswordWriteRefused` and `Authentication.PasswordPolicy` |
 | `methods` | the browser methods of a write (`POST`, `PUT`, `PATCH`, `DELETE`); defaults to POST and the upstream method, which may be `PUT` or `PATCH` too |
@@ -516,6 +549,7 @@ continuation is refused as an unknown field; another browser has no flow.
 | `Bff.BindingChanged`, 409 | A replay under another backend binding; a bridge continuation used under another binding |
 | `Bff.FlowExpired`, 409 | A second factor or an OIDC callback without its flow; a bridge entry without a returned flow |
 | `Bff.ChallengeExpired`, 409 | A completion without its held challenge |
+| `Bff.ChallengeMethodMismatch`, 400 | A completion with `alternatives` while the challenge of another method of its step is live under the current binding |
 | `Bff.MethodNotOffered`, 400 | A second-factor step whose `factor` the pending login does not offer (a stable code; map it where a product used its own) |
 | `Bff.ProviderUnavailable`, 409 | An OIDC begin for a provider the configuration does not enable |
 | `Bff.PasswordTooLong`, 422 | A `field.password()` over its size; `params.field` names it |

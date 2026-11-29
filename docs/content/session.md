@@ -323,7 +323,7 @@ const result = await steps.stepUpWrite(event, context, '/settings/security', inp
   those cases answer 503 `Bff.InvalidConfiguration` and send nothing.
 - `proofHeader({ header })`: the proof always goes in `header`; no window.
 
-`stepUpWrite(event, context, path, input, { method, returnView, fresh, idempotencyKey })`:
+`stepUpWrite(event, context, path, input, { method, returnView, fresh, idempotencyKey, keepInvalidProof })`:
 
 - A held proof is sent at most once: it is marked used and stored before anything is sent, and travels only under the
   binding it was held for ([calls that spend a proof](#calls-that-spend-a-proof)). A lapsed session renews and
@@ -332,6 +332,11 @@ const result = await steps.stepUpWrite(event, context, '/settings/security', inp
 - `StepUpRequired`, `ReauthenticationRequired` or `InvalidProof` answer 409 `Bff.StepUpRequired`. When `returnView`
   is given and `returnTarget` accepts it, it is kept as `authReturn` for 30 minutes. A refusal under a window that
   was open marks the next proof for the header for 5 minutes (`freshProof`).
+- `keepInvalidProof: true` answers the backend's definitive refusal of the proof this write sent in the header (a 400
+  `Authentication.InvalidProof` with a valid error body) as it is, for a product whose own response is that 400. The
+  proof is dropped and `authReturn` kept as for any refusal; nothing is sent again. A refused `/elevate`, a write
+  that sent no proof and every other refusal still answer 409 `Bff.StepUpRequired`. A page that follows 409 with
+  the provider's step-up retry (the UI package's `SecurityPanel`) does not retry after the 400.
 - `SessionRestricted` on `/elevate` keeps the proof unspent; another 400 drops it. `MfaLoginRequired` passes
   through: a step-up cannot raise the session's own assurance.
 - A write that succeeds clears `authReturn`.

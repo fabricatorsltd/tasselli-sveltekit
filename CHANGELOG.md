@@ -286,6 +286,15 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   refused edited code keeps the pending login. Breaking for product entries: an entry with `continuation` must name
   its `factor` (`ceremonyTable` refuses it otherwise; a table built some other way answers 503
   `Bff.InvalidConfiguration` for it and sends nothing).
+- `/elevation`, `/ceremonies`: `stepUpWrite(..., { keepInvalidProof: true })` and `CeremonyEntry.keepInvalidProof`
+  (a step-up write or start) answer the backend's definitive refusal of the proof sent in the step-up header, 400
+  `Authentication.InvalidProof`, as it is instead of 409 `Bff.StepUpRequired`. The proof is dropped and never sent
+  again; a write without a held proof, a refused elevate and every other refusal still answer 409. Off by default.
+- `/ceremonies`: `CeremonyEntry.alternatives` names the challenges the other methods of a completion's step hold
+  (`['step-up-passkey']` on `/step-up/totp/complete`). While one of them is live under the binding that started it,
+  the completion answers 400 `Bff.ChallengeMethodMismatch` before any receipt or upstream call and the challenge stays
+  for its own completion; anything else answers 409 `Bff.ChallengeExpired` as before. A start now keeps a keyed digest
+  of its binding with the held challenge. Unset by default.
 - `/context`: the parallel server loads of one request from a new browser share one context id. The layer mints it
   once per request (per SvelteKit cookie jar, which every load's copy of the event shares) before its first `await`,
   so the loads queue behind each other and `csrfToken` hands out one token, for the id the cookie names; the first
