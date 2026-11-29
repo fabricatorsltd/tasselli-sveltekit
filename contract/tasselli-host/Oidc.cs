@@ -434,7 +434,8 @@ internal static class ContractBridgeRoutes
                 ContractBridge.Flow? flow = bridge.Find(input?.Token, client, clock.GetUtcNow());
                 if (flow is { Kind: "register" })
                 {
-                    return Results.Ok(new { status = "registration-required" });
+                    // As a product writes it: the status with its nullable proof, null for a registration.
+                    return Results.Ok(new { status = "registration-required", proof = (string?)null });
                 }
                 if (flow is not { Kind: "ready", Subject: { } subject } || input?.RequestId is not { Length: > 0 } requestId)
                 {

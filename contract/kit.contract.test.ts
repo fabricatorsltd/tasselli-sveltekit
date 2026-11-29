@@ -1048,7 +1048,7 @@ test('a product bridge with the Google- and Microsoft-profile providers: prepare
   }
 });
 
-test('a product bridge for an unlinked person asks for a registration, finished with the mailed code; the browser cannot supply a continuation and another browser has no flow', async () => {
+test('a product bridge for an unlinked person asks for a registration (its answer naming a null proof), finished with the mailed code; the browser cannot supply a continuation and another browser has no flow', async () => {
   const b = browser();
   await b.state();
   assert.equal((await fetch(`${backend}/contract/test/idp/next-unlinked`, { method: 'POST' })).status, 204);
@@ -1058,6 +1058,7 @@ test('a product bridge for an unlinked person asks for a registration, finished 
   assert.deepEqual([forged.status, forged.body.code], [400, 'Bff.InvalidInput'], 'the continuation is never a browser field');
   const resumed = await b.op('/oidc/resume');
   assert.deepEqual([resumed.status, resumed.body.value], [200, { status: 'registration-required' }], JSON.stringify(resumed.body));
+  assert.include(b.answers.find((answer) => answer.path === '/contract/bridge/resume')!.text, '"proof":null', 'the host answered a null proof');
   assert.equal((await b.context()).pending?.phase, 'registration');
 
   // Another browser holds no flow: nothing is sent for it.
