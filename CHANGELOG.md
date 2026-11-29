@@ -286,6 +286,14 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   refused edited code keeps the pending login. Breaking for product entries: an entry with `continuation` must name
   its `factor` (`ceremonyTable` refuses it otherwise; a table built some other way answers 503
   `Bff.InvalidConfiguration` for it and sends nothing).
+- `/context`: the parallel server loads of one request from a new browser share one context id. The layer mints it
+  once per request (per SvelteKit cookie jar, which every load's copy of the event shares) before its first `await`,
+  so the loads queue behind each other and `csrfToken` hands out one token, for the id the cookie names; the first
+  write of a new browser was refused with 403 `Bff.CsrfRejected` when the page's token belonged to an id whose cookie
+  another load overwrote. A call that waited behind a rotation of the same request opens the rotated id. Requests
+  that carry the cookie, and separate requests, are unchanged; the cookie is still set only by `csrfToken` or a write.
+  `fixtures/node-app` gains a sign-in page with three server loads and `tests/sign-in.spec.ts`, served over https
+  through a test-only TLS front (`tls-front.mjs`, which needs `openssl`).
 
 Migration note: a product that calls `/cancel` itself with `{ "session" }` adds the `binding` of the state it read
 before its begin (`{ session, binding }`); a session-only body is now refused with 400 `Bff.InvalidInput` and drops

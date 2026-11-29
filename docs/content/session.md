@@ -51,8 +51,11 @@ A context is stored only when it changed, so a request that only looks (a crawle
 leaves no record. The synchronizer token the browser sends as `X-App-CSRF` is not stored at all:
 `layer.csrfToken(event, context)` derives it as an HMAC of the browser id under a subkey of `STATE_KEY`, so it
 changes whenever the id does (every sign-in and sign-out rotates it). For a new browser, handing out the token sets the
-context cookie with a fresh id and still writes no record. `admitWrite` compares the token against the one of the id
-the browser presented.
+context cookie with a fresh id and still writes no record. That id is fixed once per request, before the first
+`await`, and kept with the request's cookie jar: the server loads SvelteKit runs in parallel for one render (each
+with its own copy of the event, all with the same `cookies`) open the same context one after the other and hand out
+the same token. Pass SvelteKit's event, or a copy that keeps its `cookies`, to `withContext`. `admitWrite` compares
+the token against the one of the id the browser presented.
 
 `fileContextStore({ directory, pruneAfterMs, replaceStale })` (`/context/file-store`, Node only) keeps one sealed file
 per browser in a private directory (mode 0700, applied to an existing directory too) and deletes records not written

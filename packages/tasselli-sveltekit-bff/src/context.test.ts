@@ -182,6 +182,90 @@ test('calls for one browser run one after the other', async () => {
   assert.deepEqual(await layer.withContext(requestEvent({ cookies }), async (context) => context.product.mine.map((draft) => draft.text)), ['a', 'b']);
 });
 
+// SvelteKit runs the server loads of one page render in parallel, each with its own copy of the request event that
+// shares the request's cookie jar.
+const loadsOf = (event: TestRequestEvent, count: number) => Array.from({ length: count }, () => ({ ...event }) as TestRequestEvent);
+
+test('parallel loads of one request from a new browser share one id and one CSRF token', async () => {
+  const { layer, store } = setup();
+  const event = requestEvent();
+  const tokens = await Promise.all(
+    loadsOf(event, 3).map((load) =>
+      layer.withContext(load, async (context) => {
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        return layer.csrfToken(load, context);
+      }),
+    ),
+  );
+  assert.strictEqual(new Set(tokens).size, 1, 'every load hands out the same token');
+  const ids = new Set(event.cookieWrites.filter((write) => write.name === '__Host-app-context').map((write) => write.value));
+  assert.strictEqual(ids.size, 1, 'every cookie write names the same id');
+  const [id] = [...ids];
+  assert.strictEqual(store.records.size, 0, 'handing out the token still stores nothing');
+  const next = requestEvent({ cookies: { '__Host-app-context': id! } });
+  assert.isTrue(await layer.withContext(next, async (context) => layer.matchesCsrf(context, tokens[0]!)), 'the next request accepts the token');
+});
+
+test('parallel loads of one request from a new browser run one after the other and see what the first stored', async () => {
+  const { layer, store } = setup();
+  const event = requestEvent();
+  const order: string[] = [];
+  const seen = await Promise.all(
+    loadsOf(event, 2).map((load, index) =>
+      layer.withContext(load, async (context) => {
+        order.push(`${index}-start`);
+        const before = context.product.theme;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        context.product.theme ??= `load-${index}`;
+        order.push(`${index}-end`);
+        return [before, await layer.csrfToken(load, context)];
+      }),
+    ),
+  );
+  assert.deepEqual(order, ['0-start', '0-end', '1-start', '1-end']);
+  assert.deepEqual(seen.map(([before]) => before), [null, 'load-0']);
+  assert.strictEqual(seen[0]![1], seen[1]![1]);
+  assert.strictEqual(store.records.size, 1);
+  assert.isTrue(store.records.has(cookieOf(event)!.value!), 'the record lives under the id the cookie names');
+});
+
+test('a load that waited behind a rotation of the same request follows the rotated id', async () => {
+  const { layer, store } = setup();
+  const event = requestEvent();
+  const [, [rotatedToken, laterToken, theme]] = await Promise.all([
+    layer.withContext(event, async (context) => {
+      context.product.theme = 'dark';
+      layer.rotateContext(event, context);
+      return layer.csrfToken(event, context);
+    }),
+    layer.withContext({ ...event } as TestRequestEvent, async (context) => [await layer.csrfToken(event, context), await layer.csrfToken(event, context), context.product.theme] as const),
+  ]);
+  assert.strictEqual(rotatedToken, laterToken);
+  assert.strictEqual(theme, 'dark', 'the waiting load opens the rotated record');
+  const id = cookieOf(event)!.value!;
+  assert.deepEqual([...store.records.keys()], [id], 'the last cookie write names the stored record');
+  const next = requestEvent({ cookies: { '__Host-app-context': id } });
+  assert.isTrue(await layer.withContext(next, async (context) => layer.matchesCsrf(context, rotatedToken!)));
+});
+
+test('parallel loads of a request that carries the cookie keep its id and set no cookie', async () => {
+  const { layer } = setup();
+  const first = requestEvent();
+  const csrf = await layer.withContext(first, (context) => layer.csrfToken(first, context));
+  const event = requestEvent({ cookies: { '__Host-app-context': cookieOf(first)!.value! } });
+  const tokens = await Promise.all(loadsOf(event, 3).map((load) => layer.withContext(load, (context) => layer.csrfToken(load, context))));
+  assert.deepEqual(tokens, [csrf, csrf, csrf]);
+  assert.deepEqual(event.cookieWrites, []);
+});
+
+test('new browsers in separate requests get separate ids, even at the same time', async () => {
+  const { layer } = setup();
+  const events = [requestEvent(), requestEvent()];
+  const tokens = await Promise.all(events.map((event) => layer.withContext(event, (context) => layer.csrfToken(event, context))));
+  assert.notStrictEqual(cookieOf(events[0]!)!.value, cookieOf(events[1]!)!.value);
+  assert.notStrictEqual(tokens[0], tokens[1]);
+});
+
 test('a write that loses to another writer answers 409; a failing store answers 503', async () => {
   const store = memoryContextStore();
   const { layer } = setup(store);

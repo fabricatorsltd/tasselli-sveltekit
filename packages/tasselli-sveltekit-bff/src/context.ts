@@ -165,7 +165,9 @@ export interface ContextLayer<Product> {
    * Opens this browser's context, runs `action`, then seals and stores it when it changed. Calls for the same browser
    * run one after the other in this process; a write that loses to another process answers 409 `Bff.ContextConflict`.
    * A new browser gets its cookie once its context is stored, or when its CSRF token is handed out (`csrfToken`),
-   * which stores nothing. The cookie is a browser-session cookie while a backend cookie in the context has no expiry.
+   * which stores nothing. Its id is fixed once per request (per `event.cookies`), so parallel server loads of one
+   * request open the same context in turn. The cookie is a browser-session cookie while a backend cookie in the
+   * context has no expiry.
    */
   withContext<T>(event: RequestEvent, action: (context: KitContext<Product>) => Promise<T>): Promise<T>;
   /** Stores the context now, before an upstream call whose outcome must survive a crash. */
@@ -240,10 +242,17 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     });
   };
 
+  // The id a new browser gets, per request: SvelteKit runs the server loads of one render in parallel, each with its
+  // own copy of the event but the request's one cookie jar, and the cookie is set only later. Every load of the
+  // request takes this id, so they queue behind each other and hand out tokens for the id the cookie will name.
+  const minted = new WeakMap<RequestEvent['cookies'], string>();
+
   const browserId = (event: RequestEvent): { id: string; known: boolean } => {
     const current = event.cookies.get(storeSettings(event).contextCookie);
     if (current && browserIdPattern.test(current)) return { id: current, known: true };
-    return { id: randomToken(), known: false };
+    let id = minted.get(event.cookies);
+    if (id === undefined) minted.set(event.cookies, (id = randomToken()));
+    return { id, known: false };
   };
 
   const fresh = (): KitContext<Product> => ({ schema: 1, expiresAt: Date.now() + lifetime, cookies: {}, product: product.initial() });
@@ -348,6 +357,10 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     const run = previous
       .catch(() => undefined)
       .then(async () => {
+        // An earlier call of the same request moved the cookie to another id (a rotation, or the first cookie of a new
+        // browser under a rotated id): this call follows it instead of opening the id it started with.
+        const now = browserId(event);
+        if (now.known && now.id !== id) return withContext(event, action);
         const loaded = await load(event, id);
         const context = loaded.context;
         const presentedCsrf = known ? await csrfTokenFor(storeSettings(event).key, id) : undefined;
