@@ -1,0 +1,62 @@
+# Release the packages
+
+The five packages are published to the public npm registry under the `@tasselli` scope, all at one version, by
+[publish.yml](../../.github/workflows/publish.yml) with npm trusted publishing (OIDC). No npm token is stored in the
+repository.
+
+| Package | Before 0.2.0 (GitHub Packages) | Directory | Depends on (Kit) |
+| --- | --- | --- | --- |
+| `@tasselli/sveltekit-presentation` | `@fabricatorsltd/tasselli-sveltekit-presentation` | `packages/tasselli-sveltekit-presentation` | none |
+| `@tasselli/sveltekit-seo` | `@fabricatorsltd/tasselli-sveltekit-seo` | `packages/tasselli-sveltekit-seo` | none |
+| `@tasselli/sveltekit-bff` | `@fabricatorsltd/tasselli-sveltekit-bff` | `packages/tasselli-sveltekit-bff` | presentation, seo (exact) |
+| `@tasselli/sveltekit-tools` | `@fabricatorsltd/tasselli-sveltekit-tools` | `packages/tasselli-sveltekit-tools` | none |
+| `@tasselli/sveltekit-ui` | `@fabricatorsltd/tasselli-sveltekit-ui` | `packages/tasselli-sveltekit-ui` | presentation (exact, optional peer) |
+
+Publishing order follows the dependencies: presentation, seo, bff, tools, ui.
+
+## Preflight
+
+```sh
+npm ci
+npm run build
+npm run release:preflight -- --tag v<version>
+```
+
+The preflight (`scripts/release-preflight.mjs`) checks that every package carries the same version, that the tag names
+it, that every Kit dependency pins that exact version, and that `license`, `repository` and `publishConfig` (the public
+registry, public access) are in place. It packs each package, checks that every export target, `README.md` and
+`LICENSE` are in the tarball, and runs `npm publish --dry-run` on each tarball in publishing order. It needs no npm
+login and publishes nothing. The tarballs, `release.json` and `SHA256SUMS` land in `.artifacts/release`
+(`--out` changes it). A prerelease version goes to the `next` dist-tag, a release to `latest`; a release below the
+version `latest` names is refused (publish such a backport by hand with another dist-tag).
+
+## The publish workflow
+
+A push of the tag `v<version>`, or a manual run on that tag, starts three jobs:
+
+1. `gate` (read only): the ref is a `v<semver>` tag, its commit is on `main`, and the `ci` run of that commit on `main`
+   passed. Otherwise the run stops; run it again on the tag once `ci` has passed.
+2. `verify` (read only): `npm ci`, build, `test:dist`, unit tests and the preflight with the tag. The tarballs and
+   `SHA256SUMS` are uploaded as the run's artifact.
+3. `publish`: waits in the `npm` environment for a reviewer. It checks out only the publish script and its rules,
+   installs nothing, checks each tarball against `SHA256SUMS`, reads names and versions from the tarballs, checks them
+   against the tag, and runs `npm publish` per tarball in dependency order. Only this job has `id-token: write`. A
+   version already on the registry with the same bytes is skipped, so a run again after a partial release finishes it;
+   one with other bytes stops the run.
+
+npm generates provenance for eligible trusted publishes from a public repository.
+
+## Repository and npm settings
+
+- GitHub environment `npm`: required reviewers, deployment tags limited to `v*`, no branches.
+- A tag ruleset that limits who can create, move or delete `v*` tags.
+- Per package on npmjs.com (Settings, Trusted publishing, GitHub Actions): organization `fabricatorsltd`, repository
+  `tasselli-sveltekit`, workflow `publish.yml`, environment `npm`, allowed action "npm publish". The environment name
+  matters: a workflow edited to drop the environment no longer matches the trusted publisher.
+- After the first release through the workflow: Settings, Publishing access, "Require two-factor authentication and
+  disallow tokens" per package.
+
+npm creates a trusted publisher only for a package that exists, and a new trusted publisher expires unless a publish
+through it succeeds within 2 days. The first version of each package is therefore published by a maintainer by hand
+(the verified tarballs from the preflight, in publishing order, with 2FA); the trusted publishers are added when the
+next release is ready to tag.

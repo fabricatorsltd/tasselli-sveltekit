@@ -6,7 +6,7 @@ browser, a session, a signed-in person and the Tasselli wire contracts; product 
 roles, branding, navigation) stay in the product and reach the Kit through options and callbacks.
 
 Status: `0.2.0` in progress. Not published yet.
-Releases go to the public npm registry under `@tasselli`.
+Releases go to the public npm registry under `@tasselli` ([releasing](docs/content/releasing.md)).
 
 ## Documentation
 
@@ -70,6 +70,7 @@ npm run test:ui          # modal dialog, shift skip, step-up over a confirmation
 npm run test:browser     # the emailed-link pages and a new browser's first sign-in on the built node fixture in Chromium (run fixture:node first)
 npm run verify           # all of the above (CI runs test:seo, test:ui and test:browser in their own jobs)
 npm run test:contract    # the BFF against a real Tasselli 0.29.0 host (.NET 10 SDK; see docs/content/testing.md)
+npm run release:preflight -- --tag v<version>  # pack and dry-run publish each package (after build; docs/content/releasing.md)
 ```
 
 `npm run test:seo`, `npm run test:ui` and `npm run test:browser` drive Chromium through Playwright: run `npx playwright install chromium` once per
