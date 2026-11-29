@@ -31,6 +31,7 @@
     "fixture:workers": "npm run verify -w fixture-workers-app",
     "verify": "npm run lint:text && npm run build && npm run check && npm run lint:runtime && npm run test:dist && npm test && npm run test:tz && npm run test:workers && npm run fixture:node && npm run fixture:workers && npm run fixture:public && npm run fixture:ui && npm run test:seo && npm run test:ui && npm run test:browser",
     "test:contract": "node scripts/contract.mjs",
+    "release:preflight": "node scripts/release-preflight.mjs",
     "fixture:public": "npm run verify -w fixture-public-site",
     "fixture:ui": "npm run verify -w fixture-ui-site",
     "test:ui": "npm run test:ui -w fixture-ui-site",
