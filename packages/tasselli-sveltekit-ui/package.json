@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "description": "Customizable Svelte 5 primitives and ceremony screens for SvelteKit products on Tasselli: dialog, confirmation, field, table, toast, select, notice, step-up, sign-in, email confirmation, password link, security and accessibility panels.",
   "license": "MPL-2.0",
+  "homepage": "https://tassel.li/",
   "type": "module",
   "sideEffects": [
     "**/*.css",
