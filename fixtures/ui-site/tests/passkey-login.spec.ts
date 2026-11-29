@@ -134,7 +134,9 @@ test('a resident passkey still signs in discoverably with the field empty, and f
   expect(verified.at(-1)).toEqual({ path: '/login/passkey/identifier', credential: credential!.id });
 });
 
-test('an allow-list for someone else offers no passkey of this person, and nothing completes', async ({ page: target }) => {
+// The begin answers an empty allowCredentials for an unknown login, which WebAuthn reads as a discoverable request: a
+// non-resident passkey cannot answer it (a resident one could, and the backend would still refuse it for that subject).
+test('an empty allow-list for an unknown login offers no non-resident passkey, and nothing completes', async ({ page: target }) => {
   const [credential] = await authenticator(target, [{ resident: false }]);
   const { seen: pending } = signInBff(target, [credential!]);
   const seen = await pending;
