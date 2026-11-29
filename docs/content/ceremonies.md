@@ -161,7 +161,9 @@ guesses), and lives 10 minutes (at most 32 per browser; `receipts: { lifetimeMs,
   binding (else 409 `Bff.BindingChanged`). The binding is the strategy's stable id, so a refresh that reseals the
   client cookie does not count as a change.
 - One-time answers (TOTP enrollment secrets, recovery codes) are never stored; a retry answers 409
-  `Bff.OneTimeResponseAlreadyDelivered`.
+  `Bff.OneTimeResponseAlreadyDelivered`. A signed-in one-time write with `stateless: true` answers `state: null`, so
+  its committed value reaches the browser without a state read after the send; the checks before the send and the
+  value-less receipt stay.
 - Sign-in and every end of a session clear the receipts.
 
 ### Answers
@@ -258,7 +260,11 @@ Upstream paths are under `/auth/identity/`. `credential` is the WebAuthn respons
 ### Challenges and proofs
 
 A start keeps its challenge id in `context.enrollment` (at most 15 minutes) and its completion sends it; a held
-challenge of another kind, or none, answers 409 `Bff.ChallengeExpired`. Step-up completions and password
+challenge of another kind, or none, answers 409 `Bff.ChallengeExpired`. A signed-in completion checks its held
+challenge before the state read and the receipt, so a refused challenge makes no upstream request; a request id with a
+receipt still answers from it. A step-up completion under a strategy with `binding()` also needs its challenge held
+under the current binding: one started under another binding of the same session, held without one, or with no
+binding to match answers 409 `Bff.ChallengeExpired` and is never sent. Step-up completions and password
 reauthentication hand the proof to `elevation.holdProof`: it never reaches the browser. Writes marked with a proof go
 through `elevation.stepUpWrite` with `fresh: true`, so a held proof travels once in the step-up header (Tasselli
 accepts no elevation window for enrollment, removal, recovery codes or revocation). An enrollment sends it at begin
@@ -342,6 +348,7 @@ malformed one throws `TypeError`.
 | `stepUp` | `proof` or `begin` (an enrollment whose completion sends none) |
 | `keepInvalidProof` | on a step-up write or start: the backend's 400 `Authentication.InvalidProof` for the proof it sent passes as it is instead of 409 `Bff.StepUpRequired`; the proof is dropped all the same |
 | `proof`, `oneTime`, `answer`, `envelope` | the answer is a proof to hold; a one-time answer; the members passed as `value` (or `'value'`); a result envelope (default) |
+| `stateless` | on a signed-in one-time write: answers `state: null`, with no state read after the send ([receipts](#receipts)) |
 | `refusal` | a `write` whose refusals must read the same: every upstream 400, 409, 410 or 422, and a field that fails its pattern, answer this code with status 400 and no params; 401, 403, 404, 429 and 5xx pass unchanged, and so do `Authentication.Conflict`, `Authentication.PasswordWriteRefused` and `Authentication.PasswordPolicy` |
 | `methods` | the browser methods of a write (`POST`, `PUT`, `PATCH`, `DELETE`); defaults to POST and the upstream method, which may be `PUT` or `PATCH` too |
 | `input` | the product's input adapter: checked fields (path parameters excluded) to the upstream body, for example `({ response }) => ({ code: response })`. The Kit adds `requestId`, `continuation` and `challengeId` after it and refuses a body that names them; an `AppError` it throws answers as it is, any other throw 400 `Bff.InvalidInput` |
@@ -551,7 +558,7 @@ continuation is refused as an unknown field; another browser has no flow.
 | `Bff.OneTimeResponseAlreadyDelivered`, 409 | A retry of a one-time answer |
 | `Bff.BindingChanged`, 409 | A replay under another backend binding; a bridge continuation used under another binding |
 | `Bff.FlowExpired`, 409 | A second factor or an OIDC callback without its flow; a bridge entry without a returned flow |
-| `Bff.ChallengeExpired`, 409 | A completion without its held challenge |
+| `Bff.ChallengeExpired`, 409 | A completion without its held challenge, or a step-up completion whose challenge is held under another binding |
 | `Bff.ChallengeMethodMismatch`, 400 | A completion with `alternatives` while the challenge of another method of its step is live under the current binding |
 | `Bff.MethodNotOffered`, 400 | A second-factor step whose `factor` the pending login does not offer (a stable code; map it where a product used its own) |
 | `Bff.ProviderUnavailable`, 409 | An OIDC begin for a provider the configuration does not enable |
