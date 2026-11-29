@@ -399,8 +399,9 @@ ceremonyTable({
    under that field. Its own browser fields cannot name it. A login entry (`requestId: 'step'`) signs the new person
    in and ends the flow; a refusal (a wrong code) keeps it.
 
-Without a returned flow, after its lifetime, or before the callback, an entry that needs the continuation answers 409
-`Bff.FlowExpired` and sends nothing. Under another backend binding (a new client cookie since the prepare) it answers
+The order is enforced: the resume runs only once the flow came back (`returned`), and the registration entries only
+after a resume answered `registration-required`. Out of order, without a returned flow, after its lifetime, or before
+the callback, an entry that needs the continuation answers 409 `Bff.FlowExpired` and sends nothing. Under another backend binding (a new client cookie since the prepare) it answers
 409 `Bff.BindingChanged`, sends nothing and ends the flow. `cancel`, a new begin, a sign-in and a sign-out end it as
 any OIDC flow. Product routing, domain admission (who may register, which domains are admitted) and the meaning of
 each status stay in the product's routes and pages.

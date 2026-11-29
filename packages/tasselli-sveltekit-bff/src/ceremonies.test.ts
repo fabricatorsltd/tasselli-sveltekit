@@ -1942,3 +1942,27 @@ test('bridge cookies the prepare answer sets belong to the flow and leave with i
   assert.strictEqual(cancelled.status, 200);
   assert.notInclude(await withContext((context) => Object.keys(context.cookies)), '__Host-tasselli.oidc.p1', 'cancel took it with the flow');
 });
+
+test('a bridge runs in order: no registration before the resume asked for one, and no second resume during registration', async () => {
+  const { op, send, ceremonies, calls } = setup(
+    {
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /identity/oidc/google/prepare': [Response.json({ continuation: bridgeContinuation })],
+      'POST /identity/oidc/google/begin': [bridgeBegin()],
+      'GET /auth/oidc/callback/google': [bridgeCallback()],
+      'POST /identity/oidc/resume': [Response.json({ status: 'registration-required' })],
+      'POST /identity/oidc/registration': [new Response(null, { status: 202 })],
+    },
+    { table: bridgeTable() },
+  );
+  await op('/oidc/google/begin');
+  await send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google?code=c&state=y' });
+  for (const [path, body] of [['/oidc/registration', { username: 'early' }], ['/oidc/registration/complete', { token: '123456' }]] as const) {
+    const early = await op(path, body);
+    assert.deepEqual([early.status, early.body.code], [409, 'Bff.FlowExpired'], path);
+  }
+  assert.notInclude(calls().join(), '/identity/oidc/registration', 'nothing was sent before the resume');
+  assert.strictEqual((await op('/oidc/resume')).body.value.status, 'registration-required');
+  assert.deepEqual([(await op('/oidc/resume')).body.code], ['Bff.FlowExpired'], 'the resume ran once');
+  assert.strictEqual((await op('/oidc/registration', { username: 'person' })).status, 200);
+});

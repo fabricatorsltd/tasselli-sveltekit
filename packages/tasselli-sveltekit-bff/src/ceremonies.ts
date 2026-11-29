@@ -958,10 +958,13 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return held.challengeId;
   }
 
-  // The continuation of the bridge flow back from its provider, under the binding it was issued to.
-  async function flowContinuationOf(event: RequestEvent, context: KitContext<Product>): Promise<string> {
+  // The continuation of the bridge flow back from its provider, under the binding it was issued to, in the order the
+  // bridge runs: the resume right after the callback (`returned`), the registration entries only after a resume asked
+  // for one (`registration`).
+  async function flowContinuationOf(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry): Promise<string> {
     const pending = context.pending;
-    if (pending?.kind !== 'oidc' || typeof pending.continuation !== 'string' || pending.phase === 'provider' || pending.expiresAt <= Date.now()) throw new AppError('Bff.FlowExpired', 409);
+    const phase = value.kind === 'oidc-resume' ? 'returned' : 'registration';
+    if (pending?.kind !== 'oidc' || typeof pending.continuation !== 'string' || pending.phase !== phase || pending.expiresAt <= Date.now()) throw new AppError('Bff.FlowExpired', 409);
     if (pending.binding !== ((await bindingDigest(event, context)) ?? null)) {
       endFlow(context);
       throw new AppError('Bff.BindingChanged', 409);
@@ -1082,7 +1085,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     for (const [name, item] of Object.entries(fields)) if (!params.includes(name)) body[name] = item;
     if (value.input) body = adapted(value.input, body);
     if (value.continuation) body.continuation = continuationOf(context);
-    if (value.flowContinuation) body[value.flowContinuation] = await flowContinuationOf(event, context);
+    if (value.flowContinuation) body[value.flowContinuation] = await flowContinuationOf(event, context, value);
     const spendFirst = value.consume && value.requestId !== 'step';
     if (value.uses) {
       body.challengeId = challengeOf(context, value.uses);
