@@ -2770,3 +2770,68 @@ test('a replayed step-up completion still answers from its receipt after the cha
     assert.deepEqual(calls(), [mode.upstreamBegin, mode.own.upstream, 'GET /auth/identity/state', 'GET /auth/identity/state'], `${mode.held}: the completion is sent once`);
   }
 });
+
+const statelessCodes = (extra: Partial<CeremonyEntry> = {}) => ceremonyTable({ entries: { '/factors/recovery-codes': { ...tasselliCeremonies['/factors/recovery-codes']!, stateless: true, ...extra } } });
+const freshCodes = () => tasselliSuccessResponse({ codes: ['CODE-CCCC-3333', 'CODE-DDDD-4444'] });
+
+test('a stateless one-time write delivers its committed answer with no state read after it and keeps a receipt without the value', async () => {
+  const { op, withContext, calls, requests } = setup({ 'POST /auth/identity/factors/recovery-codes': [freshCodes(), freshCodes()], 'GET /auth/identity/state': [stateAnswer(), stateAnswer()] }, { table: statelessCodes(), ...checked });
+  await withContext(holdProof('proof-codes'));
+  const done = await op('/factors/recovery-codes', {}, { requestId: 'browser-request-0600' });
+  assert.deepEqual([done.status, done.body], [200, { state: null, value: { codes: ['CODE-CCCC-3333', 'CODE-DDDD-4444'] } }]);
+  assert.deepEqual(calls(), ['GET /auth/identity/state', 'POST /auth/identity/factors/recovery-codes'], 'one state read before the send, none after');
+  assert.strictEqual(requests[1]!.headers.get('x-tasselli-step-up'), 'proof-codes');
+  const receipt = await withContext((context) => (context.receipts ?? []).find((item) => item.id === 'browser-request-0600'));
+  assert.strictEqual(receipt?.outcome, 'once');
+  assert.notProperty(receipt, 'value');
+  assert.notInclude(await withContext((context) => JSON.stringify(context)), 'CODE-CCCC');
+  const replay = await op('/factors/recovery-codes', {}, { requestId: 'browser-request-0600' });
+  assert.deepEqual([replay.status, replay.body.code], [409, 'Bff.OneTimeResponseAlreadyDelivered']);
+  assert.deepEqual(calls().filter((call) => call.startsWith('POST')), ['POST /auth/identity/factors/recovery-codes'], 'the replay sends nothing');
+});
+
+test('a stateless one-time write keeps the policy and session checks before the send', async () => {
+  {
+    const { op, withContext, calls } = setup({ 'GET /auth/identity/state': [stateAnswer()] }, { table: statelessCodes({ allow: () => false }) });
+    await withContext(holdProof('proof-codes'));
+    const refused = await op('/factors/recovery-codes', {});
+    assert.deepEqual([refused.status, refused.body.code], [403, 'Bff.OperationRefused']);
+    assert.deepEqual(calls(), ['GET /auth/identity/state'], 'no send');
+    assert.strictEqual(await withContext((context) => context.stepUp?.token), 'proof-codes', 'the proof is not spent');
+  }
+  {
+    const { op, withContext, calls } = setup(
+      {
+        'GET /auth/identity/state': [tasselliSessionErrorResponse('Authentication.InvalidSession', { status: 401 })],
+        'POST /auth/session/browser/refresh': [tasselliSessionErrorResponse('Authentication.InvalidSession', { status: 401 })],
+      },
+      { table: statelessCodes({ allow: () => true }) },
+    );
+    await withContext(holdProof('proof-codes'));
+    const refused = await op('/factors/recovery-codes', {});
+    assert.deepEqual([refused.status, refused.body.code], [401, 'Bff.SignInRequired'], JSON.stringify(refused.body));
+    assert.deepEqual(calls(), ['GET /auth/identity/state', 'POST /auth/session/browser/refresh'], 'a lapsed session sends nothing');
+  }
+});
+
+test('a one-time write without stateless still answers the state read after it', async () => {
+  const { op, withContext, calls } = setup({ 'POST /auth/identity/factors/recovery-codes': [freshCodes()], 'GET /auth/identity/state': [stateAnswer(), stateAnswer()] }, { table: ceremonyTable(), ...checked });
+  await withContext(holdProof('proof-codes'));
+  const done = await op('/factors/recovery-codes', {});
+  assert.strictEqual(done.status, 200);
+  assert.strictEqual(done.body.state.status, 'authenticated');
+  assert.deepEqual(calls(), ['GET /auth/identity/state', 'POST /auth/identity/factors/recovery-codes', 'GET /auth/identity/state']);
+});
+
+test('stateless is checked at construction', () => {
+  const codes = tasselliCeremonies['/factors/recovery-codes']!;
+  for (const [name, build] of [
+    ['stateless without oneTime', () => ceremonyTable({ entries: { '/x': { kind: 'write', access: 'session', method: 'POST', path: '/x', fields: {}, stateless: true } } })],
+    ['stateless on a start', () => ceremonyTable({ entries: { '/factors/totp/enrollment': { ...tasselliCeremonies['/factors/totp/enrollment']!, stateless: true } } })],
+    ['stateless anonymous', () => ceremonyTable({ entries: { '/x': { kind: 'write', access: 'anonymous', method: 'POST', path: '/x', fields: {}, oneTime: true, stateless: true } } })],
+    ['stateless false', () => ceremonyTable({ entries: { '/factors/recovery-codes': { ...codes, stateless: false } } })],
+  ] as const) {
+    assert.throws(build, TypeError, /stateless/, name);
+  }
+  assert.doesNotThrow(() => statelessCodes());
+});

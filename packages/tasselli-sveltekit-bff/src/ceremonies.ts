@@ -130,6 +130,12 @@ export interface CeremonyEntry {
   readonly proof?: boolean;
   /** The answer holds a secret: it is delivered once and a replay answers 409 `Bff.OneTimeResponseAlreadyDelivered`. */
   readonly oneTime?: boolean;
+  /**
+   * A signed-in one-time write (`oneTime`) answers `state: null`, as a start does: the committed answer reaches the
+   * browser without a state read after it. The state and policy checks before the send, the session's refresh and
+   * expiry handling and the value-less receipt stay as they are. Off by default.
+   */
+  readonly stateless?: boolean;
   /** The answer members passed to the browser as `value`, or `value` for the whole answer; none by default. */
   readonly answer?: readonly string[] | 'value';
   /** The answer is a Tasselli result envelope. Defaults to true, and to false for `oidc-begin`. */
@@ -729,6 +735,7 @@ function checkEntry(key: string, value: CeremonyEntry) {
   }
   if (value.stepUp !== undefined && (value.access !== 'session' || !['proof', 'begin'].includes(value.stepUp))) fail('a step-up needs a session');
   if (value.keepInvalidProof !== undefined && (value.keepInvalidProof !== true || !value.stepUp || (value.kind !== 'write' && value.kind !== 'start'))) fail('keepInvalidProof belongs to a step-up write or start');
+  if (value.stateless !== undefined && (value.stateless !== true || value.kind !== 'write' || value.access !== 'session' || !value.oneTime)) fail('stateless belongs to a signed-in one-time write');
   if (value.proof && (value.kind !== 'write' || value.answer !== undefined || value.oneTime)) fail('a proof answer is a write with no value');
   if (value.answer !== undefined && value.answer !== 'value' && (!Array.isArray(value.answer) || value.answer.some((name) => !fieldName.test(name)))) fail('answer must list member names');
   if (value.kind === 'login' && value.answer !== undefined) fail('a login step answers its outcome');
@@ -1542,7 +1549,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           ...(value.oneTime ? { outcome: 'once' } : { outcome: 'done', ...(answer === undefined ? {} : { value: answer }) }),
           ...(binding ? { binding } : {}),
         });
-        return shaped(value.shape, { state: startsCeremony ? null : await readState(event, context), ...(answer === undefined ? {} : { value: answer }), replayed: false, requestId: id });
+        // A stateless one-time answer goes out as committed, with no state read after it.
+        return shaped(value.shape, { state: startsCeremony || value.stateless ? null : await readState(event, context), ...(answer === undefined ? {} : { value: answer }), replayed: false, requestId: id });
       });
   }
 
