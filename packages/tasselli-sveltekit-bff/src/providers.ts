@@ -29,11 +29,17 @@ const loopbackOrigin = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::[1-9][
  * HTTP or HTTPS with any port, as a synthetic identity provider runs. Only this exact origin is accepted, never a
  * public host. Requires `allowLoopback: true` as an explicit opt-in; keep it out of production configuration.
  */
+function isLoopbackOrigin(origin: unknown): origin is string {
+  if (typeof origin !== 'string' || !loopbackOrigin.test(origin)) return false;
+  const port = /:(\d+)$/.exec(origin)?.[1];
+  // The exact origin as URL spells it: no path, no default port written out, nothing a comparison could miss.
+  return (port === undefined || Number(port) <= 65_535) && new URL(origin).origin === origin;
+}
+
 export function localProvider(provider: { id: string; origin: string; allowLoopback: true }): Provider {
   if (!idPattern.test(provider.id)) throw new TypeError(`Provider id "${provider.id}" must be lower case letters, digits and -.`);
   if (provider.allowLoopback !== true) throw new TypeError(`Provider ${provider.id}: a loopback provider needs allowLoopback: true.`);
-  const port = /:(\d+)$/.exec(provider.origin)?.[1];
-  if (!loopbackOrigin.test(provider.origin) || (port !== undefined && Number(port) > 65_535)) {
+  if (!isLoopbackOrigin(provider.origin)) {
     throw new TypeError(`Provider ${provider.id} needs a loopback origin such as http://127.0.0.1:5556.`);
   }
   const host = new URL(provider.origin).hostname;
@@ -63,6 +69,8 @@ export function providerRegistry(providers: readonly Provider[]): ProviderRegist
   const byId = new Map<string, Provider>();
   for (const provider of providers) {
     if (byId.has(provider.id)) throw new TypeError(`Provider ${provider.id} is registered twice.`);
+    // Any Provider-shaped object may arrive here: a local origin is trusted only as localProvider would build it.
+    if (provider.localOrigin !== undefined && !isLoopbackOrigin(provider.localOrigin)) throw new TypeError(`Provider ${provider.id} has a local origin that is not a loopback origin.`);
     byId.set(provider.id, provider);
   }
   const origins = [...new Set(providers.flatMap((provider) => (provider.localOrigin ? [provider.localOrigin] : provider.authorizeHosts.map((host) => `https://${host}`))))].sort();

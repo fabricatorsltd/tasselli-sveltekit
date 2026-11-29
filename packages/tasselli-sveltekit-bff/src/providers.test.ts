@@ -1,5 +1,5 @@
 import { assert, test } from 'vitest';
-import { apple, defineProvider, google, localProvider, microsoft, providerRegistry } from './providers.ts';
+import { apple, defineProvider, google, localProvider, microsoft, providerRegistry, type Provider } from './providers.ts';
 
 test('built-in providers and their authorization hosts', () => {
   assert.deepEqual(google(), { id: 'google', authorizeHosts: ['accounts.google.com'] });
@@ -54,4 +54,14 @@ test('a local provider is an explicit opt-in that accepts only its own loopback 
   }
   assert.throws(() => localProvider({ id: 'synthetic', origin: 'http://127.0.0.1:5556', allowLoopback: false as unknown as true }), TypeError);
   assert.deepEqual(localProvider({ id: 'local', origin: 'https://[::1]', allowLoopback: true }).localOrigin, 'https://[::1]');
+});
+
+test('the registry fails closed on a provider-shaped object whose local origin is not a loopback origin', () => {
+  for (const localOrigin of ['http://idp.example', 'https://accounts.google.com', 'http://127.0.0.1:5556/path', 'http://127.0.0.1:99999', 'javascript:alert(1)', 42]) {
+    const forged = { id: 'forged', authorizeHosts: ['idp.example'], localOrigin } as unknown as Provider;
+    assert.throws(() => providerRegistry([forged]), TypeError, undefined, String(localOrigin));
+  }
+  const spread = { ...google(), localOrigin: 'http://accounts.google.com' } as Provider;
+  assert.throws(() => providerRegistry([spread]), TypeError, undefined, 'a spread built-in cannot turn plain HTTP on');
+  assert.deepEqual([...providerRegistry([localProvider({ id: 'synthetic', origin: 'http://localhost:5556', allowLoopback: true })]).origins], ['http://localhost:5556']);
 });

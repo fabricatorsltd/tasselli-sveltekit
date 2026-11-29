@@ -161,7 +161,8 @@ The registry feeds:
 A synthetic identity provider on the loopback address (local development, end-to-end tests) is declared with
 `localProvider({ id, origin: 'http://127.0.0.1:5556', allowLoopback: true })`. It accepts only that exact origin
 (`localhost`, `127.0.0.1` or `[::1]`, HTTP or HTTPS, any port) and feeds that origin to `origins`; `allowLoopback:
-true` is required. `defineProvider` and the built-in providers keep refusing loopback hosts, other schemes and
+true` is required. `providerRegistry` also refuses (`TypeError`) any provider object whose `localOrigin` is not such
+a loopback origin, so a hand-built or spread provider cannot open plain HTTP or a public host. `defineProvider` and the built-in providers keep refusing loopback hosts, other schemes and
 non-default ports, so leave `localProvider` out of production configuration.
 
 ## Request input: `/input`
