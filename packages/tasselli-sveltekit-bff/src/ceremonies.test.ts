@@ -2748,10 +2748,11 @@ test('an admitted step-up completion still passes the state and the policy befor
 test('a signed-out step-up completion answers as before: the policy\'s 401 SignInRequired, otherwise 409 ChallengeExpired, with zero upstream requests', async () => {
   for (const mode of stepUpModes) {
     for (const [name, base] of [['default', {}], ['alternatives', { alternatives: [mode.held === 'totp' ? 'step-up-passkey' : 'step-up-totp'] }]] as const) {
-      for (const [policy, extra, expected] of [
+      const cases: [string, Partial<CeremonyEntry>, [number, string]][] = [
         ['policy', { allow: () => true }, [401, 'Bff.SignInRequired']],
         ['no policy', {}, [409, 'Bff.ChallengeExpired']],
-      ] as const) {
+      ];
+      for (const [policy, extra, expected] of cases) {
         for (const check of [{}, checked]) {
           const why = `${mode.held} ${name} ${policy}${check === checked ? ' state check' : ''}`;
           const table = ceremonyTable({ entries: { [mode.own.path]: { ...tasselliCeremonies[mode.own.path]!, ...base, ...extra } } });
