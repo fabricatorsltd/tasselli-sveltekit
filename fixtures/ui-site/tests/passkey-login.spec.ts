@@ -79,9 +79,9 @@ function signInBff(target: Page, credentials: Synthetic[]) {
       verify('sha256', signed, found.publicKey, Buffer.from(response.signature!, 'base64url'))
     );
   };
-  const complete = (path: string) => (body: never) => {
+  const complete = (path: string) => (body: { credential?: { id?: string; response?: Record<string, string> } }) => {
     if (!check(path, body)) return { status: 400, body: { code: 'Authentication.InvalidProof', source: 'backend' } };
-    verified.push({ path, credential: (body as { credential: { id: string } }).credential.id });
+    verified.push({ path, credential: body.credential!.id! });
     signedIn = true;
     return { body: { state: authenticated(), value: { status: 'signedIn' } } };
   };
