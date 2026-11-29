@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, parse, resolve } from 'node:path';
+import { delimiter, join, parse, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { checkManifests, expectedPackages, prepareOutput } from './release-lib.mjs';
 
@@ -82,8 +82,8 @@ describe('release-publish', () => {
     await writeFile(join(dir, 'SHA256SUMS'), sums.join(''));
     return dir;
   }
-  const publish = (dir) =>
-    spawnSync(process.execPath, [join(root, 'scripts', 'release-publish.mjs'), '--tag', `v${manifests[0].version}`, '--dir', dir, '--dry-run'], { encoding: 'utf8' });
+  const publish = (dir, env = process.env) =>
+    spawnSync(process.execPath, [join(root, 'scripts', 'release-publish.mjs'), '--tag', `v${manifests[0].version}`, '--dir', dir, '--dry-run'], { encoding: 'utf8', env });
 
   it('refuses an artifact with four of the five packages before publishing anything', async () => {
     const result = publish(await artifact(manifests.filter((manifest) => manifest.name !== '@tasselli/sveltekit-tools')));
@@ -97,6 +97,15 @@ describe('release-publish', () => {
     const result = publish(await artifact([...manifests, extra]));
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('outside the expected set: @tasselli/sveltekit-extra');
+    expect(result.stdout).not.toContain('publishing');
+  });
+
+  it('refuses an npm older than 11.5.1 for a valid artifact, before publishing anything', async () => {
+    const bin = await scratch();
+    await writeFile(join(bin, 'npm'), '#!/bin/sh\necho 10.9.2\n', { mode: 0o755 });
+    const result = publish(await artifact(manifests), { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('npm 10.9.2 is older than 11.5.1');
     expect(result.stdout).not.toContain('publishing');
   });
 });

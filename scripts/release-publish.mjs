@@ -17,9 +17,6 @@ const atLeast = (actual, minimum) => {
   const [a, b] = [actual, minimum].map((text) => text.split('-')[0].split('.').map(Number));
   return a[0] !== b[0] ? a[0] > b[0] : a[1] !== b[1] ? a[1] > b[1] : a[2] >= b[2];
 };
-const npmVersion = execFileSync('npm', ['--version'], { encoding: 'utf8' }).trim();
-if (!atLeast(process.versions.node, '22.14.0')) fail(`Node ${process.versions.node} is older than 22.14.0`);
-if (!atLeast(npmVersion, '11.5.1')) fail(`npm ${npmVersion} is older than 11.5.1`);
 
 const { values } = parseArgs({ options: { tag: { type: 'string' }, dir: { type: 'string' }, 'dry-run': { type: 'boolean', default: false } } });
 const version = tagVersion(values.tag);
@@ -50,6 +47,10 @@ if (manifests[0].version !== version) fail(`the packages are ${manifests[0].vers
 const tag = distTag(version);
 const byName = new Map(entries.map((entry) => [entry.manifest.name, entry]));
 const order = publishOrder(manifests).map((manifest) => byName.get(manifest.name));
+// Checked after the artifact, so a wrong artifact is refused on any npm; nothing is published before this check.
+const npmVersion = execFileSync('npm', ['--version'], { encoding: 'utf8' }).trim();
+if (!atLeast(process.versions.node, '22.14.0')) fail(`Node ${process.versions.node} is older than 22.14.0`);
+if (!atLeast(npmVersion, '11.5.1')) fail(`npm ${npmVersion} is older than 11.5.1`);
 console.log(`publishing ${version} with dist-tag ${tag}: ${order.map((entry) => entry.manifest.name).join(', ')}`);
 
 for (const { manifest, path, integrity } of order) {
