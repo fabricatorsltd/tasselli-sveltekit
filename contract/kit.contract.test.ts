@@ -99,6 +99,7 @@ function browser(options: { product?: ReturnType<typeof defineProductContext<any
         '/oidc/stub/bridge': oidcBegin({ provider: 'stub', path: '/contract/bridge/stub/begin', prepare: { path: '/contract/bridge/stub/prepare' } }),
         '/oidc/stub-ms/bridge': oidcBegin({ provider: 'stub-ms', path: '/contract/bridge/stub-ms/begin', prepare: { path: '/contract/bridge/stub-ms/prepare' } }),
         '/oidc/resume': oidcResume({ path: '/contract/bridge/resume' }),
+        '/oidc/stub/bridge-link': oidcBegin({ provider: 'stub', path: '/contract/bridge/stub/begin', access: 'session', purpose: 'link', prepare: { path: '/contract/bridge/stub/link' } }),
         '/oidc/registration': { kind: 'write', access: 'anonymous', method: 'POST', path: '/contract/bridge/registration', fields: { username: field.text(100) }, flowContinuation: 'continuation', envelope: false },
         '/oidc/registration/complete': { kind: 'login', access: 'anonymous', method: 'POST', path: '/contract/bridge/registration/complete', fields: { token: field.text(6, { pattern: /^[0-9]{6}$/ }) }, requestId: 'step', flowContinuation: 'continuation', envelope: false },
         [emailConfirmationOperation]: emailConfirmation({ path: '/contract/sign-ups/confirm', token: tasselliLinkToken }),
@@ -1084,4 +1085,20 @@ test('a product bridge for an unlinked person asks for a registration (its answe
   assert.isUndefined((await b.context()).pending);
   const registrations = (await (await fetch(`${backend}/contract/test/bridge`)).json()) as { registrations: number };
   assert.equal(registrations.registrations, 1);
+});
+
+test('a product bridge link resumes with the status and null proof the product writes after saving the link, and the session stays', async () => {
+  const b = browser();
+  await b.state();
+  const login = await providerCallback(b, 'stub', '/oidc/stub/bridge');
+  await b.send(b.bff.oidcCallback('stub'), { url: login.url.href });
+  assert.equal((await b.op('/oidc/resume')).body.state.status, 'authenticated');
+  const link = await providerCallback(b, 'stub', '/oidc/stub/bridge-link');
+  await b.send(b.bff.oidcCallback('stub'), { url: link.url.href });
+  const resumed = await b.op('/oidc/resume');
+  assert.deepEqual([resumed.status, resumed.body.value], [200, { status: 'linked' }], JSON.stringify(resumed.body));
+  assert.include(b.answers.filter((answer) => answer.path === '/contract/bridge/resume').at(-1)!.text, '"proof":null', 'the host answered a null proof');
+  assert.equal(resumed.body.state.status, 'authenticated', 'the session is untouched');
+  assert.isUndefined((await b.context()).pending, 'the link ended the flow');
+  assert.isUndefined((await b.context()).stepUp, 'nothing was held');
 });

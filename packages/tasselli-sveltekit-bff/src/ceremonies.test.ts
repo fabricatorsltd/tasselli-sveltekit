@@ -1967,36 +1967,38 @@ test('a bridge runs in order: no registration before the resume asked for one, a
   assert.strictEqual((await op('/oidc/registration', { username: 'person' })).status, 200);
 });
 
-test('a registration-required resume with an absent or null proof reaches registration for Google and Microsoft; any other proof stays strict', async () => {
-  const providerTable = (provider: 'google' | 'microsoft') =>
-    ceremonyTable({
-      enable: [],
-      entries: {
-        [`/oidc/${provider}/begin`]: oidcBegin({ provider, path: `/identity/oidc/${provider}/begin`, prepare: { path: `/identity/oidc/${provider}/prepare` } }),
-        '/oidc/resume': oidcResume({ path: '/identity/oidc/resume' }),
-      },
-    });
-  const resumeWith = async (provider: 'google' | 'microsoft', body: unknown) => {
-    const begin = () => {
-      const headers = new Headers({ location: provider === 'google' ? authorizeUrl : 'https://login.microsoftonline.com/t/oauth2/v2.0/authorize?state=m' });
-      headers.append('set-cookie', tasselliCookie(`.AspNetCore.Correlation.${provider}`, 'c', { path: '/' }));
-      return new Response(null, { status: 302, headers });
-    };
-    const harness = setup(
-      {
-        'GET /auth/session/browser/context': [contextAnswer()],
-        [`POST /identity/oidc/${provider}/prepare`]: [Response.json({ continuation: bridgeContinuation })],
-        [`POST /identity/oidc/${provider}/begin`]: [begin()],
-        [`GET /auth/oidc/callback/${provider}`]: [new Response(null, { status: 302, headers: { location: '/identity/oidc/return' } })],
-        'POST /identity/oidc/resume': [Response.json(body)],
-      },
-      { table: providerTable(provider), config: bothProviders, registry: providerRegistry([google(), microsoft()]) },
-    );
-    await harness.op(`/oidc/${provider}/begin`);
-    await harness.send(harness.ceremonies.oidcCallback(provider), { url: `https://app.example/auth/oidc/callback/${provider}?code=c&state=y` });
-    const answer = await harness.op('/oidc/resume');
-    return { answer, phase: await harness.withContext((context) => context.pending?.phase), held: await harness.withContext((context) => context.stepUp) };
+// A bridge flow for Google or Microsoft brought to its resume, which answers `body`.
+const providerTable = (provider: 'google' | 'microsoft') =>
+  ceremonyTable({
+    enable: [],
+    entries: {
+      [`/oidc/${provider}/begin`]: oidcBegin({ provider, path: `/identity/oidc/${provider}/begin`, prepare: { path: `/identity/oidc/${provider}/prepare` } }),
+      '/oidc/resume': oidcResume({ path: '/identity/oidc/resume' }),
+    },
+  });
+const resumeWith = async (provider: 'google' | 'microsoft', body: unknown) => {
+  const begin = () => {
+    const headers = new Headers({ location: provider === 'google' ? authorizeUrl : 'https://login.microsoftonline.com/t/oauth2/v2.0/authorize?state=m' });
+    headers.append('set-cookie', tasselliCookie(`.AspNetCore.Correlation.${provider}`, 'c', { path: '/' }));
+    return new Response(null, { status: 302, headers });
   };
+  const harness = setup(
+    {
+      'GET /auth/session/browser/context': [contextAnswer()],
+      [`POST /identity/oidc/${provider}/prepare`]: [Response.json({ continuation: bridgeContinuation })],
+      [`POST /identity/oidc/${provider}/begin`]: [begin()],
+      [`GET /auth/oidc/callback/${provider}`]: [new Response(null, { status: 302, headers: { location: '/identity/oidc/return' } })],
+      'POST /identity/oidc/resume': [Response.json(body)],
+    },
+    { table: providerTable(provider), config: bothProviders, registry: providerRegistry([google(), microsoft()]) },
+  );
+  await harness.op(`/oidc/${provider}/begin`);
+  await harness.send(harness.ceremonies.oidcCallback(provider), { url: `https://app.example/auth/oidc/callback/${provider}?code=c&state=y` });
+  const answer = await harness.op('/oidc/resume');
+  return { answer, phase: await harness.withContext((context) => context.pending?.phase), held: await harness.withContext((context) => context.stepUp) };
+};
+
+test('a registration-required resume with an absent or null proof reaches registration for Google and Microsoft; any other proof stays strict', async () => {
   for (const provider of ['google', 'microsoft'] as const) {
     for (const body of [{ status: 'registration-required', proof: null }, { status: 'registration-required' }]) {
       const { answer, phase, held } = await resumeWith(provider, body);
@@ -2015,7 +2017,12 @@ test('a registration-required resume with an absent or null proof reaches regist
     { status: 'reauthenticated' },
     { status: 'reauthenticated', proof: null },
     { status: 'reauthenticated', proof: { token: 42 } },
-    { status: 'linked', proof: null },
+    // A registration is not a verification: even a well-formed proof it names is refused, never held.
+    { status: 'registration-required', proof: 'proof-'.padEnd(40, 'r') },
+    { status: 'registration-required', proof: { token: 'proof-'.padEnd(40, 'r'), expiresAt: in5() } },
+    // Outside the proof statuses a present proof is still checked strictly.
+    { status: 'linked', proof: 'bad proof with spaces' },
+    { status: 'linked', proof: 42 },
   ]) {
     const { answer, phase } = await resumeWith('google', body);
     assert.deepEqual([answer.status, answer.body.code], [502, 'Bff.InvalidBackendResponse'], JSON.stringify(body));
@@ -2026,4 +2033,16 @@ test('a registration-required resume with an absent or null proof reaches regist
   assert.strictEqual(valid.held?.token, 'proof-'.padEnd(40, 'q'), 'a valid proof stays server-side');
   assert.throws(() => ceremonyTable({ enable: [], entries: { '/r': oidcResume({ path: '/r', proofStatuses: ['registration-required'] }) } }), TypeError);
   assert.throws(() => ceremonyTable({ enable: [], entries: { '/w': { kind: 'write', access: 'session', method: 'POST', path: '/w', fields: {}, proofStatuses: ['x'] } } }), TypeError);
+});
+
+test('a linked resume naming a null proof answers its status for Google and Microsoft, as a saved link must', async () => {
+  // A null proof reads as absent outside the proof statuses: a link the product saved answers its status, for both providers.
+  for (const provider of ['google', 'microsoft'] as const) {
+    for (const body of [{ status: 'linked', proof: null }, { status: 'linked' }]) {
+      const { answer, phase, held } = await resumeWith(provider, body);
+      assert.deepEqual([answer.status, answer.body.value], [200, { status: 'linked' }], `${provider} ${JSON.stringify(body)} ${JSON.stringify(answer.body)}`);
+      assert.isUndefined(phase, 'a link ends the flow');
+      assert.isUndefined(held);
+    }
+  }
 });

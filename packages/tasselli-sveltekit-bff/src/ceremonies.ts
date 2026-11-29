@@ -501,8 +501,9 @@ export function oidcBegin(options: {
  * `status` (a lower-case camelCase or kebab-case name) to the browser. `registration-required` keeps the flow for
  * the registration entries; every other status ends it. A `proof` in the answer (a string, or `{ token, expiresAt }`)
  * is held as a step-up proof, never sent to the browser; a status in `proofStatuses` (default `reauthenticated`)
- * must carry one. `registration-required` carries none: an absent or null `proof` is accepted there, and any other
- * value is refused. The answer is a plain body unless `envelope: true`.
+ * must carry one. A `null` proof reads as absent on every other status. `registration-required` carries none: any
+ * proof it names other than absent or `null` is refused, never held. The answer is a plain body unless
+ * `envelope: true`.
  */
 export function oidcResume(options: { path: string; field?: string; fields?: Readonly<Record<string, FieldRule>>; envelope?: boolean; proofStatuses?: readonly string[] }): CeremonyEntry {
   return entry({
@@ -989,10 +990,13 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     if (!isObject(answer) || typeof answer.status !== 'string' || !statusName.test(answer.status) || answer.status.length > 40) invalid();
     if (answer.status === 'signedIn' || answer.status === 'secondFactorRequired') return session.establishSession(event, context, answer);
     const required = (value.proofStatuses ?? ['reauthenticated']).includes(answer.status);
-    // A registration is not a verification: its answer may name an empty proof (absent or null), and nothing is held.
-    const none = answer.status === 'registration-required' && (answer.proof === undefined || answer.proof === null);
-    if (required && (answer.proof === undefined || answer.proof === null)) invalid();
-    if (answer.proof !== undefined && !none) {
+    // A null proof carries no authority: outside the proof statuses it reads as absent (a product writes its nullable
+    // proof on every resume, `linked` included). A proof status needs a valid proof; a registration is not a
+    // verification, so a proof it names (anything but absent or null) is refused rather than held.
+    const empty = answer.proof === undefined || answer.proof === null;
+    if (required && empty) invalid();
+    if (answer.status === 'registration-required' && !empty) invalid();
+    if (!empty) {
       const proof = isObject(answer.proof) ? { proof: answer.proof.token, expiresAt: answer.proof.expiresAt } : { proof: answer.proof, expiresAt: answer.expiresAt };
       elevation.holdProof(context, proof, event);
     }

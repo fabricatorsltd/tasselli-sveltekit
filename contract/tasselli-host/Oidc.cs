@@ -296,6 +296,7 @@ internal sealed class ContractBridge(AuthenticationSubject linked, ContractSignU
         public required string Client;
         public required DateTimeOffset ExpiresAt;
         public string Kind = "prepared";
+        public bool Link;
         public AuthenticationSubject? Subject;
         public string? Username;
         public string? Code;
@@ -304,10 +305,10 @@ internal sealed class ContractBridge(AuthenticationSubject linked, ContractSignU
     public static string ClientKey(SessionClient client) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{(int)client.Profile}\0{client.ClientId}\0{client.Binding}")));
 
-    public string Prepare(string provider, SessionClient client, DateTimeOffset now)
+    public string Prepare(string provider, SessionClient client, DateTimeOffset now, bool link = false)
     {
         string token = Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(32));
-        var flow = new Flow { Id = "bridge-" + Guid.NewGuid().ToString("N"), Provider = provider, Client = ClientKey(client), ExpiresAt = now.AddMinutes(10) };
+        var flow = new Flow { Id = "bridge-" + Guid.NewGuid().ToString("N"), Provider = provider, Client = ClientKey(client), ExpiresAt = now.AddMinutes(10), Link = link };
         lock (_gate)
         {
             _byToken[token] = flow;
@@ -333,7 +334,15 @@ internal sealed class ContractBridge(AuthenticationSubject linked, ContractSignU
             {
                 throw new InvalidOperationException("No bridge flow for this callback.");
             }
-            if (login.Identity.Subject == StubIdentityProvider.ExternalSubject)
+            if (flow.Link)
+            {
+                if (login.Intent.Context.Purpose != OidcLoginPurpose.Link)
+                {
+                    throw new InvalidOperationException("A link flow finished as another purpose.");
+                }
+                flow.Kind = "linked";
+            }
+            else if (login.Identity.Subject == StubIdentityProvider.ExternalSubject)
             {
                 flow.Kind = "ready";
                 flow.Subject = linked;
@@ -407,6 +416,21 @@ internal static class ContractBridgeRoutes
                 return Results.Ok(new { continuation = bridge.Prepare(provider, client, clock.GetUtcNow()) });
             }
         );
+        // A signed-in prepare for a link, as a product's link route issues one.
+        app.MapPost(
+                "/contract/bridge/{provider}/link",
+                (string provider, HttpContext http, SessionHttpTransport transport, TimeProvider clock) =>
+                {
+                    if (Provider(provider) is null)
+                    {
+                        return Results.NotFound();
+                    }
+                    SessionClient client = transport.ReadCurrent(http);
+                    transport.ValidateBrowserWrite(http, client);
+                    return Results.Ok(new { continuation = bridge.Prepare(provider, client, clock.GetUtcNow(), link: true) });
+                }
+            )
+            .RequireAuthorization();
         app.MapPost(
             "/contract/bridge/{provider}/begin",
             async (string provider, HttpContext http, SessionHttpTransport transport, OidcLoginBridge oidc, TimeProvider clock) =>
@@ -421,7 +445,7 @@ internal static class ContractBridgeRoutes
                     return;
                 }
                 bridge.Mark(flow, "begun");
-                await oidc.BeginAsync(http, chosen, new OidcLoginContext(flow.Id, OidcLoginPurpose.Login, ContractBridge.ReturnPath));
+                await oidc.BeginAsync(http, chosen, new OidcLoginContext(flow.Id, flow.Link ? OidcLoginPurpose.Link : OidcLoginPurpose.Login, ContractBridge.ReturnPath));
             }
         );
         app.MapPost(
@@ -432,6 +456,12 @@ internal static class ContractBridgeRoutes
                 transport.ValidateBrowserWrite(http, client);
                 BridgeResume? input = await http.Request.ReadFromJsonAsync<BridgeResume>();
                 ContractBridge.Flow? flow = bridge.Find(input?.Token, client, clock.GetUtcNow());
+                if (flow is { Kind: "linked" })
+                {
+                    // As a product writes it: the link is saved and the flow consumed, then the status with a null proof.
+                    bridge.Mark(flow, "consumed");
+                    return Results.Ok(new { status = "linked", proof = (string?)null });
+                }
                 if (flow is { Kind: "register" })
                 {
                     // As a product writes it: the status with its nullable proof, null for a registration.
