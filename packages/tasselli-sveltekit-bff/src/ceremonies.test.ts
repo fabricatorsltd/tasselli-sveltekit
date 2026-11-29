@@ -2612,3 +2612,20 @@ test('alternatives need a strategy with binding(): refused at construction witho
   assert.strictEqual(await withContext((context) => context.enrollment?.challengeId), 'ch-totp', 'the held challenge is untouched');
   assert.deepEqual(calls(), ['POST /auth/identity/step-up/totp'], 'no completion reached the backend');
 });
+
+test('a kept invalid-proof refusal reaches the browser as the Kit error body: code, source, status, trace id and only the sanitized params', async () => {
+  const backendBody = tasselliErrorResponse('Authentication.InvalidProof', {
+    status: 400,
+    traceId: 'b'.repeat(32),
+    error: { detail: 'internal detail', proofId: 'p-1' },
+    extension: { params: { attempts: 2, reason: 'used', nested: { deep: true }, 'bad-name': 'x', long: 'y'.repeat(101) }, internal: 'not for the browser' },
+  });
+  const { op, withContext } = setup({ 'DELETE /auth/identity/factors/f-1': [backendBody] }, { table: keepingInvalidProof() });
+  await withContext(holdProof('proof-refused'));
+  const refused = await op('/factors/remove', { factorId: 'f-1' }, { method: 'DELETE' });
+  const { traceId, ...rest } = refused.body;
+  assert.strictEqual(refused.status, 400);
+  assert.deepEqual(rest, { code: 'Authentication.InvalidProof', source: 'backend', status: 400, params: { attempts: 2, reason: 'used' } });
+  assert.isTrue(traceId === undefined || typeof traceId === 'string');
+  for (const leaked of ['internal detail', 'p-1', 'not for the browser', 'proof-refused', 'deep']) assert.notInclude(JSON.stringify(refused.body), leaked);
+});
