@@ -92,6 +92,12 @@ The repository gains a jsdom and Testing Library setup (dev dependencies `jsdom`
 `@testing-library/dom`, `@testing-library/user-event`), a server-rendering test project, and a Chromium fixture
 (`fixtures/ui-site`, `npm run test:ui`) for the behavior jsdom cannot simulate. See [the guide](docs/content/ui.md).
 
+Passkey ceremonies (`/passkeys`, `/stepup`): `getPasskey` and `createPasskey` take `{ signal, timeoutMs }` and settle
+on a stalled browser (`TimeoutError`, `AbortError`; both read `kit.passkey.cancelled`), with `runPasskeyCeremony`,
+`passkeyTimeoutMs` and `isActivationFailure`; `createPasskeyEnrollment` keeps options across a missing gesture,
+resumes once after a step-up and drops them on reset or expiry; `verifyWithPasskey(client, { signal })`. Behavior
+change: a ceremony that never settles now ends after the options' timeout plus 5 seconds.
+
 ### @fabricatorsltd/tasselli-sveltekit-seo
 
 | Subpath | Runtime | Surface |

@@ -39,9 +39,12 @@ export async function completeTotp(client: CeremonyClient, code: string): Promis
   await client.operation('/step-up/totp/complete', { code });
 }
 
-/** Runs the whole passkey step-up: the BFF's options, the browser's assertion, the BFF's check. */
-export async function verifyWithPasskey(client: CeremonyClient): Promise<void> {
+/**
+ * Runs the whole passkey step-up: the BFF's options, the browser's assertion, the BFF's check. The ceremony ends on
+ * `signal` (AbortError) or after the options' timeout (TimeoutError), even when the browser never answers.
+ */
+export async function verifyWithPasskey(client: CeremonyClient, call: { signal?: AbortSignal } = {}): Promise<void> {
   const { value } = await client.operation<{ publicKey: unknown }>('/step-up/passkey');
-  const credential = await getPasskey(value?.publicKey);
+  const credential = await getPasskey(value?.publicKey, { signal: call.signal });
   await client.operation('/step-up/passkey/complete', { credential });
 }

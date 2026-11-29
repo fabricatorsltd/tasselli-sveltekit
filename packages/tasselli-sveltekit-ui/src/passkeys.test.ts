@@ -1,6 +1,6 @@
 // Runs in Node and in workerd: the WebAuthn codecs and the failure mapping, with a stand-in for the browser.
 import { afterEach, assert, test } from 'vitest';
-import { createPasskey, decodeCreationOptions, decodeRequestOptions, fromBase64Url, getPasskey, passkeyFailureKey, serializeCredential, supportsPasskeys, toBase64Url } from './passkeys.ts';
+import { createPasskey, createPasskeyEnrollment, decodeCreationOptions, decodeRequestOptions, fromBase64Url, getPasskey, passkeyFailureKey, passkeyTimeoutMs, runPasskeyCeremony, serializeCredential, supportsPasskeys, toBase64Url } from './passkeys.ts';
 
 const globals = globalThis as Record<string, unknown>;
 const saved = { window: globals.window, navigator: globals.navigator, PublicKeyCredential: globals.PublicKeyCredential };
@@ -118,4 +118,116 @@ test('the browser refusals map to their messages, anything else to a general fai
   assert.equal(passkeyFailureKey({ name: 'NotSupportedError' }), 'kit.passkey.not_supported');
   assert.equal(passkeyFailureKey({ name: 'SecurityError' }), 'kit.passkey.wrong_origin');
   assert.equal(passkeyFailureKey(new TypeError('x')), 'kit.passkey.failed');
+});
+
+const failure = async (promise: Promise<unknown>) => {
+  try {
+    await promise;
+  } catch (error) {
+    return error as DOMException;
+  }
+  assert.fail('expected a rejection');
+};
+
+test('a stalled ceremony ends on its time limit or the caller\'s signal, and the browser call gets an abort signal', async () => {
+  const never = (signal: AbortSignal) => ((seen = signal), new Promise<never>(() => {}));
+  let seen: AbortSignal | undefined;
+  const timedOut = await failure(runPasskeyCeremony(never, 20));
+  assert.deepEqual([timedOut.name, seen?.aborted], ['TimeoutError', true]);
+  assert.strictEqual(passkeyFailureKey(timedOut), 'kit.passkey.cancelled', 'the controls come back as for a cancel');
+  const controller = new AbortController();
+  const cancelled = runPasskeyCeremony(never, 60_000, controller.signal);
+  controller.abort();
+  assert.strictEqual((await failure(cancelled)).name, 'AbortError');
+  const before = new AbortController();
+  before.abort();
+  let called = false;
+  assert.strictEqual((await failure(runPasskeyCeremony(async () => ((called = true), 1), 60_000, before.signal))).name, 'AbortError');
+  assert.isFalse(called, 'an aborted signal starts nothing');
+  assert.strictEqual(await runPasskeyCeremony(async () => 7, 1_000), 7);
+  assert.strictEqual(passkeyTimeoutMs({ timeout: 30_000 }), 35_000);
+  assert.strictEqual(passkeyTimeoutMs({}), 125_000);
+});
+
+test('getPasskey and createPasskey hand the browser an abort signal and end on the caller\'s', async () => {
+  globals.PublicKeyCredential = class {};
+  globals.window = { isSecureContext: true, PublicKeyCredential: globals.PublicKeyCredential };
+  const signals: AbortSignal[] = [];
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { credentials: { get: (input: { signal: AbortSignal }) => (signals.push(input.signal), new Promise(() => {})), create: (input: { signal: AbortSignal }) => (signals.push(input.signal), new Promise(() => {})) } },
+  });
+  const controller = new AbortController();
+  const pending = getPasskey({ challenge: 'AQID' }, { signal: controller.signal });
+  controller.abort();
+  assert.strictEqual((await failure(pending)).name, 'AbortError');
+  assert.isTrue(signals[0]!.aborted);
+  assert.strictEqual((await failure(createPasskey({ challenge: 'AQID', user: { id: 'AQ' } }, { timeoutMs: 10 }))).name, 'TimeoutError');
+});
+
+test('an enrollment keeps its options after a missing gesture, resumes once after a step-up and drops them on reset or expiry', async () => {
+  let clock = Date.parse('2026-01-01T00:00:00Z');
+  const expiresAt = new Date(clock + 300_000).toISOString();
+  const log: string[] = [];
+  let creates: (() => Promise<unknown>)[] = [];
+  let begins: ((resume: () => Promise<boolean>) => Promise<{ publicKey: unknown; expiresAt: string } | undefined>)[] = [];
+  const enrollment = createPasskeyEnrollment({
+    begin: (resume) => (log.push('begin'), begins.shift()!(resume)),
+    create: async () => (log.push('create'), creates.shift()!()),
+    complete: async () => (log.push('complete'), true),
+    hint: (reason) => log.push(`hint:${reason}`),
+    fail: (error) => log.push(`fail:${(error as Error).name}`),
+    now: () => clock,
+  });
+  const activation = () => Promise.reject(new DOMException('no gesture', 'NotAllowedError'));
+  const options = { publicKey: { timeout: 60_000 }, expiresAt };
+
+  begins = [async () => options];
+  creates = [activation, async () => ({ id: 'c' })];
+  assert.isFalse(await enrollment.run());
+  assert.isTrue(enrollment.ready, 'the options are kept');
+  assert.isTrue(await enrollment.run());
+  assert.deepEqual(log, ['begin', 'create', 'fail:NotAllowedError', 'create', 'complete'], 'the second press reused the options: no second begin');
+
+  // The begin needs a step-up: the dialog runs resume once; a resumed attempt that is refused again ends in a hint.
+  log.length = 0;
+  let resume!: () => Promise<boolean>;
+  begins = [async (next) => ((resume = next), undefined), async (next) => ((resume = next), undefined)];
+  assert.isFalse(await enrollment.run());
+  assert.isFalse(await resume());
+  assert.isFalse(await resume(), 'the resumed run never resumes again');
+  assert.deepEqual(log, ['begin', 'begin', 'hint:proof']);
+
+  // A resumed run without a gesture keeps the options and asks for a press.
+  log.length = 0;
+  begins = [async (next) => ((resume = next), undefined), async () => options];
+  creates = [activation];
+  await enrollment.run();
+  assert.isFalse(await resume());
+  assert.deepEqual(log, ['begin', 'begin', 'create', 'hint:activation']);
+  assert.isTrue(enrollment.ready);
+  enrollment.reset();
+  assert.isFalse(enrollment.ready, 'reset drops the options');
+
+  // Options with less than the ceremony time left are not reused.
+  log.length = 0;
+  begins = [async () => options, async () => ({ ...options, expiresAt: new Date(clock + 600_000).toISOString() })];
+  creates = [activation, async () => ({ id: 'c' })];
+  await enrollment.run();
+  clock += 250_000;
+  assert.isFalse(enrollment.ready);
+  assert.isTrue(await enrollment.run());
+  assert.deepEqual(log, ['begin', 'create', 'fail:NotAllowedError', 'begin', 'create', 'complete']);
+
+  // A reset while a ceremony runs (the session changed) ends the run without completing.
+  log.length = 0;
+  let finish!: (value: unknown) => void;
+  begins = [async () => options];
+  creates = [() => new Promise((resolve) => (finish = resolve))];
+  const running = enrollment.run();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  enrollment.reset();
+  finish({ id: 'late' });
+  assert.isFalse(await running);
+  assert.notInclude(log, 'complete');
 });

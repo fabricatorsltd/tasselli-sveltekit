@@ -84,22 +84,158 @@ function assertSupported(): void {
   if (!supportsPasskeys()) throw new DOMException('Passkeys are not available here.', 'NotSupportedError');
 }
 
-/** Asks the browser for a passkey assertion for the request options the BFF sent. */
-export async function getPasskey(options: unknown): Promise<Json> {
-  assertSupported();
-  return serializeCredential(await navigator.credentials.get({ publicKey: decodeRequestOptions(options) }));
+/** The ceremony time when the options name none, and the margin that lets the browser's own timeout report first. */
+export const passkeyDefaultTimeoutMs = 120_000;
+const passkeyMarginMs = 5_000;
+
+/** How long a ceremony may run: the options' `timeout` (ms) when it is a positive number, else 2 minutes, plus 5 s. */
+export function passkeyTimeoutMs(options: unknown): number {
+  const timeout = options && typeof options === 'object' ? (options as { timeout?: unknown }).timeout : undefined;
+  return (typeof timeout === 'number' && Number.isFinite(timeout) && timeout > 0 ? Math.min(timeout, 600_000) : passkeyDefaultTimeoutMs) + passkeyMarginMs;
 }
 
-/** Asks the browser to create a passkey from the creation options the BFF sent. */
-export async function createPasskey(options: unknown): Promise<Json> {
+/** How a ceremony call can be ended: the caller's signal, and a time limit (defaults to `passkeyTimeoutMs`). */
+export interface PasskeyCallOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+const interrupted = (name: 'TimeoutError' | 'AbortError') => new DOMException('The passkey request was interrupted.', name);
+
+/**
+ * Runs a WebAuthn call with an abort signal that fires on the time limit (`TimeoutError`) or on the caller's signal
+ * (`AbortError`). The promise settles then even when the browser never answers the abort, as a password manager that
+ * hides its prompt can leave it; the timer and the listener are always released.
+ */
+export function runPasskeyCeremony<T>(call: (signal: AbortSignal) => Promise<T>, timeoutMs: number, external?: AbortSignal): Promise<T> {
+  const controller = new AbortController();
+  let release = () => {};
+  const stopped = new Promise<never>((_, reject) => {
+    const stop = (name: 'TimeoutError' | 'AbortError') => {
+      controller.abort(interrupted(name));
+      reject(interrupted(name));
+    };
+    const timer = setTimeout(() => stop('TimeoutError'), timeoutMs);
+    const onAbort = () => stop('AbortError');
+    if (external?.aborted) onAbort();
+    else external?.addEventListener('abort', onAbort, { once: true });
+    release = () => {
+      clearTimeout(timer);
+      external?.removeEventListener('abort', onAbort);
+    };
+  });
+  stopped.catch(() => {});
+  let started: Promise<T>;
+  try {
+    started = controller.signal.aborted ? stopped : call(controller.signal);
+  } catch (error) {
+    started = Promise.reject(error);
+  }
+  return Promise.race([started, stopped]).finally(release);
+}
+
+/** Asks the browser for a passkey assertion for the request options the BFF sent; ends on `signal` or the time limit. */
+export async function getPasskey(options: unknown, call: PasskeyCallOptions = {}): Promise<Json> {
   assertSupported();
-  return serializeCredential(await navigator.credentials.create({ publicKey: decodeCreationOptions(options) }));
+  const publicKey = decodeRequestOptions(options);
+  return serializeCredential(await runPasskeyCeremony((signal) => navigator.credentials.get({ publicKey, signal }), call.timeoutMs ?? passkeyTimeoutMs(options), call.signal));
+}
+
+/** Asks the browser to create a passkey from the creation options the BFF sent; ends on `signal` or the time limit. */
+export async function createPasskey(options: unknown, call: PasskeyCallOptions = {}): Promise<Json> {
+  assertSupported();
+  const publicKey = decodeCreationOptions(options);
+  return serializeCredential(await runPasskeyCeremony((signal) => navigator.credentials.create({ publicKey, signal }), call.timeoutMs ?? passkeyTimeoutMs(options), call.signal));
+}
+
+/** True for a ceremony the browser refused for lack of a user gesture (Safari and iOS after a round trip). */
+export function isActivationFailure(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && (error as { name?: unknown }).name === 'NotAllowedError';
+}
+
+/** What a passkey enrollment does against the BFF and the browser. */
+export interface PasskeyEnrollmentIo<O extends { publicKey: unknown; expiresAt?: string }> {
+  /** The begin request; `resume` is what a step-up dialog runs after a successful verification (once). */
+  begin(resume: () => Promise<boolean>): Promise<O | undefined>;
+  /** The browser ceremony for the options; defaults to `createPasskey(options.publicKey, { signal })`. */
+  create?(options: O, signal: AbortSignal | undefined): Promise<unknown>;
+  /** The completion request; true when the passkey was registered. */
+  complete(credential: unknown): Promise<boolean>;
+  /** Tells the page why the person has to press again: a missing gesture, or a step-up that could not resume. */
+  hint?(reason: 'activation' | 'proof'): void;
+  fail?(error: unknown): void;
+  now?(): number;
+}
+
+/**
+ * A passkey enrollment that survives a step-up and a missing user gesture. The options of a begin are kept when the
+ * browser refuses the ceremony for lack of a gesture, so the next press goes straight to the ceremony and the
+ * completion, without a second begin (and a second verification). Kept options are reused only while at least the
+ * ceremony time (at most a minute) of their life is left. After a step-up the enrollment resumes by itself once; a
+ * resumed attempt that is refused again ends in a hint, never in a loop. `reset()` drops kept options: call it on
+ * cancel, on a session change and when the panel closes. `run({ signal })` cancels the ceremony.
+ */
+export function createPasskeyEnrollment<O extends { publicKey: unknown; expiresAt?: string }>(io: PasskeyEnrollmentIo<O>) {
+  let kept: O | undefined;
+  let generation = 0;
+  const now = () => (io.now ?? Date.now)();
+  const usable = (options: O | undefined) => {
+    const expires = options?.expiresAt ? Date.parse(options.expiresAt) : NaN;
+    return options && Number.isFinite(expires) && expires - now() >= Math.min(passkeyTimeoutMs(options.publicKey), 60_000) ? options : undefined;
+  };
+  async function run(call: { signal?: AbortSignal; resumed?: boolean } = {}): Promise<boolean> {
+    const resumed = call.resumed === true;
+    const mine = generation;
+    let options = usable(kept);
+    kept = undefined;
+    try {
+      const resume = resumed
+        ? async () => {
+            io.hint?.('proof');
+            return false;
+          }
+        : () => run({ resumed: true });
+      options ??= await io.begin(resume);
+      if (!options || mine !== generation) return false;
+      let credential: unknown;
+      try {
+        credential = await (io.create ? io.create(options, call.signal) : createPasskey(options.publicKey, { signal: call.signal }));
+      } catch (error) {
+        // The challenge is still open at the backend: a later press reuses it without a new begin or verification.
+        if (isActivationFailure(error) && mine === generation && usable(options)) {
+          kept = options;
+          if (resumed) {
+            io.hint?.('activation');
+            return false;
+          }
+        }
+        throw error;
+      }
+      if (mine !== generation) return false;
+      return await io.complete(credential);
+    } catch (error) {
+      io.fail?.(error);
+      return false;
+    }
+  }
+  return {
+    run,
+    /** Drops kept options and makes a run in progress end without completing. */
+    reset() {
+      kept = undefined;
+      generation += 1;
+    },
+    /** Whether a press can reuse kept options now. */
+    get ready() {
+      return usable(kept) !== undefined;
+    },
+  };
 }
 
 /** The catalog message for a failed passkey ceremony: the browser's refusals have names, the rest is a general failure. */
 export function passkeyFailureKey(error: unknown): KitMessageKey {
   const name = typeof error === 'object' && error !== null ? (error as { name?: unknown }).name : undefined;
-  if (name === 'NotAllowedError' || name === 'AbortError') return 'kit.passkey.cancelled';
+  if (name === 'NotAllowedError' || name === 'AbortError' || name === 'TimeoutError') return 'kit.passkey.cancelled';
   if (name === 'InvalidStateError') return 'kit.passkey.already_registered';
   if (name === 'NotSupportedError') return 'kit.passkey.not_supported';
   if (name === 'SecurityError') return 'kit.passkey.wrong_origin';

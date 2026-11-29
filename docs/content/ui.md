@@ -436,11 +436,33 @@ Every component accepts `class` on its root. The parts a product changes are sni
 | `/confirm` | Workers-safe | `activation`, `isSkipKey`, `phraseMatches`, `runAction`, `isStepUpRequired` |
 | `/focus` | Workers-safe | `tabbables`, `wrapTab`, `restoreFocus` |
 | `/ceremony` | Workers-safe | `CeremonyClient`, `CeremonyAuthState`, `ceremonyErrorMessage`, `isExpiredFlow`; see [the ceremony screens](ceremonies-ui.md) |
-| `/passkeys` | Workers-safe | `supportsPasskeys`, `getPasskey`, `createPasskey`, the option and credential codecs, `passkeyFailureKey` |
+| `/passkeys` | Workers-safe | `supportsPasskeys`, `getPasskey`, `createPasskey`, the option and credential codecs, `passkeyFailureKey`, `runPasskeyCeremony`, `passkeyTimeoutMs`, `isActivationFailure`, `createPasskeyEnrollment`; see [passkey ceremonies](#passkey-ceremonies) |
 | `/stepup` | Workers-safe | `stepUpMethods`, `verifyWithPassword`, `beginTotp`, `completeTotp`, `verifyWithPasskey` |
 | `/link` | Workers-safe | `captureLinkToken`, `takeLinkToken`; see [confirm an email address](email-confirmation.md) |
 | `/preferences` | Workers-safe | `AccessibilityEditor`: the account, device and conflict logic behind `AccessibilityPanel` |
 | `/theme.css` | file | the default theme |
+
+## Passkey ceremonies
+
+`getPasskey(options, { signal, timeoutMs })` and `createPasskey(options, { signal, timeoutMs })` hand the browser an
+abort signal and settle even when the browser never answers it (a password manager can hide its prompt without
+settling `navigator.credentials`): `AbortError` when `signal` aborts, `TimeoutError` after `timeoutMs`, which defaults
+to `passkeyTimeoutMs(options)` (the options' `timeout`, else 2 minutes, plus 5 seconds so the browser's own timeout
+reports first). `passkeyFailureKey` maps both to `kit.passkey.cancelled`, so the screen gives its controls back.
+`runPasskeyCeremony(call, timeoutMs, signal)` is the same guard for another WebAuthn call. `verifyWithPasskey(client,
+{ signal })` passes the signal through.
+
+`createPasskeyEnrollment({ begin, complete, create?, hint?, fail?, now? })` is the enrollment controller:
+
+- a ceremony the browser refuses for lack of a user gesture (`NotAllowedError`, Safari and iOS after a step-up round
+  trip) keeps the begin's options; the next `run()` goes straight to the ceremony and the completion, with no second
+  begin and so no second verification. Options are reused only while at least the ceremony time (at most a minute) of
+  their `expiresAt` is left, and `ready` says whether a press can reuse them;
+- `begin(resume)` gets the function a step-up dialog runs after a verification: it resumes the enrollment once. A
+  resumed run that needs another verification ends in `hint('proof')`, and one without a gesture in
+  `hint('activation')`, never in a loop;
+- `reset()` drops kept options and makes a run in progress end without completing: call it on cancel, on a session
+  change and when the panel closes; `run({ signal })` cancels the ceremony.
 
 ## Test screens that use the components
 
@@ -456,7 +478,8 @@ focus return, top layer): prove those in a real browser. The Kit does so in `fix
 - Proven in Chromium only (`npm run test:ui`): modal behavior, the key events of the shift skip, a step-up dialog over a
   confirmation and a sign-in with a second step. Firefox and WebKit are not run; the keyup and click guard of the shift
   skip is written for them but untested there. A real passkey ceremony (a hardware or platform authenticator) is not
-  run anywhere: the tests stand in for `navigator.credentials`.
+  run anywhere: the tests stand in for `navigator.credentials`, including a stalled one. `AuthFlow`, `StepUpDialog`
+  and `SecurityPanel` get the default time limit; `SecurityPanel` does not use `createPasskeyEnrollment` yet.
 - No screen reader has been run against the components. The roles, names, live regions and focus order are asserted in
   the DOM, which is not the same thing.
 - `::backdrop` does not inherit custom properties in older Safari: the backdrop color has a literal fallback there, so
