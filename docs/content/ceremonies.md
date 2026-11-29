@@ -86,6 +86,14 @@ held, as a login screen does before anyone is signed in. Any other body answers 
 session-only form is refused), a `binding` without a `session`, a binding that is not 43 base64url characters, or
 another member. The scoped cancel reads the state once more to check the owner. `SecurityPanel` sends both.
 
+An unscoped cancel has no owner to check, and `AuthFlow`'s "Cancel sign-in" and "Start over" send one. Before anyone
+is signed in there is no session to scope to, and a login start does not rotate the context: a stale anonymous tab
+that presses Cancel ends the pending login, OIDC bridge flow (with its cookies), held challenge or step-up proof that
+another tab of the same browser started. It is the same browser and the same person, with no effect across people;
+the other tab starts its sign-in again. Fencing it needs an owner for the pending flow (an opaque flow id issued with
+the pending state, as `binding` is for a signed-in one, and a `{ flow }` cancel scope); the Kit does not have one
+yet.
+
 ## The state
 
 `getState` answers the [session state](session.md#the-authentication-state) with two members:
@@ -223,11 +231,17 @@ Upstream paths are under `/auth/identity/`. `credential` is the WebAuthn respons
   yet spent it checks the new code as an attempt (one of its 5). A refusal frees the id, and a new pending login or a
   new passkey challenge starts another. Switching method (from TOTP to a recovery code, say) is a new attempt with a
   new backend id, not a retry: the held id of one method is never sent with another, so a replay never mixes the
-  outcome of one method with the request of the next. Only a resend of the same body under the held id counts
+  outcome of one method with the request of the next. So after a lost answer, switching method gives up the replay
+  of the first method's outcome: if that send had signed the person in, the new method meets a spent continuation
+  and the person signs in again once the pending login lapses. Only a resend of the same body under the held id counts
   as a repeat for the `InvalidProof` rule below, so a wrong edited code keeps the pending login.
 - An entry's `factor` (`totp`, `recovery` or `passkey`, set on the Tasselli presets) is checked against the methods
   the pending login offers before any receipt, held id or upstream call: an unoffered method answers 400
-  `Bff.MethodNotOffered`. A replay of a finished step still answers from its receipt.
+  `Bff.MethodNotOffered`. A replay of a finished step still answers from its receipt. Every entry with
+  `continuation` must name its `factor`: `ceremonyTable` refuses one without it, and a table built some other way
+  answers 503 `Bff.InvalidConfiguration` for it and sends nothing, so no second-factor step skips the check. The code
+  `Bff.MethodNotOffered` is stable; a product whose own dispatcher refused an unoffered method with another code maps
+  this one to the same message (`errorMessage` of the UI provider, or its own client).
 - A passkey login completion gets a new id each time and its challenge is spent before the send (Tasselli answers a
   repeat with 400 `InvalidProof`). A second-factor passkey completion keeps its challenge with its step id until a
   success or a refusal, because Tasselli replays continuation and request id before it checks the challenge.
@@ -289,7 +303,7 @@ malformed one throws `TypeError`.
 | `requestId` | `step` or `once`, for login steps |
 | `continuation`, `holds`, `uses`, `consume` | the pending continuation; keep, send or spend a challenge |
 | `within`, `holdsContinuation`, `usesContinuation` | a start whose answer nests the challenge, keeps a product continuation with it, and the completion that sends it ([passkey sign-in for a named person](#passkey-sign-in-for-a-named-person)) |
-| `factor` | the second-factor method of a step with `continuation`: `totp`, `recovery` or `passkey`, checked against the pending login before anything is sent ([login steps](#login-steps)) |
+| `factor` | the second-factor method of a step with `continuation`, required there: `totp`, `recovery` or `passkey`, checked against the pending login before anything is sent ([login steps](#login-steps)) |
 | `stepUp` | `proof` or `begin` (an enrollment whose completion sends none) |
 | `proof`, `oneTime`, `answer`, `envelope` | the answer is a proof to hold; a one-time answer; the members passed as `value` (or `'value'`); a result envelope (default) |
 | `refusal` | a `write` whose refusals must read the same: every upstream 400, 409, 410 or 422, and a field that fails its pattern, answer this code with status 400 and no params; 401, 403, 404, 429 and 5xx pass unchanged, and so do `Authentication.Conflict`, `Authentication.PasswordWriteRefused` and `Authentication.PasswordPolicy` |
@@ -352,7 +366,10 @@ ceremonyTable({
   challenge. Nothing is sent in either case.
 - A refusal of the product route passes as the route answers it, and the Kit keeps no copy of the identifier.
   Whether an unknown person reads differently from a known one is the route's choice, and the Kit adds no difference
-  of its own.
+  of its own as long as every answer is well formed. A route that answers decoy options for an unknown person must
+  give the decoy a well-formed challenge (`challengeId` of at most 512 characters, `expiresAt`) and, with
+  `begin.continuation`, a well-formed continuation (16 to 2048 characters): otherwise the Kit answers 502
+  `Bff.InvalidBackendResponse` for the decoy and 200 for a real person, which tells them apart.
 
 Tasselli 0.29 answers a one-time intent token whose unused base64url bits are set with a 500 instead of its uniform
 400 (its parser throws). `tasselliLinkToken` accepts only the canonical spelling, so the reset completion, the email
@@ -499,7 +516,7 @@ continuation is refused as an unknown field; another browser has no flow.
 | `Bff.BindingChanged`, 409 | A replay under another backend binding; a bridge continuation used under another binding |
 | `Bff.FlowExpired`, 409 | A second factor or an OIDC callback without its flow; a bridge entry without a returned flow |
 | `Bff.ChallengeExpired`, 409 | A completion without its held challenge |
-| `Bff.MethodNotOffered`, 400 | A second-factor step whose `factor` the pending login does not offer |
+| `Bff.MethodNotOffered`, 400 | A second-factor step whose `factor` the pending login does not offer (a stable code; map it where a product used its own) |
 | `Bff.ProviderUnavailable`, 409 | An OIDC begin for a provider the configuration does not enable |
 | `Bff.PasswordTooLong`, 422 | A `field.password()` over its size; `params.field` names it |
 | `Bff.InputTooLarge`, 413 | A body over 65536 bytes (32 KB for a callback) |

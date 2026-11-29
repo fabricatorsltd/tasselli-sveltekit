@@ -283,11 +283,17 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   after a lost answer, a 5xx or 409 `Authentication.Conflict` goes out under the id of the first send, so Tasselli
   replays that send's outcome instead of refusing a continuation it already spent. A refusal, a new pending login
   or a new challenge starts a new id, and so does a switch of method, which is a new attempt rather than a retry; a
-  refused edited code keeps the pending login.
+  refused edited code keeps the pending login. Breaking for product entries: an entry with `continuation` must name
+  its `factor` (`ceremonyTable` refuses it otherwise; a table built some other way answers 503
+  `Bff.InvalidConfiguration` for it and sends nothing).
 
 Migration note: a product that calls `/cancel` itself with `{ "session" }` adds the `binding` of the state it read
 before its begin (`{ session, binding }`); a session-only body is now refused with 400 `Bff.InvalidInput` and drops
-nothing. A product that shapes the state keeps `binding` in it. A product that reads `/api/state` with its own fetch treats a 502 whose body has `status:
+nothing. A product that shapes the state keeps `binding` in it. A product second-factor entry with `continuation`
+adds `factor: 'totp' | 'recovery' | 'passkey'`, and a product that refused an unoffered method with its own code maps
+`Bff.MethodNotOffered`. `AuthFlow`'s cancel stays unscoped: before anyone is signed in, a stale anonymous tab's Cancel
+still ends a pending login or OIDC flow another tab of the same browser started, until the Kit has an owner for the
+pending flow. A product that reads `/api/state` with its own fetch treats a 502 whose body has `status:
 'unavailable'` as the refused state (keep its `csrf`), or uses `client.state()`. A backend that sends `x-resolved-locale`
 without `x-resolved-timezone`, or the reverse, now gets 502 `Bff.InvalidBackendResponse` on every call: send both
 (Tasselli 0.29 does) or neither. An `extraHeaders` hook that set `If-None-Match`, `If-Match`, `If-Modified-Since`,

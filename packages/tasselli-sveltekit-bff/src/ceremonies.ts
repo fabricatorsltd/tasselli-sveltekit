@@ -72,9 +72,9 @@ export interface CeremonyEntry {
   /** Adds the continuation of the pending second factor. */
   readonly continuation?: boolean;
   /**
-   * The second-factor method this step of a pending login uses (with `continuation`). A pending login that does not
-   * offer it answers 400 `Bff.MethodNotOffered` before any upstream call; without a pending login the step answers 409
-   * `Bff.FlowExpired` as before.
+   * The second-factor method this step of a pending login uses; required with `continuation` (a table refuses such an
+   * entry without it). A pending login that does not offer it answers 400 `Bff.MethodNotOffered` before any upstream
+   * call; without a pending login the step answers 409 `Bff.FlowExpired` as before.
    */
   readonly factor?: SecondFactorMethod;
   /** Keeps the challenge id of the answer under this name (`start`). */
@@ -688,7 +688,7 @@ function checkEntry(key: string, value: CeremonyEntry) {
   }
   if (value.kind === 'oidc-resume' && (!value.flowContinuation || value.answer !== undefined || value.output !== undefined || value.oneTime || value.retry)) fail('an oidc-resume entry sends the flow continuation and answers its status');
   if (value.continuation && value.access !== 'anonymous') fail('a continuation belongs to an anonymous login');
-  if (value.factor !== undefined && (!value.continuation || !['totp', 'recovery', 'passkey'].includes(value.factor))) fail('factor names the second-factor method of a step with the continuation');
+  if (value.continuation ? !['totp', 'recovery', 'passkey'].includes(value.factor as string) : value.factor !== undefined) fail('a step with the continuation names its second-factor method in factor, and only such a step');
   if (value.holds !== undefined && (value.kind !== 'start' || !challengeName.test(value.holds))) fail('holds belongs to a start');
   if (value.kind === 'start' && !value.holds) fail('a start holds a challenge');
   if (value.uses !== undefined && (!challengeName.test(value.uses) || value.kind === 'start' || value.kind === 'read')) fail('uses belongs to a completion');
@@ -1164,7 +1164,10 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
 
   // A pending login offers the method of a second-factor step: checked before anything is held or sent.
   function admitFactor(context: KitContext<Product>, value: CeremonyEntry) {
-    if (value.factor === undefined) return;
+    if (!value.continuation && value.factor === undefined) return;
+    // Fails closed: a step of a pending login with no method to check (a table built without `ceremonyTable`) is never
+    // sent.
+    if (value.factor === undefined) throw new AppError('Bff.InvalidConfiguration', 503);
     const pending = context.pending as SecondFactorPending | undefined;
     if (pending?.kind !== 'second-factor' || pending.expiresAt <= Date.now()) throw new AppError('Bff.FlowExpired', 409);
     if (!Array.isArray(pending.methods) || !pending.methods.includes(value.factor)) throw new AppError('Bff.MethodNotOffered', 400);

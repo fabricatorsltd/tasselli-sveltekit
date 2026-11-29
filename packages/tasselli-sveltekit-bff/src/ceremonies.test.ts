@@ -980,9 +980,30 @@ test('a second-factor method the pending login does not offer is refused before 
   assert.deepEqual([replay.status, replay.body.state.status], [200, 'authenticated'], 'a replay of the finished step answers from its receipt without a pending login');
 });
 
+test('a second-factor step with no method to check is never sent, even from a table built without ceremonyTable', async () => {
+  const base = ceremonyTable({ enable: ['/login/password'] });
+  const { factor: _factor, ...unchecked } = tasselliCeremonies['/login/second-factor/totp']!;
+  const table = { ...base, entries: { ...base.entries, '/login/second-factor/totp': unchecked as CeremonyEntry }, routes: [...base.routes, ...ceremonyTable({ enable: ['/login/second-factor/totp'] }).routes] };
+  const { op, calls } = setup(
+    {
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /auth/identity/login/browser/password': [secondFactorLogin('cont-1', ['totp'])],
+    },
+    { table },
+  );
+  await op('/login/password', { login: 'a', password: 'p' });
+  const before = calls().length;
+  const refused = await op('/login/second-factor/totp', { code: '123456' });
+  assert.deepEqual([refused.status, refused.body.code], [503, 'Bff.InvalidConfiguration']);
+  assert.strictEqual(calls().length, before, 'nothing reaches the backend');
+});
+
 test('a factor belongs to a second-factor step of a pending login', () => {
   assert.throws(() => ceremonyTable({ enable: [], entries: { '/x': { kind: 'login', access: 'anonymous', method: 'POST', path: '/x', fields: {}, requestId: 'step', factor: 'totp' } } }), /factor/);
   assert.throws(() => ceremonyTable({ enable: [], entries: { '/x': { kind: 'login', access: 'anonymous', method: 'POST', path: '/x', fields: {}, requestId: 'step', continuation: true, factor: 'sms' as never } } }), /factor/);
+  // A product second-factor step without its method is refused at construction, a start of one too.
+  assert.throws(() => ceremonyTable({ enable: [], entries: { '/x': { kind: 'login', access: 'anonymous', method: 'POST', path: '/x', fields: { code: field.text(64) }, requestId: 'step', continuation: true } } }), /factor/);
+  assert.throws(() => ceremonyTable({ enable: [], entries: { '/x': { kind: 'start', access: 'anonymous', method: 'POST', path: '/x', fields: {}, continuation: true, holds: 'x' } } }), /factor/);
   assert.deepEqual(
     ['/login/second-factor/totp', '/login/second-factor/recovery', '/login/second-factor/passkey', '/login/second-factor/passkey/complete'].map((path) => tasselliCeremonies[path]!.factor),
     ['totp', 'recovery', 'passkey', 'passkey'],
