@@ -1,55 +1,89 @@
-# Tasselli SvelteKit (the Kit)
+# Tasselli SvelteKit
 
-Tasselli ([tassel.li](https://tassel.li)), a product by Fabricators: SvelteKit packages for browser products whose
-backend runs on the Tasselli .NET packages. The Kit models a
-browser, a session, a signed-in person and the Tasselli wire contracts; product concepts (tenants, workspaces,
-roles, branding, navigation) stay in the product and reach the Kit through options and callbacks.
+SvelteKit packages for browser products built on a Tasselli .NET backend (tassel.li).
 
-Status: `0.2.0`. Not published yet.
-Releases go to the public npm registry under `@tasselli` ([releasing](docs/content/releasing.md)).
+[Italiano](README.it.md)
 
-## Documentation
-
-Usage guides live in [docs/content](docs/content/overview.md): getting started, configuration, presentation and
-time, accessibility preferences, server hooks, transport, session, ceremonies, trace, message catalogs, indexing,
-public pages, SEO checks, the UI primitives, the sign-in and security screens, testing, development and runtimes.
+The Kit is the frontend companion of [Tasselli .NET](https://github.com/fabricatorsltd/tasselli-dotnet). It gives the
+SvelteKit server what every such product needs: per-request configuration, trace propagation, locale and time zone,
+the BFF transport, sessions, step-up and the sign-in ceremonies, plus public-page SEO and accessible UI primitives.
+Your product owns its domain: tenants, roles, navigation, branding and routes reach the Kit through options and
+callbacks.
 
 ## Packages
 
-All packages share one version (lockstep). Consumers pin exact versions.
+| Package | Purpose |
+| --- | --- |
+| `@tasselli/sveltekit-bff` | Server-only BFF: configuration, hooks, transport, sealed context, session, CSRF, step-up and ceremonies |
+| `@tasselli/sveltekit-presentation` | Locale, time zone and date formatting, accessibility preferences and the browser client |
+| `@tasselli/sveltekit-seo` | Indexing policy, robots, head metadata, structured data, sitemap, llms.txt and field metrics |
+| `@tasselli/sveltekit-tools` | Development dependency: catalog checks, dev server hardening, SEO checks and a CLI |
+| `@tasselli/sveltekit-ui` | Svelte 5 primitives and sign-in and security screens, themed with CSS custom properties |
 
-| Package | Kind | In this release |
-| --- | --- | --- |
-| `@tasselli/sveltekit-presentation` | runtime, isomorphic | `/time`, `/locale`, `/presentation`, `/accessibility`, `/prefs`, `/client`, `/scope` |
-| `@tasselli/sveltekit-bff` | runtime, server only | `.` (`createBff`), `/config`, `/config/node`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/context/file-store`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing` |
-| `@tasselli/sveltekit-tools` | dev dependency | catalog checks, catalog text guard, dev server hardening, instance lock, `tasselli-sveltekit-tools` CLI; 0.2.0: `/seo-checks`, `/seo-checks/playwright` |
-| `@tasselli/sveltekit-seo` | runtime, isomorphic | `/policy`, `/robots`; 0.2.0: `/head`, `/schema`, `/sitemap`, `/llms`, `/vitals`, `/Seo.svelte` |
-| `@tasselli/sveltekit-ui` | runtime, isomorphic (Svelte 5) | 0.2.0: `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/UiProvider.svelte`, `/context`, `/messages`, `/messages/en.json`, `/toast`, `/confirm`, `/focus`, `/ceremony`, `/passkeys`, `/stepup`, `/preferences`, `/theme.css` |
+All packages share one version. Pin it exactly. Each package README lists its subpaths.
 
-Each subpath is Workers-safe unless marked Node-only; the marking lives in each `package.json` under
-`fabricators.runtime`, next to the Tasselli wire range each concern speaks (`fabricators.tasselli`). In this
-release only `@tasselli/sveltekit-bff/config/node` and `/context/file-store` are Node-only; `@tasselli/sveltekit-tools` runs at build
-time only.
+## Quickstart
 
-## Known limits in 0.2.0
+Releases go to the public npm registry under the `@tasselli` scope. Once a release is on npm, add the server
+packages to a SvelteKit app, with `<version>` taken from the [changelog](CHANGELOG.md):
 
-- No shared or Workers-compatible context store: the session, ceremonies and step-up run on one Node process with
-  the sealed-file store (`/context/file-store`). On Workers, only the parts that need no store work.
-- No per-browser rate limit in the BFF: a client that reads the CSRF token on purpose can create context records,
+```sh
+npm install --save-exact @tasselli/sveltekit-bff@<version> @tasselli/sveltekit-presentation@<version>
+```
+
+Create the configuration and the server hook:
+
+```ts
+// src/lib/server/bff.ts
+import { bffConfigFromEnv } from '@tasselli/sveltekit-bff/config/node';
+
+export const config = bffConfigFromEnv({ envPrefix: 'APP_', defaults: { locales: ['en'], baseLocale: 'en' } });
+```
+
+```ts
+// src/hooks.server.ts
+import { createHandle, createHandleError } from '@tasselli/sveltekit-bff/hooks';
+import { config } from './lib/server/bff';
+
+export const handle = createHandle({ config });
+export const handleError = createHandleError();
+```
+
+Set the `APP_*` variables listed in the [configuration reference](docs/content/configuration.md); until they are
+valid, every request answers 503. [Getting started](docs/content/getting-started.md) covers the locals types, date
+formatting and Cloudflare Workers.
+
+## Compatibility
+
+The Kit runs on Node and on Cloudflare Workers. Every subpath is Workers-safe unless its `package.json` marks it
+Node-only under `fabricators.runtime`, next to the Tasselli wire range it speaks under `fabricators.tasselli`. The
+Svelte and SvelteKit minimums are each package's `peerDependencies`, and
+[getting started](docs/content/getting-started.md) lists the Node minimum. The packages are ESM only and import by
+subpath. See [runtimes](docs/content/runtimes.md) before choosing a deployment target.
+
+Current limits:
+
+- The session, ceremonies and step-up need a context store, and the Kit ships only the Node sealed-file store
+  (`/context/file-store`). On Workers, only the parts that need no store work.
+- The BFF has no per-browser rate limit: a client that reads the CSRF token on purpose can create context records,
   which hourly pruning removes. Rate limiting belongs to the host or the edge.
 - Apple's OIDC `form_post` callback is untested against SvelteKit's `csrf.trustedOrigins`.
 
-## Rules the code follows
+## Documentation
 
-- Runtime packages import no `node:*` module and never call the global `fetch`; Node-only code lives in named
-  subpaths.
-- Configuration is read per request through `config(event)`; invalid configuration throws
-  `BffConfigurationError` (`Bff.InvalidConfiguration`, 503) on every request.
-- Security-relevant defaults fail closed.
+- [Overview of the guides](docs/content/overview.md)
+- [Install the Kit and wire the hooks](docs/content/getting-started.md)
+- [Configuration reference](docs/content/configuration.md)
+- [Run on Node or on Cloudflare Workers](docs/content/runtimes.md)
+- [Release notes and migration notes](CHANGELOG.md)
 
-## Commands
+## Contributing
 
-Node 22.17 or later.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to propose a change and verify it.
+
+### Commands
+
+Use the Node version in the `engines` field of [package.json](package.json).
 
 ```sh
 npm ci
@@ -66,28 +100,19 @@ npm run fixture:workers  # adapter-cloudflare consumer: svelte-check, build, smo
 npm run fixture:public   # public site fixture: svelte-check and build
 npm run fixture:ui       # UI fixture page built from the packages' dist: svelte-check and build
 npm run test:seo         # SEO checks and Lighthouse budgets against the built public site (needs Chromium)
-npm run test:ui          # modal dialog, shift skip, step-up over a confirmation and sign-in behavior of the UI package in Chromium
-npm run test:browser     # the emailed-link pages and a new browser's first sign-in on the built node fixture in Chromium (run fixture:node first)
-npm run verify           # all of the above (CI runs test:seo, test:ui and test:browser in their own jobs)
-npm run test:contract    # the BFF against a real Tasselli 0.29.0 host (.NET 10 SDK; see docs/content/testing.md)
-npm run release:preflight -- --tag v<version>  # pack and dry-run publish each package (after build; docs/content/releasing.md)
+npm run test:ui          # UI package behavior in Chromium
+npm run test:browser     # emailed-link pages and a first sign-in on the built node fixture in Chromium (run fixture:node first)
+npm run verify           # all of the above
+npm run test:contract    # the BFF against a real Tasselli .NET host (.NET SDK; see docs/content/testing.md)
 ```
 
-`npm run test:seo`, `npm run test:ui` and `npm run test:browser` drive Chromium through Playwright: run `npx playwright install chromium` once per
-machine before them or `npm run verify`. Locally a missing Lighthouse skips its tests; in CI it fails them. Lighthouse
-is pinned to 12.8.2 because version 13 needs Node 22.19 and the Kit supports 22.17.
-`npm run test:browser` also needs `openssl` on the path: its sign-in test reaches the fixture over https through a
-TLS front with a certificate made for the run.
+The browser suites need Chromium: run `npx playwright install chromium` once per machine. `npm run test:browser`
+also needs `openssl` on the path. The consumer fixtures compile the built packages, so run `npm run build` first.
 
-The consumer fixtures compile the built packages (run `npm run build` first) with a Vite plugin (`scripts/runtime-guard.mjs`) that fails the build when a Kit runtime
-module imports a Node built-in.
+## Security
 
-## Packaging
-
-ESM only. Each subpath export carries `types`, `svelte` and `default`, all pointing at the built `dist`, so every host
-runs the artifact the Kit tests. The TypeScript source ships next to it for source maps. The Kit's own tests resolve
-the packages to their source (`scripts/source-aliases.mjs`), so they never run against a stale build.
+Report vulnerabilities privately to [support@tassel.li](mailto:support@tassel.li). Do not open a public issue for them.
 
 ## License
 
-[Mozilla Public License 2.0](LICENSE).
+[Mozilla Public License 2.0 (MPL-2.0)](LICENSE).
