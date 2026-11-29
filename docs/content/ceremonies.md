@@ -81,7 +81,10 @@ the browser's tabs, so a page that began the work names its session to scope the
 session or none it answers 200 with the current state and drops nothing. An empty body or `{}` cancels whatever is
 held, as a login screen does before anyone is signed in. Any other body answers 400 `Bff.InvalidInput` (415
 `Bff.JsonRequired` when it is not JSON) and drops nothing. The scoped cancel reads the state once more to check the
-session.
+session. With `{ "session": "<id>", "binding": "<state binding>" }` it also needs the binding the page saw to be the
+current one: a new backend binding under the same session holds work the page never began, and that cancel answers 200
+and drops nothing. `binding` without `session`, or not 43 base64url characters, answers 400. A state read that fails
+(`unavailable`) drops nothing either. `SecurityPanel` sends both.
 
 ## The state
 
@@ -93,6 +96,9 @@ session.
   the token; the answer of that operation carries the new one.
 - `flowError`: the code of a flow that failed outside an operation (an OIDC callback), until the next login step,
   OIDC begin or `cancel`.
+- `binding` (signed in only): an opaque value of the backend binding, an HMAC under the context's own key. Two reads
+  give the same value while the binding stays, and another after a sign-in or a new client binding. It grants nothing;
+  a page names it with its session to scope `cancel`.
 
 A state the Kit refuses (`unavailable` with `Bff.InvalidBackendResponse`: malformed, version 1, a subject or actor
 that is not a lowercase Guid, a snapshot `stateProduct` or `stateCheck` refuses) answers HTTP 502 with

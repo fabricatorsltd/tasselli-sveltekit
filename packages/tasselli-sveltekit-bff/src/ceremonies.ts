@@ -695,8 +695,12 @@ export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable
 // ---------------------------------------------------------------------------------------------------------------------
 // The operations
 
-/** The state the browser reads: the session state, the synchronizer token for `X-App-CSRF`, and a failed flow's code. */
-export type CeremonyState<State = unknown> = SessionState<State> & { csrf: string; flowError?: string; oidc?: OidcOutcome };
+/**
+ * The state the browser reads: the session state, the synchronizer token for `X-App-CSRF`, and a failed flow's code.
+ * A signed-in state also names its backend binding with `binding`, an opaque value that changes whenever the binding
+ * does (a sign-in, a new client binding); a page names it with its session to scope a `cancel`.
+ */
+export type CeremonyState<State = unknown> = SessionState<State> & { csrf: string; flowError?: string; oidc?: OidcOutcome; binding?: string };
 
 /** The JSON answer of an operation. */
 export interface CeremonyAnswer<State = unknown> {
@@ -886,11 +890,13 @@ function projected(value: CeremonyEntry, answer: unknown): unknown {
   }
 }
 
-// The session a cancel is scoped to: none for an empty body or `{}`, the lowercase Guid of `{ "session" }` otherwise.
-// Any other body is refused before anything is dropped.
-async function cancelScope(request: Request): Promise<string | undefined> {
+const bindingTokenPattern = /^[A-Za-z0-9_-]{43}$/;
+
+// What a cancel is scoped to: nothing for an empty body or `{}`; the session of `{ "session" }` (the lowercase Guid),
+// and with `binding` also the state's binding the page saw. Any other body is refused before anything is dropped.
+async function cancelScope(request: Request): Promise<{ session?: string; binding?: string }> {
   const raw = await readLimited(request, bodyLimit);
-  if (raw === '') return undefined;
+  if (raw === '') return {};
   const type = (request.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
   if (type !== 'application/json') throw new AppError('Bff.JsonRequired', 415);
   let parsed: unknown;
@@ -899,10 +905,15 @@ async function cancelScope(request: Request): Promise<string | undefined> {
   } catch {
     badInput();
   }
-  if (!isObject(parsed) || Object.keys(parsed).some((name) => name !== 'session')) badInput();
-  if (parsed.session === undefined) return undefined;
+  if (!isObject(parsed) || Object.keys(parsed).some((name) => name !== 'session' && name !== 'binding')) badInput();
+  if (parsed.session === undefined) {
+    if (parsed.binding !== undefined) badInput();
+    return {};
+  }
   if (typeof parsed.session !== 'string' || !sessionIdPattern.test(parsed.session)) badInput();
-  return parsed.session;
+  if (parsed.binding === undefined) return { session: parsed.session };
+  if (typeof parsed.binding !== 'string' || !bindingTokenPattern.test(parsed.binding)) badInput();
+  return { session: parsed.session, binding: parsed.binding };
 }
 
 // The bridge cookies an OIDC flow's begin answer set, kept with the flow so they leave with it.
@@ -978,7 +989,15 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
 
   async function readState(event: RequestEvent, context: KitContext<Product>): Promise<CeremonyState<State>> {
     const state = await session.readState(event, context);
-    return { ...state, csrf: await layer.csrfToken(event, context), ...(context.flowError ? { flowError: context.flowError } : {}) };
+    const binding = state.status === 'authenticated' ? await bindingToken(event, context) : undefined;
+    return { ...state, csrf: await layer.csrfToken(event, context), ...(context.flowError ? { flowError: context.flowError } : {}), ...(binding ? { binding } : {}) };
+  }
+
+  // The binding a signed-in page sees: keyed by the context's salt and kept apart from the receipts' binding digest,
+  // so it tells only whether two reads saw the same binding.
+  async function bindingToken(event: RequestEvent, context: KitContext<Product>): Promise<string | undefined> {
+    const binding = session.strategy.binding?.(event, context);
+    return binding ? digestOf(context, `cancel-binding:${binding}`) : undefined;
   }
 
   // Keyed by a random salt of this context, so a stored digest of a body with a password or a code cannot be
@@ -1401,10 +1420,13 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       // An optional `{ "session": "<id>" }` scopes the cancel to the session that began the work: the context is shared
       // by the browser's tabs, so a tab that has not yet noticed a sign-out or another sign-in would otherwise end the
       // new session's pending login, step-up proof or enrollment. Under any other session (or none) nothing is dropped.
+      // With `binding` the backend binding the page saw must still be the current one too: a new binding under the same
+      // session holds work the page never began.
       const scope = await cancelScope(event.request);
-      if (scope !== undefined) {
+      if (scope.session !== undefined) {
         const state = await readState(event, context);
-        if (state.status !== 'authenticated' || state.identity.session.id !== scope) return reply({ state });
+        if (state.status !== 'authenticated' || state.identity.session.id !== scope.session) return reply({ state });
+        if (scope.binding !== undefined && state.binding !== scope.binding) return reply({ state });
       }
       dropFlowCookies(context);
       for (const name of ['pending', 'enrollment', 'stepUp', 'loginRetry', 'loginStep', 'flowError'] as const) delete context[name];

@@ -654,15 +654,19 @@ test('a TOTP enrollment secret reaches the browser once and never the stored con
 test('a cancel naming the session that began the work leaves the work of a later session in the same browser, against the real host', async () => {
   // The host's third person, so the other two keep their attempt limits for the tests that follow.
   const b = browser();
+  const bindings: string[] = [];
   const signIn = async () => {
     const answer = await b.op('/login/password', { login: 'tabs@contract.test', password });
     assert.equal(answer.status, 200, JSON.stringify(answer.body));
+    assert.match(answer.body.state.binding, /^[A-Za-z0-9_-]{43}$/);
+    bindings.push(answer.body.state.binding);
     return answer.body.state.identity.session.id as string;
   };
   const earlier = await signIn();
   // Another tab signs in again: a new session in the same BFF context, which then holds a step-up proof and an
   // enrollment challenge for it.
   const later = await signIn();
+  assert.notEqual(bindings[1], bindings[0], 'a sign-in renews the binding the state names');
   assert.notEqual(later, earlier, 'a sign-in starts a new session');
   assert.equal((await b.op('/reauthentication/password', { password })).status, 200);
   assert.equal((await b.op('/factors/totp/enrollment', { name: 'Phone' })).status, 200);
@@ -670,8 +674,8 @@ test('a cancel naming the session that began the work leaves the work of a later
     const context = await b.context();
     return { proof: context.stepUp !== undefined, enrollment: context.enrollment?.kind };
   };
-  const cancel = (session: string) =>
-    b.send(b.bff.cancel, { method: 'POST', url: `${publicOrigin}/api/cancel`, headers: { origin: publicOrigin, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'x-app-csrf': b.csrf()! }, body: JSON.stringify({ session }) });
+  const cancel = (session: string, binding?: string) =>
+    b.send(b.bff.cancel, { method: 'POST', url: `${publicOrigin}/api/cancel`, headers: { origin: publicOrigin, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'x-app-csrf': b.csrf()! }, body: JSON.stringify(binding ? { session, binding } : { session }) });
   const held = await work();
   assert.equal(held.proof, true);
   assert.isString(held.enrollment);
@@ -680,8 +684,10 @@ test('a cancel naming the session that began the work leaves the work of a later
   assert.equal(stale.status, 200);
   assert.equal((await stale.json()).state.identity.session.id, later);
   assert.deepEqual(await work(), held, 'the earlier session\'s cancel ends nothing of the later one');
+  assert.equal((await cancel(later, bindings[0])).status, 200);
+  assert.deepEqual(await work(), held, 'the later session named with a binding it no longer has ends nothing');
 
-  assert.equal((await cancel(later)).status, 200);
+  assert.equal((await cancel(later, (await b.state()).binding)).status, 200);
   assert.deepEqual(await work(), { proof: false, enrollment: undefined }, 'the later session\'s own cancel drops it');
 });
 

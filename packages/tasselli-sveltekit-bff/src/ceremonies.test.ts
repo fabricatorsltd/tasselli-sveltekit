@@ -1639,6 +1639,54 @@ test('a cancel scoped to a session drops nothing under another session or none, 
   assert.deepEqual(calls(), Array.from({ length: 5 }, () => 'GET /auth/identity/state'), 'one state read checks the session; the other answers');
 });
 
+test('a cancel naming its session and binding drops nothing once the binding changed under the same session', async () => {
+  const current = '8f0c1e2a-0000-4000-8000-000000000001';
+  const { ceremonies, send, withContext, csrf, state } = setup({ 'GET /auth/identity/state': Array.from({ length: 12 }, () => stateAnswer()) });
+  await state();
+  const hold = (context: Ctx) => {
+    context.enrollment = { kind: 'passkey', challengeId: 'challenge-new', expiresAt: Date.now() + 60_000 };
+    context.stepUp = { token: 'proof-new', expiresAt: Date.now() + 60_000, binding: null };
+  };
+  await withContext((context) => {
+    signedIn(context);
+    hold(context);
+  });
+  const held = () => withContext((context) => ({ enrollment: context.enrollment?.challengeId, stepUp: context.stepUp?.token }));
+  const cancel = (body: unknown) =>
+    send(ceremonies.cancel, { method: 'POST', url: 'https://app.example/api/cancel', headers: { origin: 'https://app.example', 'x-app-csrf': csrf()!, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const kept = { enrollment: 'challenge-new', stepUp: 'proof-new' };
+  const gone = { enrollment: undefined, stepUp: undefined };
+
+  const first = await state();
+  assert.match(first.binding, /^[A-Za-z0-9_-]{43}$/, 'a signed-in state names its binding');
+  assert.strictEqual((await state()).binding, first.binding, 'the same binding reads the same');
+  assert.notInclude(JSON.stringify(await withContext((context) => context.receipts ?? [])), first.binding);
+
+  // The backend binding changes under the same session (a new client binding); the context holds new work under it.
+  await withContext((context) => {
+    context.bindingId = 'binding-after-change';
+    hold(context);
+  });
+  const now = await state();
+  assert.strictEqual(now.identity.session.id, current);
+  assert.notStrictEqual(now.binding, first.binding, 'a new binding reads differently');
+  const stale = await cancel({ session: current, binding: first.binding });
+  assert.strictEqual(stale.status, 200);
+  assert.strictEqual((await stale.json()).state.binding, now.binding);
+  assert.deepEqual(await held(), kept, 'the page that saw the earlier binding ends nothing of the new one');
+
+  for (const body of [{ binding: now.binding }, { session: current, binding: null }, { session: current, binding: 'short' }, { session: current, binding: `${now.binding}x` }, { session: current, binding: now.binding, extra: 1 }]) {
+    const refused = await cancel(body);
+    assert.deepEqual([refused.status, (await refused.json()).code], [400, 'Bff.InvalidInput'], JSON.stringify(body));
+    assert.deepEqual(await held(), kept, `${JSON.stringify(body)} drops nothing`);
+  }
+  await cancel({ session: '8f0c1e2a-0000-4000-8000-000000000002', binding: now.binding });
+  assert.deepEqual(await held(), kept, 'the current binding under another session drops nothing');
+
+  await cancel({ session: current, binding: now.binding });
+  assert.deepEqual(await held(), gone, 'the current session and binding drop the work');
+});
+
 test('an idempotent ceremony whose value-specific path a product route claims first fails closed and sends nothing', async () => {
   const table = ceremonyTable({
     enable: [],

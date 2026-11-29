@@ -264,6 +264,9 @@ SvelteKit's route order without one; a matcher pattern ranking before an overlap
   it drops the flow, the enrollment and the step-up proof only while the state names that session, and otherwise
   answers 200 with the current state and drops nothing. An empty body or `{}` cancels as before; any other body
   answers 400 `Bff.InvalidInput` (415 `Bff.JsonRequired` when it is not JSON) and drops nothing.
+- `/ceremonies`: a signed-in state names its backend binding (`binding`, opaque, renewed with the binding), and
+  `cancel` takes `{ "session", "binding" }`: it drops anything only while both are current, so a new binding under
+  the same session keeps its work. `{ "session" }` alone keeps its meaning.
 - `/ceremonies`: `CeremonyEntry.factor` names the second-factor method of a step with the continuation (set on the
   Tasselli TOTP, recovery and passkey presets). A pending login that does not offer it answers 400
   `Bff.MethodNotOffered` before any receipt, held step id or upstream call. A second-factor step keeps one backend
