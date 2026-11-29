@@ -38,17 +38,17 @@ another dist-tag).
 A push of the tag `v<version>`, or a manual run on that tag, starts three jobs:
 
 1. `gate` (read only): the ref is a `v<semver>` tag, its commit is on `main`, and the `ci` run of that commit on `main`
-   passed. It also reads the repository settings below and stops unless the `npm` environment exists with required
-   reviewers and only `v*` tags deploying to it, and an active tag ruleset on `refs/tags/v*` restricts creation, update
-   and deletion. Otherwise the run stops; fix the cause and run it again on the tag.
+   passed. It also reads the repository settings below and stops unless the `npmjs-push` environment exists with
+   required reviewers and only `v*` tags deploying to it, and an active tag ruleset on `refs/tags/v*` restricts
+   creation, update and deletion. Otherwise the run stops; fix the cause and run it again on the tag.
 2. `verify` (read only): `npm ci`, build, `test:dist`, unit tests and the preflight with the tag. The tarballs and
    `SHA256SUMS` are uploaded as the run's artifact.
-3. `publish`: waits in the `npm` environment for a reviewer. It checks out only the publish script and its rules,
-   installs nothing, checks each tarball against `SHA256SUMS`, reads names and versions from the tarballs, checks them
-   against the tag, and runs `npm publish` per tarball in dependency order. Only this job has `id-token: write`. A
-   version already on the registry with the same bytes is skipped, so a run again after a partial release finishes it;
-   one with other bytes stops the run. A set of tarballs other than the five packages is refused before anything is
-   published.
+3. `publish`: waits in the `npmjs-push` environment for a reviewer. It checks out only the publish script and its
+   rules, installs nothing, checks each tarball against `SHA256SUMS`, reads names and versions from the tarballs,
+   checks them against the tag, and runs `npm publish` per tarball in dependency order. Only this job has
+   `id-token: write`. A version already on the registry with the same bytes is skipped, so a run again after a partial
+   release finishes it; one with other bytes stops the run. A set of tarballs other than the five packages is refused
+   before anything is published.
 
 npm generates provenance for eligible trusted publishes from a public repository.
 
@@ -63,11 +63,11 @@ Set these up in this order, and the first two before the first `v*` tag is pushe
 a job names and that does not exist yet, without any protection; the gate refuses to go on in that case, but only the
 settings themselves make the publish job wait for a reviewer.
 
-- GitHub environment `npm`: required reviewers, deployment tags limited to `v*`, no branches.
+- GitHub environment `npmjs-push`: required reviewers, deployment tags limited to `v*`, no branches.
 - A tag ruleset on `refs/tags/v*` that restricts creation, update and deletion to maintainers.
 - Per package on npmjs.com (Settings, Trusted publishing, GitHub Actions): organization `fabricatorsltd`, repository
-  `tasselli-sveltekit`, workflow `publish.yml`, environment `npm`, allowed action "npm publish". The environment name
-  matters: a workflow edited to drop the environment no longer matches the trusted publisher.
+  `tasselli-sveltekit`, workflow `publish.yml`, environment `npmjs-push`, allowed action "npm publish". The environment
+  name matters: a workflow edited to drop or rename the environment no longer matches the trusted publisher.
 - After the first release through the workflow: Settings, Publishing access, "Require two-factor authentication and
   disallow tokens" per package.
 

@@ -61,7 +61,7 @@ for (const manifest of order) {
 await writeFile(join(out, 'release.json'), `${JSON.stringify({ version, tag: `v${version}`, distTag: tag, packages }, null, 2)}\n`);
 await writeFile(join(out, 'SHA256SUMS'), packages.map((entry) => `${entry.sha256}  ${entry.file}\n`).join(''));
 console.log(`preflight passed: ${packages.length} packages in ${out}`);
-console.log('Before the first v* tag: the npm environment (required reviewers, v* tags only) and the v* tag ruleset must exist; the publish gate refuses otherwise.');
+console.log('Before the first v* tag: the npmjs-push environment (required reviewers, v* tags only) and the v* tag ruleset must exist; the publish gate refuses otherwise.');
 
 function exportTargets(exports) {
   if (typeof exports === 'string') return [exports];

@@ -2,8 +2,9 @@ name: publish
 
 # Publishes the Kit packages to the public npm registry with npm trusted publishing (OIDC); no npm token is stored.
 # Runs on a release tag v<version> whose commit is on main and passed the exact main ci run, or by hand on such a tag.
-# The publish job waits in the `npm` environment (required reviewers, v* tags only). Each package's trusted publisher
-# on npmjs.com names this repository, this file (publish.yml) and that environment. See docs/content/releasing.md.
+# The publish job waits in the `npmjs-push` environment (required reviewers, v* tags only). Each package's trusted
+# publisher on npmjs.com names this repository, this file (publish.yml) and that environment. See
+# docs/content/releasing.md.
 
 on:
   push:
@@ -64,26 +65,26 @@ jobs:
           fi
           printf 'sha=%s\ntag=%s\n' "$RELEASE_SHA" "$REF_NAME" >> "$GITHUB_OUTPUT"
       # GitHub creates an environment a job names when it does not exist, with no protection, so the publish job would
-      # run unreviewed. Refuse unless `npm` exists with required reviewers and only the v* tag deploys to it, and a
-      # tag ruleset guards v* tags. Any API error stops the run too.
-      - name: Check the npm environment and the v* tag ruleset
+      # run unreviewed. Refuse unless `npmjs-push` exists with required reviewers and only the v* tag deploys to it,
+      # and a tag ruleset guards v* tags. Any API error stops the run too.
+      - name: Check the npmjs-push environment and the v* tag ruleset
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
         run: |
-          if ! environment=$(gh api "repos/$REPOSITORY/environments/npm" 2>/dev/null); then
-            echo '::error::Create the npm environment (required reviewers, deployment tags v* only) before tagging a release.'
+          if ! environment=$(gh api "repos/$REPOSITORY/environments/npmjs-push" 2>/dev/null); then
+            echo '::error::Create the npmjs-push environment (required reviewers, deployment tags v* only) before tagging a release.'
             exit 1
           fi
           if ! jq -e '
               any(.protection_rules[]?; .type == "required_reviewers" and ((.reviewers // []) | length) > 0) and
               .deployment_branch_policy.custom_branch_policies == true' <<< "$environment" > /dev/null; then
-            echo '::error::The npm environment needs required reviewers and custom deployment rules.'
+            echo '::error::The npmjs-push environment needs required reviewers and custom deployment rules.'
             exit 1
           fi
-          policies=$(gh api "repos/$REPOSITORY/environments/npm/deployment-branch-policies")
+          policies=$(gh api "repos/$REPOSITORY/environments/npmjs-push/deployment-branch-policies")
           if ! jq -e '(.branch_policies | length) > 0 and all(.branch_policies[]; .type == "tag" and .name == "v*")' <<< "$policies" > /dev/null; then
-            echo '::error::Only the tag pattern v* may deploy to the npm environment.'
+            echo '::error::Only the tag pattern v* may deploy to the npmjs-push environment.'
             exit 1
           fi
           guarded=false
@@ -140,7 +141,7 @@ jobs:
   publish:
     needs: [gate, verify]
     runs-on: ubuntu-latest
-    environment: npm
+    environment: npmjs-push
     concurrency:
       group: kit-publish-npm
       cancel-in-progress: false
