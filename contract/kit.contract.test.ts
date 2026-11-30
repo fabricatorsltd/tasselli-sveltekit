@@ -7,7 +7,7 @@ import { ceremonyTable, emailConfirmation, emailConfirmationOperation, field, oi
 import { defineBffConfig } from '@tasselli/sveltekit-bff/config';
 import { tasselliLinkToken } from '@tasselli/sveltekit-bff/links';
 import { defineProductContext, type IdentityEventInfo, type KitContext } from '@tasselli/sveltekit-bff/context';
-import { AppError, withDispatchGate } from '@tasselli/sveltekit-bff/transport';
+import { AppError } from '@tasselli/sveltekit-bff/transport';
 import { defineProvider } from '@tasselli/sveltekit-bff/providers';
 import {
   tasselliAuthenticationState,
@@ -72,15 +72,24 @@ const requestId = () => `contract-${Date.now()}-${String(++counter).padStart(6, 
 // One browser: the BFF with its own store, the context cookie and the synchronizer token it was handed.
 function browser(options: { product?: ReturnType<typeof defineProductContext<any>>; shapeState?: (reply: any) => { body: unknown }; admit?: (url: string, method: string) => boolean } = {}) {
   const store = memoryContextStore();
+  const { admit } = options;
   const bff = createBff<any, Profile>({
     config,
     store,
     ...(options.product ? { product: options.product } : {}),
     ...(options.shapeState ? { shapeState: options.shapeState } : {}),
-    send: () => {
-      const target = { origin: backend, fetch: traced };
-      return options.admit ? withDispatchGate(target, options.admit) : target;
-    },
+    send: () => ({
+      origin: backend,
+      fetch: traced,
+      ...(admit && {
+        dispatch(url, init, notDispatched) {
+          const admitted = admit(url.href, init.method ?? 'GET');
+          if (admitted === false) return notDispatched;
+          if (admitted !== true) throw new TypeError('The dispatch gate must return a boolean.');
+          return traced(url, init);
+        },
+      }),
+    }),
     routes: [
       { method: 'GET', path: /^\/contract\/orders$/ },
       { method: 'POST', path: /^\/contract\/orders\/(?:approve|cancel)$/ },

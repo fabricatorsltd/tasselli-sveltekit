@@ -40,6 +40,7 @@ or `createTransport` throws. Without `query`, a request with a query string is r
 ## Attest a local dispatch refusal
 
 A server send target may add a trusted `dispatch(url, init, notDispatched)` function alongside `origin` and `fetch`.
+`/transport` exports the `Dispatch` function type and the `NotDispatched` token type.
 `dispatch` is a reserved send-target field. It replaces `fetch` for all traffic to that target, including paths
 the adapter does not gate. The adapter must deliver the supplied URL and request unchanged or return the exact
 `NotDispatched` token the Kit supplied for this attempt. Return it only when nothing reached the network, a service
@@ -49,21 +50,7 @@ answer or an ambiguous delivery outcome cannot authorize a retry. Keep this deci
 Never catch a fetch, network, binding or queue error and return the token. Return it only from a path that
 never called a send primitive for that attempt.
 
-```ts
-import { withDispatchGate, type Send } from '@tasselli/sveltekit-bff/transport';
-
-// An optional send port with a synchronous local admission decision.
-const send: Send = (event) =>
-  withDispatchGate({ origin: config(event).backendOrigin, fetch: backendFetch }, (url, method) =>
-    localAdmissionAllows(url, method),
-  );
-```
-
-`withDispatchGate` returns the attempt token for an explicit local
-`false` before calling the wrapped fetch. Once the gate lets a request through, the wrapper forwards it exactly
-once. Fetch failures, including Node fetch, and failures from service bindings carry no attestation.
-
-The retry is immediate, with no backoff. The gate only helps when its admission decision can change within
+The retry is immediate, with no backoff. It only helps when the local admission decision can change within
 the same request. Rate limiters, circuit breakers and maintenance flags that keep the same decision gain
 nothing from a second check.
 

@@ -8,21 +8,6 @@ import { childTraceparent, isTraceId, traceFromRequest, visibleTraceId, type Tra
 export { AppError, type AppErrorDetails, type ErrorSource } from './internal/app-error.ts';
 export type { Dispatch, NotDispatched, Send, Upstream } from './internal/send.ts';
 
-/** Wraps a fetch target with a synchronous local admission gate. A refusal skips the fetch entirely. */
-export function withDispatchGate(target: Pick<Upstream, 'origin' | 'fetch'>, admit: (url: string, method: string) => boolean): Upstream {
-  const forward = target.fetch.bind(target);
-  return {
-    origin: target.origin,
-    fetch: forward,
-    dispatch(url, init, notDispatched) {
-      const admitted = admit(url.href, init.method ?? 'GET');
-      if (admitted === false) return notDispatched;
-      if (admitted !== true) throw new TypeError('The dispatch gate must return a boolean.');
-      return forward(url, init);
-    },
-  };
-}
-
 // The runtime-neutral transport core. Every backend request is built from scratch: browser headers, cookies and
 // Authorization never become backend authority. A request reaches the backend only when a registered route matcher
 // accepts its method, path and query, and only through the send port.

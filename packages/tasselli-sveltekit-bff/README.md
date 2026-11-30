@@ -108,12 +108,12 @@ Hosts add `TraceLocals` to `App.Locals`.
   for one Node process (a lock file refuses a second one). Call `store.close()` on shutdown. Workers products need
   another `ContextStore`.
 
-`dispatch` is a reserved send-target field from `/transport`. It handles every request to a target that sets it.
-A trusted adapter may return the supplied `NotDispatched` token only before any handoff, including queues and
-bindings. Never catch a fetch or network error and return the token. `withDispatchGate` adapts a synchronous local
-admission decision around an existing fetch. The retry is immediate, with no backoff. The gate only helps when its
-decision can change within the same request. Rate limiters, circuit breakers and maintenance flags with a fixed
-decision gain nothing.
+`/transport` exports `Dispatch` and `NotDispatched`. The optional, reserved send-target field `dispatch` handles
+every request to a target that sets it. A trusted adapter must send the request unchanged or return the exact
+token supplied for that attempt, only if no network, binding or queue received it and it cannot be sent later.
+Never catch a fetch, binding or queue error and return the token. The retry is immediate, with no backoff.
+It only helps when the local admission decision can change within the same request. Rate limiters, circuit breakers
+and maintenance flags with a fixed decision gain nothing.
 
 An elevation exchange with a held proof and a string binding can make one additional attempt with the original
 request after rechecking the proof and binding in the opened context. The backend validates the frozen binding
