@@ -1,6 +1,7 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import type { KitContext } from './context.ts';
 import { AppError } from './internal/app-error.ts';
+import { retryUndispatchedElevation } from './internal/send.ts';
 import type { Session } from './session.ts';
 import type { HttpMethod, UpstreamResult } from './transport.ts';
 
@@ -8,8 +9,8 @@ import type { HttpMethod, UpstreamResult } from './transport.ts';
 // elevation window (`elevation()`, Tasselli 0.24 and later) or travels in the step-up header of one request
 // (`proofHeader()`, and the fallback of `elevation()`). A proof is spent at most once: it is marked used and
 // checkpointed before anything is sent, sent only under the binding it was held for, and never sent again after a
-// lost answer, a lapsed session or a CSRF recovery. The one exception is the header fallback after an elevate that
-// Tasselli refused before reading the proof (ElevationUnavailable, 429).
+// lost answer, a lapsed session or a CSRF recovery. A trusted zero-handoff result can allow a second dispatch attempt.
+// The header fallback still applies when Tasselli refuses an exchange before reading the proof (ElevationUnavailable, 429).
 
 export interface StepUpStrategy {
   /** The header that carries a proof on one request; null when the backend takes none. */
@@ -125,12 +126,13 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
     context.stepUp = { token: held.proof, expiresAt, binding: bindingOf(event, context) };
   }
 
-  async function exchange(event: RequestEvent, context: KitContext<Product>, proof: string, binding: string | null | undefined) {
+  async function exchange(event: RequestEvent, context: KitContext<Product>, proof: string, binding: string | null | undefined, canRetry?: () => boolean) {
     let result: UpstreamResult<{ session?: { elevatedUntil?: unknown } }>;
     try {
       result = await session.authenticatedUpstream(event, context, session.strategy.paths.elevate, {
         method: 'POST',
         body: { proof },
+        [retryUndispatchedElevation]: canRetry,
         proof: { value: proof, ...(binding === undefined ? {} : { binding }) },
       });
     } catch (error) {
@@ -165,7 +167,11 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
       if (live && (fresh || !strategy.opensWindow || (context.freshProof ?? 0) > now)) proof = live.token;
       else if (live) {
         try {
-          await exchange(event, context, live.token, live.binding ?? null);
+          const { token, expiresAt, binding } = live;
+          await exchange(event, context, token, binding ?? null, () =>
+            context.stepUp === live && live.used === true && live.token === token &&
+            live.binding === binding && live.expiresAt === expiresAt && expiresAt > Date.now(),
+          );
           delete context.stepUp;
           elevated = true;
         } catch (error) {

@@ -2,11 +2,26 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { chosenLocale } from '@tasselli/sveltekit-presentation/locale';
 import { AppError } from './internal/app-error.ts';
 import type { BffConfig, BffSettings } from './internal/settings.ts';
-import type { Send, Upstream } from './internal/send.ts';
+import { retryUndispatchedElevation, type NotDispatched, type Send, type Upstream } from './internal/send.ts';
 import { childTraceparent, isTraceId, traceFromRequest, visibleTraceId, type Trace, type TraceLocals } from './trace.ts';
 
 export { AppError, type AppErrorDetails, type ErrorSource } from './internal/app-error.ts';
-export type { Send, Upstream };
+export type { Dispatch, NotDispatched, Send, Upstream } from './internal/send.ts';
+
+/** Wraps a fetch target with a synchronous local admission gate. A refusal skips the fetch entirely. */
+export function withDispatchGate(target: Pick<Upstream, 'origin' | 'fetch'>, admit: (url: string, method: string) => boolean): Upstream {
+  const forward = target.fetch.bind(target);
+  return {
+    origin: target.origin,
+    fetch: forward,
+    dispatch(url, init, notDispatched) {
+      const admitted = admit(url.href, init.method ?? 'GET');
+      if (admitted === false) return notDispatched;
+      if (admitted !== true) throw new TypeError('The dispatch gate must return a boolean.');
+      return forward(url, init);
+    },
+  };
+}
 
 // The runtime-neutral transport core. Every backend request is built from scratch: browser headers, cookies and
 // Authorization never become backend authority. A request reaches the backend only when a registered route matcher
@@ -65,6 +80,8 @@ export const tasselliHeaders: Readonly<TransportHeaderNames> = Object.freeze({
 export const defaultResponseHeaders: readonly string[] = Object.freeze(['content-type', 'retry-after', 'content-disposition', 'location', 'server-timing']);
 
 export interface UpstreamOptions {
+  /** @internal Held-proof elevation can revalidate the same proof and binding after a local refusal. */
+  [retryUndispatchedElevation]?: () => boolean;
   method?: HttpMethod;
   /** The query string, with its leading `?`. */
   query?: string;
@@ -289,17 +306,30 @@ export function createTransport(options: TransportOptions): Transport {
       target = send(event);
       const url = new URL(path + query, target.origin);
       if (url.origin !== new URL(target.origin).origin || url.pathname !== path) throw new AppError('Bff.RouteRejected', 404);
-      response = await Promise.race([
-        target.fetch(url, {
-          method,
-          headers,
-          body: request.rawBody ?? (request.body === undefined ? undefined : JSON.stringify(request.body)),
-          redirect: 'manual',
-          cache: 'no-store',
-          signal,
-        }),
-        aborted,
-      ]);
+      const body = request.rawBody ?? (request.body === undefined ? undefined : JSON.stringify(request.body));
+      const init: RequestInit = { method, headers, body, redirect: 'manual', cache: 'no-store', signal };
+      const dispatch = target.dispatch;
+      if (dispatch) {
+        const href = url.href;
+        const attempt = async () => {
+          const token = Symbol('notDispatched') as NotDispatched;
+          const answer = await Promise.race([dispatch.call(target, new URL(href), { ...init, headers: new Headers(headers) }, token), aborted]);
+          if (answer === token) return undefined;
+          if (!(answer instanceof Response)) throw new AppError('Bff.BackendUnavailable', 503);
+          return answer;
+        };
+
+        let answer = await attempt();
+        const retry = request[retryUndispatchedElevation];
+        if (!answer && retry && !signal.aborted) {
+          if (!retry()) throw new AppError('Bff.StepUpRequired', 409);
+          answer = await attempt();
+        }
+        if (!answer) throw new AppError('Bff.BackendUnavailable', 503);
+        response = answer;
+      } else {
+        response = await Promise.race([target.fetch(url, init), aborted]);
+      }
     } catch (error) {
       if (error instanceof AppError) throw error;
       throw new AppError('Bff.BackendUnavailable', 503);

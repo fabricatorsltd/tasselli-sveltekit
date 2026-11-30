@@ -4,6 +4,7 @@ import { createContextLayer, type KitContext } from './context.ts';
 import { createElevation, elevation, proofHeader, type ElevationOptions } from './elevation.ts';
 import { AppError } from './internal/app-error.ts';
 import { createSession } from './session.ts';
+import type { Dispatch, NotDispatched, Upstream } from './transport.ts';
 import {
   fakeSend,
   tasselliAuthenticationState,
@@ -39,7 +40,7 @@ type Handler = Response | ((request: Request) => Response | Promise<Response>);
 const prefix = '__Host-tasselli-';
 const elevatePath = 'POST /auth/session/browser/elevate';
 
-function setup(routes: Record<string, Handler[]>, extra: Partial<ElevationOptions<null>> = {}, store = memoryContextStore(), timeoutMs?: number) {
+function setup(routes: Record<string, Handler[]>, extra: Partial<ElevationOptions<null>> = {}, store = memoryContextStore(), timeoutMs?: number, dispatch?: (target: Upstream) => Dispatch) {
   const layer = createContextLayer({ config, store });
   const fake = fakeSend(async (request) => {
     const key = `${request.method} ${new URL(request.url).pathname}`;
@@ -47,7 +48,11 @@ function setup(routes: Record<string, Handler[]>, extra: Partial<ElevationOption
     if (!next) throw new Error(`unexpected ${key}`);
     return typeof next === 'function' ? next(request) : next;
   });
-  const session = createSession({ layer, transport: { config, send: fake.send, timeoutMs, routes: [{ method: 'PUT', path: /^\/settings$/ }, { method: 'POST', path: /^\/settings$/ }] } });
+  const send = (event: Parameters<typeof fake.send>[0]) => {
+    const target = fake.send(event);
+    return dispatch ? { ...target, dispatch: dispatch(target) } : target;
+  };
+  const session = createSession({ layer, transport: { config, send, timeoutMs, routes: [{ method: 'PUT', path: /^\/settings$/ }, { method: 'POST', path: /^\/settings$/ }] } });
   const steps = createElevation({ session, returnTarget: (view) => (/^[a-z/]{1,40}$/.test(view) ? view : undefined), ...extra });
   let id: string | undefined;
   const run = async <T>(action: (context: Ctx, event: ReturnType<typeof requestEvent>) => Promise<T>): Promise<T> => {
@@ -192,6 +197,108 @@ for (const { failure, answer, timeoutMs } of ambiguousExchanges) {
       assert.isUndefined(context.stepUp);
     });
     assert.deepEqual(calls(), [elevatePath, 'GET /auth/identity/state']);
+  });
+}
+
+test('trusted non-dispatch retries a checkpointed proof once with the original request identity', async () => {
+  const attempts: Request[] = [];
+  const store = memoryContextStore();
+  const { steps, run, calls } = setup({ [elevatePath]: [window()], 'POST /settings': [ok()] }, {}, store, undefined, (target) =>
+    async (url, init, notDispatched) => {
+      if (url.pathname !== '/auth/session/browser/elevate') return target.fetch(url, init);
+      attempts.push(new Request(url, init));
+      if (attempts.length === 1) {
+        // Mutating the adapter's view cannot change the request the Kit presents a second time.
+        url.pathname = '/elsewhere';
+        (init.headers as Headers).set('traceparent', 'different');
+        init.body = '{}';
+        return notDispatched;
+      }
+      return target.fetch(url, init);
+    },
+  );
+  await run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    await steps.stepUpWrite(event, context, '/settings', {});
+  });
+  assert.deepEqual(calls(), [elevatePath, 'POST /settings']);
+  assert.lengthOf(attempts, 2);
+  const identity = async (request: Request) => [request.url, request.method, [...request.headers], await request.text(), request.redirect, request.cache];
+  assert.deepEqual(await identity(attempts[0]!), await identity(attempts[1]!));
+});
+
+for (const change of ['none', 'binding', 'expiry', 'replacement', 'stale token'] as const) {
+  test(`a trusted elevation refusal stops after the retry budget or a changed proof context (${change})`, async () => {
+    let attempts = 0;
+    let mutate = () => {};
+    let previous: NotDispatched | undefined;
+    const { steps, run, calls } = setup({
+      'GET /auth/identity/state': [tasselliSuccessResponse(tasselliAuthenticationState())],
+    }, {}, undefined, undefined, (target) => (url, init, notDispatched) => {
+      if (url.pathname !== '/auth/session/browser/elevate') return target.fetch(url, init);
+      attempts++;
+      mutate();
+      if (change === 'stale token' && previous) return previous;
+      previous = notDispatched;
+      return notDispatched;
+    });
+    await run(async (context, event) => {
+      signedIn(context, 'proof-1');
+      mutate = () => {
+        assert.isTrue(context.stepUp?.used);
+        if (change === 'binding') context.bindingId = 'binding-b2';
+        if (change === 'expiry') context.stepUp!.expiresAt = Date.now() - 1;
+        if (change === 'replacement') context.stepUp = { ...context.stepUp! };
+      };
+      assert.strictEqual((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.StepUpRequired');
+    });
+    const retry = change === 'none' || change === 'stale token';
+    assert.equal(attempts, retry ? 2 : 1);
+    assert.deepEqual(calls(), retry ? ['GET /auth/identity/state'] : []);
+  });
+}
+
+for (const forged of ['throw', 'object', 'symbol', 'status'] as const) {
+  test(`only the returned attempt token can authorize retry (${forged})`, async () => {
+    let attempts = 0;
+    const { steps, run, calls } = setup({
+      'GET /auth/identity/state': [tasselliSuccessResponse(tasselliAuthenticationState())],
+    }, {}, undefined, undefined, (target) => (url, init, notDispatched) => {
+      if (url.pathname !== '/auth/session/browser/elevate') return target.fetch(url, init);
+      attempts++;
+      if (forged === 'throw') throw Object.assign(new Error('not dispatched', { cause: notDispatched }), { name: 'NotDispatched', notDispatched });
+      if (forged === 'object') return { kind: 'not-dispatched', token: notDispatched } as unknown as NotDispatched;
+      if (forged === 'symbol') return Symbol('notDispatched') as NotDispatched;
+      return Response.json({ code: 'Bff.NotDispatched', notDispatched: true }, { status: 503, headers: { 'x-not-dispatched': 'true' } });
+    });
+    await run(async (context, event) => {
+      signedIn(context, 'proof-1');
+      assert.strictEqual((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.StepUpRequired');
+    });
+    assert.equal(attempts, 1);
+    assert.deepEqual(calls(), ['GET /auth/identity/state']);
+  });
+}
+
+for (const outcome of ['invalid proof', 'lost answer'] as const) {
+  test(`the second elevation attempt keeps existing handling for ${outcome}`, async () => {
+    let attempts = 0;
+    const invalid = outcome === 'invalid proof';
+    const { steps, run, calls } = setup({
+      [elevatePath]: [invalid ? tasselliSessionErrorResponse('Authentication.InvalidProof') : () => { throw new TypeError('fetch failed'); }],
+      'GET /auth/identity/state': [tasselliSuccessResponse(tasselliAuthenticationState())],
+    }, {}, undefined, undefined, (target) => (url, init, notDispatched) => {
+      if (url.pathname === '/auth/session/browser/elevate' && ++attempts === 1) return notDispatched;
+      return target.fetch(url, init);
+    });
+    await run(async (context, event) => {
+      signedIn(context, 'proof-1');
+      const error = await rejected(steps.stepUpWrite(event, context, '/settings', {}, { keepInvalidElevationProof: true }));
+      assert.deepEqual([error.code, error.status], invalid ? ['Authentication.InvalidProof', 400] : ['Bff.StepUpRequired', 409]);
+      assert.isUndefined(context.stepUp);
+    });
+    assert.equal(attempts, 2);
+    assert.deepEqual(calls(), invalid ? [elevatePath] : [elevatePath, 'GET /auth/identity/state']);
   });
 }
 
@@ -597,5 +704,56 @@ test('two processes racing for one held proof: exactly one request carries it', 
     const failed = results.filter((result): result is AppError => result instanceof AppError);
     assert.strictEqual(failed.length, 1, order);
     assert.include(['Bff.StepUpRequired', 'Bff.ContextConflict'], failed[0]!.code, order);
+  }
+});
+
+test('two processes cannot both retry the same checkpointed elevation proof', async () => {
+  const store = memoryContextStore();
+  let arrived!: () => void;
+  const inFlight = new Promise<void>((resolve) => { arrived = resolve; });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let attempts = 0;
+  const dispatch = (target: Upstream): Dispatch => async (url, init, notDispatched) => {
+    if (url.pathname !== '/auth/session/browser/elevate') return target.fetch(url, init);
+    if (++attempts === 1) {
+      arrived();
+      await gate;
+      return notDispatched;
+    }
+    return target.fetch(url, init);
+  };
+  const a = setup({ [elevatePath]: [window()], 'POST /settings': [ok()] }, {}, store, undefined, dispatch);
+  const b = setup({
+    [elevatePath]: [window()],
+    'POST /settings': [tasselliSessionErrorResponse('Authentication.MfaLoginRequired', { status: 403 })],
+  }, {}, store, undefined, dispatch);
+  await a.run(async (context) => signedIn(context, 'proof-1'));
+  const browser = a.browserId()!;
+  const first = a.tab(browser, (context, event) => a.steps.stepUpWrite(event, context, '/settings', {}));
+  // Also settle when the baseline ignores dispatch and completes before the gate is entered.
+  await Promise.race([inFlight, first]);
+  const second = await b.tab(browser, (context, event) => b.steps.stepUpWrite(event, context, '/settings', {})).catch((error: unknown) => error);
+  release();
+  await first;
+  assert.instanceOf(second, AppError);
+  assert.strictEqual((second as AppError).code, 'Authentication.MfaLoginRequired');
+  assert.equal(attempts, 2);
+  assert.deepEqual([...a.calls(), ...b.calls()].filter((call) => call === elevatePath), [elevatePath]);
+});
+
+test('local non-dispatch never retries an ordinary or header-proof write', async () => {
+  for (const proof of [undefined, 'proof-1']) {
+    let attempts = 0;
+    const { steps, run, calls } = setup({}, { strategy: proofHeader() }, undefined, undefined, () => (_url, _init, notDispatched) => {
+      attempts++;
+      return notDispatched;
+    });
+    await run(async (context, event) => {
+      signedIn(context, proof);
+      assert.strictEqual((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.BackendUnavailable');
+    });
+    assert.equal(attempts, 1);
+    assert.deepEqual(calls(), []);
   }
 });

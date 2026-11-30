@@ -2,6 +2,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { identityContextFields, type BackendCookie, type ContextLayer, type IdentityEvent, type IdentityEventInfo, type KitContext } from './context.ts';
 import { tasselliSession, type CsrfStrategy } from './csrf.ts';
 import { AppError } from './internal/app-error.ts';
+import { retryUndispatchedElevation } from './internal/send.ts';
 import { randomToken } from './internal/crypto.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 import { createTransport, type RouteMatcher, type Transport, type TransportOptions, type UpstreamOptions, type UpstreamResult } from './transport.ts';
@@ -645,8 +646,12 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       request.onResponse?.(answer, status);
     };
     try {
-      const { proof: _proof, ...sent } = request;
-      return await transport.upstream<T>(event, path, { ...sent, headers, onResponse });
+      const { proof: _proof, [retryUndispatchedElevation]: retry, ...sent } = request;
+      const binding = proof?.binding;
+      const retryElevation = retry && path === paths.elevate && request.method === 'POST' && typeof binding === 'string'
+        ? () => strategy.binding?.(event, context) === binding && retry()
+        : undefined;
+      return await transport.upstream<T>(event, path, { ...sent, headers, onResponse, [retryUndispatchedElevation]: retryElevation });
     } catch (error) {
       if (!write || retried || !(error instanceof AppError) || !(csrf.rejected(error) || strategy.bindingRejected(error))) throw error;
       csrf.forget(context);

@@ -108,6 +108,12 @@ Hosts add `TraceLocals` to `App.Locals`.
   for one Node process (a lock file refuses a second one). Call `store.close()` on shutdown. Workers products need
   another `ContextStore`.
 
+A send target may opt into `dispatch` from `/transport`. A trusted adapter may return the supplied
+`NotDispatched` token only before any handoff, including queues and bindings. `withDispatchGate` adapts a
+synchronous local admission decision around an existing fetch. An eligible held-proof elevation can make
+one additional attempt with the original request after validating the proof and binding again. Fetch
+failures and HTTP responses supply no delivery attestation.
+
 ## `/session`, `/csrf`, `/elevation`
 
 - `createSession({ layer, transport, onUnauthorized, stateProduct, stateCheck, stateView, preferredLocale })`: binds

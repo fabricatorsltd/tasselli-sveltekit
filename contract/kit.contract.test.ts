@@ -7,7 +7,7 @@ import { ceremonyTable, emailConfirmation, emailConfirmationOperation, field, oi
 import { defineBffConfig } from '@tasselli/sveltekit-bff/config';
 import { tasselliLinkToken } from '@tasselli/sveltekit-bff/links';
 import { defineProductContext, type IdentityEventInfo, type KitContext } from '@tasselli/sveltekit-bff/context';
-import { AppError } from '@tasselli/sveltekit-bff/transport';
+import { AppError, withDispatchGate } from '@tasselli/sveltekit-bff/transport';
 import { defineProvider } from '@tasselli/sveltekit-bff/providers';
 import {
   tasselliAuthenticationState,
@@ -70,14 +70,17 @@ let exchanged: string[] = [];
 const requestId = () => `contract-${Date.now()}-${String(++counter).padStart(6, '0')}`;
 
 // One browser: the BFF with its own store, the context cookie and the synchronizer token it was handed.
-function browser(options: { product?: ReturnType<typeof defineProductContext<any>>; shapeState?: (reply: any) => { body: unknown } } = {}) {
+function browser(options: { product?: ReturnType<typeof defineProductContext<any>>; shapeState?: (reply: any) => { body: unknown }; admit?: (url: string, method: string) => boolean } = {}) {
   const store = memoryContextStore();
   const bff = createBff<any, Profile>({
     config,
     store,
     ...(options.product ? { product: options.product } : {}),
     ...(options.shapeState ? { shapeState: options.shapeState } : {}),
-    send: () => ({ origin: backend, fetch: traced }),
+    send: () => {
+      const target = { origin: backend, fetch: traced };
+      return options.admit ? withDispatchGate(target, options.admit) : target;
+    },
     routes: [
       { method: 'GET', path: /^\/contract\/orders$/ },
       { method: 'POST', path: /^\/contract\/orders\/(?:approve|cancel)$/ },
@@ -373,6 +376,30 @@ test('a step-up write needs a proof; a held proof opens the window, survives a r
 
   const spent = await failure(b.within((event, context) => b.bff.elevation.stepUpWrite(event, context, '/contract/orders/cancel', {}, { method: 'POST' })));
   assert.equal(spent.code, 'Bff.StepUpRequired', 'a proof is redeemed once');
+});
+
+test('local dispatch admission retries elevation before the host receives a single exchange', async () => {
+  const attempts: string[] = [];
+  const b = browser({
+    admit(url, method) {
+      if (new URL(url).pathname !== '/auth/session/browser/elevate') return true;
+      attempts.push(`${method} ${url}`);
+      return attempts.length > 1;
+    },
+  });
+  await b.signIn();
+  const proof = await b.op('/reauthentication/password', { password });
+  assert.equal(proof.status, 200);
+  assert.isNull(proof.body.state.identity.session.elevation);
+
+  const beforeExchange = b.exchanges.length;
+  const approved = await b.within((event, context) => b.bff.elevation.stepUpWrite(event, context, '/contract/orders/approve', {}));
+  assert.equal(approved.status, 200);
+  assert.deepEqual(attempts, Array(2).fill(`POST ${backend}/auth/session/browser/elevate`));
+  assert.deepEqual(b.exchanges.slice(beforeExchange), ['POST /auth/session/browser/elevate 200', 'POST /contract/orders/approve 200']);
+  const context = await b.context();
+  assert.ok(context.elevatedUntil && context.elevatedUntil > Date.now());
+  assert.isUndefined(context.stepUp);
 });
 
 test('a committed elevation with a lost answer is reconciled without resending the proof', async () => {

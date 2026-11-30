@@ -5,6 +5,9 @@ breaking minor release carries a migration note.
 
 ## Unreleased
 
+- `/transport`, `/elevation`: trusted send targets can attest zero handoff for a single dispatch attempt.
+  `withDispatchGate` adapts a local admission check. A held-proof elevation can retry once with the same
+  request and a revalidated proof and binding. Ambiguous outcomes keep the existing reconciliation behavior.
 - `/elevation`: `stepUpWrite(..., { keepInvalidElevationProof: true })` preserves a definitive 400
   `Authentication.InvalidProof` from its `/elevate` exchange and drops the held proof and local window timestamp.
 - `/ceremonies`, `AuthFlow`: an anonymous cancel is scoped to the pending login and its browser binding.

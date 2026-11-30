@@ -37,6 +37,34 @@ A route matcher is `{ method, path, query?, idempotent?, bodyless?, redirect?, c
 or `createTransport` throws. Without `query`, a request with a query string is rejected. Methods are `GET`, `POST`,
 `PUT`, `PATCH` and `DELETE`.
 
+## Attest a local dispatch refusal
+
+A server send target may add a trusted `dispatch(url, init, notDispatched)` function alongside `origin` and `fetch`.
+It replaces `fetch` for that target. It must deliver the supplied URL and request unchanged or return the exact
+`NotDispatched` token the Kit supplied for this attempt. Return it only when nothing reached the network, a service
+binding or any queue, including redirects and intermediary retries, and the attempt cannot be sent later. After
+handoff, return the Web `Response` or propagate the failure. A thrown value, a token from another attempt, an HTTP
+answer or an ambiguous delivery outcome cannot authorize a retry. Keep this decision in trusted server code.
+
+```ts
+import { withDispatchGate, type Send } from '@tasselli/sveltekit-bff/transport';
+
+// An optional send port with a synchronous local admission decision.
+const send: Send = (event) =>
+  withDispatchGate({ origin: config(event).backendOrigin, fetch: backendFetch }, (url, method) =>
+    localAdmissionAllows(url, method),
+  );
+```
+
+`withDispatchGate` returns the attempt token for an explicit local
+`false` before calling the wrapped fetch. Once the gate lets a request through, the wrapper forwards it exactly
+once. Fetch failures, including Node fetch, and failures from service bindings carry no attestation.
+
+A held-proof elevation exchange may make one additional dispatch attempt under the same deadline. The Kit
+rechecks the original proof and binding and preserves the method, destination, headers (including the trace
+span) and body. An exhausted dispatch or ambiguous result follows the existing error and reconciliation path.
+Calls without a held proof and writes using a proof header have no dispatch retry.
+
 ## Send a request
 
 ```ts
