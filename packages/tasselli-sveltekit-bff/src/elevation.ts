@@ -1,7 +1,7 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import type { KitContext } from './context.ts';
 import { AppError } from './internal/app-error.ts';
-import { checkElevationReplay, retryUndispatchedElevation, type ElevationReplayGuard, type ElevationRetry } from './internal/send.ts';
+import { checkElevationReplay, onAmbiguousElevation, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry } from './internal/send.ts';
 import type { Session, SessionRequestOptions } from './session.ts';
 import type { HttpMethod, UpstreamResult } from './transport.ts';
 
@@ -9,7 +9,7 @@ import type { HttpMethod, UpstreamResult } from './transport.ts';
 // elevation window (`elevation()`, Tasselli 0.24 and later) or travels in the step-up header of one request
 // (`proofHeader()`, and the fallback of `elevation()`). The proof is marked used and checkpointed before sending.
 // A trusted zero-handoff result can allow a second dispatch attempt. An opt-in lets a held proof try /elevate once
-// more after an ambiguous answer and an authenticated state read with no live window.
+// more after an ambiguous answer and an authenticated state read with no live window, or after a verified renewal.
 // The header fallback still applies when Tasselli refuses the first exchange before reading the proof (ElevationUnavailable, 429).
 
 export interface StepUpStrategy {
@@ -58,7 +58,7 @@ export interface ElevationOptions<Product> {
   returnTarget?: (view: string) => string | undefined;
   /** Upper bound of a held proof's life. Defaults to 60 seconds; Tasselli proofs live one minute. */
   proofLifetimeMs?: number;
-  /** Opt in to one held-proof /elevate replay on a host with Tasselli 0.29 same-proof semantics. Defaults to off. */
+  /** Opt in to one held-proof /elevate resend after ambiguity or a verified renewal. Requires Tasselli 0.29 semantics. */
   replayElevation?: 'same-proof';
 }
 
@@ -138,54 +138,82 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
     type Answer = { session?: { elevatedUntil?: unknown } };
     let result: UpstreamResult<Answer>;
     const path = session.strategy.paths.elevate;
-    const request: SessionRequestOptions & ElevationRetry = {
+    const optIn = options.replayElevation === 'same-proof' && isHeld;
+    const required = new AppError('Bff.StepUpRequired', 409);
+    let subject = context.subject;
+    const check = () => {
+      if (!isHeld?.() || bindingOf(event, context) !== binding || context.subject !== subject) throw required;
+    };
+    let lapseResent = false;
+    let originalAmbiguous = false;
+    let replayAmbiguous = false;
+    let replayIs2xx = false;
+    const recordReplayResponse: NonNullable<SessionRequestOptions['onResponse']> = (_headers, status) => {
+      replayIs2xx = status >= 200 && status < 300;
+    };
+    const request: SessionRequestOptions & ElevationRetry & ElevationReplayGuard & ElevationRecovery = {
       method: 'POST',
       body: { proof },
       [retryUndispatchedElevation]: isHeld,
       proof: { value: proof, ...(binding === undefined ? {} : { binding }) },
+      ...(optIn && {
+        [onAmbiguousElevation]: () => { if (lapseResent) replayAmbiguous = true; else originalAmbiguous = true; },
+        [retryLapsedElevation]: () => { check(); lapseResent = true; },
+        [checkElevationReplay]: () => { if (lapseResent) check(); },
+        onResponse: (headers: Headers, status: number) => { if (lapseResent) recordReplayResponse(headers, status); },
+      }),
     };
+    async function settleReplay(error: unknown) {
+      if (error === required || !(error instanceof AppError) ||
+        (replayIs2xx && error.code === 'Bff.InvalidBackendResponse')) throw error;
+      // A refusal cannot tell us whether the first exchange spent the proof.
+      const after = await session.readState(event, context);
+      if (after.status !== 'authenticated' || context.subject !== subject || bindingOf(event, context) !== binding) throw required;
+      if ((context.elevatedUntil ?? 0) > Date.now()) return lapseResent;
+      if (originalAmbiguous && replayAmbiguous) {
+        check();
+        throw new AppError('Bff.BackendUnavailable', 503);
+      }
+      throw required;
+    }
     try {
       result = await session.authenticatedUpstream<Answer>(event, context, path, request);
     } catch (error) {
+      if (lapseResent) return settleReplay(error);
       // Only an answer that never arrived or a backend 5xx: the proof may be spent and the window open.
       if (!(error instanceof AppError && (error.code === 'Bff.BackendUnavailable' || (error.source === 'backend' && error.status >= 500)))) throw error;
       const state = await session.readState(event, context);
       if (state.status === 'unavailable') throw error;
+      if (optIn && ((subject !== undefined && context.subject !== subject) || bindingOf(event, context) !== binding)) throw required;
       if (state.status === 'authenticated' && (context.elevatedUntil ?? 0) > Date.now()) return;
-      const required = new AppError('Bff.StepUpRequired', 409);
-      if (state.status !== 'authenticated' || options.replayElevation !== 'same-proof' || !isHeld) throw required;
-
-      const check = () => {
-        if (!isHeld() || bindingOf(event, context) !== binding) throw required;
-      };
+      if (state.status !== 'authenticated' || !optIn || !originalAmbiguous) throw required;
+      subject = context.subject;
       check();
       // The second exchange prepares fresh credentials. It has no dispatch retry or path back to this catch.
-      let replayIs2xx = false;
-      const replay: SessionRequestOptions & ElevationReplayGuard = {
+      const replay: SessionRequestOptions & ElevationReplayGuard & ElevationRecovery = {
         method: request.method,
         body: request.body,
         proof: request.proof,
-        onResponse: (_headers, status) => { replayIs2xx = status >= 200 && status < 300; },
+        onResponse: recordReplayResponse,
         [checkElevationReplay]: check,
+        [onAmbiguousElevation]: () => { replayAmbiguous = true; },
       };
       try {
         result = await session.authenticatedUpstream<Answer>(event, context, path, replay);
       } catch (replayError) {
-        if (replayError === required || !(replayError instanceof AppError) ||
-          (replayIs2xx && replayError.code === 'Bff.InvalidBackendResponse')) throw replayError;
-        // A refusal cannot tell us whether the first exchange spent the proof.
-        const after = await session.readState(event, context);
-        if (after.status === 'authenticated' && (context.elevatedUntil ?? 0) > Date.now()) return;
-        throw required;
+        return settleReplay(replayError);
       }
+      if (context.subject !== subject || bindingOf(event, context) !== binding) throw required;
     }
     const raw = result.data?.session?.elevatedUntil;
     const until = typeof raw === 'string' && instantPattern.test(raw) ? Date.parse(raw) : NaN;
     if (!Number.isFinite(until)) throw new AppError('Bff.InvalidBackendResponse', 502);
+    if (lapseResent && (context.subject !== subject || bindingOf(event, context) !== binding)) throw required;
     context.elevatedUntil = until;
+    return lapseResent;
   }
 
-  const elevate = (event: RequestEvent, context: KitContext<Product>, proof: string) => exchange(event, context, proof, undefined);
+  const elevate = async (event: RequestEvent, context: KitContext<Product>, proof: string) => { await exchange(event, context, proof, undefined); };
 
   async function stepUpWrite<T>(event: RequestEvent, context: KitContext<Product>, path: string, input: unknown, write: StepUpWriteOptions = {}): Promise<UpstreamResult<T>> {
     const fresh = write.fresh === true;
@@ -197,13 +225,14 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
     }
     let proof: string | undefined;
     let elevated = false;
+    let lapseResent: boolean | undefined;
     let refusedElevationProof = false;
     try {
       if (live && (fresh || !strategy.opensWindow || (context.freshProof ?? 0) > now)) proof = live.token;
       else if (live) {
         try {
           const { token, expiresAt, binding } = live;
-          await exchange(event, context, token, binding ?? null, () =>
+          lapseResent = await exchange(event, context, token, binding ?? null, () =>
             context.stepUp === live && live.used === true && live.token === token &&
             live.binding === binding && live.expiresAt === expiresAt && expiresAt > Date.now(),
           );
@@ -227,12 +256,14 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
         }
       }
       if (proof !== undefined && strategy.header === null) throw new AppError('Bff.InvalidConfiguration', 503);
-      const response = await session.authenticatedUpstream<T>(event, context, path, {
+      const request: SessionRequestOptions & ElevationRecovery = {
         method: write.method ?? 'POST',
         body: input,
         idempotencyKey: write.idempotencyKey,
         ...(proof !== undefined && strategy.header ? { proof: { value: proof, header: strategy.header, binding: live?.binding ?? null } } : {}),
-      });
+        ...(lapseResent && { [singleElevationWrite]: true }),
+      };
+      const response = await session.authenticatedUpstream<T>(event, context, path, request);
       if (context.authReturn !== undefined || (proof !== undefined && context.freshProof !== undefined)) {
         delete context.authReturn;
         delete context.authReturnExpiresAt;

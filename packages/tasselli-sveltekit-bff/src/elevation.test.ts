@@ -17,6 +17,7 @@ import {
   tasselliSessionContext,
   tasselliSessionResponse,
   tasselliSuccessResponse,
+  tasselliTestUserId,
   memoryContextStore,
   requestEvent,
 } from './testing.ts';
@@ -908,9 +909,19 @@ for (const [name, refusal] of replayRefusals) {
       await run(async (context, event) => {
         active = context;
         signedIn(context, 'proof-1');
-        const write = steps.stepUpWrite(event, context, '/settings', {}, { keepInvalidElevationProof: true });
+        const write = steps.stepUpWrite(event, context, '/settings', {}, { keepInvalidElevationProof: true, returnView: 'settings' });
         if (isOpen) await write;
-        else assert.equal((await rejected(write)).code, 'Bff.StepUpRequired');
+        else {
+          const unavailable = name === '5xx' || name === 'another loss';
+          const error = await rejected(write);
+          assert.deepEqual([error.code, error.status], unavailable ? ['Bff.BackendUnavailable', 503] : ['Bff.StepUpRequired', 409]);
+          if (unavailable) {
+            assert.isTrue(context.stepUp?.used);
+            assert.isUndefined(context.authReturn);
+            return;
+          }
+          assert.equal(context.authReturn, 'settings');
+        }
         assert.isUndefined(context.stepUp);
       });
       assert.deepEqual(calls(), [elevatePath, statePath, elevatePath, statePath, ...(isOpen ? [approvalPath] : [])]);
@@ -918,6 +929,89 @@ for (const [name, refusal] of replayRefusals) {
     }
   });
 }
+
+const otherSubject = '8f0c1e2a-0000-4000-8000-000000000042';
+const lapseRefreshPath = 'POST /auth/session/browser/refresh';
+
+test('a second ambiguous outcome with a changed subject remains step-up required', async () => {
+  const { steps, run, calls } = setup({
+    [elevatePath]: [loss, loss],
+    [statePath]: [noWindow(), tasselliSuccessResponse(tasselliAuthenticationState({ userId: otherSubject }))],
+  }, replayOn);
+  await run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    context.subject = tasselliTestUserId;
+    assert.equal((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.StepUpRequired');
+  });
+  assert.deepEqual(calls(), [elevatePath, statePath, elevatePath, statePath]);
+});
+
+for (const refusal of ['Authentication.InvalidSession', 'Authentication.CsrfRejected', 'Authentication.ClientRejected'] as const) {
+  test(`the protected write following a lapse resend is sent only once on ${refusal}`, async () => {
+    const { steps, run, calls, requests } = setup({
+      [elevatePath]: [tasselliSessionErrorResponse('Authentication.InvalidSession'), window()],
+      [lapseRefreshPath]: [tasselliSessionResponse(tasselliSessionGrant({ csrfToken: 'csrf-2' }), { cookies: tasselliGrantCookies({ access: 'a2' }) })],
+      [statePath]: [noWindow()],
+      [approvalPath]: [tasselliSessionErrorResponse(refusal, { status: refusal === 'Authentication.InvalidSession' ? 401 : 403 })],
+    }, replayOn);
+    await run(async (context, event) => {
+      signedIn(context, 'proof-1');
+      context.subject = tasselliTestUserId;
+      assert.equal((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, refusal);
+    });
+    assert.deepEqual(calls(), [elevatePath, lapseRefreshPath, statePath, elevatePath, approvalPath]);
+    assert.equal(await requests[0]!.text(), await requests[3]!.text());
+    assert.include(requests[3]!.headers.get('cookie'), 'access=a2');
+    assert.equal(requests[3]!.headers.get('x-session-csrf'), 'csrf-2');
+    assert.isNull(requests[4]!.headers.get('x-tasselli-step-up'));
+  });
+}
+
+for (const fault of ['invalid grant', 'grant for another subject', 'unchanged credentials', 'changed binding', 'expired proof', 'changed proof', 'changed subject', 'changed session', 'unavailable state'] as const) {
+  test(`lapse recovery refuses to resend after ${fault}`, async () => {
+    let active: Ctx;
+    const { steps, run, calls } = setup({
+      [elevatePath]: [tasselliSessionErrorResponse('Authentication.InvalidSession')],
+      [lapseRefreshPath]: [() => {
+        if (fault === 'changed binding') active.bindingId = 'other-binding';
+        return tasselliSessionResponse(fault === 'invalid grant' ? {} : tasselliSessionGrant({
+          session: fault === 'grant for another subject' ? { userId: otherSubject } : undefined,
+        }), { cookies: fault === 'unchanged credentials' ? [] : tasselliGrantCookies() });
+      }],
+      [statePath]: [() => {
+        if (fault === 'expired proof') active.stepUp!.expiresAt = Date.now() - 1;
+        if (fault === 'changed proof') active.stepUp = { ...active.stepUp! };
+        if (fault === 'unavailable state') return new Response(null, { status: 503 });
+        return tasselliSuccessResponse(tasselliAuthenticationState({
+          ...(fault === 'changed subject' && { userId: otherSubject }),
+          ...(fault === 'changed session' && { session: { id: otherSubject } }),
+        }));
+      }],
+    }, replayOn);
+    await run(async (context, event) => {
+      active = context;
+      signedIn(context, 'proof-1');
+      context.subject = tasselliTestUserId;
+      assert.equal((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.StepUpRequired');
+    });
+    const verifyGrant = ['expired proof', 'changed proof', 'changed subject', 'changed session', 'unavailable state'].includes(fault);
+    assert.deepEqual(calls(), [elevatePath, lapseRefreshPath, ...(verifyGrant ? [statePath] : [])]);
+  });
+}
+
+test('a lost lapse resend reads state once and cannot claim a third proof send', async () => {
+  const { steps, run, calls } = setup({
+    [elevatePath]: [tasselliSessionErrorResponse('Authentication.InvalidSession'), loss],
+    [lapseRefreshPath]: [tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies() })],
+    [statePath]: [noWindow(), noWindow()],
+  }, replayOn);
+  await run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    context.subject = tasselliTestUserId;
+    assert.equal((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.StepUpRequired');
+  });
+  assert.deepEqual(calls(), [elevatePath, lapseRefreshPath, statePath, elevatePath, statePath]);
+});
 
 for (const [name, refusal, recovery, response] of [
   ['lapse', () => tasselliSessionErrorResponse('Authentication.InvalidSession'), 'POST /auth/session/browser/refresh',

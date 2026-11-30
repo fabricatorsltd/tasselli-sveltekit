@@ -2,7 +2,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { chosenLocale } from '@tasselli/sveltekit-presentation/locale';
 import { AppError } from './internal/app-error.ts';
 import type { BffConfig, BffSettings } from './internal/settings.ts';
-import { retryUndispatchedElevation, type ElevationRetry, type NotDispatched, type Send, type Upstream } from './internal/send.ts';
+import { onAmbiguousElevation, retryUndispatchedElevation, type ElevationRecovery, type ElevationRetry, type NotDispatched, type Send, type Upstream } from './internal/send.ts';
 import { childTraceparent, isTraceId, traceFromRequest, visibleTraceId, type Trace, type TraceLocals } from './trace.ts';
 
 export { AppError, type AppErrorDetails, type ErrorSource } from './internal/app-error.ts';
@@ -232,7 +232,7 @@ export function createTransport(options: TransportOptions): Transport {
       timeZone: (event.locals as { presentation?: { timeZone?: string } }).presentation?.timeZone ?? settings.presentation.defaultTimeZone,
     }));
 
-  async function upstream<T>(event: RequestEvent, path: string, request: UpstreamOptions & ElevationRetry = {}): Promise<UpstreamResult<T>> {
+  async function upstream<T>(event: RequestEvent, path: string, request: UpstreamOptions & ElevationRetry & Pick<ElevationRecovery, typeof onAmbiguousElevation> = {}): Promise<UpstreamResult<T>> {
     const method = request.method ?? 'GET';
     const query = request.query ?? '';
     if (!methods.has(method) || !safePath(path) || (query !== '' && (!query.startsWith('?') || /[#\s]/.test(query)))) {
@@ -281,6 +281,7 @@ export function createTransport(options: TransportOptions): Transport {
 
     let target: Upstream;
     let response: Response;
+    let dispatched = false;
     const signal = AbortSignal.timeout(timeoutMs);
     // Raced with the timeout too, so a send port that ignores the signal cannot hold the request or its body.
     const aborted = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
@@ -296,8 +297,12 @@ export function createTransport(options: TransportOptions): Transport {
         const href = url.href;
         const attempt = async () => {
           const token = Symbol('notDispatched') as NotDispatched;
+          dispatched = true;
           const answer = await Promise.race([dispatch.call(target, new URL(href), { ...init, headers: new Headers(headers) }, token), aborted]);
-          if (answer === token) return undefined;
+          if (answer === token) {
+            dispatched = false;
+            return undefined;
+          }
           if (!(answer instanceof Response)) throw new AppError('Bff.BackendUnavailable', 503);
           return answer;
         };
@@ -311,9 +316,11 @@ export function createTransport(options: TransportOptions): Transport {
         if (!answer) throw new AppError('Bff.BackendUnavailable', 503);
         response = answer;
       } else {
+        dispatched = true;
         response = await Promise.race([target.fetch(url, init), aborted]);
       }
     } catch (error) {
+      if (dispatched && (!(error instanceof AppError) || error.code === 'Bff.BackendUnavailable')) request[onAmbiguousElevation]?.();
       if (error instanceof AppError) throw error;
       throw new AppError('Bff.BackendUnavailable', 503);
     }
@@ -365,6 +372,7 @@ export function createTransport(options: TransportOptions): Transport {
         const wait = limited ? retryAfter(response) : undefined;
         const deadline = limited ? retryDeadline(response) : undefined;
         const userId = route.errorUserId && typeof body.userId === 'string' && canonicalGuid.test(body.userId) ? body.userId : undefined;
+        if (response.status >= 500) request[onAmbiguousElevation]?.();
         throw new AppError(code, response.status, { source: 'backend', retryAfterSeconds: wait, ...(deadline === undefined ? {} : { retryAt: deadline }), params: errorParams(body.params), ...(userId ? { userId } : {}) });
       }
       const browser = new Headers();
@@ -397,6 +405,7 @@ export function createTransport(options: TransportOptions): Transport {
       };
     } catch (error) {
       if (error instanceof AppError) throw error;
+      if (response.status < 400 || response.status >= 500) request[onAmbiguousElevation]?.();
       throw new AppError('Bff.BackendUnavailable', 503);
     }
   }

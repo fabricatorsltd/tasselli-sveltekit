@@ -325,12 +325,21 @@ const result = await steps.stepUpWrite(event, context, '/settings/security', inp
 
 Set `createElevation({ session, replayElevation: 'same-proof' })` or
 `createBff({ ..., stepUp: { replayElevation: 'same-proof' } })` to opt in to one additional `/elevate` exchange
-for the held proof inside `stepUpWrite`. The first exchange must lose its answer or return a backend 5xx, and
-the state read must find an authenticated session with no live window. The Kit checks that the same used proof
-is still held, unexpired and under its original binding. It sends the same proof body with current credentials
-and CSRF. A replay refusal leads to one more state read. A live window lets the write proceed. Otherwise the Kit
-answers 409 `Bff.StepUpRequired`, including on replay `InvalidProof` with `keepInvalidElevationProof` enabled.
-Replay `ElevationUnavailable`, 429 and `SessionRestricted` leave the proof spent.
+for the held proof inside `stepUpWrite`. One of two outcomes can use this exchange:
+
+- The first exchange loses its answer or returns a backend 5xx and a state read finds an authenticated session
+  with no live window. A failed replay leads to one more state read. A live window under the same identity lets
+  the write proceed. If both exchange outcomes are unknown and the authenticated recheck finds no live window,
+  the Kit answers 503 `Bff.BackendUnavailable` with the proof still marked used. A refused replay or failed
+  recheck answers 409 `Bff.StepUpRequired` when no usable window was confirmed. Replay `InvalidProof` never passes
+  through `keepInvalidElevationProof`, and replay `ElevationUnavailable`, 429 and `SessionRestricted` grant no
+  header fallback or proof reset.
+- The backend rejects a lapsed access credential and the current exchange has yet to renew it. The Kit renews
+  once, verifies that the new credentials authenticate the renewed session under the original subject and
+  binding, and resends the proof. After a successful lapse resend the protected write is sent at most once.
+
+Both paths check that the same used proof is still held under its original binding and expiry. They send the
+same proof body with current credentials and CSRF. They share a budget of one additional elevation exchange.
 
 Enable this only on a host with Tasselli .NET 0.29 same-proof semantics for `/elevate`. For the same subject,
 session and binding, the host consumes the proof once and returns the same live window without extending it.
@@ -341,9 +350,9 @@ proofs, `fresh` writes or ordinary upstream calls. The trusted pre-dispatch retr
 `stepUpWrite(event, context, path, input, { method, returnView, fresh, idempotencyKey, keepInvalidProof, keepInvalidElevationProof })`:
 
 - A held proof is marked used and stored before anything is sent, and travels only under the
-  binding it was held for ([calls that spend a proof](#calls-that-spend-a-proof)). A lapsed session renews and
-  answers 409 `Bff.StepUpRequired`, as does a CSRF recovery; the person verifies again. A later `stepUpWrite` never
-  sends it again.
+  binding it was held for ([calls that spend a proof](#calls-that-spend-a-proof)). By default a lapsed session
+  renews and answers 409 `Bff.StepUpRequired`, as does a CSRF recovery. The person verifies again. A later
+  `stepUpWrite` never sends the used proof again.
 - `StepUpRequired`, `ReauthenticationRequired` or `InvalidProof` answer 409 `Bff.StepUpRequired`. When `returnView`
   is given and `returnTarget` accepts it, it is kept as `authReturn` for 30 minutes. A refusal under a window that
   was open marks the next proof for the header for 5 minutes (`freshProof`).

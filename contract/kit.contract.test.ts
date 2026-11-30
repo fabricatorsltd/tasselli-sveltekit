@@ -451,13 +451,14 @@ test('the 0.29 host returns the original window for the same proof while it is l
   assert.deepEqual(await elevationEffects(), { ...before, consumptions: before.consumptions + 2 });
 });
 
-type Loss = 'before-host' | 'after-commit' | 'late-commit' | 'protected-answer' | 'state-unavailable';
+type Loss = 'none' | 'before-host' | 'both-before-host' | 'after-commit' | 'late-commit' | 'protected-answer' | 'state-unavailable';
 
 async function withElevationProxy(loss: Loss, exercise: (origin: string, observed: {
   attempts: string[];
   forwarded: string[];
   windows: string[];
   afterState?: () => void;
+  beforeFirstElevation?: () => Promise<void>;
 }) => Promise<void>) {
   const observed: Parameters<typeof exercise>[1] = { attempts: [], forwarded: [], windows: [] };
   let first = true;
@@ -480,8 +481,14 @@ async function withElevationProxy(loss: Loss, exercise: (origin: string, observe
         return answer;
       };
       observed.attempts.push(path);
+      if (path === elevateUrl && loss === 'both-before-host') {
+        first = false;
+        response.destroy();
+        return;
+      }
       if (path === elevateUrl && first) {
         first = false;
+        await observed.beforeFirstElevation?.();
         if (loss === 'before-host' || loss === 'state-unavailable' || loss === 'late-commit') {
           if (loss === 'late-commit') delayed = forward;
           response.destroy();
@@ -531,6 +538,7 @@ async function withElevationProxy(loss: Loss, exercise: (origin: string, observe
 
 const proxyCases = [
   { name: 'replays one lost request', loss: 'before-host', attempts: 2, host: 1, reads: 1, effects: 1, consumed: 1 },
+  { name: 'reports two lost exchanges as unavailable', loss: 'both-before-host', attempts: 2, host: 0, reads: 2, effects: 0, consumed: 0, error: 'Bff.BackendUnavailable', status: 503 },
   { name: 'reconciles a replay refused by the host', loss: 'before-host', attempts: 2, host: 1, reads: 2, effects: 0, consumed: 0, error: 'Bff.StepUpRequired', invalid: true },
   { name: 'reconciles a lost committed answer', loss: 'after-commit', attempts: 1, host: 1, reads: 1, effects: 1, consumed: 1 },
   { name: 'reuses the late-committed window', loss: 'late-commit', attempts: 2, host: 2, reads: 1, effects: 1, consumed: 1 },
@@ -558,7 +566,15 @@ for (const scenario of proxyCases) {
         return b.bff.elevation.stepUpWrite(event, context, approvalUrl, {}, { keepInvalidElevationProof: true });
       });
       try {
-        if ('error' in scenario) assert.equal((await failure(write)).code, scenario.error);
+        if ('error' in scenario) {
+          const error = await failure(write);
+          assert.equal(error.code, scenario.error);
+          if ('status' in scenario) {
+            assert.equal(error.status, scenario.status);
+            assert.equal(error.source, 'bff');
+            assert.isTrue((await b.context()).stepUp?.used);
+          }
+        }
         else {
           assert.equal((await write).status, 200);
           assert.isAbove(Date.parse(observed.windows[0]!), Date.now());
@@ -576,6 +592,42 @@ for (const scenario of proxyCases) {
       if ('invalid' in scenario) assert.include(b.exchanges, `POST ${elevateUrl} 400 Authentication.InvalidProof`);
       if (scenario.loss === 'late-commit') assert.equal(observed.windows[0], observed.windows[1]);
       assert.deepEqual(await elevationEffects(), { consumptions: before.consumptions + scenario.consumed, approvals: before.approvals + scenario.effects });
+    });
+  });
+}
+
+for (const scenario of ['opt-in', 'default', 'already renewed', 'write answer lost'] as const) {
+  test(`real-host elevation lapse: ${scenario}`, async () => {
+    await withElevationProxy(scenario === 'write answer lost' ? 'protected-answer' : 'none', async (origin, observed) => {
+      const b = browser({ origin, replayElevation: scenario === 'default' ? undefined : 'same-proof' });
+      await b.signIn();
+      assert.equal((await b.op('/reauthentication/password', { password })).status, 200);
+      const before = await elevationEffects();
+      const from = b.exchanges.length;
+      const refresh = '/auth/session/browser/refresh';
+      observed.beforeFirstElevation = () => advanceHostClock(61);
+      const write = b.within((event, context) => {
+        const access = context.cookies[`${prefix}access`]!;
+        access.expiresAt = Date.now() + (scenario === 'already renewed' ? 20_000 : 60_000);
+        return b.bff.elevation.stepUpWrite(event, context, approvalUrl, {});
+      });
+      const lapsed = `POST ${elevateUrl} 401 Authentication.InvalidSession`;
+      const renewed = `POST ${refresh} 200`;
+      const sent = scenario === 'opt-in' || scenario === 'write answer lost';
+      if (scenario === 'opt-in') assert.equal((await write).status, 200);
+      else {
+        const expected = scenario === 'write answer lost' ? 'Bff.BackendUnavailable'
+          : scenario === 'already renewed' ? 'Authentication.InvalidSession' : 'Bff.StepUpRequired';
+        assert.equal((await failure(write)).code, expected);
+      }
+      assert.include(b.exchanges.slice(from), lapsed);
+      assert.deepEqual(b.exchanges.slice(from), sent
+        ? [lapsed, renewed, `GET ${stateUrl} 200`, `POST ${elevateUrl} 200`,
+          ...(scenario === 'write answer lost' ? [] : [`POST ${approvalUrl} 200`])]
+        : scenario === 'already renewed' ? [renewed, lapsed] : [lapsed, renewed]);
+      assert.equal(observed.forwarded.filter((path) => path === elevateUrl).length, sent ? 2 : 1);
+      assert.equal(observed.forwarded.filter((path) => path === approvalUrl).length, sent ? 1 : 0);
+      assert.deepEqual(await elevationEffects(), { consumptions: before.consumptions + Number(sent), approvals: before.approvals + Number(sent) });
     });
   });
 }

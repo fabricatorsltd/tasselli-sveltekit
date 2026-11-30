@@ -24,6 +24,16 @@ export interface ElevationReplayGuard {
   [checkElevationReplay]?: () => void;
 }
 
+// Allows one checked resend after a backend lapse, and tracks uncertain delivery of the elevation itself.
+export const retryLapsedElevation = Symbol('retryLapsedElevation');
+export const onAmbiguousElevation = Symbol('onAmbiguousElevation');
+export const singleElevationWrite = Symbol('singleElevationWrite');
+export interface ElevationRecovery {
+  [retryLapsedElevation]?: () => void;
+  [onAmbiguousElevation]?: () => void;
+  [singleElevationWrite]?: true;
+}
+
 /** Where and how one request reaches the backend: a base origin and a fetch (the global one, or a service binding). */
 export interface Upstream {
   origin: string;

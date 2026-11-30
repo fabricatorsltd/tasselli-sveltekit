@@ -2,7 +2,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { identityContextFields, type BackendCookie, type ContextLayer, type IdentityEvent, type IdentityEventInfo, type KitContext } from './context.ts';
 import { tasselliSession, type CsrfStrategy } from './csrf.ts';
 import { AppError } from './internal/app-error.ts';
-import { checkElevationReplay, retryUndispatchedElevation, type ElevationReplayGuard, type ElevationRetry } from './internal/send.ts';
+import { checkElevationReplay, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry } from './internal/send.ts';
 import { randomToken } from './internal/crypto.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 import { createTransport, type RouteMatcher, type Transport, type TransportOptions, type UpstreamOptions, type UpstreamResult } from './transport.ts';
@@ -619,7 +619,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   // A call that carries one-time material: sent once, never repeated by a recovery.
   const spendsProof = (request: SessionRequestOptions) => request.proof !== undefined || [...new Headers(request.headers).keys()].length > 0;
 
-  async function upstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: SessionRequestOptions & ElevationRetry & ElevationReplayGuard = {}, retried = false): Promise<UpstreamResult<T>> {
+  async function upstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: SessionRequestOptions & ElevationRetry & ElevationReplayGuard & ElevationRecovery = {}, retried = false): Promise<UpstreamResult<T>> {
     const write = (request.method ?? 'GET') !== 'GET';
     const headers = new Headers(request.headers);
     for (const [name, value] of new Headers(strategy.requestHeaders(event, context, path))) headers.set(name, value);
@@ -647,7 +647,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       request.onResponse?.(answer, status);
     };
     try {
-      const { proof: _proof, [retryUndispatchedElevation]: retry, [checkElevationReplay]: _checkReplay, ...sent } = request;
+      const { proof: _proof, [retryUndispatchedElevation]: retry, [checkElevationReplay]: _checkReplay, [singleElevationWrite]: _singleWrite, ...sent } = request;
       const binding = proof?.binding;
       const retryElevation = retry && path === paths.elevate && request.method === 'POST' && typeof binding === 'string'
         ? () => strategy.binding?.(event, context) === binding && retry()
@@ -655,7 +655,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       const prepared = { ...sent, headers, onResponse, [retryUndispatchedElevation]: retryElevation };
       return await transport.upstream<T>(event, path, prepared);
     } catch (error) {
-      if (!write || retried || !(error instanceof AppError) || !(csrf.rejected(error) || strategy.bindingRejected(error))) throw error;
+      if (!write || retried || request[singleElevationWrite] || !(error instanceof AppError) || !(csrf.rejected(error) || strategy.bindingRejected(error))) throw error;
       csrf.forget(context);
       await ensureBinding(event, context);
       // The binding is whole again, but a proof is never sent twice: the person verifies again.
@@ -674,10 +674,11 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     await ensureBinding(event, context);
     context.refreshRetry ??= randomToken();
     await layer.checkpoint(event, context);
-    const result = await upstream(event, context, paths.refresh, { method: 'POST', body: { requestId: context.refreshRetry } });
+    const result = await upstream<{ session?: { id?: unknown; userId?: unknown } }>(event, context, paths.refresh, { method: 'POST', body: { requestId: context.refreshRetry } });
     // The session already renewed: a missing token is only dropped, so the next call binds again.
     csrf.adopt(context, result.data, { required: false });
     delete context.refreshRetry;
+    return result;
   }
 
   async function sessionExpired(event: RequestEvent, context: KitContext<Product>) {
@@ -690,7 +691,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
 
   async function renew(event: RequestEvent, context: KitContext<Product>) {
     try {
-      await refresh(event, context);
+      return await refresh(event, context);
     } catch (error) {
       if (!refreshRefused(error)) throw error;
       await sessionExpired(event, context);
@@ -698,7 +699,8 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     }
   }
 
-  async function authenticatedUpstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: SessionRequestOptions & ElevationRetry & ElevationReplayGuard = {}): Promise<UpstreamResult<T>> {
+  async function authenticatedUpstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: SessionRequestOptions & ElevationRetry & ElevationReplayGuard & ElevationRecovery = {}): Promise<UpstreamResult<T>> {
+    const { [retryLapsedElevation]: retryLapse, ...send } = request;
     await ensureBinding(event, context);
     let renewed = false;
     const facts = strategy.inspect(event, context);
@@ -707,13 +709,36 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       renewed = true;
     }
     try {
-      return await upstream<T>(event, context, path, request);
+      return await upstream<T>(event, context, path, send);
     } catch (error) {
-      if (renewed || !sessionLapsed(error) || !strategy.inspect(event, context).refreshable) throw error;
-      await renew(event, context);
-      // The session goes on, but a proof is never sent a second time, even one the lapsed session did not redeem.
-      if (spendsProof(request)) throw stepUpRequired();
-      return upstream<T>(event, context, path, request);
+      if (renewed || send[singleElevationWrite] || !sessionLapsed(error) || !strategy.inspect(event, context).refreshable) throw error;
+      const subject = context.subject;
+      const binding = retryLapse && strategy.binding?.(event, context);
+      const credentials = retryLapse ? [...new Headers(strategy.requestHeaders(event, context, path))] : undefined;
+      const grant = await renew(event, context);
+      if (!spendsProof(send)) return upstream<T>(event, context, path, send);
+      if (!retryLapse || error.source !== 'backend' || path !== paths.elevate || send.method !== 'POST' || !send.proof ||
+        typeof binding !== 'string' || binding !== send.proof.binding || strategy.binding?.(event, context) !== binding ||
+        subject === undefined || context.subject !== subject || grant.data?.session?.userId !== subject ||
+        grant.status !== 200 || !csrf.current(context)) throw stepUpRequired();
+      const renewedHeaders = new Headers(strategy.requestHeaders(event, context, path));
+      if (!credentials?.length || !credentials.some(([name, value]) => renewedHeaders.has(name) && renewedHeaders.get(name) !== value)) throw stepUpRequired();
+
+      // Verify the grant against the accepted state using the renewed credentials, with no further refresh.
+      let state: SessionState<State>;
+      try {
+        const result = await upstream(event, context, paths.state);
+        if (result.status !== 200) throw stepUpRequired();
+        state = authenticated(event, context, envelopeValue(result.data));
+      } catch (error) {
+        if (!(error instanceof AppError)) throw error;
+        throw stepUpRequired();
+      }
+      if (state.status !== 'authenticated' || state.identity.userId !== subject ||
+        state.identity.session.id !== grant.data.session.id || state.identity.session.restriction || state.identity.actor) throw stepUpRequired();
+      retryLapse();
+      const { [retryUndispatchedElevation]: _retry, ...resend } = send;
+      return upstream<T>(event, context, path, resend);
     }
   }
 
@@ -1011,7 +1036,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     csrf,
     upstream: (event, context, path, request) => upstream(event, context, path, request),
     ensureBinding,
-    refresh,
+    refresh: async (event, context) => { await refresh(event, context); },
     renew: async (event, context) => {
       if (!strategy.inspect(event, context).refreshable) throw new AppError('Bff.SignInRequired', 401);
       await renew(event, context);
