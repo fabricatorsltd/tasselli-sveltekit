@@ -967,7 +967,7 @@ for (const refusal of ['Authentication.InvalidSession', 'Authentication.CsrfReje
   });
 }
 
-for (const fault of ['invalid grant', 'grant for another subject', 'unchanged credentials', 'changed binding', 'expired proof', 'changed proof', 'changed subject', 'changed session', 'unavailable state'] as const) {
+for (const fault of ['invalid grant', 'grant for another subject', 'unchanged credentials', 'unchanged access', 'changed binding', 'expired proof', 'changed proof', 'changed subject', 'changed session', 'unavailable state'] as const) {
   test(`lapse recovery refuses to resend after ${fault}`, async () => {
     let active: Ctx;
     const { steps, run, calls } = setup({
@@ -976,7 +976,7 @@ for (const fault of ['invalid grant', 'grant for another subject', 'unchanged cr
         if (fault === 'changed binding') active.bindingId = 'other-binding';
         return tasselliSessionResponse(fault === 'invalid grant' ? {} : tasselliSessionGrant({
           session: fault === 'grant for another subject' ? { userId: otherSubject } : undefined,
-        }), { cookies: fault === 'unchanged credentials' ? [] : tasselliGrantCookies() });
+        }), { cookies: fault === 'unchanged credentials' ? [] : tasselliGrantCookies(fault === 'unchanged access' ? { access: 'a1' } : {}) });
       }],
       [statePath]: [() => {
         if (fault === 'expired proof') active.stepUp!.expiresAt = Date.now() - 1;
@@ -999,18 +999,18 @@ for (const fault of ['invalid grant', 'grant for another subject', 'unchanged cr
   });
 }
 
-test('a lost lapse resend reads state once and cannot claim a third proof send', async () => {
+test('a lost lapse resend permits a state refresh without a third proof send', async () => {
   const { steps, run, calls } = setup({
     [elevatePath]: [tasselliSessionErrorResponse('Authentication.InvalidSession'), loss],
-    [lapseRefreshPath]: [tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies() })],
-    [statePath]: [noWindow(), noWindow()],
+    [lapseRefreshPath]: [1, 2].map(() => tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies() })),
+    [statePath]: [noWindow(), tasselliSessionErrorResponse('Authentication.InvalidSession'), noWindow()],
   }, replayOn);
   await run(async (context, event) => {
     signedIn(context, 'proof-1');
     context.subject = tasselliTestUserId;
     assert.equal((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.StepUpRequired');
   });
-  assert.deepEqual(calls(), [elevatePath, lapseRefreshPath, statePath, elevatePath, statePath]);
+  assert.deepEqual(calls(), [elevatePath, lapseRefreshPath, statePath, elevatePath, statePath, lapseRefreshPath, statePath]);
 });
 
 for (const [name, refusal, recovery, response] of [
@@ -1065,6 +1065,83 @@ test('a declined replay has no local dispatch retry', async () => {
   assert.deepEqual(calls(), [elevatePath, statePath, statePath]);
 });
 
+test('two attested non-dispatches permit one host-bound replay without qualifying for 503', async () => {
+  let attempts = 0;
+  const { steps, run, calls } = setup({
+    [elevatePath]: [loss], [statePath]: [noWindow(), noWindow()],
+  }, replayOn, undefined, undefined, (target) => (url, init, notDispatched) => {
+    if (url.pathname === '/auth/session/browser/elevate' && ++attempts <= 2) return notDispatched;
+    return target.fetch(url, init);
+  });
+  await run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    const error = await rejected(steps.stepUpWrite(event, context, '/settings', {}));
+    assert.deepEqual([error.code, error.status], ['Bff.StepUpRequired', 409]);
+  });
+  assert.equal(attempts, 3);
+  assert.deepEqual(calls(), [statePath, elevatePath, statePath]);
+});
+
+const bindingPath = 'GET /auth/session/browser/context';
+const bindingAnswer = () => tasselliSessionResponse(tasselliSessionContext());
+const backendFailure = () => new Response(null, { status: 503 });
+
+for (const preparation of ['renewal', 'binding'] as const) {
+  test(`a preflight ${preparation} 5xx permits one replay without qualifying for 503`, async () => {
+    const { steps, run, calls } = setup({
+      [elevatePath]: [loss],
+      [statePath]: [noWindow(), noWindow()],
+      ...(preparation === 'renewal'
+        ? { [lapseRefreshPath]: [backendFailure(), tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies() })] }
+        : { [bindingPath]: [backendFailure(), bindingAnswer()] }),
+    }, replayOn);
+    await run(async (context, event) => {
+      signedIn(context, 'proof-1');
+      if (preparation === 'renewal') context.cookies[`${prefix}access`]!.expiresAt = Date.now() + 10_000;
+      else delete context.backendCsrf;
+      const error = await rejected(steps.stepUpWrite(event, context, '/settings', {}));
+      assert.deepEqual([error.code, error.status], ['Bff.StepUpRequired', 409]);
+    });
+    assert.deepEqual(calls(), [
+      ...(preparation === 'renewal' ? [lapseRefreshPath] : [bindingPath, bindingPath]),
+      statePath, ...(preparation === 'renewal' ? [lapseRefreshPath] : []), elevatePath, statePath,
+    ]);
+  });
+}
+
+for (const turn of ['original', 'replay'] as const) {
+  test(`a 4xx with a lost body on the ${turn} does not qualify for 503`, async () => {
+    const refused = () => new Response(new ReadableStream({
+      start(controller) { controller.error(new TypeError('body lost')); },
+    }), { status: 403 });
+    const { steps, run, calls } = setup({
+      [elevatePath]: turn === 'original' ? [refused, loss] : [loss, refused],
+      [statePath]: [noWindow(), noWindow()],
+    }, replayOn);
+    await run(async (context, event) => {
+      signedIn(context, 'proof-1');
+      const error = await rejected(steps.stepUpWrite(event, context, '/settings', {}));
+      assert.deepEqual([error.code, error.status], ['Bff.StepUpRequired', 409]);
+    });
+    assert.deepEqual(calls(), [elevatePath, statePath, elevatePath, statePath]);
+  });
+}
+
+test('credential preparation failure on the replay does not qualify for 503', async () => {
+  let active: Ctx;
+  const { steps, run, calls } = setup({
+    [elevatePath]: [loss],
+    [statePath]: [() => { delete active.backendCsrf; return noWindow(); }, noWindow()],
+    [bindingPath]: [backendFailure(), bindingAnswer()],
+  }, replayOn);
+  await run(async (context, event) => {
+    active = context;
+    signedIn(context, 'proof-1');
+    const error = await rejected(steps.stepUpWrite(event, context, '/settings', {}));
+    assert.deepEqual([error.code, error.status], ['Bff.StepUpRequired', 409]);
+  });
+  assert.deepEqual(calls(), [elevatePath, statePath, bindingPath, bindingPath, statePath]);
+});
 
 for (const kind of ['bare', 'header', 'fresh', 'ordinary'] as const) {
   test(`the opt-in does not resend a ${kind} request`, async () => {

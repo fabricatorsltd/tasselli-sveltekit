@@ -5,9 +5,11 @@ breaking minor release carries a migration note.
 
 ## Unreleased
 
-- `/elevation`: opt in to one additional same-proof `/elevate` exchange after an ambiguous outcome or a
-  verified renewal following a lapsed access credential. Two ambiguous outcomes with an authenticated recheck
-  and no live window answer 503 `Bff.BackendUnavailable`. Requires Tasselli .NET 0.29 same-proof semantics.
+- `/elevation`: opt in to one additional same-proof `/elevate` exchange after `Bff.BackendUnavailable` or a
+  backend 5xx followed by an authenticated state read with no live window, or after a verified renewal
+  that changed a lapsed access credential. Two genuinely ambiguous elevation exchanges with an authenticated
+  recheck and no live window answer 503 `Bff.BackendUnavailable`. An ambiguous lapse resend with no live window
+  answers 409 `Bff.StepUpRequired`. Requires Tasselli .NET 0.29 same-proof semantics.
 - `/transport`, `/elevation`: trusted send targets can attest zero handoff for a single dispatch attempt.
   The optional `dispatch` field is reserved on send targets. An elevation with
   a held proof and a string binding can retry once immediately with the same request and a revalidated proof

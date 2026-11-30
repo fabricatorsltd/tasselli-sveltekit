@@ -135,6 +135,8 @@ const reservedNames = new Set(['__proto__', 'constructor', 'prototype']);
 const cookieName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,1024}$/;
 
 const maxCookies = 40;
+// Only the sealed strategy identifies its access cookie for lapse replay.
+const accessCookieName = Symbol('accessCookieName');
 const prefixPattern = /^__Host-[A-Za-z0-9_.]{1,40}-$/;
 const pathPattern = /^\/(?:[A-Za-z0-9._~-]+\/?)*$/;
 // RFC 6265 cookie-octet: no whitespace, double quote, comma, semicolon or backslash.
@@ -222,6 +224,7 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
   ];
 
   return Object.freeze({
+    [accessCookieName]: names.access,
     paths,
     routes: Object.freeze(routes),
     requestHeaders(_event: RequestEvent, context: KitContext<unknown>, path: string) {
@@ -587,6 +590,7 @@ const refreshRefused = (error: unknown): error is AppError =>
 export function createSession<Product = null, State = unknown>(options: SessionOptions<Product, State>): Session<Product, State> {
   const { layer } = options;
   const strategy = options.session ?? sealedContext();
+  const accessCookie = (strategy as SessionStrategy & { [accessCookieName]?: string })[accessCookieName];
   const csrf = options.csrf ?? tasselliSession();
   const transport = createTransport({ ...options.transport, routes: [...options.transport.routes, ...strategy.routes] });
   const paths = strategy.paths;
@@ -714,15 +718,16 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       if (renewed || send[singleElevationWrite] || !sessionLapsed(error) || !strategy.inspect(event, context).refreshable) throw error;
       const subject = context.subject;
       const binding = retryLapse && strategy.binding?.(event, context);
-      const credentials = retryLapse ? [...new Headers(strategy.requestHeaders(event, context, path))] : undefined;
+      const accessBefore = retryLapse && accessCookie ? context.cookies[accessCookie]?.value : undefined;
       const grant = await renew(event, context);
       if (!spendsProof(send)) return upstream<T>(event, context, path, send);
       if (!retryLapse || error.source !== 'backend' || path !== paths.elevate || send.method !== 'POST' || !send.proof ||
         typeof binding !== 'string' || binding !== send.proof.binding || strategy.binding?.(event, context) !== binding ||
         subject === undefined || context.subject !== subject || grant.data?.session?.userId !== subject ||
         grant.status !== 200 || !csrf.current(context)) throw stepUpRequired();
-      const renewedHeaders = new Headers(strategy.requestHeaders(event, context, path));
-      if (!credentials?.length || !credentials.some(([name, value]) => renewedHeaders.has(name) && renewedHeaders.get(name) !== value)) throw stepUpRequired();
+      const accessAfter = accessCookie ? context.cookies[accessCookie] : undefined;
+      if (!accessBefore || !accessAfter?.value || accessAfter.value === accessBefore ||
+        (accessAfter.expiresAt ?? Infinity) <= Date.now()) throw stepUpRequired();
 
       // Verify the grant against the accepted state using the renewed credentials, with no further refresh.
       let state: SessionState<State>;

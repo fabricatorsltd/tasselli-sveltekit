@@ -327,16 +327,21 @@ Set `createElevation({ session, replayElevation: 'same-proof' })` or
 `createBff({ ..., stepUp: { replayElevation: 'same-proof' } })` to opt in to one additional `/elevate` exchange
 for the held proof inside `stepUpWrite`. One of two outcomes can use this exchange:
 
-- The first exchange loses its answer or returns a backend 5xx and a state read finds an authenticated session
-  with no live window. A failed replay leads to one more state read. A live window under the same identity lets
-  the write proceed. If both exchange outcomes are unknown and the authenticated recheck finds no live window,
-  the Kit answers 503 `Bff.BackendUnavailable` with the proof still marked used. A refused replay or failed
-  recheck answers 409 `Bff.StepUpRequired` when no usable window was confirmed. Replay `InvalidProof` never passes
+- The initial attempt raises `Bff.BackendUnavailable` or a backend 5xx, and a state read finds an authenticated
+  session with no live window. This includes failures during credential preparation or after two attested
+  non-dispatches. A failed replay leads to one more state read. A live window under the same identity lets the
+  write proceed. If both elevation deliveries have unknown outcomes and the authenticated recheck finds no
+  live window, the Kit answers 503 `Bff.BackendUnavailable` with the proof still marked used. Credential
+  preparation failures, attested non-dispatches and unreadable 4xx bodies do not count as unknown elevation
+  outcomes for this 503. Other failed replays or rechecks answer 409 `Bff.StepUpRequired` when no usable window
+  was confirmed. Replay `InvalidProof` never passes
   through `keepInvalidElevationProof`, and replay `ElevationUnavailable`, 429 and `SessionRestricted` grant no
   header fallback or proof reset.
 - The backend rejects a lapsed access credential and the current exchange has yet to renew it. The Kit renews
-  once, verifies that the new credentials authenticate the renewed session under the original subject and
-  binding, and resends the proof. After a successful lapse resend the protected write is sent at most once.
+  once, verifies that the sealed context holds a different access credential that authenticates the renewed
+  session under the original subject and binding, and resends the proof. An ambiguous lapse resend with no live
+  window answers 409 `Bff.StepUpRequired`. The state read after a failed resend may refresh the session, with
+  zero subsequent proof sends. After a successful lapse resend the protected write is sent at most once.
 
 Both paths check that the same used proof is still held under its original binding and expiry. They send the
 same proof body with current credentials and CSRF. They share a budget of one additional elevation exchange.

@@ -186,7 +186,7 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
       if (state.status === 'unavailable') throw error;
       if (optIn && ((subject !== undefined && context.subject !== subject) || bindingOf(event, context) !== binding)) throw required;
       if (state.status === 'authenticated' && (context.elevatedUntil ?? 0) > Date.now()) return;
-      if (state.status !== 'authenticated' || !optIn || !originalAmbiguous) throw required;
+      if (state.status !== 'authenticated' || !optIn) throw required;
       subject = context.subject;
       check();
       // The second exchange prepares fresh credentials. It has no dispatch retry or path back to this catch.
