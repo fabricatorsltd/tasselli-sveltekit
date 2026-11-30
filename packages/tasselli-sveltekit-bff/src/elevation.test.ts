@@ -166,25 +166,25 @@ test('a lost elevate answer without a window asks for a new step-up; an unreadab
   }
 });
 
-const ambiguousExchanges: Array<{ failure: string; answer: Handler }> = [
+const ambiguousExchanges: Array<{ failure: string; answer: Handler; timeoutMs?: number }> = [
   { failure: 'a generic fetch rejection', answer: () => Promise.reject(new TypeError('fetch failed')) },
   { failure: 'a reset', answer: () => Promise.reject(new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } })) },
   { failure: 'an abort after handoff', answer: async (request) => {
     await request.text();
     throw new DOMException('The send was aborted', 'AbortError');
   } },
-  { failure: 'a timeout', answer: () => new Promise<Response>(() => undefined) },
+  { failure: 'a timeout', answer: () => new Promise<Response>(() => undefined), timeoutMs: 100 },
   { failure: 'a lost response body', answer: () => new Response(new ReadableStream({
     pull(controller) { controller.error(new TypeError('connection lost')); },
   }), { headers: { 'content-type': 'application/json' } }) },
 ];
 
-for (const { failure, answer } of ambiguousExchanges) {
+for (const { failure, answer, timeoutMs } of ambiguousExchanges) {
   test(`${failure} never resends an elevation proof`, async () => {
     const { steps, run, calls } = setup({
       [elevatePath]: [answer],
       'GET /auth/identity/state': [tasselliSuccessResponse(tasselliAuthenticationState())],
-    }, {}, memoryContextStore(), 100);
+    }, {}, undefined, timeoutMs);
     await run(async (context, event) => {
       signedIn(context, 'proof-1');
       const error = await rejected(steps.stepUpWrite(event, context, '/settings', {}));
