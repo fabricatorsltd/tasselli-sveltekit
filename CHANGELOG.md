@@ -3,24 +3,32 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
-## Unreleased
+## 0.2.1 (2026-11-30)
 
-- `/elevation`: opt in to one additional same-proof `/elevate` exchange after `Bff.BackendUnavailable` or a
-  backend 5xx followed by an authenticated state read with no live window, or after a verified renewal
-  that changed a lapsed access credential. Two genuinely ambiguous elevation exchanges with an authenticated
-  recheck and no live window answer 503 `Bff.BackendUnavailable`. An ambiguous lapse resend with no live window
-  answers 409 `Bff.StepUpRequired`. Requires Tasselli .NET 0.29 same-proof semantics.
-- `/transport`, `/elevation`: trusted send targets can attest zero handoff for a single dispatch attempt.
-  The optional `dispatch` field is reserved on send targets. An elevation with
-  a held proof and a string binding can retry once immediately with the same request and a revalidated proof
-  and binding. Ambiguous outcomes keep the existing reconciliation behavior.
-- `/elevation`: `stepUpWrite(..., { keepInvalidElevationProof: true })` preserves a definitive 400
-  `Authentication.InvalidProof` from its `/elevate` exchange and drops the held proof and local window timestamp.
-- `/ceremonies`, `AuthFlow`: an anonymous cancel is scoped to the pending login and its browser binding.
-  **Migration:** send `{ flow: state.flow }` from the state shown by the page. Preserve `flow` in custom state
-  projections. Anonymous bodyless and `{}` cancels now leave the pending flow intact. A stale scope or a scope sent
-  under session credentials returns 200 with `{ state: null }`. Existing signed-in session and binding scopes work
-  as before.
+- `/elevation`, `/ceremonies` (#117): opt in with `keepInvalidProof: true` on a step-up write or start to
+  preserve a definitive backend 400 `Authentication.InvalidProof` for a proof sent in the step-up header.
+  The Kit drops the refused proof. Use `keepInvalidElevationProof: true` on `stepUpWrite` to preserve the
+  definitive refusal from its `/elevate` exchange and clear the held proof and local window timestamp.
+- `/ceremonies`, `AuthFlow` (#117): anonymous cancel is scoped to the pending login and its browser binding.
+  `AuthFlow` submits the scope for its own login. OIDC login error cleanup is limited to the error belonging
+  to the cancelled flow. **Migration:** direct anonymous `/cancel` callers must send `{ flow: state.flow }`
+  from the state shown by the page. Preserve `flow` in custom state projections. Anonymous bodyless and
+  `{}` cancels leave the pending flow intact. A stale scope or a scope sent under session credentials
+  returns 200 with `{ state: null }`. Signed-in session and binding scopes continue to work.
+- `/transport`, `/elevation`: a trusted send target can implement the optional `Dispatch` port. It sends
+  the supplied request unchanged and returns the supplied, attempt-specific `NotDispatched` token only
+  if the request never reached a network, binding or queue and cannot do so later. After handoff, the
+  port returns the response or surfaces the failure. The attestation allows one immediate retry of the
+  same elevation request with a held proof and a revalidated string binding and proof.
+- `/elevation`: opt in with `replayElevation: 'same-proof'` for one additional held-proof `/elevate`
+  exchange after `Bff.BackendUnavailable` or a backend 5xx and an authenticated state read with no live
+  window, or after verified renewal changed a lapsed access credential. Two ambiguous exchanges followed
+  by an authenticated recheck with no live window return 503 `Bff.BackendUnavailable`. An ambiguous
+  lapse resend with no live window returns 409 `Bff.StepUpRequired`. Requires Tasselli .NET 0.29
+  same-proof semantics.
+- Regression coverage exercises proof refusal, flow-owned cancellation and OIDC error cleanup,
+  attested and ambiguous delivery, and same-proof replay, including the Tasselli .NET host and
+  Workers gates and the `AuthFlow` browser fixture.
 
 ## 0.2.0 (unreleased)
 
