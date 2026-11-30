@@ -2,7 +2,7 @@ import type { RequestHandler } from '@sveltejs/kit';
 import { ceremonyTable, createCeremonies, type Ceremonies, type CeremoniesOptions, type CeremonyTable } from './ceremonies.ts';
 import { createContextLayer, type ContextLayer, type ContextStore, type ProductContextDefinition } from './context.ts';
 import type { CsrfStrategy } from './csrf.ts';
-import { createElevation, type Elevation, type StepUpStrategy } from './elevation.ts';
+import { createElevation, type Elevation, type ElevationOptions } from './elevation.ts';
 import type { BffConfig } from './internal/settings.ts';
 import { providerRegistry, type Provider, type ProviderRegistry } from './providers.ts';
 import { createSession, type Session, type SessionOptions, type SessionStrategy } from './session.ts';
@@ -36,7 +36,7 @@ export interface BffOptions<Product, State = unknown> extends Omit<TransportOpti
   /** Headers between the browser and the BFF. Default `X-App-CSRF` and `X-App-Request-ID`. */
   clientHeaders?: { csrf?: string; requestId?: string };
   /** `strategy` defaults to `elevation()`; `proofLifetimeMs` to 60 seconds. */
-  stepUp?: { strategy?: StepUpStrategy; proofLifetimeMs?: number };
+  stepUp?: Pick<ElevationOptions<Product>, 'strategy' | 'proofLifetimeMs' | 'replayElevation'>;
   /** Validates where a login or a step-up returns to. */
   returnTarget?: (view: string) => string | undefined;
   /** The ceremony table. Defaults to `ceremonyTable()`: every Tasselli ceremony. */
@@ -108,7 +108,7 @@ export function createBff<Product = null, State = unknown>(options: BffOptions<P
     ...(onBindingChange ? { onBindingChange } : {}),
     clientHeaders: { csrf: clientHeaders?.csrf },
   });
-  const elevation = createElevation<Product>({ session, strategy: stepUp?.strategy, returnTarget, proofLifetimeMs: stepUp?.proofLifetimeMs });
+  const elevation = createElevation<Product>({ session, strategy: stepUp?.strategy, returnTarget, proofLifetimeMs: stepUp?.proofLifetimeMs, replayElevation: stepUp?.replayElevation });
   const ceremonies = createCeremonies<Product, State>({
     config,
     session,

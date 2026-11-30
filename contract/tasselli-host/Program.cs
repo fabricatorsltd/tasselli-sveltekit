@@ -104,6 +104,8 @@ services.AddTasselliIdentity(options =>
     options.LoginMethods |= LoginMethods.ExternalProvider | LoginMethods.EmailLink | LoginMethods.Passkey;
     options.EmailLink.MinimumDuration = TimeSpan.Zero;
     // Reset links for the second person; limits far above what the test sends, and the shortest lifetime Tasselli allows.
+    // Several synthetic browsers share one account and network during the suite.
+    options.Password.LoginPairLimit = new(TimeSpan.FromMinutes(15), 100);
     options.Password.ResetEnabled = true;
     options.Password.ResetLifetime = TimeSpan.FromMinutes(5);
     options.Password.ResetPairLimit = new(TimeSpan.FromHours(1), 1000);
@@ -449,7 +451,17 @@ static async Task BeginAsync(HttpContext http, OidcLoginBridge bridge, OidcProvi
 // elevation window, the other only a proof.
 app.MapGet("/contract/orders", () => Results.Ok(Envelope.Of(new { orders = Array.Empty<object>() })))
     .RequireAuthorization();
-app.MapPost("/contract/orders/approve", () => Results.Ok(Envelope.Of(new { approved = true })))
+int approvals = 0;
+app.MapGet("/contract/test/elevation-effects", async (ContractContext db) => Results.Ok(new
+{
+    consumptions = await db.Set<AuthenticationAuditRecord>().CountAsync(row => row.EventCode == "Authentication.SessionElevated"),
+    approvals = Volatile.Read(ref approvals),
+}));
+app.MapPost("/contract/orders/approve", () =>
+    {
+        Interlocked.Increment(ref approvals);
+        return Results.Ok(Envelope.Of(new { approved = true }));
+    })
     .RequireAuthorization()
     .RequireTasselliAssurance(AuthenticationAssurance.Primary, TimeSpan.FromMinutes(2), allowElevation: true);
 app.MapPost("/contract/orders/cancel", () => Results.Ok(Envelope.Of(new { cancelled = true })))

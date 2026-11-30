@@ -1,16 +1,16 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import type { KitContext } from './context.ts';
 import { AppError } from './internal/app-error.ts';
-import { retryUndispatchedElevation, type ElevationRetry } from './internal/send.ts';
+import { checkElevationReplay, retryUndispatchedElevation, type ElevationReplayGuard, type ElevationRetry } from './internal/send.ts';
 import type { Session, SessionRequestOptions } from './session.ts';
 import type { HttpMethod, UpstreamResult } from './transport.ts';
 
 // Step-up for sensitive writes. A held proof (from a TOTP, passkey or password step-up) either opens the session's
 // elevation window (`elevation()`, Tasselli 0.24 and later) or travels in the step-up header of one request
-// (`proofHeader()`, and the fallback of `elevation()`). A proof is spent at most once: it is marked used and
-// checkpointed before anything is sent, sent only under the binding it was held for, and never sent again after a
-// lost answer, a lapsed session or a CSRF recovery. A trusted zero-handoff result can allow a second dispatch attempt.
-// The header fallback still applies when Tasselli refuses an exchange before reading the proof (ElevationUnavailable, 429).
+// (`proofHeader()`, and the fallback of `elevation()`). The proof is marked used and checkpointed before sending.
+// A trusted zero-handoff result can allow a second dispatch attempt. An opt-in lets a held proof try /elevate once
+// more after an ambiguous answer and an authenticated state read with no live window.
+// The header fallback still applies when Tasselli refuses the first exchange before reading the proof (ElevationUnavailable, 429).
 
 export interface StepUpStrategy {
   /** The header that carries a proof on one request; null when the backend takes none. */
@@ -58,6 +58,8 @@ export interface ElevationOptions<Product> {
   returnTarget?: (view: string) => string | undefined;
   /** Upper bound of a held proof's life. Defaults to 60 seconds; Tasselli proofs live one minute. */
   proofLifetimeMs?: number;
+  /** Opt in to one held-proof /elevate replay on a host with Tasselli 0.29 same-proof semantics. Defaults to off. */
+  replayElevation?: 'same-proof';
 }
 
 export interface StepUpWriteOptions {
@@ -126,24 +128,56 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
     context.stepUp = { token: held.proof, expiresAt, binding: bindingOf(event, context) };
   }
 
-  async function exchange(event: RequestEvent, context: KitContext<Product>, proof: string, binding: string | null | undefined, canRetry?: () => boolean) {
-    let result: UpstreamResult<{ session?: { elevatedUntil?: unknown } }>;
+  async function exchange(
+    event: RequestEvent,
+    context: KitContext<Product>,
+    proof: string,
+    binding: string | null | undefined,
+    isHeld?: () => boolean,
+  ) {
+    type Answer = { session?: { elevatedUntil?: unknown } };
+    let result: UpstreamResult<Answer>;
+    const path = session.strategy.paths.elevate;
+    const request: SessionRequestOptions & ElevationRetry = {
+      method: 'POST',
+      body: { proof },
+      [retryUndispatchedElevation]: isHeld,
+      proof: { value: proof, ...(binding === undefined ? {} : { binding }) },
+    };
     try {
-      const request: SessionRequestOptions & ElevationRetry = {
-        method: 'POST',
-        body: { proof },
-        [retryUndispatchedElevation]: canRetry,
-        proof: { value: proof, ...(binding === undefined ? {} : { binding }) },
-      };
-      result = await session.authenticatedUpstream(event, context, session.strategy.paths.elevate, request);
+      result = await session.authenticatedUpstream<Answer>(event, context, path, request);
     } catch (error) {
-      // Only an answer that never arrived or a backend 5xx: the proof may be spent and the window open. The state says
-      // which; the proof is never sent again.
+      // Only an answer that never arrived or a backend 5xx: the proof may be spent and the window open.
       if (!(error instanceof AppError && (error.code === 'Bff.BackendUnavailable' || (error.source === 'backend' && error.status >= 500)))) throw error;
       const state = await session.readState(event, context);
       if (state.status === 'unavailable') throw error;
       if (state.status === 'authenticated' && (context.elevatedUntil ?? 0) > Date.now()) return;
-      throw new AppError('Bff.StepUpRequired', 409);
+      const required = new AppError('Bff.StepUpRequired', 409);
+      if (state.status !== 'authenticated' || options.replayElevation !== 'same-proof' || !isHeld) throw required;
+
+      const check = () => {
+        if (!isHeld() || bindingOf(event, context) !== binding) throw required;
+      };
+      check();
+      // The second exchange prepares fresh credentials. It has no dispatch retry or path back to this catch.
+      let replayIs2xx = false;
+      const replay: SessionRequestOptions & ElevationReplayGuard = {
+        method: request.method,
+        body: request.body,
+        proof: request.proof,
+        onResponse: (_headers, status) => { replayIs2xx = status >= 200 && status < 300; },
+        [checkElevationReplay]: check,
+      };
+      try {
+        result = await session.authenticatedUpstream<Answer>(event, context, path, replay);
+      } catch (replayError) {
+        if (replayError === required || !(replayError instanceof AppError) ||
+          (replayIs2xx && replayError.code === 'Bff.InvalidBackendResponse')) throw replayError;
+        // A refusal cannot tell us whether the first exchange spent the proof.
+        const after = await session.readState(event, context);
+        if (after.status === 'authenticated' && (context.elevatedUntil ?? 0) > Date.now()) return;
+        throw required;
+      }
     }
     const raw = result.data?.session?.elevatedUntil;
     const until = typeof raw === 'string' && instantPattern.test(raw) ? Date.parse(raw) : NaN;

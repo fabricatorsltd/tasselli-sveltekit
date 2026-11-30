@@ -1,4 +1,4 @@
-import { assert, test } from 'vitest';
+import { assert, test, vi } from 'vitest';
 import { defineBffConfig } from './config.ts';
 import { createContextLayer, type KitContext } from './context.ts';
 import { createElevation, elevation, proofHeader, type ElevationOptions } from './elevation.ts';
@@ -780,4 +780,297 @@ test('local non-dispatch never retries an ordinary or header-proof write', async
     assert.equal(attempts, 1);
     assert.deepEqual(calls(), []);
   }
+});
+
+const replayOn = { proofLifetimeMs: 60_000, replayElevation: 'same-proof' } as const;
+const statePath = 'GET /auth/identity/state';
+const approvalPath = 'POST /settings';
+const noWindow = () => tasselliSuccessResponse(tasselliAuthenticationState());
+const loss = () => { throw new TypeError('connection lost'); };
+const openWindow = () => tasselliSuccessResponse(tasselliAuthenticationState({
+  session: { elevation: { assurance: 'primary', method: 'primary', expiresAt: new Date(Date.now() + 60_000).toISOString() } },
+}));
+
+test.each([
+  ...ambiguousExchanges.map(({ failure, answer, timeoutMs }) => [failure, answer, timeoutMs] as const),
+  ['backend 5xx', () => new Response(null, { status: 503 }), undefined] as const,
+])('opt-in replays a held proof after %s and authenticated state with no window', async (_name, answer, timeoutMs) => {
+  const { steps, run, calls, requests } = setup({
+    [elevatePath]: [answer, window()], [statePath]: [noWindow()], [approvalPath]: [ok()],
+  }, replayOn, undefined, timeoutMs);
+  await run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    await steps.stepUpWrite(event, context, '/settings', {});
+    assert.isUndefined(context.stepUp);
+  });
+  assert.deepEqual(calls(), [elevatePath, statePath, elevatePath, approvalPath]);
+  assert.deepEqual(await Promise.all([requests[0]!.text(), requests[2]!.text()]), ['{"proof":"proof-1"}', '{"proof":"proof-1"}']);
+  assert.isNull(requests[3]!.headers.get('x-tasselli-step-up'));
+});
+
+test('the replay uses credentials and CSRF refreshed by the state read', async () => {
+  const refreshPath = 'POST /auth/session/browser/refresh';
+  const { steps, run, calls, requests } = setup({
+    [elevatePath]: [loss, window()],
+    [statePath]: [tasselliSessionErrorResponse('Authentication.InvalidSession'), noWindow()],
+    [refreshPath]: [tasselliSessionResponse({ ...tasselliSessionGrant(), csrfToken: 'csrf-2' }, {
+      cookies: tasselliGrantCookies({ access: 'a2', client: 'b2' }),
+    })],
+    [approvalPath]: [ok()],
+  }, replayOn);
+  await run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    await steps.stepUpWrite(event, context, '/settings', {});
+  });
+  assert.deepEqual(calls(), [elevatePath, statePath, refreshPath, statePath, elevatePath, approvalPath]);
+  const [first, replay] = [requests[0]!, requests[4]!];
+  assert.equal(await first.text(), await replay.text());
+  assert.include(first.headers.get('cookie'), 'access=a1');
+  assert.include(replay.headers.get('cookie'), 'access=a2');
+  assert.include(replay.headers.get('cookie'), 'client=b2');
+  assert.equal(first.headers.get('x-session-csrf'), 'csrf-1');
+  assert.equal(replay.headers.get('x-session-csrf'), 'csrf-2');
+});
+
+test.each([
+  ['object identity', (c: Ctx) => { c.stepUp = { ...c.stepUp! }; }],
+  ['used flag', (c: Ctx) => { c.stepUp!.used = false; }],
+  ['token', (c: Ctx) => { c.stepUp!.token = 'proof-2'; }],
+  ['held binding', (c: Ctx) => { c.stepUp!.binding = 'another-binding'; }],
+  ['active binding', (c: Ctx) => { c.bindingId = 'another-binding'; }],
+  ['original expiry', (c: Ctx) => { c.stepUp!.expiresAt++; }],
+  ['elapsed time', (c: Ctx) => { vi.spyOn(Date, 'now').mockReturnValue(c.stepUp!.expiresAt); }],
+] as const)('the replay rejects a changed %s', async (_name, mutate) => {
+  let active: Ctx;
+  const { steps, run, calls } = setup({
+    [elevatePath]: [loss],
+    [statePath]: [() => { mutate(active); return noWindow(); }],
+  }, replayOn);
+  try {
+    await run(async (context, event) => {
+      active = context;
+      signedIn(context, 'proof-1');
+      assert.equal((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.StepUpRequired');
+    });
+  } finally {
+    vi.restoreAllMocks();
+  }
+  assert.deepEqual(calls(), [elevatePath, statePath]);
+});
+
+test('the proof is checked again after credentials are prepared for the replay', async () => {
+  let active: Ctx;
+  const contextPath = 'GET /auth/session/browser/context';
+  const { steps, run, calls } = setup({
+    [elevatePath]: [loss],
+    [statePath]: [() => { delete active.backendCsrf; return noWindow(); }],
+    [contextPath]: [() => {
+      active.stepUp!.token = 'proof-2';
+      return tasselliSessionResponse(tasselliSessionContext());
+    }],
+  }, replayOn);
+  await run(async (context, event) => {
+    active = context;
+    signedIn(context, 'proof-1');
+    assert.equal((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.StepUpRequired');
+  });
+  assert.deepEqual(calls(), [elevatePath, statePath, contextPath]);
+});
+
+const replayRefusals = [
+  ['InvalidProof', () => tasselliSessionErrorResponse('Authentication.InvalidProof')],
+  ['ElevationUnavailable', () => tasselliSessionErrorResponse('Authentication.ElevationUnavailable')],
+  ['429', () => new Response(null, { status: 429 })],
+  ['SessionRestricted', () => tasselliSessionErrorResponse('Authentication.SessionRestricted', { status: 403 })],
+  ['StepUpRequired', () => tasselliSessionErrorResponse('Authentication.StepUpRequired', { status: 403 })],
+  ['ReauthenticationRequired', () => tasselliSessionErrorResponse('Authentication.ReauthenticationRequired', { status: 403 })],
+  ['5xx', () => new Response(null, { status: 500 })],
+  ['another loss', loss],
+] as const;
+
+test.each(replayRefusals)('a replay answering %s is settled by state without spending or unspending the proof again', async (_name, refusal) => {
+  for (const isOpen of [false, true]) {
+    let active: Ctx;
+    const { steps, run, calls, requests } = setup({
+      [elevatePath]: [loss, refusal],
+      [statePath]: [noWindow(), () => {
+        assert.isTrue(active.stepUp?.used);
+        return isOpen ? openWindow() : noWindow();
+      }],
+      [approvalPath]: isOpen ? [ok()] : [],
+    }, replayOn);
+    await run(async (context, event) => {
+      active = context;
+      signedIn(context, 'proof-1');
+      const write = steps.stepUpWrite(event, context, '/settings', {}, { keepInvalidElevationProof: true });
+      if (isOpen) await write;
+      else assert.equal((await rejected(write)).code, 'Bff.StepUpRequired');
+      assert.isUndefined(context.stepUp);
+    });
+    assert.deepEqual(calls(), [elevatePath, statePath, elevatePath, statePath, ...(isOpen ? [approvalPath] : [])]);
+    if (isOpen) assert.isNull(requests.at(-1)!.headers.get('x-tasselli-step-up'));
+  }
+});
+
+test.each([
+  ['lapse', () => tasselliSessionErrorResponse('Authentication.InvalidSession'), 'POST /auth/session/browser/refresh',
+    () => tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies() })],
+  ['CSRF', () => tasselliSessionErrorResponse('Authentication.CsrfRejected', { status: 403 }), 'GET /auth/session/browser/context',
+    () => tasselliSessionResponse(tasselliSessionContext())],
+  ['binding', () => tasselliSessionErrorResponse('Authentication.ClientRejected', { status: 403 }), 'GET /auth/session/browser/context',
+    () => tasselliSessionResponse(tasselliSessionContext())],
+] as const)('the replay never sends a third proof during %s recovery', async (_name, refusal, recovery, response) => {
+  const { steps, run, calls } = setup({
+    [elevatePath]: [loss, refusal], [statePath]: [noWindow(), noWindow()], [recovery]: [response],
+  }, replayOn);
+  await run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    assert.equal((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.StepUpRequired');
+  });
+  assert.deepEqual(calls(), [elevatePath, statePath, elevatePath, recovery, statePath]);
+});
+
+test('dispatch retry and elevation replay have separate budgets, and the protected write is sent once', async () => {
+  let dispatches = 0;
+  const { steps, run, calls } = setup({
+    [elevatePath]: [loss, window()], [statePath]: [noWindow()], [approvalPath]: [loss],
+  }, replayOn, undefined, undefined, (target) => (url, init, notDispatched) => {
+    if (url.pathname === '/auth/session/browser/elevate' && ++dispatches === 1) return notDispatched;
+    return target.fetch(url, init);
+  });
+  await run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    assert.equal((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.BackendUnavailable');
+  });
+  assert.equal(dispatches, 3);
+  assert.deepEqual(calls(), [elevatePath, statePath, elevatePath, approvalPath]);
+});
+
+test('a declined replay has no local dispatch retry', async () => {
+  let attempts = 0;
+  const { steps, run, calls } = setup({
+    [elevatePath]: [loss], [statePath]: [noWindow(), noWindow()],
+  }, replayOn, undefined, undefined, (target) => (url, init, notDispatched) => {
+    if (url.pathname === '/auth/session/browser/elevate' && ++attempts === 2) return notDispatched;
+    return target.fetch(url, init);
+  });
+  await run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    assert.equal((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.StepUpRequired');
+  });
+  assert.equal(attempts, 2);
+  assert.deepEqual(calls(), [elevatePath, statePath, statePath]);
+});
+
+
+test.each(['bare', 'header', 'fresh', 'ordinary'] as const)('the opt-in does not resend a %s request', async (kind) => {
+  const first = kind === 'bare' ? elevatePath : approvalPath;
+  const options = { ...replayOn, ...(kind === 'header' ? { strategy: proofHeader() } : {}) };
+  const { steps, run, calls, requests } = setup({ [first]: [loss], [statePath]: [noWindow()] }, options);
+  await run(async (context, event) => {
+    signedIn(context, kind === 'ordinary' ? undefined : 'proof-1');
+    const write = kind === 'bare' ? steps.elevate(event, context, 'proof-1') :
+      steps.stepUpWrite(event, context, '/settings', {}, { fresh: kind === 'fresh' });
+    assert.equal((await rejected(write)).code, kind === 'bare' ? 'Bff.StepUpRequired' : 'Bff.BackendUnavailable');
+  });
+  assert.deepEqual(calls(), kind === 'bare' ? [elevatePath, statePath] : [approvalPath]);
+  assert.equal(requests[0]!.headers.get('x-tasselli-step-up'), kind === 'header' || kind === 'fresh' ? 'proof-1' : null);
+});
+
+test.each([
+  ['invalid proof', () => tasselliSessionErrorResponse('Authentication.InvalidProof'), 'Authentication.InvalidProof'],
+  ['malformed success', () => tasselliSessionResponse({}), 'Bff.InvalidBackendResponse'],
+  ['initial restriction', () => tasselliSessionErrorResponse('Authentication.SessionRestricted', { status: 403 }), 'Authentication.SessionRestricted'],
+] as const)('the opt-in preserves first-attempt handling for %s', async (_name, answer, code) => {
+  const { steps, run, calls } = setup({ [elevatePath]: [answer] }, replayOn);
+  await run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    assert.equal((await rejected(steps.stepUpWrite(event, context, '/settings', {}, { keepInvalidElevationProof: true }))).code, code);
+  });
+  assert.deepEqual(calls(), [elevatePath]);
+});
+
+test('an anonymous state read does not authorize a replay', async () => {
+  const { steps, run, calls } = setup({
+    [elevatePath]: [loss], [statePath]: [tasselliSessionErrorResponse('Authentication.InvalidSession')],
+  }, replayOn);
+  await run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    delete context.cookies[`${prefix}refresh`];
+    assert.equal((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.StepUpRequired');
+  });
+  assert.deepEqual(calls(), [elevatePath, statePath]);
+});
+
+test('the default keeps the original exchange bytes and stops after the state read', async () => {
+  const { steps, run, calls, requests } = setup({ [elevatePath]: [loss], [statePath]: [noWindow()] });
+  await run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    assert.equal((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.StepUpRequired');
+  });
+  assert.deepEqual(calls(), [elevatePath, statePath]);
+  const original = requests[0]!;
+  assert.equal(await original.text(), '{"proof":"proof-1"}');
+  assert.include(original.headers.get('cookie'), 'access=a1');
+  assert.equal(original.headers.get('x-session-csrf'), 'csrf-1');
+  assert.isNull(original.headers.get('x-tasselli-step-up'));
+});
+
+test('racing contexts share one replay budget for the checkpointed proof', async () => {
+  const store = memoryContextStore();
+  let arrived!: () => void;
+  const inFlight = new Promise<void>((resolve) => { arrived = resolve; });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const a = setup({
+    [elevatePath]: [async () => { arrived(); await gate; return loss(); }, window()],
+    [statePath]: [noWindow()], [approvalPath]: [ok()],
+  }, replayOn, store);
+  const b = setup({}, replayOn, store);
+  let entered!: () => void;
+  const loaded = new Promise<void>((resolve) => { entered = resolve; });
+  let resume!: () => void;
+  const stale = new Promise<void>((resolve) => { resume = resolve; });
+  await a.run(async (context) => signedIn(context, 'proof-1'));
+  const browser = a.browserId()!;
+  const second = rejected(b.tab(browser, async (context, event) => {
+    entered();
+    await stale;
+    return b.steps.stepUpWrite(event, context, '/settings', {});
+  }));
+  await loaded;
+  const first = a.tab(browser, (context, event) => a.steps.stepUpWrite(event, context, '/settings', {}));
+  await inFlight;
+  resume();
+  try {
+    assert.equal((await second).code, 'Bff.ContextConflict');
+  } finally {
+    release();
+    await first;
+  }
+  assert.deepEqual(a.calls(), [elevatePath, statePath, elevatePath, approvalPath]);
+  assert.deepEqual(b.calls(), []);
+});
+
+
+test('an invalid replay success still uses the normal elevation response validation', async () => {
+  for (const bad of [() => tasselliSessionResponse({}), () => new Response('{', { headers: { 'content-type': 'application/json' } })]) {
+    const { steps, run, calls } = setup({ [elevatePath]: [loss, bad], [statePath]: [noWindow()] }, replayOn);
+    await run(async (context, event) => {
+      signedIn(context, 'proof-1');
+      assert.equal((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.InvalidBackendResponse');
+    });
+    assert.deepEqual(calls(), [elevatePath, statePath, elevatePath]);
+  }
+});
+
+test('unavailable state after a failed replay ends in step-up required', async () => {
+  const { steps, run, calls } = setup({
+    [elevatePath]: [loss, loss], [statePath]: [noWindow(), new Response(null, { status: 503 })],
+  }, replayOn);
+  await run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    assert.equal((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.StepUpRequired');
+  });
+  assert.deepEqual(calls(), [elevatePath, statePath, elevatePath, statePath]);
 });

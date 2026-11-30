@@ -314,7 +314,7 @@ const result = await steps.stepUpWrite(event, context, '/settings/security', inp
 ```
 
 - `elevation({ header })` (default): a held proof first opens the session's elevation window
-  (`/auth/session/browser/elevate`), and the write goes without a proof. The proof is never sent to `/elevate` twice.
+  (`/auth/session/browser/elevate`), and the write goes without a proof. The exchange sends the proof once by default.
   After an answer that never arrived or a backend 5xx the Kit reads the state: an open window lets the write go
   without a proof, no window answers 409 `Bff.StepUpRequired`, and an unreadable state passes the first failure on.
   An answer the Kit rejects (no `elevatedUntil`) is not retried. `ElevationUnavailable` and 429 send the proof in
@@ -323,9 +323,24 @@ const result = await steps.stepUpWrite(event, context, '/settings/security', inp
   those cases answer 503 `Bff.InvalidConfiguration` and send nothing.
 - `proofHeader({ header })`: the proof always goes in `header`; no window.
 
+Set `createElevation({ session, replayElevation: 'same-proof' })` or
+`createBff({ ..., stepUp: { replayElevation: 'same-proof' } })` to opt in to one additional `/elevate` exchange
+for the held proof inside `stepUpWrite`. The first exchange must lose its answer or return a backend 5xx, and
+the state read must find an authenticated session with no live window. The Kit checks that the same used proof
+is still held, unexpired and under its original binding. It sends the same proof body with current credentials
+and CSRF. A replay refusal leads to one more state read. A live window lets the write proceed. Otherwise the Kit
+answers 409 `Bff.StepUpRequired`, including on replay `InvalidProof` with `keepInvalidElevationProof` enabled.
+Replay `ElevationUnavailable`, 429 and `SessionRestricted` leave the proof spent.
+
+Enable this only on a host with Tasselli .NET 0.29 same-proof semantics for `/elevate`. For the same subject,
+session and binding, the host consumes the proof once and returns the same live window without extending it.
+An expired or replaced window and a different binding cannot recover the original window. The guarantee covers
+`/elevate` only. The replay does not repeat the protected write and does not apply to bare `elevate()`, header
+proofs, `fresh` writes or ordinary upstream calls. The trusted pre-dispatch retry is a separate budget.
+
 `stepUpWrite(event, context, path, input, { method, returnView, fresh, idempotencyKey, keepInvalidProof, keepInvalidElevationProof })`:
 
-- A held proof is sent at most once: it is marked used and stored before anything is sent, and travels only under the
+- A held proof is marked used and stored before anything is sent, and travels only under the
   binding it was held for ([calls that spend a proof](#calls-that-spend-a-proof)). A lapsed session renews and
   answers 409 `Bff.StepUpRequired`, as does a CSRF recovery; the person verifies again. A later `stepUpWrite` never
   sends it again.
@@ -341,7 +356,7 @@ const result = await steps.stepUpWrite(event, context, '/settings/security', inp
   `/elevate` exchange attempted by this write. The BFF drops the used proof and its local elevation timestamp,
   keeps the return target, and checkpoints before returning the error. The protected write is never sent on this
   refusal. The option leaves header-proof handling and the backend's own session window policy unchanged.
-- `SessionRestricted` on `/elevate` keeps the proof unspent; another 400 drops it. `MfaLoginRequired` passes
+- `SessionRestricted` on the first `/elevate` exchange keeps the proof unspent; another 400 drops it. `MfaLoginRequired` passes
   through: a step-up cannot raise the session's own assurance.
 - A write that succeeds clears `authReturn`.
 

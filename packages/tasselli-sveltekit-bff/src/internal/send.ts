@@ -18,6 +18,12 @@ export interface ElevationRetry {
   [retryUndispatchedElevation]?: () => boolean;
 }
 
+// Session-only guard, checked again after binding and credential preparation.
+export const checkElevationReplay = Symbol('checkElevationReplay');
+export interface ElevationReplayGuard {
+  [checkElevationReplay]?: () => void;
+}
+
 /** Where and how one request reaches the backend: a base origin and a fetch (the global one, or a service binding). */
 export interface Upstream {
   origin: string;

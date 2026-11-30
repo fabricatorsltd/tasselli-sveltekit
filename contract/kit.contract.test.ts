@@ -1,6 +1,8 @@
 // The Kit's BFF, composed with createBff as a product composes it, against a running Tasselli 0.29.0 host
 // (contract/tasselli-host). Started by `npm run test:contract`, which sets the CONTRACT_* variables.
 import { createHash, createHmac, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { afterEach, assert, test, vi } from 'vitest';
 import { createBff } from '@tasselli/sveltekit-bff';
 import { ceremonyTable, emailConfirmation, emailConfirmationOperation, field, oidcBegin, oidcResume, passkeyIdentifierLogin, tasselliCeremonies } from '@tasselli/sveltekit-bff/ceremonies';
@@ -70,16 +72,18 @@ let exchanged: string[] = [];
 const requestId = () => `contract-${Date.now()}-${String(++counter).padStart(6, '0')}`;
 
 // One browser: the BFF with its own store, the context cookie and the synchronizer token it was handed.
-function browser(options: { product?: ReturnType<typeof defineProductContext<any>>; shapeState?: (reply: any) => { body: unknown }; admit?: (url: string, method: string) => boolean } = {}) {
+function browser(options: { origin?: string; replayElevation?: 'same-proof'; product?: ReturnType<typeof defineProductContext<any>>; shapeState?: (reply: any) => { body: unknown }; admit?: (url: string, method: string) => boolean } = {}) {
   const store = memoryContextStore();
   const { admit } = options;
+  const stepUp = { proofLifetimeMs: 60_000, replayElevation: options.replayElevation };
   const bff = createBff<any, Profile>({
     config,
     store,
+    stepUp,
     ...(options.product ? { product: options.product } : {}),
     ...(options.shapeState ? { shapeState: options.shapeState } : {}),
     send: () => ({
-      origin: backend,
+      origin: options.origin ?? backend,
       fetch: traced,
       ...(admit && {
         dispatch(url, init, notDispatched) {
@@ -386,6 +390,192 @@ test('a step-up write needs a proof; a held proof opens the window, survives a r
   const spent = await failure(b.within((event, context) => b.bff.elevation.stepUpWrite(event, context, '/contract/orders/cancel', {}, { method: 'POST' })));
   assert.equal(spent.code, 'Bff.StepUpRequired', 'a proof is redeemed once');
 });
+
+const elevateUrl = '/auth/session/browser/elevate';
+const stateUrl = '/auth/identity/state';
+const approvalUrl = '/contract/orders/approve';
+
+async function elevationEffects(): Promise<{ consumptions: number; approvals: number }> {
+  const response = await fetch(new URL('/contract/test/elevation-effects', backend));
+  assert.equal(response.status, 200);
+  return response.json();
+}
+
+test('the 0.29 host returns the original window for the same proof while it is live', async () => {
+  const b = browser();
+  const other = browser();
+  await b.signIn();
+  await other.signIn();
+  assert.equal((await b.op('/reauthentication/password', { password })).status, 200);
+  const original = (await b.context()).stepUp!.token;
+  const direct = (proof: string, client = b) => client.within((event, context) =>
+    client.bff.session.authenticatedUpstream<{ session: { elevatedUntil: string } }>(event, context, elevateUrl, {
+      method: 'POST', body: { proof }, proof: { value: proof },
+    }));
+  const before = await elevationEffects();
+  const first = await direct(original);
+  assert.equal(first.status, 200);
+  const until = first.data.session.elevatedUntil;
+  assert.isAbove(Date.parse(until), Date.now());
+  await advanceHostClock(1);
+  const replay = await direct(original);
+  assert.equal(replay.status, 200);
+  assert.equal(replay.data.session.elevatedUntil, until);
+  assert.deepEqual(await elevationEffects(), { ...before, consumptions: before.consumptions + 1 });
+  assert.equal((await failure(direct(original, other))).code, 'Authentication.InvalidProof');
+  const originalContext = await b.context();
+  const wrongBinding = await failure(other.within((event, context) => {
+    context.cookies[`${prefix}access`] = originalContext.cookies[`${prefix}access`]!;
+    delete context.cookies[`${prefix}refresh`];
+    return other.bff.session.authenticatedUpstream(event, context, elevateUrl, {
+      method: 'POST', body: { proof: original }, proof: { value: original },
+    });
+  }));
+  assert.deepEqual([wrongBinding.status, wrongBinding.code], [401, 'Authentication.InvalidSession']);
+
+  const spent = await failure(b.within((event, context) =>
+    b.bff.session.authenticatedUpstream(event, context, '/contract/orders/cancel', {
+      method: 'POST', body: {}, proof: { value: original, header: 'X-Tasselli-Step-Up' },
+    })));
+  assert.equal(spent.code, 'Authentication.InvalidProof');
+
+  assert.equal((await b.op('/reauthentication/password', { password })).status, 200);
+  const replacement = (await b.context()).stepUp!.token;
+  const second = await direct(replacement);
+  assert.equal(second.status, 200);
+  assert.notEqual(second.data.session.elevatedUntil, until);
+  assert.equal((await failure(direct(original))).code, 'Authentication.InvalidProof');
+  await advanceHostClock(301);
+  await b.state(); // Renew the access token so expiry is decided by the elevation endpoint.
+  assert.equal((await failure(direct(replacement))).code, 'Authentication.InvalidProof');
+  assert.deepEqual(await elevationEffects(), { ...before, consumptions: before.consumptions + 2 });
+});
+
+type Loss = 'before-host' | 'after-commit' | 'late-commit' | 'protected-answer' | 'state-unavailable';
+
+async function withElevationProxy(loss: Loss, exercise: (origin: string, observed: {
+  attempts: string[];
+  forwarded: string[];
+  windows: string[];
+  afterState?: () => void;
+}) => Promise<void>) {
+  const observed: Parameters<typeof exercise>[1] = { attempts: [], forwarded: [], windows: [] };
+  let first = true;
+  let delayed: (() => Promise<Response>) | undefined;
+  const server = createServer(async (request, response) => {
+    try {
+      const path = request.url!;
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const headers = new Headers();
+      for (const [name, value] of Object.entries(request.headers)) {
+        if (value !== undefined && !['host', 'connection', 'content-length', 'transfer-encoding'].includes(name)) {
+          headers.set(name, Array.isArray(value) ? value.join(', ') : value);
+        }
+      }
+      const forward = async () => {
+        observed.forwarded.push(path);
+        const answer = await fetch(new URL(path, backend), { method: request.method, headers, ...(chunks.length && { body: Buffer.concat(chunks) }) });
+        if (path === elevateUrl && answer.ok) observed.windows.push((await answer.clone().json()).session.elevatedUntil);
+        return answer;
+      };
+      observed.attempts.push(path);
+      if (path === elevateUrl && first) {
+        first = false;
+        if (loss === 'before-host' || loss === 'state-unavailable' || loss === 'late-commit') {
+          if (loss === 'late-commit') delayed = forward;
+          response.destroy();
+          return;
+        }
+        if (loss === 'after-commit') {
+          await (await forward()).body?.cancel();
+          response.destroy();
+          return;
+        }
+      }
+      if (path === stateUrl && !first && loss === 'state-unavailable') {
+        response.writeHead(503).end();
+        return;
+      }
+      if (path === elevateUrl && delayed) {
+        // The first state read has already seen the empty window. Let the first request commit
+        // while the replay is in flight, before forwarding the replay to the host.
+        await (await delayed()).body?.cancel();
+        delayed = undefined;
+      }
+      const answer = await forward();
+      if (path === stateUrl && !first) observed.afterState?.();
+      if (path === approvalUrl && loss === 'protected-answer') {
+        await answer.body?.cancel();
+        response.destroy();
+        return;
+      }
+      for (const [name, value] of answer.headers) {
+        if (!['set-cookie', 'connection', 'transfer-encoding', 'content-encoding', 'content-length'].includes(name)) response.setHeader(name, value);
+      }
+      response.setHeader('set-cookie', answer.headers.getSetCookie());
+      response.writeHead(answer.status).end(Buffer.from(await answer.arrayBuffer()));
+    } catch {
+      response.destroy();
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    await exercise(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, observed);
+  } finally {
+    const closed = new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    server.closeAllConnections();
+    await closed;
+  }
+}
+
+const proxyCases = [
+  { name: 'replays one lost request', loss: 'before-host', attempts: 2, host: 1, reads: 1, effects: 1, consumed: 1 },
+  { name: 'reconciles a lost committed answer', loss: 'after-commit', attempts: 1, host: 1, reads: 1, effects: 1, consumed: 1 },
+  { name: 'reuses the late-committed window', loss: 'late-commit', attempts: 2, host: 2, reads: 1, effects: 1, consumed: 1 },
+  { name: 'one protected effect when its answer is lost', loss: 'protected-answer', attempts: 1, host: 1, reads: 0, effects: 1, consumed: 1, error: 'Bff.BackendUnavailable' },
+  { name: 'keeps the original failure when state is unavailable', loss: 'state-unavailable', attempts: 1, host: 0, reads: 0, effects: 0, consumed: 0, error: 'Bff.BackendUnavailable' },
+  { name: 'rejects a changed binding', loss: 'before-host', attempts: 1, host: 0, reads: 1, effects: 0, consumed: 0, error: 'Bff.StepUpRequired', mutate: (context: KitContext<null>) => { context.bindingId = 'replacement-binding'; } },
+  { name: 'rejects an expired held proof', loss: 'before-host', attempts: 1, host: 0, reads: 1, effects: 0, consumed: 0, error: 'Bff.StepUpRequired', mutate: (context: KitContext<null>) => {
+    vi.spyOn(Date, 'now').mockReturnValue(context.stepUp!.expiresAt);
+  } },
+  { name: 'default off sends no replay', loss: 'before-host', attempts: 1, host: 0, reads: 1, effects: 0, consumed: 0, error: 'Bff.StepUpRequired', off: true },
+] as const;
+
+for (const scenario of proxyCases) {
+  test(`real-host elevation proxy: ${scenario.name}`, async () => {
+    await withElevationProxy(scenario.loss, async (origin, observed) => {
+      const b = browser({ origin, replayElevation: 'off' in scenario ? undefined : 'same-proof' });
+      await b.signIn();
+      assert.equal((await b.op('/reauthentication/password', { password })).status, 200);
+      const before = await elevationEffects();
+      observed.attempts.length = 0;
+      observed.forwarded.length = 0;
+      const write = b.within((event, context) => {
+        if ('mutate' in scenario) observed.afterState = () => scenario.mutate(context);
+        return b.bff.elevation.stepUpWrite(event, context, approvalUrl, {});
+      });
+      try {
+        if ('error' in scenario) assert.equal((await failure(write)).code, scenario.error);
+        else {
+          assert.equal((await write).status, 200);
+          assert.isAbove(Date.parse(observed.windows[0]!), Date.now());
+          assert.equal((await b.context()).elevatedUntil, Date.parse(observed.windows[0]!));
+        }
+      } finally {
+        vi.restoreAllMocks();
+      }
+      assert.equal(observed.attempts.filter((path) => path === elevateUrl).length, scenario.attempts);
+      assert.equal(observed.forwarded.filter((path) => path === elevateUrl).length, scenario.host);
+      assert.equal(observed.attempts.filter((path) => path === stateUrl).length, scenario.loss === 'state-unavailable' ? 1 : scenario.reads);
+      assert.equal(observed.forwarded.filter((path) => path === stateUrl).length, scenario.reads);
+      assert.equal(observed.forwarded.filter((path) => path === approvalUrl).length, scenario.effects);
+      assert.equal(observed.windows.length, scenario.host);
+      if (scenario.loss === 'late-commit') assert.equal(observed.windows[0], observed.windows[1]);
+      assert.deepEqual(await elevationEffects(), { consumptions: before.consumptions + scenario.consumed, approvals: before.approvals + scenario.effects });
+    });
+  });
+}
 
 test('local dispatch admission retries elevation before the host receives a single exchange', async () => {
   const attempts: string[] = [];

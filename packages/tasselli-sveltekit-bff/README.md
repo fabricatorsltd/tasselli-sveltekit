@@ -124,8 +124,13 @@ when another process changes the session.
 - `createSession({ layer, transport, onUnauthorized, stateProduct, stateCheck, stateView, preferredLocale })`: binds
   the browser to the backend, keeps and refreshes its session, signs people in and out and reads the authentication
   state. The strategies default to `sealedContext()` (session) and `tasselliSession()` (CSRF, from `/csrf`).
-- `createElevation({ session, returnTarget })`: step-up for sensitive writes; `stepUpWrite` sends a held proof once in
-  the Tasselli step-up header or uses the session's elevation window.
+- `createElevation({ session, returnTarget, replayElevation })`: step-up for sensitive writes. `stepUpWrite` sends
+  a held proof in the Tasselli step-up header or opens the session's elevation window.
+  `replayElevation: 'same-proof'` is off by default. It allows one held-proof `/elevate` replay after loss or a
+  backend 5xx and an authenticated state read with no live window. With `createBff`, set it under `stepUp`.
+  Use it with Tasselli .NET 0.29 same-proof semantics: the same subject, session and binding consume the proof once
+  and recover the original window without extending it. Expiry, replacement or rebinding ends recovery. This applies
+  only to `/elevate`. The protected write is sent once per elevation recovery.
 - Each module names the context fields it owns (`sessionContextFields`, `csrfContextFields`,
   `elevationContextFields`); `identityContextFields` (`/context`) lists the values dropped when the person changes.
 
