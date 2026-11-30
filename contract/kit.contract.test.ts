@@ -531,6 +531,7 @@ async function withElevationProxy(loss: Loss, exercise: (origin: string, observe
 
 const proxyCases = [
   { name: 'replays one lost request', loss: 'before-host', attempts: 2, host: 1, reads: 1, effects: 1, consumed: 1 },
+  { name: 'reconciles a replay refused by the host', loss: 'before-host', attempts: 2, host: 1, reads: 2, effects: 0, consumed: 0, error: 'Bff.StepUpRequired', invalid: true },
   { name: 'reconciles a lost committed answer', loss: 'after-commit', attempts: 1, host: 1, reads: 1, effects: 1, consumed: 1 },
   { name: 'reuses the late-committed window', loss: 'late-commit', attempts: 2, host: 2, reads: 1, effects: 1, consumed: 1 },
   { name: 'one protected effect when its answer is lost', loss: 'protected-answer', attempts: 1, host: 1, reads: 0, effects: 1, consumed: 1, error: 'Bff.BackendUnavailable' },
@@ -553,7 +554,8 @@ for (const scenario of proxyCases) {
       observed.forwarded.length = 0;
       const write = b.within((event, context) => {
         if ('mutate' in scenario) observed.afterState = () => scenario.mutate(context);
-        return b.bff.elevation.stepUpWrite(event, context, approvalUrl, {});
+        if ('invalid' in scenario) b.bff.elevation.holdProof(context, { proof: 'unissued-contract-proof' }, event);
+        return b.bff.elevation.stepUpWrite(event, context, approvalUrl, {}, { keepInvalidElevationProof: true });
       });
       try {
         if ('error' in scenario) assert.equal((await failure(write)).code, scenario.error);
@@ -570,7 +572,8 @@ for (const scenario of proxyCases) {
       assert.equal(observed.attempts.filter((path) => path === stateUrl).length, scenario.loss === 'state-unavailable' ? 1 : scenario.reads);
       assert.equal(observed.forwarded.filter((path) => path === stateUrl).length, scenario.reads);
       assert.equal(observed.forwarded.filter((path) => path === approvalUrl).length, scenario.effects);
-      assert.equal(observed.windows.length, scenario.host);
+      assert.equal(observed.windows.length, 'invalid' in scenario ? 0 : scenario.host);
+      if ('invalid' in scenario) assert.include(b.exchanges, `POST ${elevateUrl} 400 Authentication.InvalidProof`);
       if (scenario.loss === 'late-commit') assert.equal(observed.windows[0], observed.windows[1]);
       assert.deepEqual(await elevationEffects(), { consumptions: before.consumptions + scenario.consumed, approvals: before.approvals + scenario.effects });
     });
