@@ -106,6 +106,7 @@ services.AddTasselliIdentity(options =>
     // Reset links for the second person; limits far above what the test sends, and the shortest lifetime Tasselli allows.
     // Several synthetic browsers share one account and network during the suite.
     options.Password.LoginPairLimit = new(TimeSpan.FromMinutes(15), 100);
+    options.Password.ReauthSubjectLimits = [new(TimeSpan.FromMinutes(1), 100), new(TimeSpan.FromDays(1), 200)];
     options.Password.ResetEnabled = true;
     options.Password.ResetLifetime = TimeSpan.FromMinutes(5);
     options.Password.ResetPairLimit = new(TimeSpan.FromHours(1), 1000);
