@@ -39,7 +39,7 @@ type Handler = Response | ((request: Request) => Response | Promise<Response>);
 const prefix = '__Host-tasselli-';
 const elevatePath = 'POST /auth/session/browser/elevate';
 
-function setup(routes: Record<string, Handler[]>, extra: Partial<ElevationOptions<null>> = {}, store = memoryContextStore()) {
+function setup(routes: Record<string, Handler[]>, extra: Partial<ElevationOptions<null>> = {}, store = memoryContextStore(), timeoutMs?: number) {
   const layer = createContextLayer({ config, store });
   const fake = fakeSend(async (request) => {
     const key = `${request.method} ${new URL(request.url).pathname}`;
@@ -47,7 +47,7 @@ function setup(routes: Record<string, Handler[]>, extra: Partial<ElevationOption
     if (!next) throw new Error(`unexpected ${key}`);
     return typeof next === 'function' ? next(request) : next;
   });
-  const session = createSession({ layer, transport: { config, send: fake.send, routes: [{ method: 'PUT', path: /^\/settings$/ }, { method: 'POST', path: /^\/settings$/ }] } });
+  const session = createSession({ layer, transport: { config, send: fake.send, timeoutMs, routes: [{ method: 'PUT', path: /^\/settings$/ }, { method: 'POST', path: /^\/settings$/ }] } });
   const steps = createElevation({ session, returnTarget: (view) => (/^[a-z/]{1,40}$/.test(view) ? view : undefined), ...extra });
   let id: string | undefined;
   const run = async <T>(action: (context: Ctx, event: ReturnType<typeof requestEvent>) => Promise<T>): Promise<T> => {
@@ -165,6 +165,35 @@ test('a lost elevate answer without a window asks for a new step-up; an unreadab
     assert.isNull(requests[2]!.headers.get('x-tasselli-step-up'), 'the next write carries no proof');
   }
 });
+
+const ambiguousExchanges: Array<{ failure: string; answer: Handler }> = [
+  { failure: 'a generic fetch rejection', answer: () => Promise.reject(new TypeError('fetch failed')) },
+  { failure: 'a reset', answer: () => Promise.reject(new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } })) },
+  { failure: 'an abort after handoff', answer: async (request) => {
+    await request.text();
+    throw new DOMException('The send was aborted', 'AbortError');
+  } },
+  { failure: 'a timeout', answer: () => new Promise<Response>(() => undefined) },
+  { failure: 'a lost response body', answer: () => new Response(new ReadableStream({
+    pull(controller) { controller.error(new TypeError('connection lost')); },
+  }), { headers: { 'content-type': 'application/json' } }) },
+];
+
+for (const { failure, answer } of ambiguousExchanges) {
+  test(`${failure} never resends an elevation proof`, async () => {
+    const { steps, run, calls } = setup({
+      [elevatePath]: [answer],
+      'GET /auth/identity/state': [tasselliSuccessResponse(tasselliAuthenticationState())],
+    }, {}, memoryContextStore(), 100);
+    await run(async (context, event) => {
+      signedIn(context, 'proof-1');
+      const error = await rejected(steps.stepUpWrite(event, context, '/settings', {}));
+      assert.deepEqual([error.code, error.status], ['Bff.StepUpRequired', 409]);
+      assert.isUndefined(context.stepUp);
+    });
+    assert.deepEqual(calls(), [elevatePath, 'GET /auth/identity/state']);
+  });
+}
 
 test('a lapsed session during the elevate exchange is refreshed, and the proof is not sent again', async () => {
   const { steps, run, calls } = setup({

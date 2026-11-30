@@ -336,10 +336,16 @@ test('a step-up write needs a proof; a held proof opens the window, survives a r
   assert.isUndefined((await b.context()).stepUp);
 
   await b.op('/reauthentication/password', { password });
+  const beforeExchange = b.exchanges.length;
+  b.dropAnswerOf('/auth/session/browser/elevate');
   const approved = await b.within((event, context) => b.bff.elevation.stepUpWrite<{ value: { approved: boolean } }>(event, context, '/contract/orders/approve', {}, { method: 'POST' }));
   assert.equal(approved.status, 200);
   assert.deepEqual(approved.data.value, { approved: true });
-  assert.deepEqual(b.exchanges.slice(-2), ['POST /auth/session/browser/elevate 200', 'POST /contract/orders/approve 200']);
+  assert.deepEqual(b.exchanges.slice(beforeExchange), [
+    'POST /auth/session/browser/elevate 200 (answer lost)',
+    'GET /auth/identity/state 200',
+    'POST /contract/orders/approve 200',
+  ]);
   const elevated = await b.context();
   assert.ok(elevated.elevatedUntil && elevated.elevatedUntil > Date.now(), 'the elevation window is recorded');
   assert.isUndefined(elevated.stepUp, 'the redeemed proof is dropped');
