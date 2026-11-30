@@ -1,8 +1,8 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import type { KitContext } from './context.ts';
 import { AppError } from './internal/app-error.ts';
-import { retryUndispatchedElevation } from './internal/send.ts';
-import type { Session } from './session.ts';
+import { retryUndispatchedElevation, type ElevationRetry } from './internal/send.ts';
+import type { Session, SessionRequestOptions } from './session.ts';
 import type { HttpMethod, UpstreamResult } from './transport.ts';
 
 // Step-up for sensitive writes. A held proof (from a TOTP, passkey or password step-up) either opens the session's
@@ -129,12 +129,13 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
   async function exchange(event: RequestEvent, context: KitContext<Product>, proof: string, binding: string | null | undefined, canRetry?: () => boolean) {
     let result: UpstreamResult<{ session?: { elevatedUntil?: unknown } }>;
     try {
-      result = await session.authenticatedUpstream(event, context, session.strategy.paths.elevate, {
+      const request: SessionRequestOptions & ElevationRetry = {
         method: 'POST',
         body: { proof },
         [retryUndispatchedElevation]: canRetry,
         proof: { value: proof, ...(binding === undefined ? {} : { binding }) },
-      });
+      };
+      result = await session.authenticatedUpstream(event, context, session.strategy.paths.elevate, request);
     } catch (error) {
       // Only an answer that never arrived or a backend 5xx: the proof may be spent and the window open. The state says
       // which; the proof is never sent again.

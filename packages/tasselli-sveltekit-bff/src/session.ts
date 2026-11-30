@@ -2,7 +2,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { identityContextFields, type BackendCookie, type ContextLayer, type IdentityEvent, type IdentityEventInfo, type KitContext } from './context.ts';
 import { tasselliSession, type CsrfStrategy } from './csrf.ts';
 import { AppError } from './internal/app-error.ts';
-import { retryUndispatchedElevation } from './internal/send.ts';
+import { retryUndispatchedElevation, type ElevationRetry } from './internal/send.ts';
 import { randomToken } from './internal/crypto.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 import { createTransport, type RouteMatcher, type Transport, type TransportOptions, type UpstreamOptions, type UpstreamResult } from './transport.ts';
@@ -619,7 +619,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   // A call that carries one-time material: sent once, never repeated by a recovery.
   const spendsProof = (request: SessionRequestOptions) => request.proof !== undefined || [...new Headers(request.headers).keys()].length > 0;
 
-  async function upstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: SessionRequestOptions = {}, retried = false): Promise<UpstreamResult<T>> {
+  async function upstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: SessionRequestOptions & ElevationRetry = {}, retried = false): Promise<UpstreamResult<T>> {
     const write = (request.method ?? 'GET') !== 'GET';
     const headers = new Headers(request.headers);
     for (const [name, value] of new Headers(strategy.requestHeaders(event, context, path))) headers.set(name, value);
@@ -651,7 +651,8 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       const retryElevation = retry && path === paths.elevate && request.method === 'POST' && typeof binding === 'string'
         ? () => strategy.binding?.(event, context) === binding && retry()
         : undefined;
-      return await transport.upstream<T>(event, path, { ...sent, headers, onResponse, [retryUndispatchedElevation]: retryElevation });
+      const prepared = { ...sent, headers, onResponse, [retryUndispatchedElevation]: retryElevation };
+      return await transport.upstream<T>(event, path, prepared);
     } catch (error) {
       if (!write || retried || !(error instanceof AppError) || !(csrf.rejected(error) || strategy.bindingRejected(error))) throw error;
       csrf.forget(context);
@@ -696,7 +697,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     }
   }
 
-  async function authenticatedUpstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: SessionRequestOptions = {}): Promise<UpstreamResult<T>> {
+  async function authenticatedUpstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: SessionRequestOptions & ElevationRetry = {}): Promise<UpstreamResult<T>> {
     await ensureBinding(event, context);
     let renewed = false;
     const facts = strategy.inspect(event, context);

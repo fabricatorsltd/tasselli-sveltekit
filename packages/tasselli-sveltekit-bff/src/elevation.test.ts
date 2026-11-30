@@ -227,19 +227,16 @@ test('trusted non-dispatch retries a checkpointed proof once with the original r
   assert.deepEqual(await identity(attempts[0]!), await identity(attempts[1]!));
 });
 
-for (const change of ['none', 'binding', 'expiry', 'replacement', 'stale token'] as const) {
+for (const change of ['none', 'binding', 'expiry', 'replacement'] as const) {
   test(`a trusted elevation refusal stops after the retry budget or a changed proof context (${change})`, async () => {
     let attempts = 0;
     let mutate = () => {};
-    let previous: NotDispatched | undefined;
     const { steps, run, calls } = setup({
       'GET /auth/identity/state': [tasselliSuccessResponse(tasselliAuthenticationState())],
     }, {}, undefined, undefined, (target) => (url, init, notDispatched) => {
       if (url.pathname !== '/auth/session/browser/elevate') return target.fetch(url, init);
       attempts++;
       mutate();
-      if (change === 'stale token' && previous) return previous;
-      previous = notDispatched;
       return notDispatched;
     });
     await run(async (context, event) => {
@@ -252,11 +249,38 @@ for (const change of ['none', 'binding', 'expiry', 'replacement', 'stale token']
       };
       assert.strictEqual((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.StepUpRequired');
     });
-    const retry = change === 'none' || change === 'stale token';
+    const retry = change === 'none';
     assert.equal(attempts, retry ? 2 : 1);
     assert.deepEqual(calls(), retry ? ['GET /auth/identity/state'] : []);
   });
 }
+
+test('an earlier dispatch token cannot authorize the first elevation attempt to retry', async () => {
+  let stale: NotDispatched | undefined;
+  let attempts = 0;
+  const { steps, run, calls } = setup({
+    'POST /settings': [ok()],
+    'GET /auth/identity/state': [tasselliSuccessResponse(tasselliAuthenticationState())],
+  }, {}, undefined, undefined, (target) => (url, init, notDispatched) => {
+    if (url.pathname === '/settings') stale = notDispatched;
+    if (url.pathname === '/auth/session/browser/elevate') {
+      attempts++;
+      return stale!;
+    }
+    return target.fetch(url, init);
+  });
+  await run(async (context, event) => {
+    signedIn(context);
+    await steps.stepUpWrite(event, context, '/settings', {});
+  });
+  assert.isDefined(stale);
+  await run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    assert.strictEqual((await rejected(steps.stepUpWrite(event, context, '/settings', {}))).code, 'Bff.StepUpRequired');
+  });
+  assert.equal(attempts, 1);
+  assert.deepEqual(calls(), ['POST /settings', 'GET /auth/identity/state']);
+});
 
 for (const forged of ['throw', 'object', 'symbol', 'status'] as const) {
   test(`only the returned attempt token can authorize retry (${forged})`, async () => {
@@ -707,7 +731,7 @@ test('two processes racing for one held proof: exactly one request carries it', 
   }
 });
 
-test('two processes cannot both retry the same checkpointed elevation proof', async () => {
+test('a held dispatch keeps the checkpointed elevation proof away from another process', async () => {
   const store = memoryContextStore();
   let arrived!: () => void;
   const inFlight = new Promise<void>((resolve) => { arrived = resolve; });

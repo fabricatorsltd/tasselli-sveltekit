@@ -2,7 +2,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { chosenLocale } from '@tasselli/sveltekit-presentation/locale';
 import { AppError } from './internal/app-error.ts';
 import type { BffConfig, BffSettings } from './internal/settings.ts';
-import { retryUndispatchedElevation, type NotDispatched, type Send, type Upstream } from './internal/send.ts';
+import { retryUndispatchedElevation, type ElevationRetry, type NotDispatched, type Send, type Upstream } from './internal/send.ts';
 import { childTraceparent, isTraceId, traceFromRequest, visibleTraceId, type Trace, type TraceLocals } from './trace.ts';
 
 export { AppError, type AppErrorDetails, type ErrorSource } from './internal/app-error.ts';
@@ -80,8 +80,6 @@ export const tasselliHeaders: Readonly<TransportHeaderNames> = Object.freeze({
 export const defaultResponseHeaders: readonly string[] = Object.freeze(['content-type', 'retry-after', 'content-disposition', 'location', 'server-timing']);
 
 export interface UpstreamOptions {
-  /** @internal Held-proof elevation can revalidate the same proof and binding after a local refusal. */
-  [retryUndispatchedElevation]?: () => boolean;
   method?: HttpMethod;
   /** The query string, with its leading `?`. */
   query?: string;
@@ -249,7 +247,7 @@ export function createTransport(options: TransportOptions): Transport {
       timeZone: (event.locals as { presentation?: { timeZone?: string } }).presentation?.timeZone ?? settings.presentation.defaultTimeZone,
     }));
 
-  async function upstream<T>(event: RequestEvent, path: string, request: UpstreamOptions = {}): Promise<UpstreamResult<T>> {
+  async function upstream<T>(event: RequestEvent, path: string, request: UpstreamOptions & ElevationRetry = {}): Promise<UpstreamResult<T>> {
     const method = request.method ?? 'GET';
     const query = request.query ?? '';
     if (!methods.has(method) || !safePath(path) || (query !== '' && (!query.startsWith('?') || /[#\s]/.test(query)))) {
