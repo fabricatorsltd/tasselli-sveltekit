@@ -35,6 +35,7 @@ const bffSecret = setting('CONTRACT_BFF_SECRET');
 const login = setting('CONTRACT_LOGIN');
 const password = setting('CONTRACT_PASSWORD');
 const contextCookie = '__Host-app-context';
+const flowCookie = `${contextCookie}-oidc`;
 const prefix = '__Host-tasselli-';
 const stateKey = randomBytes(32).toString('base64url');
 
@@ -46,7 +47,7 @@ const config = defineBffConfig(
     bffSecret,
     locales: ['en'],
     baseLocale: 'en',
-    providers: ['stub', 'stub-ms'],
+    providers: ['stub', 'stub-ms', 'stub-apple'],
     stateDirectory: '/var/lib/contract',
     stateKey,
     singleNode: 'true',
@@ -105,11 +106,16 @@ function browser(options: { origin?: string; replayElevation?: 'same-proof'; pro
     stateView: (identity) => ({ factors: identity.mfa.allowedFactors, securityReset: identity.password?.changeRequired === true }),
     preferredLocale: (profile) => profile?.locale,
     // The host's stub provider; its authorization endpoint is never opened, the test signs in there itself.
-    providers: [defineProvider({ id: 'stub', authorizeHosts: ['idp.contract.test'] }), defineProvider({ id: 'stub-ms', authorizeHosts: ['idp.contract.test'] })],
+    providers: [
+      defineProvider({ id: 'stub', authorizeHosts: ['idp.contract.test'] }),
+      defineProvider({ id: 'stub-ms', authorizeHosts: ['idp.contract.test'] }),
+      defineProvider({ id: 'stub-apple', authorizeHosts: ['idp.contract.test'] }),
+    ],
     ceremonies: ceremonyTable({
       entries: {
         '/oidc/stub/begin': oidcBegin({ provider: 'stub', path: '/contract/oidc/begin' }),
         '/oidc/stub-ms/begin': oidcBegin({ provider: 'stub-ms', path: '/contract/oidc/microsoft/begin' }),
+        '/oidc/stub-apple/begin': oidcBegin({ provider: 'stub-apple', path: '/contract/oidc/apple/begin' }),
         '/oidc/stub/link': oidcBegin({ provider: 'stub', path: '/contract/oidc/link/begin', access: 'session', purpose: 'link', returnPath: '/settings/security' }),
         '/oidc/stub/reauth': oidcBegin({ provider: 'stub', path: '/contract/oidc/reauth/begin', access: 'session', purpose: 'reauthenticate', returnPath: '/settings/security' }),
         // A product bridge (prepare, begin, resume, external registration) on the host's stand-in routes.
@@ -163,14 +169,25 @@ function browser(options: { origin?: string; replayElevation?: 'same-proof'; pro
     return response;
   }
 
-  function event(init: { url?: string; method?: string; headers?: Record<string, string>; body?: string } = {}) {
-    return requestEvent({ url: init.url ?? `${publicOrigin}/api/state`, method: init.method ?? 'GET', headers: init.headers, body: init.body, cookies: id ? { [contextCookie]: id } : {} });
+  // The browser's other cookies with their SameSite: a cross-site request (a provider's form_post) carries only the
+  // SameSite=None ones, never the Lax context cookie.
+  const jar = new Map<string, { value: string; sameSite: unknown }>();
+
+  function event(init: { url?: string; method?: string; headers?: Record<string, string>; body?: string; crossSite?: boolean } = {}) {
+    const cookies: Record<string, string> = id && !init.crossSite ? { [contextCookie]: id } : {};
+    for (const [name, cookie] of jar) if (!init.crossSite || cookie.sameSite === 'none') cookies[name] = cookie.value;
+    return requestEvent({ url: init.url ?? `${publicOrigin}/api/state`, method: init.method ?? 'GET', headers: init.headers, body: init.body, cookies });
   }
 
   async function send(handler: (event: any) => Response | Promise<Response>, init: Parameters<typeof event>[0] = {}) {
     const request = event(init);
     const response = await handler(request);
-    for (const write of request.cookieWrites) writes.push(write.name);
+    for (const write of request.cookieWrites) {
+      writes.push(write.name);
+      if (write.name === contextCookie) continue;
+      if (write.value === undefined) jar.delete(write.name);
+      else jar.set(write.name, { value: write.value, sameSite: write.options?.sameSite });
+    }
     const context = request.cookieWrites.filter((write) => write.name === contextCookie).at(-1);
     if (context?.value) id = context.value;
     return response;
@@ -219,7 +236,7 @@ function browser(options: { origin?: string; replayElevation?: 'same-proof'; pro
     return answer;
   }
 
-  return { bff, store, send, state, op, within, context, signIn, id: () => id, csrf: () => csrf, lastRequestId: () => lastId, writes, exchanges, answers, dropAnswerOf: (path: string) => void (dropAnswerOf = path) };
+  return { bff, store, send, state, op, within, context, signIn, jar, id: () => id, csrf: () => csrf, lastRequestId: () => lastId, writes, exchanges, answers, dropAnswerOf: (path: string) => void (dropAnswerOf = path) };
 }
 
 function held(context: KitContext<null>, name: string): string {
@@ -767,7 +784,60 @@ test('an oidc login runs through the begin route, navigate, the callback and the
     'POST /auth/identity/login/browser/oidc/complete 200',
     'GET /auth/identity/state 200',
   ]);
-  assert.ok(b.writes.every((name) => name === contextCookie), `the browser got only the context cookie: ${b.writes.join(', ')}`);
+  assert.ok(b.writes.every((name) => name === contextCookie || name === flowCookie), `the browser got only the context and flow cookies: ${b.writes.join(', ')}`);
+});
+
+test("apple's form_post comes back cross-site with only the flow cookie and the login completes at the host", async () => {
+  const b = browser();
+  await b.state();
+  const begin = await b.op('/oidc/stub-apple/begin');
+  assert.equal(begin.status, 200, JSON.stringify(begin.body));
+  assert.equal(b.jar.get(flowCookie)?.sameSite, 'none', 'the flow cookie crosses sites');
+  const navigate = await b.send(b.bff.navigate, { url: `${publicOrigin}/api/oidc/navigate` });
+  const authorization = new URL(navigate.headers.get('location')!);
+  assert.equal(authorization.searchParams.get('response_mode'), 'form_post');
+  assert.equal(authorization.searchParams.get('redirect_uri'), `${publicOrigin}/auth/oidc/callback/stub-apple`);
+  const signedIn = await fetch(`${backend}/contract/test/idp/authorize`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: authorization.href }) });
+  const { code } = await signedIn.json();
+  const body = new URLSearchParams({ code, state: authorization.searchParams.get('state')! }).toString();
+  const post = (init: { crossSite?: boolean; body?: string } = {}) =>
+    b.send(b.bff.oidcCallback('stub-apple'), {
+      url: `${publicOrigin}/auth/oidc/callback/stub-apple`,
+      method: 'POST',
+      headers: { origin: 'https://appleid.apple.com', 'content-type': 'application/x-www-form-urlencoded' },
+      body,
+      crossSite: true,
+      ...init,
+    });
+
+  // A forged post without the browser's flow cookie reaches no backend.
+  const held = b.jar.get(flowCookie)!;
+  b.jar.delete(flowCookie);
+  await post();
+  assert.notInclude(b.exchanges.join('\n'), '/auth/oidc/callback/stub-apple', 'no flow cookie, no backend call');
+  b.jar.set(flowCookie, held);
+
+  const callback = await post();
+  assert.equal(callback.status, 303);
+  assert.equal(new URL(callback.headers.get('location')!, publicOrigin).pathname, '/login/oidc');
+  assert.isFalse(b.jar.has(flowCookie), 'the finished flow dropped its cookie');
+  const returned = await b.state();
+  assert.isNotOk(returned.flowError, `the callback succeeded: ${returned.flowError}`);
+  const complete = await b.op('/login/oidc/complete');
+  assert.equal(complete.status, 200, JSON.stringify(complete.body));
+  assert.equal(complete.body.state.identity.userId, '0b7e6f2a-3c41-4d5e-9f60-1a2b3c4d5e6f');
+  assert.deepEqual(b.exchanges, [
+    'GET /auth/session/browser/context 200',
+    'POST /contract/oidc/apple/begin 302',
+    'POST /auth/oidc/callback/stub-apple 302',
+    'POST /auth/identity/login/browser/oidc/complete 200',
+    'GET /auth/identity/state 200',
+  ]);
+
+  // The spent flow cookie, replayed with the same form: its flow is gone, so the host never sees it again.
+  b.jar.set(flowCookie, held);
+  await post();
+  assert.equal(b.exchanges.filter((line) => line.includes('/auth/oidc/callback/stub-apple')).length, 1, 'a replay reaches no backend');
 });
 
 // Begins a flow and has the synthetic provider sign the person in: the callback URL the provider would send back.

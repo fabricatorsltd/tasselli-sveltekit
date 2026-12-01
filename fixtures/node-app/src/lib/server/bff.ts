@@ -1,5 +1,5 @@
 import { createBff } from '@tasselli/sveltekit-bff';
-import { ceremonyTable, emailConfirmation, emailConfirmationCode, emailConfirmationForm, emailConfirmationOperation } from '@tasselli/sveltekit-bff/ceremonies';
+import { ceremonyTable, emailConfirmation, emailConfirmationCode, emailConfirmationForm, emailConfirmationOperation, oidcBegin } from '@tasselli/sveltekit-bff/ceremonies';
 import { bffConfigFromEnv } from '@tasselli/sveltekit-bff/config/node';
 import { tasselliLinkToken } from '@tasselli/sveltekit-bff/links';
 import { fileContextStore } from '@tasselli/sveltekit-bff/context/file-store';
@@ -23,8 +23,14 @@ export const bff = createBff({
   routes: [{ method: 'GET', path: /^\/orders\/[0-9]{1,6}$/ }],
   providers,
   ceremonies: ceremonyTable({
-    entries: { [emailConfirmationOperation]: emailConfirmation({ path: '/account/email-confirmation', token: tasselliLinkToken, answer: ['calls'] }), ...emailConfirmationCode() },
+    entries: {
+      [emailConfirmationOperation]: emailConfirmation({ path: '/account/email-confirmation', token: tasselliLinkToken, answer: ['calls'] }),
+      ...emailConfirmationCode(),
+      // Apple answers with a cross-site form_post, which SvelteKit admits only from csrf.trustedOrigins.
+      '/oidc/apple/begin': oidcBegin({ provider: 'apple', path: '/auth/oidc/apple/begin' }),
+    },
   }),
+  oidc: { returnPath: '/sign-in/oidc' },
 });
 
 // The signed-in email confirmation by code, without JavaScript: the page's load and form actions.

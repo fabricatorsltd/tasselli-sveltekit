@@ -48,26 +48,27 @@ internal sealed class StubIdentityProvider
             authorization.GetLeftPart(UriPartial.Path) != Issuer + "/authorize"
             || query["client_id"] != ClientId
             || query["response_type"] != "code"
-            || query["code_challenge_method"] != "S256"
+            // Apple's profile answers by form_post and sends no PKCE challenge; every other one sends S256.
+            || (query.GetValueOrDefault("response_mode") == "form_post" ? query.ContainsKey("code_challenge") : query.GetValueOrDefault("code_challenge_method") != "S256")
         )
         {
             throw new InvalidOperationException("Not an authorization request of this client.");
         }
         string code = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
-        _codes[code] = new(query["nonce"].ToString(), query["code_challenge"].ToString(), query["redirect_uri"].ToString(), Interlocked.Exchange(ref _nextSubject, null) ?? ExternalSubject);
+        _codes[code] = new(query["nonce"].ToString(), query.GetValueOrDefault("code_challenge").ToString(), query["redirect_uri"].ToString(), Interlocked.Exchange(ref _nextSubject, null) ?? ExternalSubject);
         return code;
     }
 
     private HttpResponseMessage Token(Dictionary<string, Microsoft.Extensions.Primitives.StringValues> form)
     {
-        string verifier = form["code_verifier"].ToString();
+        string verifier = form.GetValueOrDefault("code_verifier").ToString();
         if (
             !_codes.TryRemove(form["code"].ToString(), out IssuedCode? code)
             || form["grant_type"] != "authorization_code"
             || form["client_id"] != ClientId
             || form["client_secret"] != ClientSecret
             || form["redirect_uri"] != code.RedirectUri
-            || Base64UrlEncoder.Encode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier))) != code.Challenge
+            || (code.Challenge.Length == 0 ? verifier.Length != 0 : Base64UrlEncoder.Encode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier))) != code.Challenge)
         )
         {
             return new(HttpStatusCode.BadRequest) { Content = JsonContent.Create(new { error = "invalid_grant" }) };
@@ -154,6 +155,11 @@ internal static class ContractOidc
     public static OidcProvider MicrosoftProvider(string publicOrigin) =>
         new("stub-ms", OidcProviderProfile.Microsoft, StubIdentityProvider.ClientId, new Uri(publicOrigin), MicrosoftTenant);
 
+    // Apple's profile: a cross-site form_post callback and no PKCE. The synthetic provider stands in for Apple's
+    // authority as it does for Google's.
+    public static OidcProvider AppleProvider(string publicOrigin) =>
+        new("stub-apple", OidcProviderProfile.Apple, StubIdentityProvider.ClientId, new Uri(publicOrigin));
+
     public static void AddServices(IServiceCollection services, OidcProvider[] providers, StubIdentityProvider idp, AuthenticationSubject subject)
     {
         services.AddSingleton<IOidcLoginIntentStore, ContractIntents>();
@@ -216,11 +222,11 @@ internal sealed class ContractSecrets : IOidcClientSecretSource
 internal sealed class ContractLinks(AuthenticationSubject subject) : ILoginProviderLinks
 {
     public Task<ImmutableArray<string>> ListLinkedProvidersAsync(AuthenticationSubject value, CancellationToken cancellationToken) =>
-        Task.FromResult<ImmutableArray<string>>(value == subject ? ["stub", "stub-ms"] : []);
+        Task.FromResult<ImmutableArray<string>>(value == subject ? ["stub", "stub-ms", "stub-apple"] : []);
 
     public Task<AccountResolution?> ResolveAsync(OidcExternalIdentity identity, CancellationToken cancellationToken) =>
         Task.FromResult<AccountResolution?>(
-            identity.ProviderId is "stub" or "stub-ms" && identity.Subject == StubIdentityProvider.ExternalSubject
+            identity.ProviderId is "stub" or "stub-ms" or "stub-apple" && identity.Subject == StubIdentityProvider.ExternalSubject
                 ? new(subject, AccountResolutionStatus.Active)
                 : null
         );

@@ -66,13 +66,26 @@ function session(request: Request, path: string): Response | Promise<Response> |
 
 let confirmations = 0;
 
+// The product's Apple begin and Tasselli's form_post callback: the callback answers a local redirect only for the form
+// the provider posted, so the smoke test can tell the post reached the backend intact.
+function oidc(request: Request, path: string, body: string): Response | undefined {
+  if (path === '/auth/oidc/apple/begin' && request.method === 'POST') {
+    return new Response(null, { status: 302, headers: { location: 'https://appleid.apple.com/auth/authorize?client_id=app&response_mode=form_post&state=s1' } });
+  }
+  if (path === '/auth/oidc/callback/apple' && request.method === 'POST') {
+    const valid = request.headers.get('content-type') === 'application/x-www-form-urlencoded' && body === 'code=c1&state=s1';
+    return new Response(null, { status: 302, headers: { location: valid ? '/sign-in/oidc' : 'https://evil.example/' } });
+  }
+  return undefined;
+}
+
 export const fakeBackend: Send = () => ({
   origin: 'https://api.example',
   fetch: async (input, init) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
     if (request.headers.get('x-bff-secret') !== BFF_SECRET) return new Response(null, { status: 401 });
-    const answered = session(request, url.pathname);
+    const answered = session(request, url.pathname) ?? oidc(request, url.pathname, await request.clone().text());
     if (answered) return answered;
     // The product's confirmation route: counts every call, so the smoke test can tell a page GET never reached it.
     if (url.pathname === '/account/email-confirmation') return envelope({ calls: ++confirmations });

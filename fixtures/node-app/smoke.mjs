@@ -16,6 +16,7 @@ const valid = {
   FIXTURE_STATE_DIRECTORY: join(stateDirectory, 'contexts'),
   FIXTURE_STATE_KEY: 'k'.repeat(43),
   FIXTURE_SINGLE_NODE: 'true',
+  FIXTURE_PROVIDERS: 'apple',
 };
 
 function get(base, path, headers = {}, method = 'GET', body = undefined) {
@@ -119,7 +120,7 @@ await withServer(valid, async (base) => {
   assert.equal(state.headers['cache-control'], 'private, no-store');
   const contextCookie = (state.headers['set-cookie'] ?? []).find((line) => line.startsWith('__Host-app-context='));
   assert.match(contextCookie ?? '', /HttpOnly/i);
-  assert.match(contextCookie, /SameSite=None/i);
+  assert.match(contextCookie, /SameSite=Lax/i, 'no cross-site request carries the context');
   let cookie = contextCookie.split(';')[0];
   const write = (path, body, csrf) =>
     get(base, path, { cookie, origin: 'https://app.example', 'content-type': 'application/json', 'x-app-csrf': csrf, 'x-app-request-id': `smoke-${path.replace(/\W/g, '')}-0001`.padEnd(24, 'x') }, 'POST', JSON.stringify(body));
@@ -197,6 +198,38 @@ await withServer(valid, async (base) => {
   assert.deepEqual(confirmed.json().value, { calls: 1 }, 'the page GETs and the refused requests never reached the backend');
   const replayed = await confirm({ token: linkToken }, 'smoke-confirm-0000000001');
   assert.deepEqual(replayed.json().value, { calls: 1 }, 'a lost answer retried with its request id is replayed, not sent again');
+
+  // Apple's form_post: a cross-site POST that carries only the flow cookie (SameSite=None), never the Lax context
+  // cookie. SvelteKit admits it from Apple's origin (csrf.trustedOrigins) and refuses any other origin before the Kit.
+  const oidcState = await get(base, '/api/state');
+  const oidcCookie = (oidcState.headers['set-cookie'] ?? []).find((line) => line.startsWith('__Host-app-context=')).split(';')[0];
+  const begin = await get(base, '/api/oidc/apple/begin', { cookie: oidcCookie, origin: 'https://app.example', 'content-type': 'application/json', 'x-app-csrf': oidcState.json().csrf, 'x-app-request-id': 'smoke-oidc-apple-begin-01' }, 'POST', '{}');
+  assert.equal(begin.status, 200, begin.body);
+  assert.deepEqual(begin.json().value, { navigate: '/api/oidc/navigate' });
+  const flowLine = (begin.headers['set-cookie'] ?? []).find((line) => line.startsWith('__Host-app-context-oidc='));
+  assert.ok(flowLine, 'the begin sets the flow cookie');
+  const attributes = flowLine.split(';').slice(1).map((part) => part.trim().toLowerCase());
+  assert.deepEqual(attributes.sort(), ['httponly', 'max-age=300', 'path=/', 'samesite=none', 'secure']);
+  const flowCookie = flowLine.split(';')[0];
+  const navigate = await get(base, '/api/oidc/navigate', { cookie: oidcCookie });
+  assert.equal(navigate.status, 303);
+  assert.match(navigate.headers.location, /^https:\/\/appleid\.apple\.com\/auth\/authorize\?/);
+  const formPost = (origin, cookie = flowCookie) =>
+    get(base, '/auth/oidc/callback/apple', { cookie, ...(origin ? { origin } : {}), 'content-type': 'application/x-www-form-urlencoded' }, 'POST', 'code=c1&state=s1');
+  for (const origin of ['https://evil.example', 'null', undefined]) {
+    const forged = await formPost(origin);
+    assert.equal(forged.status, 403, `SvelteKit refuses a form post from ${origin}`);
+    assert.match(forged.body, /Cross-site POST form submissions are forbidden/);
+  }
+  const unknown = await formPost('https://appleid.apple.com', '');
+  assert.deepEqual([unknown.status, unknown.headers.location], [303, '/sign-in/oidc'], 'without the flow cookie the callback only redirects');
+  assert.equal(unknown.headers['set-cookie'], undefined, 'and creates nothing');
+  const posted = await formPost('https://appleid.apple.com');
+  assert.deepEqual([posted.status, posted.headers.location], [303, '/sign-in/oidc']);
+  assert.ok((posted.headers['set-cookie'] ?? []).some((line) => line.startsWith('__Host-app-context-oidc=;')), 'the finished flow drops its cookie');
+  const finished = await get(base, '/api/state', { cookie: oidcCookie });
+  assert.equal(finished.json().flowError, undefined, finished.body);
+  assert.deepEqual(finished.json().oidc, { provider: 'apple', purpose: 'login', outcome: 'completed' });
 
   const files = await readdir(valid.FIXTURE_STATE_DIRECTORY);
   assert.ok(files.includes('store.lock'), 'the file store holds its directory');

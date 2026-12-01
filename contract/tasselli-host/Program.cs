@@ -129,7 +129,8 @@ ContractEmailCodes.AddServices(services);
 var idp = new StubIdentityProvider(clock);
 OidcProvider provider = ContractOidc.Provider(publicOrigin);
 OidcProvider microsoftProvider = ContractOidc.MicrosoftProvider(publicOrigin);
-ContractOidc.AddServices(services, [provider, microsoftProvider], idp, subject);
+OidcProvider appleProvider = ContractOidc.AppleProvider(publicOrigin);
+ContractOidc.AddServices(services, [provider, microsoftProvider, appleProvider], idp, subject);
 var bridgeFlows = new ContractBridge(subject, signUps);
 services.AddSingleton(bridgeFlows);
 // The honeypot middleware's signals, kept in memory instead of the alert pipeline, so the test reads what the host
@@ -406,10 +407,11 @@ app.MapPost(
     }
 );
 
-// The product's OIDC begin routes, called by the BFF with the session's CSRF token: the Google-profile stub and the
-// Microsoft-profile stub, both answered by the synthetic identity provider.
+// The product's OIDC begin routes, called by the BFF with the session's CSRF token: the Google-, Microsoft- and
+// Apple-profile stubs, all answered by the synthetic identity provider.
 app.MapPost("/contract/oidc/begin", (HttpContext http, OidcLoginBridge bridge) => BeginAsync(http, bridge, provider));
 app.MapPost("/contract/oidc/microsoft/begin", (HttpContext http, OidcLoginBridge bridge) => BeginAsync(http, bridge, microsoftProvider));
+app.MapPost("/contract/oidc/apple/begin", (HttpContext http, OidcLoginBridge bridge) => BeginAsync(http, bridge, appleProvider));
 // Signed-in purposes, finished by the product's completion and reauthentication authority during the callback. The
 // stand-in binds the reauthentication to the main person, whom the test signs in through the provider.
 app.MapPost(
