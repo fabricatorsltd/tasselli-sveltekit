@@ -3163,7 +3163,7 @@ test('normalizeEmailCode strips the separators Tasselli strips, upper-cases, and
   assert.strictEqual(normalizeEmailCode('123 456', 'numeric'), '123456');
   assert.strictEqual(normalizeEmailCode(' 1\t2\u00A03.4_5-6 ', 'numeric'), '123456');
   assert.strictEqual(normalizeEmailCode('ab-c12 3', 'alphanumeric'), 'ABC123');
-  for (const [value, format] of [['ABC123', 'numeric'], ['12345', 'numeric'], ['\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16', 'numeric'], ['ABC12\u00C9', 'alphanumeric'], ['1'.repeat(33), 'numeric'], ['123/456', 'numeric']] as const) {
+  for (const [value, format] of [['ABC123', 'numeric'], ['12345', 'numeric'], ['\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16', 'numeric'], ['ABC12\u00C9', 'alphanumeric'], ['1'.repeat(33), 'numeric'], ['123/456', 'numeric'], ['\u0131bc123', 'alphanumeric'], ['abcd\uFB01', 'alphanumeric'], ['1234\uFB00', 'alphanumeric'], ['\u017F12345', 'alphanumeric']] as const) {
     assert.isUndefined(normalizeEmailCode(value, format), value);
   }
 });

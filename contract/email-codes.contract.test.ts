@@ -210,7 +210,7 @@ describe.runIf(mode === 'numeric' || mode === 'alphanumeric')(`email confirmatio
     const address = newAddress();
     await pending(address);
     const mail = await requestCode(b, address);
-    for (const code of ['12345', `${mail.code}7`, '１２３４５６', ...(mode === 'numeric' ? ['ABCDEF'] : [])]) {
+    for (const code of ['12345', `${mail.code}7`, '\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16', ...(mode === 'alphanumeric' ? ['\u0131bc123', 'abcd\uFB01'] : []), ...(mode === 'numeric' ? ['ABCDEF'] : [])]) {
       const refused = await b.op(operations.code, { code });
       assert.deepEqual([refused.status, refused.body.code], [400, 'Bff.InvalidInput'], code);
     }

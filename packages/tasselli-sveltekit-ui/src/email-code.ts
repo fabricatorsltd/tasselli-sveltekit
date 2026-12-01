@@ -8,11 +8,14 @@ export type EmailCodeFormat = 'numeric' | 'alphanumeric';
 export const emailCodeLength = 6;
 
 // The separators Tasselli strips from a typed code: space, tab, no-break space, hyphen, underscore and full stop.
-const separators = /[ \t ._-]/g;
+const separators = /[ \t\u00A0._-]/g;
+// Only a-z is upper-cased, as Tasselli does: a letter that Unicode case mapping turns into ASCII (the dotless i, the long
+// s, a ligature) stays what it is and is refused.
+const upperAscii = (value: string) => value.replace(/[a-z]/g, (letter) => letter.toUpperCase());
 
 /** The characters of `value` that can be part of a code of `format`, upper-cased, at most six; everything else dropped. */
 export function emailCodeCharacters(value: string, format: EmailCodeFormat): string {
-  const upper = value.toUpperCase();
+  const upper = upperAscii(value);
   return (format === 'numeric' ? upper.replace(/[^0-9]/g, '') : upper.replace(/[^A-Z0-9]/g, '')).slice(0, emailCodeLength);
 }
 
@@ -22,11 +25,11 @@ export function groupEmailCode(code: string): string {
 }
 
 /**
- * A typed code as Tasselli reads it: separators stripped and upper-cased, then exactly six characters of the format;
- * `undefined` for anything else, a full-width or non-Latin digit included.
+ * A typed code as Tasselli reads it: separators stripped and a-z upper-cased, then exactly six characters of the format;
+ * `undefined` for anything else, a full-width or non-Latin digit or a non-ASCII letter included.
  */
 export function normalizeEmailCode(value: string, format: EmailCodeFormat): string | undefined {
   if (value.length > 32) return undefined;
-  const code = value.replace(separators, '').toUpperCase();
+  const code = upperAscii(value.replace(separators, ''));
   return (format === 'numeric' ? /^[0-9]{6}$/ : /^[A-Z0-9]{6}$/).test(code) ? code : undefined;
 }

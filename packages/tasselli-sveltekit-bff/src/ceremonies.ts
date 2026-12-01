@@ -556,13 +556,14 @@ export interface EmailConfirmationRequested {
 const codeSeparators = /[ \t\u00A0._-]/g;
 
 /**
- * A typed confirmation code as Tasselli 0.30 reads it: separators stripped and upper-cased, then exactly six
+ * A typed confirmation code as Tasselli 0.30 reads it: separators stripped and a-z upper-cased, then exactly six
  * characters of the format (digits for `numeric`, A-Z and 0-9 for `alphanumeric`); `undefined` for anything else, a
- * full-width or non-Latin digit included.
+ * full-width or non-Latin digit and a non-ASCII letter included.
  */
 export function normalizeEmailCode(value: string, format: EmailCodeFormat): string | undefined {
   if (typeof value !== 'string' || value.length > 32) return undefined;
-  const code = value.replace(codeSeparators, '').toUpperCase();
+  // Only a-z is upper-cased, as Tasselli does: the dotless i, the long s or a ligature never become ASCII here.
+  const code = value.replace(codeSeparators, '').replace(/[a-z]/g, (letter) => letter.toUpperCase());
   return (format === 'numeric' ? /^[0-9]{6}$/ : /^[A-Z0-9]{6}$/).test(code) ? code : undefined;
 }
 
