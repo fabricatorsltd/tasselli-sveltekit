@@ -227,6 +227,62 @@ Behavior worth knowing:
   token is read; server rendering, and a browser without JavaScript, show the text and a `<noscript>` line
   (`kit.email_confirmation.no_script`) instead of a button that could not work.
 
+## EmailConfirmationCode
+
+The signed-in person confirms their email address with a code from the mail (Tasselli 0.30, Code mode): they ask for
+a code, type it, and can ask for a new one after a cooldown. The flow, the BFF entries and what the product configures
+are in [confirm an email address by code](email-confirmation-code.md).
+
+```svelte
+<script lang="ts">
+  import { invalidateAll } from '$app/navigation';
+  import EmailConfirmationCode from '@tasselli/sveltekit-ui/EmailConfirmationCode.svelte';
+  let { data, form } = $props(); // data.email from emailConfirmationForm's load
+</script>
+
+<EmailConfirmationCode page={data.email} form={form?.step ? form : null} onConfirmed={() => invalidateAll()} />
+```
+
+| Prop | Default | Purpose |
+| --- | --- | --- |
+| `client` | the provider's | The BFF client. |
+| `operations` | `/email-confirmation/request`, `/resend`, `/code` | The operations of the product's `emailConfirmationCode` entries. |
+| `page` | none | `emailConfirmationForm`'s `load` answer: the hidden `csrf` and `requestId` fields of the forms, and the confirmation in progress, so a reload shows the code step again. Without it the forms need JavaScript. |
+| `form` | `null` | SvelteKit's `form` after a post without JavaScript; its outcome is shown as the client's would be. |
+| `actions` | `?/request`, `?/code` | The form actions the forms post to without JavaScript. |
+| `title` | `kit.email_code.title` | The heading. |
+| `headingLevel` | `2` | The level of the heading. |
+| `onConfirmed(value)` | none | Called once confirmed, with `{ confirmed, address }`, or nothing for a confirmation already used. |
+| `header`, `footer` | none | Snippets; both get `{ outcome, busy }`, `outcome` being `start`, `code`, `link`, `confirmed`, `spent` or `unknown`. |
+
+Behavior worth knowing:
+
+- The code goes in one `EmailCodeInput`, not six boxes: `autocomplete="one-time-code"`, `inputmode="numeric"` for
+  Numeric and `inputmode="text"` with `autocapitalize="characters"` for Alphanumeric, `spellcheck="false"`, and
+  `maxlength="7"` (six characters and the space). Typing keeps only the characters of the format and shows them as
+  `123 456`; a pasted code loses its spaces, hyphens, underscores and full stops and is upper-cased.
+- The format comes from the BFF's answer to the request (`codeFormat`), never from the product's markup.
+- A code that is not six characters of the format reads `kit.email_code.invalid_numeric` or `_alphanumeric` at the
+  input and is not sent. 400 `Authentication.EmailConfirmationWrongCode` reads `kit.email_code.wrong` at the input,
+  which keeps the code for another try. `Authentication.EmailConfirmationExhausted` reads `kit.email_code.exhausted`;
+  `Authentication.EmailConfirmationExpired`, `Authentication.InvalidProof` and `Bff.ChallengeExpired` read
+  `kit.email_code.spent`. Both end the code step (outcome `spent`) and leave the button for a new code.
+  409 `Authentication.EmailConfirmationUsed` reads as confirmed. 409 `Bff.OutcomeUnknown` and
+  `Bff.ResponseInterrupted` read `kit.email_code.unknown`: the code is not sent again.
+- The resend button waits for the answer's `resendAt`, its label counting down (`kit.email_code.resend_wait`); a 429
+  (`Bff.ResendTooSoon` or the backend's) restarts the wait from `Retry-After` and reads `kit.email_code.too_soon`.
+- No text says that a mail was sent: the backend answers a request alike whether one went out or not.
+- Without JavaScript both steps are plain forms posting to the page's form actions, with the token and a request id
+  from `page`; a resubmitted form repeats its request id and gets its first answer back. Without JavaScript the
+  resend wait is the BFF's 429, not a countdown.
+- A press while a request runs is ignored (`aria-disabled`, focus kept). After the request the code input takes focus,
+  and once the code step ends the heading does.
+
+`EmailCodeInput` (`@tasselli/sveltekit-ui/EmailCodeInput.svelte`) is the input alone, for a product
+that builds its own screen: `label`, `format` (`numeric` by default), bindable `value` (as shown, grouped), `name`
+(`code`), `hint`, `error` (announced politely, sets `aria-invalid`) and `oncode(code)`, called with the characters
+typed so far.
+
 ## LinkPassword
 
 The page an emailed password link opens: Tasselli's password reset by default, or a registration finished with a
@@ -709,6 +765,25 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.email_confirmation.missing` | This page needs the link from your email. Open the link from the email again, or ask for a new one. | `EmailConfirmation`: no token in the address |
 | `kit.email_confirmation.unknown` | We could not tell whether your address was confirmed. Try signing in; if that does not work, ask for a new email. | `EmailConfirmation`: `Bff.OutcomeUnknown`, `Bff.ResponseInterrupted` |
 | `kit.email_confirmation.no_script` | This page needs JavaScript to confirm your address. Turn it on and open the link from the email again. | `EmailConfirmation`, in `<noscript>` |
+| `kit.email_code.title` | Confirm your email address | `EmailConfirmationCode`, unless `title` is given |
+| `kit.email_code.intro` | Ask for a code by email to confirm that this address is yours. | `EmailConfirmationCode`: before a request |
+| `kit.email_code.request` | Email me a code | `EmailConfirmationCode`: the first request |
+| `kit.email_code.label` | Confirmation code | `EmailConfirmationCode`: the code input |
+| `kit.email_code.hint_numeric` | Enter the 6-digit code from the email. It can take a few minutes to arrive. | `EmailConfirmationCode`: Numeric |
+| `kit.email_code.hint_alphanumeric` | Enter the 6-character code from the email, letters and digits. It can take a few minutes to arrive. | `EmailConfirmationCode`: Alphanumeric |
+| `kit.email_code.submit` | Confirm | `EmailConfirmationCode` |
+| `kit.email_code.resend` | Send a new code | `EmailConfirmationCode`: Code mode |
+| `kit.email_code.resend_wait` | Send a new code ({seconds} s) | `EmailConfirmationCode`: while the resend waits |
+| `kit.email_code.link` | Open the link in the email to confirm your address. It can take a few minutes to arrive. | `EmailConfirmationCode`: Link mode |
+| `kit.email_code.resend_link` | Send a new email | `EmailConfirmationCode`: Link mode |
+| `kit.email_code.confirmed` | Your email address is confirmed. | `EmailConfirmationCode`; also `Authentication.EmailConfirmationUsed` |
+| `kit.email_code.wrong` | That code is not right. Check it and try again. | `EmailConfirmationCode`: `Authentication.EmailConfirmationWrongCode` |
+| `kit.email_code.exhausted` | Too many wrong codes. Ask for a new code. | `EmailConfirmationCode`: `Authentication.EmailConfirmationExhausted` |
+| `kit.email_code.spent` | This code does not work any more. Ask for a new code. | `EmailConfirmationCode`: `Authentication.EmailConfirmationExpired`, `Authentication.InvalidProof`, `Bff.ChallengeExpired` |
+| `kit.email_code.invalid_numeric` | Enter the 6 digits of the code. | `EmailConfirmationCode`: Numeric, a malformed code or `Bff.InvalidInput` |
+| `kit.email_code.invalid_alphanumeric` | Enter the 6 letters and digits of the code. | `EmailConfirmationCode`: Alphanumeric, a malformed code or `Bff.InvalidInput` |
+| `kit.email_code.too_soon` | Wait a moment before asking for a new code. | `EmailConfirmationCode`: `Bff.ResendTooSoon`, 429 |
+| `kit.email_code.unknown` | We could not tell whether your address was confirmed. Reload the page to see where things stand. | `EmailConfirmationCode`: `Bff.OutcomeUnknown`, `Bff.ResponseInterrupted` |
 | `kit.link_password.title` | Choose a new password | `LinkPassword`, unless `title` is given |
 | `kit.link_password.text` | Choose the password you will sign in with. | `LinkPassword` |
 | `kit.link_password.submit` | Save password | `LinkPassword` |

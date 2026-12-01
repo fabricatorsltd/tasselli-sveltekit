@@ -3,6 +3,7 @@ import type { HTMLInputAttributes } from 'svelte/elements';
 import type { Toaster } from './toast.js';
 import type { QrRenderer, UiConfig } from './context.js';
 import type { CeremonyAuthState, CeremonyClient } from './ceremony.js';
+import type { EmailCodeFormat } from './email-code.js';
 
 export interface UiProviderProps extends UiConfig {
   children: Snippet;
@@ -358,5 +359,86 @@ export interface SecurityPanelProps {
   actions?: Snippet<[SecurityActionsContext]>;
   /** Content after the last section, for example a product's own security rows. */
   extra?: Snippet;
+  class?: string;
+}
+
+export type { EmailCodeFormat };
+
+export interface EmailCodeInputProps extends Omit<HTMLInputAttributes, 'value' | 'class' | 'children' | 'id' | 'name' | 'type' | 'maxlength' | 'autocomplete' | 'inputmode' | 'oninput' | 'onpaste'> {
+  label: string;
+  /** Six digits (`numeric`, the default) or six characters of A-Z and 0-9 (`alphanumeric`): sets the keyboard and what typing keeps. */
+  format?: EmailCodeFormat;
+  /** The value as shown, grouped `123 456`. Bindable. */
+  value?: string;
+  /** The form field name. Default `code`. */
+  name?: string;
+  hint?: string;
+  /** The message of a failed check. It is announced politely when it appears and marks the input invalid. */
+  error?: string;
+  /** Called on every change with the code characters typed so far, without the grouping space. */
+  oncode?: (code: string) => void;
+  class?: string;
+}
+
+/** A confirmation request as the BFF answers it (`EmailConfirmationRequested` of the BFF package): never the challenge id. */
+export interface EmailCodeConfirmation {
+  mode: 'link' | 'code';
+  codeFormat?: EmailCodeFormat;
+  expiresAt: string;
+  resendAt: string;
+}
+
+/** What `emailConfirmationForm`'s `load` gives the page (the BFF package's `EmailConfirmationFormPage`). */
+export interface EmailCodeFormPage {
+  csrf: string;
+  requestIds: { request: string; code: string };
+  confirmation: EmailCodeConfirmation | null;
+}
+
+/** What an action of `emailConfirmationForm` answers (SvelteKit's `form`; the BFF package's `EmailConfirmationFormResult`). */
+export interface EmailCodeFormResult {
+  step: 'request' | 'code';
+  value?: unknown;
+  error?: { code: string; status: number; retryAfterSeconds?: number };
+}
+
+/**
+ * Where an `EmailConfirmationCode` stands: nothing asked for yet (`start`), a code to type (`code`), a link to open
+ * (`link`), `confirmed`, a challenge that can no longer confirm (`spent`: ask for a new code), or `unknown` when the
+ * BFF cannot say whether an earlier send confirmed the address.
+ */
+export type EmailConfirmationCodeOutcome = 'start' | 'code' | 'link' | 'confirmed' | 'spent' | 'unknown';
+
+/** What the `header` and `footer` snippets of `EmailConfirmationCode` are given. */
+export interface EmailConfirmationCodeContext {
+  outcome: EmailConfirmationCodeOutcome;
+  /** A request is running. */
+  busy: boolean;
+}
+
+export interface EmailConfirmationCodeProps {
+  /** The BFF client. Default: the provider's `client`. */
+  client?: CeremonyClient;
+  /** The operations of the product's `emailConfirmationCode` entries. Defaults to the Kit's paths. */
+  operations?: { request?: string; resend?: string; code?: string };
+  /**
+   * `emailConfirmationForm`'s `load` answer. It gives the forms their hidden token and request ids, so they work
+   * without JavaScript, and the confirmation in progress, so a reload shows the code step again.
+   */
+  page?: EmailCodeFormPage;
+  /** SvelteKit's `form` after a form action of `emailConfirmationForm` (a post without JavaScript). */
+  form?: EmailCodeFormResult | null;
+  /** The form actions. Default `?/request` and `?/code`. */
+  actions?: { request?: string; code?: string };
+  /** The heading. Default `kit.email_code.title`. */
+  title?: string;
+  /** The level of the heading, 1 to 6. Default 2. */
+  headingLevel?: 1 | 2 | 3 | 4 | 5 | 6;
+  /** Called once the backend confirmed the address, with the answer's `value` (`{ confirmed, address }`, or nothing for an already used one). */
+  onConfirmed?: (value: unknown) => void;
+  /** Content above the heading. */
+  header?: Snippet<[EmailConfirmationCodeContext]>;
+  /** Content below, for example a way back once confirmed. */
+  footer?: Snippet<[EmailConfirmationCodeContext]>;
   class?: string;
 }

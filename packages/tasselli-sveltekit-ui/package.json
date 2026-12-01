@@ -1,7 +1,7 @@
 {
   "name": "@tasselli/sveltekit-ui",
   "version": "0.2.1",
-  "description": "Customizable Svelte 5 primitives and ceremony screens for SvelteKit products on Tasselli: dialog, confirmation, field, table, toast, select, notice, step-up, sign-in, email confirmation, password link, security and accessibility panels.",
+  "description": "Customizable Svelte 5 primitives and ceremony screens for SvelteKit products on Tasselli: dialog, confirmation, field, table, toast, select, notice, step-up, sign-in, email confirmation by link or code, password link, security and accessibility panels.",
   "license": "MPL-2.0",
   "homepage": "https://tassel.li/",
   "type": "module",
@@ -148,6 +148,16 @@
       "svelte": "./dist/LinkPassword.svelte",
       "default": "./dist/LinkPassword.svelte"
     },
+    "./EmailCodeInput.svelte": {
+      "types": "./dist/EmailCodeInput.svelte.d.ts",
+      "svelte": "./dist/EmailCodeInput.svelte",
+      "default": "./dist/EmailCodeInput.svelte"
+    },
+    "./EmailConfirmationCode.svelte": {
+      "types": "./dist/EmailConfirmationCode.svelte.d.ts",
+      "svelte": "./dist/EmailConfirmationCode.svelte",
+      "default": "./dist/EmailConfirmationCode.svelte"
+    },
     "./package.json": "./package.json"
   },
   "fabricators": {
@@ -175,7 +185,9 @@
       "./AccessibilityPanel.svelte": "workers-safe",
       "./link": "workers-safe",
       "./EmailConfirmation.svelte": "workers-safe",
-      "./LinkPassword.svelte": "workers-safe"
+      "./LinkPassword.svelte": "workers-safe",
+      "./EmailCodeInput.svelte": "workers-safe",
+      "./EmailConfirmationCode.svelte": "workers-safe"
     }
   },
   "scripts": {

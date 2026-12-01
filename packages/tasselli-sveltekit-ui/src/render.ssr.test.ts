@@ -10,6 +10,7 @@ import AccessibilityPanel from './AccessibilityPanel.svelte';
 import AuthFlow from './AuthFlow.svelte';
 import Dialog from './Dialog.svelte';
 import EmailConfirmation from './EmailConfirmation.svelte';
+import EmailConfirmationCode from './EmailConfirmationCode.svelte';
 import Field from './Field.svelte';
 import LinkPassword from './LinkPassword.svelte';
 import Notice from './Notice.svelte';
@@ -134,5 +135,20 @@ describe('server rendering', () => {
   it('renders under a provider with the product copy', () => {
     const { body } = render(UiProvider, { props: { messages: { 'kit.dialog.close': 'Chiudi' }, children: createRawSnippet(() => ({ render: () => '<i></i>' })) } });
     expect(body).toContain('<i></i>');
+  });
+
+  it('renders EmailConfirmationCode as forms that post without JavaScript, with the token and request ids of the page', () => {
+    const page = { csrf: 'c'.repeat(43), requestIds: { request: 'r'.repeat(43), code: 'q'.repeat(43) }, confirmation: { mode: 'code' as const, codeFormat: 'numeric' as const, expiresAt: '2030-01-01T00:00:00Z', resendAt: '2030-01-01T00:00:00Z' } };
+    const { body } = render(EmailConfirmationCode, { props: { page } });
+    expect(body).toMatch(/<form[^>]*method="POST"[^>]*action="\?\/code"/);
+    expect(body).toMatch(/<form[^>]*method="POST"[^>]*action="\?\/request"/);
+    expect(body).toContain(`name="csrf" value="${page.csrf}"`);
+    expect(body).toContain(`name="requestId" value="${page.requestIds.code}"`);
+    expect(body).toContain(`name="requestId" value="${page.requestIds.request}"`);
+    expect(body).toMatch(/<input[^>]*name="code"[^>]*autocomplete="one-time-code"[^>]*inputmode="numeric"/);
+    expect(body).toMatch(/<button[^>]*type="submit"/);
+    const start = render(EmailConfirmationCode, { props: { page: { ...page, confirmation: null } } }).body;
+    expect(start).not.toContain('name="code"');
+    expect(start).toContain('Email me a code');
   });
 });
