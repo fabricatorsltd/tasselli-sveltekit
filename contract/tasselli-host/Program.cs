@@ -99,7 +99,12 @@ services.AddInteractiveSessions(options =>
 });
 services.AddAuthentication(InteractiveSessionDefaults.Scheme);
 services.AddAuthorization();
-services.AddTasselliSessionHttp(options => options.BrowserOrigins = [publicOrigin]);
+// The user agent a login sends is recorded, so the session list shows the browser the BFF forwards.
+services.AddTasselliSessionHttp(options =>
+{
+    options.BrowserOrigins = [publicOrigin];
+    options.CaptureUserAgent = true;
+});
 services.AddTasselliIdentity(options =>
 {
     options.ElevationLifetime = TimeSpan.FromMinutes(5);

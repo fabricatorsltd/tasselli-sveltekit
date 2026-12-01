@@ -237,9 +237,13 @@ const outcome = await session.establishSession(event, context, value);
   session, never naming the staff member) and `loginInformation` (`userAgent`, `deviceName`, `clientVersion`, or
   null). More than 100 entries, more than one `current`, a repeated id or a member of the wrong type answers 502
   `Bff.InvalidBackendResponse`; a login information value that is blank, too long for Tasselli or unprintable reads
-  as null instead. The login information is text the client supplied: show it as text, never as markup. Behind the
-  BFF the user agent Tasselli records for a browser session is the BFF's own, since the transport does not forward
-  the browser's. A host without the route answers 404 `Backend.RequestFailed`, which passes as it is.
+  as null instead. The login information is text the client supplied: show it as text, never as markup. The user
+  agent Tasselli records (with `CaptureUserAgent`) is the browser's: login completions and refresh forward it
+  (`forwardUserAgent` of the transport). A host without the route answers 404 `Backend.RequestFailed`, which passes
+  as it is.
+- Login completions (`completeSession` and the login steps of `/ceremonies`) and `refresh` send the browser's
+  `User-Agent`, cleaned by `forwardedUserAgent` (printable ASCII, at most 512 characters), so the session records the
+  person's device. No other call sends it.
 - `revokeSession(event, context, sessionId)` ends one session by its id. The current session (the state's
   `session.id`) signs out as `signOut` does, through `logout`, since Tasselli's revoke route never clears this
   browser's credentials, and answers `{ signedOut: true }`; any other session is revoked upstream and answers

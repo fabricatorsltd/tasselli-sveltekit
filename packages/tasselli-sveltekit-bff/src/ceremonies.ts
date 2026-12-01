@@ -1502,10 +1502,12 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   async function call(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, path: string, body: unknown, onError?: UpstreamOptions['onError'], idempotencyKey?: string): Promise<UpstreamResult> {
     const method = value.method as HttpMethod;
     const sent = method === 'DELETE' || method === 'GET' ? undefined : body;
+    // A step that may sign in sends the browser's user agent, so the session records the person's device.
+    const signsIn = value.kind === 'login' || value.kind === 'oidc-resume';
     if (value.access === 'anonymous') {
       if (method === 'GET') return session.upstream(event, context, path);
       await session.ensureBinding(event, context);
-      return session.upstream(event, context, path, { method, body: sent, onError, ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}) });
+      return session.upstream(event, context, path, { method, body: sent, onError, ...(signsIn ? { forwardUserAgent: true } : {}), ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}) });
     }
     if (value.stepUp) return elevation.stepUpWrite(event, context, path, sent, { method: method as Exclude<HttpMethod, 'GET'>, fresh: true, ...(value.keepInvalidProof === true ? { keepInvalidProof: true } : {}) });
     if (method === 'GET') return session.call(event, context, path);

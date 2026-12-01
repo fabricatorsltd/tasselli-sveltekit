@@ -98,6 +98,10 @@ breaking minor release carries a migration note.
   table gains the read `/sessions` and `/session/revoke` (`{ sessionId }`, kind `revoke-session`); `SessionPaths`
   gains the optional `sessions` and `revokeSession`, which `sealedContext` owns. A 0.29 host answers the read with 404
   `Backend.RequestFailed`.
+- `/transport`, `/session`, `/ceremonies` (additive): `forwardUserAgent: true` on an upstream call sends the browser's
+  `User-Agent`, cleaned by the new `forwardedUserAgent` (printable ASCII, trimmed, at most `maxForwardedUserAgent`
+  512 characters, never logged). Login completions and refresh set it, so Tasselli (with `CaptureUserAgent`) records
+  the person's browser for the session instead of the BFF's runtime.
 - `@tasselli/sveltekit-ui`: `SecurityPanel` lists the live sessions (`GET <apiBase>/sessions`) in its sessions section,
   this device first and marked, a staff session marked as support access, with a sign out per row behind a
   confirmation (`/session/revoke`; another session through step-up, this device signs out and calls `onSignedOut`).

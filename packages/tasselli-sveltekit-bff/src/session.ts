@@ -782,7 +782,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     await ensureBinding(event, context);
     context.refreshRetry ??= randomToken();
     await layer.checkpoint(event, context);
-    const result = await upstream<{ session?: { id?: unknown; userId?: unknown } }>(event, context, paths.refresh, { method: 'POST', body: { requestId: context.refreshRetry } });
+    const result = await upstream<{ session?: { id?: unknown; userId?: unknown } }>(event, context, paths.refresh, { method: 'POST', body: { requestId: context.refreshRetry }, forwardUserAgent: true });
     // The session already renewed: a missing token is only dropped, so the next call binds again.
     csrf.adopt(context, result.data, { required: false });
     delete context.refreshRetry;
@@ -900,7 +900,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     if (!retry || typeof retry.userId !== 'string' || typeof retry.proof !== 'string' || typeof retry.requestId !== 'string') throw new AppError('Bff.LoginExpired', 409);
     await ensureBinding(event, context);
     await layer.checkpoint(event, context);
-    const result = await upstream(event, context, paths.login, { method: 'POST', body: { userId: retry.userId, proof: retry.proof, requestId: retry.requestId } });
+    const result = await upstream(event, context, paths.login, { method: 'POST', body: { userId: retry.userId, proof: retry.proof, requestId: retry.requestId }, forwardUserAgent: true });
     csrf.adopt(context, result.data, { required: false });
     return signedIn(event, context, isObject(result.data) ? (grantUser(event, context, result.data) ?? retry.userId) : retry.userId);
   }

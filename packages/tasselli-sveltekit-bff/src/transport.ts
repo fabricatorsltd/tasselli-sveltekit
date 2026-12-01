@@ -95,12 +95,31 @@ export interface UpstreamOptions {
   /** Strategy headers (CSRF, step-up proof, cookies) set by Kit strategies; product code uses `extraHeaders`. */
   headers?: HeadersInit;
   /**
+   * Sends the browser's `User-Agent` as the backend request's own, so the session the call creates or renews records
+   * the person's device instead of the BFF's runtime. The value is the header only (see `forwardedUserAgent`); the Kit
+   * never logs it. The session functions set it on login completions and refresh.
+   */
+  forwardUserAgent?: boolean;
+  /**
    * Called by Kit strategies with the headers and status of every answer, a failure included, before its body is
    * read (Set-Cookie deletions arrive on error answers too). An AppError it throws fails the call as it is.
    */
   onResponse?: (headers: Headers, status: number) => void;
   /** Called by Kit strategies with the parsed JSON body of a failure answer (or null), before the AppError is thrown. */
   onError?: (data: unknown, status: number) => void;
+}
+
+/** The longest user agent forwarded: Tasselli refuses a login whose user agent is longer than 512 characters. */
+export const maxForwardedUserAgent = 512;
+
+/**
+ * The browser's `User-Agent` as the backend may receive it: printable ASCII only (control and other characters
+ * removed, which a header value could not carry anyway), trimmed, at most 512 characters, or undefined when nothing
+ * is left.
+ */
+export function forwardedUserAgent(headers: Headers): string | undefined {
+  const value = (headers.get('user-agent') ?? '').replace(/[^\x20-\x7e]/g, '').trim().slice(0, maxForwardedUserAgent).trim();
+  return value === '' ? undefined : value;
 }
 
 /** The request about to be sent, as `extraHeaders` sees it. */
@@ -304,6 +323,11 @@ export function createTransport(options: TransportOptions): Transport {
     for (const [name, value] of new Headers(options.extraHeaders?.(event, { method, path, query, route }) ?? undefined)) {
       if (kitOwned.has(name) || strategy.has(name) || forbiddenForProduct(name)) throw new TypeError(`extraHeaders cannot set the header "${name}".`);
       headers.set(name, value);
+    }
+    if (request.forwardUserAgent) {
+      const agent = forwardedUserAgent(event.request.headers);
+      if (agent === undefined) headers.delete('user-agent');
+      else headers.set('User-Agent', agent);
     }
 
     let target: Upstream;

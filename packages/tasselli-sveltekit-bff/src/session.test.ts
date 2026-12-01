@@ -78,7 +78,7 @@ function setup(routes: Record<string, Handler[]>, extra: Partial<SessionOptions<
   let id: string | undefined;
   const events: TestRequestEvent[] = [];
   const run = async <T>(action: (context: Ctx, event: TestRequestEvent) => Promise<T>): Promise<T> => {
-    const event = requestEvent({ url: 'https://app.example/api/x', cookies: id ? { '__Host-app-context': id } : {}, headers: { cookie: 'session=browser' } });
+    const event = requestEvent({ url: 'https://app.example/api/x', cookies: id ? { '__Host-app-context': id } : {}, headers: { cookie: 'session=browser', 'user-agent': 'Browser/2.0' } });
     events.push(event);
     try {
       return await layer.withContext(event, (context) => action(context, event));
@@ -270,7 +270,7 @@ test('a CSRF rejection on a write rebinds and retries once, never twice', async 
 });
 
 test('a read is never retried on a CSRF rejection, and a lapsed write is refreshed, not rebound', async () => {
-  const { session, run, calls } = setup({
+  const { session, run, calls, requests } = setup({
     'GET /orders': [tasselliSessionErrorResponse('Authentication.CsrfRejected')],
     'POST /orders': [tasselliSessionErrorResponse('Authentication.InvalidSession'), tasselliSessionResponse({ ok: true })],
     'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant({ csrfToken: 'csrf-r' }), { cookies: tasselliGrantCookies() })],
@@ -283,6 +283,7 @@ test('a read is never retried on a CSRF rejection, and a lapsed write is refresh
     assert.strictEqual(context.backendCsrf, 'csrf-r');
   });
   assert.deepEqual(calls(), ['GET /orders', 'POST /orders', 'POST /auth/session/browser/refresh', 'POST /orders']);
+  assert.deepEqual(requests.map((request) => request.headers.get('user-agent') === 'Browser/2.0'), [false, false, true, false], 'only the refresh carries the browser user agent');
 });
 
 test('authenticatedUpstream refreshes first when the access cookie is missing or about to expire', async () => {

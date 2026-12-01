@@ -207,13 +207,13 @@ function browser(options: { contextSameSite?: 'lax' | 'none'; origin?: string; r
   }
 
   let lastId = '';
-  async function op(path: string, body: unknown = {}, options: { requestId?: string } = {}) {
+  async function op(path: string, body: unknown = {}, options: { requestId?: string; headers?: Record<string, string> } = {}) {
     if (!csrf) await state();
     lastId = options.requestId ?? requestId();
     const response = await send(bff.operation(path), {
       method: 'POST',
       url: `${publicOrigin}/api${path}`,
-      headers: { origin: publicOrigin, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'x-app-csrf': csrf!, 'x-app-request-id': lastId },
+      headers: { origin: publicOrigin, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'x-app-csrf': csrf!, 'x-app-request-id': lastId, ...options.headers },
       body: JSON.stringify(body),
     });
     const json = await response.json();
@@ -1782,7 +1782,11 @@ test.runIf(listsSessions)('the session list names this browser first, revokes an
   const a = browser();
   const other = browser();
   const mine = (await a.signIn()).body.state.identity.session.id as string;
-  const theirs = (await other.signIn()).body.state.identity.session.id as string;
+  // The browser's user agent, with a control character the Kit strips, reaches the host on the login.
+  const agent = 'Mozilla/5.0 (X11; Linux x86_64) ContractBrowser/1.0';
+  const signedIn = await other.op('/login/password', { login, password }, { headers: { 'user-agent': `${agent}\u0007` } });
+  assert.equal(signedIn.status, 200, JSON.stringify(signedIn.body));
+  const theirs = signedIn.body.state.identity.session.id as string;
 
   const listed = await listSessions(a);
   assert.equal(listed.status, 200, JSON.stringify(listed.body));
@@ -1794,6 +1798,7 @@ test.runIf(listsSessions)('the session list names this browser first, revokes an
   assert.isFalse(entry!.current);
   assert.isFalse(entry!.impersonation);
   assert.equal(entry!.profile, 'browser');
+  assert.equal((entry!.loginInformation as { userAgent: string }).userAgent, agent, 'the session records the browser, not the BFF');
   assert.equal(sessions.filter((item) => item.current).length, 1);
   assert.sameMembers(Object.keys(entry!), ['id', 'profile', 'clientId', 'createdAt', 'lastRefreshedAt', 'absoluteExpiresAt', 'refreshExpiresAt', 'persistent', 'current', 'impersonation', 'loginInformation']);
   assert.notInclude(a.answers.filter((answer) => answer.path === '/auth/session/browser/sessions').at(-1)!.text, 'ipAddress', 'no address on the wire');

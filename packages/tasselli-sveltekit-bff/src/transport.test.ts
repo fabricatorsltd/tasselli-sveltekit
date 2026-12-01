@@ -1,7 +1,7 @@
 import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
 import { fakeSend, tasselliErrorResponse, tasselliSuccessResponse, requestEvent } from './testing.ts';
-import { AppError, createTransport, errorResponse, type RouteMatcher, type TransportOptions } from './transport.ts';
+import { AppError, createTransport, errorResponse, forwardedUserAgent, type RouteMatcher, type TransportOptions } from './transport.ts';
 import type { Trace } from './trace.ts';
 
 const config = defineBffConfig(() => ({
@@ -61,6 +61,23 @@ test('requests are built from scratch: provenance, trace and presentation header
   assert.match(headers.traceparent!, new RegExp(`^00-${trace.traceId}-[0-9a-f]{16}-01$`), 'the request trace, never the browser one');
   assert.strictEqual(headers['x-locale'], 'de', 'the chosen UI language');
   assert.strictEqual(headers['x-timezone'], 'Europe/Berlin', 'the resolved zone');
+});
+
+test('the browser user agent is forwarded only when asked, as printable ASCII of at most 512 characters', async () => {
+  const fake = fakeSend([tasselliSuccessResponse({}), tasselliSuccessResponse({}), tasselliSuccessResponse({}), tasselliSuccessResponse({})]);
+  const transport = createTransport({ config, send: fake.send, routes });
+  const browser = (agent: string) => requestEvent({ url: 'https://app.example/api/orders', headers: { 'user-agent': agent }, locals: { trace: { ...trace } } });
+  await transport.upstream(browser('Mozilla/5.0 Browser'), '/orders/0000abcd');
+  await transport.upstream(browser('Mozilla/5.0 Browser'), '/orders/0000abcd', { forwardUserAgent: true });
+  await transport.upstream(browser(`  Agent\u0007 \u00e9 ${'x'.repeat(600)}`), '/orders/0000abcd', { forwardUserAgent: true });
+  await transport.upstream(browser('\u0007'), '/orders/0000abcd', { forwardUserAgent: true, headers: { 'User-Agent': 'strategy' } });
+  const sent = fake.calls.map((request) => request.headers.get('user-agent'));
+  assert.notStrictEqual(sent[0], 'Mozilla/5.0 Browser', 'not forwarded unless asked');
+  assert.strictEqual(sent[1], 'Mozilla/5.0 Browser');
+  assert.strictEqual(sent[2], `Agent  ${'x'.repeat(505)}`);
+  assert.strictEqual(sent[2]!.length, 512);
+  assert.isNull(sent[3], 'nothing printable: no browser value, and none of another source');
+  assert.isUndefined(forwardedUserAgent(new Headers()));
 });
 
 test('without a chosen language no x-locale is sent; the zone falls back to the configured default', async () => {

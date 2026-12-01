@@ -203,6 +203,20 @@ test('a GET or another method is refused on a write, and a read accepts only GET
   assert.strictEqual((await op('/factors', {}, { method: 'POST' })).body.code, 'Bff.MethodNotAllowed');
 });
 
+test('a login step forwards the browser user agent and another write does not', async () => {
+  const { op, requests } = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/identity/login/browser/password': [signedInAnswer()],
+    'GET /auth/identity/state': [stateAnswer(), stateAnswer()],
+    'POST /auth/identity/login/browser/email-link': [tasselliSuccessResponse({}, { status: 202 })],
+  });
+  await op('/login/email-link', { login: 'ada@example.com' }, { headers: { 'user-agent': 'Browser/1.0' } });
+  await op('/login/password', { login: 'ada@example.com', password: 'correct horse' }, { headers: { 'user-agent': 'Browser/1.0' } });
+  const agent = (path: string) => requests.find((request) => new URL(request.url).pathname === path)!.headers.get('user-agent');
+  assert.notStrictEqual(agent('/auth/identity/login/browser/email-link'), 'Browser/1.0');
+  assert.strictEqual(agent('/auth/identity/login/browser/password'), 'Browser/1.0');
+});
+
 test('a password login binds, signs in, rotates the token and answers the state', async () => {
   const { op, calls, requests, csrf, state } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],
