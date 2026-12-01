@@ -3,6 +3,13 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## 0.3.1 (unreleased)
+
+- `@tasselli/sveltekit-ui`: `serializeCredential` (and so `createPasskey` and `getPasskey`) adds
+  `clientExtensionResults`, from `getClientExtensionResults()` or `{}`, when a credential's own `toJSON()` leaves it
+  out. A password manager that returns its own credential object (1Password) did that, and Tasselli refused the
+  passkey with `Authentication.InvalidProof`.
+
 ## 0.3.0 (2026-12-01)
 
 The Kit for Tasselli .NET 0.30.0: email confirmation by code, the session list, runtime providers on Tasselli's fixed

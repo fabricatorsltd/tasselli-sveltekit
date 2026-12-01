@@ -75,7 +75,7 @@ test('options that are not an object, or lack a challenge, are refused', () => {
 });
 
 test('a credential serializes through its own toJSON, else by hand for an assertion and an attestation', () => {
-  assert.deepEqual(serializeCredential({ toJSON: () => ({ id: 'a', type: 'public-key' }) } as unknown as Credential), { id: 'a', type: 'public-key' });
+  assert.deepEqual(serializeCredential({ toJSON: () => ({ id: 'a', type: 'public-key', clientExtensionResults: { credProps: { rk: true } } }) } as unknown as Credential), { id: 'a', type: 'public-key', clientExtensionResults: { credProps: { rk: true } } });
   const assertion = serializeCredential({
     id: 'abc',
     rawId: bytes(1),
@@ -94,10 +94,17 @@ test('a credential serializes through its own toJSON, else by hand for an assert
   assert.throws(() => serializeCredential(null), /No credential/);
 });
 
+test('a credential whose own toJSON leaves out the extension results gets them from the credential, else empty', () => {
+  const extensions = { credProps: { rk: true } };
+  const partial = serializeCredential({ toJSON: () => ({ id: 'a', type: 'public-key' }), getClientExtensionResults: () => extensions } as unknown as Credential);
+  assert.deepEqual(partial, { id: 'a', type: 'public-key', clientExtensionResults: extensions });
+  assert.deepEqual(serializeCredential({ toJSON: () => ({ id: 'a', clientExtensionResults: null }) } as unknown as Credential), { id: 'a', clientExtensionResults: {} });
+});
+
 test('getPasskey and createPasskey hand the decoded options to the browser and answer the JSON credential', async () => {
   const seen = stage({ credential: { toJSON: () => ({ id: 'cred' }) } });
-  assert.deepEqual(await getPasskey({ challenge: 'AQ' }), { id: 'cred' });
-  assert.deepEqual(await createPasskey({ challenge: 'AQ', user: { id: 'AQ' } }), { id: 'cred' });
+  assert.deepEqual(await getPasskey({ challenge: 'AQ' }), { id: 'cred', clientExtensionResults: {} });
+  assert.deepEqual(await createPasskey({ challenge: 'AQ', user: { id: 'AQ' } }), { id: 'cred', clientExtensionResults: {} });
   assert.equal(seen.length, 2);
 });
 

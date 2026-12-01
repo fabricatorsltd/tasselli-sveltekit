@@ -150,7 +150,7 @@ describe('step-up', () => {
     assert.deepEqual([...new Uint8Array(request.publicKey.challenge)], [1, 2, 3]);
     assert.equal(request.publicKey.rpId, 'app.example');
     const sent = bodies['POST /auth/identity/step-up/passkey/complete']![0];
-    assert.deepEqual(sent.credential, { id: 'cred', type: 'public-key', response: { clientDataJSON: 'x' } });
+    assert.deepEqual(sent.credential, { id: 'cred', type: 'public-key', response: { clientDataJSON: 'x' }, clientExtensionResults: {} });
     assert.equal(sent.challengeId, 'ch-1', 'the BFF adds the challenge it holds');
   });
 });

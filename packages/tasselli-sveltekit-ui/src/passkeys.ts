@@ -64,9 +64,13 @@ export function decodeRequestOptions(value: unknown): PublicKeyCredentialRequest
 /** The credential as the JSON object the BFF takes (at most 16 KB). */
 export function serializeCredential(credential: Credential | null): Json {
   if (!credential) throw new DOMException('No credential was returned.', 'NotAllowedError');
-  const json = (credential as { toJSON?: () => unknown }).toJSON;
-  if (typeof json === 'function') return object(json.call(credential), 'credential');
   const key = credential as PublicKeyCredential;
+  const json = (credential as { toJSON?: () => unknown }).toJSON;
+  if (typeof json === 'function') {
+    // A password manager's own credential (1Password) can leave clientExtensionResults out, which Tasselli refuses.
+    const own = object(json.call(credential), 'credential');
+    return own.clientExtensionResults == null ? { ...own, clientExtensionResults: key.getClientExtensionResults?.() ?? {} } : own;
+  }
   const response = key.response as AuthenticatorResponse & { attestationObject?: ArrayBuffer; authenticatorData?: ArrayBuffer; signature?: ArrayBuffer; userHandle?: ArrayBuffer | null; getTransports?: () => string[] };
   const out: Json = { clientDataJSON: toBase64Url(response.clientDataJSON) };
   if (response.attestationObject) {

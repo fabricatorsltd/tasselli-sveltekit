@@ -261,7 +261,7 @@ describe('AuthFlow: the second factor', () => {
     await user.click(screen.getByRole('button', { name: 'Use a passkey' }));
     await waitFor(() => expect(client.count('/login/second-factor/passkey/complete')).toBe(1));
     expect(get).toHaveBeenCalledTimes(1);
-    expect(client.calls.at(-1)!.body).toEqual({ credential: { id: 'cred' } });
+    expect(client.calls.at(-1)!.body).toEqual({ credential: { id: 'cred', clientExtensionResults: {} } });
   });
 
   it('offers the second step a browser cannot run only as what it can', async () => {
@@ -318,7 +318,7 @@ describe('AuthFlow: passkey login', () => {
     await waitFor(() => expect(client.count('/login/passkey/identifier/complete')).toBe(1));
     expect(client.calls.map((call) => [call.path, call.body])).toEqual([
       ['/login/passkey/identifier', { login: 'ada' }],
-      ['/login/passkey/identifier/complete', { credential: { id: 'cred' } }],
+      ['/login/passkey/identifier/complete', { credential: { id: 'cred', clientExtensionResults: {} } }],
     ]);
   });
 
@@ -331,7 +331,7 @@ describe('AuthFlow: passkey login', () => {
     await waitFor(() => expect(client.count('/login/passkey/complete')).toBe(1));
     expect(client.calls.map((call) => [call.path, call.body])).toEqual([
       ['/login/passkey', {}],
-      ['/login/passkey/complete', { credential: { id: 'cred' } }],
+      ['/login/passkey/complete', { credential: { id: 'cred', clientExtensionResults: {} } }],
     ]);
   });
 

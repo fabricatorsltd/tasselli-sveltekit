@@ -160,7 +160,7 @@ describe('StepUpDialog', () => {
     await user.click(screen.getByRole('button', { name: 'Verify' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(get).toHaveBeenCalledTimes(1);
-    expect(client.calls.at(-1)).toEqual({ path: '/step-up/passkey/complete', body: { credential: { id: 'cred' } }, method: 'POST' });
+    expect(client.calls.at(-1)).toEqual({ path: '/step-up/passkey/complete', body: { credential: { id: 'cred', clientExtensionResults: {} } }, method: 'POST' });
   });
 
   it('says so when the browser cancels the passkey request', async () => {

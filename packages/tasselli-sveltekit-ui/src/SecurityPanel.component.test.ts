@@ -391,7 +391,7 @@ describe('SecurityPanel: passkey', () => {
     await begin(user);
     await waitFor(() => expect(statusText()).toBe('The passkey was added.'));
     expect(create).toHaveBeenCalledTimes(1);
-    expect(client.calls.at(-1)).toEqual({ path: '/factors/passkeys/enrollment/complete', body: { credential: { id: 'new-cred' }, name: 'Passkey' }, method: 'POST' });
+    expect(client.calls.at(-1)).toEqual({ path: '/factors/passkeys/enrollment/complete', body: { credential: { id: 'new-cred', clientExtensionResults: {} }, name: 'Passkey' }, method: 'POST' });
     expect(screen.getByText('Sign in again to use your new method when you sign in.')).toBeTruthy();
   });
 
