@@ -495,6 +495,10 @@
     const chars = Array.from(value);
     return chars.length > max ? `${chars.slice(0, max - 3).join('')}...` : value;
   };
+  // A device name may carry bidi format characters (Tasselli refuses only control characters): inside a sentence (a
+  // dialog title, an accessible name) it sits between FIRST STRONG ISOLATE and POP DIRECTORY ISOLATE, as `<bdi>` does
+  // in the row, so it cannot reorder the words around it.
+  const isolate = (text: string) => `${String.fromCodePoint(0x2068)}${text}${String.fromCodePoint(0x2069)}`;
   const sessionName = (entry: SecuritySession) =>
     clip(entry.loginInformation?.deviceName ?? ui.t(entry.profile === 'browser' ? 'kit.security.session_browser' : 'kit.security.session_app'), 60);
   const instantText = (instant: string) => {
@@ -675,18 +679,16 @@
     <section class="kit-security__section" aria-labelledby="{id}-sessions">
       <svelte:element this={Heading} id="{id}-sessions" bind:this={sessionsHeading} tabindex="-1" class="kit-security__title">{ui.t('kit.security.sessions_title')}</svelte:element>
       <p class="kit-security__text">{ui.t('kit.security.sessions_text')}</p>
-      {#if live === undefined}
-        <p class="kit-security__text">{ui.t('kit.security.sessions_loading')}</p>
-      {:else if live === 'failed'}
-        <p class="kit-security__text">{ui.t('kit.security.sessions_failed')}</p>
+      <!-- Mounted with the section, so a screen reader hears the list load, fail or come back empty. -->
+      <p class="kit-security__text kit-security__live" role="status">{live === undefined ? ui.t('kit.security.sessions_loading') : live === 'failed' ? ui.t('kit.security.sessions_failed') : live?.length === 0 ? ui.t('kit.security.sessions_none') : ''}</p>
+      {#if live === 'failed'}
         <Button small onclick={loadSessions}>{ui.t('kit.security.retry')}</Button>
-      {:else if live !== null && live.length === 0}
-        <p class="kit-security__text">{ui.t('kit.security.sessions_none')}</p>
-      {:else if live !== null}
+      {:else if live && live.length > 0}
         <ul class="kit-security__factors">
           {#each live as entry (entry.id)}
             {@const name = sessionName(entry)}
-            {@const named = entry.impersonation ? `${name} (${ui.t('kit.security.session_support')})` : name}
+            {@const isolated = isolate(name)}
+            {@const named = entry.impersonation ? `${isolated} (${ui.t('kit.security.session_support')})` : isolated}
             {@const created = instantText(entry.createdAt)}
             {@const agent = entry.loginInformation?.userAgent}
             <li class="kit-security__factor">
@@ -714,7 +716,7 @@
                 </ConfirmDialog>
               {:else}
                 <ConfirmDialog
-                  title={ui.t('kit.security.session_revoke_title', { name })}
+                  title={ui.t('kit.security.session_revoke_title', { name: isolated })}
                   description={ui.t('kit.security.session_revoke_text')}
                   confirmLabel={ui.t('kit.security.revoke_confirm')}
                   requiresStepUp
@@ -844,6 +846,14 @@
     flex-direction: column;
     min-width: 0;
     overflow-wrap: anywhere;
+  }
+  .kit-security__live:empty {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   .kit-security__marks {
     display: flex;

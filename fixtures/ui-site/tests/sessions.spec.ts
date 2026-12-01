@@ -46,7 +46,7 @@ test('lists the sessions with this device marked, a support session flagged and 
   await expect(rows.nth(1).getByText('Work phone', { exact: true })).toBeVisible();
   await expect(rows.nth(2)).toContainText('Support access');
   await expect(rows.nth(0).getByRole('button', { name: 'Sign out on this device' })).toBeVisible();
-  await expect(rows.nth(1).getByRole('button', { name: /^Sign out Work phone, signed in / })).toBeVisible();
+  await expect(rows.nth(1).getByRole('button', { name: /^Sign out \u2068Work phone\u2069, signed in / })).toBeVisible();
   await expect(region.getByRole('button', { name: 'Sign out other sessions' })).toBeVisible();
 });
 
@@ -70,8 +70,8 @@ test('signs out another session after a confirmation and a step-up, and reads th
     'POST /reauthentication/password': { body: { state: null } },
   });
   const region = page.getByRole('region', { name: 'Sessions' });
-  await region.getByRole('button', { name: /^Sign out Work phone/ }).click();
-  const confirm = page.getByRole('alertdialog', { name: 'Sign out Work phone?' });
+  await region.getByRole('button', { name: /^Sign out \u2068Work phone\u2069/ }).click();
+  const confirm = page.getByRole('alertdialog', { name: 'Sign out \u2068Work phone\u2069?' });
   await confirm.getByRole('button', { name: 'Sign out' }).click();
   const verify = page.getByRole('dialog', { name: 'Verify your identity' });
   await verify.getByLabel('Password').fill('right');

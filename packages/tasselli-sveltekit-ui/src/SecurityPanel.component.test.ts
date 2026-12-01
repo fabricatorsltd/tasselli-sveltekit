@@ -620,13 +620,36 @@ describe('SecurityPanel: sessions', () => {
     expect(within(phone!).getByText(`${'A'.repeat(87)}...`)).toBeTruthy();
     expect(within(support!).getByText('Support access')).toBeTruthy();
     expect(within(support!).queryByText('This device')).toBeNull();
-    expect(within(support!).getByRole('button', { name: `Sign out Web browser (Support access), signed in ${new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(Date.parse('2026-11-20T08:00:00Z'))}` })).toBeTruthy();
+    expect(within(support!).getByRole('button', { name: `Sign out \u2068Web browser\u2069 (Support access), signed in ${new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(Date.parse('2026-11-20T08:00:00Z'))}` })).toBeTruthy();
     const created = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(Date.parse('2026-11-20T08:00:00Z'));
     expect(within(phone!).getByText(new RegExp(`^Signed in ${created.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, last active`))).toBeTruthy();
     expect(within(mine!).getByRole('button', { name: 'Sign out on this device' })).toBeTruthy();
-    expect(within(phone!).getByRole('button', { name: `Sign out Work phone, signed in ${created}` })).toBeTruthy();
+    expect(within(phone!).getByRole('button', { name: `Sign out \u2068Work phone\u2069, signed in ${created}` })).toBeTruthy();
     expect(screen.getByText('Sessions in your other apps are not listed. Signing out other sessions ends them too.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Sign out other sessions' })).toBeTruthy();
+  });
+
+  it('isolates a device name with bidi controls in the dialog title and the accessible name', async () => {
+    const { user } = withSessions({ state: null, value: { sessions: [listed[0], live('s4', { loginInformation: { userAgent: null, deviceName: '\u202eenohp', clientVersion: null } })] } });
+    const region = await screen.findByRole('region', { name: 'Sessions' });
+    await waitFor(() => expect(rows(region)).toHaveLength(2));
+    const button = within(rows(region)[1]!).getByRole('button', { name: /^Sign out \u2068\u202eenohp\u2069, signed in / });
+    await user.click(button);
+    expect(within(screen.getByRole('alertdialog')).getByText('Sign out \u2068\u202eenohp\u2069?')).toBeTruthy();
+  });
+
+  it('says in a live region that the list is loading, failed or empty', async () => {
+    let finish: (value: unknown) => void = () => {};
+    const client = fakeClient({}, plain, { '/api/factors': { state: null, value: [] } });
+    const get = client.get.bind(client);
+    client.get = (async (path: string) => (path === '/api/sessions' ? new Promise<unknown>((resolve) => (finish = resolve)) : get(path))) as typeof client.get;
+    render(SecurityHost, { props: { config: { client } } });
+    const region = await screen.findByRole('region', { name: 'Sessions' });
+    const status = within(region).getByRole('status');
+    await waitFor(() => expect(status.textContent).toBe('Loading your sessions'));
+    finish({ state: null, value: { sessions: [] } });
+    await waitFor(() => expect(status.textContent).toBe('No session is listed.'));
+    expect(within(region).getByRole('status')).toBe(status);
   });
 
   it('formats the instants with the provider formatter', async () => {
@@ -663,9 +686,9 @@ describe('SecurityPanel: sessions', () => {
     );
     const region = await screen.findByRole('region', { name: 'Sessions' });
     await waitFor(() => expect(rows(region)).toHaveLength(3));
-    await user.click(within(rows(region)[1]!).getByRole('button', { name: /^Sign out Work phone/ }));
+    await user.click(within(rows(region)[1]!).getByRole('button', { name: /^Sign out \u2068Work phone\u2069/ }));
     const dialog = screen.getByRole('alertdialog');
-    expect(within(dialog).getByText('Sign out Work phone?')).toBeTruthy();
+    expect(within(dialog).getByText('Sign out \u2068Work phone\u2069?')).toBeTruthy();
     await user.click(within(dialog).getByRole('button', { name: 'Sign out' }));
     await waitFor(() => expect(statusText()).toBe('The session was signed out.'));
     expect(stepUp).toHaveBeenCalledTimes(1);
