@@ -85,7 +85,7 @@ function escape(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** The network a source counts under: an IPv4 address, or the /64 of an IPv6 address, as the host partitions it. */
+/** The network a source counts under: an IPv4 address, or the /64 of an IPv6 address, the same networks the host counts. */
 export function honeypotSource(address: string): string {
   const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(address);
   if (mapped) return mapped[1]!;
@@ -125,7 +125,9 @@ export function createHoneypotHandle(options: HoneypotOptions): Handle {
   });
 
   const sources = new Map<string, { start: number; count: number }>();
-  let inFlight = 0;
+  // A slot frees when its forward settles, or once it is past the timeout: a runtime that cancels the forward after the
+  // answer (Workers without waitUntil) may never settle it, and the handle must not stop forwarding for good.
+  const inFlight = new Set<{ start: number }>();
   let tokens = maxPerMinute;
   let refilled = Date.now();
 
@@ -143,8 +145,9 @@ export function createHoneypotHandle(options: HoneypotOptions): Handle {
 
   // Whether this hit may be forwarded; spends the source's and the global allowance when it may.
   function admit(source: string): boolean {
-    if (inFlight >= maxInFlight) return false;
     const now = Date.now();
+    for (const slot of inFlight) if (now - slot.start > timeoutMs + 1_000) inFlight.delete(slot);
+    if (inFlight.size >= maxInFlight) return false;
     tokens = Math.min(maxPerMinute, tokens + ((now - refilled) * maxPerMinute) / 60_000);
     refilled = now;
     if (tokens < 1) return false;
@@ -168,7 +171,8 @@ export function createHoneypotHandle(options: HoneypotOptions): Handle {
       return;
     }
     if (!admit(source)) return;
-    inFlight++;
+    const slot = { start: Date.now() };
+    inFlight.add(slot);
     let sent: Promise<unknown>;
     try {
       sent = transport.upstream(event, entry.forward, { method: 'GET' });
@@ -180,7 +184,7 @@ export function createHoneypotHandle(options: HoneypotOptions): Handle {
       () => undefined,
       () => undefined,
     ).finally(() => {
-      inFlight--;
+      inFlight.delete(slot);
     });
     try {
       options.waitUntil?.(done);

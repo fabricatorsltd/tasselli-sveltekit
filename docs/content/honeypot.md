@@ -19,7 +19,8 @@ import { config, send } from './lib/server/bff';
 export const handle = sequence(createHandle({ config }), createHoneypotHandle({ config, send, waitUntil }), productHandle);
 ```
 
-On Node, leave `waitUntil` out: the server keeps running after the answer.
+On Workers pass `waitUntil`: without it the runtime may cancel the forward once the answer is sent. On Node, leave it
+out: the server keeps running after the answer.
 
 ## What the host needs
 
@@ -59,7 +60,10 @@ compared case-insensitively after percent-decoding):
    never retried and never logged with the visitor's data.
 
 Sub-requests (`event.fetch` from a load) are never matched. Compose the handle after `createHandle`, which checks the
-host and the configuration and starts the trace that the forward continues.
+host and the configuration and starts the trace that the forward continues. A request `createHandle` answers itself
+never reaches the honeypot: a wrong host (421), an invalid configuration (503), or a locale redirect of the Paraglide
+middleware. With a Paraglide URL strategy that redirects unprefixed paths, exclude the decoy paths from it, or list
+the prefixed forms too.
 
 ## Client address
 

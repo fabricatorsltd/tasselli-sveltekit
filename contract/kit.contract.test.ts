@@ -1693,6 +1693,7 @@ test('decoy hits the BFF forwards reach the host honeypot under the platform add
   assert.deepEqual(recorded.map(({ rule, source }) => ({ rule, source })), [{ rule: 'honeypot.hits', source: 'ip:192.0.2.77' }], JSON.stringify(recorded));
 
   // Without the BFF secret the host keeps the socket peer: a client cannot name the address it is counted under.
+  // These hits cross the threshold for the loopback source and spend its network login budget: keep this test last.
   for (let hit = 0; hit < 3; hit++) {
     await fetch(`${backend}/.env`, { headers: { 'X-Bff-Client-IP': '192.0.2.88', 'X-Bff-Secret': 'not-the-secret' } });
   }

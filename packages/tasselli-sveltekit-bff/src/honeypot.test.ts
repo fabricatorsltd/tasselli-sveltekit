@@ -187,6 +187,18 @@ test('caps forwards per minute across sources and in flight', async () => {
   assert.lengthOf(inFlight.sent, 3, 'a finished forward frees its slot');
 });
 
+test('frees a slot whose forward never settles once it is past the timeout', async () => {
+  freeze();
+  const { sent, hit } = setup({ maxInFlight: 2, timeoutMs: 60_000 }, () => new Promise<Response>(() => undefined));
+  for (let n = 0; n < 3; n++) await hit('/.env', { clientAddress: `198.51.100.${n + 1}` });
+  await settle();
+  assert.lengthOf(sent, 2);
+  advance(61_001);
+  await hit('/.env', { clientAddress: '198.51.100.9' });
+  await settle();
+  assert.lengthOf(sent, 3);
+});
+
 test('evicts the least recently used source beyond maxTrackedSources', async () => {
   const { sent, hit } = setup({ perSource: { limit: 1, windowMs: 600_000 }, maxTrackedSources: 2 });
   await hit('/.env', { clientAddress: '198.51.100.1' });
