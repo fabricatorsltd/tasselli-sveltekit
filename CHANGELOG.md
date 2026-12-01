@@ -112,7 +112,8 @@ breaking minor release carries a migration note.
   existing buttons. New `formatInstant` on `UiProvider` and the panel (type `InstantFormatter`) formats the instants,
   for example with `formatInstant` of `@tasselli/sveltekit-presentation/time`; the default is the browser's `Intl`.
   New type `SecuritySession`; 16 new `kit.security.*` message keys (`sessions_*`, `session_*`).
-- `npm run test:contract` from 0.30 also covers the session list and revoke by id.
+- `npm run test:contract` from 0.30 also covers the session list, revoke by id, and revocation past the sign-in age
+  with one step-up proof in the header (a spent proof and an elevation window alone are refused).
 
 ## 0.2.1 (2026-11-30)
 

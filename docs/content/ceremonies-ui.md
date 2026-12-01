@@ -363,9 +363,9 @@ table:
 - Removing a factor and replacing the recovery codes send a held proof (`stepUp: 'proof'`).
 - Adding an authenticator app or a passkey asks at the begin (`stepUp: 'begin'`); the completion sends no proof.
 - Signing out one other session, the other sessions or every session sends a held proof in the step-up header. Tasselli
-  checks the age of the session's own sign-in for a revocation (ten minutes by default) and, in the 0.30 session list
-  build tested here, redeems no step-up proof on the session routes, so past that age the refusal stays after a
-  verification and the person signs in again. Right after a sign-in no step-up is asked. Their confirmations set
+  checks the age of the session's own sign-in for a revocation (ten minutes by default): right after a sign-in no
+  step-up is asked, and past that age Tasselli 0.30 takes one fresh proof per revocation (never an elevation window).
+  Tasselli 0.29 redeems none there, so the person signs in again. Their confirmations set
   `requiresStepUp`: a refusal goes to the step-up handler and the sign out runs once more. Signing out this device
   from its own row needs none.
 

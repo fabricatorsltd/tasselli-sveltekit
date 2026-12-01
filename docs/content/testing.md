@@ -172,6 +172,8 @@ TASSELLI_FEED=/tmp/tasselli-feed TASSELLI_VERSION=0.30.0-local.970a841 npm run t
 ```
 
 The tests read the version as `CONTRACT_TASSELLI_VERSION`. From 0.30 they list the sessions of two browsers of one
-person, revoke the other browser's session by id (and ask for a step-up past the revocation age), and revoke this
+person, revoke the other browser's session by id (and, past the revocation age, ask for a step-up, succeed with one
+proof in the header, refuse that proof spent and refuse an elevation window alone; the same for signing out the
+other sessions), and revoke this
 browser's own session, which signs out through `logout`; on 0.29 they check that the list read answers 404
 `Backend.RequestFailed` and the session stays.

@@ -414,10 +414,11 @@ proofs, `fresh` writes or ordinary upstream calls. The trusted pre-dispatch retr
 accepts an elevation window); `revokeAll` then forgets this session as `endSession` does.
 `revokeSession(event, context, sessionId, { returnView })` does the same for one other session and signs out the
 current one without a step-up, as `revokeSession` of the session functions does. Tasselli's revocation policy
-(`SessionRevocationPolicy`, by default a sign-in no older than ten minutes) reads the age of the session's own sign-in:
-the 0.30 session list build the contract test runs redeems no step-up proof on the session routes (0.29 has the same
-check, by reading its code), so past that age a revocation answers 409 `Bff.StepUpRequired` even after a
-verification, until the person signs in again.
+(`SessionRevocationPolicy`, by default a sign-in no older than ten minutes) reads the age of the session's own sign-in.
+Past that age Tasselli 0.30 accepts one fresh step-up proof in the header per revocation, and never an elevation
+window: the first revoke answers 409 `Bff.StepUpRequired`, the person verifies, and the revoke runs again with the
+proof (a spent proof answers 400 `Authentication.InvalidProof`, which reaches the browser as 409 `Bff.StepUpRequired`).
+Tasselli 0.29 redeems no proof on the session routes, so there a revocation past that age waits for a new sign-in.
 
 `holdProof(context, { proof, expiresAt }, event)` keeps a proof for at most `proofLifetimeMs` (60 seconds), with the
 binding it was issued under; pass `event` when a custom strategy's `binding` reads it. `elevate(event, context, proof)`
