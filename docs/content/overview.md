@@ -33,14 +33,14 @@ options and callbacks.
 
 ## Release and scope
 
-This documentation describes the **0.2.0** release. The table lists the available package subpaths. Version markers identify additions since 0.1.0; `unreleased` marks additions after 0.2.1.
+This documentation describes the **0.3.0** release. The table lists the available package subpaths. Version markers identify additions since 0.1.0.
 
 | Package | Subpaths in this release |
 | --- | --- |
 | `@tasselli/sveltekit-presentation` | `/time`, `/locale`, `/presentation`, `/accessibility`, `/prefs`, `/client`, `/scope` |
-| `@tasselli/sveltekit-bff` | the root entry (`createBff`), `/config`, `/config/node`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/context/file-store`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/links`, `/testing`; unreleased: `/honeypot` |
+| `@tasselli/sveltekit-bff` | the root entry (`createBff`), `/config`, `/config/node`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/context/file-store`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/links`, `/testing`; 0.3.0: `/context/durable-object`, `/honeypot` |
 | `@tasselli/sveltekit-seo` | `/policy`, `/robots`; 0.2.0: `/head`, `/schema`, `/sitemap`, `/llms`, `/vitals`, `/Seo.svelte` |
-| `@tasselli/sveltekit-ui` (new in 0.2.0) | `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/LinkPassword.svelte`, `/UiProvider.svelte`, `/context`, `/messages`, `/messages/en.json`, `/toast`, `/confirm`, `/focus`, `/ceremony`, `/passkeys`, `/stepup`, `/preferences`, `/link`, `/theme.css`; unreleased: `/messages/it`, `/messages/it.json` |
+| `@tasselli/sveltekit-ui` (new in 0.2.0) | `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/LinkPassword.svelte`, `/UiProvider.svelte`, `/context`, `/messages`, `/messages/en.json`, `/toast`, `/confirm`, `/focus`, `/ceremony`, `/passkeys`, `/stepup`, `/preferences`, `/link`, `/theme.css`; 0.3.0: `/EmailConfirmationCode.svelte`, `/EmailCodeInput.svelte`, `/messages/it`, `/messages/it.json` |
 | `@tasselli/sveltekit-tools` (dev dependency) | `requireMessages`, `checkCatalogs`, `checkCatalogDirectory`, `findUncataloguedText`, `hardenDevServer`, `acquireInstance`, the `tasselli-sveltekit-tools` CLI; 0.2.0: `/seo-checks`, `/seo-checks/playwright` |
 
 `@tasselli/sveltekit-ui` is complete in this release: the primitives and the ceremony screens (step-up dialog, sign-in flow, security and accessibility panels).

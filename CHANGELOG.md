@@ -3,7 +3,60 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
-## Unreleased
+## 0.3.0 (2026-12-01)
+
+The Kit for Tasselli .NET 0.30.0: email confirmation by code, the session list, runtime providers on Tasselli's fixed
+callback, Apple's form_post, a Workers context store and backend binding, the honeypot forward and an Italian catalog.
+
+### Breaking changes
+
+- `/context`: the context cookie is `SameSite=Lax` by default instead of `None`, so a cross-site request no
+  longer carries the session: an app page in a frame of another site reads anonymous state and its writes are
+  refused. The Kit's default headers already deny framing (`X-Frame-Options: DENY`), so this reaches only a product
+  that relaxed them. `createBff({ contextCookie: { sameSite: 'none' } })` (or `createContextLayer`) keeps a
+  cross-site framed app working; the cookie stays `Secure` and `HttpOnly`, but any site can then make the browser
+  send it, so use it only for such an app. Any other value throws `TypeError`. **Migration:** nothing to do for an
+  app that is not framed by another site. To restore the old behaviour, pass `contextCookie: { sameSite: 'none' }`.
+  A frame on the same site (one registrable domain) works with the default, and so does opening the app in a
+  top-level tab or window.
+- `/ceremonies`: a POST (form_post) callback needs an `Origin` of the flow's provider: `https://<host>` for
+  one of its `authorizeHosts`, or a `localProvider` origin. Any other origin, `null` or none reaches no backend and
+  opens no context, whatever SvelteKit's `trustedOrigins` admit; on the fixed callback, an origin of another provider
+  records `Bff.CsrfRejected` for the flow. 0.2.1 forwarded a form_post from any origin SvelteKit admitted.
+  **Migration:** list the host a provider posts its form_post from in that provider's `authorizeHosts` (`apple()`
+  already lists `appleid.apple.com`); otherwise its callback lands on `oidc.returnPath` with no sign-in. A host
+  listed there is also accepted for that provider's authorization URL.
+- `/config`, `/transport` (type break): `BffSettings.backendOrigin` is replaced by `backend`, and `BffStoreSettings` is
+  a union on `kind`, for the private binding and the shared store below. **Migration:** `backend` is
+  `{ kind: 'origin', origin }` or `{ kind: 'binding', binding, origin }`; read `settings.backend.origin` instead.
+  `BffStoreSettings` is `'file'` (with `directory` and `singleNode`) or `'shared'` (without them); check
+  `store.kind === 'file'` before reading `store.directory`. Configuration variables and existing values are unchanged.
+- `/ceremonies`, `/elevation` (type break): `CeremonyKind` gains `revoke-session` and `Elevation` gains the required
+  `revokeSession`, for the session list below. **Migration:** add a case for the kind to an exhaustive `switch`, and
+  the method to an own `Elevation` implementation or mock (the new `Session` members are optional).
+- `/ceremonies`: a table whose callbacks could not work now throws `TypeError` at construction: a provider with two
+  callbacks, two fixed callbacks, or two providers on one `{provider}` callback. **Migration:** none for a table that
+  worked in 0.2.1.
+- `/ceremonies`: an OIDC callback with no context cookie and no live flow cookie opens, creates and stores nothing and
+  answers a redirect to `oidc.returnPath`; 0.2.1 created a context that recorded `flowError`. **Migration:** none; a
+  login page shows no error after such a stale or forged callback.
+- `fabricators.tasselli` (BFF, presentation): every range ends before 0.31.0, with Tasselli .NET 0.30.x the verified
+  line. session, stepUp, trace and detection are `>=0.29.0 <0.31.0`, presentation `>=0.22.0 <0.31.0`, emailConfirmation
+  and sessionList `>=0.30.0 <0.31.0`, and the new runtimeLogin `>=0.30.0 <0.31.0` names Tasselli's runtime external
+  login on the fixed callback `/auth/external/callback`. On 0.29 a revocation past the sign-in age cannot be met with a
+  step-up proof, and the session list answers 404. **Migration:** run the Kit against Tasselli .NET 0.30.x (0.29.x keeps
+  the session, step-up, trace and honeypot concerns); the email codes, the session list and the runtime login need 0.30.
+
+### Behavior changes
+
+- `/ceremonies`, `/session`: login completions (password, second factor, passkey, email link, OIDC complete, the bridge
+  resume, the proof exchange) and refresh now send the browser's cleaned `User-Agent` to the backend; every other call
+  keeps the BFF's own. Audit and detection rules should not key on it.
+- `@tasselli/sveltekit-ui`: `SecurityPanel` with `sessions` (the default) reads `GET <apiBase>/sessions` once more on
+  mount and after "Sign out other sessions"; a 0.29 host or a table without the entry answers 404 and the panel shows
+  only its two buttons.
+
+### @tasselli/sveltekit-bff
 
 - `/ceremonies` (additive; `fabricators.tasselli.emailConfirmation` `>=0.30.0`): Tasselli 0.30 email confirmation by
   code. `emailConfirmationCode({ prefix?, resendAfterSeconds?, restrictions?, allow? })` answers the signed-in entries
@@ -16,17 +69,32 @@ breaking minor release carries a migration note.
   and `code` form actions that run the same operations without JavaScript. New types `EmailCodeFormat`,
   `EmailConfirmationRequested`, `EmailConfirmationFormPage`, `EmailConfirmationFormResult`; `CeremonyEntry` gains the
   optional `emailChallenge` and `resendAfterSeconds`.
-- `@tasselli/sveltekit-ui`: `/EmailConfirmationCode.svelte` (workers-safe) lets a signed-in person confirm an address
-  with a code mailed by Tasselli 0.30 (numeric or alphanumeric, from the BFF's answer): request, one code input, resend
-  after a cooldown, errors that never say whether a mail went out, and forms that post to `emailConfirmationForm`'s
-  actions without JavaScript. `/EmailCodeInput.svelte` (workers-safe) is one input with
-  `autocomplete="one-time-code"`, the keyboard of the format, `123 456` grouping and paste cleaning. New message keys
-  `kit.email_code.*`. See [confirm an email address by code](docs/content/email-confirmation-code.md).
-- `npm run test:contract` takes `TASSELLI_VERSION`, and `TASSELLI_SOURCE` (with `TASSELLI_SOURCE_REV` and a folder in
-  `TASSELLI_FEED`) to pack a local tasselli-dotnet commit first. From 0.30 the host maps the email confirmation routes
-  and `contract/email-codes.contract.test.ts` runs per mode (numeric, alphanumeric, link, restricted), each on a fresh
-  host; the default 0.29 run is unchanged. `fixtures/node-app` serves `/settings/email`, whose smoke test confirms a
-  code without JavaScript through real SvelteKit form actions.
+- `/ceremonies`: an OIDC flow sets a flow cookie, `<contextCookie>-oidc` (`__Host-`, `Path=/`, `Secure`, `HttpOnly`,
+  `SameSite=None`, `Max-Age=300`), the same under both context cookie settings. `oidcCallback` honours it only on a
+  form_post without the context cookie, for the live flow whose nonce it holds. Its value is sealed under a subkey of
+  `STATE_KEY` and never shows the context id. A successful callback or a cancel deletes it. A callback without its flow
+  reaches no backend. Without the context cookie and a live flow cookie it also opens, creates and stores nothing; under
+  a context cookie, a stale or foreign one included, it still records `flowError` there, as before. Apple's form_post is
+  covered against the Tasselli host and a real SvelteKit server with `csrf.trustedOrigins`. **Migration:** keep
+  `providers.origins` in `csrf.trustedOrigins` and `form-action`.
+- `/ceremonies`: `oidcBegin({ callbackPath })` and `ceremonyTable({ oidcCallbackPath })` accept a fixed backend
+  callback without `{provider}`, such as Tasselli's runtime external-login `/auth/external/callback`.
+  `oidcCallback()` without a provider serves it, by query or form_post, for the flow in progress. The table gains
+  `sharedCallbackPath`. A provider has one callback, and a table has at most one fixed callback.
+- `/session`, `/elevation`, `/ceremonies` (`fabricators.tasselli.sessionList`): the person's live sessions and revoke by
+  id. `session.listSessions(event, context)` reads `GET /auth/session/browser/sessions` and checks it with the new
+  `parseSessionList` and `sessionRevokePath` (types `SessionList`, `SessionListEntry`, `SessionLoginInformation`):
+  `{ sessions }`, this session first with `current: true`, at most 100, with `impersonation` and the login information
+  as display text. `session.revokeSession` and `elevation.revokeSession(event, context, sessionId)` end one session; the
+  current one signs out through `logout` (`{ signedOut: true }`), any other is revoked with a held proof in the step-up
+  header. A session id that is not a lowercase Guid answers 400 `Bff.InvalidInput`. The default table gains the read
+  `/sessions` and `/session/revoke` (`{ sessionId }`, kind `revoke-session`); `SessionPaths` gains the optional
+  `sessions` and `revokeSession`, which `sealedContext` owns. A 0.29 host answers the read with 404
+  `Backend.RequestFailed`.
+- `/transport`, `/session`, `/ceremonies` (additive): `forwardUserAgent: true` on an upstream call sends the browser's
+  `User-Agent`, cleaned by the new `forwardedUserAgent` (printable ASCII, trimmed, at most `maxForwardedUserAgent`
+  512 characters, never logged). Login completions and refresh set it, so Tasselli (with `CaptureUserAgent`) records
+  the person's browser for the session instead of the BFF's runtime.
 - `/context/durable-object` (new, Workers only): `durableObjectContextStore(namespace, { pruneAfterMs,
   maxRecordBytes })` and the `ContextStoreObject` Durable Object class, a context store every Worker instance shares.
   One object per browser id; writes and rotations compare the version under the object's input gate, a rotation
@@ -46,10 +114,6 @@ breaking minor release carries a migration note.
   `Bff.InvalidConfiguration` and never falls back to the global `fetch`.
 - `/transport`: a backend `Location` is matched against the configured backend origin only when one is set, so an
   external `Location` is kept on a binding-only backend.
-- **Migration:** `BffSettings.backendOrigin` is replaced by `backend`, `{ kind: 'origin', origin }` or
-  `{ kind: 'binding', binding, origin }`; read `settings.backend.origin` instead. `BffStoreSettings` is a union on
-  `kind` (`'file'` with `directory` and `singleNode`, `'shared'` without them); check `store.kind === 'file'` before
-  reading `store.directory`. Configuration variables and existing values are unchanged.
 - `/honeypot` (new): `createHoneypotHandle({ config, send, paths, waitUntil })` matches requests on decoy paths
   (`defaultHoneypotPaths`, the Tasselli defaults) and forwards each hit to the host's `UseTasselliHoneypots` as a
   `GET` of the configured entry through the transport, with the BFF secret and the client address from
@@ -58,53 +122,15 @@ breaking minor release carries a migration note.
   in flight (4). The host needs `UseBffClientIp` and `UseTasselliHoneypots` with `TrustedClientAddress = true` and the
   same path list (Tasselli 0.29 or later). A client address that is not one plain IP literal is never
   forwarded (`onSkip('address')`), so the host never counts a hit under the binding peer.
-- `/messages` (UI): an Italian translation of every `kit` key ships as `@tasselli/sveltekit-ui/messages/it.json` and
-  as `kitMessagesIt` from `/messages/it`. Pass it as the `messages` source of `UiProvider`, or copy it into the product's catalog.
-- `/context` (breaking): the context cookie is `SameSite=Lax` by default instead of `None`, so a cross-site request no
-  longer carries the session: an app page in a frame of another site reads anonymous state and its writes are
-  refused. The Kit's default headers already deny framing (`X-Frame-Options: DENY`), so this reaches only a product
-  that relaxed them. `createBff({ contextCookie: { sameSite: 'none' } })` (or `createContextLayer`) keeps a
-  cross-site framed app working; the cookie stays `Secure` and `HttpOnly`, but any site can then make the browser
-  send it, so use it only for such an app. Any other value throws `TypeError`. **Migration:** nothing to do for an
-  app that is not framed by another site. To restore the old behaviour, pass `contextCookie: { sameSite: 'none' }`.
-  A frame on the same site (one registrable domain) works with the default, and so does opening the app in a
-  top-level tab or window.
-- `/ceremonies`: an OIDC flow sets a flow cookie, `<contextCookie>-oidc` (`__Host-`, `Path=/`, `Secure`, `HttpOnly`,
-  `SameSite=None`, `Max-Age=300`), the same under both context cookie settings. `oidcCallback` honours it only on a
-  form_post without the context cookie, for the live flow whose nonce it holds. Its value is sealed under a subkey of
-  `STATE_KEY` and never shows the context id. A successful callback or a cancel deletes it. A callback without its flow reaches no backend. Without the context cookie and a
-  live flow cookie it also opens, creates and stores nothing; under a context cookie, a stale or foreign one
-  included, it still records `flowError` there, as before. Apple's form_post is covered against the Tasselli host and
-  a real SvelteKit server with `csrf.trustedOrigins`. **Migration:** keep `providers.origins` in `csrf.trustedOrigins`
-  and `form-action`.
-- `/ceremonies` (breaking): a POST (form_post) callback needs an `Origin` of the flow's provider: `https://<host>` for
-  one of its `authorizeHosts`, or a `localProvider` origin. Any other origin, `null` or none reaches no backend and
-  opens no context, whatever SvelteKit's `trustedOrigins` admit; on the fixed callback, an origin of another provider
-  records `Bff.CsrfRejected` for the flow. 0.2.1 forwarded a form_post from any origin SvelteKit admitted.
-  **Migration:** list the host a provider posts its form_post from in that provider's `authorizeHosts` (`apple()`
-  already lists `appleid.apple.com`); otherwise its callback lands on `oidc.returnPath` with no sign-in. A host
-  listed there is also accepted for that provider's authorization URL.
-- `/ceremonies`: `oidcBegin({ callbackPath })` and `ceremonyTable({ oidcCallbackPath })` accept a fixed backend
-  callback without `{provider}`, such as Tasselli's runtime external-login `/auth/external/callback`.
-  `oidcCallback()` without a provider serves it, by query or form_post, for the flow in progress. The table gains
-  `sharedCallbackPath`. A provider has one callback, and a table has at most one fixed callback.
-- `/session`, `/elevation`, `/ceremonies` (`fabricators.tasselli.sessionList` `>=0.30.0`; a type break for code that
-  implements `Elevation` or switches exhaustively over `CeremonyKind`): the person's live
-  sessions and revoke by id. `session.listSessions(event, context)` reads `GET /auth/session/browser/sessions` and
-  checks it with the new `parseSessionList` and `sessionRevokePath` (types `SessionList`, `SessionListEntry`, `SessionLoginInformation`):
-  `{ sessions }`, this session first with `current: true`, at most 100, with `impersonation` and the login
-  information as display text. `session.revokeSession` and `elevation.revokeSession(event, context, sessionId)` end
-  one session; the current one signs out through `logout` (`{ signedOut: true }`), any other is revoked with a held
-  proof in the step-up header. A session id that is not a lowercase Guid answers 400 `Bff.InvalidInput`. The default
-  table gains the read `/sessions` and `/session/revoke` (`{ sessionId }`, kind `revoke-session`); `SessionPaths`
-  gains the optional `sessions` and `revokeSession`, which `sealedContext` owns. A 0.29 host answers the read with 404
-  `Backend.RequestFailed`. **Migration:** `CeremonyKind` gains `revoke-session` and `Elevation` gains the required
-  `revokeSession`: add a case for the kind to an exhaustive `switch`, and the method to an own `Elevation`
-  implementation or mock (the `Session` members are optional).
-- `/transport`, `/session`, `/ceremonies` (additive): `forwardUserAgent: true` on an upstream call sends the browser's
-  `User-Agent`, cleaned by the new `forwardedUserAgent` (printable ASCII, trimmed, at most `maxForwardedUserAgent`
-  512 characters, never logged). Login completions and refresh set it, so Tasselli (with `CaptureUserAgent`) records
-  the person's browser for the session instead of the BFF's runtime.
+
+### @tasselli/sveltekit-ui
+
+- `@tasselli/sveltekit-ui`: `/EmailConfirmationCode.svelte` (workers-safe) lets a signed-in person confirm an address
+  with a code mailed by Tasselli 0.30 (numeric or alphanumeric, from the BFF's answer): request, one code input, resend
+  after a cooldown, errors that never say whether a mail went out, and forms that post to `emailConfirmationForm`'s
+  actions without JavaScript. `/EmailCodeInput.svelte` (workers-safe) is one input with
+  `autocomplete="one-time-code"`, the keyboard of the format, `123 456` grouping and paste cleaning. New message keys
+  `kit.email_code.*`. See [confirm an email address by code](docs/content/email-confirmation-code.md).
 - `@tasselli/sveltekit-ui`: `SecurityPanel` lists the live sessions (`GET <apiBase>/sessions`) in its sessions section,
   this device first and marked, a staff session marked as support access, with a sign out per row behind a
   confirmation (`/session/revoke`; another session through step-up, this device signs out and calls `onSignedOut`).
@@ -112,13 +138,20 @@ breaking minor release carries a migration note.
   existing buttons. New `formatInstant` on `UiProvider` and the panel (type `InstantFormatter`) formats the instants,
   for example with `formatInstant` of `@tasselli/sveltekit-presentation/time`; the default is the browser's `Intl`.
   New type `SecuritySession`; 16 new `kit.security.*` message keys (`sessions_*`, `session_*`).
-- `npm run test:contract` from 0.30 also covers the session list, revoke by id, and revocation past the sign-in age
-  with one step-up proof in the header (a spent proof and an elevation window alone are refused).
-- `fabricators.tasselli` (BFF, presentation): every range ends before 0.31.0, with 0.30.x the verified line.
-  session, stepUp, trace and detection are `>=0.29.0 <0.31.0`, presentation `>=0.22.0 <0.31.0`, emailConfirmation
-  and sessionList `>=0.30.0 <0.31.0`, and the new runtimeLogin `>=0.30.0 <0.31.0` names Tasselli's runtime external
-  login on the fixed callback `/auth/external/callback`. On 0.29 a revocation past the sign-in age cannot be met with
-  a step-up proof, and the session list answers 404.
+- `/messages` (UI): an Italian translation of every `kit` key ships as `@tasselli/sveltekit-ui/messages/it.json` and as
+  `kitMessagesIt` from `/messages/it`. Pass it as the `messages` source of `UiProvider`, or copy it into the product's
+  catalog.
+
+### Repository
+
+- `npm run test:contract` runs against Tasselli .NET 0.30.0 by default and takes `TASSELLI_VERSION` (CI also runs
+  0.29.1), and `TASSELLI_SOURCE` (with `TASSELLI_SOURCE_REV` and a folder in `TASSELLI_FEED`) to pack a local
+  tasselli-dotnet commit first. From 0.30 the host maps the email confirmation routes and
+  `contract/email-codes.contract.test.ts` runs per mode (numeric, alphanumeric, link, restricted), each on a fresh
+  host; it also covers the session list, revoke by id, and revocation past the sign-in age with one step-up proof in
+  the header (a spent proof and an elevation window alone are refused), and Tasselli's runtime external login on the
+  fixed callback by query and by form_post, with its link and reauthentication. `fixtures/node-app` serves
+  `/settings/email`, whose smoke test confirms a code without JavaScript through real SvelteKit form actions.
 
 ## 0.2.1 (2026-11-30)
 

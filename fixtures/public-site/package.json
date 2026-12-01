@@ -10,13 +10,13 @@
     "verify": "npm run check && npm run build"
   },
   "dependencies": {
-    "@tasselli/sveltekit-bff": "0.2.1",
-    "@tasselli/sveltekit-presentation": "0.2.1",
-    "@tasselli/sveltekit-seo": "0.2.1",
+    "@tasselli/sveltekit-bff": "0.3.0",
+    "@tasselli/sveltekit-presentation": "0.3.0",
+    "@tasselli/sveltekit-seo": "0.3.0",
     "web-vitals": "6.2.3"
   },
   "devDependencies": {
-    "@tasselli/sveltekit-tools": "0.2.1",
+    "@tasselli/sveltekit-tools": "0.3.0",
     "@sveltejs/adapter-node": "6.0.2"
   }
 }
