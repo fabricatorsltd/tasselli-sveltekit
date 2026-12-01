@@ -137,5 +137,25 @@ TASSELLI_FEED=https://nuget.pkg.github.com/fabricatorsltd/index.json TASSELLI_FE
 ```
 
 Packages from `TASSELLI_FEED` are restored into the host's `obj/` folder, never into the global NuGet cache, and the
-generated config with the token is deleted after the restore. `npm run verify` does not run it; CI runs it as the
+generated config with the token is deleted after the restore.
+
+The email confirmation by code needs Tasselli 0.30, which is not on nuget.org yet. `TASSELLI_SOURCE` names a local
+tasselli-dotnet checkout: the script exports `TASSELLI_SOURCE_REV` (`HEAD` by default) with `git archive`, packs it
+with `dotnet pack` as `0.30.0-local.<commit>` (`TASSELLI_SOURCE_VERSION` changes the `0.30.0`) into the folder
+`TASSELLI_FEED`, and restores the host from there. The checkout itself is never built in. `TASSELLI_VERSION` alone
+reuses a folder packed before:
+
+```sh
+TASSELLI_SOURCE=../tasselli-dotnet TASSELLI_SOURCE_REV=bcb5233 TASSELLI_FEED=/tmp/tasselli-feed npm run test:contract
+TASSELLI_FEED=/tmp/tasselli-feed TASSELLI_VERSION=0.30.0-local.bcb5233 npm run test:contract
+```
+
+From 0.30 the host also maps `MapTasselliEmailConfirmation` with a synthetic outbox and target
+(`contract/tasselli-host/EmailCodes.cs`, compiled only then). The other contract tests run first on their own host;
+then `contract/email-codes.contract.test.ts` runs once per `CONTRACT_EMAIL_MODE`, each on a fresh host: `numeric` and
+`alphanumeric` (a code confirms once typed with and without its separator, a wrong code, five wrong codes, a malformed
+code that spends nothing, a resend that voids the old challenge, an expired code, a replay, a missing or another
+session's CSRF token, the Kit's cooldown, a request without an address), `link` (an explicit POST of the link, a
+replay, an expired link) and `restricted` (a password-change-required session refused on every route). The default
+run, on 0.29.0, leaves them out. `npm run verify` does not run it; CI runs it as the
 `contract` job.

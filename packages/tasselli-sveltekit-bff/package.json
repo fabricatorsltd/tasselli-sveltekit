@@ -128,7 +128,8 @@
       "trace": ">=0.29.0",
       "presentation": ">=0.22.0",
       "session": ">=0.29.0 <0.30.0",
-      "stepUp": ">=0.29.0 <0.30.0"
+      "stepUp": ">=0.29.0 <0.30.0",
+      "emailConfirmation": ">=0.30.0"
     }
   },
   "scripts": {

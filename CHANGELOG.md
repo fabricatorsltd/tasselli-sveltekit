@@ -3,6 +3,31 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## Unreleased
+
+- `/ceremonies` (additive; `fabricators.tasselli.emailConfirmation` `>=0.30.0`): Tasselli 0.30 email confirmation by
+  code. `emailConfirmationCode({ prefix?, resendAfterSeconds?, restrictions?, allow? })` answers the signed-in entries
+  `/email-confirmation/request`, `/resend`, `/code` and `/link` (`emailConfirmationCodeOperations`). A Code-mode
+  challenge id stays in the new context field `emailConfirmation` (listed in `identityContextFields` and
+  `ceremonyContextFields`), bound to the backend binding, and is dropped on success, a terminal answer, expiry, a new
+  request, an identity change and a binding change; the browser gets `{ mode, codeFormat, expiresAt, resendAt }`. A
+  code is checked and normalized for the held format before it is sent (`normalizeEmailCode`); a request before
+  `resendAt` answers 429 `Bff.ResendTooSoon`. `emailConfirmationForm(bff)` gives a page the `load` and the `request`
+  and `code` form actions that run the same operations without JavaScript. New types `EmailCodeFormat`,
+  `EmailConfirmationRequested`, `EmailConfirmationFormPage`, `EmailConfirmationFormResult`; `CeremonyEntry` gains the
+  optional `emailChallenge` and `resendAfterSeconds`.
+- `@tasselli/sveltekit-ui`: `/EmailConfirmationCode.svelte` (workers-safe) lets a signed-in person confirm an address
+  with a code mailed by Tasselli 0.30 (numeric or alphanumeric, from the BFF's answer): request, one code input, resend
+  after a cooldown, errors that never say whether a mail went out, and forms that post to `emailConfirmationForm`'s
+  actions without JavaScript. `/EmailCodeInput.svelte` (workers-safe) is one input with
+  `autocomplete="one-time-code"`, the keyboard of the format, `123 456` grouping and paste cleaning. New message keys
+  `kit.email_code.*`. See [confirm an email address by code](docs/content/email-confirmation-code.md).
+- `npm run test:contract` takes `TASSELLI_VERSION`, and `TASSELLI_SOURCE` (with `TASSELLI_SOURCE_REV` and a folder in
+  `TASSELLI_FEED`) to pack a local tasselli-dotnet commit first. From 0.30 the host maps the email confirmation routes
+  and `contract/email-codes.contract.test.ts` runs per mode (numeric, alphanumeric, link, restricted), each on a fresh
+  host; the default 0.29 run is unchanged. `fixtures/node-app` serves `/settings/email`, whose smoke test confirms a
+  code without JavaScript through real SvelteKit form actions.
+
 ## 0.2.1 (2026-11-30)
 
 - `/elevation`, `/ceremonies` (#117): opt in with `keepInvalidProof: true` on a step-up write or start to

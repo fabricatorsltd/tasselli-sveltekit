@@ -374,6 +374,12 @@ link, under the operation `emailConfirmationOperation` (`/email-confirmation/com
 side: `linkPageHeaders` for its page, `buildLink` for its mail, `tasselliLinkToken` and `base64UrlToken` for its shape.
 See [confirm an email address](email-confirmation.md) and [password links](password-links.md).
 
+`emailConfirmationCode({ prefix?, resendAfterSeconds?, restrictions?, allow? })` answers the signed-in entries of
+Tasselli 0.30's `MapTasselliEmailConfirmation` (`/email-confirmation/request`, `/resend`, `/code`, `/link`). Their
+`emailChallenge` member keeps a Code-mode challenge id in the context's `emailConfirmation`, bound to the backend
+binding, and checks a code against the held format before it is sent; `emailConfirmationForm(bff)` runs them from
+SvelteKit form actions without JavaScript. See [confirm an email address by code](email-confirmation-code.md).
+
 ### Passkey sign-in for a named person
 
 Tasselli 0.29's `/passkey-login/browser/begin` makes discoverable options only (it begins with no subject), so a
