@@ -11,6 +11,7 @@ import { tasselliLinkToken } from '@tasselli/sveltekit-bff/links';
 import { defineProductContext, type IdentityEventInfo, type KitContext } from '@tasselli/sveltekit-bff/context';
 import { AppError } from '@tasselli/sveltekit-bff/transport';
 import { defineProvider } from '@tasselli/sveltekit-bff/providers';
+import { createHoneypotHandle } from '@tasselli/sveltekit-bff/honeypot';
 import {
   tasselliAuthenticationState,
   tasselliErrorBody,
@@ -1675,4 +1676,25 @@ test('a product bridge link resumes with the status and null proof the product w
   assert.equal(resumed.body.state.status, 'authenticated', 'the session is untouched');
   assert.isUndefined((await b.context()).pending, 'the link ended the flow');
   assert.isUndefined((await b.context()).stepUp, 'nothing was held');
+});
+
+test('decoy hits the BFF forwards reach the host honeypot under the platform address, and a forged address does not', async () => {
+  const signals = async () => (await (await fetch(`${backend}/contract/test/honeypot-signals`)).json()) as { rule: string; source: string | null }[];
+  const before = (await signals()).length;
+  const waited: Promise<unknown>[] = [];
+  const honeypot = createHoneypotHandle({ config, send: () => ({ origin: backend, fetch: (input, init) => fetch(input, init) }), paths: ['/.env', '/wp-admin*'], waitUntil: (promise) => void waited.push(promise) });
+  for (const path of ['/.env', '/WP-Admin/install.php', '/.env/']) {
+    const event = requestEvent({ url: `${publicOrigin}${path}`, clientAddress: '192.0.2.77', headers: { 'x-forwarded-for': '192.0.2.200' } });
+    const answer = await honeypot({ event, resolve: async () => new Response(null, { status: 404 }) });
+    assert.equal(answer.status, 404);
+  }
+  await Promise.all(waited);
+  const recorded = (await signals()).slice(before);
+  assert.deepEqual(recorded.map(({ rule, source }) => ({ rule, source })), [{ rule: 'honeypot.hits', source: 'ip:192.0.2.77' }], JSON.stringify(recorded));
+
+  // Without the BFF secret the host keeps the socket peer: a client cannot name the address it is counted under.
+  for (let hit = 0; hit < 3; hit++) {
+    await fetch(`${backend}/.env`, { headers: { 'X-Bff-Client-IP': '192.0.2.88', 'X-Bff-Secret': 'not-the-secret' } });
+  }
+  assert.notInclude((await signals()).map((signal) => signal.source), 'ip:192.0.2.88');
 });

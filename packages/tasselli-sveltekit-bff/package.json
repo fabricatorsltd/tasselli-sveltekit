@@ -108,6 +108,11 @@
       "svelte": "./dist/links.js",
       "default": "./dist/links.js"
     },
+    "./honeypot": {
+      "types": "./dist/honeypot.d.ts",
+      "svelte": "./dist/honeypot.js",
+      "default": "./dist/honeypot.js"
+    },
     "./package.json": "./package.json"
   },
   "fabricators": {
@@ -128,14 +133,16 @@
       "./csrf": "workers-safe",
       "./elevation": "workers-safe",
       "./ceremonies": "workers-safe",
-      "./links": "workers-safe"
+      "./links": "workers-safe",
+      "./honeypot": "workers-safe"
     },
     "tasselli": {
       "trace": ">=0.29.0",
       "presentation": ">=0.22.0",
       "session": ">=0.29.0 <0.30.0",
       "stepUp": ">=0.29.0 <0.30.0",
-      "emailConfirmation": ">=0.30.0"
+      "emailConfirmation": ">=0.30.0",
+      "detection": ">=0.28.0"
     }
   },
   "scripts": {

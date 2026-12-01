@@ -50,8 +50,15 @@ breaking minor release carries a migration note.
   `{ kind: 'binding', binding, origin }`; read `settings.backend.origin` instead. `BffStoreSettings` is a union on
   `kind` (`'file'` with `directory` and `singleNode`, `'shared'` without them); check `store.kind === 'file'` before
   reading `store.directory`. Configuration variables and existing values are unchanged.
+- `/honeypot` (new): `createHoneypotHandle({ config, send, paths, waitUntil })` matches requests on decoy paths
+  (`defaultHoneypotPaths`, the Tasselli defaults) and forwards each hit to the host's `UseTasselliHoneypots` as a
+  `GET` of the configured entry through the transport, with the BFF secret and the client address from
+  `getClientAddress()`. Fire-and-forget: the decoy gets the app's own answer (or `answer`), never waits for the
+  forward, and the forward is never retried. Forwards are limited per source (3 per 10 minutes), per minute (60) and
+  in flight (4). The host needs `UseBffClientIp` and `UseTasselliHoneypots` with `TrustedClientAddress = true` and the
+  same path list (Tasselli 0.28 or later).
 - `/messages` (UI): an Italian translation of every `kit` key ships as `@tasselli/sveltekit-ui/messages/it.json` and
-  as `kitMessagesIt`. Pass it as the `messages` source of `UiProvider`, or copy it into the product's catalog.
+  as `kitMessagesIt` from `/messages/it`. Pass it as the `messages` source of `UiProvider`, or copy it into the product's catalog.
 
 ## 0.2.1 (2026-11-30)
 

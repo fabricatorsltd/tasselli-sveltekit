@@ -20,6 +20,7 @@
     <PackageReference Include="Tasselli.Authentication.AspNetCore" Version="$(TasselliVersion)" />
     <PackageReference Include="Tasselli.Authentication.EntityFrameworkCore" Version="$(TasselliVersion)" />
     <PackageReference Include="Tasselli.Authentication.OpenIdConnect" Version="$(TasselliVersion)" />
+    <PackageReference Include="Tasselli.Detection.AspNetCore" Version="$(TasselliVersion)" />
     <PackageReference Include="Tasselli.Infrastructure" Version="$(TasselliVersion)" />
     <PackageReference Include="Tasselli.Kernel.AspNetCore" Version="$(TasselliVersion)" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />

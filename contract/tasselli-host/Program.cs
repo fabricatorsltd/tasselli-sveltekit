@@ -1,14 +1,15 @@
 // A minimal Tasselli 0.29.0 host for the Kit's contract test: the browser session routes, the identity, login and
 // password routes, one seeded person, two product writes that need a step-up, a product sign-up whose email address
 // is confirmed by an emailed link (a one-time intent), Tasselli's password reset for a second seeded person, a
-// third seeded person for the session-scoped cancel, a fourth for second-factor logins and a fifth for passkey
-// sign-ins. Every
+// third seeded person for the session-scoped cancel, a fourth for second-factor logins, a fifth for passkey
+// sign-ins, and the honeypot middleware for the hits the BFF forwards. Every
 // mail is synthetic and kept in memory. It listens on plain HTTP on the
 // loopback address and stands in for a TLS-terminating proxy itself, because Tasselli's browser routes require
 // HTTPS. Never deploy it: the clock route moves its time for everyone.
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using Tasselli.Application.Security;
+using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
@@ -18,6 +19,7 @@ using Tasselli.Authentication.OpenIdConnect;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.OneTimeIntents;
 using Tasselli.Infrastructure.Security;
+using Tasselli.Detection.AspNetCore;
 using Tasselli.Kernel.AspNetCore;
 using Microsoft.EntityFrameworkCore;
 
@@ -130,6 +132,10 @@ OidcProvider microsoftProvider = ContractOidc.MicrosoftProvider(publicOrigin);
 ContractOidc.AddServices(services, [provider, microsoftProvider], idp, subject);
 var bridgeFlows = new ContractBridge(subject, signUps);
 services.AddSingleton(bridgeFlows);
+// The honeypot middleware's signals, kept in memory instead of the alert pipeline, so the test reads what the host
+// recorded for a hit the BFF forwarded.
+var honeypotSignals = new RecordedSignals();
+services.AddSingleton<ISecuritySignalWriter>(honeypotSignals);
 
 WebApplication app = builder.Build();
 
@@ -238,6 +244,11 @@ app.UseWhen(
 app.UseBffClientIp(
     new BffClientIpOptions { TrustBffClientIpHeader = true, BffClientIpSecret = bffSecret }
 );
+app.UseTasselliHoneypots(options =>
+{
+    options.TrustedClientAddress = true;
+    options.Paths = ["/.env", "/wp-admin*"];
+});
 app.UseRouting();
 app.UseCors();
 app.UseAuthentication();
@@ -258,6 +269,12 @@ app.MapPost(
         shifted.Advance(TimeSpan.FromSeconds(shift.AdvanceSeconds));
         return Results.Ok(new { now = shifted.GetUtcNow() });
     }
+);
+
+// Test control: the honeypot signals the host recorded, with their source partition.
+app.MapGet(
+    "/contract/test/honeypot-signals",
+    () => Results.Ok(honeypotSignals.Snapshot().Select(signal => new { rule = signal.Rule, source = signal.SourcePartition, detail = signal.Detail }))
 );
 
 // Test control: the person signs in at the stub provider, which answers the code for the authorization request.
@@ -805,5 +822,28 @@ internal sealed class ContractNotes
             return Results.Empty;
         }
         return Results.Ok(Envelope.Of(new { id }));
+    }
+}
+
+internal sealed class RecordedSignals : ISecuritySignalWriter
+{
+    private readonly Lock _gate = new();
+    private readonly List<SecuritySignal> _signals = [];
+
+    public bool TryWrite(SecuritySignal signal)
+    {
+        lock (_gate)
+        {
+            _signals.Add(signal);
+        }
+        return true;
+    }
+
+    public SecuritySignal[] Snapshot()
+    {
+        lock (_gate)
+        {
+            return [.. _signals];
+        }
     }
 }

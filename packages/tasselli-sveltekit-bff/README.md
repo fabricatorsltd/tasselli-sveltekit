@@ -2,7 +2,7 @@
 
 Runtime-neutral server core for SvelteKit BFF products on Tasselli: configuration, trace, transport, identity
 providers, request input, server hooks, the sealed context, sessions, CSRF, step-up, the login and security
-ceremonies, emailed links and test helpers. Every subpath is Workers-safe except `/config/node` and
+ceremonies, emailed links, honeypot reporting and test helpers. Every subpath is Workers-safe except `/config/node` and
 `/context/file-store`, which are Node-only.
 
 Requirements: Node 22.17 or later, `svelte` 5.57.3 or later, `@sveltejs/kit` 3.2.0 or later. ESM only; import by
@@ -76,6 +76,14 @@ options)` accepts any other source; a source that throws or returns nothing is a
 - `providerRegistry([google(), microsoft()])`: ids for configuration, origins for `csrf.trustedOrigins` and CSP,
   redirect validation.
 - `fromRequestInput`, `requestState`, `quietEvent`: malformed input answers 404, one read per request.
+
+## `/honeypot` (Workers-safe)
+
+`createHoneypotHandle({ config, send, paths, waitUntil })`: composed after `createHandle`, it forwards hits on decoy
+paths to the host's `UseTasselliHoneypots` as a `GET` of the configured entry, with the BFF secret and the client
+address from `getClientAddress()`. Fire-and-forget, limited per source, per minute and in flight; the decoy gets the
+app's own answer. `defaultHoneypotPaths` is the Tasselli default list. The host needs `UseBffClientIp` and
+`TrustedClientAddress = true`.
 
 ## `/trace` (Workers-safe)
 
