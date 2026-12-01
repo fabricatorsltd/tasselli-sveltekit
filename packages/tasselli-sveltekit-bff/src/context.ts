@@ -171,6 +171,12 @@ export interface ContextOptions<Product> {
   product?: Readonly<ProductContextDefinition<Product>>;
   /** Lifetime of a context and of its cookie. Defaults to 30 days. */
   lifetimeMs?: number;
+  /**
+   * The context cookie's `SameSite`: `lax` (default) or `none`. `none` lets cross-site frames and requests carry the
+   * session; use it only for an app embedded in another site's frame. The cookie stays `Secure` and `HttpOnly`, and
+   * the OIDC flow cookie is the same under both.
+   */
+  contextCookie?: { sameSite?: 'lax' | 'none' };
 }
 
 export interface ContextLayer<Product> {
@@ -235,6 +241,8 @@ const transientJar = (context: KitContext<unknown>) => Object.values(context.coo
 export function createContextLayer<Product = null>(options: ContextOptions<Product>): ContextLayer<Product> {
   const product = (options.product ?? noProduct) as Readonly<ProductContextDefinition<Product>>;
   const lifetime = options.lifetimeMs ?? 30 * 86_400_000;
+  const sameSite: unknown = options.contextCookie?.sameSite === undefined ? 'lax' : options.contextCookie.sameSite;
+  if (sameSite !== 'lax' && sameSite !== 'none') throw new TypeError("contextCookie.sameSite must be 'lax' or 'none'.");
   const queues = new Map<string, Promise<unknown>>();
   const open = new WeakMap<KitContext<Product>, OpenContext>();
 
@@ -246,13 +254,14 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   };
 
   const setCookie = (event: RequestEvent, id: string, transient: boolean) => {
-    // Lax: no cross-site subrequest or form post carries it. An OIDC form_post reaches its flow through the flow's
-    // own short-lived cookie instead (ceremonies.ts); every write also needs an exact Origin and the synchronizer token.
+    // Lax by default: no cross-site subrequest or form post carries it. An OIDC form_post reaches its flow through the
+    // flow's own short-lived cookie instead (ceremonies.ts). `none` is the product's explicit choice for a cross-site
+    // frame; every write still needs an exact Origin and the synchronizer token.
     event.cookies.set(storeSettings(event).contextCookie, id, {
       path: '/',
       secure: true,
       httpOnly: true,
-      sameSite: 'lax',
+      sameSite,
       ...(transient ? {} : { maxAge: Math.floor(lifetime / 1000) }),
     });
   };

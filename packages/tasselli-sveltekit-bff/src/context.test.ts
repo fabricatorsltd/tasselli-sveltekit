@@ -64,6 +64,22 @@ test('a new browser gets an opaque HttpOnly id and a sealed context; the next re
   assert.isUndefined(cookieOf(second), 'an existing id is not set again');
 });
 
+test('the context cookie is SameSite=Lax by default, None only on an explicit override, and nothing else', async () => {
+  const sameSiteOf = async (options: Parameters<typeof createContextLayer>[0]) => {
+    const layer = createContextLayer(options);
+    const event = requestEvent();
+    await layer.withContext(event, (context) => layer.csrfToken(event, context));
+    return cookieOf(event)!.options!;
+  };
+  const store = memoryContextStore();
+  assert.strictEqual((await sameSiteOf({ config, store })).sameSite, 'lax');
+  assert.strictEqual((await sameSiteOf({ config, store, contextCookie: {} })).sameSite, 'lax');
+  assert.deepEqual(await sameSiteOf({ config, store, contextCookie: { sameSite: 'none' } }), { path: '/', secure: true, httpOnly: true, sameSite: 'none', maxAge: 2_592_000 }, 'still Secure and HttpOnly');
+  for (const sameSite of ['strict', 'None', 'LAX', '', null, 1]) {
+    assert.throws(() => createContextLayer({ config, store, contextCookie: { sameSite: sameSite as never } }), TypeError, /lax' or 'none/, String(sameSite));
+  }
+});
+
 test('a record sealed for another id, or changed, is discarded and the browser moves to a new id', async () => {
   const store = memoryContextStore();
   const { layer } = setup(store);

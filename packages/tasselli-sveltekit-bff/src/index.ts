@@ -19,6 +19,8 @@ export interface BffOptions<Product, State = unknown> extends Omit<TransportOpti
   product?: Readonly<ProductContextDefinition<Product>>;
   /** Lifetime of a context and of its cookie. Defaults to 30 days. */
   lifetimeMs?: number;
+  /** The context cookie's `SameSite`, `lax` by default; `none` only for an app embedded in another site's frame. */
+  contextCookie?: { sameSite?: 'lax' | 'none' };
   /** The upstream routes the product calls; the ceremony and session routes are added. */
   routes?: readonly RouteMatcher[];
   /** The identity providers, or a registry. */
@@ -62,7 +64,7 @@ export interface Bff<Product, State = unknown> {
 }
 
 export function createBff<Product = null, State = unknown>(options: BffOptions<Product, State>): Bff<Product, State> {
-  const { config, store, product, lifetimeMs, routes, providers, session: strategy, csrf, onUnauthorized, stateProduct, stateCheck, stateView, preferredLocale, onBindingChange, clientHeaders, stepUp, returnTarget, ceremonies: table, oidc, receipts, shapeState } = options;
+  const { config, store, product, lifetimeMs, contextCookie, routes, providers, session: strategy, csrf, onUnauthorized, stateProduct, stateCheck, stateView, preferredLocale, onBindingChange, clientHeaders, stepUp, returnTarget, ceremonies: table, oidc, receipts, shapeState } = options;
   if (typeof config !== 'function') throw new TypeError('createBff needs config, the config(event) function.');
   if (!store || typeof store.read !== 'function') throw new TypeError('createBff needs a context store.');
   const transport: Omit<TransportOptions, 'config' | 'routes'> = {
@@ -95,7 +97,7 @@ export function createBff<Product = null, State = unknown>(options: BffOptions<P
     const first = allRoutes.find((route) => route.method === entry.method && route.path.test(sample));
     if (!first?.idempotent) throw new TypeError(`Ceremony ${key}: a product route for ${entry.method} ${entry.path} is listed first without idempotent: true.`);
   }
-  const layer = createContextLayer<Product>({ config, store, ...(product ? { product } : {}), ...(lifetimeMs === undefined ? {} : { lifetimeMs }) });
+  const layer = createContextLayer<Product>({ config, store, ...(product ? { product } : {}), ...(lifetimeMs === undefined ? {} : { lifetimeMs }), ...(contextCookie === undefined ? {} : { contextCookie }) });
   const session = createSession<Product, State>({
     layer,
     transport: { ...transport, config, routes: allRoutes },
