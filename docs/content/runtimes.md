@@ -45,7 +45,8 @@ presentation `>=0.22.0` (`x-locale`, `x-timezone`, `x-resolved-*`), trace `>=0.2
 `X-Tasselli-TraceId`, `X-Tasselli-Trace-Secret`), session `>=0.29.0 <0.30.0` (`/auth/session/browser/*`, the
 authentication state, login values, the `__Host-tasselli-` context and continuation cookies) and stepUp
 `>=0.29.0 <0.30.0` (`X-Tasselli-Step-Up` and the elevation window); the BFF's `emailConfirmation` `>=0.30.0` is the
-email confirmation by code, whose routes Tasselli maps from 0.30. Releases before 0.29.0 use the old header and
+email confirmation by code, whose routes Tasselli maps from 0.30. The session and stepUp contract tests also pass
+against a local Tasselli 0.30 commit; their ranges stay as they are until 0.30 is released. Releases before 0.29.0 use the old header and
 cookie names, which the Kit no longer speaks. The fixtures and tests describe Tasselli 0.29.0.
 
 `sealedContext()`, `/context`, `elevation()`, `/ceremonies` and `createBff` run on Workers too, but need a context

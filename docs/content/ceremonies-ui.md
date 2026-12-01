@@ -273,7 +273,8 @@ Behavior worth knowing:
   (`Bff.ResendTooSoon` or the backend's) restarts the wait from `Retry-After` and reads `kit.email_code.too_soon`.
 - No text says that a mail was sent: the backend answers a request alike whether one went out or not.
 - Without JavaScript both steps are plain forms posting to the page's form actions, with the token and a request id
-  from `page`; a resubmitted form repeats its request id and gets its first answer back. Without JavaScript the
+  from `page`; a resubmitted form repeats its request id: after a success it gets that answer back, after a refusal it runs again
+  (a wrong code resubmitted spends another attempt). Without JavaScript the
   resend wait is the BFF's 429, not a countdown.
 - A press while a request runs is ignored (`aria-disabled`, focus kept). After the request the code input takes focus,
   and once the code step ends the heading does.
