@@ -1,5 +1,5 @@
 import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
-import type { KitContext } from './context.ts';
+import type { ContextLayer, KitContext } from './context.ts';
 import type { Elevation } from './elevation.ts';
 import { AppError } from './internal/app-error.ts';
 import { hmacSha256, randomToken } from './internal/crypto.ts';
@@ -232,6 +232,16 @@ export interface CeremonyEntry {
    * the body. The Kit's own components and client read the default `{ state, value }`; an operation they call keeps it.
    */
   readonly shape?: (reply: CeremonyReply) => CeremonyShaped;
+  /**
+   * A step of Tasselli 0.30's email confirmation (`MapTasselliEmailConfirmation`), built by `emailConfirmationCode`:
+   * `request` keeps a Code-mode challenge id in the context's `emailConfirmation`, bound to the backend binding, and
+   * answers the browser only the mode, the code format and the times; `code` checks the browser's code against the held
+   * format, sends it normalized with the held challenge id, keeps the challenge after a wrong code and drops it after
+   * any other answer of the backend.
+   */
+  readonly emailChallenge?: 'request' | 'code';
+  /** The seconds a `request` step waits before the next request (resend) is sent; 60 by default. */
+  readonly resendAfterSeconds?: number;
 }
 
 /** What a shaper receives: the default answer, whether it is a replay from a receipt, and the browser's request id (writes). */
@@ -486,7 +496,7 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
 
 /** The operation path the `EmailConfirmation` component of the UI package calls by default. */
 /** The context fields the ceremonies own: a factor enrollment under way and the receipts of answered writes. */
-export const ceremonyContextFields = Object.freeze(['enrollment', 'receipts', 'oidcOutcome'] as const);
+export const ceremonyContextFields = Object.freeze(['enrollment', 'receipts', 'oidcOutcome', 'emailConfirmation'] as const);
 
 export const emailConfirmationOperation = '/email-confirmation/complete';
 
@@ -519,6 +529,156 @@ export function emailConfirmation(options: { path: string; token?: RegExp; passw
  * lists it. The same object as `linkPageHeaders` of `/links`, which a universal load can import without the BFF.
  */
 export { linkPageHeaders };
+
+/** The operation paths of `emailConfirmationCode`, as the `EmailConfirmationCode` component of the UI package calls them. */
+export const emailConfirmationCodeOperations = Object.freeze({
+  request: '/email-confirmation/request',
+  resend: '/email-confirmation/resend',
+  code: '/email-confirmation/code',
+  link: '/email-confirmation/link',
+} as const);
+
+/** The code format of a Code-mode confirmation: six digits, or six characters of A-Z and 0-9. */
+export type EmailCodeFormat = 'numeric' | 'alphanumeric';
+
+/** What the browser learns from a confirmation request: never the challenge id. */
+export interface EmailConfirmationRequested {
+  mode: 'link' | 'code';
+  /** Code mode only. */
+  codeFormat?: EmailCodeFormat;
+  /** When the code or the link stops working, as the backend answered it. */
+  expiresAt: string;
+  /** When a new request (a resend) may be sent. */
+  resendAt: string;
+}
+
+// The separators Tasselli strips from a typed code: space, tab, no-break space, hyphen, underscore and full stop.
+const codeSeparators = /[ \t\u00A0._-]/g;
+
+/**
+ * A typed confirmation code as Tasselli 0.30 reads it: separators stripped and upper-cased, then exactly six
+ * characters of the format (digits for `numeric`, A-Z and 0-9 for `alphanumeric`); `undefined` for anything else, a
+ * full-width or non-Latin digit included.
+ */
+export function normalizeEmailCode(value: string, format: EmailCodeFormat): string | undefined {
+  if (typeof value !== 'string' || value.length > 32) return undefined;
+  const code = value.replace(codeSeparators, '').toUpperCase();
+  return (format === 'numeric' ? /^[0-9]{6}$/ : /^[A-Z0-9]{6}$/).test(code) ? code : undefined;
+}
+
+/**
+ * The entries of Tasselli 0.30's email confirmation routes (`MapTasselliEmailConfirmation`), keyed by the operation
+ * paths of `emailConfirmationCodeOperations`, for a signed-in person:
+ *
+ * - `request` and `resend`: POST `{prefix}/email-confirmation/request`. The browser gets `EmailConfirmationRequested`;
+ *   a Code-mode challenge id stays in the context. The backend answers alike whether a mail went out or not, so the
+ *   answer never says that one did. A request before `resendAt` answers 429 `Bff.ResendTooSoon` with `Retry-After`.
+ * - `code`: POST `{prefix}/email-confirmation/code` with `{ code }`. A code that is not six characters of the held
+ *   format answers 400 `Bff.InvalidInput` and reaches no backend; without a held challenge it answers 409
+ *   `Bff.ChallengeExpired`. The backend's codes pass as they are: they come only after the challenge matched the
+ *   session's subject, so they reveal nothing about other accounts.
+ * - `link`: POST `{prefix}/email-confirmation/link` with `{ token }`, for the page a confirmation link opens while
+ *   signed in. Every refusal of the link answers 400 `Authentication.InvalidProof`, as `emailConfirmation` does.
+ *
+ * None is retried after a lost answer: the browser's repeat answers 409 `Bff.OutcomeUnknown`.
+ */
+export function emailConfirmationCode(options: { prefix?: string; resendAfterSeconds?: number; restrictions?: readonly CeremonyRestriction[]; allow?: CeremonyEntry['allow'] } = {}): Readonly<Record<string, CeremonyEntry>> {
+  const base = `${options.prefix ?? identity}/email-confirmation`;
+  const resendAfterSeconds = options.resendAfterSeconds ?? 60;
+  if (!Number.isSafeInteger(resendAfterSeconds) || resendAfterSeconds < 0 || resendAfterSeconds > 3600) throw new TypeError('emailConfirmationCode: resendAfterSeconds must be 0 to 3600.');
+  const policy = { ...(options.restrictions ? { restrictions: Object.freeze([...options.restrictions]) } : {}), ...(options.allow ? { allow: options.allow } : {}) };
+  const request = entry({ kind: 'write', access: 'session', method: 'POST', path: `${base}/request`, fields: {}, emailChallenge: 'request', resendAfterSeconds, ...policy });
+  return Object.freeze({
+    [emailConfirmationCodeOperations.request]: request,
+    [emailConfirmationCodeOperations.resend]: request,
+    [emailConfirmationCodeOperations.code]: entry({ kind: 'write', access: 'session', method: 'POST', path: `${base}/code`, fields: { code: field.text(32) }, emailChallenge: 'code', answer: ['confirmed', 'address'], ...policy }),
+    [emailConfirmationCodeOperations.link]: entry({ kind: 'write', access: 'session', method: 'POST', path: `${base}/link`, fields: { token: linkToken }, refusal: 'Authentication.InvalidProof', answer: ['confirmed', 'address'], ...policy }),
+  });
+}
+
+/** What `emailConfirmationForm`'s `load` gives the page, for the forms that work without JavaScript. */
+export interface EmailConfirmationFormPage {
+  /** The synchronizer token, sent back in the forms' hidden `csrf` field. */
+  csrf: string;
+  /** A fresh request id per form of this render, for the hidden `requestId` field: a resubmitted form replays its receipt. */
+  requestIds: { request: string; code: string };
+  /** The confirmation in progress as the browser may know it (never the challenge id), or null. */
+  confirmation: EmailConfirmationRequested | null;
+}
+
+/** What an action of `emailConfirmationForm` answers the page (SvelteKit's `form`). */
+export interface EmailConfirmationFormResult {
+  step: 'request' | 'code';
+  /** On success: `EmailConfirmationRequested` for a request, the code entry's answer (`{ confirmed, address }`) for a code. */
+  value?: unknown;
+  /** On failure: the Kit's error code, its status and, for a 429, the seconds to wait. */
+  error?: { code: string; status: number; retryAfterSeconds?: number };
+}
+
+const formToken = /^[A-Za-z0-9_-]{20,64}$/;
+
+/**
+ * The email confirmation without JavaScript: a `load` for the page and two SvelteKit form actions, `request` and
+ * `code`, that run the same operations as the browser client (the same admission, CSRF check, receipts and
+ * refusals). The forms post `csrf` and `requestId` (from `load`) and, for `code`, the typed `code`. The challenge id
+ * never leaves the BFF. `bff` is `createBff`'s answer; pass `headers` when `clientHeaders` renames the BFF's headers.
+ */
+export function emailConfirmationForm<Product>(
+  bff: { layer: ContextLayer<Product>; operation(path: string): RequestHandler },
+  options: { request?: string; code?: string; headers?: { csrf?: string; requestId?: string } } = {},
+): { load: (event: RequestEvent) => Promise<EmailConfirmationFormPage>; actions: { request: (event: RequestEvent) => Promise<EmailConfirmationFormResult>; code: (event: RequestEvent) => Promise<EmailConfirmationFormResult> } } {
+  const csrfHeader = options.headers?.csrf ?? 'X-App-CSRF';
+  const requestIdHeader = options.headers?.requestId ?? 'X-App-Request-ID';
+  if (!headerName.test(csrfHeader) || !headerName.test(requestIdHeader)) throw new TypeError('emailConfirmationForm: invalid header name.');
+  const handlers = { request: bff.operation(options.request ?? emailConfirmationCodeOperations.request), code: bff.operation(options.code ?? emailConfirmationCodeOperations.code) };
+
+  const load = (event: RequestEvent) =>
+    bff.layer.withContext(event, async (context): Promise<EmailConfirmationFormPage> => {
+      const held = context.emailConfirmation;
+      const live = held && held.expiresAt > Date.now() ? held : undefined;
+      const confirmation: EmailConfirmationRequested | null =
+        live?.mode === 'code' && live.codeFormat && live.codeExpiresAt
+          ? { mode: 'code', codeFormat: live.codeFormat, expiresAt: live.codeExpiresAt, resendAt: new Date(live.resendAt).toISOString() }
+          : null;
+      return { csrf: await bff.layer.csrfToken(event, context), requestIds: { request: randomToken(), code: randomToken() }, confirmation };
+    });
+
+  async function submit(event: RequestEvent, step: 'request' | 'code'): Promise<EmailConfirmationFormResult> {
+    let form: FormData;
+    try {
+      form = await event.request.formData();
+    } catch {
+      return { step, error: { code: 'Bff.InvalidInput', status: 400 } };
+    }
+    const text = (name: string) => {
+      const value = form.get(name);
+      return typeof value === 'string' ? value : '';
+    };
+    const csrf = text('csrf');
+    const requestId = text('requestId');
+    if (!formToken.test(requestId)) return { step, error: { code: 'Bff.InvalidRequestId', status: 400 } };
+    const body = step === 'code' ? { code: text('code') } : {};
+    const headers = new Headers(event.request.headers);
+    headers.delete('content-length');
+    headers.set('content-type', 'application/json');
+    headers.set(csrfHeader, csrf);
+    headers.set(requestIdHeader, requestId);
+    const request = new Request(event.request.url, { method: 'POST', headers, body: JSON.stringify(body) });
+    const response = await handlers[step]({ ...event, request } as RequestEvent);
+    let answer: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = await response.json();
+      if (isObject(parsed)) answer = parsed;
+    } catch {
+      answer = {};
+    }
+    if (response.ok) return { step, ...(answer.value === undefined ? {} : { value: answer.value }) };
+    const code = typeof answer.code === 'string' ? answer.code : 'Bff.Unexpected';
+    return { step, error: { code, status: response.status, ...(typeof answer.retryAfterSeconds === 'number' ? { retryAfterSeconds: answer.retryAfterSeconds } : {}) } };
+  }
+
+  return { load, actions: { request: (event) => submit(event, 'request'), code: (event) => submit(event, 'code') } };
+}
 
 /**
  * An entry for a product route that starts an OIDC login for `provider` (Tasselli's `OidcLoginBridge.BeginAsync`).
@@ -758,6 +918,16 @@ function checkEntry(key: string, value: CeremonyEntry) {
   if (value.output !== undefined && (typeof value.output !== 'function' || value.kind === 'login' || value.proof || value.kind === 'oidc-begin')) fail('output is a function and not for a login step, a proof or an oidc-begin entry');
   if (value.retry !== undefined && (value.retry !== 'idempotent' || value.kind !== 'write' || value.oneTime || value.proof || value.stepUp || value.uses || value.method === 'DELETE')) {
     fail('retry belongs to a write with a body, no one-time answer, proof, step-up or challenge');
+  }
+  if (value.emailChallenge !== undefined) {
+    const own = value.emailChallenge === 'request' ? Object.keys(value.fields).length === 0 : value.emailChallenge === 'code' && Object.keys(value.fields).join() === 'code' && value.fields.code?.type === 'text';
+    if (!own || value.kind !== 'write' || value.access !== 'session' || value.method !== 'POST' || value.retry || value.uses || value.proof || value.oneTime || value.stepUp || value.input || value.output || value.refusal || value.endsSession) {
+      fail('emailChallenge belongs to a signed-in POST write: request with no fields, or code with one text field code');
+    }
+    if (value.emailChallenge === 'request' && value.answer !== undefined) fail('a request step answers its own value');
+  }
+  if (value.resendAfterSeconds !== undefined && (value.emailChallenge !== 'request' || !Number.isSafeInteger(value.resendAfterSeconds) || value.resendAfterSeconds < 0 || value.resendAfterSeconds > 3600)) {
+    fail('resendAfterSeconds belongs to a request step and is 0 to 3600');
   }
 }
 
@@ -1325,6 +1495,62 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return { navigate: navigatePath };
   }
 
+  // Tasselli 0.30 email confirmation: the request keeps a Code-mode challenge id server-side, bound to the binding.
+  async function emailRequest(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, path: string): Promise<EmailConfirmationRequested> {
+    const now = Date.now();
+    const held = context.emailConfirmation;
+    if (held && held.resendAt > now) throw new AppError('Bff.ResendTooSoon', 429, { retryAfterSeconds: Math.max(1, Math.ceil((held.resendAt - now) / 1000)) });
+    const result = await call(event, context, value, path, {});
+    const answer = answerOf(value, result);
+    if (!isObject(answer) || (answer.mode !== 'link' && answer.mode !== 'code')) invalid();
+    const expiresAt = instantOf(answer.expiresAt);
+    const resendAt = Date.now() + (value.resendAfterSeconds ?? 60) * 1000;
+    // A new request voids the previous challenge at the backend: the held one goes in any case.
+    delete context.emailConfirmation;
+    if (answer.mode === 'code') {
+      const format = answer.codeFormat;
+      if ((format !== 'numeric' && format !== 'alphanumeric') || typeof answer.challengeId !== 'string' || !tasselliLinkToken.test(answer.challengeId)) invalid();
+      const binding = await bindingDigest(event, context);
+      context.emailConfirmation = {
+        mode: 'code',
+        challengeId: answer.challengeId,
+        codeFormat: format,
+        codeExpiresAt: answer.expiresAt as string,
+        ...(binding ? { binding } : {}),
+        resendAt,
+        // Kept for the code's lifetime, at most 30 minutes (Tasselli's longest), and at least until a resend may go.
+        expiresAt: Math.max(resendAt, Math.min(expiresAt, Date.now() + 30 * 60_000)),
+      };
+      return { mode: 'code', codeFormat: format, expiresAt: answer.expiresAt as string, resendAt: new Date(resendAt).toISOString() };
+    }
+    context.emailConfirmation = { mode: 'link', resendAt, expiresAt: resendAt };
+    return { mode: 'link', expiresAt: answer.expiresAt as string, resendAt: new Date(resendAt).toISOString() };
+  }
+
+  // The backend codes after which the held challenge can no longer confirm; a wrong code keeps it for the next try.
+  const spentChallenge = new Set(['Authentication.EmailConfirmationExhausted', 'Authentication.EmailConfirmationExpired', 'Authentication.EmailConfirmationUsed', 'Authentication.InvalidProof']);
+
+  async function emailCode(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, path: string, fields: Record<string, unknown>): Promise<unknown> {
+    const held = context.emailConfirmation;
+    const usable = held?.mode === 'code' && typeof held.challengeId === 'string' && (held.codeFormat === 'numeric' || held.codeFormat === 'alphanumeric') && held.expiresAt > Date.now();
+    if (!usable || held.binding !== (await bindingDigest(event, context))) {
+      if (held?.mode === 'code') delete context.emailConfirmation;
+      throw new AppError('Bff.ChallengeExpired', 409);
+    }
+    // Checked here: Tasselli answers a malformed code InvalidProof, which would read as a spent challenge.
+    const code = normalizeEmailCode(fields.code as string, held.codeFormat!);
+    if (code === undefined) badInput();
+    let result: UpstreamResult;
+    try {
+      result = await call(event, context, value, path, { challengeId: held.challengeId, code });
+    } catch (error) {
+      if (error instanceof AppError && error.source === 'backend' && spentChallenge.has(error.code) && context.emailConfirmation?.challengeId === held.challengeId) delete context.emailConfirmation;
+      throw error;
+    }
+    if (context.emailConfirmation?.challengeId === held.challengeId) delete context.emailConfirmation;
+    return result.status === 204 ? undefined : projected(value, answerOf(value, result));
+  }
+
   async function execute(event: RequestEvent, context: KitContext<Product>, key: string, value: CeremonyEntry, fields: Record<string, unknown>, digest: string, idempotencyKey?: string): Promise<unknown> {
     if (value.kind === 'sign-out') return void (await session.signOut(event, context));
     if (value.kind === 'refresh') return void (await (session.renew ?? session.refresh)(event, context));
@@ -1338,6 +1564,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       if (typeof segmentValue !== 'string' || !segment.test(segmentValue)) badInput();
       return segmentValue;
     });
+    if (value.emailChallenge === 'request') return emailRequest(event, context, value, path);
+    if (value.emailChallenge === 'code') return emailCode(event, context, value, path, fields);
     let body: Record<string, unknown> = {};
     for (const [name, item] of Object.entries(fields)) if (!params.includes(name)) body[name] = item;
     if (value.input) body = adapted(value.input, body);
@@ -1699,6 +1927,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
                 if (strategy.acceptResponse(event, context, answer, path).bindingChanged) {
                   session.csrf.forget(context);
                   delete context.stepUp;
+                  delete context.emailConfirmation;
                 }
               },
             });

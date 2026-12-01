@@ -639,6 +639,8 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       if (strategy.acceptResponse(event, context, answer, path).bindingChanged) {
         csrf.forget(context);
         delete context.stepUp;
+        // A held email challenge belongs to the binding it was requested under.
+        delete context.emailConfirmation;
         try {
           options.onBindingChange?.(event, context, { path, bound: strategy.inspect(event, context).bound });
         } catch (error) {

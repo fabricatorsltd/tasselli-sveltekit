@@ -1,5 +1,5 @@
 import { assert, test } from 'vitest';
-import { ceremonyTable, createCeremonies, emailConfirmation, emailConfirmationOperation, field, linkPageHeaders, passkeyIdentifierLogin, tasselliCeremonies, oidcBegin, oidcResume, type CeremonyEntry, type CeremonyTable } from './ceremonies.ts';
+import { ceremonyTable, createCeremonies, emailConfirmation, emailConfirmationCode, emailConfirmationCodeOperations, emailConfirmationForm, emailConfirmationOperation, field, linkPageHeaders, normalizeEmailCode, passkeyIdentifierLogin, tasselliCeremonies, oidcBegin, oidcResume, type CeremonyEntry, type CeremonyTable } from './ceremonies.ts';
 import { defineBffConfig } from './config.ts';
 import { AppError } from './internal/app-error.ts';
 import type { RouteMatcher } from './transport.ts';
@@ -2948,4 +2948,258 @@ test('stateless is checked at construction', () => {
     assert.throws(build, TypeError, /stateless/, name);
   }
   assert.doesNotThrow(() => statelessCodes());
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Email confirmation codes (Tasselli 0.30)
+
+const codeTable = (options: Parameters<typeof emailConfirmationCode>[0] = {}) => ceremonyTable({ enable: [], entries: emailConfirmationCode(options) });
+const challenge = (n = 1) => `${String(n).repeat(21).slice(0, 21)}g.${'c'.repeat(42)}w`;
+const requested = (n = 1, format: 'numeric' | 'alphanumeric' = 'numeric') =>
+  tasselliSuccessResponse({ mode: 'code', codeFormat: format, challengeId: challenge(n), expiresAt: new Date(Date.now() + 600_000).toISOString() }, { status: 202 });
+const linkRequested = () => tasselliSuccessResponse({ mode: 'link', codeFormat: null, challengeId: null, expiresAt: new Date(Date.now() + 86_400_000).toISOString() }, { status: 202 });
+const confirmed = () => tasselliSuccessResponse({ confirmed: true, address: 'person@example.test' });
+const states = (n: number) => Array.from({ length: n }, () => stateAnswer());
+
+test('a code request keeps the challenge id in the context and gives the browser only the mode, the format and the times', async () => {
+  const { op, withContext, calls } = setup({ 'POST /auth/identity/email-confirmation/request': [requested(1, 'alphanumeric')], 'GET /auth/identity/state': states(1) }, { table: codeTable() });
+  await withContext((context) => signedIn(context));
+  const answer = await op(emailConfirmationCodeOperations.request, {});
+  assert.strictEqual(answer.status, 200);
+  assert.deepEqual(Object.keys(answer.body.value).sort(), ['codeFormat', 'expiresAt', 'mode', 'resendAt']);
+  assert.deepEqual([answer.body.value.mode, answer.body.value.codeFormat], ['code', 'alphanumeric']);
+  assert.notInclude(JSON.stringify(answer.body), challenge(1));
+  const held = await withContext((context) => context.emailConfirmation);
+  assert.deepEqual([held?.mode, held?.challengeId, held?.codeFormat, typeof held?.binding], ['code', challenge(1), 'alphanumeric', 'string']);
+  const receipts = await withContext((context) => JSON.stringify(context.receipts));
+  assert.notInclude(receipts, challenge(1), 'the receipt keeps no challenge id');
+  assert.deepEqual(calls(), ['POST /auth/identity/email-confirmation/request', 'GET /auth/identity/state']);
+});
+
+test('a code is normalized for its format and sent once with the held challenge; success drops the challenge', async () => {
+  for (const [format, typed, sent] of [['numeric', '123 456', '123456'], ['numeric', '123-456', '123456'], ['alphanumeric', 'ab3-x9z', 'AB3X9Z'], ['alphanumeric', 'AB3X9Z', 'AB3X9Z']] as const) {
+    const { op, withContext, requests } = setup(
+      { 'POST /auth/identity/email-confirmation/request': [requested(1, format)], 'POST /auth/identity/email-confirmation/code': [confirmed()], 'GET /auth/identity/state': states(2) },
+      { table: codeTable() },
+    );
+    await withContext((context) => signedIn(context));
+    await op(emailConfirmationCodeOperations.request, {});
+    const answer = await op(emailConfirmationCodeOperations.code, { code: typed });
+    assert.deepEqual([answer.status, answer.body.value], [200, { confirmed: true, address: 'person@example.test' }]);
+    assert.deepEqual(await json(requests.find((request) => request.url.endsWith('/code'))!), { challengeId: challenge(1), code: sent });
+    assert.isUndefined(await withContext((context) => context.emailConfirmation));
+  }
+});
+
+test('a malformed code answers InvalidInput before the backend and keeps the challenge', async () => {
+  const { op, withContext, calls } = setup({ 'POST /auth/identity/email-confirmation/request': [requested(1, 'numeric')], 'GET /auth/identity/state': states(1) }, { table: codeTable() });
+  await withContext((context) => signedIn(context));
+  await op(emailConfirmationCodeOperations.request, {});
+  for (const code of ['12345', '1234567', 'ABC123', '\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16', '12345\u0661', 'x'.repeat(33)]) {
+    const answer = await op(emailConfirmationCodeOperations.code, { code });
+    assert.deepEqual([answer.status, answer.body.code], [400, 'Bff.InvalidInput'], code);
+  }
+  assert.strictEqual((await withContext((context) => context.emailConfirmation))?.challengeId, challenge(1));
+  assert.deepEqual(calls(), ['POST /auth/identity/email-confirmation/request', 'GET /auth/identity/state']);
+});
+
+test('a wrong code keeps the challenge; exhausted, expired, used and invalid answers pass as they are and drop it', async () => {
+  for (const [code, status] of [
+    ['Authentication.EmailConfirmationExhausted', 400],
+    ['Authentication.EmailConfirmationExpired', 400],
+    ['Authentication.EmailConfirmationUsed', 409],
+    ['Authentication.InvalidProof', 400],
+  ] as const) {
+    const { op, withContext, calls } = setup(
+      {
+        'POST /auth/identity/email-confirmation/request': [requested()],
+        'POST /auth/identity/email-confirmation/code': [tasselliErrorResponse('Authentication.EmailConfirmationWrongCode'), tasselliErrorResponse(code, { status })],
+        'GET /auth/identity/state': states(1),
+      },
+      { table: codeTable() },
+    );
+    await withContext((context) => signedIn(context));
+    await op(emailConfirmationCodeOperations.request, {});
+    const wrong = await op(emailConfirmationCodeOperations.code, { code: '111111' });
+    assert.deepEqual([wrong.status, wrong.body.code], [400, 'Authentication.EmailConfirmationWrongCode']);
+    assert.isDefined(await withContext((context) => context.emailConfirmation), 'a wrong code keeps the challenge');
+    const last = await op(emailConfirmationCodeOperations.code, { code: '222222' });
+    assert.deepEqual([last.status, last.body.code], [status, code]);
+    assert.isUndefined(await withContext((context) => context.emailConfirmation), code);
+    const after = await op(emailConfirmationCodeOperations.code, { code: '333333' });
+    assert.deepEqual([after.status, after.body.code], [409, 'Bff.ChallengeExpired']);
+    assert.strictEqual(calls().filter((call) => call.endsWith('/code')).length, 2, 'the third try reaches no backend');
+  }
+});
+
+test('a code without a held challenge, after its expiry or from another binding answers ChallengeExpired and sends nothing', async () => {
+  const { op, withContext, calls } = setup({ 'POST /auth/identity/email-confirmation/request': [requested(), requested(2)], 'GET /auth/identity/state': states(2) }, { table: codeTable({ resendAfterSeconds: 0 }) });
+  await withContext((context) => signedIn(context));
+  assert.strictEqual((await op(emailConfirmationCodeOperations.code, { code: '123456' })).body.code, 'Bff.ChallengeExpired');
+  await op(emailConfirmationCodeOperations.request, {});
+  await withContext((context) => void (context.emailConfirmation!.expiresAt = Date.now() - 1));
+  assert.isUndefined(await withContext((context) => context.emailConfirmation), 'the next read drops a lapsed challenge');
+  assert.strictEqual((await op(emailConfirmationCodeOperations.code, { code: '123456' })).body.code, 'Bff.ChallengeExpired');
+  await op(emailConfirmationCodeOperations.request, {});
+  await withContext((context) => void (context.bindingId = 'another-binding-id'));
+  assert.strictEqual((await op(emailConfirmationCodeOperations.code, { code: '123456' })).body.code, 'Bff.ChallengeExpired');
+  assert.isUndefined(await withContext((context) => context.emailConfirmation), 'a challenge of another binding is dropped');
+  assert.isFalse(calls().some((call) => call.endsWith('/code')));
+});
+
+test('a binding change, a sign-out and a refused state drop the held challenge', async () => {
+  const { op, withContext } = setup(
+    {
+      'POST /auth/identity/email-confirmation/request': [requested(), requested(2)],
+      'GET /auth/identity/state': [stateAnswer(), withCookies(tasselliAuthenticationState(), tasselliGrantCookies({ client: 'binding-9' }))],
+    },
+    { table: codeTable({ resendAfterSeconds: 0 }) },
+  );
+  await withContext((context) => signedIn(context));
+  await op(emailConfirmationCodeOperations.request, {});
+  assert.isDefined(await withContext((context) => context.emailConfirmation));
+  // The state read after this request carries a new client cookie: the backend binding changed.
+  await op(emailConfirmationCodeOperations.request, {});
+  assert.isUndefined(await withContext((context) => context.emailConfirmation), 'a binding change drops it');
+  const signOut = setup(
+    { 'POST /auth/identity/email-confirmation/request': [requested()], 'GET /auth/identity/state': states(1), 'POST /auth/session/browser/logout': [tasselliSessionResponse(null, { status: 204 })] },
+    { table: ceremonyTable({ enable: ['/session/sign-out'], entries: emailConfirmationCode() }) },
+  );
+  await signOut.withContext((context) => signedIn(context));
+  await signOut.op(emailConfirmationCodeOperations.request, {});
+  assert.strictEqual((await signOut.op('/session/sign-out', {})).status, 200);
+  assert.isUndefined(await signOut.withContext((context) => context.emailConfirmation), 'a sign-out drops it');
+});
+
+test('a resend before resendAt answers 429 ResendTooSoon with Retry-After and sends nothing; a later one replaces the challenge', async () => {
+  const { op, withContext, calls } = setup({ 'POST /auth/identity/email-confirmation/request': [requested(1), requested(2)], 'GET /auth/identity/state': states(2) }, { table: codeTable({ resendAfterSeconds: 30 }) });
+  await withContext((context) => signedIn(context));
+  const first = await op(emailConfirmationCodeOperations.request, {});
+  assert.closeTo(Date.parse(first.body.value.resendAt) - Date.now(), 30_000, 2_000);
+  const early = await op(emailConfirmationCodeOperations.resend, {});
+  assert.deepEqual([early.status, early.body.code, early.response.headers.get('retry-after')], [429, 'Bff.ResendTooSoon', '30']);
+  await withContext((context) => void (context.emailConfirmation!.resendAt = Date.now() - 1));
+  assert.strictEqual((await op(emailConfirmationCodeOperations.resend, {})).status, 200);
+  assert.strictEqual((await withContext((context) => context.emailConfirmation))?.challengeId, challenge(2));
+  assert.strictEqual(calls().filter((call) => call.endsWith('/request')).length, 2);
+});
+
+test('a link-mode request holds no challenge, so a code answers ChallengeExpired; the link entry refuses uniformly', async () => {
+  const { op, withContext, calls } = setup(
+    {
+      'POST /auth/identity/email-confirmation/request': [linkRequested()],
+      'POST /auth/identity/email-confirmation/link': [tasselliErrorResponse('Authentication.EmailConfirmationUsed', { status: 409 }), tasselliErrorResponse('Authentication.EmailConfirmationExpired'), confirmed()],
+      'GET /auth/identity/state': states(2),
+    },
+    { table: codeTable() },
+  );
+  await withContext((context) => signedIn(context));
+  const answer = await op(emailConfirmationCodeOperations.request, {});
+  assert.deepEqual([answer.body.value.mode, answer.body.value.codeFormat], ['link', undefined]);
+  assert.strictEqual((await op(emailConfirmationCodeOperations.code, { code: '123456' })).body.code, 'Bff.ChallengeExpired');
+  for (let i = 0; i < 2; i++) assert.deepEqual(Object.values((({ status, code }) => ({ status, code }))((await op(emailConfirmationCodeOperations.link, { token: canonicalToken })).body)), [400, 'Authentication.InvalidProof']);
+  assert.deepEqual((await op(emailConfirmationCodeOperations.link, { token: 'not-a-token' })).body.code, 'Authentication.InvalidProof', 'a malformed token reads the same and is not sent');
+  const done = await op(emailConfirmationCodeOperations.link, { token: canonicalToken });
+  assert.deepEqual(done.body.value, { confirmed: true, address: 'person@example.test' });
+  assert.strictEqual(calls().filter((call) => call.endsWith('/link')).length, 3);
+});
+
+test('a lost answer of a code is not sent again: the repeat answers OutcomeUnknown and the challenge stays', async () => {
+  const { op, withContext, calls } = setup(
+    { 'POST /auth/identity/email-confirmation/request': [requested()], 'POST /auth/identity/email-confirmation/code': [new Response('oops', { status: 502 })], 'GET /auth/identity/state': states(1) },
+    { table: codeTable() },
+  );
+  await withContext((context) => signedIn(context));
+  await op(emailConfirmationCodeOperations.request, {});
+  const lost = await op(emailConfirmationCodeOperations.code, { code: '123456' }, { requestId: 'browser-email-code-0001' });
+  assert.isAtLeast(lost.status, 500);
+  const repeat = await op(emailConfirmationCodeOperations.code, { code: '123456' }, { requestId: 'browser-email-code-0001' });
+  assert.deepEqual([repeat.status, repeat.body.code], [409, 'Bff.OutcomeUnknown']);
+  assert.strictEqual(calls().filter((call) => call.endsWith('/code')).length, 1);
+  assert.isDefined(await withContext((context) => context.emailConfirmation));
+});
+
+test('a restricted session and a backend refusal of the session pass as the backend answered, with nothing held', async () => {
+  const { op, withContext } = setup(
+    { 'POST /auth/identity/email-confirmation/request': [tasselliErrorResponse('Authentication.SessionRestricted', { status: 403 })] },
+    { table: codeTable() },
+  );
+  await withContext((context) => signedIn(context));
+  const refused = await op(emailConfirmationCodeOperations.request, {});
+  assert.deepEqual([refused.status, refused.body.code], [403, 'Authentication.SessionRestricted']);
+  assert.isUndefined(await withContext((context) => context.emailConfirmation));
+  const kit = setup({ 'GET /auth/identity/state': [restricted('passwordChangeRequired')] }, { table: codeTable({ restrictions: [] }) });
+  await kit.withContext((context) => signedIn(context));
+  const early = await kit.op(emailConfirmationCodeOperations.request, {});
+  assert.deepEqual([early.status, early.body.code], [403, 'Bff.SessionRestricted']);
+  assert.deepEqual(kit.calls(), ['GET /auth/identity/state']);
+});
+
+test('a malformed request answer is a backend fault and holds nothing', async () => {
+  for (const value of [{ mode: 'code', codeFormat: 'hex', challengeId: challenge(), expiresAt: in5() }, { mode: 'code', codeFormat: 'numeric', challengeId: 'short', expiresAt: in5() }, { mode: 'sms', expiresAt: in5() }, { mode: 'code', codeFormat: 'numeric', challengeId: challenge(), expiresAt: 'soon' }]) {
+    const { op, withContext } = setup({ 'POST /auth/identity/email-confirmation/request': [tasselliSuccessResponse(value, { status: 202 })] }, { table: codeTable() });
+    await withContext((context) => signedIn(context));
+    assert.strictEqual((await op(emailConfirmationCodeOperations.request, {})).body.code, 'Bff.InvalidBackendResponse');
+    assert.isUndefined(await withContext((context) => context.emailConfirmation));
+  }
+});
+
+test('the email confirmation entries are checked at construction', () => {
+  const entries = emailConfirmationCode({ prefix: '/identity' });
+  assert.deepEqual(Object.keys(entries), ['/email-confirmation/request', '/email-confirmation/resend', '/email-confirmation/code', '/email-confirmation/link']);
+  assert.strictEqual(entries['/email-confirmation/code']!.path, '/identity/email-confirmation/code');
+  assert.strictEqual(entries['/email-confirmation/request'], entries['/email-confirmation/resend']);
+  assert.isTrue(Object.values(entries).every((value) => value.access === 'session' && value.retry === undefined));
+  assert.throws(() => emailConfirmationCode({ resendAfterSeconds: -1 }), TypeError);
+  const bad = (extra: Partial<CeremonyEntry>) => () => ceremonyTable({ enable: [], entries: { '/x': { kind: 'write', access: 'session', method: 'POST', path: '/x', fields: {}, emailChallenge: 'request', ...extra } as CeremonyEntry } });
+  assert.doesNotThrow(bad({}));
+  for (const extra of [{ access: 'anonymous' }, { retry: 'idempotent' }, { fields: { code: field.text(6) } }, { answer: ['x'] }, { refusal: 'A.B' }, { emailChallenge: 'code' }, { emailChallenge: undefined, resendAfterSeconds: 5 }] as Partial<CeremonyEntry>[]) {
+    assert.throws(bad(extra), TypeError, undefined, JSON.stringify(extra));
+  }
+  assert.doesNotThrow(bad({ emailChallenge: 'code', fields: { code: field.text(32) } }));
+});
+
+test('normalizeEmailCode strips the separators Tasselli strips, upper-cases, and refuses anything but six characters of the format', () => {
+  assert.strictEqual(normalizeEmailCode('123 456', 'numeric'), '123456');
+  assert.strictEqual(normalizeEmailCode(' 1\t2\u00A03.4_5-6 ', 'numeric'), '123456');
+  assert.strictEqual(normalizeEmailCode('ab-c12 3', 'alphanumeric'), 'ABC123');
+  for (const [value, format] of [['ABC123', 'numeric'], ['12345', 'numeric'], ['\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16', 'numeric'], ['ABC12\u00C9', 'alphanumeric'], ['1'.repeat(33), 'numeric'], ['123/456', 'numeric']] as const) {
+    assert.isUndefined(normalizeEmailCode(value, format), value);
+  }
+});
+
+test('the forms without JavaScript run the same operations: load hands the token and the held format, actions answer the page', async () => {
+  const table = codeTable();
+  const store = memoryContextStore();
+  const { op, withContext, send, browser, csrf, ceremonies } = setup(
+    {
+      'POST /auth/identity/email-confirmation/request': [requested(1, 'alphanumeric')],
+      'POST /auth/identity/email-confirmation/code': [tasselliErrorResponse('Authentication.EmailConfirmationWrongCode'), confirmed()],
+      'GET /auth/identity/state': states(3),
+    },
+    { table, store },
+  );
+  await withContext((context) => signedIn(context));
+  await op('/email-confirmation/request', {}).catch(() => undefined);
+  const layer = createContextLayer({ config: withGoogle, store });
+  const forms = emailConfirmationForm({ layer, operation: ceremonies.operation });
+  const page = await forms.load(requestEvent({ cookies: { '__Host-app-context': browser()! } }));
+  assert.strictEqual(page.csrf, csrf());
+  assert.match(page.requestIds.code, /^[A-Za-z0-9_-]{43}$/);
+  assert.deepEqual([page.confirmation?.mode, page.confirmation?.codeFormat], ['code', 'alphanumeric']);
+  assert.notInclude(JSON.stringify(page), challenge(1));
+  const post = (action: (event: any) => Promise<unknown>, fields: Record<string, string>, headers: Record<string, string> = { origin: 'https://app.example' }) =>
+    send(async (event) => new Response(JSON.stringify(await action(event))), {
+      method: 'POST',
+      url: 'https://app.example/settings/email',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers },
+      body: new URLSearchParams(fields).toString(),
+    }).then((response) => response.json());
+  assert.deepEqual(await post(forms.actions.code, { csrf: page.csrf, requestId: page.requestIds.code, code: 'abc-123' }), { step: 'code', error: { code: 'Authentication.EmailConfirmationWrongCode', status: 400 } });
+  assert.deepEqual(await post(forms.actions.code, { csrf: 'x'.repeat(43), requestId: 'form-request-000000000002', code: 'abc-123' }), { step: 'code', error: { code: 'Bff.CsrfRejected', status: 403 } });
+  assert.deepEqual(await post(forms.actions.code, { csrf: page.csrf, requestId: 'form-request-000000000003', code: 'abc-123' }, { origin: 'https://evil.example' }), { step: 'code', error: { code: 'Bff.CsrfRejected', status: 403 } });
+  assert.deepEqual(await post(forms.actions.code, { csrf: page.csrf, requestId: 'form-request-000000000004', code: 'ABC123' }), { step: 'code', value: { confirmed: true, address: 'person@example.test' } });
+  assert.deepEqual(await post(forms.actions.code, { csrf: page.csrf, requestId: 'form-request-000000000004', code: 'ABC123' }), { step: 'code', value: { confirmed: true, address: 'person@example.test' } }, 'a resubmitted form replays its receipt');
+  assert.strictEqual((await forms.load(requestEvent({ cookies: { '__Host-app-context': browser()! } }))).confirmation, null);
+  assert.deepEqual(await post(forms.actions.request, { csrf: page.csrf, requestId: 'bad' }), { step: 'request', error: { code: 'Bff.InvalidRequestId', status: 400 } });
 });

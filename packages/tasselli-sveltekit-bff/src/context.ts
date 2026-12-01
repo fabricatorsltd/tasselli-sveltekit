@@ -101,6 +101,12 @@ export interface KitContext<Product = unknown> {
   heldProduct?: Product;
   /** How the last OIDC callback ended, until the return page reads it (at most 5 minutes). */
   oidcOutcome?: { provider: string; purpose?: string; outcome: string; code?: string; next?: string; expiresAt: number; cancelNonce?: string };
+  /**
+   * The email confirmation in progress (Tasselli 0.30): its mode, and in Code mode the challenge id and code format,
+   * bound to the backend binding it was requested under; never sent to the browser. `resendAt` is when a new request
+   * may be sent, and `expiresAt` when the record lapses (the code's expiry, or `resendAt` in Link mode).
+   */
+  emailConfirmation?: { mode: 'link' | 'code'; challengeId?: string; codeFormat?: 'numeric' | 'alphanumeric'; codeExpiresAt?: string; binding?: string; resendAt: number; expiresAt: number };
   product: Product;
 }
 
@@ -109,10 +115,10 @@ export const kitContextFields = Object.freeze(['schema', 'expiresAt', 'requestSa
 
 /**
  * The values tied to the person of the current session (an in-progress enrollment, the saved language, the elevation
- * window, proof freshness and a held proof). The session functions drop them whenever that person may change or is no
+ * window, proof freshness, a held proof, an OIDC outcome and an email confirmation in progress). The session functions drop them whenever that person may change or is no
  * longer known: expiry, sign-out, sign-in and a refused state.
  */
-export const identityContextFields = Object.freeze(['enrollment', 'preferredLocale', 'stepUp', 'elevatedUntil', 'freshProof', 'oidcOutcome'] as const);
+export const identityContextFields = Object.freeze(['enrollment', 'preferredLocale', 'stepUp', 'elevatedUntil', 'freshProof', 'oidcOutcome', 'emailConfirmation'] as const);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Product state
@@ -305,7 +311,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
 
   function expire(context: KitContext<Product>) {
     const now = Date.now();
-    for (const field of ['pending', 'enrollment', 'stepUp', 'loginRetry', 'loginStep'] as const) {
+    for (const field of ['pending', 'enrollment', 'stepUp', 'loginRetry', 'loginStep', 'emailConfirmation'] as const) {
       const value = context[field] as { expiresAt?: number; cookies?: unknown } | undefined;
       if (!value || (value.expiresAt ?? 0) > now) continue;
       // An expired flow takes the backend cookies it set with it (an OIDC flow's correlation and intent cookies).
