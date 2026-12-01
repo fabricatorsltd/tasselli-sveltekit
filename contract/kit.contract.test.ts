@@ -74,7 +74,7 @@ let exchanged: string[] = [];
 const requestId = () => `contract-${Date.now()}-${String(++counter).padStart(6, '0')}`;
 
 // One browser: the BFF with its own store, the context cookie and the synchronizer token it was handed.
-function browser(options: { origin?: string; replayElevation?: 'same-proof'; product?: ReturnType<typeof defineProductContext<any>>; shapeState?: (reply: any) => { body: unknown }; admit?: (url: string, method: string) => boolean } = {}) {
+function browser(options: { contextSameSite?: 'lax' | 'none'; origin?: string; replayElevation?: 'same-proof'; product?: ReturnType<typeof defineProductContext<any>>; shapeState?: (reply: any) => { body: unknown }; admit?: (url: string, method: string) => boolean } = {}) {
   const store = memoryContextStore();
   const { admit } = options;
   const stepUp = { proofLifetimeMs: 60_000, replayElevation: options.replayElevation };
@@ -82,6 +82,7 @@ function browser(options: { origin?: string; replayElevation?: 'same-proof'; pro
     config,
     store,
     stepUp,
+    ...(options.contextSameSite ? { contextCookie: { sameSite: options.contextSameSite } } : {}),
     ...(options.product ? { product: options.product } : {}),
     ...(options.shapeState ? { shapeState: options.shapeState } : {}),
     send: () => ({
@@ -139,6 +140,7 @@ function browser(options: { origin?: string; replayElevation?: 'same-proof'; pro
     oidc: { returnPath: '/login/oidc' },
   });
   let id: string | undefined;
+  let idSameSite: unknown = 'lax';
   let csrf: string | undefined;
   const writes: string[] = [];
   // Every upstream exchange, for failure messages: method, path, status and the backend code of a refusal.
@@ -174,7 +176,7 @@ function browser(options: { origin?: string; replayElevation?: 'same-proof'; pro
   const jar = new Map<string, { value: string; sameSite: unknown }>();
 
   function event(init: { url?: string; method?: string; headers?: Record<string, string>; body?: string; crossSite?: boolean } = {}) {
-    const cookies: Record<string, string> = id && !init.crossSite ? { [contextCookie]: id } : {};
+    const cookies: Record<string, string> = id && (!init.crossSite || idSameSite === 'none') ? { [contextCookie]: id } : {};
     for (const [name, cookie] of jar) if (!init.crossSite || cookie.sameSite === 'none') cookies[name] = cookie.value;
     return requestEvent({ url: init.url ?? `${publicOrigin}/api/state`, method: init.method ?? 'GET', headers: init.headers, body: init.body, cookies });
   }
@@ -189,7 +191,10 @@ function browser(options: { origin?: string; replayElevation?: 'same-proof'; pro
       else jar.set(write.name, { value: write.value, sameSite: write.options?.sameSite });
     }
     const context = request.cookieWrites.filter((write) => write.name === contextCookie).at(-1);
-    if (context?.value) id = context.value;
+    if (context?.value) {
+      id = context.value;
+      idSameSite = context.options?.sameSite;
+    }
     return response;
   }
 
@@ -787,58 +792,72 @@ test('an oidc login runs through the begin route, navigate, the callback and the
   assert.ok(b.writes.every((name) => name === contextCookie || name === flowCookie), `the browser got only the context and flow cookies: ${b.writes.join(', ')}`);
 });
 
-test("apple's form_post comes back cross-site with only the flow cookie and the login completes at the host", async () => {
-  const b = browser();
-  await b.state();
-  const begin = await b.op('/oidc/stub-apple/begin');
-  assert.equal(begin.status, 200, JSON.stringify(begin.body));
-  assert.equal(b.jar.get(flowCookie)?.sameSite, 'none', 'the flow cookie crosses sites');
-  const navigate = await b.send(b.bff.navigate, { url: `${publicOrigin}/api/oidc/navigate` });
-  const authorization = new URL(navigate.headers.get('location')!);
-  assert.equal(authorization.searchParams.get('response_mode'), 'form_post');
-  assert.equal(authorization.searchParams.get('redirect_uri'), `${publicOrigin}/auth/oidc/callback/stub-apple`);
-  const signedIn = await fetch(`${backend}/contract/test/idp/authorize`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: authorization.href }) });
-  const { code } = await signedIn.json();
-  const body = new URLSearchParams({ code, state: authorization.searchParams.get('state')! }).toString();
-  const post = (init: { crossSite?: boolean; body?: string } = {}) =>
-    b.send(b.bff.oidcCallback('stub-apple'), {
+for (const sameSite of ['lax', 'none'] as const) {
+  test(`apple's form_post comes back cross-site and the login completes at the host, context cookie SameSite=${sameSite}`, async () => {
+    const b = browser({ contextSameSite: sameSite });
+    await b.state();
+    const begin = await b.op('/oidc/stub-apple/begin');
+    assert.equal(begin.status, 200, JSON.stringify(begin.body));
+    assert.equal(b.jar.get(flowCookie)?.sameSite, 'none', 'the flow cookie crosses sites');
+    const navigate = await b.send(b.bff.navigate, { url: `${publicOrigin}/api/oidc/navigate` });
+    const authorization = new URL(navigate.headers.get('location')!);
+    assert.equal(authorization.searchParams.get('response_mode'), 'form_post');
+    assert.equal(authorization.searchParams.get('redirect_uri'), `${publicOrigin}/auth/oidc/callback/stub-apple`);
+    const signedIn = await fetch(`${backend}/contract/test/idp/authorize`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: authorization.href }) });
+    const { code } = await signedIn.json();
+    const body = new URLSearchParams({ code, state: authorization.searchParams.get('state')! }).toString();
+    const post = (init: { crossSite?: boolean; body?: string } = {}) =>
+      b.send(b.bff.oidcCallback('stub-apple'), {
+        url: `${publicOrigin}/auth/oidc/callback/stub-apple`,
+        method: 'POST',
+        // The stub's authorization host stands in for appleid.apple.com: the Kit admits a form_post only from the flow's provider.
+        headers: { origin: 'https://idp.contract.test', 'content-type': 'application/x-www-form-urlencoded' },
+        body,
+        crossSite: true,
+        ...init,
+      });
+
+    assert.notInclude(b.jar.get(flowCookie)!.value, b.id()!, 'the flow cookie is sealed: no context id in clear');
+    // A forged post without the browser's flow cookie, or from another origin, reaches no backend.
+    await b.send(b.bff.oidcCallback('stub-apple'), {
       url: `${publicOrigin}/auth/oidc/callback/stub-apple`,
       method: 'POST',
       headers: { origin: 'https://appleid.apple.com', 'content-type': 'application/x-www-form-urlencoded' },
       body,
       crossSite: true,
-      ...init,
     });
+    const held = b.jar.get(flowCookie)!;
+    if (sameSite === 'lax') {
+      // Under Lax nothing else names the context cross-site: without its flow cookie the post finds no flow.
+      b.jar.delete(flowCookie);
+      await post();
+      b.jar.set(flowCookie, held);
+    }
+    assert.notInclude(b.exchanges.join('\n'), '/auth/oidc/callback/stub-apple', 'no backend call');
 
-  // A forged post without the browser's flow cookie reaches no backend.
-  const held = b.jar.get(flowCookie)!;
-  b.jar.delete(flowCookie);
-  await post();
-  assert.notInclude(b.exchanges.join('\n'), '/auth/oidc/callback/stub-apple', 'no flow cookie, no backend call');
-  b.jar.set(flowCookie, held);
+    const callback = await post();
+    assert.equal(callback.status, 303);
+    assert.equal(new URL(callback.headers.get('location')!, publicOrigin).pathname, '/login/oidc');
+    assert.isFalse(b.jar.has(flowCookie), 'the finished flow dropped its cookie');
+    const returned = await b.state();
+    assert.isNotOk(returned.flowError, `the callback succeeded: ${returned.flowError}`);
+    const complete = await b.op('/login/oidc/complete');
+    assert.equal(complete.status, 200, JSON.stringify(complete.body));
+    assert.equal(complete.body.state.identity.userId, '0b7e6f2a-3c41-4d5e-9f60-1a2b3c4d5e6f');
+    assert.deepEqual(b.exchanges, [
+      'GET /auth/session/browser/context 200',
+      'POST /contract/oidc/apple/begin 302',
+      'POST /auth/oidc/callback/stub-apple 302',
+      'POST /auth/identity/login/browser/oidc/complete 200',
+      'GET /auth/identity/state 200',
+    ]);
 
-  const callback = await post();
-  assert.equal(callback.status, 303);
-  assert.equal(new URL(callback.headers.get('location')!, publicOrigin).pathname, '/login/oidc');
-  assert.isFalse(b.jar.has(flowCookie), 'the finished flow dropped its cookie');
-  const returned = await b.state();
-  assert.isNotOk(returned.flowError, `the callback succeeded: ${returned.flowError}`);
-  const complete = await b.op('/login/oidc/complete');
-  assert.equal(complete.status, 200, JSON.stringify(complete.body));
-  assert.equal(complete.body.state.identity.userId, '0b7e6f2a-3c41-4d5e-9f60-1a2b3c4d5e6f');
-  assert.deepEqual(b.exchanges, [
-    'GET /auth/session/browser/context 200',
-    'POST /contract/oidc/apple/begin 302',
-    'POST /auth/oidc/callback/stub-apple 302',
-    'POST /auth/identity/login/browser/oidc/complete 200',
-    'GET /auth/identity/state 200',
-  ]);
-
-  // The spent flow cookie, replayed with the same form: its flow is gone, so the host never sees it again.
-  b.jar.set(flowCookie, held);
-  await post();
-  assert.equal(b.exchanges.filter((line) => line.includes('/auth/oidc/callback/stub-apple')).length, 1, 'a replay reaches no backend');
-});
+    // The spent flow cookie, replayed with the same form: its flow is gone, so the host never sees it again.
+    b.jar.set(flowCookie, held);
+    await post();
+    assert.equal(b.exchanges.filter((line) => line.includes('/auth/oidc/callback/stub-apple')).length, 1, 'a replay reaches no backend');
+  });
+}
 
 // Begins a flow and has the synthetic provider sign the person in: the callback URL the provider would send back.
 async function providerCallback(b: ReturnType<typeof browser>, provider: 'stub' | 'stub-ms', operation = `/oidc/${provider}/begin`) {
