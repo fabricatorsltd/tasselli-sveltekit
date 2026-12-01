@@ -37,6 +37,11 @@
       "default": "./dist/messages.js"
     },
     "./messages/en.json": "./dist/messages/en.json",
+    "./messages/it": {
+      "types": "./dist/messages-it.d.ts",
+      "svelte": "./dist/messages-it.js",
+      "default": "./dist/messages-it.js"
+    },
     "./messages/it.json": "./dist/messages/it.json",
     "./toast": {
       "types": "./dist/toast.d.ts",
@@ -165,6 +170,7 @@
     "runtime": {
       "./context": "workers-safe",
       "./messages": "workers-safe",
+      "./messages/it": "workers-safe",
       "./toast": "workers-safe",
       "./confirm": "workers-safe",
       "./focus": "workers-safe",

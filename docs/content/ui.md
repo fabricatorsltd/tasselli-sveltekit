@@ -76,7 +76,8 @@ catalog check of `@tasselli/sveltekit-tools` validates it like any other (`names
 product's own). `kitMessages` and `kitMessageKeys` (from `/messages`) expose the same table in code.
 
 An Italian translation of every key ships as `@tasselli/sveltekit-ui/messages/it.json`, and as `kitMessagesIt` from
-`/messages`. Pass it as the source for an Italian page, or copy the file into the product's catalog as its `it` locale:
+`/messages/it` (a subpath of its own, so a product without Italian never bundles it). Pass it as the source for an
+Italian page, or copy the file into the product's catalog as its `it` locale:
 
 ```svelte
 <UiProvider messages={locale === 'it' ? kitMessagesIt : undefined}>
@@ -437,8 +438,9 @@ Every component accepts `class` on its root. The parts a product changes are sni
 | --- | --- | --- |
 | `/UiProvider.svelte`, `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/LinkPassword.svelte` | Workers-safe (render on the server, behave in the browser) | the components |
 | `/context` | Workers-safe | `setUiContext`, `getUiContext`, `isStepUpRequired`, `stepUpRequiredCode`, and the `UiConfig`, `IconResolver`, `ErrorMessage`, `StepUpHandler` types |
-| `/messages` | Workers-safe | `kitMessages`, `kitMessagesIt`, `kitMessageKeys`, `createTranslate`, `lookupMessage`, `formatMessage` |
+| `/messages` | Workers-safe | `kitMessages`, `kitMessageKeys`, `createTranslate`, `lookupMessage`, `formatMessage` |
 | `/messages/en.json` | file | the English `kit` catalog |
+| `/messages/it` | Workers-safe | `kitMessagesIt` |
 | `/messages/it.json` | file | the Italian `kit` catalog |
 | `/toast` | Workers-safe | `createToaster`, `PausableTimer`, `defaultToastDuration` |
 | `/confirm` | Workers-safe | `activation`, `isSkipKey`, `phraseMatches`, `runAction`, `isStepUpRequired` |

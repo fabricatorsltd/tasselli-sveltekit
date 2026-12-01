@@ -1,16 +1,9 @@
 import en from './messages/en.json' with { type: 'json' };
-import it from './messages/it.json' with { type: 'json' };
 
 /** The English defaults of the reserved `kit` catalog namespace, as shipped in `messages/en.json`. */
 export const kitMessages = Object.freeze({ ...en }) as Readonly<typeof en>;
 
 export type KitMessageKey = keyof typeof en;
-
-/**
- * The Italian translation of every `kit` key, as shipped in `messages/it.json`. Pass it as the `messages` source, or
- * copy the file into the product's catalog.
- */
-export const kitMessagesIt = Object.freeze({ ...(it satisfies Record<KitMessageKey, string>) }) as Readonly<Record<KitMessageKey, string>>;
 
 /** Every key the components read. Add these to the product's `kit` catalog (see `messages/en.json`). */
 export const kitMessageKeys = Object.freeze(Object.keys(kitMessages) as KitMessageKey[]);
