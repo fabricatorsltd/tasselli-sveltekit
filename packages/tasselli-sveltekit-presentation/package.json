@@ -71,7 +71,7 @@
       "./scope": "workers-safe"
     },
     "tasselli": {
-      "presentation": ">=0.22.0"
+      "presentation": ">=0.22.0 <0.31.0"
     }
   },
   "scripts": {

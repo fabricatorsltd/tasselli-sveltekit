@@ -114,6 +114,11 @@ breaking minor release carries a migration note.
   New type `SecuritySession`; 16 new `kit.security.*` message keys (`sessions_*`, `session_*`).
 - `npm run test:contract` from 0.30 also covers the session list, revoke by id, and revocation past the sign-in age
   with one step-up proof in the header (a spent proof and an elevation window alone are refused).
+- `fabricators.tasselli` (BFF, presentation): every range ends before 0.31.0, with 0.30.x the verified line.
+  session, stepUp, trace and detection are `>=0.29.0 <0.31.0`, presentation `>=0.22.0 <0.31.0`, emailConfirmation
+  and sessionList `>=0.30.0 <0.31.0`, and the new runtimeLogin `>=0.30.0 <0.31.0` names Tasselli's runtime external
+  login on the fixed callback `/auth/external/callback`. On 0.29 a revocation past the sign-in age cannot be met with
+  a step-up proof, and the session list answers 404.
 
 ## 0.2.1 (2026-11-30)
 

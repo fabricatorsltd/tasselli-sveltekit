@@ -137,13 +137,14 @@
       "./honeypot": "workers-safe"
     },
     "tasselli": {
-      "trace": ">=0.29.0",
-      "presentation": ">=0.22.0",
-      "session": ">=0.29.0 <0.30.0",
-      "stepUp": ">=0.29.0 <0.30.0",
-      "emailConfirmation": ">=0.30.0",
-      "detection": ">=0.29.0",
-      "sessionList": ">=0.30.0"
+      "trace": ">=0.29.0 <0.31.0",
+      "presentation": ">=0.22.0 <0.31.0",
+      "session": ">=0.29.0 <0.31.0",
+      "stepUp": ">=0.29.0 <0.31.0",
+      "emailConfirmation": ">=0.30.0 <0.31.0",
+      "detection": ">=0.29.0 <0.31.0",
+      "sessionList": ">=0.30.0 <0.31.0",
+      "runtimeLogin": ">=0.30.0 <0.31.0"
     }
   },
   "scripts": {

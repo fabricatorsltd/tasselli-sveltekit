@@ -41,16 +41,24 @@ other Node modules.
 
 ## Versions of Tasselli
 
-Each package declares the Tasselli range each concern speaks under `fabricators.tasselli`. In this release:
-presentation `>=0.22.0` (`x-locale`, `x-timezone`, `x-resolved-*`), trace `>=0.29.0` (`traceparent`,
-`X-Tasselli-TraceId`, `X-Tasselli-Trace-Secret`), session `>=0.29.0 <0.30.0` (`/auth/session/browser/*`, the
-authentication state, login values, the `__Host-tasselli-` context and continuation cookies), stepUp
-`>=0.29.0 <0.30.0` (`X-Tasselli-Step-Up` and the elevation window), sessionList `>=0.30.0`
-(`GET /auth/session/browser/sessions`; revoke by id is in 0.29 already) and detection `>=0.29.0` (`UseTasselliHoneypots`
-behind `UseBffClientIp`, for `/honeypot`); the BFF's `emailConfirmation` `>=0.30.0` is the
-email confirmation by code, whose routes Tasselli maps from 0.30. The session and stepUp contract tests also pass
-against a local Tasselli 0.30 commit; their ranges stay as they are until 0.30 is released. Releases before 0.29.0 use the old header and
-cookie names, which the Kit no longer speaks. The fixtures and tests describe Tasselli 0.29.0.
+Each package declares the Tasselli range each concern speaks under `fabricators.tasselli`. Every range ends before
+0.31.0, the first minor release the Kit has not been checked against: 0.30.x is the verified line. The lower bound is
+the oldest release the [contract test](testing.md#the-kits-contract-test) passes for that concern, run against 0.30.0
+and 0.29.1 for this release.
+
+| Concern | Range | What it speaks |
+| --- | --- | --- |
+| presentation | `>=0.22.0 <0.31.0` | `x-locale`, `x-timezone`, `x-resolved-*` |
+| trace | `>=0.29.0 <0.31.0` | `traceparent`, `X-Tasselli-TraceId`, `X-Tasselli-Trace-Secret` |
+| session | `>=0.29.0 <0.31.0` | `/auth/session/browser/*` with revoke by id, the authentication state, login values, the `__Host-tasselli-` context and continuation cookies |
+| stepUp | `>=0.29.0 <0.31.0` | `X-Tasselli-Step-Up` and the elevation window; a revocation past the sign-in age takes one proof from 0.30, while 0.29 redeems none there and waits for a new sign-in |
+| detection | `>=0.29.0 <0.31.0` | `UseTasselliHoneypots` behind `UseBffClientIp`, for `/honeypot` |
+| emailConfirmation | `>=0.30.0 <0.31.0` | `MapTasselliEmailConfirmation`, for the email confirmation by code |
+| sessionList | `>=0.30.0 <0.31.0` | `GET /auth/session/browser/sessions`; a 0.29 host answers 404 and `SecurityPanel` shows no list |
+| runtimeLogin | `>=0.30.0 <0.31.0` | Tasselli's runtime external login on the fixed callback `/auth/external/callback`, served by `oidcCallback()` |
+
+Releases before 0.29.0 use the old header and cookie names, which the Kit no longer speaks. The `/testing` fixtures
+describe the Tasselli 0.29.0 wire, which 0.30 keeps.
 
 ### The context store on Workers
 
