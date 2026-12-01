@@ -22,10 +22,8 @@ describe('the kit catalog', () => {
   it('ships messages/it.json with exactly the keys, placeholders and order of the English catalog', async () => {
     const en = await readFile(join(root, 'src/messages/en.json'), 'utf8');
     const all = JSON.parse(await readFile(join(root, 'src/messages/it.json'), 'utf8')) as Record<string, string>;
-    // Keys of the email code screen, translated ahead of its merge into the English catalog. Once there, this is empty.
-    const ahead = Object.keys(all).filter((key) => !(key in kitMessages));
-    expect(ahead.every((key) => key.startsWith('kit.email_code.')), ahead.join(', ')).toBe(true);
-    const it = Object.fromEntries(Object.entries(all).filter(([key]) => key in kitMessages));
+    expect(Object.keys(all).filter((key) => !(key in kitMessages))).toEqual([]);
+    const it = all;
     expect(checkCatalogs({ en, it: JSON.stringify(it) }, { namespace: 'kit', locales: ['en', 'it'], baseLocale: 'en' })).toEqual([]);
     expect(checkCatalogs({ it: JSON.stringify(all) }, { namespace: 'kit', locales: ['it'], baseLocale: 'it' })).toEqual([]);
     expect(Object.keys(it)).toEqual(Object.keys(kitMessages));
