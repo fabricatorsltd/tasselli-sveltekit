@@ -1,7 +1,7 @@
 # Report honeypot hits to the backend
 
 A Tasselli host records requests to paths no honest client visits, such as `/.env` or `/wp-login.php`, with
-`UseTasselliHoneypots` (Tasselli 0.28 and later; see the Tasselli guide to
+`UseTasselliHoneypots` (Tasselli 0.29 and later; see the Tasselli guide to
 [intrusion detection](https://docs.fabricators.dev/tasselli/0.29.1/guides/intrusion-detection/)). When the backend sits
 behind a private Workers service or VPC binding, scanners reach only the public BFF and the host never sees those
 paths. `createHoneypotHandle` from `@tasselli/sveltekit-bff/honeypot` closes that gap: it recognizes a hit on a decoy
@@ -42,12 +42,14 @@ app.UseTasselliHoneypots(options =>
   host keeps the address of the binding peer, every forwarded hit counts under that one source, and a source that
   crosses the host's threshold spends the network login budget of that address. Keep the BFF secret and the trust
   setting in step.
-- Map no endpoint on a decoy path: the host refuses to start with one.
+- Map no endpoint on a decoy path: the host refuses to start with one, and one mapped after `UseTasselliHoneypots`
+  fails every request until a restart. Keep the product's own SvelteKit routes off the list too: the BFF does not
+  check them, and a prefix entry such as `/wp-admin*` also matches `/wp-adminfoo`.
 
 ## What the handle does
 
 For a request whose path matches an entry (an exact path, ignoring a trailing slash, or a prefix ending in `*`, both
-compared case-insensitively after percent-decoding):
+compared case-insensitively after percent-decoding, so `%2F` counts as `/` here though not on the host):
 
 1. It sends `GET` of the entry itself to the host through the transport: the configured exact path, or the prefix
    without its `*`. The requested path, its query, the method and the body never travel. The headers are the
@@ -70,7 +72,9 @@ the prefixed forms too.
 The address comes from the platform, never from a request header the client controls. On Cloudflare Workers,
 `getClientAddress()` is `CF-Connecting-IP`, which the edge sets. On Node it is the socket peer unless the adapter is
 told to trust a proxy header (`ADDRESS_HEADER` and `XFF_DEPTH` of `@sveltejs/adapter-node`); set those only for a proxy
-you run. A platform without an address skips the forward.
+you run. The address must be one plain IPv4 or IPv6 literal, as `UseBffClientIp` requires: a missing address, a list,
+a zone id (`fe80::1%eth0`) or a name skips the forward instead of letting the host count the hit under the binding
+peer. `onSkip('address')` reports each such skip; `onSkip('limit')` reports a hit a limit refused.
 
 ## Limits
 
@@ -85,6 +89,7 @@ A scanner can send thousands of hits; the handle never multiplies them toward th
 | `maxTrackedSources` | 10000 | Sources remembered for `perSource`, least recently used evicted |
 | `timeoutMs` | 5000 | Milliseconds before a forward is abandoned |
 | `answer` | the app's own answer | The response for a decoy request |
+| `onSkip` | none | `(reason: 'address' \| 'limit') => void`, called for each hit not forwarded |
 | `waitUntil` | none | Keeps the forward alive after the answer (Workers) |
 | `send`, `headers` | the transport's | The send port and the transport header names |
 

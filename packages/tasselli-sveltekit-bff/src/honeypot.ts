@@ -10,7 +10,7 @@ import { createTransport, type TransportHeaderNames } from './transport.ts';
 // which sends the BFF secret and the client address the platform resolved. The forward is fire-and-forget, bounded and
 // rate limited; the decoy answer never waits for it and never depends on it.
 
-/** The paths `UseTasselliHoneypots` watches by default (Tasselli 0.28 and later). */
+/** The paths `UseTasselliHoneypots` watches by default (Tasselli 0.29 and later). */
 export const defaultHoneypotPaths: readonly string[] = Object.freeze([
   '/.env',
   '/.git/config',
@@ -48,6 +48,11 @@ export interface HoneypotOptions {
   maxPerMinute?: number;
   /** Forwards per source (an IPv4 address or an IPv6 /64) in `windowMs`. Defaults to 3 in 10 minutes. */
   perSource?: { limit: number; windowMs: number };
+  /**
+   * Called when a hit is not forwarded: `'address'` when the platform gave no single plain IP address (the host would
+   * count the hit under the binding peer instead), `'limit'` when a limit refused it. Never called with visitor data.
+   */
+  onSkip?: (reason: 'address' | 'limit') => void;
   /** Sources tracked for `perSource`, least recently used evicted. Defaults to 10000. */
   maxTrackedSources?: number;
 }
@@ -83,6 +88,28 @@ function parseEntry(raw: string): Entry {
 
 function escape(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const ipv4 = /^(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}$/;
+
+/**
+ * The address as one plain IPv4 or IPv6 literal (lowercase, IPv4-mapped IPv6 unwrapped), or undefined for anything the
+ * host's `UseBffClientIp` would not take: a list, a zone id, a name, more than 45 characters.
+ */
+function plainAddress(address: string): string | undefined {
+  if (address.length === 0 || address.length > 45 || /[%,\s/[\]]/.test(address)) return undefined;
+  if (ipv4.test(address)) return address;
+  if (!address.includes(':')) return undefined;
+  let host: string;
+  try {
+    host = new URL(`http://[${address}]/`).hostname.slice(1, -1);
+  } catch {
+    return undefined;
+  }
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host);
+  if (!mapped) return host;
+  const [high, low] = [parseInt(mapped[1]!, 16), parseInt(mapped[2]!, 16)];
+  return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
 }
 
 /** The network a source counts under: an IPv4 address, or the /64 of an IPv6 address, the same networks the host counts. */
@@ -161,16 +188,24 @@ export function createHoneypotHandle(options: HoneypotOptions): Handle {
     return true;
   }
 
-  function forward(event: RequestEvent, entry: Entry): void {
-    let source: string;
+  function skip(reason: 'address' | 'limit'): void {
     try {
-      const address = event.getClientAddress();
-      if (!address) return;
-      source = honeypotSource(address);
+      options.onSkip?.(reason);
     } catch {
-      return;
+      // The decoy answer never depends on the product's counter.
     }
-    if (!admit(source)) return;
+  }
+
+  function forward(event: RequestEvent, entry: Entry): void {
+    // Fail closed: an address the host cannot take would be counted under the binding peer, so it is not sent.
+    let address: string | undefined;
+    try {
+      address = plainAddress(event.getClientAddress());
+    } catch {
+      address = undefined;
+    }
+    if (address === undefined) return skip('address');
+    if (!admit(honeypotSource(address))) return skip('limit');
     const slot = { start: Date.now() };
     inFlight.add(slot);
     let sent: Promise<unknown>;

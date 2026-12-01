@@ -56,7 +56,8 @@ breaking minor release carries a migration note.
   `getClientAddress()`. Fire-and-forget: the decoy gets the app's own answer (or `answer`), never waits for the
   forward, and the forward is never retried. Forwards are limited per source (3 per 10 minutes), per minute (60) and
   in flight (4). The host needs `UseBffClientIp` and `UseTasselliHoneypots` with `TrustedClientAddress = true` and the
-  same path list (Tasselli 0.28 or later).
+  same path list (Tasselli 0.29 or later). A client address that is not one plain IP literal is never
+  forwarded (`onSkip('address')`), so the host never counts a hit under the binding peer.
 - `/messages` (UI): an Italian translation of every `kit` key ships as `@tasselli/sveltekit-ui/messages/it.json` and
   as `kitMessagesIt` from `/messages/it`. Pass it as the `messages` source of `UiProvider`, or copy it into the product's catalog.
 

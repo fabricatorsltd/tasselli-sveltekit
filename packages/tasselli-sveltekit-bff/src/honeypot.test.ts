@@ -227,6 +227,31 @@ test('skips the forward when the platform has no client address', async () => {
   assert.lengthOf(sent, 0);
 });
 
+test('fails closed on an address the host would not take, and reports every skip', async () => {
+  const skipped: string[] = [];
+  const { sent, hit } = setup({ onSkip: (reason) => void skipped.push(reason), perSource: { limit: 1, windowMs: 600_000 } });
+  for (const clientAddress of ['not-an-ip', 'fe80::1%eth0', '198.51.100.7, 192.0.2.1', '198.51.100.256', '01.2.3.4', ' 198.51.100.7', '[2001:db8::1]', 'a'.repeat(46), '2001:db8::1::2']) {
+    const { response } = await hit('/.env', { clientAddress });
+    assert.strictEqual(response.status, 404, clientAddress);
+  }
+  await settle();
+  assert.lengthOf(sent, 0);
+  assert.deepEqual(skipped, Array(9).fill('address'));
+  await hit('/.env', { clientAddress: '2001:DB8::1' });
+  await hit('/.env', { clientAddress: '::ffff:198.51.100.7' });
+  await hit('/.env', { clientAddress: '198.51.100.7' });
+  await settle();
+  assert.deepEqual(sent.map((call) => call.headers.get('x-bff-client-ip')), ['2001:DB8::1', '::ffff:198.51.100.7'], 'a mapped IPv4 counts as the IPv4 source');
+  assert.deepEqual(skipped.slice(9), ['limit']);
+});
+
+test('a throwing onSkip changes nothing', async () => {
+  const { response } = await setup({ onSkip: () => {
+    throw new Error('counter down');
+  } }).hit('/.env', { clientAddress: 'nope' });
+  assert.strictEqual(response.status, 404);
+});
+
 test('refuses invalid paths and limits at creation', () => {
   for (const path of ['.env', '/', '/*', '/a//b', '/a/../b', '/a/*/b', '/a b', '/a%2fb', '/a?b']) {
     assert.throws(() => createHoneypotHandle({ config, paths: [path] }), TypeError, undefined, path);
