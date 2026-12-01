@@ -159,3 +159,19 @@ session's CSRF token, the Kit's cooldown, a request without an address), `link` 
 replay, an expired link) and `restricted` (a password-change-required session refused on every route). The default
 run, on 0.29.0, leaves them out. `npm run verify` does not run it; CI runs it as the
 `contract` job.
+
+The session list needs Tasselli 0.30, which is not on nuget.org yet. `TASSELLI_SOURCE` names a local
+tasselli-dotnet checkout: the script exports `TASSELLI_SOURCE_REV` (`HEAD` by default) with `git archive`, packs it
+with `dotnet pack` as `0.30.0-local.<commit>` (`TASSELLI_SOURCE_VERSION` changes the `0.30.0`) into the folder
+`TASSELLI_FEED`, and restores the host from there. The checkout itself is never built in. `TASSELLI_VERSION` alone
+reuses a folder packed before:
+
+```sh
+TASSELLI_SOURCE=../tasselli-dotnet TASSELLI_SOURCE_REV=970a841 TASSELLI_FEED=/tmp/tasselli-feed npm run test:contract
+TASSELLI_FEED=/tmp/tasselli-feed TASSELLI_VERSION=0.30.0-local.970a841 npm run test:contract
+```
+
+The tests read the version as `CONTRACT_TASSELLI_VERSION`. From 0.30 they list the sessions of two browsers of one
+person, revoke the other browser's session by id (and ask for a step-up past the revocation age), and revoke this
+browser's own session, which signs out through `logout`; on 0.29 they check that the list read answers 404
+`Backend.RequestFailed` and the session stays.

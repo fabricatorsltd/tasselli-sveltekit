@@ -8,6 +8,7 @@
 // <TASSELLI_SOURCE_VERSION, default 0.30.0>-local.<commit> into the folder TASSELLI_FEED, and that version is used. From
 // 0.30 the host also maps the email confirmation routes: after the other contract tests, the email confirmation tests
 // run once per CONTRACT_EMAIL_MODE (numeric, alphanumeric, link and restricted), each against a fresh host.
+// The tests read the version as CONTRACT_TASSELLI_VERSION and run the session list only from 0.30.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -169,7 +170,7 @@ async function suite(mode) {
   const vitest = spawnSync(
     process.execPath,
     [join(root, 'node_modules', 'vitest', 'vitest.mjs'), 'run', '--config', join(root, 'contract', 'vitest.config.ts'), ...only],
-    { cwd: root, env: { ...inherited, ...settings, CONTRACT_BACKEND: backend }, stdio: 'inherit' },
+    { cwd: root, env: { ...inherited, ...settings, CONTRACT_BACKEND: backend, CONTRACT_TASSELLI_VERSION: tasselliVersion }, stdio: 'inherit' },
   );
   const passed = vitest.status === 0;
   if (!passed) {

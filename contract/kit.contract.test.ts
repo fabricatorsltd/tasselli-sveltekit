@@ -1768,6 +1768,89 @@ test('a product bridge link resumes with the status and null proof the product w
   assert.isUndefined((await b.context()).stepUp, 'nothing was held');
 });
 
+// The session list and revoke by id (Tasselli 0.30 and later; a 0.29 host has no list route).
+const tasselliVersion = process.env.CONTRACT_TASSELLI_VERSION ?? '0.29.0';
+const [major = 0, minor = 0] = tasselliVersion.split(/[.-]/).map(Number);
+const listsSessions = major > 0 || minor >= 30;
+
+async function listSessions(b: ReturnType<typeof browser>) {
+  const response = await b.send(b.bff.operation('/sessions'), { url: `${publicOrigin}/api/sessions` });
+  return { status: response.status, body: await response.json() };
+}
+
+test.runIf(listsSessions)('the session list names this browser first, revokes another session by id and lists it no more', async () => {
+  const a = browser();
+  const other = browser();
+  const mine = (await a.signIn()).body.state.identity.session.id as string;
+  const theirs = (await other.signIn()).body.state.identity.session.id as string;
+
+  const listed = await listSessions(a);
+  assert.equal(listed.status, 200, JSON.stringify(listed.body));
+  const sessions = listed.body.value.sessions as Array<Record<string, unknown>>;
+  assert.equal(sessions[0]!.id, mine, 'this browser comes first');
+  assert.isTrue(sessions[0]!.current);
+  const entry = sessions.find((item) => item.id === theirs);
+  assert.ok(entry, 'the other browser is listed');
+  assert.isFalse(entry!.current);
+  assert.isFalse(entry!.impersonation);
+  assert.equal(entry!.profile, 'browser');
+  assert.equal(sessions.filter((item) => item.current).length, 1);
+  assert.sameMembers(Object.keys(entry!), ['id', 'profile', 'clientId', 'createdAt', 'lastRefreshedAt', 'absoluteExpiresAt', 'refreshExpiresAt', 'persistent', 'current', 'impersonation', 'loginInformation']);
+  assert.notInclude(a.answers.filter((answer) => answer.path === '/auth/session/browser/sessions').at(-1)!.text, 'ipAddress', 'no address on the wire');
+
+  const revoked = await a.op('/session/revoke', { sessionId: theirs });
+  assert.equal(revoked.status, 200, JSON.stringify(revoked.body));
+  assert.equal(revoked.body.state.status, 'authenticated', 'this browser stays signed in');
+  assert.include(a.exchanges, `POST /auth/session/browser/revoke/${theirs} 204`);
+  const after = await listSessions(a);
+  assert.isUndefined((after.body.value.sessions as Array<{ id: string }>).find((item) => item.id === theirs), 'the revoked session is gone');
+  const ended = await other.state();
+  assert.equal(ended.status, 'anonymous', 'the other browser is signed out');
+});
+
+test.runIf(listsSessions)('revoking another session after the revocation age asks for a step-up and sends a held proof once in the header', async () => {
+  const a = browser();
+  const other = browser();
+  await a.signIn();
+  const theirs = (await other.signIn()).body.state.identity.session.id as string;
+  // Older than the default revocation age (ten minutes).
+  await advanceHostClock(11 * 60);
+  const refused = await a.op('/session/revoke', { sessionId: theirs });
+  assert.deepEqual([refused.status, refused.body.code], [409, 'Bff.StepUpRequired'], JSON.stringify(refused.body));
+  const proof = await a.op('/reauthentication/password', { password });
+  assert.equal(proof.status, 200, JSON.stringify(proof.body));
+  const retried = await a.op('/session/revoke', { sessionId: theirs });
+  assert.equal(a.exchanges.filter((line) => line.startsWith(`POST /auth/session/browser/revoke/${theirs} `) && line.includes(' (proof)')).length, 1, `the proof travels once, in the header:\n${a.exchanges.join('\n')}`);
+  // Tasselli's revocation policy reads the age of the session's own sign-in and redeems no step-up proof on the session
+  // routes, so the host refuses even with the proof; a host that redeems it answers 204 and the revoke succeeds.
+  if (retried.status === 200) assert.include(a.exchanges, `POST /auth/session/browser/revoke/${theirs} 204 (proof)`);
+  else assert.deepEqual([retried.status, retried.body.code], [409, 'Bff.StepUpRequired'], JSON.stringify(retried.body));
+  assert.isUndefined((await a.context()).stepUp, 'the proof is spent either way');
+});
+
+test.runIf(listsSessions)('revoking this browser session signs out through logout and leaves the other session alone', async () => {
+  const a = browser();
+  const other = browser();
+  const mine = (await a.signIn()).body.state.identity.session.id as string;
+  await other.signIn();
+  const answer = await a.op('/session/revoke', { sessionId: mine });
+  assert.equal(answer.status, 200, JSON.stringify(answer.body));
+  assert.equal(answer.body.state.status, 'anonymous');
+  assert.include(a.exchanges, 'POST /auth/session/browser/logout 204');
+  assert.isFalse(a.exchanges.some((line) => line.includes('/revoke/')), 'the current session never goes to revoke by id');
+  assert.deepEqual(Object.keys((await a.context()).cookies), [], 'the backend session is forgotten');
+  assert.equal((await other.state()).status, 'authenticated');
+});
+
+test.runIf(!listsSessions)('a host without the session list answers its read with the backend refusal and the session stays', async () => {
+  const a = browser();
+  await a.signIn();
+  const listed = await listSessions(a);
+  assert.equal(listed.body.source, 'backend', JSON.stringify(listed.body));
+  assert.deepEqual([listed.status, listed.body.code], [404, 'Backend.RequestFailed']);
+  assert.equal((await a.state()).status, 'authenticated');
+});
+
 test('decoy hits the BFF forwards reach the host honeypot under the platform address, and a forged address does not', async () => {
   const signals = async () => (await (await fetch(`${backend}/contract/test/honeypot-signals`)).json()) as { rule: string; source: string | null }[];
   const before = (await signals()).length;
