@@ -161,7 +161,8 @@ export const actions = emailForms.actions; // request and code
 With JavaScript the forms go through the presentation client. Without it they post to the page's form actions, which
 run the same operations: the same admission and CSRF check (the token comes back in a hidden field), the same receipts
 (a resubmitted form repeats its request id and gets its first answer back) and the same refusals. SvelteKit refuses a
-cross-site form post before the action. The screen, its props and its catalog keys are in
+cross-site form post before the action. The page renders the browser's synchronizer token, so keep its route private in
+`defineRoutes` (the default), which makes the Kit's handle send `Cache-Control: private, no-store`. The screen, its props and its catalog keys are in
 [the ceremony screens](ceremonies-ui.md#emailconfirmationcode).
 
 In Link mode the confirmation page is the [`EmailConfirmation`](ceremonies-ui.md#emailconfirmation) component with
