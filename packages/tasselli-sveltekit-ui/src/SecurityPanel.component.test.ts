@@ -20,6 +20,7 @@ const alertText = () => [...document.querySelectorAll('.kit-security > .kit-feed
 const statusText = () => [...document.querySelectorAll('.kit-security > .kit-feedback .kit-feedback__status')].map((element) => element.textContent).join('');
 const cancels = (client: FakeClient) => client.calls.filter((call) => call.path === '/cancel').map((call) => call.body);
 const section = (name: string) => screen.getByRole('region', { name });
+const factorReads = (client: FakeClient) => client.reads.filter((path) => path.endsWith('/factors'));
 
 interface Setup {
   state?: CeremonyAuthState;
@@ -61,13 +62,13 @@ describe('SecurityPanel: what the person has', () => {
     // The date is shown in the browser's zone, so the expectation is built the same way.
     const added = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(Date.parse('2026-03-01T10:00:00Z'));
     expect(within(methods).getByText(new RegExp(`added ${added}`))).toBeTruthy();
-    expect(client.reads).toEqual(['/api/factors']);
+    expect(client.reads).toEqual(['/api/factors', '/api/sessions']);
   });
 
   it('reads from the provider apiBase', async () => {
     const client = fakeClient({}, plain, { '/bff/factors': { state: null, value: [] } });
     render(SecurityHost, { props: { config: { client, apiBase: '/bff' } } });
-    await waitFor(() => expect(client.reads).toEqual(['/bff/factors']));
+    await waitFor(() => expect(client.reads).toEqual(['/bff/factors', '/bff/sessions']));
   });
 
   it('says when the list could not be read and tries again', async () => {
@@ -76,7 +77,7 @@ describe('SecurityPanel: what the person has', () => {
     expect(await screen.findByText('Your methods could not be loaded.')).toBeTruthy();
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Try again' }));
-    await waitFor(() => expect(client.reads).toHaveLength(2));
+    await waitFor(() => expect(factorReads(client)).toHaveLength(2));
   });
 
   it('warns when the account needs a second method or signed in by recovery', async () => {
@@ -174,7 +175,7 @@ describe('SecurityPanel: authenticator app', () => {
     expect(client.calls.at(-1)).toEqual({ path: '/factors/totp/enrollment/complete', body: { code: '123456' }, method: 'POST' });
     // The one-time key is gone from the page, and the list was read again.
     expect(document.body.textContent).not.toContain('JBSWY3DPEHPK3PXP');
-    expect(client.reads).toHaveLength(2);
+    expect(factorReads(client)).toHaveLength(2);
     await waitFor(() => expect(document.activeElement?.textContent).toBe('Sign-in methods'));
   });
 
@@ -488,7 +489,7 @@ describe('SecurityPanel: removing a method', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(client.calls.at(-1)).toEqual({ path: '/factors/remove', body: { factorId: 'f-1' }, method: 'DELETE' });
     await waitFor(() => expect(statusText()).toBe('The method was removed.'));
-    expect(client.reads).toHaveLength(2);
+    expect(factorReads(client)).toHaveLength(2);
   });
 
   it('runs the step-up dialog when the removal is refused, then removes', async () => {
@@ -577,6 +578,117 @@ describe('SecurityPanel: sessions', () => {
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Sign out' }));
     await waitFor(() => expect(onSignedOut).toHaveBeenCalledTimes(1));
     expect(client.count('/session/revoke-all')).toBe(1);
+  });
+
+  const live = (id: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    profile: 'browser',
+    clientId: 'browser',
+    createdAt: '2026-11-20T08:00:00Z',
+    lastRefreshedAt: '2026-11-30T18:30:00Z',
+    absoluteExpiresAt: '2026-12-20T08:00:00Z',
+    refreshExpiresAt: '2026-12-14T18:30:00Z',
+    persistent: true,
+    current: false,
+    impersonation: false,
+    loginInformation: null,
+    ...extra,
+  });
+  const listed = [
+    live('s1', { current: true, loginInformation: { userAgent: '<img src=x onerror="window.hit=1">', deviceName: null, clientVersion: null } }),
+    live('s2', { profile: 'native', loginInformation: { userAgent: 'A'.repeat(512), deviceName: 'Work phone', clientVersion: '2.1' } }),
+    live('s3', { impersonation: true }),
+  ];
+  const withSessions = (sessions: unknown, setup: Setup = {}) => {
+    const client = fakeClient(setup.handlers ?? {}, setup.state ?? plain, { '/api/factors': { state: null, value: [] }, '/api/sessions': sessions as never });
+    render(SecurityHost, { props: { config: { client, ...setup.config }, panel: setup.panel ?? {}, dialog: setup.dialog ?? false } });
+    return { client, user: userEvent.setup() };
+  };
+  const rows = (region: HTMLElement) => [...region.querySelectorAll('li')];
+
+  it('lists the live sessions, marks this device and a support session, and shows client text as text', async () => {
+    withSessions({ state: null, value: { sessions: listed } });
+    const region = await screen.findByRole('region', { name: 'Sessions' });
+    await waitFor(() => expect(rows(region)).toHaveLength(3));
+    const [mine, phone, support] = rows(region);
+    expect(within(mine!).getByText('This device')).toBeTruthy();
+    expect(within(mine!).getByText('Web browser', { selector: 'bdi' })).toBeTruthy();
+    expect(within(mine!).getByText('<img src=x onerror="window.hit=1">')).toBeTruthy();
+    expect(region.querySelector('img')).toBeNull();
+    expect((window as { hit?: number }).hit).toBeUndefined();
+    expect(within(phone!).getByText('Work phone', { selector: 'bdi' })).toBeTruthy();
+    expect(within(phone!).getByText(`${'A'.repeat(87)}...`)).toBeTruthy();
+    expect(within(support!).getByText('Support access')).toBeTruthy();
+    expect(within(support!).queryByText('This device')).toBeNull();
+    const created = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(Date.parse('2026-11-20T08:00:00Z'));
+    expect(within(phone!).getByText(new RegExp(`^Signed in ${created.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, last active`))).toBeTruthy();
+    expect(within(mine!).getByRole('button', { name: 'Sign out on this device' })).toBeTruthy();
+    expect(within(phone!).getByRole('button', { name: `Sign out Work phone, signed in ${created}` })).toBeTruthy();
+    expect(screen.getByText('Sessions in your other apps are not listed. Signing out other sessions ends them too.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Sign out other sessions' })).toBeTruthy();
+  });
+
+  it('formats the instants with the provider formatter', async () => {
+    withSessions({ state: null, value: { sessions: [listed[0]] } }, { config: { formatInstant: (instant: string) => `at ${instant.slice(0, 10)}` } });
+    expect(await screen.findByText('Signed in at 2026-11-20, last active at 2026-11-30')).toBeTruthy();
+  });
+
+  it('shows no list and no failure when the host or the session offers none', async () => {
+    for (const refusal of [failure('Backend.RequestFailed', { status: 404, source: 'backend' }), failure('Impersonation.ActorRefused', { status: 409, source: 'backend' }), failure('Authentication.SessionRestricted', { status: 403, source: 'backend' })]) {
+      const { client } = withSessions(refusal);
+      await waitFor(() => expect(client.reads).toContain('/api/sessions'));
+      const region = await screen.findByRole('region', { name: 'Sessions' });
+      await waitFor(() => expect(within(region).queryByText('Loading your sessions')).toBeNull());
+      expect(rows(region)).toHaveLength(0);
+      expect(within(region).queryByText('Your sessions could not be loaded.')).toBeNull();
+      expect(within(region).getByRole('button', { name: 'Sign out everywhere' })).toBeTruthy();
+      document.body.innerHTML = '';
+    }
+  });
+
+  it('says when the sessions could not be read and tries again', async () => {
+    const { client, user } = withSessions(failure('Bff.NetworkFailure'));
+    const region = await screen.findByRole('region', { name: 'Sessions' });
+    expect(await within(region).findByText('Your sessions could not be loaded.')).toBeTruthy();
+    await user.click(within(region).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(client.reads.filter((path) => path === '/api/sessions')).toHaveLength(2));
+  });
+
+  it('signs out another session after a confirmation and a step-up, rereads the list and says so', async () => {
+    const stepUp = vi.fn(async () => true);
+    const { client, user } = withSessions(
+      { state: null, value: { sessions: listed } },
+      { handlers: { '/session/revoke': (_body, attempt) => (attempt === 1 ? Promise.reject(refusal) : { state: plain }) }, config: { stepUp } },
+    );
+    const region = await screen.findByRole('region', { name: 'Sessions' });
+    await waitFor(() => expect(rows(region)).toHaveLength(3));
+    await user.click(within(rows(region)[1]!).getByRole('button', { name: /^Sign out Work phone/ }));
+    const dialog = screen.getByRole('alertdialog');
+    expect(within(dialog).getByText('Sign out Work phone?')).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: 'Sign out' }));
+    await waitFor(() => expect(statusText()).toBe('The session was signed out.'));
+    expect(stepUp).toHaveBeenCalledTimes(1);
+    expect(client.calls.filter((call) => call.path === '/session/revoke').map((call) => call.body)).toEqual([{ sessionId: 's2' }, { sessionId: 's2' }]);
+    expect(client.reads.filter((path) => path === '/api/sessions')).toHaveLength(2);
+  });
+
+  it('signs out this device from its own row and tells the product', async () => {
+    const onSignedOut = vi.fn();
+    const { client, user } = withSessions({ state: null, value: { sessions: listed } }, { handlers: { '/session/revoke': { state: { status: 'anonymous', csrf: 'csrf-2' } } }, panel: { onSignedOut } });
+    await user.click(await screen.findByRole('button', { name: 'Sign out on this device' }));
+    const dialog = screen.getByRole('alertdialog');
+    expect(within(dialog).getByText('Sign out on this device?')).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: 'Sign out' }));
+    await waitFor(() => expect(onSignedOut).toHaveBeenCalledTimes(1));
+    expect(client.calls.map((call) => [call.path, call.body])).toEqual([['/session/revoke', { sessionId: 's1' }]]);
+  });
+
+  it('keeps a long unbroken client text inside a narrow panel', async () => {
+    withSessions({ state: null, value: { sessions: [live('s9', { loginInformation: { userAgent: 'B'.repeat(512), deviceName: 'C'.repeat(100), clientVersion: null } })] } });
+    const region = await screen.findByRole('region', { name: 'Sessions' });
+    await waitFor(() => expect(rows(region)).toHaveLength(1));
+    const texts = [...rows(region)[0]!.querySelectorAll('bdi')].map((element) => Array.from(element.textContent ?? '').length);
+    expect(texts).toEqual([60, 90]);
   });
 
   it('can leave the section out', async () => {

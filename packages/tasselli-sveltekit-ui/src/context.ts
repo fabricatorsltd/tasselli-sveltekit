@@ -34,6 +34,13 @@ export type StepUpHandler = (request: StepUpRequest) => boolean | void | Promise
  */
 export type QrRenderer = (uri: string) => string | Promise<string>;
 
+/**
+ * Formats a wire instant (an ISO 8601 string) for the person, for example `formatInstant` of the presentation
+ * package's `/time`, which uses the request's locale and zone. Without one the components use the browser's `Intl` in
+ * the document language.
+ */
+export type InstantFormatter = (instant: string) => string;
+
 export interface UiConfig {
   /** Copy overrides for the reserved `kit` catalog namespace. */
   messages?: MessageSource;
@@ -47,6 +54,8 @@ export interface UiConfig {
   client?: CeremonyClient;
   /** Draws the QR code of an authenticator enrollment; see `QrRenderer`. */
   qr?: QrRenderer;
+  /** Formats the instants the components show (the sessions of `SecurityPanel`); see `InstantFormatter`. */
+  formatInstant?: InstantFormatter;
   /** Where the BFF mounts its API, for the reads (`GET <apiBase>/factors`). Default `/api`. */
   apiBase?: string;
 }
@@ -64,6 +73,7 @@ export interface UiContext {
   readonly client: CeremonyClient | undefined;
   readonly apiBase: string;
   readonly qr: QrRenderer | undefined;
+  readonly formatInstant: InstantFormatter | undefined;
   /**
    * A mounted `<StepUpDialog>` registers itself here as this provider's step-up handler, unless the provider was given
    * an explicit `stepUp`. The newest registration answers; removing it restores the one before. Answers the function
@@ -110,6 +120,9 @@ function resolve(read: () => UiConfig, parent: UiContext | undefined, shared = f
     },
     get qr() {
       return own('qr') ?? parent?.qr;
+    },
+    get formatInstant() {
+      return own('formatInstant') ?? parent?.formatInstant;
     },
     get apiBase() {
       return own('apiBase') ?? parent?.apiBase ?? '/api';

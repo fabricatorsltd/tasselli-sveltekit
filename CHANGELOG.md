@@ -98,6 +98,13 @@ breaking minor release carries a migration note.
   table gains the read `/sessions` and `/session/revoke` (`{ sessionId }`, kind `revoke-session`); `SessionPaths`
   gains the optional `sessions` and `revokeSession`, which `sealedContext` owns. A 0.29 host answers the read with 404
   `Backend.RequestFailed`.
+- `@tasselli/sveltekit-ui`: `SecurityPanel` lists the live sessions (`GET <apiBase>/sessions`) in its sessions section,
+  this device first and marked, a staff session marked as support access, with a sign out per row behind a
+  confirmation (`/session/revoke`; another session through step-up, this device signs out and calls `onSignedOut`).
+  The device name and user agent are shown as text only, shortened. A host without the list shows only the two
+  existing buttons. New `formatInstant` on `UiProvider` and the panel (type `InstantFormatter`) formats the instants,
+  for example with `formatInstant` of `@tasselli/sveltekit-presentation/time`; the default is the browser's `Intl`.
+  New type `SecuritySession`; 16 new `kit.security.*` message keys (`sessions_*`, `session_*`).
 - `npm run test:contract` from 0.30 also covers the session list and revoke by id.
 
 ## 0.2.1 (2026-11-30)

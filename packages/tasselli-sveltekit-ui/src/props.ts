@@ -1,7 +1,7 @@
 import type { Snippet } from 'svelte';
 import type { HTMLInputAttributes } from 'svelte/elements';
 import type { Toaster } from './toast.js';
-import type { QrRenderer, UiConfig } from './context.js';
+import type { InstantFormatter, QrRenderer, UiConfig } from './context.js';
 import type { CeremonyAuthState, CeremonyClient } from './ceremony.js';
 import type { EmailCodeFormat } from './email-code.js';
 
@@ -315,6 +315,22 @@ export interface SecurityFactor {
   createdAt: string;
 }
 
+/**
+ * A live session of the person, as `GET <apiBase>/sessions` lists it (Tasselli 0.30). `loginInformation` is text the
+ * client supplied at login: the panel shows it as text only, shortened.
+ */
+export interface SecuritySession {
+  id: string;
+  profile: string;
+  createdAt: string;
+  lastRefreshedAt: string;
+  /** This browser's session. */
+  current: boolean;
+  /** A staff impersonation of this account; the staff member is never named. */
+  impersonation: boolean;
+  loginInformation: { userAgent: string | null; deviceName: string | null; clientVersion: string | null } | null;
+}
+
 /** What the `factorRow` snippet of `SecurityPanel` is given for each method in the list. */
 export interface SecurityFactorContext {
   factor: SecurityFactor;
@@ -347,8 +363,14 @@ export interface SecurityPanelProps {
   onSignedOut?: () => void;
   /** Called with the fresh state after a factor was added or removed, or the recovery codes were replaced. */
   onChanged?: (state: CeremonyAuthState | undefined) => void;
-  /** Show the sessions section (sign out other sessions, sign out everywhere). Default true. */
+  /**
+   * Show the sessions section: the live sessions from `GET <apiBase>/sessions` (Tasselli 0.30), each with its own sign
+   * out, then sign out other sessions and sign out everywhere. Without the list (an older host) only the two buttons
+   * show. Default true.
+   */
   sessions?: boolean;
+  /** Formats the instants of the session list. Default: the provider's `formatInstant`, else the browser's `Intl`. */
+  formatInstant?: InstantFormatter;
   /** The level of the section headings, 2 to 5. Default 2. */
   headingLevel?: 2 | 3 | 4 | 5;
   /** Replaces the line shown when the person has no method in the list. */

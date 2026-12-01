@@ -349,7 +349,7 @@ app or a passkey, removing a factor, replacing the recovery codes, and ending se
 | Passkey | `/factors/passkeys/enrollment` (`{ publicKey, expiresAt }`), `/factors/passkeys/enrollment/complete` (`{ credential, name }`). Offered when allowed and the browser supports WebAuthn; otherwise a line says passkeys are not available here. |
 | Remove | `DELETE`-method `/factors/remove` (`{ factorId }`), behind a confirmation. |
 | Recovery codes | `/factors/recovery-codes` (one-time `{ codes }`), behind a confirmation that warns when codes exist. Needs an authenticator or a passkey. |
-| Sessions | `/session/revoke-others`, `/session/revoke-all` (then `onSignedOut`), each behind a confirmation. |
+| Sessions | `GET <apiBase>/sessions` (Tasselli 0.30): the live sessions, this device first and marked, a staff session marked as support access without naming anyone; each row shows the device name (or `Web browser` or `App`), when it signed in and was last active, and the user agent, all as text, shortened to 60 and 90 characters. A row's sign out is `/session/revoke` (`{ sessionId }`) behind a confirmation: another session's goes through step-up and the list is read again; this device's needs none and calls `onSignedOut`. A read the host or the session cannot answer (404 or 405, a restricted session, inside an impersonation) shows no list and no failure; any other failure offers to try again. Then `/session/revoke-others` (the list is read again) and `/session/revoke-all` (then `onSignedOut`), each behind a confirmation. |
 
 While the state has no person (`unavailable`, for example a snapshot the product's `stateCheck` refuses), the panel
 reads no list and offers no action; the BFF refuses those operations as well.
@@ -359,6 +359,9 @@ table:
 
 - Removing a factor and replacing the recovery codes send a held proof (`stepUp: 'proof'`).
 - Adding an authenticator app or a passkey asks at the begin (`stepUp: 'begin'`); the completion sends no proof.
+- Signing out one other session sends a held proof (`/session/revoke`, as `revokeSession` of `/elevation`). Tasselli
+  checks the age of the session's own sign-in for every revocation (ten minutes by default) and redeems no step-up
+  proof there, so past that age the refusal stays after a verification, and the person signs in again.
 - Signing out the other sessions or every session carries no step-up: the BFF never refuses them for one.
   `requiresStepUp` on their confirmations only turns off the Shift skip and its hint; it asks for no verification.
 
@@ -420,6 +423,7 @@ its dialog has closed (the panel is inert while a modal is open).
 | `onSignedOut()` | none | Every session, this one included, was ended. |
 | `onChanged(state)` | none | A factor was added or removed, or codes were replaced; the state after it. |
 | `sessions` | `true` | Show the sessions section. |
+| `formatInstant` | the provider's | Formats the instants of the session list. |
 | `headingLevel` | `2` | Level of the section headings (2 to 5). |
 | `empty` | none | Snippet that replaces the line shown when the list has no method. |
 | `factorRow(context)` | none | Snippet that replaces the name and details of one method: `{ factor, label, method, added }`. The remove button and its confirmation stay the Kit's. |
@@ -671,6 +675,22 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.security.revoke_all_title` | Sign out everywhere? | `SecurityPanel` |
 | `kit.security.revoke_all_text` | This session ends too, and you sign in again. | `SecurityPanel` |
 | `kit.security.revoke_confirm` | Sign out | `SecurityPanel` |
+| `kit.security.sessions_loading` | Loading your sessions | `SecurityPanel` |
+| `kit.security.sessions_failed` | Your sessions could not be loaded. | `SecurityPanel` |
+| `kit.security.sessions_none` | No session is listed. | `SecurityPanel` |
+| `kit.security.sessions_scope` | Sessions in your other apps are not listed. Signing out other sessions ends them too. | `SecurityPanel` |
+| `kit.security.session_browser` | Web browser | `SecurityPanel` |
+| `kit.security.session_app` | App | `SecurityPanel` |
+| `kit.security.session_current` | This device | `SecurityPanel` |
+| `kit.security.session_support` | Support access | `SecurityPanel` |
+| `kit.security.session_meta` | Signed in {created}, last active {active} | `SecurityPanel` |
+| `kit.security.session_revoke_label` | Sign out {name}, signed in {date} | `SecurityPanel` |
+| `kit.security.session_revoke_title` | Sign out {name}? | `SecurityPanel` |
+| `kit.security.session_revoke_text` | That session ends, and signing in there again needs your sign-in methods. | `SecurityPanel` |
+| `kit.security.session_revoked` | The session was signed out. | `SecurityPanel` |
+| `kit.security.session_current_label` | Sign out on this device | `SecurityPanel` |
+| `kit.security.session_current_title` | Sign out on this device? | `SecurityPanel` |
+| `kit.security.session_current_text` | You sign in again here. | `SecurityPanel` |
 | `kit.a11y.presets_title` | Presets | `AccessibilityPanel` |
 | `kit.a11y.preset_larger_text` | Larger text | `AccessibilityPanel` |
 | `kit.a11y.preset_larger_text_text` | Bigger text with more space between lines. | `AccessibilityPanel` |

@@ -36,6 +36,10 @@
       <StepUpDialog />
       {#if panel}<SecurityPanel sessions={false} />{/if}
       <button type="button" onclick={() => (panel = false)}>Close the panel</button>
+    {:else if scene === 'sessions'}
+      <StepUpDialog />
+      <SecurityPanel onSignedOut={() => (result = 'signed-out')} />
+      <output data-testid="result">{result}</output>
     {:else if scene === 'link-password'}
       <LinkPassword onDone={() => (result = 'saved')} />
       <output data-testid="result">{result}</output>

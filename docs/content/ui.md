@@ -56,6 +56,7 @@ as Svelte source in `dist`, so a product's Vite compiles them.
 | `toaster` | The toaster `<Toast>` shows. |
 | `client`, `apiBase` | The BFF client of the [ceremony screens](ceremonies-ui.md#give-the-components-a-client) (a `CeremonyClient`: the presentation client satisfies it), and where the BFF mounts its API (default `/api`), for the reads. |
 | `qr` | `(uri) => string \| Promise<string>`: draws the QR code of an authenticator enrollment as a `data:image/...` URL; see [SecurityPanel](ceremonies-ui.md#securitypanel). |
+| `formatInstant` | `(instant) => string`: formats the instants the components show (the session list of `SecurityPanel`), for example `formatInstant` of `@tasselli/sveltekit-presentation/time` for the request's locale and zone. Without one: the browser's `Intl` in the document language. |
 
 A provider inside another one overrides only what it sets. Without any provider the components use the English
 defaults, no custom icons and no toaster. `getUiContext()` (from `/context`) is for component initialization only, as

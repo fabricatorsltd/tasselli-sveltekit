@@ -11,7 +11,7 @@
   import Feedback from './Feedback.svelte';
   import Field from './Field.svelte';
   import LinkButton from './LinkButton.svelte';
-  import type { SecurityFactor, SecurityPanelProps } from './props.js';
+  import type { SecurityFactor, SecurityPanelProps, SecuritySession } from './props.js';
 
   // The person's sign-in methods: what they have (from the authentication state), the list of factors, adding an
   // authenticator app or a passkey, removing a factor, replacing the recovery codes, and ending sessions. The BFF table
@@ -19,18 +19,22 @@
   // When the BFF refuses one with 409 `Bff.StepUpRequired`, the provider's step-up handler (a mounted `StepUpDialog`)
   // verifies the person and the write runs again once. Secrets the BFF delivers once (the authenticator key, the
   // recovery codes) live in this component only until the person is done with them.
-  let { client, initialState, qr, onSignedOut, onChanged, sessions = true, headingLevel = 2, empty, factorRow, actions, extra, class: className }: SecurityPanelProps = $props();
+  let { client, initialState, qr, onSignedOut, onChanged, sessions = true, formatInstant, headingLevel = 2, empty, factorRow, actions, extra, class: className }: SecurityPanelProps = $props();
 
   const ui = getUiContext();
   const id = $props.id();
   const api = $derived(client ?? ui.client);
   const render = $derived(qr ?? ui.qr);
+  const formatter = $derived(formatInstant ?? ui.formatInstant);
 
   let read = $state<CeremonyAuthState>();
   const current = $derived(read ?? initialState);
   const identity = $derived(current?.status === 'authenticated' ? current.identity : undefined);
 
   let factors = $state<SecurityFactor[] | null | undefined>();
+  // The live sessions: undefined while loading, `failed` to offer a retry, null where none is offered (a host without
+  // the list, a restricted session, an impersonation), which leaves only the two sign-out buttons.
+  let live = $state<SecuritySession[] | null | 'failed' | undefined>();
   let passkeysOk = $state(false);
   let pending = $state(false);
   let failure = $state<{ error: unknown } | undefined>();
@@ -49,6 +53,7 @@
   let codes = $state<string[] | undefined>();
   let listHeading = $state<HTMLElement>();
   let codesHeading = $state<HTMLElement>();
+  let sessionsHeading = $state<HTMLElement>();
   let panel = $state<HTMLElement>();
 
   const Heading = $derived(`h${headingLevel}` as 'h2');
@@ -64,7 +69,7 @@
 
   onMount(() => {
     passkeysOk = supportsPasskeys();
-    void reload();
+    void reload().then(loadSessions);
   });
 
   // Set once the panel is gone: nothing it began sends anything after its own teardown cancel.
@@ -123,6 +128,28 @@
       factors = Array.isArray(answer?.value) ? (answer.value as SecurityFactor[]) : null;
     } catch {
       factors = null;
+    }
+  }
+
+  // Answers after which the list is not offered: a host without the route, and a session that may not list.
+  const unlisted = (error: unknown) => {
+    const { status, code } = (typeof error === 'object' && error !== null ? error : {}) as { status?: unknown; code?: unknown };
+    return status === 404 || status === 405 || code === 'Authentication.SessionRestricted' || code === 'Bff.SessionRestricted' || code === 'Impersonation.ActorRefused';
+  };
+
+  async function loadSessions() {
+    if (!api || !sessions || destroyed) return;
+    if (current?.status !== 'authenticated') {
+      live = null;
+      return;
+    }
+    live = undefined;
+    try {
+      const answer = await api.get<{ value?: { sessions?: unknown } }>(`${ui.apiBase}/sessions`);
+      const list = answer?.value?.sessions;
+      live = Array.isArray(list) ? (list as SecuritySession[]) : 'failed';
+    } catch (error) {
+      live = unlisted(error) ? null : 'failed';
     }
   }
 
@@ -435,6 +462,19 @@
       return;
     }
     if (answer.state) read = answer.state;
+    await loadSessions();
+  }
+
+  // Ends one listed session. The BFF signs this browser's own out through logout, with no step-up.
+  async function endSession(entry: SecuritySession) {
+    const answer: CeremonyAnswer = await api!.operation('/session/revoke', { sessionId: entry.id });
+    if (entry.current || (answer.state && answer.state.status !== 'authenticated')) {
+      onSignedOut?.();
+      return;
+    }
+    if (answer.state) read = answer.state;
+    // The list is current before the dialog closes, so focus can return to a place that still exists.
+    await loadSessions();
   }
 
   // The panel is inert while a dialog is open: what the person should hear is said once the dialog has closed.
@@ -449,6 +489,24 @@
   };
   const timeText = (at: number) => new Intl.DateTimeFormat(document.documentElement.lang || undefined, { timeStyle: 'short' }).format(at);
   const factorName = (factor: SecurityFactor) => factor.name || methodNames[factor.method] || factor.method;
+
+  // Client-supplied text, shortened by characters (never inside a surrogate pair) and shown as text only.
+  const clip = (value: string, max: number) => {
+    const chars = Array.from(value);
+    return chars.length > max ? `${chars.slice(0, max - 3).join('')}...` : value;
+  };
+  const sessionName = (entry: SecuritySession) =>
+    clip(entry.loginInformation?.deviceName ?? ui.t(entry.profile === 'browser' ? 'kit.security.session_browser' : 'kit.security.session_app'), 60);
+  const instantText = (instant: string) => {
+    try {
+      const text = formatter?.(instant);
+      if (text) return text;
+    } catch {
+      // The browser's own formatting below.
+    }
+    const at = Date.parse(instant);
+    return Number.isNaN(at) ? instant : new Intl.DateTimeFormat(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(at);
+  };
 </script>
 
 <svelte:document onvisibilitychange={onVisible} />
@@ -615,8 +673,64 @@
 
   {#if sessions && identity}
     <section class="kit-security__section" aria-labelledby="{id}-sessions">
-      <svelte:element this={Heading} id="{id}-sessions" class="kit-security__title">{ui.t('kit.security.sessions_title')}</svelte:element>
+      <svelte:element this={Heading} id="{id}-sessions" bind:this={sessionsHeading} tabindex="-1" class="kit-security__title">{ui.t('kit.security.sessions_title')}</svelte:element>
       <p class="kit-security__text">{ui.t('kit.security.sessions_text')}</p>
+      {#if live === undefined}
+        <p class="kit-security__text">{ui.t('kit.security.sessions_loading')}</p>
+      {:else if live === 'failed'}
+        <p class="kit-security__text">{ui.t('kit.security.sessions_failed')}</p>
+        <Button small onclick={loadSessions}>{ui.t('kit.security.retry')}</Button>
+      {:else if live !== null && live.length === 0}
+        <p class="kit-security__text">{ui.t('kit.security.sessions_none')}</p>
+      {:else if live !== null}
+        <ul class="kit-security__factors">
+          {#each live as entry (entry.id)}
+            {@const name = sessionName(entry)}
+            {@const created = instantText(entry.createdAt)}
+            {@const agent = entry.loginInformation?.userAgent}
+            <li class="kit-security__factor">
+              <div>
+                <strong><bdi>{name}</bdi></strong>
+                {#if entry.current || entry.impersonation}
+                  <span class="kit-security__marks">
+                    {#if entry.current}<span class="kit-security__mark">{ui.t('kit.security.session_current')}</span>{/if}
+                    {#if entry.impersonation}<span class="kit-security__mark">{ui.t('kit.security.session_support')}</span>{/if}
+                  </span>
+                {/if}
+                <span class="kit-security__meta">{ui.t('kit.security.session_meta', { created, active: instantText(entry.lastRefreshedAt) })}</span>
+                {#if agent}<span class="kit-security__meta"><bdi>{clip(agent, 90)}</bdi></span>{/if}
+              </div>
+              {#if entry.current}
+                <ConfirmDialog
+                  title={ui.t('kit.security.session_current_title')}
+                  description={ui.t('kit.security.session_current_text')}
+                  confirmLabel={ui.t('kit.security.revoke_confirm')}
+                  action={() => endSession(entry)}
+                >
+                  {#snippet trigger(props)}
+                    <Button small {...props} aria-label={ui.t('kit.security.session_current_label')}>{ui.t('kit.security.revoke_confirm')}</Button>
+                  {/snippet}
+                </ConfirmDialog>
+              {:else}
+                <ConfirmDialog
+                  title={ui.t('kit.security.session_revoke_title', { name })}
+                  description={ui.t('kit.security.session_revoke_text')}
+                  confirmLabel={ui.t('kit.security.revoke_confirm')}
+                  requiresStepUp
+                  action={() => endSession(entry)}
+                  onDone={() => saidAfterClose(ui.t('kit.security.session_revoked'))}
+                  returnFocus={() => sessionsHeading}
+                >
+                  {#snippet trigger(props)}
+                    <Button small {...props} aria-label={ui.t('kit.security.session_revoke_label', { name, date: created })}>{ui.t('kit.security.revoke_confirm')}</Button>
+                  {/snippet}
+                </ConfirmDialog>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+        <p class="kit-security__text">{ui.t('kit.security.sessions_scope')}</p>
+      {/if}
       <div class="kit-security__actions">
         <ConfirmDialog
           title={ui.t('kit.security.revoke_others_title')}
@@ -729,6 +843,18 @@
     flex-direction: column;
     min-width: 0;
     overflow-wrap: anywhere;
+  }
+  .kit-security__marks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--kit-space-1);
+  }
+  .kit-security__mark {
+    padding: 0 var(--kit-space-2);
+    border: var(--kit-border-width) solid var(--kit-color-border);
+    border-radius: var(--kit-radius-small);
+    background: var(--kit-color-surface-subtle);
+    font-size: var(--kit-font-size-small);
   }
   .kit-security__actions {
     display: flex;
