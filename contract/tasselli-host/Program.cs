@@ -136,6 +136,9 @@ OidcProvider provider = ContractOidc.Provider(publicOrigin);
 OidcProvider microsoftProvider = ContractOidc.MicrosoftProvider(publicOrigin);
 OidcProvider appleProvider = ContractOidc.AppleProvider(publicOrigin);
 ContractOidc.AddServices(services, [provider, microsoftProvider, appleProvider], idp, subject);
+#if TASSELLI_RUNTIME_LOGIN
+ContractRuntimeLogin.AddServices(services, publicOrigin, idp);
+#endif
 var bridgeFlows = new ContractBridge(subject, signUps);
 services.AddSingleton(bridgeFlows);
 // The honeypot middleware's signals, kept in memory instead of the alert pipeline, so the test reads what the host
@@ -258,6 +261,9 @@ app.UseTasselliHoneypots(options =>
 app.UseRouting();
 app.UseCors();
 app.UseAuthentication();
+#if TASSELLI_RUNTIME_LOGIN
+app.UseTasselliExternalLoginCallbacks();
+#endif
 app.UseAuthorization();
 app.MapTasselliSessions();
 app.MapTasselliIdentity();
@@ -455,6 +461,9 @@ app.MapPost(
     }
 );
 ContractBridgeRoutes.Map(app, bridgeFlows, [provider, microsoftProvider]);
+#if TASSELLI_RUNTIME_LOGIN
+ContractRuntimeLogin.Map(app, subject);
+#endif
 ContractPasskeyLogin.Map(app);
 // Test control: the next sign-in at the stub provider names an external person no account is linked to.
 app.MapPost("/contract/test/idp/next-unlinked", () =>

@@ -24,6 +24,9 @@ internal sealed class StubIdentityProvider
     public const string Issuer = "https://idp.contract.test";
     public const string ClientId = "contract-client";
     public const string ClientSecret = "contract-client-secret";
+    // The client of the runtime providers (Tasselli 0.30 runtime external login), with its own secret.
+    public const string RuntimeClientId = "contract-runtime-client";
+    public const string RuntimeClientSecret = "contract-runtime-client-secret";
     public const string ExternalSubject = "external-person-1";
 
     private readonly RSA _signing = RSA.Create(2048);
@@ -46,16 +49,17 @@ internal sealed class StubIdentityProvider
         Dictionary<string, Microsoft.Extensions.Primitives.StringValues> query = QueryHelpers.ParseQuery(authorization.Query);
         if (
             authorization.GetLeftPart(UriPartial.Path) != Issuer + "/authorize"
-            || query["client_id"] != ClientId
+            || (query["client_id"] != ClientId && query["client_id"] != RuntimeClientId)
             || query["response_type"] != "code"
-            // Apple's profile answers by form_post and sends no PKCE challenge; every other one sends S256.
-            || (query.GetValueOrDefault("response_mode") == "form_post" ? query.ContainsKey("code_challenge") : query.GetValueOrDefault("code_challenge_method") != "S256")
+            // Apple's profile answers by form_post and sends no PKCE challenge; every other one sends S256, the runtime
+            // client by query and by form_post alike.
+            || (query["client_id"] == ClientId && query.GetValueOrDefault("response_mode") == "form_post" ? query.ContainsKey("code_challenge") : query.GetValueOrDefault("code_challenge_method") != "S256")
         )
         {
             throw new InvalidOperationException("Not an authorization request of this client.");
         }
         string code = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
-        _codes[code] = new(query["nonce"].ToString(), query.GetValueOrDefault("code_challenge").ToString(), query["redirect_uri"].ToString(), Interlocked.Exchange(ref _nextSubject, null) ?? ExternalSubject);
+        _codes[code] = new(query["client_id"].ToString(), query["nonce"].ToString(), query.GetValueOrDefault("code_challenge").ToString(), query["redirect_uri"].ToString(), Interlocked.Exchange(ref _nextSubject, null) ?? ExternalSubject);
         return code;
     }
 
@@ -65,8 +69,8 @@ internal sealed class StubIdentityProvider
         if (
             !_codes.TryRemove(form["code"].ToString(), out IssuedCode? code)
             || form["grant_type"] != "authorization_code"
-            || form["client_id"] != ClientId
-            || form["client_secret"] != ClientSecret
+            || form["client_id"] != code.ClientId
+            || form["client_secret"] != (code.ClientId == RuntimeClientId ? RuntimeClientSecret : ClientSecret)
             || form["redirect_uri"] != code.RedirectUri
             || (code.Challenge.Length == 0 ? verifier.Length != 0 : Base64UrlEncoder.Encode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier))) != code.Challenge)
         )
@@ -78,7 +82,7 @@ internal sealed class StubIdentityProvider
             new SecurityTokenDescriptor
             {
                 Issuer = Issuer,
-                Audience = ClientId,
+                Audience = code.ClientId,
                 Claims = new Dictionary<string, object>
                 {
                     ["sub"] = code.Subject,
@@ -118,7 +122,7 @@ internal sealed class StubIdentityProvider
 
     private static HttpResponseMessage Json(object value) => new(HttpStatusCode.OK) { Content = JsonContent.Create(value) };
 
-    private sealed record IssuedCode(string Nonce, string Challenge, string RedirectUri, string Subject);
+    private sealed record IssuedCode(string ClientId, string Nonce, string Challenge, string RedirectUri, string Subject);
 
     private sealed class Backchannel(StubIdentityProvider provider) : HttpMessageHandler
     {
@@ -226,7 +230,9 @@ internal sealed class ContractLinks(AuthenticationSubject subject) : ILoginProvi
 
     public Task<AccountResolution?> ResolveAsync(OidcExternalIdentity identity, CancellationToken cancellationToken) =>
         Task.FromResult<AccountResolution?>(
-            identity.ProviderId is "stub" or "stub-ms" or "stub-apple" && identity.Subject == StubIdentityProvider.ExternalSubject
+            // A runtime provider's id is Tasselli's LinkProviderId (external. and a hash of its namespace).
+            (identity.ProviderId is "stub" or "stub-ms" or "stub-apple" || identity.ProviderId.StartsWith("external.", StringComparison.Ordinal))
+                && identity.Subject == StubIdentityProvider.ExternalSubject
                 ? new(subject, AccountResolutionStatus.Active)
                 : null
         );

@@ -16,6 +16,13 @@
   <ItemGroup Condition="'$(TasselliEmailCodes)' != 'true'">
     <Compile Remove="EmailCodes.cs" />
   </ItemGroup>
+  <!-- Tasselli's runtime external login completes through its own login from 0.30; the 0.29 build leaves it out. -->
+  <PropertyGroup Condition="'$(TasselliRuntimeLogin)' == 'true'">
+    <DefineConstants>$(DefineConstants);TASSELLI_RUNTIME_LOGIN</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TasselliRuntimeLogin)' != 'true'">
+    <Compile Remove="RuntimeLogin.cs" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Tasselli.Authentication.AspNetCore" Version="$(TasselliVersion)" />
     <PackageReference Include="Tasselli.Authentication.EntityFrameworkCore" Version="$(TasselliVersion)" />

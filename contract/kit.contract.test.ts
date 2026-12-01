@@ -38,6 +38,8 @@ const contextCookie = '__Host-app-context';
 const flowCookie = `${contextCookie}-oidc`;
 const prefix = '__Host-tasselli-';
 const stateKey = randomBytes(32).toString('base64url');
+// Tasselli's fixed callback for runtime providers (ExternalLoginBridge, 0.30 and later).
+const externalCallback = '/auth/external/callback';
 
 const config = defineBffConfig(
   () => ({
@@ -47,7 +49,7 @@ const config = defineBffConfig(
     bffSecret,
     locales: ['en'],
     baseLocale: 'en',
-    providers: ['stub', 'stub-ms', 'stub-apple'],
+    providers: ['stub', 'stub-ms', 'stub-apple', 'runtime-query', 'runtime-post'],
     stateDirectory: '/var/lib/contract',
     stateKey,
     singleNode: 'true',
@@ -111,6 +113,9 @@ function browser(options: { contextSameSite?: 'lax' | 'none'; origin?: string; r
       defineProvider({ id: 'stub', authorizeHosts: ['idp.contract.test'] }),
       defineProvider({ id: 'stub-ms', authorizeHosts: ['idp.contract.test'] }),
       defineProvider({ id: 'stub-apple', authorizeHosts: ['idp.contract.test'] }),
+      // Tasselli 0.30 runtime providers on the fixed callback, one by query and one by form_post.
+      defineProvider({ id: 'runtime-query', authorizeHosts: ['idp.contract.test'] }),
+      defineProvider({ id: 'runtime-post', authorizeHosts: ['idp.contract.test'] }),
     ],
     ceremonies: ceremonyTable({
       entries: {
@@ -119,6 +124,10 @@ function browser(options: { contextSameSite?: 'lax' | 'none'; origin?: string; r
         '/oidc/stub-apple/begin': oidcBegin({ provider: 'stub-apple', path: '/contract/oidc/apple/begin' }),
         '/oidc/stub/link': oidcBegin({ provider: 'stub', path: '/contract/oidc/link/begin', access: 'session', purpose: 'link', returnPath: '/settings/security' }),
         '/oidc/stub/reauth': oidcBegin({ provider: 'stub', path: '/contract/oidc/reauth/begin', access: 'session', purpose: 'reauthenticate', returnPath: '/settings/security' }),
+        '/oidc/runtime-query/begin': oidcBegin({ provider: 'runtime-query', path: '/contract/external/runtime-query/begin', callbackPath: externalCallback }),
+        '/oidc/runtime-post/begin': oidcBegin({ provider: 'runtime-post', path: '/contract/external/runtime-post/begin', callbackPath: externalCallback }),
+        '/oidc/runtime-query/link': oidcBegin({ provider: 'runtime-query', path: '/contract/external/runtime-query/link', access: 'session', purpose: 'link', returnPath: '/settings/security', callbackPath: externalCallback }),
+        '/oidc/runtime-query/reauth': oidcBegin({ provider: 'runtime-query', path: '/contract/external/runtime-query/reauth', access: 'session', purpose: 'reauthenticate', returnPath: '/settings/security', callbackPath: externalCallback }),
         // A product bridge (prepare, begin, resume, external registration) on the host's stand-in routes.
         '/oidc/stub/bridge': oidcBegin({ provider: 'stub', path: '/contract/bridge/stub/begin', prepare: { path: '/contract/bridge/stub/prepare' } }),
         '/oidc/stub-ms/bridge': oidcBegin({ provider: 'stub-ms', path: '/contract/bridge/stub-ms/begin', prepare: { path: '/contract/bridge/stub-ms/prepare' } }),
@@ -1917,6 +1926,186 @@ test('revoking an unknown id or another person\'s session by id ends nothing', a
     assert.equal(answer.body.state.status, 'authenticated', 'the caller stays signed in');
   }
   assert.equal((await someone.state()).status, 'authenticated', 'the other person is still signed in');
+});
+
+// Tasselli 0.30 runtime external login on its fixed callback (the host's runtime providers, answered by the synthetic
+// identity provider): begin, navigate, callback through oidcCallback() and the Tasselli login finish.
+const runtimeLogin = listsSessions;
+
+async function runtimeFlow(b: ReturnType<typeof browser>, provider: 'runtime-query' | 'runtime-post', operation = `/oidc/${provider}/begin`) {
+  const begin = await b.op(operation);
+  assert.equal(begin.status, 200, JSON.stringify(begin.body));
+  const navigate = await b.send(b.bff.navigate, { url: `${publicOrigin}/api/oidc/navigate` });
+  assert.equal(navigate.status, 303);
+  const authorization = new URL(navigate.headers.get('location')!);
+  assert.equal(authorization.origin, 'https://idp.contract.test');
+  assert.equal(authorization.searchParams.get('redirect_uri'), `${publicOrigin}${externalCallback}`, 'the provider returns to the fixed callback');
+  assert.equal(authorization.searchParams.get('response_mode'), provider === 'runtime-post' ? 'form_post' : null);
+  const signedIn = await fetch(`${backend}/contract/test/idp/authorize`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: authorization.href }) });
+  assert.equal(signedIn.status, 200);
+  const { code } = (await signedIn.json()) as { code: string };
+  const query = new URL(`${publicOrigin}${externalCallback}`);
+  query.searchParams.set('code', code);
+  query.searchParams.set('state', authorization.searchParams.get('state')!);
+  return { code, state: authorization.searchParams.get('state')!, query };
+}
+
+// A provider's form_post to the fixed callback: cross-site, from the provider's origin, with the flow cookie.
+function formPost(b: ReturnType<typeof browser>, fields: Record<string, string>, origin = 'https://idp.contract.test') {
+  return b.send(b.bff.oidcCallback(), {
+    url: `${publicOrigin}${externalCallback}`,
+    method: 'POST',
+    headers: { origin, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(fields).toString(),
+    crossSite: true,
+  });
+}
+
+const intentCookie = /^__Host-tasselli\.external\.(?!correlation\.|nonce\.)[A-Za-z0-9_-]+$/;
+
+test.runIf(runtimeLogin)('a runtime provider signs in through the fixed callback by query: the begin cookies stay with the flow and Tasselli finishes the login', async () => {
+  const b = browser();
+  await b.state();
+  assert.throws(() => b.bff.oidcCallback('runtime-query'), TypeError);
+  const flow = await runtimeFlow(b, 'runtime-query');
+  const pending = await b.context();
+  assert.equal(pending.pending?.kind, 'oidc');
+  const names = pending.pending!.cookies as string[];
+  assert.ok(names.some((name) => intentCookie.test(name)), `the intent cookie is held with the flow: ${names.join(', ')}`);
+  assert.ok(names.some((name) => name.startsWith('__Host-tasselli.external.correlation.')), `the correlation cookie is held: ${names.join(', ')}`);
+  assert.ok(names.some((name) => name.startsWith('__Host-tasselli.external.nonce.')), `the nonce cookie is held: ${names.join(', ')}`);
+
+  const callback = await b.send(b.bff.oidcCallback(), { url: flow.query.href });
+  assert.equal(callback.status, 303);
+  assert.equal(new URL(callback.headers.get('location')!, publicOrigin).pathname, '/login/oidc', 'the host answered a local redirect');
+  const returned = await b.state();
+  assert.isNotOk(returned.flowError, `the callback succeeded: ${returned.flowError}`);
+  assert.notOk(Object.keys((await b.context()).cookies).some((name) => intentCookie.test(name)), 'the host spent the intent cookie');
+
+  const complete = await b.op('/login/oidc/complete');
+  assert.equal(complete.status, 200, JSON.stringify(complete.body));
+  assert.equal(complete.body.state.identity.userId, '0b7e6f2a-3c41-4d5e-9f60-1a2b3c4d5e6f');
+  assert.deepEqual(b.exchanges, [
+    'GET /auth/session/browser/context 200',
+    'POST /contract/external/runtime-query/begin 302',
+    'GET /auth/external/callback 302',
+    'POST /auth/identity/login/browser/oidc/complete 200',
+    'GET /auth/identity/state 200',
+  ]);
+  assert.ok(b.writes.every((name) => name === contextCookie || name === flowCookie), `the browser got only the context and flow cookies: ${b.writes.join(', ')}`);
+
+  await b.send(b.bff.oidcCallback(), { url: flow.query.href });
+  assert.equal(b.exchanges.filter((line) => line.includes(externalCallback)).length, 1, 'a replayed callback reaches no backend');
+});
+
+for (const sameSite of ['lax', 'none'] as const) {
+  test.runIf(runtimeLogin)(`a runtime provider's form_post reaches the fixed callback with the flow cookie and an apple-style user field, context cookie SameSite=${sameSite}`, async () => {
+    const b = browser({ contextSameSite: sameSite });
+    await b.state();
+    const flow = await runtimeFlow(b, 'runtime-post');
+    // Apple adds the person's name as JSON on the first consent; the host takes it among its 16 form values.
+    const fields = { code: flow.code, state: flow.state, user: JSON.stringify({ name: { firstName: 'Ada', lastName: 'Example' }, email: 'person@contract.test' }) };
+    const held = b.jar.get(flowCookie)!;
+    assert.equal(held.sameSite, 'none');
+
+    await formPost(b, fields, 'https://appleid.apple.com');
+    if (sameSite === 'lax') {
+      b.jar.delete(flowCookie);
+      await formPost(b, fields);
+      b.jar.set(flowCookie, held);
+    }
+    assert.notInclude(b.exchanges.join('\n'), externalCallback, 'a post from another origin, or without the flow cookie, reaches no backend');
+
+    const callback = await formPost(b, fields);
+    assert.equal(callback.status, 303);
+    assert.equal(new URL(callback.headers.get('location')!, publicOrigin).pathname, '/login/oidc');
+    assert.isFalse(b.jar.has(flowCookie), 'the finished flow dropped its cookie');
+    assert.isNotOk((await b.state()).flowError);
+    const complete = await b.op('/login/oidc/complete');
+    assert.equal(complete.status, 200, JSON.stringify(complete.body));
+    assert.equal(complete.body.state.identity.userId, '0b7e6f2a-3c41-4d5e-9f60-1a2b3c4d5e6f');
+    assert.deepEqual(b.exchanges, [
+      'GET /auth/session/browser/context 200',
+      'POST /contract/external/runtime-post/begin 302',
+      'POST /auth/external/callback 302',
+      'POST /auth/identity/login/browser/oidc/complete 200',
+      'GET /auth/identity/state 200',
+    ]);
+
+    b.jar.set(flowCookie, held);
+    await formPost(b, fields);
+    assert.equal(b.exchanges.filter((line) => line.includes(externalCallback)).length, 1, 'a replayed flow cookie reaches no backend');
+  });
+}
+
+test.runIf(runtimeLogin)('the host refuses a callback by the other method or over its form limits; the flow stays and the real callback then finishes', async () => {
+  const b = browser();
+  await b.state();
+  const query = await runtimeFlow(b, 'runtime-query');
+  // The query provider's answer posted as a form: the host takes only the method its definition names.
+  // The host's refusal is the flow's error, as for a fixed provider.
+  await formPost(b, { code: query.code, state: query.state });
+  let state = await b.state();
+  assert.equal(state.flowError, 'Authentication.ExternalRejected');
+  assert.equal((await b.context()).pending?.kind, 'oidc', 'the flow stays');
+  await b.send(b.bff.oidcCallback(), { url: query.query.href });
+  assert.isNotOk((await b.state()).flowError, 'the real callback cleared the error');
+  assert.equal((await b.op('/login/oidc/complete')).body.state.status, 'authenticated');
+
+  const c = browser();
+  await c.state();
+  const post = await runtimeFlow(c, 'runtime-post');
+  const url = new URL(`${publicOrigin}${externalCallback}`);
+  url.searchParams.set('code', post.code);
+  url.searchParams.set('state', post.state);
+  await c.send(c.bff.oidcCallback(), { url: url.href });
+  assert.equal((await c.state()).flowError, 'Authentication.ExternalRejected', 'a form_post provider answered by query');
+  // Seventeen values: within the Kit's 32 KiB body, over the host's 16.
+  const extra = Object.fromEntries(Array.from({ length: 15 }, (_, index) => [`extra${index}`, 'x']));
+  await formPost(c, { code: post.code, state: post.state, ...extra });
+  state = await c.state();
+  assert.equal(state.flowError, 'Authentication.ExternalRejected', 'over the host form limits');
+  assert.equal((await c.context()).pending?.kind, 'oidc', 'the flow stays');
+  const done = await formPost(c, { code: post.code, state: post.state });
+  assert.equal(done.status, 303);
+  assert.isNotOk((await c.state()).flowError);
+  assert.equal((await c.op('/login/oidc/complete')).body.state.status, 'authenticated');
+  assert.deepEqual(
+    c.exchanges.filter((line) => line.includes(externalCallback)),
+    ['GET /auth/external/callback 401 Authentication.ExternalRejected', 'POST /auth/external/callback 401 Authentication.ExternalRejected', 'POST /auth/external/callback 302'],
+  );
+});
+
+test.runIf(runtimeLogin)('a link and a reauthentication on the fixed callback report their own outcome and never a flowError; a product refusal reports rejected', async () => {
+  const b = browser();
+  await b.state();
+  const login = await runtimeFlow(b, 'runtime-query');
+  await b.send(b.bff.oidcCallback(), { url: login.query.href });
+  assert.equal((await b.op('/login/oidc/complete')).body.state.status, 'authenticated');
+  const records = async () => (await (await fetch(`${backend}/contract/test/oidc-records`)).json()) as { links: number; reauthentications: number };
+  const before = await records();
+  const read = async () => (await b.send(b.bff.getState, { url: `${publicOrigin}/api/state` })).json();
+
+  for (const [operation, purpose, counter] of [['/oidc/runtime-query/link', 'link', 'links'], ['/oidc/runtime-query/reauth', 'reauthenticate', 'reauthentications']] as const) {
+    const flow = await runtimeFlow(b, 'runtime-query', operation);
+    const back = await b.send(b.bff.oidcCallback(), { url: flow.query.href });
+    assert.equal(back.headers.get('location'), '/settings/security', 'the flow returns to its own page');
+    const state = await read();
+    assert.deepEqual(state.oidc, { provider: 'runtime-query', purpose, outcome: 'completed' }, purpose);
+    assert.equal(state.status, 'authenticated');
+    assert.notProperty(state, 'flowError');
+    assert.equal((await records())[counter], before[counter] + 1, `the product recorded the ${purpose}`);
+
+    assert.equal((await fetch(`${backend}/contract/test/refuse-next-oidc`, { method: 'POST' })).status, 204);
+    const refused = await runtimeFlow(b, 'runtime-query', operation);
+    await b.send(b.bff.oidcCallback(), { url: refused.query.href });
+    const failed = await read();
+    assert.equal(failed.oidc?.outcome, 'rejected', purpose);
+    assert.equal(failed.oidc?.purpose, purpose);
+    assert.ok(failed.oidc?.code);
+    assert.notProperty(failed, 'flowError', 'a failed link or reauthentication never reaches the login page');
+    assert.equal((await records())[counter], before[counter] + 1, 'nothing recorded for the refused one');
+  }
 });
 
 test('decoy hits the BFF forwards reach the host honeypot under the platform address, and a forged address does not', async () => {
