@@ -100,3 +100,42 @@ export async function unseal(key: string, browserId: string, sealed: Uint8Array)
   const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(browserId) }, await aesKey(key), joined);
   return JSON.parse(decoder.decode(plain));
 }
+
+const flowKeys = new Map<string, Promise<CryptoKey>>();
+const flowLabel = encoder.encode('tasselli-sveltekit oidc flow v1');
+
+// AES-256-GCM under a subkey of the state key, for the OIDC flow cookie: the browser holds only ciphertext, never the
+// context id it names.
+function flowKey(stateKey: string): Promise<CryptoKey> {
+  let pending = flowKeys.get(stateKey);
+  if (!pending) {
+    pending = (async () => {
+      const derived = new Uint8Array(await crypto.subtle.sign('HMAC', await hmacKey(fromBase64url(stateKey)), flowLabel));
+      return crypto.subtle.importKey('raw', derived, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+    })();
+    flowKeys.set(stateKey, pending);
+  }
+  return pending;
+}
+
+/** Seals `value` for the OIDC flow cookie, as unpadded base64url. */
+export async function sealFlow(stateKey: string, value: unknown): Promise<string> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: flowLabel }, await flowKey(stateKey), encoder.encode(JSON.stringify(value))));
+  const out = new Uint8Array(12 + encrypted.length);
+  out.set(iv, 0);
+  out.set(encrypted, 12);
+  return base64url(out);
+}
+
+/** The value of a flow cookie sealed under this state key, or undefined for anything else. */
+export async function unsealFlow(stateKey: string, sealed: string): Promise<unknown> {
+  try {
+    const bytes = fromBase64url(sealed);
+    if (bytes.length < 28) return undefined;
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.slice(0, 12), additionalData: flowLabel }, await flowKey(stateKey), bytes.slice(12));
+    return JSON.parse(decoder.decode(plain));
+  } catch {
+    return undefined;
+  }
+}

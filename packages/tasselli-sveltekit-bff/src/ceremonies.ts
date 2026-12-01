@@ -2,7 +2,7 @@ import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
 import type { ContextLayer, KitContext } from './context.ts';
 import type { Elevation } from './elevation.ts';
 import { AppError } from './internal/app-error.ts';
-import { constantTimeEqual, hmacSha256, randomToken } from './internal/crypto.ts';
+import { constantTimeEqual, hmacSha256, randomToken, sealFlow, unsealFlow } from './internal/crypto.ts';
 import { flowAccess } from './internal/flow-context.ts';
 import type { BffConfig } from './internal/settings.ts';
 import { linkPageHeaders, tasselliLinkToken } from './links.ts';
@@ -1275,10 +1275,13 @@ function logUnexpected(event: RequestEvent, what: string, error: unknown) {
   console.error(`[trace ${traceId}] ${what} failed: ${error instanceof Error ? error.name : 'unknown'}`);
 }
 
-// The OIDC flow cookie: `<context id>.<flow nonce>`, SameSite=None so a provider's cross-site form_post carries it
-// where the Lax context cookie stays behind. __Host- (Path=/), so a sibling host cannot plant one naming its own context;
-// it lives as long as the flow at its provider, and only the callback reads it, on a POST without the context cookie.
-const flowCookiePattern = /^([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{43})$/;
+// The OIDC flow cookie: the context id, a random nonce of the flow and its expiry, sealed under a subkey of the state
+// key, so the browser never holds the context id outside the context cookie. SameSite=None so a provider's cross-site
+// form_post carries it where the Lax context cookie stays behind. __Host- (Path=/), so a sibling host cannot plant
+// one; it lives as long as the flow at its provider, and only the callback reads it, on a POST without the context
+// cookie, for the live flow that holds the same nonce.
+const flowCookiePattern = /^[A-Za-z0-9_-]{40,512}$/;
+const browserIdPattern = /^[A-Za-z0-9_-]{43}$/;
 const flowLifetimeMs = 5 * 60_000;
 const flowCookieOptions = { path: '/', secure: true, httpOnly: true, sameSite: 'none' } as const;
 
@@ -1562,7 +1565,11 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     };
     const id = flowAccess.get(layer)?.id(context as KitContext<unknown>);
     const name = flowCookie(event);
-    if (id && name) event.cookies.set(name, `${id}.${callbackNonce}`, { ...flowCookieOptions, maxAge: flowLifetimeMs / 1000 });
+    const store = options.config(event).store;
+    if (id && name && store) {
+      const sealed = await sealFlow(store.key, { id, nonce: callbackNonce, expiresAt: context.pending.expiresAt });
+      event.cookies.set(name, sealed, { ...flowCookieOptions, maxAge: flowLifetimeMs / 1000 });
+    }
     return { navigate: navigatePath };
   }
 
@@ -1975,6 +1982,12 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       if (table.callbackPath(provider) === table.sharedCallbackPath) throw new TypeError(`Provider ${provider} returns to the fixed OIDC callback; mount oidcCallback() there.`);
       served = [provider];
     }
+    // The origins a provider's form_post may come from: its authorization hosts over HTTPS, or its loopback origin.
+    const originsOf = (id: string) => {
+      const found = options.providers?.get(id);
+      return found ? (found.localOrigin ? [found.localOrigin] : found.authorizeHosts.map((host) => `https://${host}`)) : [];
+    };
+    const servedOrigins = new Set(served.flatMap(originsOf));
     const handle = async (event: RequestEvent, context: KitContext<Product>) => {
       // Only a flow still at its provider takes a callback. A bridge flow that already came back (phase `returned`
       // or `registration`) has spent its correlation: a callback now is forged or replayed, reaches no backend and
@@ -1994,6 +2007,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         if (!atProvider || pending?.kind !== 'oidc') throw new AppError('Bff.FlowExpired', 409);
         const path = table.callbackPath(flowProvider!);
         const method = event.request.method;
+        // A form_post comes from the flow's own provider: another origin SvelteKit trusts is refused here.
+        if (method === 'POST' && !originsOf(flowProvider!).includes(event.request.headers.get('origin') ?? '')) throw new AppError('Bff.CsrfRejected', 403);
         let request: UpstreamOptions;
         if (method === 'GET') {
           const query = event.url.search;
@@ -2065,22 +2080,28 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     };
     return async (event) => {
       try {
+        // A form_post (any POST) comes from an origin of a provider this handler serves: SvelteKit's trustedOrigins
+        // admit every registered provider on every route. Any other origin, `null` or none reaches no backend and
+        // opens no context.
+        if (event.request.method === 'POST' && !servedOrigins.has(event.request.headers.get('origin') ?? '')) return redirect(returnPath);
         const store = options.config(event).store;
         const presented = store ? event.cookies.get(store.contextCookie) : undefined;
-        // A provider's form_post is a cross-site POST: the Lax context cookie stays behind and the flow cookie names
-        // the context. Only a stored context whose flow, still at its provider, holds the cookie's nonce opens; any
-        // other request (a stale or foreign cookie, none at all) reaches no backend and creates or changes nothing.
+        // A provider's form_post is a cross-site POST: the Lax context cookie stays behind and the sealed flow cookie
+        // names the context. Only a stored context whose flow, still at its provider, holds the cookie's nonce opens;
+        // any other request (a stale, foreign or forged cookie, none at all) reaches no backend and creates or changes
+        // nothing.
         if (presented === undefined) {
           const name = flowCookie(event);
-          const found = event.request.method === 'POST' && name ? flowCookiePattern.exec(event.cookies.get(name) ?? '') : null;
+          const raw = event.request.method === 'POST' && name ? (event.cookies.get(name) ?? '') : '';
           const access = flowAccess.get(layer);
-          if (!found || !access) return redirect(returnPath);
-          const [, id, nonce] = found;
+          const sealed = store && flowCookiePattern.test(raw) ? ((await unsealFlow(store.key, raw)) as { id?: unknown; nonce?: unknown; expiresAt?: unknown } | undefined) : undefined;
+          const { id, nonce, expiresAt } = sealed ?? {};
+          if (!access || typeof id !== 'string' || !browserIdPattern.test(id) || typeof nonce !== 'string' || typeof expiresAt !== 'number' || expiresAt <= Date.now()) return redirect(returnPath);
           const admit = (context: KitContext<unknown>) => {
             const pending = context.pending;
-            return pending?.kind === 'oidc' && typeof pending.callbackNonce === 'string' && pending.expiresAt > Date.now() && constantTimeEqual(pending.callbackNonce, nonce!);
+            return pending?.kind === 'oidc' && typeof pending.callbackNonce === 'string' && pending.expiresAt > Date.now() && constantTimeEqual(pending.callbackNonce, nonce);
           };
-          return await access.open(event, id!, admit, (context) => handle(event, context as KitContext<Product>));
+          return await access.open(event, id, admit, (context) => handle(event, context as KitContext<Product>));
         }
         return await layer.withContext(event, (context) => handle(event, context));
       } catch (error) {

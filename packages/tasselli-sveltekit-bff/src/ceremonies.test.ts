@@ -2,6 +2,7 @@ import { assert, test } from 'vitest';
 import { ceremonyTable, createCeremonies, emailConfirmation, emailConfirmationCode, emailConfirmationCodeOperations, emailConfirmationForm, emailConfirmationOperation, field, linkPageHeaders, normalizeEmailCode, passkeyIdentifierLogin, tasselliCeremonies, oidcBegin, oidcResume, type CeremonyEntry, type CeremonyTable } from './ceremonies.ts';
 import { defineBffConfig } from './config.ts';
 import { AppError } from './internal/app-error.ts';
+import { sealFlow, unsealFlow } from './internal/crypto.ts';
 import type { RouteMatcher } from './transport.ts';
 import { createContextLayer, type KitContext } from './context.ts';
 import { createElevation } from './elevation.ts';
@@ -75,11 +76,11 @@ const settings = {
 const withoutProviders = defineBffConfig(() => settings, { sealedContext: true });
 const googleTable = () => ceremonyTable({ entries: { '/oidc/google/begin': oidcBegin({ provider: 'google', path: '/auth/oidc/google/begin' }) } });
 
-function setup(routes: Record<string, Handler[]>, options: { table?: CeremonyTable; config?: typeof config; stateCheck?: (identity: { userId: string; product: unknown }) => boolean; stateProduct?: (value: unknown) => unknown; store?: ReturnType<typeof memoryContextStore>; routes?: RouteMatcher[]; shapeState?: () => { body: unknown }; registry?: typeof providers; strategy?: ReturnType<typeof sealedContext> } = {}) {
+function setup(routes: Record<string, Handler[]>, options: { contextSameSite?: 'lax' | 'none'; table?: CeremonyTable; config?: typeof config; stateCheck?: (identity: { userId: string; product: unknown }) => boolean; stateProduct?: (value: unknown) => unknown; store?: ReturnType<typeof memoryContextStore>; routes?: RouteMatcher[]; shapeState?: () => { body: unknown }; registry?: typeof providers; strategy?: ReturnType<typeof sealedContext> } = {}) {
   const table = options.table ?? googleTable();
   const config = options.config ?? withGoogle;
   const store = options.store ?? memoryContextStore();
-  const layer = createContextLayer({ config, store });
+  const layer = createContextLayer({ config, store, ...(options.contextSameSite ? { contextCookie: { sameSite: options.contextSameSite } } : {}) });
   const fake = fakeSend(async (request) => {
     const key = `${request.method} ${new URL(request.url).pathname}`;
     const next = routes[key]?.shift();
@@ -90,18 +91,22 @@ function setup(routes: Record<string, Handler[]>, options: { table?: CeremonyTab
   const elevation = createElevation({ session });
   const ceremonies = createCeremonies({ config, session, elevation, table, providers: options.registry ?? providers, oidc: { returnPath: '/login/oidc' }, ...(options.shapeState ? { shapeState: options.shapeState } : {}) });
   let id: string | undefined;
+  let idSameSite: unknown = 'lax';
   let csrf: string | undefined;
   // The browser's other cookies with their SameSite: a cross-site request (a provider's form_post) carries only the
   // SameSite=None ones, never the Lax context cookie.
   const jar = new Map<string, { value: string; sameSite: unknown }>();
 
   async function send(handler: (event: any) => Promise<Response> | Response, init: { url?: string; method?: string; headers?: Record<string, string>; body?: string; crossSite?: boolean }) {
-    const cookies: Record<string, string> = id && !init.crossSite ? { '__Host-app-context': id } : {};
+    const cookies: Record<string, string> = id && (!init.crossSite || idSameSite === 'none') ? { '__Host-app-context': id } : {};
     for (const [name, cookie] of jar) if (!init.crossSite || cookie.sameSite === 'none') cookies[name] = cookie.value;
     const event = requestEvent({ url: init.url ?? 'https://app.example/api/x', method: init.method ?? 'GET', headers: init.headers, body: init.body, cookies });
     const response = await handler(event);
     const write = event.cookieWrites.filter((item) => item.name === '__Host-app-context').at(-1);
-    if (write?.value) id = write.value;
+    if (write?.value) {
+      id = write.value;
+      idSameSite = write.options?.sameSite;
+    }
     for (const item of event.cookieWrites) {
       if (item.name === '__Host-app-context') continue;
       if (item.value === undefined) jar.delete(item.name);
@@ -563,7 +568,7 @@ test('the OIDC callback forwards GET and form_post, keeps the cookies and return
   const form = await send(ceremonies.oidcCallback('google'), {
     url: 'https://app.example/auth/oidc/callback/google',
     method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://accounts.google.com' },
     body: 'code=c2&state=s2&id_token=x',
   });
   assert.deepEqual([form.status, form.headers.get('location')], [303, '/login/oidc']);
@@ -595,32 +600,40 @@ test('an OIDC callback is refused without a flow, off a local path, or too large
     assert.strictEqual((await state()).flowError, 'Bff.OidcCallbackRejected');
   }
   await op('/oidc/google/begin');
-  await callback({ method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'x='.padEnd(40_000, 'y') });
+  await callback({ method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://accounts.google.com' }, body: 'x='.padEnd(40_000, 'y') });
   assert.strictEqual((await state()).flowError, 'Bff.InputTooLarge');
   assert.throws(() => ceremonies.oidcCallback('microsoft'), TypeError);
 });
 
-const formPost = { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://appleid.apple.com' }, crossSite: true };
+// A provider's form_post: a cross-site POST from the provider's origin, carrying only SameSite=None cookies.
+const formPostFrom = (origin: string) => ({ method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin }, crossSite: true });
+const formPost = formPostFrom('https://accounts.google.com');
+const flowName = '__Host-app-context-oidc';
+const stateKey = 'q'.repeat(43);
 
-test('a cross-site form_post finishes its flow through the flow cookie, never the Lax context cookie', async () => {
+test('a cross-site form_post finishes its flow through the sealed flow cookie, never the Lax context cookie', async () => {
   const { op, send, ceremonies, state, calls, requests, jar, writes, browser, withContext } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],
     'POST /auth/oidc/google/begin': [Response.json({ authorizationUrl: authorizeUrl })],
     'POST /auth/oidc/callback/google': [new Response(null, { status: 302, headers: { location: '/login/oidc', 'set-cookie': tasselliCookie(`${prefix}continuation`, 'sealed', { maxAge: 300 }) } })],
   });
   await op('/oidc/google/begin');
-  const set = writes().find((write) => write.name === '__Host-app-context-oidc')!;
+  const set = writes().find((write) => write.name === flowName)!;
   assert.deepEqual(set.options, { path: '/', secure: true, httpOnly: true, sameSite: 'none', maxAge: 300 });
-  const [held, nonce] = set.value!.split('.');
-  assert.strictEqual(held, browser(), 'the flow cookie names the context it belongs to');
-  assert.strictEqual(await withContext((context) => context.pending?.callbackNonce), nonce);
+  assert.notInclude(set.value!, browser()!, 'the browser never holds the context id outside the context cookie');
+  const nonce = await withContext((context) => context.pending?.callbackNonce as string);
+  assert.notInclude(set.value!, nonce);
+  const opened = (await unsealFlow(stateKey, set.value!)) as { id: string; nonce: string; expiresAt: number };
+  assert.deepEqual([opened.id, opened.nonce], [browser(), nonce], 'sealed under the state key: the context and the flow');
+  assert.strictEqual(opened.expiresAt, await withContext((context) => context.pending?.expiresAt));
+  assert.isUndefined(await unsealFlow('r'.repeat(43), set.value!), 'another key opens nothing');
 
   const back = await send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google', body: 'code=c1&state=s1', ...formPost });
   assert.deepEqual([back.status, back.headers.get('location')], [303, '/login/oidc']);
   assert.deepEqual(calls().slice(-1), ['POST /auth/oidc/callback/google']);
   assert.strictEqual(await requests.at(-1)!.text(), 'code=c1&state=s1');
   assert.notInclude(requests.at(-1)!.headers.get('cookie') ?? '', 'app-context', 'the browser cookies never reach the backend');
-  assert.isFalse(jar.has('__Host-app-context-oidc'), 'a finished flow drops its cookie');
+  assert.isFalse(jar.has(flowName), 'a finished flow drops its cookie');
   assert.isUndefined(writes().find((write) => write.name === '__Host-app-context'), 'the context cookie is not set again cross-site');
   assert.strictEqual(await withContext((context) => context.cookies[`${prefix}continuation`]?.value), 'sealed');
   const after = await state();
@@ -628,7 +641,7 @@ test('a cross-site form_post finishes its flow through the flow cookie, never th
   assert.deepEqual(after.oidc, { provider: 'google', purpose: 'login', outcome: 'completed' });
 
   // The spent cookie, replayed: its flow is gone, so no backend call and nothing changes.
-  jar.set('__Host-app-context-oidc', { value: set.value!, sameSite: 'none' });
+  jar.set(flowName, { value: set.value!, sameSite: 'none' });
   const replay = await send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google', body: 'code=c1&state=s1', ...formPost });
   assert.deepEqual([replay.status, replay.headers.get('location')], [303, '/login/oidc']);
   assert.strictEqual(calls().filter((call) => call === 'POST /auth/oidc/callback/google').length, 1);
@@ -647,29 +660,157 @@ test('a cross-site callback without a live flow cookie reaches no backend and cr
   assert.deepEqual(writes(), []);
 
   await op('/oidc/google/begin');
-  const real = jar.get('__Host-app-context-oidc')!.value;
-  const [id] = real.split('.');
-  const stored = () => store.records.get(browser()!)!.version;
+  const real = jar.get(flowName)!.value;
+  const id = browser()!;
+  const nonce = await withContext((context) => context.pending?.callbackNonce as string);
+  const expiresAt = Date.now() + 60_000;
+  const stored = () => store.records.get(id)!.version;
   const version = stored();
   const records = store.records.size;
-  for (const value of [`${id}.${'x'.repeat(43)}`, `${'y'.repeat(43)}.${real.split('.')[1]}`, `${id}`, `${real}.extra`]) {
-    jar.set('__Host-app-context-oidc', { value, sameSite: 'none' });
+  const tampered = `${real.slice(0, 20)}${real[20] === 'A' ? 'B' : 'A'}${real.slice(21)}`;
+  const forgedValues = {
+    'the context id in clear, as an unsealed cookie would hold it': `${id}.${nonce}`,
+    'a tampered seal': tampered,
+    'another nonce': await sealFlow(stateKey, { id, nonce: 'n'.repeat(43), expiresAt }),
+    'an unknown context': await sealFlow(stateKey, { id: 'u'.repeat(43), nonce, expiresAt }),
+    'an expired cookie': await sealFlow(stateKey, { id, nonce, expiresAt: Date.now() - 1 }),
+    'a malformed id': await sealFlow(stateKey, { id: '../x', nonce, expiresAt }),
+    'another key': await sealFlow('r'.repeat(43), { id, nonce, expiresAt }),
+    'garbage': 'g'.repeat(600),
+  };
+  for (const [label, value] of Object.entries(forgedValues)) {
+    jar.set(flowName, { value, sameSite: 'none' });
     const back = await forged();
-    assert.deepEqual([back.status, back.headers.get('location')], [303, '/login/oidc'], value);
-    assert.deepEqual(writes(), [], `no cookie is set for ${value}`);
+    assert.deepEqual([back.status, back.headers.get('location')], [303, '/login/oidc'], label);
+    assert.deepEqual(writes(), [], `no cookie is set for ${label}`);
   }
   // A cross-site GET carries the flow cookie too, but only a form_post is let through it.
-  jar.set('__Host-app-context-oidc', { value: real, sameSite: 'none' });
+  jar.set(flowName, { value: real, sameSite: 'none' });
   await send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google?code=c&state=s', crossSite: true });
+  // The real cookie from an origin other than the provider's, `null` or none: SvelteKit may trust it, the Kit does not.
+  for (const origin of ['https://appleid.apple.com', 'https://evil.example', 'null']) await send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google', body: 'code=c&state=s', ...formPostFrom(origin) });
+  await send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google', body: 'code=c&state=s', method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, crossSite: true });
   assert.deepEqual(calls(), ['GET /auth/session/browser/context', 'POST /auth/oidc/google/begin'], 'no callback reached the backend');
   assert.strictEqual(stored(), version, 'the context was not written');
   assert.strictEqual(store.records.size, records, 'no record was created');
   assert.strictEqual(await withContext((context) => context.pending?.kind), 'oidc', 'the flow is still waiting for its real callback');
 
-  // An expired flow does not open either.
+  // An expired flow does not open either, even with a cookie that is still live.
   await withContext((context) => void (context.pending!.expiresAt = Date.now() - 1));
   await forged();
   assert.deepEqual(calls(), ['GET /auth/session/browser/context', 'POST /auth/oidc/google/begin']);
+});
+
+test('with the context cookie overridden to SameSite=None the form_post carries it, and the flow cookie is the same', async () => {
+  const { op, send, ceremonies, state, calls, jar, writes } = setup(
+    {
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /auth/oidc/google/begin': [Response.json({ authorizationUrl: authorizeUrl })],
+      'POST /auth/oidc/callback/google': [new Response(null, { status: 302, headers: { location: '/login/oidc' } })],
+    },
+    { contextSameSite: 'none' },
+  );
+  await state();
+  assert.strictEqual(writes().find((write) => write.name === '__Host-app-context')?.options?.sameSite, 'none');
+  await op('/oidc/google/begin');
+  assert.deepEqual(writes().find((write) => write.name === flowName)?.options, { path: '/', secure: true, httpOnly: true, sameSite: 'none', maxAge: 300 });
+  // The provider's origin is still required, context cookie or not.
+  await send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google', body: 'code=c1&state=s1', ...formPostFrom('https://evil.example') });
+  assert.isFalse(calls().includes('POST /auth/oidc/callback/google'));
+  const back = await send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google', body: 'code=c1&state=s1', ...formPost });
+  assert.deepEqual([back.status, back.headers.get('location')], [303, '/login/oidc']);
+  assert.isFalse(jar.has(flowName), 'the finished flow drops its cookie');
+  const after = await state();
+  assert.isUndefined(after.flowError);
+  assert.strictEqual(after.oidc?.outcome, 'completed');
+});
+
+test('concurrent form_posts with one flow cookie reach the backend once', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const { op, send, ceremonies, calls, jar, state } = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/oidc/google/begin': [Response.json({ authorizationUrl: authorizeUrl })],
+    'POST /auth/oidc/callback/google': [
+      async () => {
+        await gate;
+        return new Response(null, { status: 302, headers: { location: '/login/oidc' } });
+      },
+    ],
+  });
+  await op('/oidc/google/begin');
+  const cookie = jar.get(flowName)!;
+  const post = () => {
+    jar.set(flowName, cookie);
+    return send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google', body: 'code=c1&state=s1', ...formPost });
+  };
+  const answers = [post(), post(), post()];
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  release();
+  for (const answer of await Promise.all(answers)) assert.deepEqual([answer.status, answer.headers.get('location')], [303, '/login/oidc']);
+  assert.strictEqual(calls().filter((call) => call === 'POST /auth/oidc/callback/google').length, 1, 'the provider code is sent once');
+  const after = await state();
+  assert.isUndefined(after.flowError, 'the duplicates find no flow and leave no error');
+  assert.strictEqual(after.oidc?.outcome, 'completed');
+});
+
+test('a form_post the backend refuses keeps the flow and its cookie and reports why; the real one then finishes', async () => {
+  const { op, send, ceremonies, calls, jar, state, withContext } = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/oidc/google/begin': [Response.json({ authorizationUrl: authorizeUrl })],
+    'POST /auth/oidc/callback/google': [
+      new Response(null, { status: 302, headers: { location: 'https://evil.example/' } }),
+      new Response(null, { status: 302, headers: { location: '/login/oidc' } }),
+    ],
+  });
+  await op('/oidc/google/begin');
+  const post = () => send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google', body: 'code=c1&state=s1', ...formPost });
+  const refused = await post();
+  assert.deepEqual([refused.status, refused.headers.get('location')], [303, '/login/oidc']);
+  assert.isTrue(jar.has(flowName), 'the flow cookie stays with the flow');
+  assert.deepEqual(await withContext((context) => [context.pending?.kind, context.pending?.cancelError, typeof context.pending?.callbackNonce]), ['oidc', true, 'string']);
+  assert.strictEqual((await state()).flowError, 'Bff.OidcCallbackRejected');
+  await post();
+  assert.isFalse(jar.has(flowName));
+  const after = await state();
+  assert.isUndefined(after.flowError, 'the real callback clears the error');
+  assert.strictEqual(after.oidc?.outcome, 'completed');
+  assert.strictEqual(calls().filter((call) => call === 'POST /auth/oidc/callback/google').length, 2);
+});
+
+test('a bridge flow comes back by form_post through the flow cookie and waits for its resume', async () => {
+  const bridgeForm = () => {
+    const headers = new Headers({ location: '/identity/oidc/return' });
+    headers.append('set-cookie', tasselliCookieDeletion('__Host-tasselli.oidc.b1'));
+    headers.append('set-cookie', tasselliCookie('__Host-tasselli.external.b1', 'e', { maxAge: 600 }));
+    return new Response(null, { status: 302, headers });
+  };
+  const { op, send, ceremonies, jar, requests, withContext } = setup(
+    {
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /identity/oidc/google/prepare': [Response.json({ continuation: bridgeContinuation })],
+      'POST /identity/oidc/google/begin': [bridgeBegin()],
+      'POST /auth/oidc/callback/google': [bridgeForm()],
+      'POST /identity/oidc/resume': [Response.json({ status: 'registration-required' })],
+    },
+    { table: bridgeTable() },
+  );
+  await op('/oidc/google/begin');
+  const cookie = jar.get(flowName)!;
+  const back = await send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google', body: 'code=c&state=y', ...formPost });
+  assert.deepEqual([back.status, back.headers.get('location')], [303, '/login/oidc']);
+  assert.isFalse(jar.has(flowName), 'the returned flow drops its cookie');
+  const flow = await withContext((context) => structuredClone(context.pending));
+  assert.deepEqual([flow?.phase, flow?.cookies, flow?.callbackNonce], ['returned', ['__Host-tasselli.external.b1'], undefined]);
+  assert.deepEqual((await (await send(ceremonies.getState, {})).json()).oidc, { provider: 'google', purpose: 'login', outcome: 'completed', next: 'resume' });
+
+  // The spent cookie cannot bring a second callback to the returned flow.
+  jar.set(flowName, cookie);
+  await send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google', body: 'code=c&state=y', ...formPost });
+  assert.strictEqual(requests.filter((request) => new URL(request.url).pathname === '/auth/oidc/callback/google').length, 1);
+  assert.strictEqual(await withContext((context) => context.pending?.phase), 'returned');
+  const resumed = await op('/oidc/resume');
+  assert.deepEqual([resumed.status, resumed.body.value], [200, { status: 'registration-required' }]);
 });
 
 test('cancel drops the flow cookie with the flow', async () => {
@@ -723,12 +864,39 @@ test('a fixed callback that names no provider serves the flow in progress, by qu
   assert.deepEqual((await state()).oidc, { provider: 'github', purpose: 'login', outcome: 'completed' });
 
   await op('/oidc/github/begin');
-  const form = await send(shared, { url: 'https://app.example/auth/external/callback', body: 'code=c2&state=s2', ...formPost });
+  const form = await send(shared, { url: 'https://app.example/auth/external/callback', body: 'code=c2&state=s2', ...formPostFrom('https://github.com') });
   assert.deepEqual([form.status, form.headers.get('location')], [303, '/login/oidc']);
   assert.strictEqual(await requests.at(-1)!.text(), 'code=c2&state=s2');
   assert.isFalse(jar.has('__Host-app-context-oidc'));
   assert.isUndefined((await state()).flowError);
   assert.deepEqual(calls().filter((call) => call.includes('/callback')), ['GET /auth/external/callback', 'POST /auth/external/callback']);
+});
+
+test('on the fixed callback a form_post comes from the origin of the flow in progress', async () => {
+  const registry = providerRegistry([google(), defineProvider({ id: 'github', authorizeHosts: ['github.com'] }), defineProvider({ id: 'gitlab', authorizeHosts: ['gitlab.com'] })]);
+  const table = ceremonyTable({
+    entries: {
+      '/oidc/github/begin': oidcBegin({ provider: 'github', path: '/product/external/github/begin', callbackPath: '/auth/external/callback' }),
+      '/oidc/gitlab/begin': oidcBegin({ provider: 'gitlab', path: '/product/external/gitlab/begin', callbackPath: '/auth/external/callback' }),
+    },
+  });
+  const { op, send, ceremonies, state, calls, jar } = setup(
+    {
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /product/external/github/begin': [Response.json({ authorizationUrl: githubUrl })],
+      'POST /auth/external/callback': [new Response(null, { status: 302, headers: { location: '/login/oidc' } })],
+    },
+    { table, config: defineBffConfig(() => ({ ...settings, providers: ['github', 'gitlab'] }), { sealedContext: true }), registry },
+  );
+  await op('/oidc/github/begin');
+  // gitlab.com is an origin this handler serves, but not the one of the flow in progress.
+  await send(ceremonies.oidcCallback(), { url: 'https://app.example/auth/external/callback', body: 'code=c&state=s', ...formPostFrom('https://gitlab.com') });
+  assert.isFalse(calls().includes('POST /auth/external/callback'));
+  assert.strictEqual((await state()).flowError, 'Bff.CsrfRejected');
+  assert.isTrue(jar.has(flowName), 'the flow and its cookie stay');
+  await send(ceremonies.oidcCallback(), { url: 'https://app.example/auth/external/callback', body: 'code=c&state=s', ...formPostFrom('https://github.com') });
+  assert.deepEqual(calls().filter((call) => call.includes('/callback')), ['POST /auth/external/callback']);
+  assert.isUndefined((await state()).flowError);
 });
 
 test('a flow reaches the backend only through its own callback handler', async () => {
@@ -823,6 +991,10 @@ test('the table is restricted, extended and checked at construction', () => {
     [
       'one provider, two callbacks',
       () => ceremonyTable({ entries: { '/x': oidcBegin({ provider: 'github', path: '/x' }), '/y': oidcBegin({ provider: 'github', path: '/y', callbackPath: '/auth/external/callback' }) } }),
+    ],
+    [
+      'two providers on one {provider} callback',
+      () => ceremonyTable({ entries: { '/x': oidcBegin({ provider: 'a-b', path: '/x', callbackPath: '/cb/{provider}' }), '/y': oidcBegin({ provider: 'b', path: '/y', callbackPath: '/cb/a-{provider}' }) } }),
     ],
     [
       'two fixed callbacks',
@@ -1014,7 +1186,7 @@ test('a refused or forged OIDC callback keeps the flow, and a rejected form_post
   await callback();
   assert.strictEqual((await state()).flowError, 'Oidc.InvalidState');
   assert.strictEqual(await withContext((context) => context.pending?.kind), 'oidc', 'a forged callback does not end the flow');
-  const form = { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'code=c&state=s' };
+  const form = { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://accounts.google.com' }, body: 'code=c&state=s' };
   await callback(form);
   await callback(form);
   assert.strictEqual(calls().filter((call) => call === 'POST /auth/oidc/callback/google').length, 2, 'one send per callback, no rebind and resend');
