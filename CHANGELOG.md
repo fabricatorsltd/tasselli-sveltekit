@@ -90,7 +90,7 @@ breaking minor release carries a migration note.
   `sharedCallbackPath`. A provider has one callback, and a table has at most one fixed callback.
 - `/session`, `/elevation`, `/ceremonies` (additive; `fabricators.tasselli.sessionList` `>=0.30.0`): the person's live
   sessions and revoke by id. `session.listSessions(event, context)` reads `GET /auth/session/browser/sessions` and
-  checks it with the new `parseSessionList` (types `SessionList`, `SessionListEntry`, `SessionLoginInformation`):
+  checks it with the new `parseSessionList` and `sessionRevokePath` (types `SessionList`, `SessionListEntry`, `SessionLoginInformation`):
   `{ sessions }`, this session first with `current: true`, at most 100, with `impersonation` and the login
   information as display text. `session.revokeSession` and `elevation.revokeSession(event, context, sessionId)` end
   one session; the current one signs out through `logout` (`{ signedOut: true }`), any other is revoked with a held

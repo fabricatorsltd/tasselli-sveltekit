@@ -411,8 +411,9 @@ accepts an elevation window); `revokeAll` then forgets this session as `endSessi
 `revokeSession(event, context, sessionId, { returnView })` does the same for one other session and signs out the
 current one without a step-up, as `revokeSession` of the session functions does. Tasselli's revocation policy
 (`SessionRevocationPolicy`, by default a sign-in no older than ten minutes) reads the age of the session's own sign-in:
-the host tested here (0.29, and the 0.30 session list build) redeems no step-up proof on the session routes, so past
-that age a revocation answers 409 `Bff.StepUpRequired` even after a verification, until the person signs in again.
+the 0.30 session list build the contract test runs redeems no step-up proof on the session routes (0.29 has the same
+check, by reading its code), so past that age a revocation answers 409 `Bff.StepUpRequired` even after a
+verification, until the person signs in again.
 
 `holdProof(context, { proof, expiresAt }, event)` keeps a proof for at most `proofLifetimeMs` (60 seconds), with the
 binding it was issued under; pass `event` when a custom strategy's `binding` reads it. `elevate(event, context, proof)`

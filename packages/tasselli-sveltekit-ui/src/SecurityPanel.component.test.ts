@@ -620,6 +620,7 @@ describe('SecurityPanel: sessions', () => {
     expect(within(phone!).getByText(`${'A'.repeat(87)}...`)).toBeTruthy();
     expect(within(support!).getByText('Support access')).toBeTruthy();
     expect(within(support!).queryByText('This device')).toBeNull();
+    expect(within(support!).getByRole('button', { name: `Sign out Web browser (Support access), signed in ${new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(Date.parse('2026-11-20T08:00:00Z'))}` })).toBeTruthy();
     const created = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(Date.parse('2026-11-20T08:00:00Z'));
     expect(within(phone!).getByText(new RegExp(`^Signed in ${created.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, last active`))).toBeTruthy();
     expect(within(mine!).getByRole('button', { name: 'Sign out on this device' })).toBeTruthy();

@@ -359,11 +359,12 @@ table:
 
 - Removing a factor and replacing the recovery codes send a held proof (`stepUp: 'proof'`).
 - Adding an authenticator app or a passkey asks at the begin (`stepUp: 'begin'`); the completion sends no proof.
-- Signing out one other session sends a held proof (`/session/revoke`, as `revokeSession` of `/elevation`). Tasselli
-  checks the age of the session's own sign-in for every revocation (ten minutes by default) and redeems no step-up
-  proof there, so past that age the refusal stays after a verification, and the person signs in again.
-- Signing out the other sessions or every session carries no step-up: the BFF never refuses them for one.
-  `requiresStepUp` on their confirmations only turns off the Shift skip and its hint; it asks for no verification.
+- Signing out one other session, the other sessions or every session sends a held proof in the step-up header. Tasselli
+  checks the age of the session's own sign-in for a revocation (ten minutes by default) and, in the 0.30 session list
+  build tested here, redeems no step-up proof on the session routes, so past that age the refusal stays after a
+  verification and the person signs in again. Right after a sign-in no step-up is asked. Their confirmations set
+  `requiresStepUp`: a refusal goes to the step-up handler and the sign out runs once more. Signing out this device
+  from its own row needs none.
 
 A passkey is added through `createPasskeyEnrollment` (see [passkey ceremonies](ui.md#passkey-ceremonies)): the begin,
 one browser ceremony and the completion. After a step-up the panel attempts the ceremony by itself once. When the

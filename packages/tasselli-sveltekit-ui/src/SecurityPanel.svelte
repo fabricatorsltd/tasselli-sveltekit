@@ -686,6 +686,7 @@
         <ul class="kit-security__factors">
           {#each live as entry (entry.id)}
             {@const name = sessionName(entry)}
+            {@const named = entry.impersonation ? `${name} (${ui.t('kit.security.session_support')})` : name}
             {@const created = instantText(entry.createdAt)}
             {@const agent = entry.loginInformation?.userAgent}
             <li class="kit-security__factor">
@@ -722,7 +723,7 @@
                   returnFocus={() => sessionsHeading}
                 >
                   {#snippet trigger(props)}
-                    <Button small {...props} aria-label={ui.t('kit.security.session_revoke_label', { name, date: created })}>{ui.t('kit.security.revoke_confirm')}</Button>
+                    <Button small {...props} aria-label={ui.t('kit.security.session_revoke_label', { name: named, date: created })}>{ui.t('kit.security.revoke_confirm')}</Button>
                   {/snippet}
                 </ConfirmDialog>
               {/if}
