@@ -1813,7 +1813,7 @@ test.runIf(listsSessions)('the session list names this browser first, revokes an
   assert.equal(ended.status, 'anonymous', 'the other browser is signed out');
 });
 
-test.runIf(listsSessions)('revoking another session after the revocation age asks for a step-up and sends a held proof once in the header', async () => {
+test.runIf(listsSessions)('past the revocation age a revoke by id asks for a step-up and succeeds with one proof in the header', async () => {
   const a = browser();
   const other = browser();
   await a.signIn();
@@ -1824,13 +1824,60 @@ test.runIf(listsSessions)('revoking another session after the revocation age ask
   assert.deepEqual([refused.status, refused.body.code], [409, 'Bff.StepUpRequired'], JSON.stringify(refused.body));
   const proof = await a.op('/reauthentication/password', { password });
   assert.equal(proof.status, 200, JSON.stringify(proof.body));
-  const retried = await a.op('/session/revoke', { sessionId: theirs });
-  assert.equal(a.exchanges.filter((line) => line.startsWith(`POST /auth/session/browser/revoke/${theirs} `) && line.includes(' (proof)')).length, 1, `the proof travels once, in the header:\n${a.exchanges.join('\n')}`);
-  // Tasselli's revocation policy reads the age of the session's own sign-in and redeems no step-up proof on the session
-  // routes, so the host refuses even with the proof; a host that redeems it answers 204 and the revoke succeeds.
-  if (retried.status === 200) assert.include(a.exchanges, `POST /auth/session/browser/revoke/${theirs} 204 (proof)`);
-  else assert.deepEqual([retried.status, retried.body.code], [409, 'Bff.StepUpRequired'], JSON.stringify(retried.body));
-  assert.isUndefined((await a.context()).stepUp, 'the proof is spent either way');
+  const spent = (await a.context()).stepUp!.token;
+  const revoked = await a.op('/session/revoke', { sessionId: theirs });
+  assert.equal(revoked.status, 200, `${JSON.stringify(revoked.body)}\n${a.exchanges.join('\n')}`);
+  assert.include(a.exchanges, `POST /auth/session/browser/revoke/${theirs} 204 (proof)`);
+  assert.isFalse(a.exchanges.some((line) => line.startsWith('POST /auth/session/browser/elevate')), 'a revocation sends the proof itself, never through a window');
+  const after = (await a.context()).stepUp;
+  assert.ok(!after || after.used === true, 'the proof is spent and never sent again');
+  assert.equal((await other.state()).status, 'anonymous', 'the other browser is signed out');
+
+  // The spent proof, sent again for another session, is refused by the host and asks for a new verification.
+  const third = browser();
+  const another = (await third.signIn()).body.state.identity.session.id as string;
+  await a.within(async (event, context) => {
+    context.stepUp = { token: spent, expiresAt: Date.now() + 30_000, binding: a.bff.session.strategy.binding?.(event, context) ?? null };
+  });
+  const replayed = await a.op('/session/revoke', { sessionId: another });
+  assert.deepEqual([replayed.status, replayed.body.code], [409, 'Bff.StepUpRequired'], JSON.stringify(replayed.body));
+  assert.match(a.exchanges.at(-1)!, new RegExp(`^POST /auth/session/browser/revoke/${another} 400 \\(proof\\) Authentication.InvalidProof$`));
+  assert.equal((await third.state()).status, 'authenticated', 'nothing was revoked with the spent proof');
+});
+
+test.runIf(listsSessions)('past the revocation age an elevation window alone does not revoke a session', async () => {
+  const a = browser();
+  const other = browser();
+  await a.signIn();
+  const theirs = (await other.signIn()).body.state.identity.session.id as string;
+  await advanceHostClock(11 * 60);
+  // A proof opens the window on a route that accepts one.
+  await a.op('/reauthentication/password', { password });
+  const approved = await a.within((event, context) => a.bff.elevation.stepUpWrite(event, context, '/contract/orders/approve', {}, { method: 'POST' }));
+  assert.equal(approved.status, 200);
+  assert.ok((await a.state()).identity.session.elevation, 'the window is open');
+  // Revocation takes no window: without a proof in the header the host refuses.
+  const refused = await failure(a.within((event, context) => a.bff.session.revokeSession!(event, context, theirs)));
+  assert.deepEqual([refused.code, refused.status], ['Authentication.StepUpRequired', 401]);
+  const viaTable = await a.op('/session/revoke', { sessionId: theirs });
+  assert.deepEqual([viaTable.status, viaTable.body.code], [409, 'Bff.StepUpRequired'], 'the ceremony asks for a new verification too');
+  assert.equal((await other.state()).status, 'authenticated');
+});
+
+test.runIf(listsSessions)('past the revocation age signing out the other sessions succeeds with one proof in the header', async () => {
+  const a = browser();
+  const other = browser();
+  await a.signIn();
+  await other.signIn();
+  await advanceHostClock(11 * 60);
+  const refused = await a.op('/session/revoke-others');
+  assert.deepEqual([refused.status, refused.body.code], [409, 'Bff.StepUpRequired'], JSON.stringify(refused.body));
+  await a.op('/reauthentication/password', { password });
+  const done = await a.op('/session/revoke-others');
+  assert.equal(done.status, 200, `${JSON.stringify(done.body)}\n${a.exchanges.join('\n')}`);
+  assert.include(a.exchanges, 'POST /auth/session/browser/revoke-others 204 (proof)');
+  assert.equal(done.body.state.status, 'authenticated', 'this browser stays signed in');
+  assert.equal((await other.state()).status, 'anonymous');
 });
 
 test.runIf(listsSessions)('revoking this browser session signs out through logout and leaves the other session alone', async () => {
