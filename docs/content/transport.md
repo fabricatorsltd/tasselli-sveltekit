@@ -157,7 +157,9 @@ functions set it on login completions (`login` and `oidc-resume` ceremony steps,
 on refresh, and on nothing else. `forwardedUserAgent(headers)` keeps the header value only: printable ASCII (control
 and other characters removed), trimmed, at most 512 characters (`maxForwardedUserAgent`, the length Tasselli accepts),
 and nothing when no character is left; the Kit never logs it. It is client-supplied text: Tasselli records it only
-with `CaptureUserAgent`, and a page shows it as text. Neither strategies nor `extraHeaders` may set a header the transport
+with `CaptureUserAgent`, and a page shows it as text. Every other call carries the BFF runtime's own user agent, so
+the backend sees the browser's only on login and refresh, and the browser chooses it: audit and detection rules
+should not key on it. Neither strategies nor `extraHeaders` may set a header the transport
 owns (every name above, set or not on this request) or a hop-by-hop header (`Host`, `Content-Length`,
 `Transfer-Encoding`, `Connection`, ...); `extraHeaders` may not set `Cookie`, `Authorization`, `Forwarded`,
 `X-Forwarded-*` or method and path overrides (`X-HTTP-Method-Override`, `X-Original-URL`, ...) either, nor replace a

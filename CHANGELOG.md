@@ -88,7 +88,8 @@ breaking minor release carries a migration note.
   callback without `{provider}`, such as Tasselli's runtime external-login `/auth/external/callback`.
   `oidcCallback()` without a provider serves it, by query or form_post, for the flow in progress. The table gains
   `sharedCallbackPath`. A provider has one callback, and a table has at most one fixed callback.
-- `/session`, `/elevation`, `/ceremonies` (additive; `fabricators.tasselli.sessionList` `>=0.30.0`): the person's live
+- `/session`, `/elevation`, `/ceremonies` (`fabricators.tasselli.sessionList` `>=0.30.0`; a type break for code that
+  implements `Elevation` or switches exhaustively over `CeremonyKind`): the person's live
   sessions and revoke by id. `session.listSessions(event, context)` reads `GET /auth/session/browser/sessions` and
   checks it with the new `parseSessionList` and `sessionRevokePath` (types `SessionList`, `SessionListEntry`, `SessionLoginInformation`):
   `{ sessions }`, this session first with `current: true`, at most 100, with `impersonation` and the login
@@ -97,7 +98,9 @@ breaking minor release carries a migration note.
   proof in the step-up header. A session id that is not a lowercase Guid answers 400 `Bff.InvalidInput`. The default
   table gains the read `/sessions` and `/session/revoke` (`{ sessionId }`, kind `revoke-session`); `SessionPaths`
   gains the optional `sessions` and `revokeSession`, which `sealedContext` owns. A 0.29 host answers the read with 404
-  `Backend.RequestFailed`.
+  `Backend.RequestFailed`. **Migration:** `CeremonyKind` gains `revoke-session` and `Elevation` gains the required
+  `revokeSession`: add a case for the kind to an exhaustive `switch`, and the method to an own `Elevation`
+  implementation or mock (the `Session` members are optional).
 - `/transport`, `/session`, `/ceremonies` (additive): `forwardUserAgent: true` on an upstream call sends the browser's
   `User-Agent`, cleaned by the new `forwardedUserAgent` (printable ASCII, trimmed, at most `maxForwardedUserAgent`
   512 characters, never logged). Login completions and refresh set it, so Tasselli (with `CaptureUserAgent`) records
