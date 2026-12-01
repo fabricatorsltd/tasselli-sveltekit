@@ -32,7 +32,7 @@ function issues(config: BffConfig, env: Record<string, unknown> | undefined): st
 test('platform bindings with the default APP_ prefix produce frozen settings with Kit defaults', () => {
   const settings = fromBindings()(onPlatform(valid));
   assert.strictEqual(settings.publicOrigin, 'https://app.example');
-  assert.strictEqual(settings.backendOrigin, 'https://api.example');
+  assert.deepEqual({ ...settings.backend }, { kind: 'origin', origin: 'https://api.example' });
   assert.strictEqual(settings.traceSecret, undefined);
   assert.deepEqual([...settings.presentation.locales], ['en', 'de']);
   assert.strictEqual(settings.presentation.defaultTimeZone, 'UTC');
@@ -119,7 +119,7 @@ test('with sealedContext the store variables are required and validated', () => 
   const config = fromBindings({ sealedContext: true });
   const store = { APP_STATE_DIRECTORY: '/var/lib/app', APP_STATE_KEY: 'k'.repeat(43), APP_SINGLE_NODE: 'true' };
   const settings = config(onPlatform({ ...valid, ...store }));
-  assert.deepEqual({ ...settings.store }, { directory: '/var/lib/app', key: 'k'.repeat(43), contextCookie: '__Host-app-context', singleNode: true });
+  assert.deepEqual({ ...settings.store }, { kind: 'file', directory: '/var/lib/app', key: 'k'.repeat(43), contextCookie: '__Host-app-context', singleNode: true });
   assert.strictEqual(config(onPlatform({ ...valid, ...store, APP_CONTEXT_COOKIE: '__Host-shop' })).store?.contextCookie, '__Host-shop');
   const cases: [Record<string, unknown>, RegExp][] = [
     [{ APP_STATE_DIRECTORY: 'relative/dir' }, /APP_STATE_DIRECTORY must be an absolute path/],
@@ -132,6 +132,46 @@ test('with sealedContext the store variables are required and validated', () => 
   for (const [change, expected] of cases) {
     assert.match(issues(config, { ...valid, ...store, ...change }).join(' | '), expected);
   }
+});
+
+test('a shared store needs no directory and no single-node flag; the file store still fails closed without them', () => {
+  const key = { APP_STATE_KEY: 'k'.repeat(43) };
+  const shared = fromBindings({ sealedContext: true, contextStore: 'shared' });
+  assert.deepEqual({ ...shared(onPlatform({ ...valid, ...key })).store }, { kind: 'shared', key: 'k'.repeat(43), contextCookie: '__Host-app-context' });
+  const ignored = shared(onPlatform({ ...valid, ...key, APP_STATE_DIRECTORY: 'relative', APP_SINGLE_NODE: 'false' })).store;
+  assert.strictEqual(ignored?.kind, 'shared', 'the file store variables are not read for a shared store');
+  assert.match(issues(shared, { ...valid, APP_STATE_KEY: 'short' }).join(' | '), /APP_STATE_KEY/, 'the key is still required');
+  const file = fromBindings({ sealedContext: true });
+  const found = issues(file, { ...valid, ...key }).join(' | ');
+  assert.match(found, /APP_STATE_DIRECTORY must be an absolute path/);
+  assert.match(found, /APP_SINGLE_NODE must be true/);
+  assert.strictEqual(fromBindings({ sealedContext: true, contextStore: 'file' })(onPlatform({ ...valid, ...key, APP_STATE_DIRECTORY: '/s', APP_SINGLE_NODE: 'true' })).store?.kind, 'file');
+  assert.throws(() => fromBindings({ contextStore: 'shared' }), TypeError, /sealedContext/);
+  assert.throws(() => fromBindings({ sealedContext: true, contextStore: 'redis' as 'shared' }), TypeError);
+});
+
+test('a backend binding replaces the backend origin; neither one fails closed', () => {
+  const config = fromBindings();
+  const { APP_BACKEND_ORIGIN: _origin, ...noOrigin } = valid;
+  assert.deepEqual({ ...config(onPlatform({ ...noOrigin, APP_BACKEND_BINDING: 'BACKEND' })).backend }, { kind: 'binding', binding: 'BACKEND', origin: undefined });
+  assert.deepEqual(
+    { ...config(onPlatform({ ...noOrigin, APP_BACKEND_BINDING: 'BACKEND', APP_BACKEND_ORIGIN: 'http://api.internal' })).backend },
+    { kind: 'binding', binding: 'BACKEND', origin: 'http://api.internal' },
+    'through a binding the origin names the scheme and Host, so http is allowed',
+  );
+  assert.match(issues(config, noOrigin).join(' | '), /APP_BACKEND_ORIGIN must be an HTTPS origin .* or APP_BACKEND_BINDING must name a binding/);
+  assert.match(issues(config, { ...noOrigin, APP_BACKEND_BINDING: '' }).join(' | '), /APP_BACKEND_ORIGIN/, 'an empty binding is absent');
+  assert.match(issues(config, { ...valid, APP_BACKEND_ORIGIN: 'http://api.example' }).join(' | '), /APP_BACKEND_ORIGIN must be an HTTPS origin/, 'http without a binding still fails');
+  const cases: [Record<string, unknown>, RegExp][] = [
+    [{ APP_BACKEND_BINDING: 'not-a-name' }, /APP_BACKEND_BINDING must be a binding name/],
+    [{ APP_BACKEND_BINDING: 'B'.repeat(65) }, /APP_BACKEND_BINDING must be a binding name/],
+    [{ APP_BACKEND_BINDING: { fetch: 'x' } }, /APP_BACKEND_BINDING must be a binding name/],
+    [{ APP_BACKEND_BINDING: 'BACKEND', APP_BACKEND_ORIGIN: 'ftp://api.internal' }, /APP_BACKEND_ORIGIN must be an HTTP or HTTPS origin/],
+    [{ APP_BACKEND_BINDING: 'BACKEND', APP_BACKEND_ORIGIN: 'https://api.internal/path' }, /APP_BACKEND_ORIGIN/],
+    [{ APP_BACKEND_BINDING: 'BACKEND', APP_BACKEND_ORIGIN: 'https://user:pw@api.internal' }, /APP_BACKEND_ORIGIN/],
+    [{ APP_BACKEND_BINDING: 'BACKEND', APP_BACKEND_ORIGIN: 'https://app.example' }, /must differ/],
+  ];
+  for (const [change, expected] of cases) assert.match(issues(config, { ...noOrigin, ...change }).join(' | '), expected);
 });
 
 test('defineBffConfig accepts any source, including arrays and booleans', () => {

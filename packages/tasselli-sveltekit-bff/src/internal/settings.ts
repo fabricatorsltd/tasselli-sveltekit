@@ -5,18 +5,26 @@ import {
   type PresentationSettings,
 } from '@tasselli/sveltekit-presentation/presentation';
 
-/** Settings for the sealed context store; present only when the host uses `sealedContext()`. */
-export interface BffStoreSettings {
-  directory: string;
-  key: string;
-  contextCookie: string;
-  singleNode: true;
-}
+/**
+ * Settings for the sealed context store; present only when the host uses `sealedContext()`. `file` is the Node file
+ * store on a single node; `shared` is a store every instance shares (a Durable Object store), chosen with
+ * `contextStore: 'shared'`.
+ */
+export type BffStoreSettings =
+  | { kind: 'file'; directory: string; key: string; contextCookie: string; singleNode: true }
+  | { kind: 'shared'; key: string; contextCookie: string };
+
+/**
+ * Where the transport reaches the backend: a public HTTPS origin, or a platform binding (a Workers service or VPC
+ * binding) named by `backendBinding`. A binding may carry an origin, which then names the scheme and the Host the
+ * binding receives; it is never resolved on the public Internet.
+ */
+export type BffBackendTarget = { kind: 'origin'; origin: string } | { kind: 'binding'; binding: string; origin: string | undefined };
 
 /** Validated, frozen BFF settings for one request. */
 export interface BffSettings {
   publicOrigin: string;
-  backendOrigin: string;
+  backend: Readonly<BffBackendTarget>;
   bffSecret: string;
   traceSecret: string | undefined;
   providers: readonly string[];
@@ -32,6 +40,7 @@ export interface BffSettings {
 export interface BffSettingsInput {
   publicOrigin?: unknown;
   backendOrigin?: unknown;
+  backendBinding?: unknown;
   bffSecret?: unknown;
   traceSecret?: unknown;
   locales?: unknown;
@@ -50,6 +59,12 @@ export type BffSettingsField = keyof BffSettingsInput;
 export interface BffConfigOptions {
   /** Require and validate the context store settings. Set by `sealedContext()`; off otherwise. */
   sealedContext?: boolean;
+  /**
+   * Which context store the host runs, with `sealedContext`. `file` (the default) requires `stateDirectory` and
+   * `singleNode`; `shared` reads neither, for a store every instance shares, and the context layer then refuses a
+   * single-node store.
+   */
+  contextStore?: 'file' | 'shared';
   /** Provider ids the host registered. When given, any other configured id is invalid instead of ignored. */
   knownProviders?: readonly string[];
   /** Values used when the source has none, for example the locales the host compiles. */
@@ -83,6 +98,7 @@ const providerPattern = /^[a-z][a-z0-9-]{0,31}$/;
 // RFC 6265 token characters after the __Host- prefix.
 const hostCookiePattern = /^__Host-[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/;
 const absolutePathPattern = /^(?:\/|[A-Za-z]:[\\/])/;
+const bindingPattern = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
 function list(value: unknown): string[] | undefined | null {
   if (value === undefined || value === '') return undefined;
@@ -94,11 +110,11 @@ function list(value: unknown): string[] | undefined | null {
   return items.length ? items : undefined;
 }
 
-function httpsOrigin(value: unknown): boolean {
+function httpsOrigin(value: unknown, schemes: readonly string[] = ['https:']): boolean {
   if (typeof value !== 'string') return false;
   try {
     const url = new URL(value);
-    return url.protocol === 'https:' && url.origin === value && !url.username && !url.password;
+    return schemes.includes(url.protocol) && url.origin === value && !url.username && !url.password;
   } catch {
     return false;
   }
@@ -114,8 +130,20 @@ function validate(input: BffSettingsInput, options: BffConfigOptions): BffSettin
 
   const publicOrigin = value('publicOrigin');
   const backendOrigin = value('backendOrigin');
-  for (const [field, origin] of [['publicOrigin', publicOrigin], ['backendOrigin', backendOrigin]] as const) {
-    if (!httpsOrigin(origin)) issues.push(`${name(field)} must be an HTTPS origin without path or credentials`);
+  const backendBinding = value('backendBinding');
+  if (!httpsOrigin(publicOrigin)) issues.push(`${name('publicOrigin')} must be an HTTPS origin without path or credentials`);
+  let backend: BffBackendTarget | undefined;
+  if (backendBinding === undefined) {
+    // Without a binding the backend is reached on the network: an HTTPS origin is required.
+    if (!httpsOrigin(backendOrigin)) issues.push(`${name('backendOrigin')} must be an HTTPS origin without path or credentials, or ${name('backendBinding')} must name a binding`);
+    else backend = { kind: 'origin', origin: backendOrigin as string };
+  } else if (typeof backendBinding !== 'string' || !bindingPattern.test(backendBinding)) {
+    issues.push(`${name('backendBinding')} must be a binding name: a letter or _, then up to 63 letters, digits or _`);
+  } else if (backendOrigin !== undefined && !httpsOrigin(backendOrigin, ['https:', 'http:'])) {
+    // Through a binding the origin only names the scheme and Host the binding receives, so http is allowed there.
+    issues.push(`${name('backendOrigin')} must be an HTTP or HTTPS origin without path or credentials when ${name('backendBinding')} is set`);
+  } else {
+    backend = { kind: 'binding', binding: backendBinding, origin: backendOrigin as string | undefined };
   }
   if (httpsOrigin(publicOrigin) && publicOrigin === backendOrigin) {
     issues.push(`${name('publicOrigin')} and ${name('backendOrigin')} must differ`);
@@ -169,23 +197,27 @@ function validate(input: BffSettingsInput, options: BffConfigOptions): BffSettin
 
   let store: BffStoreSettings | undefined;
   if (options.sealedContext) {
-    const directory = value('stateDirectory');
     const key = value('stateKey');
     const contextCookie = value('contextCookie') ?? defaultContextCookie;
-    if (typeof directory !== 'string' || !absolutePathPattern.test(directory)) issues.push(`${name('stateDirectory')} must be an absolute path`);
     if (typeof key !== 'string' || !stateKeyPattern.test(key)) issues.push(`${name('stateKey')} must be 32 bytes in unpadded base64url`);
     if (typeof contextCookie !== 'string' || !hostCookiePattern.test(contextCookie)) issues.push(`${name('contextCookie')} must be a valid __Host- cookie name`);
-    const singleNode = value('singleNode');
-    if (singleNode !== true && singleNode !== 'true') issues.push(`${name('singleNode')} must be true: the file store serves a single node`);
-    if (typeof directory === 'string' && typeof key === 'string' && typeof contextCookie === 'string') {
-      store = { directory, key, contextCookie, singleNode: true };
+    if (options.contextStore === 'shared') {
+      if (typeof key === 'string' && typeof contextCookie === 'string') store = { kind: 'shared', key, contextCookie };
+    } else {
+      const directory = value('stateDirectory');
+      if (typeof directory !== 'string' || !absolutePathPattern.test(directory)) issues.push(`${name('stateDirectory')} must be an absolute path`);
+      const singleNode = value('singleNode');
+      if (singleNode !== true && singleNode !== 'true') issues.push(`${name('singleNode')} must be true: the file store serves a single node`);
+      if (typeof directory === 'string' && typeof key === 'string' && typeof contextCookie === 'string') {
+        store = { kind: 'file', directory, key, contextCookie, singleNode: true };
+      }
     }
   }
 
-  if (issues.length || !presentation) return issues;
+  if (issues.length || !presentation || !backend) return issues;
   return {
     publicOrigin: publicOrigin as string,
-    backendOrigin: backendOrigin as string,
+    backend: Object.freeze(backend),
     bffSecret: bffSecret as string,
     traceSecret: traceSecret as string | undefined,
     providers: Object.freeze(providers ?? []),
@@ -201,6 +233,9 @@ const cacheSize = 8;
  * validated once and cached, so a source that returns the same values on every request costs one key comparison.
  */
 export function defineBffConfig(read: (event: Pick<RequestEvent, 'platform'>) => BffSettingsInput, options: BffConfigOptions = {}): BffConfig {
+  if (options.contextStore !== undefined && (!options.sealedContext || !['file', 'shared'].includes(options.contextStore))) {
+    throw new TypeError("contextStore is 'file' or 'shared' and needs sealedContext: true.");
+  }
   const cache = new Map<string, Readonly<BffSettings> | readonly string[]>();
   return (event) => {
     let input: unknown;
@@ -228,6 +263,7 @@ export function defineBffConfig(read: (event: Pick<RequestEvent, 'platform'>) =>
 const environmentNames: Readonly<Record<BffSettingsField, string>> = Object.freeze({
   publicOrigin: 'PUBLIC_ORIGIN',
   backendOrigin: 'BACKEND_ORIGIN',
+  backendBinding: 'BACKEND_BINDING',
   bffSecret: 'BFF_SECRET',
   traceSecret: 'TRACE_SECRET',
   locales: 'SUPPORTED_LOCALES',
@@ -242,6 +278,7 @@ const environmentNames: Readonly<Record<BffSettingsField, string>> = Object.free
 });
 
 const storeFields: readonly BffSettingsField[] = ['stateDirectory', 'stateKey', 'contextCookie', 'singleNode'];
+const fileStoreFields: readonly BffSettingsField[] = ['stateDirectory', 'singleNode'];
 
 export interface EnvironmentConfigOptions extends Omit<BffConfigOptions, 'labels'> {
   /** Prefix of every variable. Defaults to `APP_`. */
@@ -258,7 +295,7 @@ export function environmentConfig(
   const { envPrefix = 'APP_', ...rest } = options;
   if (!prefixPattern.test(envPrefix)) throw new TypeError('envPrefix must be upper case and end with an underscore.');
   const fields = (Object.keys(environmentNames) as BffSettingsField[]).filter(
-    (field) => rest.sealedContext || !storeFields.includes(field),
+    (field) => (rest.sealedContext || !storeFields.includes(field)) && !(rest.contextStore === 'shared' && fileStoreFields.includes(field)),
   );
   const labels = Object.fromEntries(fields.map((field) => [field, envPrefix + environmentNames[field]]));
   return defineBffConfig((event) => {

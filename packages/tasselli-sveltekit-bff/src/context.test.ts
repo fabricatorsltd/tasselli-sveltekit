@@ -446,3 +446,21 @@ test('namespaced stores share one store and never see or replace each other\'s r
   const moved = cookieOf(rotate)!.value!;
   assert.sameMembers([...shared.records.keys()], [`app-a:${moved}`, `site:${id}`]);
 });
+
+test('settings that declare a shared store refuse a single-node store, also behind a namespace', async () => {
+  const shared = defineBffConfig(
+    () => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en', stateKey: 'q'.repeat(43) }),
+    { sealedContext: true, contextStore: 'shared' },
+  );
+  const singleNode: ContextStore = { ...memoryContextStore(), singleNode: true };
+  for (const store of [singleNode, namespacedStore(singleNode, 'shop')]) {
+    const refused = await rejected(createContextLayer({ config: shared, store }).withContext(requestEvent(), async () => undefined));
+    assert.deepEqual([refused.code, refused.status], ['Bff.InvalidConfiguration', 503]);
+  }
+  const event = requestEvent();
+  await createContextLayer({ config: shared, store: memoryContextStore() }).withContext(event, async (context) => {
+    context.cookies.binding = { value: 'kept' };
+  });
+  assert.strictEqual(cookieOf(event)?.name, '__Host-app-context', 'a shared store works without a directory or the single-node flag');
+  await createContextLayer({ config, store: singleNode }).withContext(requestEvent(), async () => undefined);
+});

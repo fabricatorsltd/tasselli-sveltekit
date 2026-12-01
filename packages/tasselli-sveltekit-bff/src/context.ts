@@ -28,6 +28,11 @@ export interface ContextStore {
   /** Writes the record under a new id and removes the old one, for context rotation. False on a version conflict. */
   rotate(fromId: string, toId: string, sealed: Uint8Array, expectedVersion: number | null): Promise<number | false>;
   remove(browserId: string): Promise<void>;
+  /**
+   * Set by a store that serves one node only (the file store). The context layer refuses it when the configuration
+   * declares a shared store (`contextStore: 'shared'`).
+   */
+  readonly singleNode?: true;
 }
 
 const namespacePattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -41,6 +46,7 @@ export function namespacedStore(store: ContextStore, namespace: string): Context
   if (!namespacePattern.test(namespace)) throw new TypeError('A store namespace is 1 to 64 letters, digits, - or _, starting with a letter or digit.');
   const key = (browserId: string) => `${namespace}:${browserId}`;
   return Object.freeze({
+    ...(store.singleNode ? { singleNode: true as const } : {}),
     read: (browserId: string) => store.read(key(browserId)),
     write: (browserId: string, sealed: Uint8Array, expectedVersion: number | null) => store.write(key(browserId), sealed, expectedVersion),
     rotate: (fromId: string, toId: string, sealed: Uint8Array, expectedVersion: number | null) => store.rotate(key(fromId), key(toId), sealed, expectedVersion),
@@ -233,7 +239,8 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
 
   const storeSettings = (event: RequestEvent) => {
     const store = options.config(event).store;
-    if (!store) throw new AppError('Bff.InvalidConfiguration', 503);
+    // A single-node store behind settings that declare a shared one would let instances diverge: refused.
+    if (!store || (store.kind === 'shared' && options.store.singleNode)) throw new AppError('Bff.InvalidConfiguration', 503);
     return store;
   };
 

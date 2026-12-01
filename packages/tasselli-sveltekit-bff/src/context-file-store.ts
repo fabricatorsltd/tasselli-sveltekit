@@ -215,6 +215,7 @@ export function fileContextStore(options: FileContextStoreOptions): FileContextS
   }
 
   return {
+    singleNode: true,
     async read(browserId): Promise<StoredContext | null> {
       await prepare();
       prune();

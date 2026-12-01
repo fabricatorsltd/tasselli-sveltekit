@@ -3,6 +3,7 @@ import { environmentConfig, type BffConfig, type EnvironmentConfigOptions } from
 
 export {
   BffConfigurationError,
+  type BffBackendTarget,
   defineBffConfig,
   type BffConfig,
   type BffConfigOptions,

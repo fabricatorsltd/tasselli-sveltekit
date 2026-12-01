@@ -82,3 +82,16 @@ test('createBff refuses an idempotent ceremony whose path a product route claims
   const bff = createBff({ config, store: memoryContextStore(), ceremonies, shapeState: ({ state }) => ({ body: { shaped: state?.status } }) });
   assert.deepEqual(await (await bff.getState(requestEvent())).json(), { shaped: 'anonymous' });
 });
+
+test('createBff hands its bindings to the transport, so a backend binding needs no backend origin', async () => {
+  const { backendOrigin: _origin, ...rest } = settings;
+  const fake = fakeSend([tasselliSuccessResponse([])]);
+  const bff = createBff({
+    config: defineBffConfig(() => ({ ...rest, backendBinding: 'BACKEND' }), { sealedContext: true }),
+    store: memoryContextStore(),
+    bindings: () => ({ BACKEND: { fetch: fake.send(requestEvent()).fetch } }),
+    routes: [{ method: 'GET', path: /^\/orders$/ }],
+  });
+  assert.strictEqual((await bff.transport.upstream(requestEvent(), '/orders')).status, 200);
+  assert.strictEqual(fake.calls[0]!.url, 'https://backend.invalid/orders');
+});

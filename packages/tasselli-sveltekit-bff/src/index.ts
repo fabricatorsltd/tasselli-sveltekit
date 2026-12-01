@@ -67,6 +67,7 @@ export function createBff<Product = null, State = unknown>(options: BffOptions<P
   if (!store || typeof store.read !== 'function') throw new TypeError('createBff needs a context store.');
   const transport: Omit<TransportOptions, 'config' | 'routes'> = {
     send: options.send,
+    bindings: options.bindings,
     idempotency: options.idempotency,
     headers: options.headers,
     responseHeaders: options.responseHeaders,

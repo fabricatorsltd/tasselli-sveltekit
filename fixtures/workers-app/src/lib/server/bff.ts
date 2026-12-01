@@ -15,7 +15,15 @@ export const transport = createTransport({
   routes: [{ method: 'GET', path: /^\/orders\/[0-9]{1,6}$/ }],
 });
 
-// Workers has no shared context store yet: createBff loads and composes here, and every session route answers 503
+// The backend behind the platform binding FIXTURE_BACKEND_BINDING names, with no send port of its own: the smoke test
+// binds BACKEND to a Worker and leaves FIXTURE_BACKEND_ORIGIN unset.
+export const bindingTransport = createTransport({
+  config,
+  bindings: () => env,
+  routes: [{ method: 'GET', path: /^\/orders\/[0-9]{1,6}$/ }],
+});
+
+// This fixture keeps no shared context store: createBff loads and composes here, and every session route answers 503
 // Bff.InvalidConfiguration, since this configuration has no store settings. The memory store from /testing lives in
 // one isolate and loses everything on eviction: it is for this fixture only, never for production.
 export const bff = createBff({ config, store: memoryContextStore(), send: fakeBackend, providers });

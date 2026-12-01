@@ -543,3 +543,93 @@ test('a bulk refusal names its person only on a declared route and only as a can
   const plain = setup([refusal(person)]);
   assert.isUndefined((await rejected(plain.transport.upstream(plain.event, '/orders', { method: 'POST', body: {} }))).userId);
 });
+
+// A backend reached only through a platform binding (a Workers service or VPC binding): no public backend origin.
+const bindingConfig = (origin?: string) =>
+  defineBffConfig(() => ({
+    publicOrigin: 'https://app.example',
+    backendBinding: 'BACKEND',
+    ...(origin === undefined ? {} : { backendOrigin: origin }),
+    bffSecret: 's'.repeat(40),
+    locales: ['en'],
+    baseLocale: 'en',
+  }));
+
+function bindingSetup(env: unknown, origin?: string) {
+  const transport = createTransport({ config: bindingConfig(origin), routes, bindings: () => env });
+  const event = requestEvent({ url: 'https://app.example/api/orders', headers: { host: 'app.example', origin: 'https://evil.example' }, locals: { trace: { ...trace } }, clientAddress: '198.51.100.7' });
+  return { transport, event };
+}
+
+async function withoutGlobalFetch<T>(run: () => Promise<T>): Promise<T> {
+  const original = globalThis.fetch;
+  globalThis.fetch = () => Promise.reject(new Error('the global fetch must not be called'));
+  try {
+    return await run();
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+
+test('a backend binding carries every request with the Kit headers and needs no public backend origin', async () => {
+  const fake = fakeSend([tasselliSuccessResponse([{ id: 1 }]), tasselliSuccessResponse(null)]);
+  const binding = { fetch: fake.send(requestEvent()).fetch };
+  const { transport, event } = bindingSetup({ BACKEND: binding });
+  await withoutGlobalFetch(() => transport.upstream(event, '/orders', { query: '?page=2' }));
+  const sent = fake.calls[0]!;
+  assert.strictEqual(sent.url, 'https://backend.invalid/orders?page=2', 'a reserved origin that never resolves');
+  assert.strictEqual(sent.headers.get('origin'), 'https://app.example', 'the public origin, never the browser one');
+  assert.strictEqual(sent.headers.get('x-bff-secret'), 's'.repeat(40));
+  assert.match(sent.headers.get('traceparent')!, new RegExp(`^00-${trace.traceId}-[0-9a-f]{16}-01$`));
+  assert.strictEqual(sent.redirect, 'manual');
+  await rejected(transport.upstream(event, '/admin'));
+  assert.lengthOf(fake.calls, 1, 'the route allowlist still decides before the binding is called');
+  await transport.upstream(event, '/orders/0123abcd/cancel', { method: 'POST' });
+  assert.strictEqual(fake.calls[1]!.url, 'https://backend.invalid/orders/0123abcd/cancel');
+});
+
+test('a binding origin names the scheme and Host the binding receives', async () => {
+  const fake = fakeSend([tasselliSuccessResponse(null)]);
+  const { transport, event } = bindingSetup({ BACKEND: { fetch: fake.send(requestEvent()).fetch } }, 'http://api.internal:8080');
+  await transport.upstream(event, '/orders');
+  assert.strictEqual(fake.calls[0]!.url, 'http://api.internal:8080/orders');
+});
+
+test('a missing binding, or one without fetch, answers 503 Bff.InvalidConfiguration and never uses the network', async () => {
+  for (const env of [undefined, {}, { BACKEND: undefined }, { BACKEND: {} }, { BACKEND: { fetch: 'https://api.example' } }, 'env']) {
+    const { transport, event } = bindingSetup(env);
+    const error = await withoutGlobalFetch(() => rejected(transport.upstream(event, '/orders')));
+    assert.strictEqual(error.code, 'Bff.InvalidConfiguration');
+    assert.strictEqual(error.status, 503);
+  }
+  const transport = createTransport({ config: bindingConfig(), routes });
+  const error = await withoutGlobalFetch(() => rejected(transport.upstream(requestEvent({ locals: { trace: { ...trace } } }), '/orders')));
+  assert.strictEqual(error.code, 'Bff.InvalidConfiguration', 'no bindings function at all');
+  assert.throws(() => createTransport({ config: bindingConfig(), routes, bindings: {} as () => unknown }), TypeError);
+});
+
+test('a custom send port still wins over the configured binding', async () => {
+  const fake = fakeSend([tasselliSuccessResponse(null)]);
+  const transport = createTransport({ config: bindingConfig(), routes, send: fake.send, bindings: () => ({}) });
+  await transport.upstream(requestEvent({ locals: { trace: { ...trace } } }), '/orders');
+  assert.strictEqual(fake.calls[0]!.url, 'https://backend.test/orders');
+});
+
+test('through a binding, a Location naming the backend is removed and any other one is kept', async () => {
+  const responses = [
+    new Response(null, { status: 302, headers: { location: 'https://accounts.google.com/o/oauth2/auth' } }),
+    new Response(null, { status: 302, headers: { location: 'https://backend.invalid/internal' } }),
+    new Response(null, { status: 302, headers: { location: '/relative' } }),
+    new Response(null, { status: 302, headers: { location: 'https://api.internal/internal' } }),
+  ];
+  const fake = fakeSend(responses);
+  const redirecting = [{ method: 'GET' as const, path: /^\/orders\/[0-9a-f]{8}$/, redirect: true }];
+  const binding = { BACKEND: { fetch: fake.send(requestEvent()).fetch } };
+  const event = requestEvent({ locals: { trace: { ...trace } } });
+  const bare = createTransport({ config: bindingConfig(), routes: redirecting, bindings: () => binding });
+  assert.strictEqual((await bare.upstream(event, '/orders/0123abcd')).headers.get('location'), 'https://accounts.google.com/o/oauth2/auth', 'no configured origin is no reason to drop it');
+  assert.isNull((await bare.upstream(event, '/orders/0123abcd')).headers.get('location'));
+  assert.isNull((await bare.upstream(event, '/orders/0123abcd')).headers.get('location'));
+  const named = createTransport({ config: bindingConfig('https://api.internal'), routes: redirecting, bindings: () => binding });
+  assert.isNull((await named.upstream(event, '/orders/0123abcd')).headers.get('location'));
+});

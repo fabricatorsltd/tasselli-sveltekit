@@ -17,15 +17,16 @@ const modules = [wrangler.main, ...files.filter((file) => file !== wrangler.main
   path: join(workerDirectory, file),
 }));
 
-async function withWorker(bindings, run) {
+async function withWorker(bindings, run, serviceBindings = {}) {
   const miniflare = new Miniflare(
     convertV4MiniflareOptions({
       modules,
       modulesRoot: workerDirectory,
       compatibilityDate: wrangler.compatibility_date,
       compatibilityFlags: wrangler.compatibility_flags,
-      bindings: { ...wrangler.vars, ...bindings },
-      serviceBindings: { ASSETS: () => new Response('Not found', { status: 404 }) },
+      // An undefined value removes a variable of wrangler.json.
+      bindings: Object.fromEntries(Object.entries({ ...wrangler.vars, ...bindings }).filter(([, value]) => value !== undefined)),
+      serviceBindings: { ASSETS: () => new Response('Not found', { status: 404 }), ...serviceBindings },
     }),
   );
   try {
@@ -124,6 +125,42 @@ await withWorker({}, async (request) => {
   const page = await request('/');
   assert.equal(page.status, 503);
   assert.match(await page.text(), /<code>[0-9a-f]{32}<\/code>/, 'the error page shows the trace id');
+});
+
+// The backend reachable only through a service binding: no FIXTURE_BACKEND_ORIGIN at all.
+const seen = [];
+const backend = (request) => {
+  seen.push({ url: request.url, origin: request.headers.get('origin'), secret: request.headers.get('x-bff-secret'), traceparent: request.headers.get('traceparent'), cookie: request.headers.get('cookie') });
+  return Response.json({ isSuccess: true, value: { through: 'binding' }, error: null }, { headers: { location: 'https://backend.invalid/internal' } });
+};
+const bindingVars = { FIXTURE_BACKEND_ORIGIN: undefined, FIXTURE_BACKEND_BINDING: 'BACKEND', FIXTURE_BFF_SECRET: 'fixture-secret-'.padEnd(40, 'x') };
+await withWorker(
+  bindingVars,
+  async (request) => {
+    const order = await request('/api/private/7', { headers: { cookie: 'session=browser', origin: 'https://evil.example' } });
+    assert.equal(order.status, 200, await order.clone().text());
+    assert.deepEqual(await order.json(), { through: 'binding' });
+    assert.equal(order.headers.get('location'), null, 'the binding origin never reaches the browser');
+    assert.equal(seen.length, 1);
+    assert.equal(new URL(seen[0].url).href, 'https://backend.invalid/orders/7', 'a reserved origin that never resolves');
+    assert.equal(seen[0].origin, 'https://app.example', 'the public origin, never the browser one');
+    assert.equal(seen[0].secret, 'fixture-secret-'.padEnd(40, 'x'));
+    assert.match(seen[0].traceparent, /^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
+    assert.equal(seen[0].cookie, null);
+    assert.equal((await request('/api/private/abc')).status, 404, 'the route allowlist still applies');
+    assert.equal(seen.length, 1);
+  },
+  { BACKEND: backend },
+);
+await withWorker(bindingVars, async (request) => {
+  const missing = await request('/api/private/7');
+  assert.equal(missing.status, 503, 'a named binding that is not bound never falls back to the network');
+  assert.equal((await missing.json()).code, 'Bff.InvalidConfiguration');
+});
+await withWorker({ ...bindingVars, FIXTURE_BACKEND_BINDING: undefined }, async (request) => {
+  const neither = await request('/api/private/7');
+  assert.equal(neither.status, 503, 'neither an origin nor a binding fails closed');
+  assert.equal((await neither.json()).code, 'Bff.InvalidConfiguration');
 });
 
 console.log('workers fixture: smoke checks passed in workerd');

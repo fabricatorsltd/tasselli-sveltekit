@@ -127,8 +127,16 @@ export interface UpstreamResult<T = unknown> {
 
 export interface TransportOptions {
   config: BffConfig;
-  /** The send port. Defaults to the global fetch against the configured backend origin. */
+  /**
+   * The send port. Defaults to the configured backend target: the global fetch against `backendOrigin`, or, with
+   * `backendBinding`, the `fetch` of that binding in `bindings(event)`.
+   */
   send?: Send;
+  /**
+   * Returns the platform bindings of a request, where the default send port finds the binding `backendBinding`
+   * names. On Cloudflare with SvelteKit 3 that is the `env` from `cloudflare:workers`: `bindings: () => env`.
+   */
+  bindings?: (event: RequestEvent) => unknown;
   /** The upstream routes the product calls; anything else answers 404 `Bff.RouteRejected`. */
   routes: readonly RouteMatcher[];
   idempotency?: { header?: string };
@@ -177,8 +185,26 @@ function safePath(path: string): boolean {
   return !path.split('/').some((segment) => /^(?:\.|%2e){1,2}$/i.test(segment));
 }
 
-function defaultSend(config: BffConfig): Send {
-  return (event) => ({ origin: config(event).backendOrigin, fetch: (input, init) => globalThis.fetch(input, init) }); // kit-allow-global-fetch: the default send port
+/**
+ * The URL origin of requests through a binding configured without `backendOrigin`. A service binding routes by the
+ * binding, not by the URL; `.invalid` (RFC 6761) never resolves, so the origin cannot reach anything else.
+ */
+const bindingOrigin = 'https://backend.invalid';
+
+function defaultSend(config: BffConfig, bindings: TransportOptions['bindings']): Send {
+  return (event) => {
+    const backend = config(event).backend;
+    if (backend.kind === 'origin') return { origin: backend.origin, fetch: (input, init) => globalThis.fetch(input, init) }; // kit-allow-global-fetch: the default send port
+    // A named binding that is missing never falls back to the network.
+    const env = bindings?.(event);
+    const binding = env && typeof env === 'object' ? (env as Record<string, unknown>)[backend.binding] : undefined;
+    const send = binding && (typeof binding === 'object' || typeof binding === 'function') ? (binding as { fetch?: unknown }).fetch : undefined;
+    if (typeof send !== 'function') {
+      console.error(`[trace ${visibleTraceId((event.locals as TraceLocals | undefined)?.trace) ?? 'unknown'}] Invalid configuration: the backend binding ${backend.binding} is missing or cannot send`);
+      throw new AppError('Bff.InvalidConfiguration', 503);
+    }
+    return { origin: backend.origin ?? bindingOrigin, fetch: (input, init) => send.call(binding, input, init) as Promise<Response> };
+  };
 }
 
 function retryAfter(response: Response): number | undefined {
@@ -223,7 +249,8 @@ export function createTransport(options: TransportOptions): Transport {
   if (passed.has('set-cookie')) throw new TypeError('responseHeaders cannot pass set-cookie to the browser.');
   // Every header the transport may set, whether or not it does on a given request.
   const kitOwned = new Set([...Object.values(names), idempotencyHeader, 'accept', 'origin', 'content-type', 'if-none-match', 'if-match', 'if-modified-since', 'if-unmodified-since', 'if-range'].map((name) => name.toLowerCase()));
-  const send = options.send ?? defaultSend(options.config);
+  if (options.bindings !== undefined && typeof options.bindings !== 'function') throw new TypeError('bindings must be a function that returns the platform bindings.');
+  const send = options.send ?? defaultSend(options.config, options.bindings);
   const timeoutMs = options.timeoutMs ?? 30_000;
   const presentation =
     options.presentation ??
@@ -382,7 +409,8 @@ export function createTransport(options: TransportOptions): Transport {
       if (location !== null) {
         try {
           const named = new URL(location, target!.origin).origin;
-          if (named === new URL(target!.origin).origin || named === new URL(settings.backendOrigin).origin) browser.delete('location');
+          const backends = [new URL(target!.origin).origin, ...(settings.backend.origin === undefined ? [] : [new URL(settings.backend.origin).origin])];
+          if (backends.includes(named)) browser.delete('location');
         } catch {
           browser.delete('location');
         }
