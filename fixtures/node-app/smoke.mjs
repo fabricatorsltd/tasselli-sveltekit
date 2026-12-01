@@ -138,6 +138,37 @@ await withServer(valid, async (base) => {
   const signedIn = await get(base, '/api/state', { cookie });
   assert.equal(signedIn.json().status, 'authenticated');
   assert.equal(signedIn.json().identity.userId, '0f8fad5b-d9cb-469f-a165-70867728950e');
+  // The email confirmation by code without JavaScript: the page's forms post to SvelteKit form actions, which run the
+  // BFF operations with the token and request id the page rendered. The challenge id never reaches the page.
+  const field = (html, name) => [...html.matchAll(new RegExp(`name="${name}" value="([^"]+)"`, 'g'))].map((match) => match[1]);
+  const post = (action, fields, headers = {}) =>
+    get(base, `/settings/email?/${action}`, { cookie, origin: 'https://app.example', accept: 'text/html', 'content-type': 'application/x-www-form-urlencoded', ...headers }, 'POST', new URLSearchParams(fields).toString());
+  const start = await get(base, '/settings/email', { cookie });
+  assert.equal(start.status, 200, start.body);
+  assert.match(start.body, /<form[^>]*method="POST"[^>]*action="\?\/request"/);
+  assert.doesNotMatch(start.body, /name="code"/);
+  const [formCsrf] = field(start.body, 'csrf');
+  const crossSite = await post('request', { csrf: formCsrf, requestId: field(start.body, 'requestId')[0] }, { origin: 'https://evil.example' });
+  assert.equal(crossSite.status, 403, 'SvelteKit refuses a cross-site form post before the action');
+  const asked = await post('request', { csrf: formCsrf, requestId: field(start.body, 'requestId')[0] });
+  assert.equal(asked.status, 200, asked.body);
+  assert.match(asked.body, /<input[^>]*name="code"[^>]*autocomplete="one-time-code"[^>]*inputmode="numeric"/);
+  assert.match(asked.body, /Enter the 6-digit code from the email\./);
+  assert.doesNotMatch(asked.body, /hhhhhhhh|was sent/, 'no challenge id and no claim that a mail went out');
+  const codeStep = await get(base, '/settings/email', { cookie });
+  assert.match(codeStep.body, /name="code"/, 'a reload shows the code step the BFF holds');
+  const [codeId, requestId] = field(codeStep.body, 'requestId');
+  const wrong = await post('code', { csrf: formCsrf, requestId: codeId, code: '111 111' });
+  assert.match(wrong.body, /That code is not right\. Check it and try again\./);
+  assert.match(wrong.body, /name="code"/, 'a wrong code keeps the code step');
+  const retry = field((await get(base, '/settings/email', { cookie })).body, 'requestId')[0];
+  const done = await post('code', { csrf: formCsrf, requestId: retry, code: '123-456' });
+  assert.match(done.body, /Your email address is confirmed\./);
+  const again = await post('code', { csrf: formCsrf, requestId: retry, code: '123-456' });
+  assert.match(again.body, /Your email address is confirmed\./, 'a resubmitted form replays its first answer');
+  const forged = await post('request', { csrf: 'x'.repeat(43), requestId });
+  assert.doesNotMatch(forged.body, /name="code"/, 'a form without the page token sends nothing');
+
   // An emailed confirmation link: a scanner (no JavaScript) fetches the page twice. It gets the page, the link headers
   // and the no-script message, never a button or a token, and the backend is not called; the GET of the operation is
   // refused. The confirmation runs only on the POST, and the backend counts it as its first call.

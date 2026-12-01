@@ -13,7 +13,9 @@ function envelope(value: unknown, status = 200, cookies: string[] = []): Respons
   return new Response(JSON.stringify({ isSuccess: true, value, error: null }), { status, headers });
 }
 
-function session(request: Request, path: string): Response | undefined {
+const challengeId = `${'h'.repeat(21)}g.${'c'.repeat(42)}w`;
+
+function session(request: Request, path: string): Response | Promise<Response> | undefined {
   const sent = request.headers.get('cookie') ?? '';
   const csrf = request.headers.get('x-session-csrf');
   if (path === '/auth/session/browser/context') {
@@ -29,6 +31,16 @@ function session(request: Request, path: string): Response | undefined {
     const now = Date.now();
     const grant = { status: 'signedIn', session: { id: '8f0c1e2a-0000-4000-8000-000000000001', userId: '0f8fad5b-d9cb-469f-a165-70867728950e', authority: 'app', assurance: 1, authenticatedAt: new Date(now).toISOString(), absoluteExpiresAt: new Date(now + 86_400_000).toISOString() }, csrfToken: 'backend-csrf-2' };
     return envelope(grant, 200, [cookie('access', 'a1'), cookie('refresh', 'r1'), cookie('client', 'binding-2')]);
+  }
+  // Tasselli 0.30's email confirmation in Code mode, for the signed-in fixture person: the code is always 123456.
+  if (path.startsWith('/auth/identity/email-confirmation/')) {
+    if (!sent.includes('__Host-tasselli-access=a1') || csrf !== 'backend-csrf-2') return Response.json({ isSuccess: false, value: null, error: { code: 'Authentication.InvalidSession', description: '', type: 10 } }, { status: 401 });
+    if (path.endsWith('/request')) return envelope({ mode: 'code', codeFormat: 'numeric', challengeId: challengeId, expiresAt: new Date(Date.now() + 600_000).toISOString() }, 202);
+    return request.json().then((body: { challengeId?: string; code?: string }) =>
+      body.challengeId === challengeId && body.code === '123456'
+        ? envelope({ confirmed: true, address: 'ada@example.com' })
+        : Response.json({ isSuccess: false, value: null, error: { code: 'Authentication.EmailConfirmationWrongCode', description: '', type: 2 } }, { status: 400 }),
+    );
   }
   if (path === '/auth/identity/state') {
     if (!sent.includes('__Host-tasselli-access=a1')) return Response.json({ isSuccess: false, value: null, error: { code: 'Authentication.InvalidSession', description: '', type: 10 } }, { status: 401 });

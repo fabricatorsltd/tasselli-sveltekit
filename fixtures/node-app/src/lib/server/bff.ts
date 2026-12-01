@@ -1,5 +1,5 @@
 import { createBff } from '@tasselli/sveltekit-bff';
-import { ceremonyTable, emailConfirmation, emailConfirmationOperation } from '@tasselli/sveltekit-bff/ceremonies';
+import { ceremonyTable, emailConfirmation, emailConfirmationCode, emailConfirmationForm, emailConfirmationOperation } from '@tasselli/sveltekit-bff/ceremonies';
 import { bffConfigFromEnv } from '@tasselli/sveltekit-bff/config/node';
 import { tasselliLinkToken } from '@tasselli/sveltekit-bff/links';
 import { fileContextStore } from '@tasselli/sveltekit-bff/context/file-store';
@@ -23,8 +23,11 @@ export const bff = createBff({
   routes: [{ method: 'GET', path: /^\/orders\/[0-9]{1,6}$/ }],
   providers,
   ceremonies: ceremonyTable({
-    entries: { [emailConfirmationOperation]: emailConfirmation({ path: '/account/email-confirmation', token: tasselliLinkToken, answer: ['calls'] }) },
+    entries: { [emailConfirmationOperation]: emailConfirmation({ path: '/account/email-confirmation', token: tasselliLinkToken, answer: ['calls'] }), ...emailConfirmationCode() },
   }),
 });
+
+// The signed-in email confirmation by code, without JavaScript: the page's load and form actions.
+export const emailForms = emailConfirmationForm(bff);
 
 export const transport = bff.transport;
