@@ -69,7 +69,7 @@ tasselliErrorResponse('Orders.Locked', {
 
 `tasselliContract` lists the Tasselli header names and the Tasselli version the fixtures describe (0.29.0).
 The fixtures are written from the Tasselli documentation and serializer types, and the Kit's
-[contract test](#the-kits-contract-test) checks the same flows against a running Tasselli 0.29.0 host.
+[contract test](#the-kits-contract-test) checks the same flows against a running Tasselli host, 0.30.0 and 0.29.1.
 
 ## Tasselli session answers
 
