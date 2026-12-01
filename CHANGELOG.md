@@ -3,7 +3,7 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
-## 0.3.1 (unreleased)
+## 0.3.1 (2026-12-01)
 
 - `@tasselli/sveltekit-ui`: `serializeCredential` (and so `createPasskey` and `getPasskey`) adds
   `clientExtensionResults`, from `getClientExtensionResults()` or `{}`, when a credential's own `toJSON()` leaves it
