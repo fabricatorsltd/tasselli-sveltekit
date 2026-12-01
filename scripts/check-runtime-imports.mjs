@@ -10,8 +10,9 @@ const nodeOnly = nodeOnlyFiles();
 const specifier = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)(['"`])([^'"`]+)\1/g;
 const nodeGlobals = /(?<![.\w$])(?:process|Buffer|__dirname|__filename)\b(?!\s*:)|\b(?:globalThis|self|global)\s*\.\s*(?:process|Buffer)\b/;
 // Checked on JavaScript only: in TypeScript `typeof fetch` names the type of the send port. Property access
-// (upstream.fetch) and object keys (fetch: ...) are allowed; any other reference to the global is not.
-const globalFetch = /(?<![.\w$])fetch\b(?!\s*:)|\b(?:globalThis|self|window)\s*\.\s*fetch\b/;
+// (upstream.fetch), object keys (fetch: ...) and an async method named fetch (a Durable Object's handler) are allowed;
+// any other reference to the global is not.
+const globalFetch = /(?<![.\w$])(?<!\basync\s+)fetch\b(?!\s*:)|\b(?:globalThis|self|window)\s*\.\s*fetch\b/;
 
 const problems = [];
 let checked = 0;

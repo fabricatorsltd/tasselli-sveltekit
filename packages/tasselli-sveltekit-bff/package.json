@@ -78,6 +78,11 @@
       "svelte": "./dist/context-file-store.js",
       "default": "./dist/context-file-store.js"
     },
+    "./context/durable-object": {
+      "types": "./dist/context-durable-object.d.ts",
+      "svelte": "./dist/context-durable-object.js",
+      "default": "./dist/context-durable-object.js"
+    },
     "./session": {
       "types": "./dist/session.d.ts",
       "svelte": "./dist/session.js",
@@ -118,6 +123,7 @@
       "./hooks": "workers-safe",
       "./context": "workers-safe",
       "./context/file-store": "node-only",
+      "./context/durable-object": "workers-only",
       "./session": "workers-safe",
       "./csrf": "workers-safe",
       "./elevation": "workers-safe",

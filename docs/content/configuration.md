@@ -39,7 +39,8 @@ Names below follow the prefix, `APP_` by default (`envPrefix` must be upper case
 | Variable | Setting | Required | Rule |
 | --- | --- | --- | --- |
 | `PUBLIC_ORIGIN` | `publicOrigin` | yes | HTTPS origin, no path, no credentials |
-| `BACKEND_ORIGIN` | `backendOrigin` | yes | HTTPS origin, different from the public origin |
+| `BACKEND_ORIGIN` | `backend.origin` | without `BACKEND_BINDING` | HTTPS origin, different from the public origin; with `BACKEND_BINDING`, HTTP or HTTPS |
+| `BACKEND_BINDING` | `backend.binding` | without `BACKEND_ORIGIN` | the name of the platform binding that reaches the backend: a letter or `_`, then up to 63 letters, digits or `_` |
 | `BFF_SECRET` | `bffSecret` | yes | 32 to 4096 characters, surrounding spaces not counted |
 | `TRACE_SECRET` | `traceSecret` | no | same length rule, different from the BFF secret |
 | `SUPPORTED_LOCALES` | `presentation.locales` | yes | comma-separated, at most 100, no duplicates |
@@ -48,14 +49,24 @@ Names below follow the prefix, `APP_` by default (`envPrefix` must be upper case
 | `DEFAULT_TIMEZONE` | `presentation.defaultTimeZone` | no | IANA zone, default `UTC`; must be listed when `SUPPORTED_TIMEZONES` is set |
 | `PROVIDERS` | `providers` | no | comma-separated provider ids: a lower-case letter, then up to 31 lower-case letters, digits or `-` |
 
-Read only with `sealedContext: true` (the sealed context store, a later release):
+Without either backend variable the configuration fails closed. `settings.backend` says which one applies:
+`{ kind: 'origin', origin }`, or `{ kind: 'binding', binding, origin }` when `BACKEND_BINDING` is set. The transport
+then sends through that binding (see [Reach the backend through a binding](transport.md#reach-the-backend-through-a-binding));
+`BACKEND_ORIGIN` next to it only names the scheme and the `Host` the binding receives and is never resolved publicly.
+
+Read only with `sealedContext: true` (the sealed context store):
 
 | Variable | Setting | Rule |
 | --- | --- | --- |
-| `STATE_DIRECTORY` | `store.directory` | absolute path |
+| `STATE_DIRECTORY` | `store.directory` | absolute path; not read with `contextStore: 'shared'` |
 | `STATE_KEY` | `store.key` | 32 bytes as unpadded base64url (43 characters) |
 | `CONTEXT_COOKIE` | `store.contextCookie` | a valid `__Host-` cookie name, default `__Host-app-context` |
-| `SINGLE_NODE` | `store.singleNode` | must be `true`: the file store serves a single node |
+| `SINGLE_NODE` | `store.singleNode` | must be `true`: the file store serves a single node; not read with `contextStore: 'shared'` |
+
+`settings.store` is `{ kind: 'file', directory, key, contextCookie, singleNode: true }` by default, or
+`{ kind: 'shared', key, contextCookie }` with `contextStore: 'shared'`, for a store every instance shares (the
+Durable Object store on Workers). With a shared store the context layer refuses a single-node store such as the file
+store (503 `Bff.InvalidConfiguration`).
 
 A list with no entries (an empty or blank value) counts as absent.
 
@@ -67,6 +78,7 @@ A list with no entries (an empty or blank value) counts as absent.
 | `defaults` | Values used when the source has none, for example the locales the host compiles: `{ locales: ['en', 'de'], baseLocale: 'en' }`. The source wins when it sets a value. |
 | `knownProviders` | Provider ids the host registered. Any other configured id becomes a configuration error instead of being ignored. |
 | `sealedContext` | Require and validate the store variables. |
+| `contextStore` | With `sealedContext`: `'file'` (default) or `'shared'`. `'shared'` stops reading `STATE_DIRECTORY` and `SINGLE_NODE`. Any other value, or `contextStore` without `sealedContext`, throws `TypeError`. |
 | `bindings` | `bffConfigFromBindings` only, required: returns the bindings for a request. |
 | `env` | `bffConfigFromEnv` only: a record to read instead of `process.env`, for tests. |
 

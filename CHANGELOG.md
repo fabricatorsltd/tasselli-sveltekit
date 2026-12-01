@@ -27,6 +27,27 @@ breaking minor release carries a migration note.
   and `contract/email-codes.contract.test.ts` runs per mode (numeric, alphanumeric, link, restricted), each on a fresh
   host; the default 0.29 run is unchanged. `fixtures/node-app` serves `/settings/email`, whose smoke test confirms a
   code without JavaScript through real SvelteKit form actions.
+- `/context/durable-object` (new, Workers only): `durableObjectContextStore(namespace, { pruneAfterMs,
+  maxRecordBytes })` and the `ContextStoreObject` Durable Object class, a context store every Worker instance shares.
+  One object per browser id; writes and rotations compare the version under the object's input gate, a rotation
+  withdraws its new record when the old one moved on, an alarm deletes a record not written for `pruneAfterMs`
+  (31 days), and a record over `maxRecordBytes` (128 KiB) is refused. Host the class in its own Worker and bind it
+  with `script_name`; the adapter-cloudflare Worker cannot export it.
+- `/config`: `contextStore: 'shared'` (with `sealedContext: true`) declares a shared store and stops reading
+  `STATE_DIRECTORY` and `SINGLE_NODE`. The file store keeps both requirements. With a shared store the context
+  layer refuses a single-node store (503 `Bff.InvalidConfiguration`); `ContextStore` gains the optional `singleNode`
+  marker, set by `fileContextStore`.
+- `/config`, `/transport`, `createBff`: `BACKEND_BINDING` names a platform binding (a Workers service or VPC
+  binding) that reaches the backend, and `bindings(event)` on `createTransport` or `createBff` supplies it. No public
+  `BACKEND_ORIGIN` is needed; one next to the binding names the scheme (HTTP allowed) and the `Host` the binding
+  receives. The configuration fails closed without either. A missing binding, or one without `fetch`, answers 503
+  `Bff.InvalidConfiguration` and never falls back to the global `fetch`.
+- `/transport`: a backend `Location` is matched against the configured backend origin only when one is set, so an
+  external `Location` is kept on a binding-only backend.
+- **Migration:** `BffSettings.backendOrigin` is replaced by `backend`, `{ kind: 'origin', origin }` or
+  `{ kind: 'binding', binding, origin }`; read `settings.backend.origin` instead. `BffStoreSettings` is a union on
+  `kind` (`'file'` with `directory` and `singleNode`, `'shared'` without them); check `store.kind === 'file'` before
+  reading `store.directory`. Configuration variables and existing values are unchanged.
 
 ## 0.2.1 (2026-11-30)
 

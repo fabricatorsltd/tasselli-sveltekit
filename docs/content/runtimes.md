@@ -11,6 +11,7 @@ never call the global `fetch` and read configuration per request. Each `package.
 | `@tasselli/sveltekit-seo/policy`, `/head`, `/schema`, `/sitemap`, `/robots`, `/llms`, `/vitals`, `/Seo.svelte` | Workers-safe (`/vitals` runs in the browser) |
 | `@tasselli/sveltekit-bff/config/node` | Node only (`process.env`) |
 | `@tasselli/sveltekit-bff/context/file-store` | Node only (sealed files) |
+| `@tasselli/sveltekit-bff/context/durable-object` | Workers only (Durable Objects); imports nothing from Node or `cloudflare:workers` |
 | `@tasselli/sveltekit-ui` (every subpath) | Workers-safe: components render on the server and behave in the browser |
 | `@tasselli/sveltekit-tools`, `/seo-checks`, `/seo-checks/playwright` | Build time only (Node, dev dependency); never part of the deployed app |
 
@@ -49,6 +50,63 @@ email confirmation by code, whose routes Tasselli maps from 0.30. The session an
 against a local Tasselli 0.30 commit; their ranges stay as they are until 0.30 is released. Releases before 0.29.0 use the old header and
 cookie names, which the Kit no longer speaks. The fixtures and tests describe Tasselli 0.29.0.
 
-`sealedContext()`, `/context`, `elevation()`, `/ceremonies` and `createBff` run on Workers too, but need a context
-store; 0.1 ships only the Node file store, so on Workers they wait for a shared store. `createBff` loads and
-composes there; without store settings its routes answer 503 `Bff.InvalidConfiguration`.
+### The context store on Workers
+
+`sealedContext()`, `/context`, `elevation()`, `/ceremonies` and `createBff` need a context store. On Workers use
+`durableObjectContextStore` from `/context/durable-object`: one Durable Object per browser id, shared by every
+Worker instance, with the version checks of the port (a stale write loses with `false`, a rotation moves the record
+only from the version it read) and an alarm that deletes a record not written for `pruneAfterMs`. KV cannot serve:
+it has no compare-and-swap. Declare the shared store in the configuration, so `STATE_DIRECTORY` and `SINGLE_NODE`
+are not needed:
+
+```ts
+import { env } from 'cloudflare:workers';
+import { createBff } from '@tasselli/sveltekit-bff';
+import { bffConfigFromBindings } from '@tasselli/sveltekit-bff/config';
+import { durableObjectContextStore } from '@tasselli/sveltekit-bff/context/durable-object';
+
+export const config = bffConfigFromBindings({ envPrefix: 'APP_', bindings: () => env, sealedContext: true, contextStore: 'shared' });
+export const bff = createBff({ config, store: durableObjectContextStore(env.CONTEXT_STORE), bindings: () => env, routes });
+```
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| `pruneAfterMs` | 31 days | A record not written for this long reads as absent and its alarm deletes it; keep it at least the context lifetime (30 days by default); at most 400 days |
+| `maxRecordBytes` | 131072 | The largest sealed record; a larger one fails with `ESTORETOOLARGE` (503 `Bff.ContextUnavailable`) and changes nothing; at most 1048576 |
+
+The Worker that `@sveltejs/adapter-cloudflare` generates exports only its fetch handler, so host the
+`ContextStoreObject` class in a small Worker of its own and bind it from the SvelteKit Worker with `script_name`:
+
+```ts
+// context-store/src/index.ts, deployed as product-context-store
+export { ContextStoreObject } from '@tasselli/sveltekit-bff/context/durable-object';
+export default { fetch: () => new Response(null, { status: 404 }) };
+```
+
+```jsonc
+// context-store/wrangler.jsonc
+{
+  "name": "product-context-store",
+  "main": "src/index.ts",
+  "durable_objects": { "bindings": [{ "name": "CONTEXT_STORE", "class_name": "ContextStoreObject" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ContextStoreObject"] }]
+}
+
+// the SvelteKit app's wrangler.jsonc
+{
+  "durable_objects": {
+    "bindings": [{ "name": "CONTEXT_STORE", "class_name": "ContextStoreObject", "script_name": "product-context-store" }]
+  }
+}
+```
+
+The object keeps the key it was created for and refuses any request naming another one. A rotation creates the new
+record, then removes the old one only if it still holds the version read; if that loses, the new record is removed
+again. A rotation interrupted between the two steps leaves a record under an id no browser holds, which its alarm
+deletes. The objects are tested on SQLite storage, the backend Cloudflare recommends for new classes.
+
+### A backend behind a binding
+
+When the backend is reachable only through a Workers service binding or a VPC binding, set `BACKEND_BINDING` to the
+binding name instead of `BACKEND_ORIGIN` and pass `bindings: () => env` to `createBff` or `createTransport`; see
+[Reach the backend through a binding](transport.md#reach-the-backend-through-a-binding).

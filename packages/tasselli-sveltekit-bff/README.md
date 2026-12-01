@@ -53,12 +53,13 @@ import { bffConfigFromBindings } from '@tasselli/sveltekit-bff/config';
 export const config = bffConfigFromBindings({ envPrefix: 'APP_', bindings: () => env });
 ```
 
-Variables (after the prefix, `APP_` by default): `PUBLIC_ORIGIN`, `BACKEND_ORIGIN`, `BFF_SECRET`, `TRACE_SECRET`,
-`SUPPORTED_LOCALES`, `DEFAULT_LOCALE`, `SUPPORTED_TIMEZONES`, `DEFAULT_TIMEZONE`, `PROVIDERS`; with
-`sealedContext: true` also `STATE_DIRECTORY`, `STATE_KEY`, `CONTEXT_COOKIE` (default `__Host-app-context`) and
-`SINGLE_NODE`.
+Variables (after the prefix, `APP_` by default): `PUBLIC_ORIGIN`, `BACKEND_ORIGIN` or `BACKEND_BINDING` (at least
+one), `BFF_SECRET`, `TRACE_SECRET`, `SUPPORTED_LOCALES`, `DEFAULT_LOCALE`, `SUPPORTED_TIMEZONES`, `DEFAULT_TIMEZONE`,
+`PROVIDERS`; with `sealedContext: true` also `STATE_KEY`, `CONTEXT_COOKIE` (default `__Host-app-context`) and, unless
+`contextStore: 'shared'`, `STATE_DIRECTORY` and `SINGLE_NODE`.
 
-Checks: HTTPS origins without path or credentials, public and backend origins distinct, secrets of 32 to 4096
+Checks: HTTPS origins without path or credentials (a backend origin next to a binding may be HTTP), a backend
+origin or binding name, public and backend origins distinct, secrets of 32 to 4096
 characters (surrounding spaces not counted), trace secret distinct from the BFF secret, locale and zone allowlists, provider ids (and, with
 `knownProviders`, only registered ones), and for the store an absolute directory, a 32-byte base64url key, a valid
 `__Host-` cookie name and the single-node flag. A list with no entries counts as absent. `defineBffConfig(read,
@@ -69,8 +70,9 @@ options)` accepts any other source; a source that throws or returns nothing is a
 - `createHandle({ config, routes, paraglide, presentation, pageMarkup, errorPage, hostCheck })` and
   `createHandleError()`: trace, 503 on invalid configuration, 421 on a wrong host, presentation, robots policy,
   security headers and the trace id on every response.
-- `createTransport({ config, send, routes, ... }).upstream(event, path, options)`: requests built from scratch,
+- `createTransport({ config, send, bindings, routes, ... }).upstream(event, path, options)`: requests built from scratch,
   anchored route allowlist, header allowlists both ways, Tasselli error envelope, `AppError` and `errorResponse`.
+  With `BACKEND_BINDING`, the default send port uses that binding in `bindings(event)` and never the network.
 - `providerRegistry([google(), microsoft()])`: ids for configuration, origins for `csrf.trustedOrigins` and CSP,
   redirect validation.
 - `fromRequestInput`, `requestState`, `quietEvent`: malformed input answers 404, one read per request.
@@ -105,8 +107,10 @@ Hosts add `TraceLocals` to `App.Locals`.
 - `namespacedStore(store, namespace)`: several products or environments share one store without reading each other's
   records (give each its own `STATE_KEY` too).
 - `fileContextStore({ directory, pruneAfterMs, replaceStale })`: one sealed file per browser in a private directory,
-  for one Node process (a lock file refuses a second one). Call `store.close()` on shutdown. Workers products need
-  another `ContextStore`.
+  for one Node process (a lock file refuses a second one). Call `store.close()` on shutdown.
+- `durableObjectContextStore(namespace, { pruneAfterMs, maxRecordBytes })` and `ContextStoreObject`
+  (`/context/durable-object`, Workers only): one Durable Object per browser id, shared by every instance, with
+  compare-and-swap writes and rotations and alarm-based pruning. Use it with `contextStore: 'shared'`.
 
 `/transport` exports `Dispatch` and `NotDispatched`. The optional, reserved send-target field `dispatch` handles
 every request to a target that sets it. A trusted adapter must send the request unchanged or return the exact

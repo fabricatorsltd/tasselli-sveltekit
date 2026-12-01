@@ -59,6 +59,10 @@ the same token. Pass SvelteKit's event, or a copy that keeps its `cookies`, to `
 or a script): every call on it would share one new browser's id and its record. `admitWrite` compares
 the token against the one of the id the browser presented.
 
+On Workers, `durableObjectContextStore(namespace, { pruneAfterMs, maxRecordBytes })` (`/context/durable-object`)
+keeps each browser's record in its own Durable Object, shared by every instance; see
+[The context store on Workers](runtimes.md#the-context-store-on-workers).
+
 `fileContextStore({ directory, pruneAfterMs, replaceStale })` (`/context/file-store`, Node only) keeps one sealed file
 per browser in a private directory (mode 0700, applied to an existing directory too) and deletes records not written
 for `pruneAfterMs` (31 days), walking the whole directory at most once an hour.

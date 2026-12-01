@@ -1,5 +1,6 @@
 // Runs the Workers-safe unit tests inside workerd (Miniflare) with Node.js compatibility off, so a node:* import in
-// the bundle fails to load. Test files named *.node.test.ts are Node-only (or use Vitest features the shim lacks: describe, expect, vi), *.component.test.ts (jsdom) and *.ssr.test.ts (Svelte compiler) need Vite plugins; all are skipped here.
+// the bundle fails to load. Test files named *.workers.test.ts run only here, with the Durable Object bindings below in
+// globalThis.__kitWorkersEnv. Test files named *.node.test.ts are Node-only (or use Vitest features the shim lacks: describe, expect, vi), *.component.test.ts (jsdom) and *.ssr.test.ts (Svelte compiler) need Vite plugins; all are skipped here.
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,11 +30,12 @@ await writeFile(
   entry,
   [
     `import { runAll } from ${JSON.stringify(shim)};`,
+    `export { ContextStoreObject } from ${JSON.stringify(join(root, 'packages', 'tasselli-sveltekit-bff', 'src', 'context-durable-object.ts'))};`,
     ...files.flatMap((file) => {
       const name = relative(root, file);
       return [`import ${JSON.stringify(marker + encodeURIComponent(name))};`, `import ${JSON.stringify(file)};`];
     }),
-    'export default { async fetch() { return Response.json(await runAll()); } };',
+    'export default { async fetch(request, env) { globalThis.__kitWorkersEnv = env; return Response.json(await runAll()); } };',
     '',
   ].join('\n'),
 );
@@ -80,7 +82,9 @@ await canary.dispose().catch(() => undefined);
 if (canaryLoaded) throw new Error('workerd loaded a node:* import; the Workers check would not catch one.');
 console.log('workerd: the canary importing node:crypto was refused, as expected');
 
-const miniflare = new Miniflare(workerOptions({ scriptPath: join(out, 'worker.mjs') }));
+const miniflare = new Miniflare(
+  workerOptions({ scriptPath: join(out, 'worker.mjs'), durableObjects: { CONTEXT_STORE: { className: 'ContextStoreObject', useSQLite: true } } }),
+);
 let results;
 try {
   results = await (await miniflare.dispatchFetch('http://tests.local/')).json();

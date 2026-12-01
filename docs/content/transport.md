@@ -25,7 +25,8 @@ export const transport = createTransport({
 | --- | --- | --- |
 | `config` | required | The `config(event)` function |
 | `routes` | required | Route matchers; anything else answers 404 `Bff.RouteRejected` without reaching the backend |
-| `send` | global `fetch` against the configured backend origin | The send port: `(event) => ({ origin, fetch })`, for example a Workers service or VPC binding |
+| `send` | the configured backend: global `fetch` against `BACKEND_ORIGIN`, or the binding `BACKEND_BINDING` names | The send port: `(event) => ({ origin, fetch })`; a custom one replaces the configured backend |
+| `bindings(event)` | none | Returns the platform bindings, where the default send port finds the binding `BACKEND_BINDING` names; on Workers `() => env` |
 | `idempotency.header` | `Idempotency-Key` | The header an idempotent route receives |
 | `headers` | Tasselli names | Rename `bffSecret`, `clientIp`, `traceSecret`, `traceparent`, `locale`, `timeZone` |
 | `responseHeaders` | `content-type`, `retry-after`, `content-disposition`, `location`, `server-timing` | Upstream headers passed to the browser; `set-cookie` throws `TypeError` at creation, since backend session cookies never reach the browser |
@@ -36,6 +37,32 @@ export const transport = createTransport({
 A route matcher is `{ method, path, query?, idempotent?, bodyless?, redirect?, conditional?, errorUserId? }`. `path` and `query` must be anchored (`^...$`),
 or `createTransport` throws. Without `query`, a request with a query string is rejected. Methods are `GET`, `POST`,
 `PUT`, `PATCH` and `DELETE`.
+
+## Reach the backend through a binding
+
+On Cloudflare Workers the backend can stay off the public Internet behind a service binding or a VPC binding.
+Name the binding in `BACKEND_BINDING` and pass the bindings to the transport (or to `createBff`):
+
+```ts
+import { env } from 'cloudflare:workers';
+
+export const config = bffConfigFromBindings({ envPrefix: 'APP_', bindings: () => env }); // APP_BACKEND_BINDING=BACKEND
+export const transport = createTransport({ config, bindings: () => env, routes });
+```
+
+Every request then goes to `env.BACKEND.fetch` with the same route allowlist, headers, trace and redirect handling
+as on the network; the global `fetch` is never used. A binding that is missing or has no `fetch` answers 503
+`Bff.InvalidConfiguration`, never falls back to the network, and logs the binding name. `Origin` still carries the
+public origin, so the backend's origin checks and the BFF's own CSRF and `Host` checks are unchanged.
+
+The request URL needs an origin even through a binding. Without `BACKEND_ORIGIN` it is `https://backend.invalid`,
+a reserved name that never resolves, and the `Host` the backend sees is `backend.invalid`. A service binding to a
+Worker routes by the binding and ignores it. A VPC binding takes the scheme (`http` or `https` between the tunnel and
+the service) and the `Host` and TLS server name from the URL, so set `BACKEND_ORIGIN` to the name the backend
+answers to, for example `https://api.internal` for a host that checks its allowed hosts. With a binding,
+`BACKEND_ORIGIN` may be `http:`; without one it must be `https:`. Over `http:` the BFF secret and the session
+cookies cross the private network between the tunnel and the service in clear; prefer `https:` there. A `Location` naming either origin is removed
+before it reaches the browser.
 
 ## Attest a local dispatch refusal
 
