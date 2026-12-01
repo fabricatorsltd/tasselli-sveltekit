@@ -63,6 +63,11 @@ On Workers, `durableObjectContextStore(namespace, { pruneAfterMs, maxRecordBytes
 keeps each browser's record in its own Durable Object, shared by every instance; see
 [The context store on Workers](runtimes.md#the-context-store-on-workers).
 
+The context cookie is `Secure`, `HttpOnly`, `Path=/` and `SameSite=Lax`: no cross-site subrequest, frame or form post
+carries it, so a page embedded in another site's frame has no session. The only cross-site POST the Kit takes, an
+OIDC provider's `form_post`, reaches its flow through a separate short-lived flow cookie
+([OIDC](ceremonies.md#apples-form_post)).
+
 `fileContextStore({ directory, pruneAfterMs, replaceStale })` (`/context/file-store`, Node only) keeps one sealed file
 per browser in a private directory (mode 0700, applied to an existing directory too) and deletes records not written
 for `pruneAfterMs` (31 days), walking the whole directory at most once an hour.
@@ -145,7 +150,7 @@ export const PUT: RequestHandler = (event) =>
 
 | Function | Does |
 | --- | --- |
-| `admitWrite(event, context)` | Admits a browser write: `Origin` equal to the public origin, `Sec-Fetch-Site` not `cross-site`, and the context's CSRF token in `X-App-CSRF` (`clientHeaders.csrf`, compared in constant time). Otherwise 403 `Bff.CsrfRejected`. The context cookie is `SameSite=None`, so every BFF route that changes anything must call it |
+| `admitWrite(event, context)` | Admits a browser write: `Origin` equal to the public origin, `Sec-Fetch-Site` not `cross-site`, and the context's CSRF token in `X-App-CSRF` (`clientHeaders.csrf`, compared in constant time). Otherwise 403 `Bff.CsrfRejected`. The context cookie is `SameSite=Lax`, which a top-level cross-site GET still carries, so every BFF route that changes anything must call it |
 | `upstream(event, context, path, options)` | The transport call with the backend session (cookies) and, on writes, the CSRF token. A CSRF rejection or an unusable binding (403 `ClientRejected`) binds again and retries once, unless the call spends a proof |
 | `ensureBinding(event, context)` | Binds the browser (`GET /auth/session/browser/context`) when it holds no binding or its token is older than 25 minutes |
 | `refresh(event, context)` | Renews the access cookie. The request id is stored before the send, so a retry after a crash or a lost answer reuses it |

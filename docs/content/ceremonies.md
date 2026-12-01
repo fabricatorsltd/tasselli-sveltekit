@@ -69,7 +69,11 @@ export const POST = bff.cancel;
 export const GET = bff.navigate;
 // src/routes/auth/oidc/callback/google/+server.ts
 export const GET = bff.oidcCallback('google');
-export const POST = bff.oidcCallback('google'); // Apple's form_post
+// src/routes/auth/oidc/callback/apple/+server.ts: Apple's form_post
+export const POST = bff.oidcCallback('apple');
+// src/routes/auth/external/callback/+server.ts: the fixed callback of runtime providers (oidcBegin callbackPath)
+export const GET = bff.oidcCallback();
+export const POST = bff.oidcCallback();
 ```
 
 `operation(path)` throws `TypeError` for a path the table does not hold.
@@ -435,16 +439,73 @@ and in the registry. The browser gets `value: { navigate }` and opens `oidc.navi
 `/api/oidc/navigate`), which answers 303 to the kept URL once; without one it answers 303 to `oidc.returnPath`.
 
 `oidcCallback(provider)` forwards the provider's answer to `/auth/oidc/callback/{provider}` (`oidcCallbackPath` of the
-table): a GET with its query, or Apple's `application/x-www-form-urlencoded` POST of at most 32 KB. The backend
-cookies of the answer (continuation, intent and nonce deletions) go to the context, whose cookie is `SameSite=None`,
-so the cross-site POST finds it. The backend's redirect must name a local path, and the browser always goes to
+table, or the entry's `callbackPath`): a GET with its query, or a form_post, an `application/x-www-form-urlencoded`
+POST of at most 32 KB. The backend cookies of the answer (continuation, intent and nonce deletions) go to the context.
+The backend's redirect must name a local path, and the browser always goes to
 `oidc.returnPath`, never to the backend's `Location`. Any failure (no flow for this provider, a refused answer, a
 foreign location) is kept as `flowError` and the browser goes to `oidc.returnPath` all the same. Only a successful
 callback ends the pending flow; a failed one leaves it until it expires (5 minutes), so a callback request anyone can
 send cannot end a login in progress, and the real callback that follows clears `flowError`. The callback is sent
 straight through the transport with the backend cookies: never through the session's rebind and retry, so the
 provider's code is sent once. That page finishes
-with `/login/oidc/complete`. Add `providers.origins` to SvelteKit's `csrf.trustedOrigins` for the form_post.
+with `/login/oidc/complete`.
+
+### Apple's form_post
+
+Apple answers with a form_post: a cross-site POST from `https://appleid.apple.com`, which never carries the
+`SameSite=Lax` context cookie. The begin therefore sets a flow cookie, `<contextCookie>-oidc` (`__Host-app-context-oidc`
+by default): `Secure`, `HttpOnly`, `Path=/`, `SameSite=None`, `Max-Age=300`, holding the context id and a random nonce
+of this flow. It lives only as long as the flow at its provider:
+
+- Only `oidcCallback` reads it, only on a POST without the context cookie, and only for a stored context whose OIDC
+  flow is still at its provider and holds the same nonce (compared in constant time). Every other request, a stale,
+  foreign or replayed cookie, or none at all, goes to `oidc.returnPath` without a backend call, and creates, stores
+  or sets nothing. A cross-site GET never opens a context through it.
+- A successful callback and a `cancel` of the flow delete it; a new begin replaces it. A failed callback leaves it with
+  the flow, as for a GET callback, until the flow expires.
+- It keeps the `__Host-` prefix, so its path is `/`: a cookie scoped to the callback path would need `__Secure-`, which
+  another host of the same site can set with `Domain`, naming its own context, so that a person's Apple sign-in
+  finished in the attacker's context. The scope is enforced by the server instead.
+- Every OIDC flow sets it, whatever the provider's response mode: the Kit does not know whether a runtime provider is
+  configured for form_post.
+
+The product must:
+
+- add `providers.origins` to SvelteKit's `csrf.trustedOrigins` (`sveltekit({ csrf: { trustedOrigins: [...providers.origins] } })`
+  in `vite.config.ts`), so SvelteKit admits the form post from `https://appleid.apple.com`. SvelteKit refuses a form
+  POST from any other origin, `Origin: null` or none with 403 before the Kit runs. The trusted origins apply to every
+  form route of the app: Kit routes need the synchronizer token and an exact `Origin` on top, product form actions
+  should check theirs;
+- add the same origins to the CSP `form-action` directive when its pages set one;
+- mount `POST` (and `GET` for a query callback) of `oidcCallback` at the callback path registered with the provider.
+
+### Runtime providers and a fixed callback
+
+Tasselli's runtime external login (`ExternalLoginBridge`) answers every provider on one fixed callback,
+`/auth/external/callback`, and finds the provider from the protocol state. An `oidcBegin` entry names it with
+`callbackPath`:
+
+```ts
+ceremonyTable({
+  entries: {
+    '/oidc/google/begin': oidcBegin({ provider: 'google', path: '/auth/oidc/google/begin' }),
+    '/oidc/discord/begin': oidcBegin({ provider: 'discord', path: '/account/external/discord/begin', callbackPath: '/auth/external/callback' }),
+  },
+});
+```
+
+- `callbackPath` (entry) and `oidcCallbackPath` (table) are an absolute path with one `{provider}` segment or none.
+  Every entry of a provider names the same callback, a table has at most one fixed callback, and two providers never
+  share a `{provider}` callback; anything else throws `TypeError` at construction. `table.callbackPath(provider)` is
+  the provider's callback and `table.sharedCallbackPath` the fixed one.
+- `oidcCallback()`, without a provider, serves the fixed callback: it forwards the flow in progress when its provider
+  returns there, by query or form_post, with the guarantees of a provider callback (one flow per browser, the
+  allowlisted transport route, a local redirect only, the flow cookie for a cross-site POST, `flowError` and outcomes).
+  A flow of a provider-path provider is not forwarded there, nor a fixed-callback flow by `oidcCallback(provider)`:
+  either answers `Bff.FlowExpired`. `oidcCallback(provider)` throws `TypeError` for a provider on the fixed callback,
+  and `oidcCallback()` for a table without one.
+- Each runtime provider still needs a registry entry with its authorization hosts (`defineProvider`) and its id in
+  the configured `providers`.
 
 One flow runs per browser, and its cookies are its own:
 

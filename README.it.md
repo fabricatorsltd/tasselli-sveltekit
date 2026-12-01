@@ -69,7 +69,6 @@ Limiti attuali:
   contesto, che la pulizia rimuove: su Node l'archivio su file scorre la cartella ogni ora, su Workers ogni record è
   un Durable Object a pagamento che resta fino a `pruneAfterMs` (31 giorni di default). Il rate limiting spetta
   all'host o all'edge.
-- La callback OIDC `form_post` di Apple non è stata testata con `csrf.trustedOrigins` di SvelteKit.
 
 ## Documentazione
 
