@@ -72,13 +72,18 @@ breaking minor release carries a migration note.
 - `/ceremonies`: an OIDC flow sets a flow cookie, `<contextCookie>-oidc` (`__Host-`, `Path=/`, `Secure`, `HttpOnly`,
   `SameSite=None`, `Max-Age=300`), the same under both context cookie settings. `oidcCallback` honours it only on a
   form_post without the context cookie, for the live flow whose nonce it holds. Its value is sealed under a subkey of
-  `STATE_KEY` and never shows the context id. A successful callback or a cancel deletes it. A POST callback needs an
-  `Origin` of the flow's provider (its `authorizeHosts` over HTTPS, or a `localProvider` origin); any other origin,
-  `null` or none reaches no backend. A callback without its flow reaches no backend. Without the context cookie and a
+  `STATE_KEY` and never shows the context id. A successful callback or a cancel deletes it. A callback without its flow reaches no backend. Without the context cookie and a
   live flow cookie it also opens, creates and stores nothing; under a context cookie, a stale or foreign one
   included, it still records `flowError` there, as before. Apple's form_post is covered against the Tasselli host and
   a real SvelteKit server with `csrf.trustedOrigins`. **Migration:** keep `providers.origins` in `csrf.trustedOrigins`
   and `form-action`.
+- `/ceremonies` (breaking): a POST (form_post) callback needs an `Origin` of the flow's provider: `https://<host>` for
+  one of its `authorizeHosts`, or a `localProvider` origin. Any other origin, `null` or none reaches no backend and
+  opens no context, whatever SvelteKit's `trustedOrigins` admit; on the fixed callback, an origin of another provider
+  records `Bff.CsrfRejected` for the flow. 0.2.1 forwarded a form_post from any origin SvelteKit admitted.
+  **Migration:** list the host a provider posts its form_post from in that provider's `authorizeHosts` (`apple()`
+  already lists `appleid.apple.com`); otherwise its callback lands on `oidc.returnPath` with no sign-in. A host
+  listed there is also accepted for that provider's authorization URL.
 - `/ceremonies`: `oidcBegin({ callbackPath })` and `ceremonyTable({ oidcCallbackPath })` accept a fixed backend
   callback without `{provider}`, such as Tasselli's runtime external-login `/auth/external/callback`.
   `oidcCallback()` without a provider serves it, by query or form_post, for the flow in progress. The table gains

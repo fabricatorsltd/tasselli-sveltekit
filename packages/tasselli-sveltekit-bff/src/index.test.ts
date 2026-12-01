@@ -95,3 +95,15 @@ test('createBff hands its bindings to the transport, so a backend binding needs 
   assert.strictEqual((await bff.transport.upstream(requestEvent(), '/orders')).status, 200);
   assert.strictEqual(fake.calls[0]!.url, 'https://backend.invalid/orders');
 });
+
+test('createBff passes contextCookie to the context layer: Lax by default, None when asked, anything else throws', async () => {
+  const sameSiteOf = async (options: Partial<Parameters<typeof createBff>[0]>) => {
+    const bff = createBff({ config, store: memoryContextStore(), ...options });
+    const event = requestEvent({ url: 'https://app.example/api/state' });
+    await bff.getState(event);
+    return event.cookieWrites.find((item) => item.name === '__Host-app-context')?.options?.sameSite;
+  };
+  assert.strictEqual(await sameSiteOf({}), 'lax');
+  assert.strictEqual(await sameSiteOf({ contextCookie: { sameSite: 'none' } }), 'none');
+  assert.throws(() => createBff({ config, store: memoryContextStore(), contextCookie: { sameSite: 'strict' as never } }), TypeError);
+});

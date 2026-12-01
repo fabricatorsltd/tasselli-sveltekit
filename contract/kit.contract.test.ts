@@ -241,7 +241,7 @@ function browser(options: { contextSameSite?: 'lax' | 'none'; origin?: string; r
     return answer;
   }
 
-  return { bff, store, send, state, op, within, context, signIn, jar, id: () => id, csrf: () => csrf, lastRequestId: () => lastId, writes, exchanges, answers, dropAnswerOf: (path: string) => void (dropAnswerOf = path) };
+  return { bff, store, send, state, op, within, context, signIn, jar, contextSameSite: () => idSameSite, id: () => id, csrf: () => csrf, lastRequestId: () => lastId, writes, exchanges, answers, dropAnswerOf: (path: string) => void (dropAnswerOf = path) };
 }
 
 function held(context: KitContext<null>, name: string): string {
@@ -799,6 +799,7 @@ for (const sameSite of ['lax', 'none'] as const) {
     const begin = await b.op('/oidc/stub-apple/begin');
     assert.equal(begin.status, 200, JSON.stringify(begin.body));
     assert.equal(b.jar.get(flowCookie)?.sameSite, 'none', 'the flow cookie crosses sites');
+    assert.equal(b.contextSameSite(), sameSite, 'createBff passed contextCookie to the context layer');
     const navigate = await b.send(b.bff.navigate, { url: `${publicOrigin}/api/oidc/navigate` });
     const authorization = new URL(navigate.headers.get('location')!);
     assert.equal(authorization.searchParams.get('response_mode'), 'form_post');
