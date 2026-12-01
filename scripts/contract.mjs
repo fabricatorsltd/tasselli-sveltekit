@@ -3,9 +3,14 @@
 // from nuget.org (contract/tasselli-host/nuget.config). TASSELLI_FEED names another source for Tasselli.* instead: a
 // feed URL (a prerelease on GitHub Packages, with TASSELLI_FEED_TOKEN when it needs a credential) or a local folder of
 // .nupkg files. Those are restored into the host's obj/ so they never mix with the global NuGet cache.
+// TASSELLI_VERSION picks the Tasselli.* version the host references (0.29.0 by default). TASSELLI_SOURCE names a local
+// tasselli-dotnet checkout: its commit TASSELLI_SOURCE_REV (HEAD by default) is exported with git archive, packed as
+// <TASSELLI_SOURCE_VERSION, default 0.30.0>-local.<commit> into the folder TASSELLI_FEED, and that version is used. From
+// 0.30 the host also maps the email confirmation routes: after the other contract tests, the email confirmation tests
+// run once per CONTRACT_EMAIL_MODE (numeric, alphanumeric, link and restricted), each against a fresh host.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -20,14 +25,46 @@ function fail(message) {
   process.exit(1);
 }
 
-function run(command, args, hint) {
-  const result = spawnSync(command, args, { cwd: host, env, stdio: 'inherit' });
+function run(command, args, hint, cwd = host) {
+  const result = spawnSync(command, args, { cwd, env, stdio: 'inherit' });
   if (result.error) fail(`${command} could not start (${result.error.message}). Install the .NET 10 SDK.`);
   if (result.status !== 0) fail(hint);
 }
 
 const typecheck = spawnSync(process.execPath, [join(root, 'node_modules', 'typescript', 'bin', 'tsc'), '-p', join(root, 'contract', 'tsconfig.json')], { cwd: root, stdio: 'inherit' });
 if (typecheck.status !== 0) fail('the contract test does not type-check (it reads the built packages: run npm run build first).');
+
+// A local tasselli-dotnet commit, packed into the TASSELLI_FEED folder. The checkout itself is never built in: the
+// commit is exported first, so its bin/ and obj/ stay untouched.
+if (process.env.TASSELLI_SOURCE) {
+  const feedFolder = process.env.TASSELLI_FEED;
+  if (!feedFolder || /^https?:\/\//i.test(feedFolder)) fail('TASSELLI_SOURCE needs TASSELLI_FEED, a local folder to pack into.');
+  const source = resolve(process.env.TASSELLI_SOURCE);
+  const revision = process.env.TASSELLI_SOURCE_REV || 'HEAD';
+  const commit = spawnSync('git', ['-C', source, 'rev-parse', '--short=7', '--verify', `${revision}^{commit}`], { encoding: 'utf8' });
+  if (commit.status !== 0) fail(`${revision} is not a commit of ${source}.`);
+  const version = `${process.env.TASSELLI_SOURCE_VERSION || '0.30.0'}-local.${commit.stdout.trim()}`;
+  if (!/^\d+\.\d+\.\d+-local\.[0-9a-f]{7}$/.test(version)) fail(`${version} is not a version to pack.`);
+  const exported = mkdtempSync(join(tmpdir(), 'tasselli-source-'));
+  try {
+    run('git', ['-C', source, 'archive', '--format=tar', '-o', join(exported, 'source.tar'), revision], `exporting ${revision} of ${source} failed.`);
+    run('tar', ['-xf', 'source.tar'], 'unpacking the exported source failed.', exported);
+    const solution = readdirSync(exported).find((name) => /\.slnx?$/.test(name));
+    if (!solution) fail(`${source} has no solution file at its root.`);
+    mkdirSync(resolve(feedFolder), { recursive: true });
+    run('dotnet', ['pack', solution, '-c', 'Release', `-p:Version=${version}`, '-p:RestoreLockedMode=true', '-o', resolve(feedFolder), '-nologo', '-v', 'quiet'], `packing ${source} failed.`, exported);
+  } finally {
+    rmSync(exported, { recursive: true, force: true });
+  }
+  console.log(`contract: packed ${source} at ${revision} as ${version} into ${resolve(feedFolder)}`);
+  process.env.TASSELLI_VERSION = version;
+}
+
+const tasselliVersion = process.env.TASSELLI_VERSION || '0.29.0';
+if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tasselliVersion)) fail(`TASSELLI_VERSION ${tasselliVersion} is not a package version.`);
+const [major, minor] = tasselliVersion.split(/[.-]/).map(Number);
+const emailCodes = major > 0 || minor >= 30;
+const msbuild = [`-p:TasselliVersion=${tasselliVersion}`, ...(emailCodes ? ['-p:TasselliEmailCodes=true'] : [])];
 
 let configFile = join(host, 'nuget.config');
 let restoreHint = 'restoring the Tasselli packages from nuget.org failed.';
@@ -70,58 +107,81 @@ ${credentials}  <packageSourceMapping>
     : `restoring the Tasselli packages from the folder ${feed} failed.`;
 }
 
-run('dotnet', ['restore', '--configfile', configFile], restoreHint);
+run('dotnet', ['restore', '--configfile', configFile, ...msbuild], restoreHint);
 if (configFile !== join(host, 'nuget.config')) rmSync(configFile, { force: true });
-run('dotnet', ['build', '--no-restore', '-c', 'Release', '-nologo', '-v', 'quiet'], 'building the Tasselli host failed.');
+run('dotnet', ['build', '--no-restore', '-c', 'Release', '-nologo', '-v', 'quiet', ...msbuild], 'building the Tasselli host failed.');
 
-const work = mkdtempSync(join(tmpdir(), 'tasselli-contract-'));
-const settings = {
-  CONTRACT_PUBLIC_ORIGIN: 'https://app.contract.test',
-  CONTRACT_BFF_SECRET: randomBytes(32).toString('base64url'),
-  CONTRACT_DATABASE: join(work, 'tasselli.db'),
-  CONTRACT_LOGIN: 'person@contract.test',
-  CONTRACT_PASSWORD: randomBytes(18).toString('base64url'),
-};
-
-const log = [];
-const server = spawn('dotnet', [join(host, 'bin', 'Release', 'net10.0', 'TasselliHost.dll')], {
-  cwd: host,
-  env: { ...env, ...settings, ASPNETCORE_URLS: 'http://127.0.0.1:0' },
-  stdio: ['ignore', 'pipe', 'pipe'],
-});
-const stop = () => {
-  if (server.exitCode === null) server.kill('SIGTERM');
-  rmSync(work, { recursive: true, force: true });
-};
-process.on('exit', stop);
-
-const backend = await new Promise((done, reject) => {
-  const timer = setTimeout(() => reject(new Error('the Tasselli host did not start within 60 seconds')), 60_000);
-  const read = (chunk) => {
-    const text = chunk.toString();
-    log.push(text);
-    const match = /Now listening on: (http:\/\/127\.0\.0\.1:\d+)/.exec(text);
-    if (match) {
-      clearTimeout(timer);
-      done(match[1]);
-    }
-  };
-  server.stdout.on('data', read);
-  server.stderr.on('data', read);
-  server.on('exit', (code) => reject(new Error(`the Tasselli host exited with ${code}`)));
-}).catch((error) => {
-  console.error(log.join(''));
-  fail(error.message);
-});
-
-const vitest = spawnSync(
-  process.execPath,
-  [join(root, 'node_modules', 'vitest', 'vitest.mjs'), 'run', '--config', join(root, 'contract', 'vitest.config.ts')],
-  { cwd: root, env: { ...inherited, ...settings, CONTRACT_BACKEND: backend }, stdio: 'inherit' },
-);
-if (vitest.status !== 0) {
-  console.error('contract: the contract test failed; Tasselli host log:');
-  console.error(log.join(''));
-  process.exitCode = 1;
+// One fresh host per run: the email confirmation options are fixed when the host starts, and the other contract tests
+// expect a host whose clock and login limits no earlier test moved.
+const runs = emailCodes ? [undefined, 'numeric', 'alphanumeric', 'link', 'restricted'] : [undefined];
+for (const mode of runs) {
+  console.log(`contract: Tasselli ${tasselliVersion}${mode ? `, email confirmation mode ${mode}` : ''}`);
+  if (!(await suite(mode))) {
+    process.exitCode = 1;
+    break;
+  }
 }
-stop();
+
+async function suite(mode) {
+  const work = mkdtempSync(join(tmpdir(), 'tasselli-contract-'));
+  const settings = {
+    CONTRACT_PUBLIC_ORIGIN: 'https://app.contract.test',
+    CONTRACT_BFF_SECRET: randomBytes(32).toString('base64url'),
+    CONTRACT_DATABASE: join(work, 'tasselli.db'),
+    CONTRACT_LOGIN: 'person@contract.test',
+    CONTRACT_PASSWORD: randomBytes(18).toString('base64url'),
+    ...(mode ? { CONTRACT_EMAIL_MODE: mode } : {}),
+  };
+
+  const log = [];
+  const server = spawn('dotnet', [join(host, 'bin', 'Release', 'net10.0', 'TasselliHost.dll')], {
+    cwd: host,
+    env: { ...env, ...settings, ASPNETCORE_URLS: 'http://127.0.0.1:0' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const stop = () => {
+    if (server.exitCode === null) server.kill('SIGTERM');
+    rmSync(work, { recursive: true, force: true });
+  };
+  process.on('exit', stop);
+
+  const backend = await new Promise((done, reject) => {
+    const timer = setTimeout(() => reject(new Error('the Tasselli host did not start within 60 seconds')), 60_000);
+    const read = (chunk) => {
+      const text = chunk.toString();
+      log.push(text);
+      const match = /Now listening on: (http:\/\/127\.0\.0\.1:\d+)/.exec(text);
+      if (match) {
+        clearTimeout(timer);
+        done(match[1]);
+      }
+    };
+    server.stdout.on('data', read);
+    server.stderr.on('data', read);
+    server.on('exit', (code) => reject(new Error(`the Tasselli host exited with ${code}`)));
+  }).catch((error) => {
+    console.error(log.join(''));
+    fail(error.message);
+  });
+
+  // A run without a mode takes the other contract tests; a mode run only the email confirmation ones.
+  const only = mode ? ['email-codes.contract.test.ts'] : [];
+  const vitest = spawnSync(
+    process.execPath,
+    [join(root, 'node_modules', 'vitest', 'vitest.mjs'), 'run', '--config', join(root, 'contract', 'vitest.config.ts'), ...only],
+    { cwd: root, env: { ...inherited, ...settings, CONTRACT_BACKEND: backend }, stdio: 'inherit' },
+  );
+  const passed = vitest.status === 0;
+  if (!passed) {
+    console.error('contract: the contract test failed; Tasselli host log:');
+    console.error(log.join(''));
+  }
+  await new Promise((done) => {
+    if (server.exitCode !== null || server.signalCode !== null) return done();
+    server.once('exit', done);
+    stop();
+  });
+  rmSync(work, { recursive: true, force: true });
+  process.removeListener('exit', stop);
+  return passed;
+}

@@ -121,6 +121,9 @@ services.AddNativePasskeys(options =>
     options.RelyingPartyId = new Uri(publicOrigin).Host;
     options.Origins = [publicOrigin];
 });
+#if TASSELLI_EMAIL_CODES
+ContractEmailCodes.AddServices(services);
+#endif
 var idp = new StubIdentityProvider(clock);
 OidcProvider provider = ContractOidc.Provider(publicOrigin);
 OidcProvider microsoftProvider = ContractOidc.MicrosoftProvider(publicOrigin);
@@ -153,6 +156,9 @@ await using (AsyncServiceScope scope = app.Services.CreateAsyncScope())
         .ServiceProvider.GetRequiredService<PasswordCredentialService>()
         .SetPasswordAsync(passkeySubject, password, "contract:seed", FactorChangeSessionEffect.Preserve);
 }
+#if TASSELLI_EMAIL_CODES
+ContractEmailCodes.RestrictAfterSeeding(app.Services);
+#endif
 
 // The proxy in front of a real host terminates TLS; this host is its own proxy.
 app.Use((http, next) =>
@@ -240,6 +246,9 @@ app.MapTasselliSessions();
 app.MapTasselliIdentity();
 app.MapTasselliLogin();
 app.MapTasselliPasswordRoutes();
+#if TASSELLI_EMAIL_CODES
+ContractEmailCodes.Map(app, subject);
+#endif
 
 // Test control: moves this host's clock forward, so an access token lapses or a sign-in grows old without waiting.
 app.MapPost(

@@ -6,13 +6,22 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- 0.29.0 from nuget.org by default; scripts/contract.mjs sets another version for a local or prerelease feed. -->
+    <TasselliVersion Condition="'$(TasselliVersion)' == ''">0.29.0</TasselliVersion>
   </PropertyGroup>
+  <!-- The email confirmation routes exist from Tasselli 0.30; the default 0.29 build leaves their stand-ins out. -->
+  <PropertyGroup Condition="'$(TasselliEmailCodes)' == 'true'">
+    <DefineConstants>$(DefineConstants);TASSELLI_EMAIL_CODES</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TasselliEmailCodes)' != 'true'">
+    <Compile Remove="EmailCodes.cs" />
+  </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="Tasselli.Authentication.AspNetCore" Version="0.29.0" />
-    <PackageReference Include="Tasselli.Authentication.EntityFrameworkCore" Version="0.29.0" />
-    <PackageReference Include="Tasselli.Authentication.OpenIdConnect" Version="0.29.0" />
-    <PackageReference Include="Tasselli.Infrastructure" Version="0.29.0" />
-    <PackageReference Include="Tasselli.Kernel.AspNetCore" Version="0.29.0" />
+    <PackageReference Include="Tasselli.Authentication.AspNetCore" Version="$(TasselliVersion)" />
+    <PackageReference Include="Tasselli.Authentication.EntityFrameworkCore" Version="$(TasselliVersion)" />
+    <PackageReference Include="Tasselli.Authentication.OpenIdConnect" Version="$(TasselliVersion)" />
+    <PackageReference Include="Tasselli.Infrastructure" Version="$(TasselliVersion)" />
+    <PackageReference Include="Tasselli.Kernel.AspNetCore" Version="$(TasselliVersion)" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />
   </ItemGroup>
 </Project>

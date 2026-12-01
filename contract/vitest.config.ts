@@ -7,6 +7,8 @@ export default defineConfig({
   test: {
     root: import.meta.dirname,
     include: ['*.contract.test.ts'],
+    // The email confirmation cases need a Tasselli 0.30 host: scripts/contract.mjs sets the mode for such a run.
+    exclude: process.env.CONTRACT_EMAIL_MODE ? [] : ['email-codes.contract.test.ts'],
     testTimeout: 60_000,
     fileParallelism: false,
   },
