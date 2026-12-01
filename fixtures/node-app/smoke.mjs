@@ -145,6 +145,7 @@ await withServer(valid, async (base) => {
     get(base, `/settings/email?/${action}`, { cookie, origin: 'https://app.example', accept: 'text/html', 'content-type': 'application/x-www-form-urlencoded', ...headers }, 'POST', new URLSearchParams(fields).toString());
   const start = await get(base, '/settings/email', { cookie });
   assert.equal(start.status, 200, start.body);
+  assert.equal(start.headers['cache-control'], 'private, no-store', 'the page with the token is never cached');
   assert.match(start.body, /<form[^>]*method="POST"[^>]*action="\?\/request"/);
   assert.doesNotMatch(start.body, /name="code"/);
   const [formCsrf] = field(start.body, 'csrf');

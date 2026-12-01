@@ -129,7 +129,8 @@ export const POST = bff.operation(emailConfirmationCodeOperations.request);
 - The challenge id lives in the context's `emailConfirmation`, with the format, the code's expiry, `resendAt` and a
   keyed digest of the binding. It is dropped on success, on a terminal answer (exhausted, expired, used, invalid), at
   expiry, on a new request, on sign-in, sign-out, session expiry and a refused state (it is one of the
-  `identityContextFields`), and when the backend binding changes. `cancel` keeps it: it ends login flows only.
+  `identityContextFields`), and when the backend binding changes. `cancel` keeps it: it ends login flows only. Ending
+  the code step keeps the resend wait: a new request still waits for `resendAt`.
 - A code that is not six characters of the held format answers 400 `Bff.InvalidInput` and is not sent: Tasselli answers
   a malformed code `InvalidProof`, which would read as a spent challenge. Without a held challenge, or with one of
   another binding, `/code` answers 409 `Bff.ChallengeExpired`.
@@ -162,8 +163,10 @@ With JavaScript the forms go through the presentation client. Without it they po
 run the same operations: the same admission and CSRF check (the token comes back in a hidden field), the same receipts
 (a resubmitted form repeats its request id: after a success it gets that answer back, after a refusal it runs again,
 so a wrong code resubmitted spends another attempt) and the same refusals. SvelteKit refuses a
-cross-site form post before the action. The page renders the browser's synchronizer token, so keep its route private in
-`defineRoutes` (the default), which makes the Kit's handle send `Cache-Control: private, no-store`. The screen, its props and its catalog keys are in
+cross-site form post before the action. The page renders the browser's synchronizer token, so `load` sets
+`Cache-Control: private, no-store` itself, which the Kit's handle keeps even on a route declared public; the page's own
+loads must not set `cache-control` again (SvelteKit refuses a header set twice). Keep the route private in
+`defineRoutes` all the same (the default). The screen, its props and its catalog keys are in
 [the ceremony screens](ceremonies-ui.md#emailconfirmationcode).
 
 In Link mode the confirmation page is the [`EmailConfirmation`](ceremonies-ui.md#emailconfirmation) component with

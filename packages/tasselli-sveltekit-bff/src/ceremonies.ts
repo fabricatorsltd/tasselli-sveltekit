@@ -236,8 +236,9 @@ export interface CeremonyEntry {
    * A step of Tasselli 0.30's email confirmation (`MapTasselliEmailConfirmation`), built by `emailConfirmationCode`:
    * `request` keeps a Code-mode challenge id in the context's `emailConfirmation`, bound to the backend binding, and
    * answers the browser only the mode, the code format and the times; `code` checks the browser's code against the held
-   * format, sends it normalized with the held challenge id, keeps the challenge after a wrong code and drops it after
-   * any other answer of the backend.
+   * format, sends it normalized with the held challenge id, and drops the challenge after a success or a terminal
+   * answer (exhausted, expired, used, invalid); a wrong code, a refused session or a failed send keep it. The resend
+   * wait outlives the challenge.
    */
   readonly emailChallenge?: 'request' | 'code';
   /** The seconds a `request` step waits before the next request (resend) is sent; 60 by default. */
@@ -635,6 +636,8 @@ export function emailConfirmationForm<Product>(
 
   const load = (event: RequestEvent) =>
     bff.layer.withContext(event, async (context): Promise<EmailConfirmationFormPage> => {
+      // The page carries the synchronizer token: never cached, even on a route a product declared public.
+      event.setHeaders({ 'cache-control': 'private, no-store' });
       const held = context.emailConfirmation;
       const live = held && held.expiresAt > Date.now() ? held : undefined;
       const confirmation: EmailConfirmationRequested | null =
@@ -1531,11 +1534,18 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   // The backend codes after which the held challenge can no longer confirm; a wrong code keeps it for the next try.
   const spentChallenge = new Set(['Authentication.EmailConfirmationExhausted', 'Authentication.EmailConfirmationExpired', 'Authentication.EmailConfirmationUsed', 'Authentication.InvalidProof']);
 
+  // Drops the held challenge but keeps the resend wait it started, so ending a code step does not open a new request early.
+  function spend(context: KitContext<Product>) {
+    const held = context.emailConfirmation;
+    if (held && held.resendAt > Date.now()) context.emailConfirmation = { mode: held.mode, resendAt: held.resendAt, expiresAt: held.resendAt };
+    else delete context.emailConfirmation;
+  }
+
   async function emailCode(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, path: string, fields: Record<string, unknown>): Promise<unknown> {
     const held = context.emailConfirmation;
     const usable = held?.mode === 'code' && typeof held.challengeId === 'string' && (held.codeFormat === 'numeric' || held.codeFormat === 'alphanumeric') && held.expiresAt > Date.now();
     if (!usable || held.binding !== (await bindingDigest(event, context))) {
-      if (held?.mode === 'code') delete context.emailConfirmation;
+      if (held?.mode === 'code') spend(context);
       throw new AppError('Bff.ChallengeExpired', 409);
     }
     // Checked here: Tasselli answers a malformed code InvalidProof, which would read as a spent challenge.
@@ -1545,10 +1555,10 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     try {
       result = await call(event, context, value, path, { challengeId: held.challengeId, code });
     } catch (error) {
-      if (error instanceof AppError && error.source === 'backend' && spentChallenge.has(error.code) && context.emailConfirmation?.challengeId === held.challengeId) delete context.emailConfirmation;
+      if (error instanceof AppError && error.source === 'backend' && spentChallenge.has(error.code) && context.emailConfirmation?.challengeId === held.challengeId) spend(context);
       throw error;
     }
-    if (context.emailConfirmation?.challengeId === held.challengeId) delete context.emailConfirmation;
+    if (context.emailConfirmation?.challengeId === held.challengeId) spend(context);
     return result.status === 204 ? undefined : projected(value, answerOf(value, result));
   }
 

@@ -2987,7 +2987,7 @@ test('a code is normalized for its format and sent once with the held challenge;
     const answer = await op(emailConfirmationCodeOperations.code, { code: typed });
     assert.deepEqual([answer.status, answer.body.value], [200, { confirmed: true, address: 'person@example.test' }]);
     assert.deepEqual(await json(requests.find((request) => request.url.endsWith('/code'))!), { challengeId: challenge(1), code: sent });
-    assert.isUndefined(await withContext((context) => context.emailConfirmation));
+    assert.isUndefined(await withContext((context) => context.emailConfirmation?.challengeId));
   }
 });
 
@@ -3025,10 +3025,13 @@ test('a wrong code keeps the challenge; exhausted, expired, used and invalid ans
     assert.isDefined(await withContext((context) => context.emailConfirmation), 'a wrong code keeps the challenge');
     const last = await op(emailConfirmationCodeOperations.code, { code: '222222' });
     assert.deepEqual([last.status, last.body.code], [status, code]);
-    assert.isUndefined(await withContext((context) => context.emailConfirmation), code);
+    assert.isUndefined(await withContext((context) => context.emailConfirmation?.challengeId), code);
     const after = await op(emailConfirmationCodeOperations.code, { code: '333333' });
     assert.deepEqual([after.status, after.body.code], [409, 'Bff.ChallengeExpired']);
     assert.strictEqual(calls().filter((call) => call.endsWith('/code')).length, 2, 'the third try reaches no backend');
+    const early = await op(emailConfirmationCodeOperations.resend, {});
+    assert.deepEqual([early.status, early.body.code], [429, 'Bff.ResendTooSoon'], 'the resend wait outlives the challenge');
+    assert.strictEqual(calls().filter((call) => call.endsWith('/request')).length, 1);
   }
 });
 
@@ -3183,7 +3186,9 @@ test('the forms without JavaScript run the same operations: load hands the token
   await op('/email-confirmation/request', {}).catch(() => undefined);
   const layer = createContextLayer({ config: withGoogle, store });
   const forms = emailConfirmationForm({ layer, operation: ceremonies.operation });
-  const page = await forms.load(requestEvent({ cookies: { '__Host-app-context': browser()! } }));
+  const loadEvent = requestEvent({ cookies: { '__Host-app-context': browser()! } });
+  const page = await forms.load(loadEvent);
+  assert.strictEqual(loadEvent.responseHeaders.get('cache-control'), 'private, no-store', 'the page with the token is never cached');
   assert.strictEqual(page.csrf, csrf());
   assert.match(page.requestIds.code, /^[A-Za-z0-9_-]{43}$/);
   assert.deepEqual([page.confirmation?.mode, page.confirmation?.codeFormat], ['code', 'alphanumeric']);
