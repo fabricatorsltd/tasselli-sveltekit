@@ -35,7 +35,7 @@ export const bff = createBff({
 
 | Option | Goes to | Default |
 | --- | --- | --- |
-| `config`, `store`, `product`, `lifetimeMs` | `createContextLayer` | `config` and `store` required |
+| `config`, `store`, `product`, `lifetimeMs`, `contextCookie: { sameSite }` | `createContextLayer` | `config` and `store` required; `sameSite` `lax` |
 | `routes`, `send`, `idempotency`, `headers`, `responseHeaders`, `extraHeaders`, `presentation`, `timeoutMs` | the transport of `createSession` | no product routes |
 | `session`, `csrf`, `onUnauthorized`, `stateProduct`, `stateCheck`, `stateView`, `preferredLocale` | `createSession` | `sealedContext()`, `tasselliSession()` |
 | `stepUp: { strategy, proofLifetimeMs, replayElevation }`, `returnTarget` | `createElevation` | `elevation()`, 60 seconds, replay off |
@@ -454,13 +454,16 @@ with `/login/oidc/complete`.
 
 Apple answers with a form_post: a cross-site POST from `https://appleid.apple.com`, which never carries the
 `SameSite=Lax` context cookie. The begin therefore sets a flow cookie, `<contextCookie>-oidc` (`__Host-app-context-oidc`
-by default): `Secure`, `HttpOnly`, `Path=/`, `SameSite=None`, `Max-Age=300`, holding the context id and a random nonce
-of this flow. It lives only as long as the flow at its provider:
+by default): `Secure`, `HttpOnly`, `Path=/`, `SameSite=None`, `Max-Age=300`. Its value is opaque: the context id, a
+random nonce of this flow and the flow's expiry, sealed with AES-256-GCM under a subkey of `STATE_KEY`, so the browser
+never holds the context id outside the context cookie, and a copy of the flow cookie opens nothing but this flow's
+callback. It lives only as long as the flow at its provider:
 
 - Only `oidcCallback` reads it, only on a POST without the context cookie, and only for a stored context whose OIDC
   flow is still at its provider and holds the same nonce (compared in constant time). Every other request, a stale,
-  foreign or replayed cookie, or none at all, goes to `oidc.returnPath` without a backend call, and creates, stores
-  or sets nothing. A cross-site GET never opens a context through it.
+  tampered, foreign or replayed cookie, or none at all, goes to `oidc.returnPath` without a backend call, and
+  creates, stores or sets nothing. A cross-site GET never opens a context through it. Concurrent posts of one cookie
+  run one after the other, and only the first finds its flow.
 - A successful callback and a `cancel` of the flow delete it; a new begin replaces it. A failed callback leaves it with
   the flow, as for a GET callback, until the flow expires.
 - It keeps the `__Host-` prefix, so its path is `/`: a cookie scoped to the callback path would need `__Secure-`, which
@@ -469,13 +472,20 @@ of this flow. It lives only as long as the flow at its provider:
 - Every OIDC flow sets it, whatever the provider's response mode: the Kit does not know whether a runtime provider is
   configured for form_post.
 
+Every POST callback also needs an `Origin` of the provider it serves: `https://<host>` for each of its
+`authorizeHosts`, or a `localProvider`'s origin. Any other origin, `Origin: null` or none goes to `oidc.returnPath`
+without opening a context or calling the backend, whatever SvelteKit's `trustedOrigins` admit. On the fixed callback
+the origin must belong to the provider of the flow in progress, or the flow records `Bff.CsrfRejected` (403) as its
+`flowError` and stays. A GET callback is a top-level navigation and carries no meaningful `Origin`, so the check is
+on POST only.
+
 The product must:
 
 - add `providers.origins` to SvelteKit's `csrf.trustedOrigins` (`sveltekit({ csrf: { trustedOrigins: [...providers.origins] } })`
   in `vite.config.ts`), so SvelteKit admits the form post from `https://appleid.apple.com`. SvelteKit refuses a form
   POST from any other origin, `Origin: null` or none with 403 before the Kit runs. The trusted origins apply to every
-  form route of the app: Kit routes need the synchronizer token and an exact `Origin` on top, product form actions
-  should check theirs;
+  form route of the app: the Kit's callback admits only the flow provider's origin and its other routes need the
+  synchronizer token and the exact public `Origin`, but product form actions should check theirs;
 - add the same origins to the CSP `form-action` directive when its pages set one;
 - mount `POST` (and `GET` for a query callback) of `oidcCallback` at the callback path registered with the provider.
 

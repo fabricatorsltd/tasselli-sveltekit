@@ -64,7 +64,13 @@ keeps each browser's record in its own Durable Object, shared by every instance;
 [The context store on Workers](runtimes.md#the-context-store-on-workers).
 
 The context cookie is `Secure`, `HttpOnly`, `Path=/` and `SameSite=Lax`: no cross-site subrequest, frame or form post
-carries it, so a page embedded in another site's frame has no session. The only cross-site POST the Kit takes, an
+carries it, so a page embedded in another site's frame has no session (the default `X-Frame-Options: DENY` refuses
+such a frame anyway). A frame on the same site, one registrable domain, still carries it. An app that must run in
+another site's frame sets `contextCookie: { sameSite: 'none' }` (`createBff` or `createContextLayer`), which was the
+behaviour before this option, and allows the frame in its security headers; any other value throws `TypeError`. The
+cookie stays `Secure` and `HttpOnly`, and every write still needs the exact public `Origin` and the synchronizer
+token, but any site can then make the browser send the session cookie, so keep `lax` unless the app is framed
+cross-site. The OIDC flow cookie does not change with this option. The only cross-site POST the Kit takes, an
 OIDC provider's `form_post`, reaches its flow through a separate short-lived flow cookie
 ([OIDC](ceremonies.md#apples-form_post)).
 

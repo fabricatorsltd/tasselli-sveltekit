@@ -60,14 +60,25 @@ breaking minor release carries a migration note.
   forwarded (`onSkip('address')`), so the host never counts a hit under the binding peer.
 - `/messages` (UI): an Italian translation of every `kit` key ships as `@tasselli/sveltekit-ui/messages/it.json` and
   as `kitMessagesIt` from `/messages/it`. Pass it as the `messages` source of `UiProvider`, or copy it into the product's catalog.
-- `/context`, `/ceremonies` (breaking): the context cookie is `SameSite=Lax` instead of `None`. An OIDC flow sets a
-  flow cookie, `<contextCookie>-oidc` (`__Host-`, `Path=/`, `Secure`, `HttpOnly`, `SameSite=None`, `Max-Age=300`),
-  that `oidcCallback` honours only on a form_post without the context cookie, for the live flow whose nonce it holds.
-  A successful callback or a cancel deletes it. A callback without its flow reaches no backend and creates or stores
-  nothing; a browser with no context cookie is sent to `oidc.returnPath` without a context. Apple's form_post is
-  covered against the Tasselli host and a real SvelteKit server with `csrf.trustedOrigins`. **Migration:** keep
-  `providers.origins` in `csrf.trustedOrigins` and `form-action`. A page served in another site's frame, or any other
-  cross-site request, no longer carries the context.
+- `/context` (breaking): the context cookie is `SameSite=Lax` by default instead of `None`, so a cross-site request no
+  longer carries the session: an app page in a frame of another site reads anonymous state and its writes are
+  refused. The Kit's default headers already deny framing (`X-Frame-Options: DENY`), so this reaches only a product
+  that relaxed them. `createBff({ contextCookie: { sameSite: 'none' } })` (or `createContextLayer`) keeps a
+  cross-site framed app working; the cookie stays `Secure` and `HttpOnly`, but any site can then make the browser
+  send it, so use it only for such an app. Any other value throws `TypeError`. **Migration:** nothing to do for an
+  app that is not framed by another site. To restore the old behaviour, pass `contextCookie: { sameSite: 'none' }`.
+  A frame on the same site (one registrable domain) works with the default, and so does opening the app in a
+  top-level tab or window.
+- `/ceremonies`: an OIDC flow sets a flow cookie, `<contextCookie>-oidc` (`__Host-`, `Path=/`, `Secure`, `HttpOnly`,
+  `SameSite=None`, `Max-Age=300`), the same under both context cookie settings. `oidcCallback` honours it only on a
+  form_post without the context cookie, for the live flow whose nonce it holds. Its value is sealed under a subkey of
+  `STATE_KEY` and never shows the context id. A successful callback or a cancel deletes it. A POST callback needs an
+  `Origin` of the flow's provider (its `authorizeHosts` over HTTPS, or a `localProvider` origin); any other origin,
+  `null` or none reaches no backend. A callback without its flow reaches no backend. Without the context cookie and a
+  live flow cookie it also opens, creates and stores nothing; under a context cookie, a stale or foreign one
+  included, it still records `flowError` there, as before. Apple's form_post is covered against the Tasselli host and
+  a real SvelteKit server with `csrf.trustedOrigins`. **Migration:** keep `providers.origins` in `csrf.trustedOrigins`
+  and `form-action`.
 - `/ceremonies`: `oidcBegin({ callbackPath })` and `ceremonyTable({ oidcCallbackPath })` accept a fixed backend
   callback without `{provider}`, such as Tasselli's runtime external-login `/auth/external/callback`.
   `oidcCallback()` without a provider serves it, by query or form_post, for the flow in progress. The table gains
