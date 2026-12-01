@@ -114,7 +114,7 @@ assertSignInIsolation(drafts, {
 ## The Kit's contract test
 
 In the Kit repository, `npm run test:contract` runs the BFF, composed with `createBff` as a product composes it,
-against a real Tasselli 0.29.0 host (`contract/tasselli-host`, ASP.NET Core with SQLite and an in-process stub
+against a real Tasselli 0.30.0 host (`contract/tasselli-host`, ASP.NET Core with SQLite and an in-process stub
 OIDC provider). It covers a password login and the state, a refresh ahead of expiry and after a lapse (with the
 binding and a receipt kept), a step-up write through the elevation window and through the step-up header, sign-out,
 an OIDC login through the begin route, `navigate`, the callback and `/login/oidc/complete`, and an email confirmation
@@ -139,15 +139,17 @@ TASSELLI_FEED=https://nuget.pkg.github.com/fabricatorsltd/index.json TASSELLI_FE
 Packages from `TASSELLI_FEED` are restored into the host's `obj/` folder, never into the global NuGet cache, and the
 generated config with the token is deleted after the restore.
 
-The email confirmation by code needs Tasselli 0.30, which is not on nuget.org yet. `TASSELLI_SOURCE` names a local
-tasselli-dotnet checkout: the script exports `TASSELLI_SOURCE_REV` (`HEAD` by default) with `git archive`, packs it
-with `dotnet pack` as `0.30.0-local.<commit>` (`TASSELLI_SOURCE_VERSION` changes the `0.30.0`) into the folder
-`TASSELLI_FEED`, and restores the host from there. The checkout itself is never built in. `TASSELLI_VERSION` alone
-reuses a folder packed before:
+`TASSELLI_VERSION` picks the Tasselli release the host references: 0.30.0 by default, and 0.29.1 for the 0.29 line
+the Kit still supports; CI runs both. `TASSELLI_SOURCE` names a local tasselli-dotnet checkout instead: the script
+exports `TASSELLI_SOURCE_REV` (`HEAD` by default) with `git archive`, packs it with `dotnet pack` as
+`0.30.0-local.<commit>` (`TASSELLI_SOURCE_VERSION` changes the `0.30.0`) into the folder `TASSELLI_FEED`, and
+restores the host from there. The checkout itself is never built in. `TASSELLI_VERSION` alone reuses a folder packed
+before:
 
 ```sh
-TASSELLI_SOURCE=../tasselli-dotnet TASSELLI_SOURCE_REV=bcb5233 TASSELLI_FEED=/tmp/tasselli-feed npm run test:contract
-TASSELLI_FEED=/tmp/tasselli-feed TASSELLI_VERSION=0.30.0-local.bcb5233 npm run test:contract
+TASSELLI_VERSION=0.29.1 npm run test:contract
+TASSELLI_SOURCE=../tasselli-dotnet TASSELLI_SOURCE_REV=<commit> TASSELLI_FEED=/tmp/tasselli-feed npm run test:contract
+TASSELLI_FEED=/tmp/tasselli-feed TASSELLI_VERSION=0.30.0-local.<commit> npm run test:contract
 ```
 
 From 0.30 the host also maps `MapTasselliEmailConfirmation` with a synthetic outbox and target
@@ -156,20 +158,17 @@ then `contract/email-codes.contract.test.ts` runs once per `CONTRACT_EMAIL_MODE`
 `alphanumeric` (a code confirms once typed with and without its separator, a wrong code, five wrong codes, a malformed
 code that spends nothing, a resend that voids the old challenge, an expired code, a replay, a missing or another
 session's CSRF token, the Kit's cooldown, a request without an address), `link` (an explicit POST of the link, a
-replay, an expired link) and `restricted` (a password-change-required session refused on every route). The default
-run, on 0.29.0, leaves them out. `npm run verify` does not run it; CI runs it as the
-`contract` job.
+replay, an expired link) and `restricted` (a password-change-required session refused on every route). A run on 0.29
+leaves them out. `npm run verify` does not run it; CI runs it as the `contract` job.
 
-The session list needs Tasselli 0.30, which is not on nuget.org yet. `TASSELLI_SOURCE` names a local
-tasselli-dotnet checkout: the script exports `TASSELLI_SOURCE_REV` (`HEAD` by default) with `git archive`, packs it
-with `dotnet pack` as `0.30.0-local.<commit>` (`TASSELLI_SOURCE_VERSION` changes the `0.30.0`) into the folder
-`TASSELLI_FEED`, and restores the host from there. The checkout itself is never built in. `TASSELLI_VERSION` alone
-reuses a folder packed before:
-
-```sh
-TASSELLI_SOURCE=../tasselli-dotnet TASSELLI_SOURCE_REV=970a841 TASSELLI_FEED=/tmp/tasselli-feed npm run test:contract
-TASSELLI_FEED=/tmp/tasselli-feed TASSELLI_VERSION=0.30.0-local.970a841 npm run test:contract
-```
+From 0.30 the host also serves Tasselli's runtime external login (`contract/tasselli-host/RuntimeLogin.cs`): two
+runtime providers on the fixed callback `/auth/external/callback`, one answered by query and one by form_post, both
+through the synthetic provider. Only the provider's network leg is stubbed, through the internal constructor of
+Tasselli's runtime transport, as Tasselli's own runtime fixture does. The tests begin through a product route and keep
+the intent, correlation and nonce cookies with the flow; finish by query and by form_post (the flow cookie under both
+context cookie settings, with an Apple-style `user` field); answer a callback by the other method, or over the host's
+16 form values, with the host's `Authentication.ExternalRejected` as `flowError` while the flow stays; and report a
+link and a reauthentication on the fixed callback as their own outcome.
 
 The tests read the version as `CONTRACT_TASSELLI_VERSION`. From 0.30 they list the sessions of two browsers of one
 person, revoke the other browser's session by id (and, past the revocation age, ask for a step-up, succeed with one

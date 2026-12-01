@@ -86,5 +86,9 @@ jobs:
         run: openssl version
       - name: Emailed-link pages and first sign-in of the node fixture
         run: npm run test:browser
-      - name: Contract test against Tasselli 0.29.0
+      - name: Contract test against Tasselli 0.30.0
         run: npm run test:contract
+      - name: Contract test against Tasselli 0.29.1
+        run: npm run test:contract
+        env:
+          TASSELLI_VERSION: 0.29.1

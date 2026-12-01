@@ -3,7 +3,7 @@
 // from nuget.org (contract/tasselli-host/nuget.config). TASSELLI_FEED names another source for Tasselli.* instead: a
 // feed URL (a prerelease on GitHub Packages, with TASSELLI_FEED_TOKEN when it needs a credential) or a local folder of
 // .nupkg files. Those are restored into the host's obj/ so they never mix with the global NuGet cache.
-// TASSELLI_VERSION picks the Tasselli.* version the host references (0.29.0 by default). TASSELLI_SOURCE names a local
+// TASSELLI_VERSION picks the Tasselli.* version the host references (0.30.0 by default; 0.29.1 for the 0.29 line). TASSELLI_SOURCE names a local
 // tasselli-dotnet checkout: its commit TASSELLI_SOURCE_REV (HEAD by default) is exported with git archive, packed as
 // <TASSELLI_SOURCE_VERSION, default 0.30.0>-local.<commit> into the folder TASSELLI_FEED, and that version is used. From
 // 0.30 the host also maps the email confirmation routes: after the other contract tests, the email confirmation tests
@@ -61,7 +61,7 @@ if (process.env.TASSELLI_SOURCE) {
   process.env.TASSELLI_VERSION = version;
 }
 
-const tasselliVersion = process.env.TASSELLI_VERSION || '0.29.0';
+const tasselliVersion = process.env.TASSELLI_VERSION || '0.30.0';
 if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tasselliVersion)) fail(`TASSELLI_VERSION ${tasselliVersion} is not a package version.`);
 const [major, minor] = tasselliVersion.split(/[.-]/).map(Number);
 const emailCodes = major > 0 || minor >= 30;
