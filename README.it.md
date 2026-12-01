@@ -65,8 +65,6 @@ il deploy.
 
 Limiti attuali:
 
-- Sessione, procedure di accesso e step-up richiedono un archivio del contesto, e il Kit fornisce solo l'archivio su
-  file sigillato per Node (`/context/file-store`). Su Workers funzionano solo le parti che non ne hanno bisogno.
 - Il BFF non limita le richieste per browser: un client che legge di proposito il token CSRF può creare record di
   contesto, che la pulizia oraria rimuove. Il rate limiting spetta all'host o all'edge.
 - La callback OIDC `form_post` di Apple non è stata testata con `csrf.trustedOrigins` di SvelteKit.

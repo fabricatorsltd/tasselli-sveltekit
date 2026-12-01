@@ -63,8 +63,6 @@ subpath. See [runtimes](docs/content/runtimes.md) before choosing a deployment t
 
 Current limits:
 
-- The session, ceremonies and step-up need a context store, and the Kit ships only the Node sealed-file store
-  (`/context/file-store`). On Workers, only the parts that need no store work.
 - The BFF has no per-browser rate limit: a client that reads the CSRF token on purpose can create context records,
   which hourly pruning removes. Rate limiting belongs to the host or the edge.
 - Apple's OIDC `form_post` callback is untested against SvelteKit's `csrf.trustedOrigins`.

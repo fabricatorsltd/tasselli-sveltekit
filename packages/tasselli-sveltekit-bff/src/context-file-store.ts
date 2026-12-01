@@ -1,4 +1,4 @@
-// Node-only: sealed context files on one process. Workers products need another ContextStore.
+// Node-only: sealed context files on one process. Workers products use /context/durable-object.
 /// <reference types="node" />
 import { createHash } from 'node:crypto';
 import { readFileSync, unlinkSync } from 'node:fs';
