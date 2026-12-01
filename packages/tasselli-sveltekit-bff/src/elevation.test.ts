@@ -680,6 +680,28 @@ test('an elevate answer the Kit rejects after the backend redeemed the proof is 
   assert.deepEqual(calls(), [elevatePath]);
 });
 
+test('revokeSession sends a held proof in the header for another session and signs out the current one without it', async () => {
+  const other = '3d2c1b0a-9f8e-4d7c-8b6a-5f4e3d2c1b0a';
+  const current = (tasselliAuthenticationState() as { session: { id: string } }).session.id;
+  const { steps, run, calls, requests } = setup({
+    'GET /auth/identity/state': [tasselliSuccessResponse(tasselliAuthenticationState()), tasselliSuccessResponse(tasselliAuthenticationState())],
+    [`POST /auth/session/browser/revoke/${other}`]: [tasselliSessionResponse(null)],
+    'POST /auth/session/browser/logout': [tasselliSessionResponse(null)],
+  });
+  await run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    assert.deepEqual(await steps.revokeSession(event, context, other), { signedOut: false });
+    assert.property(context.cookies, `${prefix}access`);
+    context.stepUp = { token: 'proof-2', expiresAt: Date.now() + 60_000, binding: context.bindingId ?? null };
+    assert.deepEqual(await steps.revokeSession(event, context, current), { signedOut: true });
+    assert.deepEqual(context.cookies, {});
+  });
+  assert.deepEqual(calls(), ['GET /auth/identity/state', `POST /auth/session/browser/revoke/${other}`, 'GET /auth/identity/state', 'POST /auth/session/browser/logout']);
+  assert.strictEqual(requests[1]!.headers.get('x-tasselli-step-up'), 'proof-1');
+  assert.isNull(requests[1]!.headers.get('content-type'), 'no body');
+  assert.isNull(requests[3]!.headers.get('x-tasselli-step-up'), 'signing out spends no proof');
+});
+
 test('revokeAll sends a held proof once in the header and forgets this session; revokeOthers keeps it', async () => {
   const { steps, run, calls, requests } = setup({
     'POST /auth/session/browser/revoke-others': [tasselliSessionResponse(null)],

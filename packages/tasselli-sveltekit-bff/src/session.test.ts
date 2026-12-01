@@ -766,6 +766,39 @@ test('signOut forgets a session the backend no longer knows, but not one it coul
   });
 });
 
+test('listSessions reads the typed list; revokeSession revokes another session and signs out the current one', async () => {
+  const other = '3d2c1b0a-9f8e-4d7c-8b6a-5f4e3d2c1b0a';
+  const current = (tasselliAuthenticationState() as { session: { id: string } }).session.id;
+  const entry = { id: other, profile: 'native', clientId: 'mobile', createdAt: '2026-12-01T09:00:00Z', lastRefreshedAt: '2026-12-01T09:00:00Z', absoluteExpiresAt: '2026-12-31T09:00:00Z', refreshExpiresAt: '2026-12-15T09:00:00Z', persistent: false, current: false, impersonation: false, loginInformation: null };
+  const { session, run, calls } = setup({
+    'GET /auth/session/browser/sessions': [Response.json({ sessions: [entry] })],
+    'GET /auth/identity/state': [stateAnswer(), stateAnswer()],
+    [`POST /auth/session/browser/revoke/${other}`]: [tasselliSessionResponse(null)],
+    'POST /auth/session/browser/logout': [tasselliSessionResponse(null)],
+  });
+  await run(async (context, event) => {
+    signedInJar(context);
+    assert.deepEqual((await session.listSessions!(event, context)).sessions, [entry]);
+    assert.deepEqual(await session.revokeSession!(event, context, other), { signedOut: false });
+    assert.property(context.cookies, `${prefix}access`);
+    const refused = await session.revokeSession!(event, context, 'not-a-guid').catch((error: unknown) => error);
+    assert.deepEqual([(refused as AppError).code, (refused as AppError).status], ['Bff.InvalidInput', 400]);
+    assert.deepEqual(await session.revokeSession!(event, context, current), { signedOut: true });
+    assert.deepEqual(context.cookies, {});
+  });
+  assert.deepEqual(calls(), ['GET /auth/session/browser/sessions', 'GET /auth/identity/state', `POST /auth/session/browser/revoke/${other}`, 'GET /auth/identity/state', 'POST /auth/session/browser/logout']);
+});
+
+test('sealedContext owns the session list and the revoke-by-id routes, and a custom path moves them', () => {
+  const routes = sealedContext({ paths: { sessions: '/auth/s/list', revokeSession: '/auth/s/end' } }).routes;
+  const owns = (method: string, path: string) => routes.some((route) => route.method === method && route.path.test(path));
+  assert.isTrue(owns('GET', '/auth/s/list'));
+  assert.isTrue(owns('POST', '/auth/s/end/3d2c1b0a-9f8e-4d7c-8b6a-5f4e3d2c1b0a'));
+  assert.isFalse(owns('POST', '/auth/s/end/3D2C1B0A-9F8E-4D7C-8B6A-5F4E3D2C1B0A'));
+  assert.isFalse(owns('POST', '/auth/s/end/x/../revoke-all'));
+  assert.isFalse(owns('GET', '/auth/session/browser/sessions'));
+});
+
 test('revokeAll ends this session too; revokeOthers keeps it', async () => {
   const { session, run, calls, requests } = setup({
     'POST /auth/session/browser/revoke-others': [tasselliSessionResponse(null)],

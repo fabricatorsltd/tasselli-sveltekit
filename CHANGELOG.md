@@ -88,6 +88,17 @@ breaking minor release carries a migration note.
   callback without `{provider}`, such as Tasselli's runtime external-login `/auth/external/callback`.
   `oidcCallback()` without a provider serves it, by query or form_post, for the flow in progress. The table gains
   `sharedCallbackPath`. A provider has one callback, and a table has at most one fixed callback.
+- `/session`, `/elevation`, `/ceremonies` (additive; `fabricators.tasselli.sessionList` `>=0.30.0`): the person's live
+  sessions and revoke by id. `session.listSessions(event, context)` reads `GET /auth/session/browser/sessions` and
+  checks it with the new `parseSessionList` (types `SessionList`, `SessionListEntry`, `SessionLoginInformation`):
+  `{ sessions }`, this session first with `current: true`, at most 100, with `impersonation` and the login
+  information as display text. `session.revokeSession` and `elevation.revokeSession(event, context, sessionId)` end
+  one session; the current one signs out through `logout` (`{ signedOut: true }`), any other is revoked with a held
+  proof in the step-up header. A session id that is not a lowercase Guid answers 400 `Bff.InvalidInput`. The default
+  table gains the read `/sessions` and `/session/revoke` (`{ sessionId }`, kind `revoke-session`); `SessionPaths`
+  gains the optional `sessions` and `revokeSession`, which `sealedContext` owns. A 0.29 host answers the read with 404
+  `Backend.RequestFailed`.
+- `npm run test:contract` from 0.30 also covers the session list and revoke by id.
 
 ## 0.2.1 (2026-11-30)
 

@@ -2,7 +2,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 import type { KitContext } from './context.ts';
 import { AppError } from './internal/app-error.ts';
 import { checkElevationReplay, onAmbiguousElevation, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry } from './internal/send.ts';
-import type { Session, SessionRequestOptions } from './session.ts';
+import { sessionRevokePath, type Session, type SessionRequestOptions } from './session.ts';
 import type { HttpMethod, UpstreamResult } from './transport.ts';
 
 // Step-up for sensitive writes. A held proof (from a TOTP, passkey or password step-up) either opens the session's
@@ -104,6 +104,12 @@ export interface Elevation<Product> {
   revokeAll(event: RequestEvent, context: KitContext<Product>, options?: Pick<StepUpWriteOptions, 'returnView'>): Promise<void>;
   /** Ends every other session of the person with a held proof in the step-up header. */
   revokeOthers(event: RequestEvent, context: KitContext<Product>, options?: Pick<StepUpWriteOptions, 'returnView'>): Promise<void>;
+  /**
+   * Ends one session of the person by its id. The current session signs out as `session.signOut` does (no step-up,
+   * `signedOut: true`); any other is revoked with a held proof in the step-up header, as `revokeOthers` is. An id that is
+   * not a lowercase Guid answers 400 `Bff.InvalidInput` before anything is read or sent.
+   */
+  revokeSession(event: RequestEvent, context: KitContext<Product>, sessionId: string, options?: Pick<StepUpWriteOptions, 'returnView'>): Promise<{ signedOut: boolean }>;
 }
 
 const refusals = new Set(['Authentication.StepUpRequired', 'Authentication.ReauthenticationRequired', 'Authentication.InvalidProof', 'Bff.StepUpRequired']);
@@ -302,5 +308,16 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
     await stepUpWrite(event, context, session.strategy.paths.revokeOthers, undefined, { ...write, fresh: true });
   }
 
-  return { strategy, holdProof, elevate, stepUpWrite, revokeAll, revokeOthers };
+  async function revokeSession(event: RequestEvent, context: KitContext<Product>, sessionId: string, write: Pick<StepUpWriteOptions, 'returnView'> = {}) {
+    const path = sessionRevokePath(session.strategy.paths, sessionId);
+    // Tasselli's revoke route never clears this browser's credentials; only logout does, and it needs no step-up.
+    if ((await session.currentAuth(event, context)).session.id === sessionId) {
+      await session.signOut(event, context);
+      return { signedOut: true };
+    }
+    await stepUpWrite(event, context, path, undefined, { ...write, fresh: true });
+    return { signedOut: false };
+  }
+
+  return { strategy, holdProof, elevate, stepUpWrite, revokeAll, revokeOthers, revokeSession };
 }

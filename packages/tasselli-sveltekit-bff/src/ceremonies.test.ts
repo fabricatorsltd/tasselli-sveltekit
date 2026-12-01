@@ -970,7 +970,7 @@ test('the table is restricted, extended and checked at construction', () => {
   assert.isTrue(full.routes.some((route) => route.method === 'POST' && route.path.test('/auth/oidc/callback/google') && route.redirect));
   assert.isTrue(full.routes.some((route) => route.method === 'DELETE' && route.path.test('/auth/identity/factors/f-1') && route.bodyless));
   assert.isFalse(full.routes.some((route) => route.path.test('/auth/identity/factors/a/b')));
-  assert.strictEqual(Object.keys(tasselliCeremonies).length, 30);
+  assert.strictEqual(Object.keys(tasselliCeremonies).length, 32);
 
   const bad: [string, () => unknown][] = [
     ['unknown Tasselli ceremony', () => ceremonyTable({ enable: ['/nope'] })],
@@ -1146,6 +1146,122 @@ test('revoke-others replays while signed in; revoke-all ends the session and its
   const again = await op('/session/revoke-all', {}, { requestId: 'browser-request-0012' });
   assert.deepEqual([again.body.code, again.status], ['Bff.SignInRequired', 401], 'not the stored answer');
   assert.deepEqual(calls(), ['POST /auth/session/browser/revoke-others', 'GET /auth/identity/state', 'GET /auth/identity/state', 'POST /auth/session/browser/revoke-all']);
+});
+
+const currentSession = '8f0c1e2a-0000-4000-8000-000000000001';
+const otherSession = '3d2c1b0a-9f8e-4d7c-8b6a-5f4e3d2c1b0a';
+const listed = (id: string, current: boolean, extra: Record<string, unknown> = {}) => ({
+  id,
+  profile: 'browser',
+  clientId: 'browser',
+  createdAt: '2026-12-01T09:00:00+00:00',
+  lastRefreshedAt: '2026-12-01T09:40:00+00:00',
+  absoluteExpiresAt: '2026-12-31T09:00:00+00:00',
+  refreshExpiresAt: '2026-12-15T09:40:00+00:00',
+  persistent: true,
+  current,
+  impersonation: false,
+  loginInformation: { userAgent: 'Mozilla/5.0 <b>x</b>', deviceName: null, clientVersion: null },
+  ...extra,
+});
+
+test('the session list reads the live sessions as a typed value, and a host without the route answers 404', async () => {
+  const { send, ceremonies, withContext, calls } = setup({
+    'GET /auth/session/browser/sessions': [
+      Response.json({ sessions: [listed(currentSession, true), listed(otherSession, false, { impersonation: true, loginInformation: null, staff: 'never passed' })] }),
+      new Response(null, { status: 404 }),
+    ],
+    'GET /auth/identity/state': [stateAnswer()],
+  });
+  await withContext(signedIn);
+  const read = await send(ceremonies.operation('/sessions'), { url: 'https://app.example/api/sessions' });
+  assert.strictEqual(read.status, 200);
+  const body = await read.json();
+  assert.strictEqual(body.state.status, 'authenticated');
+  assert.deepEqual(body.value.sessions.map((entry: { id: string; current: boolean; impersonation: boolean }) => [entry.id, entry.current, entry.impersonation]), [
+    [currentSession, true, false],
+    [otherSession, false, true],
+  ]);
+  assert.notProperty(body.value.sessions[1], 'staff', 'only the listed members reach the browser');
+  assert.strictEqual(body.value.sessions[0].loginInformation.userAgent, 'Mozilla/5.0 <b>x</b>', 'display text passes as text');
+  const missing = await send(ceremonies.operation('/sessions'), { url: 'https://app.example/api/sessions' });
+  assert.deepEqual([missing.status, (await missing.json()).source], [404, 'backend']);
+  assert.deepEqual(calls(), ['GET /auth/session/browser/sessions', 'GET /auth/identity/state', 'GET /auth/session/browser/sessions']);
+});
+
+test('a malformed session list answers 502 and never reaches the browser', async () => {
+  const bad = [
+    { sessions: [listed('NOT-A-GUID', true)] },
+    { sessions: [listed(currentSession, true), listed(otherSession, true)] },
+    { sessions: [listed(currentSession, true), listed(currentSession, false)] },
+    { sessions: [listed(currentSession, true, { createdAt: 'yesterday' })] },
+    { sessions: [listed(currentSession, true, { current: 'yes' })] },
+    { sessions: [listed(currentSession, true, { loginInformation: { userAgent: 7 } })] },
+    { sessions: Array.from({ length: 101 }, (_, index) => listed(`3d2c1b0a-9f8e-4d7c-8b6a-${String(index).padStart(12, '0')}`, false)) },
+    [listed(currentSession, true)],
+  ];
+  const { send, ceremonies, withContext } = setup({ 'GET /auth/session/browser/sessions': bad.map((value) => Response.json(value)) });
+  await withContext(signedIn);
+  for (const [index] of bad.entries()) {
+    const answer = await send(ceremonies.operation('/sessions'), { url: 'https://app.example/api/sessions' });
+    assert.deepEqual([answer.status, (await answer.json()).code], [502, 'Bff.InvalidBackendResponse'], `case ${index}`);
+  }
+});
+
+test('login information that Tasselli would not store reads as absent instead of refusing the list', async () => {
+  const { parseSessionList } = await import('./session.ts');
+  const parsed = parseSessionList({
+    sessions: [listed(currentSession, true, { loginInformation: { userAgent: 'u'.repeat(513), deviceName: 'line\nbreak', clientVersion: '   ' } }), listed(otherSession, false, { loginInformation: { userAgent: 'u'.repeat(512), deviceName: '\u202eevil', clientVersion: '1.2' } })],
+  });
+  assert.deepEqual(parsed.sessions[0]!.loginInformation, { userAgent: null, deviceName: null, clientVersion: null });
+  assert.deepEqual(parsed.sessions[1]!.loginInformation, { userAgent: 'u'.repeat(512), deviceName: '\u202eevil', clientVersion: '1.2' });
+});
+
+test('revoking another session needs a step-up and sends a held proof once in the header', async () => {
+  const { op, withContext, calls, requests } = setup({
+    'GET /auth/identity/state': [stateAnswer(), stateAnswer(), stateAnswer(), stateAnswer()],
+    [`POST /auth/session/browser/revoke/${otherSession}`]: [tasselliSessionErrorResponse('Authentication.StepUpRequired'), tasselliSessionResponse(null)],
+  });
+  await withContext(signedIn);
+  const refused = await op('/session/revoke', { sessionId: otherSession });
+  assert.deepEqual([refused.status, refused.body.code], [409, 'Bff.StepUpRequired']);
+  await withContext((context) => void (context.stepUp = { token: 'proof-1', expiresAt: Date.now() + 60_000, binding: (context.bindingId ??= 'binding-t') }));
+  const done = await op('/session/revoke', { sessionId: otherSession });
+  assert.strictEqual(done.status, 200, JSON.stringify(done.body));
+  assert.strictEqual(done.body.state.status, 'authenticated', 'this session stays signed in');
+  const revokes = requests.filter((request) => new URL(request.url).pathname.includes('/revoke/'));
+  assert.deepEqual(revokes.map((request) => request.headers.get('x-tasselli-step-up')), [null, 'proof-1']);
+  assert.deepEqual(calls().filter((line) => line.startsWith('POST')), [`POST /auth/session/browser/revoke/${otherSession}`, `POST /auth/session/browser/revoke/${otherSession}`]);
+});
+
+test('revoking the current session signs out through logout, with no step-up', async () => {
+  const { op, withContext, calls } = setup({
+    'GET /auth/identity/state': [stateAnswer()],
+    'POST /auth/session/browser/logout': [tasselliSessionResponse(null)],
+  });
+  await withContext(signedIn);
+  const answer = await op('/session/revoke', { sessionId: currentSession });
+  assert.strictEqual(answer.status, 200, JSON.stringify(answer.body));
+  assert.strictEqual(answer.body.state.status, 'anonymous');
+  assert.deepEqual(calls(), ['GET /auth/identity/state', 'POST /auth/session/browser/logout']);
+  assert.deepEqual(await withContext((context) => Object.keys(context.cookies)), [], 'the backend session is forgotten');
+});
+
+test('a session id that is not a lowercase guid is refused before anything is read or sent', async () => {
+  const { op, withContext, calls } = setup({});
+  await withContext(signedIn);
+  for (const sessionId of [currentSession.toUpperCase(), '../revoke-all', '', 7]) {
+    const answer = await op('/session/revoke', { sessionId });
+    assert.deepEqual([answer.status, answer.body.code], [400, 'Bff.InvalidInput'], String(sessionId));
+  }
+  assert.deepEqual(calls(), []);
+});
+
+test('a revoke-session entry keeps its one sessionId field', () => {
+  const base = tasselliCeremonies['/session/revoke']!;
+  assert.throws(() => ceremonyTable({ entries: { '/session/revoke': { ...base, fields: {} } } }), TypeError, /one required sessionId/);
+  assert.throws(() => ceremonyTable({ entries: { '/session/revoke': { ...base, fields: { sessionId: field.text(36) } } } }), TypeError, /one required sessionId/);
+  assert.throws(() => ceremonyTable({ entries: { '/session/revoke': { ...base, path: '/x' } } }), TypeError, /one required sessionId/);
 });
 
 test('an OIDC begin for a signed-in person sends a held proof in the header', async () => {

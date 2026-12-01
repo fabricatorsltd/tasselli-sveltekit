@@ -7,7 +7,7 @@ import { flowAccess } from './internal/flow-context.ts';
 import type { BffConfig } from './internal/settings.ts';
 import { linkPageHeaders, tasselliLinkToken } from './links.ts';
 import type { ProviderRegistry } from './providers.ts';
-import { envelopeValue, tasselliBridgeCookies, type AuthenticationState, type SecondFactorMethod, type SecondFactorPending, type Session, type SessionState } from './session.ts';
+import { envelopeValue, parseSessionList, tasselliBridgeCookies, tasselliSessionPaths, type AuthenticationState, type SecondFactorMethod, type SecondFactorPending, type Session, type SessionState } from './session.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 import { errorResponse, type HttpMethod, type RouteMatcher, type UpstreamOptions, type UpstreamResult } from './transport.ts';
 
@@ -53,8 +53,9 @@ export const field = Object.freeze({
  *   a second factor, or a product status such as `linked` or `registration-required`.
  * - `sign-out`, `revoke-all`, `revoke-others`, `refresh`: the session functions of `/session` and `/elevation`; a
  *   refused refresh ends the session and answers 401 `Bff.SessionExpired`.
+ * - `revoke-session`: `revokeSession` of `/elevation` for the browser field `sessionId`; the current session signs out.
  */
-export type CeremonyKind = 'login' | 'start' | 'write' | 'read' | 'oidc-begin' | 'oidc-resume' | 'sign-out' | 'revoke-all' | 'revoke-others' | 'refresh';
+export type CeremonyKind = 'login' | 'start' | 'write' | 'read' | 'oidc-begin' | 'oidc-resume' | 'sign-out' | 'revoke-all' | 'revoke-others' | 'revoke-session' | 'refresh';
 
 export interface CeremonyEntry {
   readonly kind: CeremonyKind;
@@ -301,6 +302,7 @@ const newPassword = field.password();
 // malformed spellings.
 const linkToken = field.text(66, { pattern: tasselliLinkToken });
 const segment = /^[A-Za-z0-9._~-]{1,512}$/;
+const sessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const entry = (value: CeremonyEntry): CeremonyEntry => Object.freeze({ ...value, fields: Object.freeze({ ...value.fields }) });
 
@@ -501,6 +503,9 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
   '/session/sign-out': entry({ kind: 'sign-out', access: 'anonymous', method: 'POST', path: '', fields: {} }),
   '/session/revoke-all': entry({ kind: 'revoke-all', access: 'session', method: 'POST', path: '', fields: {} }),
   '/session/revoke-others': entry({ kind: 'revoke-others', access: 'session', method: 'POST', path: '', fields: {} }),
+  '/session/revoke': entry({ kind: 'revoke-session', access: 'session', method: 'POST', path: '', fields: { sessionId: field.text(36, { pattern: sessionIdPattern }) } }),
+  // Tasselli 0.30 and later; a 0.29 host answers 404, which reaches the browser as it is.
+  '/sessions': entry({ kind: 'read', access: 'session', method: 'GET', path: tasselliSessionPaths.sessions!, fields: {}, envelope: false, output: parseSessionList }),
 });
 
 /** The operation path the `EmailConfirmation` component of the UI package calls by default. */
@@ -829,8 +834,8 @@ export interface CeremonyTableOptions {
   oidcCallbackPath?: string;
 }
 
-const kinds = new Set<CeremonyKind>(['login', 'start', 'write', 'read', 'oidc-begin', 'oidc-resume', 'sign-out', 'revoke-all', 'revoke-others', 'refresh']);
-const sessionFunctions = new Set<CeremonyKind>(['sign-out', 'revoke-all', 'revoke-others', 'refresh']);
+const kinds = new Set<CeremonyKind>(['login', 'start', 'write', 'read', 'oidc-begin', 'oidc-resume', 'sign-out', 'revoke-all', 'revoke-others', 'revoke-session', 'refresh']);
+const sessionFunctions = new Set<CeremonyKind>(['sign-out', 'revoke-all', 'revoke-others', 'revoke-session', 'refresh']);
 const operationPattern = /^(?:\/[a-z0-9][a-z0-9-]{0,63}){1,8}$/;
 const templatePattern = /^(?:\/(?:[A-Za-z0-9._~-]+|\{[A-Za-z][A-Za-z0-9]{0,31}\}))+$/;
 const fieldName = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
@@ -858,6 +863,13 @@ function checkEntry(key: string, value: CeremonyEntry) {
     fail('methods lists the browser methods of a write: POST, PUT, PATCH or DELETE');
   }
   if ((value.method === 'GET') !== (value.kind === 'read')) fail('a read is a GET and a GET is a read');
+  if (value.kind === 'revoke-session') {
+    const rule = value.fields.sessionId;
+    if (value.path !== '' || value.method !== 'POST' || Object.keys(value.fields).join() !== 'sessionId' || rule?.type !== 'text' || !rule.pattern || rule.optional) {
+      fail('a session revocation has no path and one required sessionId field with a pattern');
+    }
+    return;
+  }
   if (sessionFunctions.has(value.kind)) {
     if (value.path !== '' || value.method !== 'POST' || Object.keys(value.fields).length) fail('a session function has no path or fields');
     return;
@@ -1122,8 +1134,6 @@ const noStore = { 'content-type': 'application/json', 'cache-control': 'private,
 function invalid(): never {
   throw new AppError('Bff.InvalidBackendResponse', 502);
 }
-
-const sessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function badInput(): never {
   throw new AppError('Bff.InvalidInput', 400);
@@ -1641,6 +1651,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     if (value.kind === 'refresh') return void (await (session.renew ?? session.refresh)(event, context));
     if (value.kind === 'revoke-all') return void (await elevation.revokeAll(event, context));
     if (value.kind === 'revoke-others') return void (await elevation.revokeOthers(event, context));
+    if (value.kind === 'revoke-session') return void (await elevation.revokeSession(event, context, fields.sessionId as string));
     if (value.kind === 'oidc-begin') return oidcStart(event, context, value);
 
     const params = parameters(value.path);

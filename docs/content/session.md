@@ -230,6 +230,21 @@ const outcome = await session.establishSession(event, context, value);
 - `revokeAll(event, context)` ends every session of the person, this one included; `revokeOthers` keeps this
   session. When the backend asks for a step-up, call `revokeAll` or `revokeOthers` of `/elevation` instead: they send
   a held proof in the step-up header under the same rules as `stepUpWrite`.
+- `listSessions(event, context)` reads the person's live sessions in this application (Tasselli 0.30 and later) as a
+  bound GET that refreshes a lapsed session once, and checks them with `parseSessionList`: `{ sessions }`, this
+  session first with `current: true`. Each entry carries `id` (a lowercase Guid), `profile`, `clientId`, `createdAt`,
+  `lastRefreshedAt`, `absoluteExpiresAt`, `refreshExpiresAt`, `persistent`, `current`, `impersonation` (a staff
+  session, never naming the staff member) and `loginInformation` (`userAgent`, `deviceName`, `clientVersion`, or
+  null). More than 100 entries, more than one `current`, a repeated id or a member of the wrong type answers 502
+  `Bff.InvalidBackendResponse`; a login information value that is blank, too long for Tasselli or unprintable reads
+  as null instead. The login information is text the client supplied: show it as text, never as markup. Behind the
+  BFF the user agent Tasselli records for a browser session is the BFF's own, since the transport does not forward
+  the browser's. A host without the route answers 404 `Backend.RequestFailed`, which passes as it is.
+- `revokeSession(event, context, sessionId)` ends one session by its id. The current session (the state's
+  `session.id`) signs out as `signOut` does, through `logout`, since Tasselli's revoke route never clears this
+  browser's credentials, and answers `{ signedOut: true }`; any other session is revoked upstream and answers
+  `{ signedOut: false }`. An id that is not a lowercase Guid answers 400 `Bff.InvalidInput` before anything is read or
+  sent. With a step-up, call `revokeSession` of `/elevation`.
 - `endSession(event, context, reason)` forgets a session the backend ended elsewhere (`securityResetFinished`).
 
 Ending a session (`signOut`, `revokeAll`, `securityResetFinished`) drops every backend cookie and the backend CSRF
@@ -302,8 +317,10 @@ backend. Default `cookiePrefix` is `__Host-tasselli-`.
   The strategy tracks the binding as a random `bindingId`, renewed only on a real change, and `binding()` returns it.
 - While a backend cookie has no expiry (a login with `persistent: false`), the context cookie is a browser-session
   cookie too, so the session ends with the browser.
-- `paths` renames any of `context`, `login`, `refresh`, `logout`, `revokeAll`, `revokeOthers`, `elevate` and
-  `state`; the defaults are the Tasselli routes (`tasselliSessionPaths`).
+- `paths` renames any of `context`, `login`, `refresh`, `logout`, `revokeAll`, `revokeOthers`, `elevate`, `state`,
+  `sessions` and `revokeSession` (the prefix a session id is appended to); the defaults are the Tasselli routes
+  (`tasselliSessionPaths`). The `/sessions` operation of `/ceremonies` names the default list path: a product that
+  moves it replaces that entry with its own path.
 
 ### `tasselliSession({ header, maxAgeMs })` (`/csrf`)
 
@@ -391,6 +408,11 @@ proofs, `fresh` writes or ordinary upstream calls. The trusted pre-dispatch retr
 
 `revokeAll(event, context, { returnView })` and `revokeOthers` send a held proof in the header (revocation never
 accepts an elevation window); `revokeAll` then forgets this session as `endSession` does.
+`revokeSession(event, context, sessionId, { returnView })` does the same for one other session and signs out the
+current one without a step-up, as `revokeSession` of the session functions does. Tasselli's revocation policy
+(`SessionRevocationPolicy`, by default a sign-in no older than ten minutes) reads the age of the session's own sign-in:
+the host tested here (0.29, and the 0.30 session list build) redeems no step-up proof on the session routes, so past
+that age a revocation answers 409 `Bff.StepUpRequired` even after a verification, until the person signs in again.
 
 `holdProof(context, { proof, expiresAt }, event)` keeps a proof for at most `proofLifetimeMs` (60 seconds), with the
 binding it was issued under; pass `event` when a custom strategy's `binding` reads it. `elevate(event, context, proof)`

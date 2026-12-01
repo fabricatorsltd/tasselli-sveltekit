@@ -48,6 +48,10 @@ export interface SessionPaths {
   elevate: string;
   /** GET: the authentication state, version 2, in a result envelope. */
   state: string;
+  /** GET: the person's live sessions in this application, `{ sessions }` (Tasselli 0.30 and later). */
+  sessions?: string;
+  /** POST, no body: ends one session of the person, whose id is appended as the last segment (`revoke/{sessionId}`). */
+  revokeSession?: string;
 }
 
 /** What a strategy knows about the backend session without asking the backend. */
@@ -116,6 +120,8 @@ export const tasselliSessionPaths: Readonly<SessionPaths> = Object.freeze({
   revokeOthers: '/auth/session/browser/revoke-others',
   elevate: '/auth/session/browser/elevate',
   state: '/auth/identity/state',
+  sessions: '/auth/session/browser/sessions',
+  revokeSession: '/auth/session/browser/revoke',
 });
 
 /**
@@ -222,6 +228,8 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
     { method: 'POST', path: exact(paths.elevate) },
     { method: 'GET', path: exact(paths.state) },
   ];
+  if (paths.sessions) routes.push({ method: 'GET', path: exact(paths.sessions) });
+  if (paths.revokeSession) routes.push({ method: 'POST', path: new RegExp(`^${escape(paths.revokeSession)}/${guidSegment}$`), bodyless: true });
 
   return Object.freeze({
     [accessCookieName]: names.access,
@@ -351,7 +359,8 @@ const isObject = (value: unknown): value is Record<string, unknown> => !!value &
 const instantPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 const enumName = /^[a-z][A-Za-z0-9]{0,39}$/;
 // A Guid as System.Text.Json writes it: the "D" format, lowercase. Any other spelling is not Tasselli's answer.
-const guidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const guidSegment = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const guidPattern = new RegExp(`^${guidSegment}$`);
 
 function text(value: unknown, max = 200): string {
   if (typeof value !== 'string' || !value || value.length > max) invalid();
@@ -437,6 +446,87 @@ function parseState(value: unknown): Omit<AuthenticationState, 'product'> & { pr
     ...(state.actor === undefined ? {} : { actor: { userId: guid(object(state.actor).userId) } }),
     product: state.product ?? null,
   };
+}
+
+/** What a session's login recorded: client-supplied text, to be shown as text and never as markup. */
+export interface SessionLoginInformation {
+  userAgent: string | null;
+  deviceName: string | null;
+  clientVersion: string | null;
+}
+
+/** One live session of the person, as `GET /auth/session/browser/sessions` lists it (Tasselli 0.30 and later). */
+export interface SessionListEntry {
+  /** The session id, a lowercase Guid: the value `revokeSession` takes. */
+  id: string;
+  /** `browser` or `native`, or a later profile name. */
+  profile: string;
+  clientId: string;
+  createdAt: string;
+  /** The last time the session issued credentials; its creation until the first refresh. */
+  lastRefreshedAt: string;
+  absoluteExpiresAt: string;
+  refreshExpiresAt: string;
+  persistent: boolean;
+  /** The session that asked: this browser. */
+  current: boolean;
+  /** A staff impersonation of this account. The staff member is never named. */
+  impersonation: boolean;
+  loginInformation: SessionLoginInformation | null;
+}
+
+export interface SessionList {
+  sessions: SessionListEntry[];
+}
+
+/** The most sessions Tasselli lists (`InteractiveSessionService.MaximumListedSessions`). */
+const maxListedSessions = 100;
+
+// Display text the client supplied at login. Tasselli caps it (user agent 512, device name 100, client version 64) and
+// refuses control characters; a value outside that is shown as absent rather than refusing the whole list.
+function displayText(value: unknown, max: number): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string') invalid();
+  return value.trim() !== '' && value.length <= max && !/[\u0000-\u001f\u007f-\u009f]/.test(value) ? value : null;
+}
+
+/**
+ * Validates the value of `GET /auth/session/browser/sessions` and returns the typed list. A member of the wrong type,
+ * an id that is not a lowercase Guid, more than 100 entries or more than one `current` throws 502
+ * `Bff.InvalidBackendResponse`. The login information is display text: an oversized or unprintable value reads as null.
+ */
+export function parseSessionList(value: unknown): SessionList {
+  const sessions = list(object(value).sessions, (item): SessionListEntry => {
+    const entry = object(item);
+    const login = entry.loginInformation == null ? null : object(entry.loginInformation);
+    return {
+      id: guid(entry.id),
+      profile: name(entry.profile),
+      clientId: text(entry.clientId),
+      createdAt: instant(entry.createdAt),
+      lastRefreshedAt: instant(entry.lastRefreshedAt),
+      absoluteExpiresAt: instant(entry.absoluteExpiresAt),
+      refreshExpiresAt: instant(entry.refreshExpiresAt),
+      persistent: flag(entry.persistent),
+      current: flag(entry.current),
+      impersonation: flag(entry.impersonation),
+      loginInformation: login
+        ? { userAgent: displayText(login.userAgent, 512), deviceName: displayText(login.deviceName, 100), clientVersion: displayText(login.clientVersion, 64) }
+        : null,
+    };
+  }, maxListedSessions);
+  if (sessions.filter((entry) => entry.current).length > 1 || new Set(sessions.map((entry) => entry.id)).size !== sessions.length) invalid();
+  return { sessions };
+}
+
+/**
+ * The backend path that ends the session `sessionId`: 400 `Bff.InvalidInput` for an id that is not a lowercase Guid,
+ * 503 `Bff.InvalidConfiguration` for paths without `revokeSession`.
+ */
+export function sessionRevokePath(paths: Readonly<SessionPaths>, sessionId: unknown): string {
+  if (typeof sessionId !== 'string' || !guidPattern.test(sessionId)) throw new AppError('Bff.InvalidInput', 400);
+  if (!paths.revokeSession) throw new AppError('Bff.InvalidConfiguration', 503);
+  return `${paths.revokeSession}/${sessionId}`;
 }
 
 /** The value of a Tasselli result envelope; anything else is a backend fault (502). */
@@ -567,6 +657,18 @@ export interface Session<Product, State = unknown> {
   revokeAll(event: RequestEvent, context: KitContext<Product>): Promise<void>;
   /** Ends every other session of the person; with a step-up, the `revokeOthers` of `/elevation`. */
   revokeOthers(event: RequestEvent, context: KitContext<Product>): Promise<void>;
+  /**
+   * The person's live sessions in this application (Tasselli 0.30 and later), checked by `parseSessionList`: a bound GET
+   * that refreshes a lapsed session once, as `call` does. A host without the route answers 404, which passes as it is.
+   */
+  listSessions?(event: RequestEvent, context: KitContext<Product>): Promise<SessionList>;
+  /**
+   * Ends one session of the person by its id. The current session (the state's `session.id`) is signed out as `signOut`
+   * does, through the logout path, and answers `signedOut: true`; any other goes to `revokeSession`. An id that is not a
+   * lowercase Guid answers 400 `Bff.InvalidInput` before anything is sent. With a step-up, the `revokeSession` of
+   * `/elevation`.
+   */
+  revokeSession?(event: RequestEvent, context: KitContext<Product>, sessionId: string): Promise<{ signedOut: boolean }>;
   /**
    * Admits a browser write to a BFF route: an Origin equal to the public origin, no cross-site Sec-Fetch-Site, and the
    * context's CSRF token in the `clientHeaders.csrf` header. Throws 403 `Bff.CsrfRejected` otherwise.
@@ -1021,6 +1123,23 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     await authenticatedUpstream(event, context, paths.revokeOthers, { method: 'POST' });
   }
 
+  async function listSessions(event: RequestEvent, context: KitContext<Product>): Promise<SessionList> {
+    if (!paths.sessions) throw new AppError('Bff.InvalidConfiguration', 503);
+    const result = await call(event, context, paths.sessions, { parse: parseSessionList });
+    if (result.status !== 200 || !result.data) invalid();
+    return result.data;
+  }
+
+  async function revokeSession(event: RequestEvent, context: KitContext<Product>, sessionId: string) {
+    const target = sessionRevokePath(paths, sessionId);
+    if ((await currentAuth(event, context)).session.id === sessionId) {
+      await signOut(event, context);
+      return { signedOut: true };
+    }
+    await authenticatedUpstream(event, context, target, { method: 'POST' });
+    return { signedOut: false };
+  }
+
   function admitWrite(event: RequestEvent, context: KitContext<Product>) {
     const headers = event.request.headers;
     const token = headers.get(clientCsrfHeader);
@@ -1057,6 +1176,8 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     signOut,
     revokeAll,
     revokeOthers,
+    listSessions,
+    revokeSession,
     admitWrite,
     endSession,
   };

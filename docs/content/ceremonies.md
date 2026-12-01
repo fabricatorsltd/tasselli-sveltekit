@@ -217,6 +217,8 @@ The Kit's own components and presentation client read the default shape, so an o
 | `/factors/recovery-codes` | POST `factors/recovery-codes` | none | proof per request; one-time value `{ codes }` |
 | `/login-providers/remove` | DELETE `login-providers/{providerId}` | `providerId` | proof per request |
 | `/session/sign-out`, `/session/revoke-all`, `/session/revoke-others` | the session functions | none | revocation sends a held proof in the header |
+| `/session/revoke` | `revokeSession` of `/elevation` | `sessionId` (a lowercase Guid) | another session: POST `/auth/session/browser/revoke/{sessionId}` with a held proof in the header; this session: signs out through `logout` |
+| `/sessions` | GET `/auth/session/browser/sessions` (Tasselli 0.30) | | read; value `{ sessions }` checked by `parseSessionList`; a 0.29 host answers 404 `Backend.RequestFailed` |
 
 Upstream paths are under `/auth/identity/`. `credential` is the WebAuthn response object; `context` and
 `loginInformation` are JSON objects of at most 4 KB and reach the backend only when the browser sends them.
@@ -341,7 +343,7 @@ malformed one throws `TypeError`.
 
 | Member | Meaning |
 | --- | --- |
-| `kind` | `login`, `start`, `write`, `read`, `oidc-begin`, `sign-out`, `revoke-all`, `revoke-others`, `refresh` |
+| `kind` | `login`, `start`, `write`, `read`, `oidc-begin`, `sign-out`, `revoke-all`, `revoke-others`, `revoke-session`, `refresh`; a `revoke-session` entry has no path and one required `sessionId` text field with a pattern |
 | `access` | `anonymous` (bound first, no session needed) or `session` (refreshes as `authenticatedUpstream` does) |
 | `method`, `path` | the upstream route; a `{name}` segment takes the field `name`, which needs a `pattern`; a DELETE sends no body |
 | `fields` | `field.text(max, { pattern, optional })`, `field.flag({ optional })`, `field.object(maxBytes, { optional })`, `field.password(maxBytes = 4096)` (a new password: over its JSON-encoded UTF-8 size it answers 422 `Bff.PasswordTooLong`; used by `/password-reset/complete`, `/password/change` and `emailConfirmation({ password })`) |

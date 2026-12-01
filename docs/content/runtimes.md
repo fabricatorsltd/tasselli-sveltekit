@@ -44,8 +44,9 @@ other Node modules.
 Each package declares the Tasselli range each concern speaks under `fabricators.tasselli`. In this release:
 presentation `>=0.22.0` (`x-locale`, `x-timezone`, `x-resolved-*`), trace `>=0.29.0` (`traceparent`,
 `X-Tasselli-TraceId`, `X-Tasselli-Trace-Secret`), session `>=0.29.0 <0.30.0` (`/auth/session/browser/*`, the
-authentication state, login values, the `__Host-tasselli-` context and continuation cookies) and stepUp
-`>=0.29.0 <0.30.0` (`X-Tasselli-Step-Up` and the elevation window) and detection `>=0.29.0` (`UseTasselliHoneypots`
+authentication state, login values, the `__Host-tasselli-` context and continuation cookies), stepUp
+`>=0.29.0 <0.30.0` (`X-Tasselli-Step-Up` and the elevation window), sessionList `>=0.30.0`
+(`GET /auth/session/browser/sessions`; revoke by id is in 0.29 already) and detection `>=0.29.0` (`UseTasselliHoneypots`
 behind `UseBffClientIp`, for `/honeypot`); the BFF's `emailConfirmation` `>=0.30.0` is the
 email confirmation by code, whose routes Tasselli maps from 0.30. The session and stepUp contract tests also pass
 against a local Tasselli 0.30 commit; their ranges stay as they are until 0.30 is released. Releases before 0.29.0 use the old header and

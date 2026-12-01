@@ -142,7 +142,8 @@
       "session": ">=0.29.0 <0.30.0",
       "stepUp": ">=0.29.0 <0.30.0",
       "emailConfirmation": ">=0.30.0",
-      "detection": ">=0.29.0"
+      "detection": ">=0.29.0",
+      "sessionList": ">=0.30.0"
     }
   },
   "scripts": {
