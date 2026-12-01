@@ -102,6 +102,8 @@ export class ContextStoreObject {
       const pruneAfter = boundedInteger(request.headers.get(pruneHeader), maxPruneAfterMs);
       const limit = boundedInteger(request.headers.get(limitHeader), hardMaxRecordBytes);
       if (expected === undefined || pruneAfter === undefined || limit === undefined) return new Response(null, { status: 400 });
+      // A declared length over the limit is refused before the body is read.
+      if (Number(request.headers.get('content-length') ?? 0) > limit) return new Response(null, { status: 413 });
       const sealed = new Uint8Array(await request.arrayBuffer());
       if (sealed.byteLength === 0) return new Response(null, { status: 400 });
       if (sealed.byteLength > limit) return new Response(null, { status: 413 });
@@ -158,7 +160,12 @@ export class ContextStoreObject {
  * Each browser id has its own object (`idFromName`), so reads and writes of one browser are strongly consistent and
  * a write that names a stale version loses with `false`. A rotation creates the new record, then removes the old one
  * only if it still holds the expected version; when that loses, the new record is removed again. A rotation that
- * fails between the two steps leaves a record under an id no browser holds, deleted at its prune time.
+ * fails between the two steps leaves a record under an id no browser holds, deleted at its prune time. When the
+ * removal of the old record has an unknown outcome (it throws after the object may have applied it), the rotation
+ * throws and the browser keeps the old id; if the removal did apply, the next request finds no record and starts a
+ * new context, a sign-out. There is no automatic recovery: an absent old record cannot tell a rotation from a
+ * concurrent removal. Bind the class with SQLite storage (`new_sqlite_classes`); the key-value storage backend limits
+ * a stored value to 128 KiB, below a record at the default `maxRecordBytes`.
  */
 export function durableObjectContextStore(namespace: ContextObjectNamespace, options: DurableObjectContextStoreOptions = {}): ContextStore {
   if (!namespace || typeof namespace.idFromName !== 'function' || typeof namespace.get !== 'function') {

@@ -60,7 +60,9 @@ a reserved name that never resolves, and the `Host` the backend sees is `backend
 Worker routes by the binding and ignores it. A VPC binding takes the scheme (`http` or `https` between the tunnel and
 the service) and the `Host` and TLS server name from the URL, so set `BACKEND_ORIGIN` to the name the backend
 answers to, for example `https://api.internal` for a host that checks its allowed hosts. With a binding,
-`BACKEND_ORIGIN` may be `http:`; without one it must be `https:`. Over `http:` the BFF secret and the session
+`BACKEND_ORIGIN` may be `http:`; without one it must be `https:`. The send port behind a binding has no `dispatch`,
+so the attested retry of an undispatched elevation is not available there; a product that needs it supplies a custom
+`send` with `dispatch`, which takes precedence over the binding. Over `http:` the BFF secret and the session
 cookies cross the private network between the tunnel and the service in clear; prefer `https:` there. A `Location` naming either origin is removed
 before it reaches the browser.
 

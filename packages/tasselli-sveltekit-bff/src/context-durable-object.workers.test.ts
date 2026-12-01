@@ -90,18 +90,32 @@ test('a rotation racing a write: never both, and a losing rotation leaves no new
     if (rotated === false) assert.isNull(await store.read(to));
     else assert.isNull(await store.read(from));
   }
+  // Both orders, forced: the race above may always land the same way.
+  const [first, firstTo] = [id(), id()];
+  await store.write(first, bytes(1), null);
+  assert.strictEqual(await store.rotate(first, firstTo, bytes(2), 1), 1, 'the rotation lands first');
+  assert.strictEqual(await store.write(first, bytes(3), 1), false, 'then the write names a record that moved');
+  assert.isNull(await store.read(first));
+  assert.deepEqual(await store.read(firstTo), { sealed: bytes(2), version: 1 });
+  const [second, secondTo] = [id(), id()];
+  await store.write(second, bytes(1), null);
+  assert.strictEqual(await store.write(second, bytes(3), 1), 2, 'the write lands first');
+  assert.strictEqual(await store.rotate(second, secondTo, bytes(2), 1), false, 'then the rotation names a stale version');
+  assert.isNull(await store.read(secondTo));
+  assert.deepEqual(await store.read(second), { sealed: bytes(3), version: 2 });
 });
 
 test('a record not written for the prune period reads as absent, and its alarm deletes the object storage', async () => {
-  const store = durableObjectContextStore(namespace(), { pruneAfterMs: 300 });
+  // A 1 s period with 400 ms of slack on each side, so a loaded host does not turn a stall into a failure.
+  const store = durableObjectContextStore(namespace(), { pruneAfterMs: 1000 });
   const key = id();
   await store.write(key, bytes(1), null);
   assert.deepEqual(await store.read(key), { sealed: bytes(1), version: 1 });
-  await sleep(200);
+  await sleep(600);
   assert.strictEqual(await store.write(key, bytes(2), 1), 2, 'a write renews the period');
-  await sleep(200);
-  assert.deepEqual(await store.read(key), { sealed: bytes(2), version: 2 }, 'still live after the renewal');
-  await sleep(250);
+  await sleep(600);
+  assert.deepEqual(await store.read(key), { sealed: bytes(2), version: 2 }, 'still live after the renewal, past the first period');
+  await sleep(700);
   assert.isNull(await store.read(key), 'past the period it is gone for readers at once');
   assert.strictEqual(await store.write(key, bytes(3), null), 1, 'and may be created again');
 
@@ -110,7 +124,7 @@ test('a record not written for the prune period reads as absent, and its alarm d
   // The object refuses a foreign key while it holds a record; once the alarm cleared it, it holds none.
   assert.strictEqual((await direct(pruned, 'read', { 'x-context-key': 'someone-else' })).status, 403);
   let status = 403;
-  for (let attempt = 0; attempt < 40 && status === 403; attempt++) {
+  for (let attempt = 0; attempt < 80 && status === 403; attempt++) {
     await sleep(100);
     status = (await direct(pruned, 'read', { 'x-context-key': 'someone-else' })).status;
   }

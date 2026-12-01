@@ -64,7 +64,8 @@ subpath. See [runtimes](docs/content/runtimes.md) before choosing a deployment t
 Current limits:
 
 - The BFF has no per-browser rate limit: a client that reads the CSRF token on purpose can create context records,
-  which hourly pruning removes. Rate limiting belongs to the host or the edge.
+  which pruning removes: on Node the file store walks its directory hourly, on Workers each record is a billed
+  Durable Object that lives until `pruneAfterMs` (31 days by default). Rate limiting belongs to the host or the edge.
 - Apple's OIDC `form_post` callback is untested against SvelteKit's `csrf.trustedOrigins`.
 
 ## Documentation

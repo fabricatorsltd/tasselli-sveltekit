@@ -32,7 +32,9 @@ breaking minor release carries a migration note.
   One object per browser id; writes and rotations compare the version under the object's input gate, a rotation
   withdraws its new record when the old one moved on, an alarm deletes a record not written for `pruneAfterMs`
   (31 days), and a record over `maxRecordBytes` (128 KiB) is refused. Host the class in its own Worker and bind it
-  with `script_name`; the adapter-cloudflare Worker cannot export it.
+  with `script_name`; the adapter-cloudflare Worker cannot export it. The class requires SQLite storage
+  (`new_sqlite_classes`). A rotation whose removal of the old record has an unknown outcome fails with 503 and may
+  sign the person out; there is no automatic recovery.
 - `/config`: `contextStore: 'shared'` (with `sealedContext: true`) declares a shared store and stops reading
   `STATE_DIRECTORY` and `SINGLE_NODE`. The file store keeps both requirements. With a shared store the context
   layer refuses a single-node store (503 `Bff.InvalidConfiguration`); `ContextStore` gains the optional `singleNode`

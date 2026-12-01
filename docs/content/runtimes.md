@@ -103,7 +103,22 @@ export default { fetch: () => new Response(null, { status: 404 }) };
 The object keeps the key it was created for and refuses any request naming another one. A rotation creates the new
 record, then removes the old one only if it still holds the version read; if that loses, the new record is removed
 again. A rotation interrupted between the two steps leaves a record under an id no browser holds, which its alarm
-deletes. The objects are tested on SQLite storage, the backend Cloudflare recommends for new classes.
+deletes.
+
+When the removal of the old record has an unknown outcome (the call throws after the object may have applied it),
+the rotation fails with 503 `Bff.ContextUnavailable` and the browser keeps the old id. If the removal did apply, the
+next request finds no record and starts a new context: the person is signed out, and the backend session cookies
+stay sealed under the new id until its alarm. The store does not try to recover, since an absent old record cannot
+tell a finished rotation from a concurrent sign-out. Two rotations of a context that was never stored both succeed,
+as with the file store; the browser keeps the last cookie and the other record waits for its alarm.
+
+The class requires SQLite storage (`new_sqlite_classes` in the migration). The key-value storage backend limits a
+stored value to 128 KiB, which a record at the default `maxRecordBytes` exceeds, and new key-value classes can no
+longer be created on most accounts.
+
+Each browser id that writes a record is a Durable Object that lives until `pruneAfterMs` passes; the context layer
+writes only when a context changes, but a client that asks for CSRF tokens on purpose can still create records.
+Rate limit at the edge.
 
 ### A backend behind a binding
 
