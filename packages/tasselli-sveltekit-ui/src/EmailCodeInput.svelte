@@ -1,5 +1,6 @@
 <script lang="ts">
   import './theme.css';
+  import { onMount } from 'svelte';
   import { emailCodeCharacters, groupEmailCode } from './email-code.js';
   import type { EmailCodeInputProps } from './props.js';
 
@@ -18,14 +19,20 @@
     class: className,
     'aria-describedby': own,
     oncode,
+    autofocus,
     ...rest
   }: EmailCodeInputProps = $props();
 
   const id = $props.id();
   const describedby = $derived([own ?? undefined, hint ? `${id}-hint` : undefined, `${id}-error`].filter(Boolean).join(' '));
 
-  // Six characters and the space between the groups; the server tolerates other separators typed without JavaScript.
-  const maxlength = 7;
+  // Without JavaScript the server reads the raw value, separators and all, up to Tasselli's 32 characters; once the
+  // formatter runs, six characters and the space between the groups.
+  let mounted = $state(false);
+  onMount(() => {
+    mounted = true;
+  });
+  const maxlength = $derived(mounted ? 7 : 32);
 
   function show(input: HTMLInputElement, typed: string, caret: number) {
     const code = emailCodeCharacters(typed, format);
@@ -58,6 +65,7 @@
 
 <div class={['kit-field', 'kit-email-code', className]}>
   <label class="kit-field__label" for="{id}-input">{label}</label>
+  <!-- svelte-ignore a11y_autofocus -->
   <input
     {...rest}
     id="{id}-input"
@@ -68,6 +76,7 @@
     {disabled}
     {required}
     {maxlength}
+    {autofocus}
     autocomplete="one-time-code"
     inputmode={format === 'numeric' ? 'numeric' : 'text'}
     autocapitalize={format === 'numeric' ? 'off' : 'characters'}

@@ -103,6 +103,9 @@
     if (form?.step === 'code' && !form.error) outcome = 'confirmed';
     if (form?.error) settle(form.error);
   });
+  // After a post without JavaScript the page loads anew, and a live region present at load is not announced: the
+  // failure takes focus instead, the input for a code error (its error is in its description), else the heading.
+  const serverFocus = untrack(() => (form?.error ? (codeError && outcome === 'code' ? 'input' : 'heading') : undefined));
 
   onMount(() => {
     mounted = true;
@@ -189,7 +192,8 @@
 
 <div bind:this={root} class={['kit-email-confirm', className]} aria-busy={pending}>
   {#if header}{@render header(context)}{/if}
-  <svelte:element this={Heading} bind:this={heading} tabindex="-1" class="kit-email-confirm__title">{title ?? ui.t('kit.email_code.title')}</svelte:element>
+  <!-- svelte-ignore a11y_autofocus -->
+  <svelte:element this={Heading} bind:this={heading} tabindex="-1" class="kit-email-confirm__title" autofocus={serverFocus === 'heading' || undefined}>{title ?? ui.t('kit.email_code.title')}</svelte:element>
   {#if outcome !== 'confirmed' && outcome !== 'unknown'}
     {#if outcome === 'start'}<p class="kit-email-confirm__text">{ui.t('kit.email_code.intro')}</p>{/if}
     {#if outcome === 'link'}<p class="kit-email-confirm__text">{ui.t('kit.email_code.link')}</p>{/if}
@@ -205,6 +209,7 @@
           bind:value
           hint={ui.t(format === 'numeric' ? 'kit.email_code.hint_numeric' : 'kit.email_code.hint_alphanumeric')}
           error={codeError || undefined}
+          autofocus={serverFocus === 'input' || undefined}
         />
         <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.email_code.submit')}</Button>
       </form>

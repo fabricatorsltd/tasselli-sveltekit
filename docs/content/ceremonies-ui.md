@@ -259,7 +259,8 @@ Behavior worth knowing:
 
 - The code goes in one `EmailCodeInput`, not six boxes: `autocomplete="one-time-code"`, `inputmode="numeric"` for
   Numeric and `inputmode="text"` with `autocapitalize="characters"` for Alphanumeric, `spellcheck="false"`, and
-  `maxlength="7"` (six characters and the space). Typing keeps only the characters of the format and shows them as
+  `maxlength="7"` once mounted (six characters and the space); the server renders `maxlength="32"`, so a code typed
+  without JavaScript keeps its separators for the BFF to strip. Typing keeps only the characters of the format and shows them as
   `123 456`; a pasted code loses its spaces, hyphens, underscores and full stops and is upper-cased.
 - The format comes from the BFF's answer to the request (`codeFormat`), never from the product's markup.
 - A code that is not six characters of the format reads `kit.email_code.invalid_numeric` or `_alphanumeric` at the
@@ -275,7 +276,9 @@ Behavior worth knowing:
 - Without JavaScript both steps are plain forms posting to the page's form actions, with the token and a request id
   from `page`; a resubmitted form repeats its request id: after a success it gets that answer back, after a refusal it runs again
   (a wrong code resubmitted spends another attempt). Without JavaScript the
-  resend wait is the BFF's 429, not a countdown.
+  resend wait is the BFF's 429, not a countdown. A live region present at page load is not announced, so after such a
+  post the failure takes focus (`autofocus`): the code input for a wrong or malformed code, whose description holds
+  the error, else the heading.
 - A press while a request runs is ignored (`aria-disabled`, focus kept). After the request the code input takes focus,
   and once the code step ends the heading does.
 

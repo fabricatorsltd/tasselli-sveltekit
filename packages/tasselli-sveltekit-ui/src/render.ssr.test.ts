@@ -151,4 +151,17 @@ describe('server rendering', () => {
     expect(start).not.toContain('name="code"');
     expect(start).toContain('Email me a code');
   });
+
+  it('renders the code input for a post without JavaScript: up to 32 characters, and the failure of the last post focused', () => {
+    const page = { csrf: 'c'.repeat(43), requestIds: { request: 'r'.repeat(43), code: 'q'.repeat(43) }, confirmation: { mode: 'code' as const, codeFormat: 'numeric' as const, expiresAt: '2030-01-01T00:00:00Z', resendAt: '2030-01-01T00:00:00Z' } };
+    const fresh = render(EmailConfirmationCode, { props: { page } }).body;
+    expect(fresh).toMatch(/<input[^>]*name="code"[^>]*maxlength="32"/);
+    expect(fresh).not.toContain('autofocus');
+    const wrong = render(EmailConfirmationCode, { props: { page, form: { step: 'code', error: { code: 'Authentication.EmailConfirmationWrongCode', status: 400 } } } }).body;
+    expect(wrong).toMatch(/<input[^>]*name="code"[^>]*autofocus/);
+    expect(wrong).toContain('That code is not right. Check it and try again.');
+    const spent = render(EmailConfirmationCode, { props: { page, form: { step: 'code', error: { code: 'Authentication.EmailConfirmationExpired', status: 400 } } } }).body;
+    expect(spent).toMatch(/<h2[^>]*tabindex="-1"[^>]*autofocus/);
+    expect(spent).not.toContain('name="code"');
+  });
 });
