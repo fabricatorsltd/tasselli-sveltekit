@@ -37,6 +37,7 @@
       "default": "./dist/messages.js"
     },
     "./messages/en.json": "./dist/messages/en.json",
+    "./messages/it.json": "./dist/messages/it.json",
     "./toast": {
       "types": "./dist/toast.d.ts",
       "svelte": "./dist/toast.js",

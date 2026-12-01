@@ -50,6 +50,8 @@ breaking minor release carries a migration note.
   `{ kind: 'binding', binding, origin }`; read `settings.backend.origin` instead. `BffStoreSettings` is a union on
   `kind` (`'file'` with `directory` and `singleNode`, `'shared'` without them); check `store.kind === 'file'` before
   reading `store.directory`. Configuration variables and existing values are unchanged.
+- `/messages` (UI): an Italian translation of every `kit` key ships as `@tasselli/sveltekit-ui/messages/it.json` and
+  as `kitMessagesIt`. Pass it as the `messages` source of `UiProvider`, or copy it into the product's catalog.
 
 ## 0.2.1 (2026-11-30)
 

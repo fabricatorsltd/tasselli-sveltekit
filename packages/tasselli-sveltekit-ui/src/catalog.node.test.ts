@@ -3,7 +3,7 @@ import { checkCatalogs, findUncataloguedText } from '@tasselli/sveltekit-tools';
 import { readFile, readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { kitMessageKeys, kitMessages } from './messages.js';
+import { kitMessageKeys, kitMessages, kitMessagesIt } from './messages.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -16,6 +16,16 @@ describe('the kit catalog', () => {
   it('exports the same table as the JSON file', async () => {
     expect(kitMessages).toEqual(JSON.parse(await readFile(join(root, 'src/messages/en.json'), 'utf8')));
     expect(kitMessageKeys).toEqual(Object.keys(kitMessages));
+  });
+
+  it('ships messages/it.json with exactly the keys, placeholders and order of the English catalog', async () => {
+    const files = { en: await readFile(join(root, 'src/messages/en.json'), 'utf8'), it: await readFile(join(root, 'src/messages/it.json'), 'utf8') };
+    expect(checkCatalogs(files, { namespace: 'kit', locales: ['en', 'it'], baseLocale: 'en' })).toEqual([]);
+    const it = JSON.parse(files.it) as Record<string, string>;
+    expect(Object.keys(it)).toEqual(Object.keys(kitMessages));
+    expect(kitMessagesIt).toEqual(it);
+    const placeholders = (text: string) => [...text.matchAll(/(?<!\\)\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].map((match) => match[1]).sort();
+    for (const key of kitMessageKeys) expect(placeholders(it[key]!), key).toEqual(placeholders(kitMessages[key]));
   });
 
   it('has no user-visible text outside the catalog in the components', async () => {
