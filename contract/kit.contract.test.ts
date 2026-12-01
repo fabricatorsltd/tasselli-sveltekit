@@ -1856,6 +1856,22 @@ test.runIf(!listsSessions)('a host without the session list answers its read wit
   assert.equal((await a.state()).status, 'authenticated');
 });
 
+test('revoking an unknown id or another person\'s session by id ends nothing', async () => {
+  const a = browser();
+  await a.signIn();
+  const someone = browser();
+  const theirs = await someone.op('/login/password', { login: resetLogin, password: resetPassword });
+  assert.equal(theirs.status, 200, JSON.stringify(theirs.body));
+  const theirSession = theirs.body.state.identity.session.id as string;
+  for (const sessionId of ['00000000-0000-4000-8000-000000000000', theirSession]) {
+    const answer = await a.op('/session/revoke', { sessionId });
+    // Tasselli scopes revoke by id to the caller's own sessions: another id matches nothing and still answers 204.
+    assert.equal(answer.status, 200, JSON.stringify(answer.body));
+    assert.equal(answer.body.state.status, 'authenticated', 'the caller stays signed in');
+  }
+  assert.equal((await someone.state()).status, 'authenticated', 'the other person is still signed in');
+});
+
 test('decoy hits the BFF forwards reach the host honeypot under the platform address, and a forged address does not', async () => {
   const signals = async () => (await (await fetch(`${backend}/contract/test/honeypot-signals`)).json()) as { rule: string; source: string | null }[];
   const before = (await signals()).length;
