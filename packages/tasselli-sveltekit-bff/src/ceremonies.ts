@@ -2,7 +2,8 @@ import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
 import type { ContextLayer, KitContext } from './context.ts';
 import type { Elevation } from './elevation.ts';
 import { AppError } from './internal/app-error.ts';
-import { hmacSha256, randomToken } from './internal/crypto.ts';
+import { constantTimeEqual, hmacSha256, randomToken } from './internal/crypto.ts';
+import { flowAccess } from './internal/flow-context.ts';
 import type { BffConfig } from './internal/settings.ts';
 import { linkPageHeaders, tasselliLinkToken } from './links.ts';
 import type { ProviderRegistry } from './providers.ts';
@@ -142,6 +143,13 @@ export interface CeremonyEntry {
   readonly envelope?: boolean;
   /** The provider an `oidc-begin` entry starts. */
   readonly provider?: string;
+  /**
+   * The backend callback of an `oidc-begin` entry's flow, instead of the table's `oidcCallbackPath`: a path with one
+   * `{provider}` segment, or a fixed path that names no provider, such as Tasselli's runtime external-login callback
+   * `/auth/external/callback`, where the host finds the provider from the protocol state. Every entry of a provider
+   * names the same callback, and a table has at most one fixed one.
+   */
+  readonly callbackPath?: string;
   /**
    * The local page an `oidc-begin` flow returns to after the provider, instead of `oidc.returnPath`: for example the
    * security settings for a link started there. Checked by `returnTarget` at construction.
@@ -697,6 +705,7 @@ export function oidcBegin(options: {
   returnPath?: string;
   purpose?: OidcPurpose;
   prepare?: { path: string; member?: string; field?: string };
+  callbackPath?: string;
 }): CeremonyEntry {
   return entry({
     kind: 'oidc-begin',
@@ -709,6 +718,7 @@ export function oidcBegin(options: {
     ...(options.returnPath === undefined ? {} : { returnPath: options.returnPath }),
     ...(options.purpose === undefined ? {} : { purpose: options.purpose }),
     ...(options.prepare === undefined ? {} : { prepare: Object.freeze({ ...options.prepare }) }),
+    ...(options.callbackPath === undefined ? {} : { callbackPath: options.callbackPath }),
   });
 }
 
@@ -795,8 +805,10 @@ export interface CeremonyTable {
   readonly entries: Readonly<Record<string, CeremonyEntry>>;
   /** The upstream routes the entries call; add them to the session's transport routes (`createBff` does). */
   readonly routes: readonly RouteMatcher[];
-  /** The OIDC callback path of a provider. */
+  /** The backend OIDC callback of a provider. */
   callbackPath(provider: string): string;
+  /** The backend callback that names no provider (`/auth/external/callback`), when an `oidc-begin` entry uses one. */
+  readonly sharedCallbackPath?: string;
 }
 
 export interface CeremonyTableOptions {
@@ -809,7 +821,11 @@ export interface CeremonyTableOptions {
   aliases?: Readonly<Record<string, string>>;
   /** Product entries, added to the kept ones or replacing an entry of the same path. */
   entries?: Readonly<Record<string, CeremonyEntry>>;
-  /** The backend OIDC callback; `{provider}` is the provider id. Defaults to `/auth/oidc/callback/{provider}`. */
+  /**
+   * The backend OIDC callback of the `oidc-begin` entries without their own `callbackPath`: a path with one
+   * `{provider}` segment, the provider id, or a fixed path that names no provider. Defaults to
+   * `/auth/oidc/callback/{provider}`.
+   */
   oidcCallbackPath?: string;
 }
 
@@ -826,6 +842,8 @@ const uniformStatuses = new Set([400, 409, 410, 422]);
 const ownMeaning = new Set(['Authentication.Conflict', 'Authentication.PasswordWriteRefused', 'Authentication.PasswordPolicy']);
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 const parameters = (path: string) => [...path.matchAll(/\{([A-Za-z0-9]+)\}/g)].map((match) => match[1]!);
+// A backend OIDC callback: an absolute path with at most one parameter, `{provider}`.
+const callbackTemplate = (path: unknown) => typeof path === 'string' && templatePattern.test(path) && ['', 'provider'].includes(parameters(path).join());
 const routeOf = (path: string) => new RegExp(`^${path.split(/(\{[A-Za-z0-9]+\})/).map((part) => (part.startsWith('{') ? '[A-Za-z0-9._~-]{1,512}' : escape(part))).join('')}$`);
 
 function checkEntry(key: string, value: CeremonyEntry) {
@@ -905,6 +923,9 @@ function checkEntry(key: string, value: CeremonyEntry) {
   if (value.kind === 'login' && value.answer !== undefined) fail('a login step answers its outcome');
   if (value.kind === 'oidc-begin' ? !value.provider || !providerId.test(value.provider) : value.provider !== undefined) fail('provider belongs to an oidc-begin entry');
   if (value.kind === 'oidc-begin' && value.answer !== undefined) fail('an oidc-begin entry answers the navigation');
+  if (value.callbackPath !== undefined && (value.kind !== 'oidc-begin' || !callbackTemplate(value.callbackPath))) {
+    fail('callbackPath belongs to an oidc-begin entry and is an absolute path with at most one {provider} segment');
+  }
   if (value.purpose !== undefined && (value.kind !== 'oidc-begin' || !['login', 'link', 'reauthenticate'].includes(value.purpose) || (value.purpose !== 'login' && value.access !== 'session'))) {
     fail('purpose belongs to an oidc-begin entry; link and reauthenticate need a session');
   }
@@ -956,7 +977,27 @@ export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable
     for (const name of value.alternatives ?? []) if (!held.has(name)) throw new TypeError(`Ceremony ${key}: no start holds the alternative ${name}.`);
   }
   const callback = options.oidcCallbackPath ?? '/auth/oidc/callback/{provider}';
-  if (!templatePattern.test(callback) || parameters(callback).join() !== 'provider') throw new TypeError('oidcCallbackPath must be an absolute path with one {provider} segment.');
+  if (!callbackTemplate(callback)) throw new TypeError('oidcCallbackPath must be an absolute path with at most one {provider} segment.');
+  // One backend callback per provider, so a callback handler knows where its flow returns; one fixed callback per
+  // table, so the handler of the fixed callback knows which one it forwards to.
+  const callbacks = new Map<string, string>();
+  let shared: string | undefined;
+  for (const [key, value] of Object.entries(entries)) {
+    if (value.kind !== 'oidc-begin') continue;
+    const template = value.callbackPath ?? callback;
+    const path = template.replace('{provider}', value.provider!);
+    const known = callbacks.get(value.provider!);
+    if (known !== undefined && known !== path) throw new TypeError(`Ceremony ${key}: provider ${value.provider} already returns to ${known}.`);
+    callbacks.set(value.provider!, path);
+    if (!template.includes('{provider}')) {
+      if (shared !== undefined && shared !== path) throw new TypeError(`Ceremony ${key}: the table already has the fixed OIDC callback ${shared}.`);
+      shared = path;
+    }
+  }
+  const paths = [...callbacks.values()].filter((path) => path !== shared);
+  if (new Set(paths).size !== paths.length) {
+    throw new TypeError('Two providers return to one OIDC callback; only the fixed callback is shared.');
+  }
   const routes = new Map<string, RouteMatcher>();
   const add = (route: RouteMatcher) => routes.set(`${route.method} ${route.path.source}`, route);
   for (const value of Object.values(entries)) {
@@ -971,7 +1012,7 @@ export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable
     });
     if (value.prepare) add({ method: 'POST', path: routeOf(value.prepare.path) });
     if (value.kind === 'oidc-begin') {
-      const path = routeOf(callback.replace('{provider}', value.provider!));
+      const path = routeOf(callbacks.get(value.provider!)!);
       add({ method: 'GET', path, query: /^\?[^#\s]{1,16384}$/, redirect: true });
       add({ method: 'POST', path, redirect: true });
     }
@@ -979,7 +1020,8 @@ export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable
   return Object.freeze({
     entries: Object.freeze(entries),
     routes: Object.freeze([...routes.values()]),
-    callbackPath: (provider: string) => callback.replace('{provider}', provider),
+    callbackPath: (provider: string) => callbacks.get(provider) ?? callback.replace('{provider}', provider),
+    ...(shared === undefined ? {} : { sharedCallbackPath: shared }),
   });
 }
 
@@ -1041,8 +1083,11 @@ export interface Ceremonies {
   getState: RequestHandler;
   /** GET: 303 to the held authorization URL once, else to the OIDC return path. */
   navigate: RequestHandler;
-  /** GET and POST (form_post): forwards the provider callback, then 303 to the OIDC return path. */
-  oidcCallback(provider: string): RequestHandler;
+  /**
+   * GET and POST (form_post): forwards the provider callback, then 303 to the OIDC return path. Without `provider`, the
+   * handler of the table's fixed callback (`sharedCallbackPath`): the provider is the one of the flow in progress.
+   */
+  oidcCallback(provider?: string): RequestHandler;
   /** POST: cancels a pending anonymous flow or the held work of a signed-in session. */
   cancel: RequestHandler;
 }
@@ -1230,6 +1275,13 @@ function logUnexpected(event: RequestEvent, what: string, error: unknown) {
   console.error(`[trace ${traceId}] ${what} failed: ${error instanceof Error ? error.name : 'unknown'}`);
 }
 
+// The OIDC flow cookie: `<context id>.<flow nonce>`, SameSite=None so a provider's cross-site form_post carries it
+// where the Lax context cookie stays behind. __Host- (Path=/), so a sibling host cannot plant one naming its own context;
+// it lives as long as the flow at its provider, and only the callback reads it, on a POST without the context cookie.
+const flowCookiePattern = /^([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{43})$/;
+const flowLifetimeMs = 5 * 60_000;
+const flowCookieOptions = { path: '/', secure: true, httpOnly: true, sameSite: 'none' } as const;
+
 export function createCeremonies<Product, State = unknown>(options: CeremoniesOptions<Product, State>): Ceremonies {
   const { session, elevation } = options;
   const layer = session.layer;
@@ -1273,6 +1325,16 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   }
 
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: noStore });
+
+  const flowCookie = (event: RequestEvent) => {
+    const store = options.config(event).store;
+    return store ? `${store.contextCookie}-oidc` : undefined;
+  };
+  // Drops the flow cookie the browser sent, once its flow ended here.
+  const forgetFlowCookie = (event: RequestEvent) => {
+    const name = flowCookie(event);
+    if (name && event.cookies.get(name) !== undefined) event.cookies.delete(name, flowCookieOptions);
+  };
 
   // A product shape of a success answer; a shaper that throws or answers outside 2xx is a product fault (500).
   function shaped(shape: ((reply: CeremonyReply<State>) => CeremonyShaped) | undefined, answer: CeremonyReply<State>): Response {
@@ -1485,17 +1547,22 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       invalid();
     }
     delete context.oidcOutcome;
+    const callbackNonce = randomToken();
     context.pending = {
       kind: 'oidc',
       provider,
       navigation,
       cookies: flowCookies,
+      callbackNonce,
       purpose: value.purpose ?? 'login',
       ...(value.access === 'anonymous' && (value.purpose ?? 'login') === 'login' ? { cancelNonce: randomToken() } : {}),
       ...(value.returnPath ? { returnPath: value.returnPath } : {}),
       ...(continuation === undefined ? {} : { continuation, phase: 'provider', binding: (await bindingDigest(event, context)) ?? null }),
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + flowLifetimeMs,
     };
+    const id = flowAccess.get(layer)?.id(context as KitContext<unknown>);
+    const name = flowCookie(event);
+    if (id && name) event.cookies.set(name, `${id}.${callbackNonce}`, { ...flowCookieOptions, maxAge: flowLifetimeMs / 1000 });
     return { navigate: navigatePath };
   }
 
@@ -1854,6 +1921,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         if (context.oidcOutcome?.cancelNonce === pending.cancelNonce) delete context.oidcOutcome;
         if (pending.kind === 'oidc') {
           endFlow(context);
+          forgetFlowCookie(event);
           if (pending.cancelError === true) delete context.flowError;
         } else delete context.pending;
         await layer.checkpoint(event, context);
@@ -1864,6 +1932,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         if (state.status !== 'authenticated' || state.identity.session.id !== scope.session || state.binding === undefined || state.binding !== scope.binding) return reply({ state });
       } else if (!hasSession(event, context)) return reply({ state: await readState(event, context) });
       dropFlowCookies(context);
+      if (context.pending?.kind === 'oidc') forgetFlowCookie(event);
       for (const name of ['pending', 'enrollment', 'stepUp', 'loginRetry', 'loginStep', 'flowError'] as const) delete context[name];
       await layer.checkpoint(event, context);
       return reply({ state: await readState(event, context) });
@@ -1895,95 +1964,125 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     }
   };
 
-  function oidcCallback(provider: string): RequestHandler {
-    if (!oidcProviders.includes(provider)) throw new TypeError(`No oidc-begin ceremony starts provider ${provider}.`);
-    const path = table.callbackPath(provider);
+  function oidcCallback(provider?: string): RequestHandler {
+    let served: readonly string[];
+    if (provider === undefined) {
+      const shared = table.sharedCallbackPath;
+      if (shared === undefined) throw new TypeError('No oidc-begin ceremony returns to a fixed OIDC callback.');
+      served = oidcProviders.filter((id) => table.callbackPath(id) === shared);
+    } else {
+      if (!oidcProviders.includes(provider)) throw new TypeError(`No oidc-begin ceremony starts provider ${provider}.`);
+      if (table.callbackPath(provider) === table.sharedCallbackPath) throw new TypeError(`Provider ${provider} returns to the fixed OIDC callback; mount oidcCallback() there.`);
+      served = [provider];
+    }
+    const handle = async (event: RequestEvent, context: KitContext<Product>) => {
+      // Only a flow still at its provider takes a callback. A bridge flow that already came back (phase `returned`
+      // or `registration`) has spent its correlation: a callback now is forged or replayed, reaches no backend and
+      // changes neither its outcome nor flowError.
+      const waiting = context.pending?.kind === 'oidc' && context.pending.phase !== undefined && context.pending.phase !== 'provider';
+      const atProvider = context.pending?.kind === 'oidc' && served.includes(context.pending.provider as string) && !waiting;
+      // The page of the flow this callback belongs to; any other callback lands on the configured one.
+      const back = atProvider ? flowReturn(context.pending) : returnPath;
+      const purpose = atProvider ? (context.pending!.purpose as OidcPurpose | undefined) : undefined;
+      const flowProvider = atProvider ? (context.pending!.provider as string) : provider;
+      const settle = (outcome: OidcOutcome['outcome'], code?: string) => {
+        const cancelNonce = context.pending?.cancelNonce;
+        context.oidcOutcome = { provider: flowProvider!, ...(typeof cancelNonce === 'string' ? { cancelNonce } : {}), ...(purpose ? { purpose } : {}), outcome, ...(code ? { code } : {}), expiresAt: Date.now() + 5 * 60_000 };
+      };
+      try {
+        const pending = context.pending;
+        if (!atProvider || pending?.kind !== 'oidc') throw new AppError('Bff.FlowExpired', 409);
+        const path = table.callbackPath(flowProvider!);
+        const method = event.request.method;
+        let request: UpstreamOptions;
+        if (method === 'GET') {
+          const query = event.url.search;
+          if (query.length > 16_385) badInput();
+          request = query ? { query } : {};
+        } else if (method === 'POST') {
+          const type = (event.request.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+          if (type !== 'application/x-www-form-urlencoded') badInput();
+          request = { method: 'POST', rawBody: await readLimited(event.request, callbackLimit), contentType: 'application/x-www-form-urlencoded' };
+        } else throw new AppError('Bff.MethodNotAllowed', 405);
+        // Straight through the transport, never through the session's rebind-and-retry: the provider's code is
+        // sent at most once.
+        const strategy = session.strategy;
+        const jar = new Set(Object.keys(context.cookies));
+        const result = await session.transport.upstream(event, path, {
+          ...request,
+          headers: strategy.requestHeaders(event, context, path),
+          onResponse: (answer) => {
+            if (strategy.acceptResponse(event, context, answer, path).bindingChanged) {
+              session.csrf.forget(context);
+              delete context.stepUp;
+              delete context.emailConfirmation;
+            }
+          },
+        });
+        const origin = options.config(event).publicOrigin;
+        const location = result.location;
+        let local = false;
+        if (result.status >= 300 && typeof location === 'string' && !location.includes('\\')) {
+          try {
+            const url = new URL(location, origin);
+            local = url.origin === origin && (location.startsWith(`${origin}/`) || (location.startsWith('/') && !location.startsWith('//')));
+          } catch {
+            local = false;
+          }
+        }
+        if (!local) throw new AppError('Bff.OidcCallbackRejected', 502);
+        dropFlowCookies(context);
+        forgetFlowCookie(event);
+        delete context.flowError;
+        delete pending.callbackNonce;
+        if (typeof pending.continuation === 'string') {
+          // A bridge flow waits for its resume: the begin's correlation cookies are spent, the bridge cookies this
+          // callback set go with the flow, and the continuation stays server-side under its binding.
+          const bridge = strategy.isBridgeCookie ?? ((name: string) => tasselliBridgeCookies.some((pattern) => pattern.test(name)));
+          pending.cookies = Object.keys(context.cookies).filter((name) => !jar.has(name) && bridge(name));
+          pending.phase = 'returned';
+          delete pending.navigation;
+          pending.expiresAt = Date.now() + continuationLifetime;
+          settle('completed');
+          context.oidcOutcome!.next = 'resume';
+        } else {
+          delete context.pending;
+          settle('completed');
+        }
+      } catch (error) {
+        // The flow stays pending until it expires: a request anyone can send (a cross-site GET) must not end it.
+        logUnexpected(event, 'OIDC callback', error);
+        const code = error instanceof AppError ? error.code : 'Bff.OidcCallbackRejected';
+        // Without its flow nothing was sent and nothing ended: no outcome, so a forged callback cannot show one.
+        if (purpose !== undefined) settle('rejected', code);
+        // The login page reads flowError; a link or a reauthentication reports through its own outcome only.
+        if (!waiting && (purpose === undefined || purpose === 'login')) {
+          context.flowError = code;
+          if (context.pending?.kind === 'oidc') context.pending.cancelError = atProvider;
+        }
+      }
+      return redirect(back);
+    };
     return async (event) => {
       try {
-        return await layer.withContext(event, async (context) => {
-          // Only a flow still at its provider takes a callback. A bridge flow that already came back (phase `returned`
-          // or `registration`) has spent its correlation: a callback now is forged or replayed, reaches no backend and
-          // changes neither its outcome nor flowError.
-          const waiting = context.pending?.kind === 'oidc' && context.pending.phase !== undefined && context.pending.phase !== 'provider';
-          const atProvider = context.pending?.kind === 'oidc' && context.pending.provider === provider && !waiting;
-          // The page of the flow this callback belongs to; any other callback lands on the configured one.
-          const back = atProvider ? flowReturn(context.pending) : returnPath;
-          const purpose = atProvider ? (context.pending!.purpose as OidcPurpose | undefined) : undefined;
-          const settle = (outcome: OidcOutcome['outcome'], code?: string) => {
-            const cancelNonce = context.pending?.cancelNonce;
-            context.oidcOutcome = { provider, ...(typeof cancelNonce === 'string' ? { cancelNonce } : {}), ...(purpose ? { purpose } : {}), outcome, ...(code ? { code } : {}), expiresAt: Date.now() + 5 * 60_000 };
-          };
-          try {
+        const store = options.config(event).store;
+        const presented = store ? event.cookies.get(store.contextCookie) : undefined;
+        // A provider's form_post is a cross-site POST: the Lax context cookie stays behind and the flow cookie names
+        // the context. Only a stored context whose flow, still at its provider, holds the cookie's nonce opens; any
+        // other request (a stale or foreign cookie, none at all) reaches no backend and creates or changes nothing.
+        if (presented === undefined) {
+          const name = flowCookie(event);
+          const found = event.request.method === 'POST' && name ? flowCookiePattern.exec(event.cookies.get(name) ?? '') : null;
+          const access = flowAccess.get(layer);
+          if (!found || !access) return redirect(returnPath);
+          const [, id, nonce] = found;
+          const admit = (context: KitContext<unknown>) => {
             const pending = context.pending;
-            if (!atProvider || pending?.kind !== 'oidc') throw new AppError('Bff.FlowExpired', 409);
-            const method = event.request.method;
-            let request: UpstreamOptions;
-            if (method === 'GET') {
-              const query = event.url.search;
-              if (query.length > 16_385) badInput();
-              request = query ? { query } : {};
-            } else if (method === 'POST') {
-              const type = (event.request.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
-              if (type !== 'application/x-www-form-urlencoded') badInput();
-              request = { method: 'POST', rawBody: await readLimited(event.request, callbackLimit), contentType: 'application/x-www-form-urlencoded' };
-            } else throw new AppError('Bff.MethodNotAllowed', 405);
-            // Straight through the transport, never through the session's rebind-and-retry: the provider's code is
-            // sent at most once.
-            const strategy = session.strategy;
-            const jar = new Set(Object.keys(context.cookies));
-            const result = await session.transport.upstream(event, path, {
-              ...request,
-              headers: strategy.requestHeaders(event, context, path),
-              onResponse: (answer) => {
-                if (strategy.acceptResponse(event, context, answer, path).bindingChanged) {
-                  session.csrf.forget(context);
-                  delete context.stepUp;
-                  delete context.emailConfirmation;
-                }
-              },
-            });
-            const origin = options.config(event).publicOrigin;
-            const location = result.location;
-            let local = false;
-            if (result.status >= 300 && typeof location === 'string' && !location.includes('\\')) {
-              try {
-                const url = new URL(location, origin);
-                local = url.origin === origin && (location.startsWith(`${origin}/`) || (location.startsWith('/') && !location.startsWith('//')));
-              } catch {
-                local = false;
-              }
-            }
-            if (!local) throw new AppError('Bff.OidcCallbackRejected', 502);
-            dropFlowCookies(context);
-            delete context.flowError;
-            if (typeof pending.continuation === 'string') {
-              // A bridge flow waits for its resume: the begin's correlation cookies are spent, the bridge cookies this
-              // callback set go with the flow, and the continuation stays server-side under its binding.
-              const bridge = strategy.isBridgeCookie ?? ((name: string) => tasselliBridgeCookies.some((pattern) => pattern.test(name)));
-              pending.cookies = Object.keys(context.cookies).filter((name) => !jar.has(name) && bridge(name));
-              pending.phase = 'returned';
-              delete pending.navigation;
-              pending.expiresAt = Date.now() + continuationLifetime;
-              settle('completed');
-              context.oidcOutcome!.next = 'resume';
-            } else {
-              delete context.pending;
-              settle('completed');
-            }
-          } catch (error) {
-            // The flow stays pending until it expires: a request anyone can send (a cross-site GET) must not end it.
-            logUnexpected(event, 'OIDC callback', error);
-            const code = error instanceof AppError ? error.code : 'Bff.OidcCallbackRejected';
-            // Without its flow nothing was sent and nothing ended: no outcome, so a forged callback cannot show one.
-            if (purpose !== undefined) settle('rejected', code);
-            // The login page reads flowError; a link or a reauthentication reports through its own outcome only.
-            if (!waiting && (purpose === undefined || purpose === 'login')) {
-              context.flowError = code;
-              if (context.pending?.kind === 'oidc') context.pending.cancelError = atProvider;
-            }
-          }
-          return redirect(back);
-        });
+            return pending?.kind === 'oidc' && typeof pending.callbackNonce === 'string' && pending.expiresAt > Date.now() && constantTimeEqual(pending.callbackNonce, nonce!);
+          };
+          return await access.open(event, id!, admit, (context) => handle(event, context as KitContext<Product>));
+        }
+        return await layer.withContext(event, (context) => handle(event, context));
       } catch (error) {
         logUnexpected(event, 'OIDC callback', error);
         return redirect(returnPath);

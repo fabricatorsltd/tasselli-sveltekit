@@ -57,7 +57,7 @@ export interface Bff<Product, State = unknown> {
   operation(path: string): RequestHandler;
   getState: RequestHandler;
   navigate: RequestHandler;
-  oidcCallback(provider: string): RequestHandler;
+  oidcCallback(provider?: string): RequestHandler;
   cancel: RequestHandler;
 }
 

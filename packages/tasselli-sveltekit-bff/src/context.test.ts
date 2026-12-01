@@ -54,7 +54,7 @@ test('a new browser gets an opaque HttpOnly id and a sealed context; the next re
   });
   const cookie = cookieOf(first)!;
   assert.match(cookie.value!, /^[A-Za-z0-9_-]{43}$/);
-  assert.deepEqual(cookie.options, { path: '/', secure: true, httpOnly: true, sameSite: 'none', maxAge: 2_592_000 });
+  assert.deepEqual(cookie.options, { path: '/', secure: true, httpOnly: true, sameSite: 'lax', maxAge: 2_592_000 });
   const record = (store as ReturnType<typeof memoryContextStore>).records.get(cookie.value!)!;
   assert.notInclude(new TextDecoder().decode(record.sealed), csrf, 'nothing readable in the stored bytes');
   assert.notInclude(new TextDecoder().decode(record.sealed), 'dark');

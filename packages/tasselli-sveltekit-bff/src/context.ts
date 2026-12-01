@@ -1,6 +1,7 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import { AppError } from './internal/app-error.ts';
 import { constantTimeEqual, csrfTokenFor, randomToken, seal, unseal } from './internal/crypto.ts';
+import { flowAccess } from './internal/flow-context.ts';
 import type { BffConfig } from './internal/settings.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 
@@ -245,13 +246,13 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   };
 
   const setCookie = (event: RequestEvent, id: string, transient: boolean) => {
-    // SameSite=None lets an OIDC form_post return to the same context; every write also needs an exact Origin and
-    // the synchronizer token, so the cookie alone authorizes nothing.
+    // Lax: no cross-site subrequest or form post carries it. An OIDC form_post reaches its flow through the flow's
+    // own short-lived cookie instead (ceremonies.ts); every write also needs an exact Origin and the synchronizer token.
     event.cookies.set(storeSettings(event).contextCookie, id, {
       path: '/',
       secure: true,
       httpOnly: true,
-      sameSite: 'none',
+      sameSite: 'lax',
       ...(transient ? {} : { maxAge: Math.floor(lifetime / 1000) }),
     });
   };
@@ -365,17 +366,22 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     delete context.rotation;
   }
 
-  async function withContext<T>(event: RequestEvent, action: (context: KitContext<Product>) => Promise<T>): Promise<T> {
-    const { id, known } = browserId(event);
+  // `presented` opens a stored context by an id the request named outside the context cookie (an OIDC flow cookie):
+  // only an existing record `admit` accepts, as the browser that holds its cookie.
+  async function openContext<T>(event: RequestEvent, action: (context: KitContext<Product>) => Promise<T>, presented?: { id: string; admit: (context: KitContext<Product>) => boolean }): Promise<T> {
+    const { id, known } = presented ? { id: presented.id, known: true } : browserId(event);
     const previous = queues.get(id) ?? Promise.resolve();
     const run = previous
       .catch(() => undefined)
       .then(async () => {
         // An earlier call of the same request moved the cookie to another id (a rotation, or the first cookie of a new
         // browser under a rotated id): this call follows it instead of opening the id it started with.
-        const now = browserId(event);
-        if (now.known && now.id !== id) return withContext(event, action);
+        if (!presented) {
+          const now = browserId(event);
+          if (now.known && now.id !== id) return withContext(event, action);
+        }
         const loaded = await load(event, id);
+        if (presented && (!loaded.stored || loaded.discarded || !presented.admit(loaded.context))) throw new AppError('Bff.FlowExpired', 409);
         const context = loaded.context;
         const presentedCsrf = known ? await csrfTokenFor(storeSettings(event).key, id) : undefined;
         const state: OpenContext = { id, version: loaded.version, known, stored: loaded.stored, transient: transientJar(context), snapshot: JSON.stringify(context), presentedCsrf };
@@ -396,6 +402,8 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
       if (queues.get(id) === run) queues.delete(id);
     }
   }
+
+  const withContext = <T>(event: RequestEvent, action: (context: KitContext<Product>) => Promise<T>): Promise<T> => openContext(event, action);
 
   async function checkpoint(event: RequestEvent, context: KitContext<Product>): Promise<void> {
     const state = open.get(context);
@@ -424,5 +432,13 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     context.product = hook ? hook(context.product, info) : product.initial();
   }
 
-  return { withContext, checkpoint, rotateContext, identityEvent, csrfToken, matchesCsrf, product };
+  const layer = { withContext, checkpoint, rotateContext, identityEvent, csrfToken, matchesCsrf, product };
+  flowAccess.set(layer, {
+    id: (context) => {
+      const state = open.get(context as KitContext<Product>);
+      return state && (context.rotation ?? state.id);
+    },
+    open: (event, id, admit, action) => openContext(event, action as (context: KitContext<Product>) => Promise<never>, { id, admit: admit as (context: KitContext<Product>) => boolean }),
+  });
+  return layer;
 }
