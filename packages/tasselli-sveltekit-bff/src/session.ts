@@ -3,6 +3,7 @@ import { identityContextFields, type BackendCookie, type ContextLayer, type Iden
 import { tasselliSession, type CsrfStrategy } from './csrf.ts';
 import { AppError } from './internal/app-error.ts';
 import { contextLocks } from './internal/context-lock.ts';
+import { identityListeners, type IdentityListener } from './internal/identity-listeners.ts';
 import { checkElevationReplay, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry } from './internal/send.ts';
 import { randomToken } from './internal/crypto.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
@@ -756,6 +757,8 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     for (const field of identityContextFields) delete context[field];
   };
 
+  const listeners = new Set<IdentityListener>();
+
   function emit(event: RequestEvent, context: KitContext<Product>, name: IdentityEvent, info?: IdentityEventInfo) {
     // A withheld product state is the state the product's hooks decide on.
     if (context.heldProduct !== undefined) {
@@ -765,6 +768,15 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     layer.identityEvent(context, name, info);
     strategy.identityEvent?.(event, context, name);
     csrf.identityEvent?.(context, name);
+    for (const listener of listeners) {
+      try {
+        listener(event, context as KitContext<unknown>, name, info ?? {});
+      } catch (error) {
+        // The identity change already happened; a failing listener is reported and the call goes on.
+        const failure = (error as { code?: unknown })?.code ?? (error instanceof Error ? error.name : 'unknown');
+        console.error(`[trace ${visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown'}] Identity listener failed: ${String(failure)}`);
+      }
+    }
   }
 
   const stepUpRequired = () => new AppError('Bff.StepUpRequired', 409);
@@ -1268,7 +1280,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     }
   }
 
-  return {
+  const session: Session<Product, State> = {
     layer,
     transport,
     strategy,
@@ -1295,4 +1307,6 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     admitWrite,
     endSession,
   };
+  identityListeners.set(session, listeners);
+  return session;
 }

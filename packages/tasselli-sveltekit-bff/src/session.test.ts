@@ -6,6 +6,8 @@ import { elevationContextFields } from './elevation.ts';
 import { ceremonyContextFields } from './ceremonies.ts';
 import { tasselliSession } from './csrf.ts';
 import { AppError } from './internal/app-error.ts';
+import { flowAccess } from './internal/flow-context.ts';
+import { identityListeners } from './internal/identity-listeners.ts';
 import { createSession, parseAuthenticationState, sealedContext, sessionContextFields, type AuthenticationState, type SessionOptions } from './session.ts';
 import {
   fakeSend,
@@ -1877,4 +1879,35 @@ test('a refresh cookie that lapses while the call waits for the lock ends the se
   assert.deepEqual([error.code, error.status], ['Bff.SessionExpired', 401]);
   assert.strictEqual(unauthorized.length, 1, 'the call that saw the lapse runs the hooks');
   assert.deepEqual(calls(), ['GET /auth/session/browser/context'], 'no refresh is sent');
+});
+
+test('the internal identity listeners see every event with the id the browser opened the context under', async () => {
+  const { session, layer, run } = setup({
+    'POST /auth/session/browser/logout': [tasselliSessionResponse(null, { cookies: [tasselliCookieDeletion(`${prefix}access`)] })],
+  });
+  const seen: string[] = [];
+  identityListeners.get(session)!.add((_event, context, name) => {
+    const access = flowAccess.get(layer)!;
+    seen.push(`${name} ${access.openedId(context) === opened ? 'opened' : 'other'} ${access.id(context) === opened ? 'same' : 'rotated'}`);
+  });
+  identityListeners.get(session)!.add(() => {
+    throw new Error('a broken listener');
+  });
+  let opened: string | undefined;
+  await run(async (context) => {
+    signedInJar(context);
+  });
+  const original = console.error;
+  const logged: string[] = [];
+  console.error = (line: string) => void logged.push(line);
+  try {
+    await run(async (context, event) => {
+      opened = event.cookies.get('__Host-app-context');
+      await session.signOut(event, context);
+    });
+  } finally {
+    console.error = original;
+  }
+  assert.deepEqual(seen, ['signOut opened rotated'], 'the sign-out rotated the context first; the listener still gets the presented id');
+  assert.match(logged[0] ?? '', /Identity listener failed: Error$/, 'a throwing listener is logged and the sign-out goes on');
 });

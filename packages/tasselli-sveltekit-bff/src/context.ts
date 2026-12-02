@@ -254,6 +254,8 @@ interface OpenContext {
   moved: boolean;
   /** Opened in the read-only mode: no write that needs a cookie change. */
   cookieless: boolean;
+  /** The id the browser presented when this call opened it (or followed to); a rotation or a write never changes it. */
+  opened: string;
 }
 
 function failure(event: RequestEvent, operation: string, error: unknown): never {
@@ -616,7 +618,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
       const loaded = await load(event, id);
       if (loaded.stored && !loaded.discarded) {
         const presentedCsrf = await csrfTokenFor(storeSettings(event).key, id);
-        const state: OpenContext = { id, version: loaded.version, known, stored: true, transient: transientJar(loaded.context), snapshot: JSON.stringify(loaded.context), presentedCsrf, presented: false, shared: true, holding: false, moved: false, cookieless };
+        const state: OpenContext = { id, version: loaded.version, known, stored: true, transient: transientJar(loaded.context), snapshot: JSON.stringify(loaded.context), presentedCsrf, presented: false, shared: true, holding: false, moved: false, cookieless, opened: id };
         return run(event, loaded.context, state, action);
       }
     }
@@ -637,7 +639,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
       if (presented && (!loaded.stored || loaded.discarded || !presented.admit(loaded.context))) throw new AppError('Bff.FlowExpired', 409);
       const context = loaded.context;
       const presentedCsrf = known ? await csrfTokenFor(storeSettings(event).key, id) : undefined;
-      const state: OpenContext = { id, version: loaded.version, known, stored: loaded.stored, transient: transientJar(context), snapshot: JSON.stringify(context), presentedCsrf, presented: !!presented, shared: false, holding: true, moved: false, cookieless };
+      const state: OpenContext = { id, version: loaded.version, known, stored: loaded.stored, transient: transientJar(context), snapshot: JSON.stringify(context), presentedCsrf, presented: !!presented, shared: false, holding: true, moved: false, cookieless, opened: id };
       if (loaded.discarded) rotateContext(event, context);
       return await run(event, context, state, action);
     } finally {
@@ -701,6 +703,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
       const state = open.get(context as KitContext<Product>);
       return state && (context.rotation ?? state.id);
     },
+    openedId: (context) => open.get(context as KitContext<Product>)?.opened,
     open: (event, id, admit, action) => openContext(event, action as (context: KitContext<Product>) => Promise<never>, { id, admit: admit as (context: KitContext<Product>) => boolean }),
   });
   contextLocks.set(layer, {
