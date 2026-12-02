@@ -2,7 +2,8 @@
   "name": "kit-workers-fixture",
   "compatibility_date": "2026-11-01",
   // Node.js compatibility is on by default from 2026-09-01; the fixture turns it off so a node:* import fails.
-  "compatibility_flags": ["no_nodejs_compat", "no_nodejs_compat_v2"],
+  // no_web_socket_compression: the realtime relay's browser leg negotiates no permessage-deflate (docs/content/realtime.md).
+  "compatibility_flags": ["no_nodejs_compat", "no_nodejs_compat_v2", "no_web_socket_compression"],
   "vars": {
     "FIXTURE_PUBLIC_ORIGIN": "https://app.example",
     "FIXTURE_BACKEND_ORIGIN": "https://api.example",
