@@ -43,6 +43,15 @@ breaking minor release carries a migration note.
 - `SecurityPanel` shows a 32 character recovery code in groups of four split by a space, one code per line; a narrow
   screen or large text breaks a code only between groups. Copy and the download carry that form; Tasselli strips the
   spaces when the code is used. A code of another shape is shown as it came.
+- `SecurityPanel` takes `primaryProof` (default false) for Tasselli 0.32, which raises a Primary session to
+  MultiFactor when a factor enrollment carries a fresh password proof. With it, adding an authenticator app or a
+  passkey on a Primary session of a person with password reauthentication first asks the provider's step-up handler
+  for the password (`StepUpRequest.factor: 'primary'`); the BFF sends the held proof with the begin in
+  `X-Tasselli-Step-Up`, and the session is MultiFactor once the enrollment completes, with no new sign-in. Closing the
+  dialog begins nothing. Tasselli never asks for this proof, so the panel asks before the begin only when the product
+  opts in; without it, and on Tasselli 0.31, the enrollment runs as before and still answers `signInAgainForMfa`.
+- `StepUpDialog.run(request)` takes the request: one for the `primary` factor offers only the password, with the new
+  catalog message `kit.stepup.primary_description` (en and it).
 
 ## 0.3.3 (2026-12-02)
 

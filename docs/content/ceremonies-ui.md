@@ -69,8 +69,10 @@ message.
 | `passwordSuffix(control)` | none | Snippet after the password input, for example a show/hide button. `control` is a `PasswordSuffixControl`: `{ name, visible, toggle(), setVisible(visible) }`, `name` being `password`. The input is `type="text"` while `visible`, and hidden again as each attempt starts (so it is a password field when the request leaves, and stays hidden while the answer is awaited) and each time the dialog opens or closes. Without it the field is unchanged. 0.3.2. |
 | `class` | none | On the dialog. |
 
-Methods: `run()` opens the dialog and answers `true` after a verification, `false` after it closed without one;
-`show()` and `close()`. The plain-TypeScript parts are `stepUpMethods(state, { passkeys })`, `verifyWithPassword`,
+Methods: `run(request?)` opens the dialog and answers `true` after a verification, `false` after it closed without one;
+`show()` and `close()`. A request with `factor: 'primary'` (the provider handler passes the `StepUpRequest` on, so a
+`SecurityPanel` with `primaryProof` sends one) offers only the password, described by `kit.stepup.primary_description`
+instead of the `description`; the next request offers every method again (0.4.0, unreleased). The plain-TypeScript parts are `stepUpMethods(state, { passkeys })`, `verifyWithPassword`,
 `beginTotp`, `completeTotp` and `verifyWithPasskey` from `/stepup`, for a product that builds its own screen.
 
 Accessibility: the dialog is a `Dialog` (labelled, described by the failure line, focus moves in and back), focus
@@ -394,6 +396,26 @@ teardown cancel of an unmount the panel sends nothing more: an expiry check or a
 runs no `/cancel` and no begin again. A held passkey enrollment also ends when a state names another binding. The fallback press needs `expiresAt` in the begin answer (Tasselli's carries it); without it the panel shows the
 error instead of the press.
 
+**A session raised by the enrollment (Tasselli 0.32, 0.4.0 unreleased).** Tasselli 0.32 raises a Primary session to
+MultiFactor when a factor enrollment carries a fresh step-up proof of the first factor (a password reauthentication),
+minted for that session: the person keeps the session and needs no new sign-in. Tasselli never asks for that proof.
+Without it the enrollment completes as on 0.31 and answers `signInAgainForMfa`. So the panel cannot react to a
+refusal; it asks before the begin, and only when the product opts in with `primaryProof` (the product knows its host is
+0.32 or later). Then, on a session whose state reads `session.assurance` `primary` and `reauthentication.password` true,
+Add calls the provider's step-up handler with `{ factor: 'primary' }` before the begin; a mounted `StepUpDialog` offers
+only the password. The BFF holds the proof and sends it once in the step-up header (`X-Tasselli-Step-Up`) with the begin,
+through the `stepUp: 'begin'` entry; Tasselli records it on the challenge, and the completion raises the session.
+Closing the dialog starts no enrollment. Without a handler, on a session already above Primary, or for a person with
+no password reauthentication (an email link or provider only), the panel begins as before. When the begin itself
+asks for a step-up (an old sign-in), the dialog offers the password first, so that proof raises the session too unless
+the person picks another method. The completion answer replaces every access and refresh cookie of the session;
+the BFF keeps the new ones as it keeps any backend cookie (the browser still receives only `signInAgainForMfa`, now
+false), and the panel reads the state again,
+which shows MultiFactor. The raise is best effort: past Tasselli's `StepUpMaximumAge` (10 minutes by default) between
+the password and the completion, or on a restricted or impersonated session, the factor is still added and the panel
+shows `kit.security.sign_in_again` as before. A 0.31 host takes the proof at the begin and raises nothing, so the
+person is asked for a password with no gain: leave `primaryProof` off there.
+
 When the BFF does refuse with 409 `Bff.StepUpRequired`, the panel (for an enrollment begin) or the confirmation (for the
 rest) calls the provider's step-up handler (a mounted [`StepUpDialog`](#stepupdialog)) and runs the write again once when
 the person verified. With no handler, or when the person does not verify, it shows `kit.confirm.step_up_required`;
@@ -447,6 +469,7 @@ its dialog has closed (the panel is inert while a modal is open).
 | `onSignedOut()` | none | Every session, this one included, was ended. |
 | `onChanged(state)` | none | A factor was added or removed, or codes were replaced; the state after it. |
 | `sessions` | `true` | Show the sessions section. |
+| `primaryProof` | `false` | Tasselli 0.32 and later: ask for the password before an enrollment begins on a Primary session, so the completion raises the session to MultiFactor (see above) (0.4.0, unreleased). |
 | `formatInstant` | the provider's | Formats the instants of the session list. |
 | `headingLevel` | `2` | Level of the section headings (2 to 5). |
 | `recoveryCodesFilename` | `recovery-codes.txt` (also for `''`) | Name of the text file the new recovery codes download as (0.4.0, unreleased). |
@@ -580,6 +603,7 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.auth.verify` | Verify | `AuthFlow`, `StepUpDialog`, `SecurityPanel` |
 | `kit.stepup.title` | Verify your identity | `StepUpDialog` |
 | `kit.stepup.description` | This action needs a recent verification. | `StepUpDialog` |
+| `kit.stepup.primary_description` | Enter your password so this session also counts the method you are adding, without signing in again. | `StepUpDialog` (a `primary` request) |
 | `kit.stepup.method_legend` | Verification method | `StepUpDialog` |
 | `kit.stepup.loading` | Checking how you can verify | `StepUpDialog` |
 | `kit.stepup.no_methods` | No verification method is available for this account. | `StepUpDialog` |
