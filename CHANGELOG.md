@@ -3,29 +3,46 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
-## 0.3.4 (unreleased)
+## 0.4.0 (unreleased)
 
-- `@tasselli/sveltekit-ui`: `SecurityPanel` downloads the new recovery codes as a text file next to Copy: a header
-  (the product's `appName`, the `account` when given, when the codes were generated, that each works once), then one
-  code per line. The file name is `recoveryCodesFilename` (default `recovery-codes.txt`). The file is built in the
-  browser on the press and its object URL is revoked right after the download starts, or when the panel goes. The
-  key and address of an authenticator enrollment keep only Copy.
-- `@tasselli/sveltekit-ui`: `SecurityPanel` shows a 32 character recovery code in groups of four split by a space, one
-  code per line; a narrow screen or large text breaks a code only between groups. Copy and the download carry that
-  form; Tasselli strips the spaces when the code is used. A code of another shape is shown as it came.
+### Breaking changes
+
 - `@tasselli/sveltekit-bff`: calls of one browser no longer queue behind each other for their whole run. A GET or HEAD
   request of a browser with a stored context opens it without the per-browser lock, so the parallel loads of a page
   send their backend calls side by side (seven reads of 150 ms took 1.06 s, now one round trip). The lock is taken
-  for binding and refresh, which stay single-flight (a call that waited uses the credentials the first stored), for
-  storing a changed context, merged with what other calls stored meanwhile (backend cookies per cookie, the stored
-  one winning when both changed it), and for a checkpoint. Ceremonies, requests that are not GET or HEAD, a new
-  browser and an unreadable record still hold it for the whole call. Two parallel GET calls that change the same
-  field to different values now answer 409 `Bff.ContextConflict` to the later write, where they used to run in turn;
-  write such state from a form action. See
-  [Parallel calls of one browser](docs/content/session.md#parallel-calls-of-one-browser).
-- `@tasselli/sveltekit-bff`: one request reads the authentication state once per backend credentials: the hook and
-  the loads of a render share the answer, also after a refresh or a sign-in renewed the credentials, until the request
-  sends another backend write.
+  for binding and refresh, which stay single-flight (a call that waited uses the credentials the first stored, and a
+  refused refresh token is dropped before any waiting call could send it again), for storing a changed context,
+  merged with what other calls stored meanwhile (backend cookies per cookie, the stored one winning when both changed
+  it), and for a checkpoint. Ceremonies, requests that are not GET or HEAD, a new browser and an unreadable record
+  still hold it for the whole call. See
+  [Parallel calls of one browser](docs/content/session.md#parallel-calls-of-one-browser). Two new 409
+  `Bff.ContextConflict` answers follow, where the calls used to run in turn:
+  - two parallel GET or HEAD calls of one browser that change the same context field (a member of the product state
+    included) to different values: the later write is refused;
+  - a GET or HEAD call that changed the context after its record expired, or was rotated or removed by another
+    request (a sign-in or sign-out in another tab) while it ran: nothing is written under the old id.
+
+  **Migration:** nothing to do for loads that only read, or that write fields no parallel load writes. Move product
+  state that several loads of one page write to different values into a form action or a POST endpoint, which still
+  run one after the other, or give each load a field of its own. A product that already handles 409
+  `Bff.ContextConflict` from another process handles the new cases the same way (reload the page).
+
+### @tasselli/sveltekit-bff
+
+- One request reads the authentication state once per backend credentials: the hook and the loads of a render share
+  the answer, also after a refresh or a sign-in renewed the credentials, until the request sends another backend
+  write.
+
+### @tasselli/sveltekit-ui
+
+- `SecurityPanel` downloads the new recovery codes as a text file next to Copy: a header (the product's `appName`, the
+  `account` when given, when the codes were generated, that each works once), then one code per line. The file name
+  is `recoveryCodesFilename` (default `recovery-codes.txt`). The file is built in the browser on the press and its
+  object URL is revoked right after the download starts, or when the panel goes. The key and address of an
+  authenticator enrollment keep only Copy.
+- `SecurityPanel` shows a 32 character recovery code in groups of four split by a space, one code per line; a narrow
+  screen or large text breaks a code only between groups. Copy and the download carry that form; Tasselli strips the
+  spaces when the code is used. A code of another shape is shown as it came.
 
 ## 0.3.3 (2026-12-02)
 
