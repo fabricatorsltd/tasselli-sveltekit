@@ -305,6 +305,22 @@ function mergeValue(base: unknown, ours: unknown, theirs: unknown, claim: boolea
   throw conflict();
 }
 
+// Puts `source` into `target`, keeping every object and array `target` holds where `source` has one of the same kind,
+// so a reference the running action holds (`context.product`, a flow) sees the merged value instead of going stale.
+function settle(target: unknown, source: unknown): unknown {
+  if (Array.isArray(target) && Array.isArray(source)) {
+    const items = source.map((item, index) => settle(target[index], item));
+    target.splice(0, target.length, ...items);
+    return target;
+  }
+  if (isPlain(target) && isPlain(source)) {
+    for (const key of Object.keys(target)) if (!(key in source)) delete target[key];
+    for (const [key, value] of Object.entries(source)) target[key] = settle(target[key], value);
+    return target;
+  }
+  return source;
+}
+
 // Per cookie name: a cookie only this call changed (set, replaced or deleted by an answer it received) is applied; a
 // cookie both changed keeps the stored one, which a locked exchange wrote after this call's credentials were read.
 function mergeJar(base: unknown, ours: unknown, theirs: unknown): Record<string, BackendCookie> {
@@ -484,15 +500,17 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     if (!state.moved && (stored?.version ?? null) === state.version) return;
     const theirs = await load(event, state.id, stored);
     if (!theirs.stored || theirs.discarded) throw conflict();
-    // Both sides drop what lapsed, so an expiry is never taken for a change.
+    // Every side drops what lapsed, so an expiry is never taken for a change.
     const base = JSON.parse(state.snapshot) as KitContext<Product>;
     expire(base);
+    expire(context);
     const stale = JSON.stringify(theirs.context);
     expire(theirs.context);
     const merged = mergeRecord(base as unknown as Record<string, unknown>, recordOf(context) as unknown as Record<string, unknown>, theirs.context as unknown as Record<string, unknown>, claim);
+    // Merged into the live objects: the action may hold `context.product` or a flow across a session call.
     const rotation = context.rotation;
-    for (const key of Object.keys(context)) delete (context as unknown as Record<string, unknown>)[key];
-    Object.assign(context, merged, rotation === undefined ? {} : { rotation });
+    settle(context, merged);
+    if (rotation !== undefined) context.rotation = rotation;
     state.version = theirs.version;
     state.snapshot = stale;
     state.stored = true;

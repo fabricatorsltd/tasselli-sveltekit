@@ -106,7 +106,7 @@ reads of 150 ms take one round trip, not seven. The lock is taken only for what 
 
 | Taken by | Why |
 | --- | --- |
-| Binding (`ensureBinding`) and refresh | Single-flight per browser. A call that waited finds the binding or the renewed credentials the first one stored and uses them; it never sends a second refresh, which Tasselli would answer by revoking the session outside its retry window |
+| Binding (`ensureBinding`) and refresh | Single-flight per browser. A call that waited finds the binding or the renewed credentials the first one stored and uses them; it never sends a second refresh, which Tasselli would answer by revoking the session outside its retry window. A refresh token Tasselli refused is dropped before the lock is released, so a waiting call answers 401 `Bff.SessionExpired` without sending it; one whose answer was lost keeps its request id, which the waiting call sends again |
 | Storing a context that changed | The record is merged with what other calls stored since it was read, then written under its version |
 | A `checkpoint` | Stored before the upstream call it protects, as a claim (below) |
 | Every ceremony (`operation`, `getState`, `cancel`, `navigate`, `oidcCallback`), every request that is not GET or HEAD (form actions, POST endpoints), a new browser (its first cookie and record) and an unreadable record | Held for the whole call, so these run one after the other as before: a flow, an OIDC outcome or a receipt is found by one request only, and a rotation is followed by the calls that come after it |
@@ -119,7 +119,12 @@ that side, and plain objects (the product state, a flow) merge member by member.
   outcome under the lock, while a parallel read sent the credentials of the record it opened, so a stored change it
   did not see answers a later exchange than the one its own answer came from. The order of the exchanges is known from
   the lock; expiry dates do not encode it, so they decide nothing. `bindingId` and the backend CSRF token follow the
-  same rule.
+  same rule. This holds for the cookies Tasselli issues, which only the binding, a grant, a sign-out, the context
+  cookie and an OIDC flow set or clear. A product backend that slides a cookie on its GET answers (a new value on
+  every read) breaks it: when two parallel reads both bring a new value, the one stored first is kept and the later
+  is dropped. That is harmless while every value the backend issued stays valid until it expires; a backend that
+  invalidates the previous value on each answer needs its reads in a request that is not GET (one after the other),
+  or a cookie it does not rotate on reads.
 - Any other field changed to the same value merges; changed to different values, the later write answers 409
   `Bff.ContextConflict`, as a write that loses to another process does. Keep product state a GET load writes to fields
   of its own, or write it from a form action.

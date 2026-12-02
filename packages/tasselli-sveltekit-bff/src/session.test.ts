@@ -1664,3 +1664,150 @@ test('after a sign-in the state is read once for the new session; a lost sign-in
   });
   assert.deepEqual(calls().slice(3).filter((call) => call === 'GET /auth/identity/state'), ['GET /auth/identity/state', 'GET /auth/identity/state'], 'after a lost write every read asks again');
 });
+
+const held = () => {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let arrive!: () => void;
+  const arrived = new Promise<void>((resolve) => (arrive = resolve));
+  return { release, released, arrive, arrived };
+};
+
+test('a refused refresh with calls waiting for it: one refresh is sent, every call answers 401 and the token is gone', async () => {
+  const gate = held();
+  const { session, layer, run, loads, calls, unauthorized } = parallelSetup({
+    'POST /auth/session/browser/refresh': [
+      async () => {
+        gate.arrive();
+        await gate.released;
+        return tasselliSessionErrorResponse('Authentication.InvalidSession');
+      },
+    ],
+  });
+  await run(async (context) => signedInJar(context, Date.now() - 1));
+  const answers = loads(3).loads.map((load) => layer.withContext(load, (context) => session.authenticatedUpstream(load, context, '/orders')).catch((error: unknown) => error));
+  await gate.arrived;
+  await pause(10);
+  gate.release();
+  const errors = (await Promise.all(answers)) as AppError[];
+  assert.deepEqual(errors.map((error) => [error.code, error.status]), Array.from({ length: 3 }, () => ['Bff.SessionExpired', 401]));
+  assert.deepEqual(calls(), ['POST /auth/session/browser/refresh'], 'the refused token is never sent again');
+  assert.strictEqual(unauthorized.length, 1, 'the call that was refused ends the session');
+  await run(async (context) => {
+    assert.notProperty(context.cookies, `${prefix}refresh`);
+    assert.isUndefined(context.refreshRetry);
+  });
+});
+
+test('a lost refresh answer with a call waiting for it: the waiting call sends the same request id', async () => {
+  const gate = held();
+  const { session, layer, run, loads, requests, calls } = parallelSetup({
+    'POST /auth/session/browser/refresh': [
+      async () => {
+        gate.arrive();
+        await gate.released;
+        throw new TypeError('connection reset');
+      },
+      tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies({ access: 'a2', client: 'binding-1' }) }),
+    ],
+    'GET /orders': [tasselliSessionResponse({ n: 1 })],
+  });
+  await run(async (context) => signedInJar(context, Date.now() - 1));
+  const [first, second] = loads(2).loads.map((load) => layer.withContext(load, (context) => session.authenticatedUpstream(load, context, '/orders')).catch((error: unknown) => error));
+  await gate.arrived;
+  gate.release();
+  assert.strictEqual(((await first) as AppError).code, 'Bff.BackendUnavailable');
+  assert.deepEqual(((await second) as { data: unknown }).data, { n: 1 });
+  assert.deepEqual(calls(), ['POST /auth/session/browser/refresh', 'POST /auth/session/browser/refresh', 'GET /orders']);
+  const [lost, resent] = await Promise.all(requests.slice(0, 2).map((request) => request.json() as Promise<{ requestId: string }>));
+  assert.strictEqual(resent!.requestId, lost!.requestId);
+});
+
+test('a reference the action holds across a session call that took in what another call stored stays live', async () => {
+  const gate = held();
+  const { session, layer, run, loads } = parallelSetup({
+    'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies({ access: 'a2', client: 'binding-1' }) })],
+    'GET /orders': [tasselliSessionResponse({})],
+  });
+  await run(async (context) => signedInJar(context, Date.now() - 1));
+  const [mine, other] = loads(2).loads;
+  const holding = layer.withContext(mine!, async (context) => {
+    const product = context.product;
+    const drafts = context.product.mine;
+    await gate.released;
+    // The refresh takes in the other call's draft under the lock.
+    await session.authenticatedUpstream(mine!, context, '/orders');
+    product.theme = 'held';
+    drafts.push({ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 'mine' });
+  });
+  await layer.withContext(other!, async (context) => void context.product.mine.push({ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 'other' }));
+  gate.release();
+  await holding;
+  await run(async (context) => assert.deepEqual(context.product, { mine: [{ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 'other' }, { userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 'mine' }], theme: 'held' }));
+});
+
+test('an access cookie that lapses while the call waits for the lock is still refreshed, once', async () => {
+  const gate = held();
+  const { session, layer, run, loads, calls, requests } = parallelSetup({
+    'GET /auth/session/browser/context': [
+      async () => {
+        gate.arrive();
+        await gate.released;
+        return contextAnswer('csrf-2');
+      },
+    ],
+    'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies({ access: 'a2', client: 'binding-1' }) })],
+    'GET /orders': [tasselliSessionResponse({ n: 1 })],
+  });
+  await run(async (context) => signedInJar(context, Date.now() + 40));
+  const [binder, reader] = loads(2).loads;
+  // The first call binds again and holds the lock while its answer is out.
+  const binding = layer.withContext(binder!, async (context) => {
+    delete context.backendCsrf;
+    await session.ensureBinding(binder!, context);
+  });
+  await gate.arrived;
+  const read = layer.withContext(reader!, (context) => session.authenticatedUpstream(reader!, context, '/orders'));
+  await pause(60);
+  gate.release();
+  await binding;
+  assert.deepEqual((await read).data, { n: 1 });
+  assert.deepEqual(calls(), ['GET /auth/session/browser/context', 'POST /auth/session/browser/refresh', 'GET /orders']);
+  assert.include(requests[2]!.headers.get('cookie')!, `${prefix}access=a2`);
+});
+
+test('a proof held under a binding that a parallel call replaced is never sent: the spend answers 409', async () => {
+  const gate = held();
+  const { session, layer, run, loads, calls } = parallelSetup({
+    'GET /orders': [
+      async () => {
+        await gate.released;
+        return tasselliSessionResponse({}, { cookies: [client('binding-2')] });
+      },
+    ],
+    'POST /orders': [tasselliSessionResponse({})],
+  });
+  let binding: string | null | undefined;
+  await run(async (context, event) => {
+    signedInJar(context);
+    binding = session.strategy.binding?.(event, context);
+    context.stepUp = { token: 'proof-1', expiresAt: Date.now() + 60_000, binding };
+  });
+  const [rebinding, spending] = loads(2).loads;
+  const replaced = layer.withContext(rebinding!, (context) => session.call(rebinding!, context, '/orders'));
+  const spend = layer.withContext(spending!, async (context) => {
+    await replaced;
+    // As /elevation spends a held proof: marked used and stored before the send.
+    context.stepUp!.used = true;
+    await layer.checkpoint(spending!, context);
+    return session.upstream(spending!, context, '/orders', { method: 'POST', body: {}, proof: { value: 'proof-1', header: 'X-Tasselli-Step-Up', binding: context.stepUp!.binding ?? null } });
+  });
+  gate.release();
+  const error = await rejected(spend);
+  assert.deepEqual([error.code, error.status], ['Bff.ContextConflict', 409]);
+  assert.deepEqual(calls(), ['GET /orders'], 'the proof never left');
+  await run(async (context) => {
+    assert.isUndefined(context.stepUp, 'the binding change dropped the proof');
+    assert.strictEqual(context.cookies[`${prefix}client`]?.value, 'binding-2');
+  });
+});

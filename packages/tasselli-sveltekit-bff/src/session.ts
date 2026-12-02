@@ -143,8 +143,9 @@ const reservedNames = new Set(['__proto__', 'constructor', 'prototype']);
 const cookieName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,1024}$/;
 
 const maxCookies = 40;
-// Only the sealed strategy identifies its access cookie for lapse replay.
+// Only the sealed strategy identifies its access cookie for lapse replay, and its refresh cookie for single-flight.
 const accessCookieName = Symbol('accessCookieName');
+const refreshCookieName = Symbol('refreshCookieName');
 const prefixPattern = /^__Host-[A-Za-z0-9_.]{1,40}-$/;
 const pathPattern = /^\/(?:[A-Za-z0-9._~-]+\/?)*$/;
 // RFC 6265 cookie-octet: no whitespace, double quote, comma, semicolon or backslash.
@@ -235,6 +236,7 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
 
   return Object.freeze({
     [accessCookieName]: names.access,
+    [refreshCookieName]: names.refresh,
     paths,
     routes: Object.freeze(routes),
     requestHeaders(_event: RequestEvent, context: KitContext<unknown>, path: string) {
@@ -695,6 +697,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   const { layer } = options;
   const strategy = options.session ?? sealedContext();
   const accessCookie = (strategy as SessionStrategy & { [accessCookieName]?: string })[accessCookieName];
+  const refreshCookie = (strategy as SessionStrategy & { [refreshCookieName]?: string })[refreshCookieName];
   const csrf = options.csrf ?? tasselliSession();
   const transport = createTransport({ ...options.transport, routes: [...options.transport.routes, ...strategy.routes] });
   const paths = strategy.paths;
@@ -704,8 +707,14 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   const lock = contextLocks.get(layer);
   const exclusive = <T>(event: RequestEvent, context: KitContext<Product>, section: () => Promise<T>): Promise<T> =>
     lock ? lock.exclusive(event, context as KitContext<unknown>, section) : section();
-  // The backend credentials a refresh would send: when another call changed them, it refreshed (or signed in or out).
-  const credentials = (event: RequestEvent, context: KitContext<Product>) => new Headers(strategy.requestHeaders(event, context, paths.refresh)).get('cookie') ?? '';
+  // Every header the strategy sends to `path`, in one string: what a call to it carries for this session.
+  const requestKey = (event: RequestEvent, context: KitContext<Product>, path: string) =>
+    JSON.stringify([...new Headers(strategy.requestHeaders(event, context, path))].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  // The credential a refresh spends: when another call changed it, that call refreshed (or signed in or out). For the
+  // sealed strategy the refresh cookie's value, whatever its expiry, so an access cookie lapsing while the call waits
+  // is never taken for a refresh; for another strategy every header it sends to the refresh path.
+  const credentials = (event: RequestEvent, context: KitContext<Product>) =>
+    refreshCookie ? (context.cookies[refreshCookie]?.value ?? '') : requestKey(event, context, paths.refresh);
 
   // The state reads of one request (per `event.cookies`, shared by the hook and the parallel loads of a render): one
   // answer per credentials until the request sends a write. After a write every read goes to the backend: a write
@@ -822,7 +831,17 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       await ensureBinding(event, context);
       context.refreshRetry ??= randomToken();
       await layer.checkpoint(event, context);
-      const result = await upstream<{ session?: { id?: unknown; userId?: unknown } }>(event, context, paths.refresh, { method: 'POST', body: { requestId: context.refreshRetry }, forwardUserAgent: true });
+      let result: UpstreamResult<{ session?: { id?: unknown; userId?: unknown } }>;
+      try {
+        result = await upstream(event, context, paths.refresh, { method: 'POST', body: { requestId: context.refreshRetry }, forwardUserAgent: true });
+      } catch (error) {
+        // A refused refresh token is dropped before the lock is released, so a call waiting for it never sends it again.
+        if (refreshRefused(error)) {
+          strategy.forget(event, context, 'credentials');
+          delete context.refreshRetry;
+        }
+        throw error;
+      }
       // The session already renewed: a missing token is only dropped, so the next call binds again.
       csrf.adopt(context, result.data, { required: false });
       delete context.refreshRetry;
@@ -839,13 +858,18 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   }
 
   async function renew(event: RequestEvent, context: KitContext<Product>) {
+    let grant: Awaited<ReturnType<typeof refresh>>;
     try {
-      return await refresh(event, context);
+      grant = await refresh(event, context);
     } catch (error) {
       if (!refreshRefused(error)) throw error;
       await sessionExpired(event, context);
       throw new AppError('Bff.SessionExpired', 401);
     }
+    // Another call of this browser ended the session while this one waited (a refused refresh, a sign-out); that call
+    // ran the hooks, this one only answers.
+    if (grant === undefined && !strategy.inspect(event, context).refreshable) throw new AppError('Bff.SessionExpired', 401);
+    return grant;
   }
 
   async function authenticatedUpstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: SessionRequestOptions & ElevationRetry & ElevationReplayGuard & ElevationRecovery = {}): Promise<UpstreamResult<T>> {
@@ -854,8 +878,8 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     let renewed = false;
     const facts = strategy.inspect(event, context);
     if (facts.refreshable && (facts.accessExpiresAt === null || facts.accessExpiresAt <= Date.now() + 30_000)) {
-      await renew(event, context);
-      renewed = true;
+      // A refresh another call made while this one waited counts as none: a lapse after it still renews once.
+      renewed = (await renew(event, context)) !== undefined;
     }
     try {
       return await upstream<T>(event, context, path, send);
@@ -1097,7 +1121,8 @@ export function createSession<Product = null, State = unknown>(options: SessionO
         if (!sessionLapsed(error)) throw error;
         if (strategy.inspect(event, context).refreshable && !context.loginRetry && context.pending?.kind !== 'second-factor') {
           try {
-            await refresh(event, context);
+            // Another call ended the session while this one waited: the hooks ran there.
+            if ((await refresh(event, context)) === undefined && !strategy.inspect(event, context).refreshable) return { status: 'anonymous', sessionError: 'expired-or-revoked' };
           } catch (refreshError) {
             if (!refreshRefused(refreshError)) throw refreshError;
             await sessionExpired(event, context);
@@ -1125,7 +1150,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   async function stateValue(event: RequestEvent, context: KitContext<Product>): Promise<unknown> {
     const reads = readsOf(event);
     if (reads.wrote) return envelopeValue((await upstream(event, context, paths.state)).data);
-    const key = new Headers(strategy.requestHeaders(event, context, paths.state)).get('cookie') ?? '';
+    const key = requestKey(event, context, paths.state);
     const pending = reads.reads.get(key);
     if (pending) {
       const shared = await pending;
