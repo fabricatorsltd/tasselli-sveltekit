@@ -66,6 +66,7 @@ message.
 | `title`, `description` | catalog | Replace `kit.stepup.title` and `kit.stepup.description`. |
 | `register` | `true` | Register as the provider's step-up handler. |
 | `onVerified()`, `onCancel()` | none | After a verification (before it closes); when it closed without one. |
+| `passwordSuffix(control)` | none | Snippet after the password input, for example a show/hide button. `control` is a `PasswordSuffixControl`: `{ name, visible, toggle(), setVisible(visible) }`, `name` being `password`. The input is `type="text"` while `visible`, and hidden again after a refused password and each time the dialog opens or closes. Without it the field is unchanged. Unreleased. |
 | `class` | none | On the dialog. |
 
 Methods: `run()` opens the dialog and answers `true` after a verification, `false` after it closed without one;
@@ -159,6 +160,7 @@ History API call; the call keeps `history.state`, so the router's data stays int
 | `onSignedIn(state)` | none | Called once the state is `authenticated`; the product navigates. |
 | `onAccountNotLinked(params)` | none | Called with `{ registration, registrationExpiresAt }` of `Authentication.AccountNotLinked`. The handle is a credential for the sign-up route: pass it in navigation state, not in the URL (a URL reaches logs and referrers). |
 | `header`, `footer`, `providerRow` | none | Snippets: `header(context)` and `footer(context)` get `{ screen, title, busy }`; `providerRow({ provider, label, start, disabled })` replaces one provider's button. |
+| `passwordSuffix(control)` | none | Snippet after each password input (the sign-in password and the reset's new password), for example a show/hide button. `control` is a `PasswordSuffixControl`: `{ name, visible, toggle(), setVisible(visible) }`, `name` being `password` or `newPassword`; each field keeps its own state. The input is `type="text"` while `visible`, `autocomplete` is unchanged, and it is hidden again when the attempt clears it or the screen changes. The Kit adds no style and no label: the product's button names itself (for example `aria-pressed` and "Show password"). Without it the fields are unchanged. Unreleased. |
 
 Behavior worth knowing:
 

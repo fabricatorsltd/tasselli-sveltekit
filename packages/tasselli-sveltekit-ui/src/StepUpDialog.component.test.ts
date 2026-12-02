@@ -1,3 +1,4 @@
+import { createRawSnippet } from 'svelte';
 import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -227,6 +228,54 @@ describe('StepUpDialog', () => {
     await user.type(await screen.findByLabelText(/^Password/), 'two{Enter}');
     expect(await Promise.all(results)).toEqual([true, true]);
     expect(client.calls.map((call) => call.body)).toEqual([{ password: 'one' }, { password: 'two' }]);
+  });
+});
+
+describe('StepUpDialog: password suffix', () => {
+  type Control = { name: string; visible: boolean; toggle: () => void; setVisible: (visible: boolean) => void };
+  // A show/hide button of the product's: each click records what the control said, then toggles it.
+  function eye(seen: Array<{ name: string; visible: boolean }>) {
+    return createRawSnippet<[Control]>((control) => ({
+      render: () => `<button type="button" data-testid="eye">Show</button>`,
+      setup: (element) => {
+        element.addEventListener('click', () => {
+          seen.push({ name: control().name, visible: control().visible });
+          control().toggle();
+        });
+      },
+    }));
+  }
+
+  it('renders the snippet after the password and switches the input type when it toggles', async () => {
+    const seen: Array<{ name: string; visible: boolean }> = [];
+    const client = fakeClient({ '/reauthentication/password': () => Promise.reject(failure('Authentication.InvalidProof')) }, password);
+    render(StepUpHost, { props: { config: { client }, open: true, dialog: { passwordSuffix: eye(seen) as never } } });
+    const user = userEvent.setup();
+    const field = (await screen.findByLabelText(/^Password/)) as HTMLInputElement;
+    expect(field.autocomplete).toBe('current-password');
+    expect(field.closest('.kit-field__control')?.querySelector('[data-testid="eye"]')).toBeTruthy();
+    await user.click(screen.getByTestId('eye'));
+    expect(field.type).toBe('text');
+    await user.click(screen.getByTestId('eye'));
+    expect(field.type).toBe('password');
+    expect(seen).toEqual([
+      { name: 'password', visible: false },
+      { name: 'password', visible: true },
+    ]);
+    // A refused password is cleared, and hidden again.
+    await user.click(screen.getByTestId('eye'));
+    await user.type(field, 'wrong');
+    await user.click(screen.getByRole('button', { name: 'Verify' }));
+    await waitFor(() => expect(alert().textContent).toContain('That code was not accepted'));
+    expect(field.value).toBe('');
+    expect(field.type).toBe('password');
+  });
+
+  it('renders the password field as before without the snippet', async () => {
+    render(StepUpHost, { props: { config: { client: fakeClient({}, password) }, open: true } });
+    const field = (await screen.findByLabelText(/^Password/)) as HTMLInputElement;
+    expect(field.type).toBe('password');
+    expect([...field.closest('.kit-field__control')!.children]).toEqual([field]);
   });
 });
 

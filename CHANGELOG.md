@@ -3,6 +3,13 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## 0.3.2 (unreleased)
+
+- `@tasselli/sveltekit-ui`: `AuthFlow` and `StepUpDialog` take a `passwordSuffix` snippet, rendered after each
+  password input they draw, with a `PasswordSuffixControl` (`{ name, visible, toggle(), setVisible(visible) }`). The
+  component keeps the visibility per field, shows the input as text while it is visible and hides it again when the
+  password is cleared. Without the snippet nothing changes; the Kit adds no style for it.
+
 ## 0.3.1 (2026-12-01)
 
 - `@tasselli/sveltekit-ui`: `serializeCredential` (and so `createPasskey` and `getPasskey`) adds

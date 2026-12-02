@@ -335,8 +335,8 @@ is always in the page and in the accessibility tree, `aria-live="polite"`: while
 no room (never `display: none`), so an error that appears is a change of its text and is announced. `aria-invalid` is
 set while the error exists. `required` sets the native attribute and
 adds a decorative `*`. Other native input attributes pass through (`autocomplete`, `inputmode`, `maxlength`,
-`pattern`, `disabled`, handlers). `suffix` is a snippet after the input (a reveal button for a password). `class` is on
-the root.
+`pattern`, `disabled`, handlers). `suffix` is a snippet after the input (a reveal button for a password; `AuthFlow`
+and `StepUpDialog` take `passwordSuffix` for theirs). `class` is on the root.
 
 ## Select
 
@@ -429,7 +429,8 @@ in the dialog itself (a `Notice`, or the `ConfirmDialog` error line), or raise t
 
 Every component accepts `class` on its root. The parts a product changes are snippets: `Dialog` (`children`, `footer`,
 `header`), `ConfirmDialog` (`trigger`, `children`), `Field` (`suffix`), `DataTable` (`cell`, `empty`), `Notice`
-(`children`, `actions`). Types are exported from each component's module:
+(`children`, `actions`), and the password fields of `AuthFlow` and `StepUpDialog` (`passwordSuffix`, unreleased).
+Types are exported from each component's module:
 `import type { DataColumn } from '@tasselli/sveltekit-ui/DataTable.svelte'`,
 `import type { ConfirmDialogProps } from '@tasselli/sveltekit-ui/ConfirmDialog.svelte'`.
 

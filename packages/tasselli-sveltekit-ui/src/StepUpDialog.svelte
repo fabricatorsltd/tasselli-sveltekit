@@ -16,7 +16,7 @@
   // The verification a write asks for: a password, a passkey or an authenticator code, as the authentication state
   // allows. The BFF holds the proof; this dialog only learns that the verification worked. Mounted inside a
   // `UiProvider` it registers as the provider's step-up handler, so a ConfirmDialog refused for a step-up opens it.
-  let { client, open = $bindable(false), title, description, register = true, onVerified, onCancel, class: className }: StepUpDialogProps = $props();
+  let { client, open = $bindable(false), title, description, register = true, onVerified, onCancel, passwordSuffix, class: className }: StepUpDialogProps = $props();
 
   const ui = getUiContext();
   const id = $props.id();
@@ -26,6 +26,8 @@
   let methods = $state<StepUpMethod[]>([]);
   let method = $state('');
   let password = $state('');
+  // The password shows as text: only a product's `passwordSuffix` turns it on.
+  let visible = $state(false);
   let code = $state('');
   let pending = $state(false);
   let failure = $state<{ error: unknown } | undefined>();
@@ -80,6 +82,7 @@
     verified = false;
     failure = undefined;
     password = '';
+    visible = false;
     code = '';
     pending = false;
     missing = false;
@@ -149,7 +152,10 @@
       }
     } catch (error) {
       failure = { error };
-      if (method === 'password') password = '';
+      if (method === 'password') {
+        password = '';
+        visible = false;
+      }
       // A step that expired is over: the person chooses again.
       if (phase === 'code' && isExpiredFlow(error)) {
         phase = 'choose';
@@ -164,6 +170,7 @@
     const ok = verified;
     verified = false;
     password = '';
+    visible = false;
     code = '';
     const settle = waiting;
     waiting = undefined;
@@ -171,6 +178,8 @@
     settle?.(ok);
   }
 </script>
+
+{#snippet passwordReveal()}{@render passwordSuffix?.({ name: 'password', visible, toggle: () => (visible = !visible), setVisible: (value: boolean) => (visible = value) })}{/snippet}
 
 <Dialog bind:open title={title ?? ui.t('kit.stepup.title')} description={description ?? ui.t('kit.stepup.description')} describedby="{id}-error" dismissible={!pending} closeButton={!pending} onclose={closed} class={className}>
   <div bind:this={body}>
@@ -186,7 +195,7 @@
             <Choice legend={ui.t('kit.stepup.method_legend')} options={methods.map((value) => ({ value, label: labels[value] }))} bind:value={method} locked={pending} />
           {/if}
           {#if method === 'password'}
-            <Field label={ui.t('kit.auth.password')} name="{id}-password" type="password" bind:value={password} autocomplete="current-password" error={missing ? ui.t('kit.error.required') : undefined} data-kit-initial />
+            <Field label={ui.t('kit.auth.password')} name="{id}-password" type={passwordSuffix && visible ? 'text' : 'password'} bind:value={password} autocomplete="current-password" error={missing ? ui.t('kit.error.required') : undefined} suffix={passwordSuffix ? passwordReveal : undefined} data-kit-initial />
           {:else if method === 'passkey'}
             <p class="kit-stepup__hint">{ui.t('kit.stepup.passkey_hint')}</p>
           {:else if method === 'totp'}

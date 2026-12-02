@@ -32,6 +32,7 @@
     onAccountNotLinked,
     header,
     providerRow,
+    passwordSuffix,
     footer,
     class: className,
   }: AuthFlowProps = $props();
@@ -54,6 +55,8 @@
   let password = $state('');
   let code = $state('');
   let newPassword = $state('');
+  // Which password fields show their value as text: only a product's `passwordSuffix` turns one on.
+  let visible = $state<Record<string, boolean>>({});
   let picked = $state('');
   let expired = $state(false);
   let sent = $state(false);
@@ -154,6 +157,7 @@
     code = '';
     password = '';
     newPassword = '';
+    visible = {};
   }
 
   async function refresh() {
@@ -194,6 +198,8 @@
   }
   const required = (name: string) => (missing[name] ? ui.t('kit.error.required') : undefined);
   const cause = (name: string) => (failure && blamed.includes(name) ? `${id}-error` : undefined);
+  const reveal = (name: string) => ({ name, visible: visible[name] === true, toggle: () => (visible[name] = !visible[name]), setVisible: (value: boolean) => (visible[name] = value) });
+  const passwordType = (name: string) => (passwordSuffix && visible[name] ? 'text' : 'password');
 
   async function signIn(event: SubmitEvent) {
     event.preventDefault();
@@ -204,6 +210,7 @@
           applied(await api!.operation('/login/password', { login, password }));
         } finally {
           password = '';
+          visible.password = false;
         }
       },
       { fields: ['login', 'password'] },
@@ -326,6 +333,7 @@
           throw error;
         } finally {
           newPassword = '';
+          visible.newPassword = false;
         }
       },
       { fields: ['token', 'newPassword'] },
@@ -367,6 +375,9 @@
 
   const Heading = $derived(`h${headingLevel}` as 'h1');
 </script>
+
+{#snippet passwordReveal()}{@render passwordSuffix?.(reveal('password'))}{/snippet}
+{#snippet newPasswordReveal()}{@render passwordSuffix?.(reveal('newPassword'))}{/snippet}
 
 <!-- A page restored from the back/forward cache comes back with its controls locked: the leave did not happen. -->
 <svelte:window onpageshow={(event) => event.persisted && (leaving = false)} />
@@ -410,7 +421,7 @@
   {:else if screen === 'login'}
     <form class="kit-auth__form" onsubmit={signIn}>
       <Field label={ui.t('kit.auth.login')} name="{id}-login" bind:value={login} autocomplete="username" maxlength={254} error={required('login')} aria-describedby={cause('login')} />
-      <Field label={ui.t('kit.auth.password')} name="{id}-password" type="password" bind:value={password} autocomplete="current-password" error={required('password')} aria-describedby={cause('password')} />
+      <Field label={ui.t('kit.auth.password')} name="{id}-password" type={passwordType('password')} bind:value={password} autocomplete="current-password" error={required('password')} aria-describedby={cause('password')} suffix={passwordSuffix ? passwordReveal : undefined} />
       <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.auth.submit_login')}</Button>
     </form>
     {#if (passkeys && passkeysOk) || providers.length > 0}
@@ -474,13 +485,14 @@
         <Field
           label={ui.t('kit.auth.new_password')}
           name="{id}-new-password"
-          type="password"
+          type={passwordType('newPassword')}
           bind:value={newPassword}
           autocomplete="new-password"
           maxlength={rule?.max}
           hint={rule ? ui.t('kit.auth.password_rule', { min: rule.min, max: rule.max }) : undefined}
           error={required('newPassword')}
           aria-describedby={cause('newPassword')}
+          suffix={passwordSuffix ? newPasswordReveal : undefined}
         />
         <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.auth.complete_reset')}</Button>
       </form>

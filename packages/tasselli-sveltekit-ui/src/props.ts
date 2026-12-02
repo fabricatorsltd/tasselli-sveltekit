@@ -153,6 +153,8 @@ export interface StepUpDialogProps {
   onVerified?: () => void;
   /** Called when the dialog closed without a verification. */
   onCancel?: () => void;
+  /** Content after the password input, for example a show/hide button; the input shows as text while `visible`. */
+  passwordSuffix?: Snippet<[PasswordSuffixControl]>;
   class?: string;
 }
 
@@ -182,6 +184,17 @@ export interface AuthFlowProviderContext {
   /** Starts the provider's login: asks the BFF for the authorization address and goes there. */
   start: () => void;
   disabled: boolean;
+}
+
+/** What the `passwordSuffix` snippet of `AuthFlow` and `StepUpDialog` is given for each password field. */
+export interface PasswordSuffixControl {
+  /** The field: `password` (sign-in and step-up) or `newPassword` (password reset). */
+  name: string;
+  /** The password shows as text. */
+  visible: boolean;
+  /** Shows the password, or hides it again. */
+  toggle: () => void;
+  setVisible: (visible: boolean) => void;
 }
 
 export interface AuthFlowProps {
@@ -223,6 +236,8 @@ export interface AuthFlowProps {
   header?: Snippet<[AuthFlowContext]>;
   /** Replaces the button of one provider. */
   providerRow?: Snippet<[AuthFlowProviderContext]>;
+  /** Content after each password input, for example a show/hide button; the input shows as text while `visible`. */
+  passwordSuffix?: Snippet<[PasswordSuffixControl]>;
   /** Content below the screen, for example a link to sign up. */
   footer?: Snippet<[AuthFlowContext]>;
   class?: string;

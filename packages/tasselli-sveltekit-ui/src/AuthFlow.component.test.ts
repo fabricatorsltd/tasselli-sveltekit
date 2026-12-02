@@ -580,3 +580,70 @@ describe('AuthFlow: while a request runs', () => {
     await waitFor(() => expect(status()).toBe('You are signed in.'));
   });
 });
+
+describe('AuthFlow: password suffix', () => {
+  type Control = { name: string; visible: boolean; toggle: () => void; setVisible: (visible: boolean) => void };
+  // A show/hide button of the product's: each click records what the control said, then toggles it.
+  function eye(seen: Array<{ name: string; visible: boolean }>) {
+    return createRawSnippet<[Control]>((control) => ({
+      render: () => `<button type="button" data-testid="eye-${control().name}">Show</button>`,
+      setup: (element) => {
+        element.addEventListener('click', () => {
+          seen.push({ name: control().name, visible: control().visible });
+          control().toggle();
+        });
+      },
+    }));
+  }
+  const input = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
+
+  it('renders the snippet after the password and switches the input type when it toggles', async () => {
+    const seen: Array<{ name: string; visible: boolean }> = [];
+    const user = mount(fakeClient(), { passwordSuffix: eye(seen) as never });
+    expect(input('Password').type).toBe('password');
+    expect(input('Password').autocomplete).toBe('current-password');
+    expect(input('Password').closest('.kit-field__control')?.querySelector('[data-testid="eye-password"]')).toBeTruthy();
+    expect(screen.queryByTestId('eye-login')).toBeNull();
+    await user.click(screen.getByTestId('eye-password'));
+    expect(input('Password').type).toBe('text');
+    await user.click(screen.getByTestId('eye-password'));
+    expect(input('Password').type).toBe('password');
+    expect(seen).toEqual([
+      { name: 'password', visible: false },
+      { name: 'password', visible: true },
+    ]);
+  });
+
+  it('hides the password again once a sign-in attempt clears it', async () => {
+    const client = fakeClient({ '/login/password': () => Promise.reject(failure('Authentication.InvalidCredentials')) });
+    const user = mount(client, { passwordSuffix: eye([]) as never });
+    await user.type(screen.getByLabelText('Username or email'), 'ada');
+    await user.type(input('Password'), 'nope');
+    await user.click(screen.getByTestId('eye-password'));
+    expect(input('Password').type).toBe('text');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await waitFor(() => expect(alertText()).toContain('The sign-in details are not right'));
+    expect(input('Password').value).toBe('');
+    expect(input('Password').type).toBe('password');
+  });
+
+  it('gives the new password of the reset its own control, hidden after the attempt', async () => {
+    const seen: Array<{ name: string; visible: boolean }> = [];
+    const client = fakeClient({ '/password-reset/complete': () => Promise.reject(failure('Authentication.InvalidProof')) });
+    const user = mount(client, { passwordSuffix: eye(seen) as never }, { mode: 'reset-complete', token: 'abc' });
+    expect(input('New password').autocomplete).toBe('new-password');
+    await user.click(screen.getByTestId('eye-newPassword'));
+    expect(input('New password').type).toBe('text');
+    expect(seen).toEqual([{ name: 'newPassword', visible: false }]);
+    await user.type(input('New password'), 'a long phrase{Enter}');
+    await waitFor(() => expect(alertText()).toContain('That code was not accepted'));
+    expect(input('New password').type).toBe('password');
+  });
+
+  it('renders the password field as before without the snippet', () => {
+    mount(fakeClient());
+    const field = input('Password');
+    expect(field.type).toBe('password');
+    expect([...field.closest('.kit-field__control')!.children]).toEqual([field]);
+  });
+});
