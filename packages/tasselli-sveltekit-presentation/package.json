@@ -58,6 +58,11 @@
       "svelte": "./dist/scope.js",
       "default": "./dist/scope.js"
     },
+    "./realtime-client": {
+      "types": "./dist/realtime-client.d.ts",
+      "svelte": "./dist/realtime-client.js",
+      "default": "./dist/realtime-client.js"
+    },
     "./package.json": "./package.json"
   },
   "fabricators": {
@@ -68,7 +73,8 @@
       "./client": "workers-safe",
       "./accessibility": "workers-safe",
       "./prefs": "workers-safe",
-      "./scope": "workers-safe"
+      "./scope": "workers-safe",
+      "./realtime-client": "workers-safe"
     },
     "tasselli": {
       "presentation": ">=0.22.0 <0.31.0"

@@ -302,3 +302,25 @@ test('a call whose CSRF recovery finds another person is never sent under them',
   assert.deepEqual(calls, ['/api/state', '/api/notes/add', '/api/state'], 'no second write');
   assert.strictEqual(client.owner(), 'b');
 });
+
+test('prepareRealtime posts with the kept token, reads it again once after a CSRF refusal and checks the answer', async () => {
+  const csrfRefused = () => new Response('{"code":"Bff.CsrfRejected","status":403}', { status: 403, headers: { 'content-type': 'application/json' } });
+  const { calls, fetch } = recorder([
+    Response.json({ csrf: 'c1', status: 'anonymous' }),
+    csrfRefused(),
+    Response.json({ csrf: 'c2', status: 'anonymous' }),
+    Response.json({ expiresAt: 1_800_000_000_000 }),
+    Response.json({ expiresAt: null }),
+    Response.json({ expiresAt: 'soon' }),
+    new Response('{"code":"Bff.SessionExpired","status":401}', { status: 401, headers: { 'content-type': 'application/json' } }),
+  ]);
+  const client = createClient({ fetch });
+  assert.deepEqual(await client.prepareRealtime(), { expiresAt: 1_800_000_000_000 });
+  assert.deepEqual(calls.map((call) => call.url), ['/api/state', '/api/realtime/prepare', '/api/state', '/api/realtime/prepare']);
+  assert.strictEqual(new Headers(calls[3]!.init.headers).get('x-app-csrf'), 'c2');
+  assert.strictEqual(calls[3]!.init.body, '{}');
+  assert.deepEqual(await client.prepareRealtime({ verify: true }, '/bff/realtime'), { expiresAt: null });
+  assert.deepEqual([calls[4]!.url, calls[4]!.init.body], ['/bff/realtime', '{"verify":true}']);
+  assert.strictEqual((await rejected(client.prepareRealtime())).code, 'Bff.InvalidResponse');
+  assert.deepEqual([(await rejected(client.prepareRealtime())).status], [401]);
+});

@@ -1,0 +1,163 @@
+import { assert, test } from 'vitest';
+import { realtimeConnectionOptions, type RealtimeConnection, type RealtimeConnectionOptions, type RealtimeLocks, type RealtimePrepare } from './realtime-client.ts';
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// One lock manager shared by the tabs of a browser: callbacks of one name run one at a time.
+function browserLocks() {
+  let running = 0;
+  let most = 0;
+  let tail: Promise<unknown> = Promise.resolve();
+  const locks: RealtimeLocks = {
+    request(_name, callback) {
+      const run = tail.then(async () => {
+        running++;
+        most = Math.max(most, running);
+        try {
+          return await callback();
+        } finally {
+          running--;
+        }
+      });
+      tail = run.catch(() => undefined);
+      return run;
+    },
+  };
+  return { locks, most: () => most };
+}
+
+// A HubConnection in miniature: start runs the token factory, stop fires onclose as SignalR does.
+function connection(options: RealtimeConnectionOptions, init: { stop?: () => Promise<void> } = {}) {
+  const handlers = { close: [] as Array<(error?: Error) => void>, reconnecting: [] as Array<(error?: Error) => void>, reconnected: [] as Array<() => void> };
+  const calls: string[] = [];
+  const target: RealtimeConnection & { calls: string[]; reconnecting(error: Error): void; close(error?: Error): void } = {
+    calls,
+    async start() {
+      calls.push('start');
+      await options.accessTokenFactory();
+    },
+    stop() {
+      calls.push('stop');
+      if (init.stop) return init.stop();
+      for (const handler of handlers.close) handler();
+      return Promise.resolve();
+    },
+    onclose: (handler) => void handlers.close.push(handler),
+    onreconnecting: (handler) => void handlers.reconnecting.push(handler),
+    onreconnected: (handler) => void handlers.reconnected.push(handler),
+    reconnecting: (error) => handlers.reconnecting.forEach((handler) => handler(error)),
+    close: (error) => handlers.close.forEach((handler) => handler(error)),
+  };
+  options.attach(target);
+  return target;
+}
+
+function conflict() {
+  return Object.assign(new Error('Bff.ContextConflict'), { status: 409 });
+}
+
+test('the options: WebSockets only, no negotiate, an empty token, the same-origin hub URL', async () => {
+  const options = realtimeConnectionOptions('notices', { prepare: async () => ({ expiresAt: null }) });
+  assert.deepEqual([options.url, options.transport, options.skipNegotiation], ['/realtime/notices', 1, true]);
+  assert.strictEqual(await options.accessTokenFactory(), '', 'no access_token reaches the URL');
+  assert.throws(() => realtimeConnectionOptions('Notices', { prepare: async () => ({ expiresAt: null }) }), TypeError);
+});
+
+test('two tabs prepare one at a time through the browser lock', async () => {
+  const shared = browserLocks();
+  const sent: string[] = [];
+  const prepare: RealtimePrepare = async () => {
+    sent.push('prepare');
+    await sleep(20);
+    return { expiresAt: null };
+  };
+  const first = realtimeConnectionOptions('notices', { prepare, locks: shared.locks });
+  const second = realtimeConnectionOptions('notices', { prepare, locks: shared.locks });
+  await Promise.all([first.accessTokenFactory(), second.accessTokenFactory(), first.accessTokenFactory()]);
+  assert.strictEqual(sent.length, 3);
+  assert.strictEqual(shared.most(), 1, 'never two prepares at once');
+});
+
+test('a 409 is retried at most twice', async () => {
+  let failures = 2;
+  const recovering = realtimeConnectionOptions('notices', {
+    prepare: async () => {
+      if (failures-- > 0) throw conflict();
+      return { expiresAt: null };
+    },
+  });
+  assert.strictEqual(await recovering.accessTokenFactory(), '');
+  let attempts = 0;
+  const stuck = realtimeConnectionOptions('notices', {
+    prepare: async () => {
+      attempts++;
+      throw conflict();
+    },
+  });
+  const error = await stuck.accessTokenFactory().then(() => undefined, (failure: { status?: number }) => failure);
+  assert.deepEqual([error?.status, attempts], [409, 3]);
+});
+
+test('a 401 from prepare stops the connection without waiting for it and reports signed out once', async () => {
+  const signedOut: string[] = [];
+  const options = realtimeConnectionOptions('notices', {
+    prepare: async () => {
+      throw Object.assign(new Error('Bff.SessionExpired'), { status: 401 });
+    },
+    onSignedOut: () => void signedOut.push('signedOut'),
+  });
+  // stop() of a reconnecting SignalR connection waits for the pending retry: it never settles here.
+  const target = connection(options, { stop: () => new Promise(() => undefined) });
+  const failed = await Promise.race([options.accessTokenFactory().then(() => 'connected', () => 'refused'), sleep(200).then(() => 'blocked')]);
+  assert.strictEqual(failed, 'refused');
+  assert.deepEqual(target.calls, ['stop']);
+  assert.deepEqual(signedOut, ['signedOut']);
+  assert.strictEqual(await options.accessTokenFactory().then(() => 'connected', () => 'refused'), 'refused', 'no prepare after the sign-out');
+});
+
+test("the BFF's sign-out close and Tasselli's revocation close stop the connection; other closes verify the next prepare", async () => {
+  for (const error of [new Error("WebSocket closed with status code: 1008 (Bff.SignedOut)."), new Error('Server returned an error on close: Connection closed with an error. Authentication.SessionRevoked')]) {
+    const signedOut: string[] = [];
+    const options = realtimeConnectionOptions('notices', { prepare: async () => ({ expiresAt: null }), onSignedOut: () => void signedOut.push('signedOut') });
+    const target = connection(options, { stop: () => new Promise(() => undefined) });
+    if (error.message.startsWith('WebSocket')) target.reconnecting(error);
+    else target.close(error);
+    assert.deepEqual([target.calls, signedOut], [['stop'], ['signedOut']], error.message);
+  }
+
+  const bodies: Array<{ verify?: boolean }> = [];
+  const options = realtimeConnectionOptions('notices', {
+    prepare: async (body) => {
+      bodies.push(body);
+      return { expiresAt: null };
+    },
+  });
+  const target = connection(options);
+  await target.start();
+  target.reconnecting(new Error('WebSocket closed with status code: 1006 (no reason given).'));
+  await options.accessTokenFactory();
+  await options.accessTokenFactory();
+  assert.deepEqual(bodies, [{}, { verify: true }, {}], 'only the first prepare after the unexpected close verifies');
+});
+
+test('the helper restarts before the expiry, and its own restart is not verified', async () => {
+  const bodies: Array<{ verify?: boolean }> = [];
+  const reconnected: string[] = [];
+  const options = realtimeConnectionOptions('notices', {
+    prepare: async (body) => {
+      bodies.push(body);
+      return { expiresAt: Date.now() + 120 };
+    },
+    renewBeforeMs: 100,
+    jitterMs: 10,
+    onReconnected: () => void reconnected.push('refetch'),
+  });
+  const target = connection(options);
+  await target.start();
+  await sleep(150);
+  await options.stop();
+  assert.includeOrderedMembers(target.calls, ['start', 'stop', 'start']);
+  assert.isAtLeast(bodies.length, 2);
+  assert.isTrue(bodies.every((body) => body.verify !== true), 'no verified prepare for its own restart');
+  assert.include(reconnected, 'refetch', 'the product refetches after the restart');
+});

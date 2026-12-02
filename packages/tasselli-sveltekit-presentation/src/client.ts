@@ -236,6 +236,13 @@ export interface Client {
    * until the BFF gives a definitive answer.
    */
   post<T>(path: string, csrf: string, body?: unknown): Promise<T>;
+  /**
+   * The realtime prepare request (`<apiBase>/realtime/prepare` unless `path` names another), with the kept CSRF token:
+   * the BFF refreshes the session when its access credential runs low and answers when it expires (null when
+   * unknown). `verify` asks it to prove the session is still alive. A stale token is read again and the call repeated
+   * once. Pass it to `realtimeConnectionOptions` from `/realtime-client`.
+   */
+  prepareRealtime(body?: { verify?: boolean }, path?: string): Promise<{ expiresAt: number | null }>;
 }
 
 /** The JSON body, or undefined for 204 and other empty answers. */
@@ -389,8 +396,44 @@ export function createClient(options: ClientOptions = {}): Client {
     }
   }
 
+  async function prepareRealtime(body: { verify?: boolean } = {}, path = `${apiBase}/realtime/prepare`): Promise<{ expiresAt: number | null }> {
+    for (let attempt = 0; ; attempt++) {
+      const token = csrf ?? (await state()).csrf;
+      let response: Response;
+      try {
+        response = await call(path, {
+          method: 'POST',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json', [csrfHeader]: token },
+          body: JSON.stringify(body.verify ? { verify: true } : {}),
+        });
+      } catch {
+        throw new AppRequestError('Bff.NetworkFailure', 'bff', 0);
+      }
+      if (!response.ok) {
+        const error = await requestError(response);
+        if (error.status === 403 && error.code === 'Bff.CsrfRejected' && attempt === 0) {
+          csrf = undefined;
+          continue;
+        }
+        throw error;
+      }
+      let value: { expiresAt?: unknown };
+      try {
+        value = (await readBody(response)) as { expiresAt?: unknown };
+      } catch {
+        throw new AppRequestError('Bff.InvalidResponse', 'bff', response.status);
+      }
+      const expiresAt = value?.expiresAt;
+      if (expiresAt !== null && (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt))) throw new AppRequestError('Bff.InvalidResponse', 'bff', response.status);
+      return { expiresAt };
+    }
+  }
+
   return {
     readState: <T>() => read<T>(`${apiBase}/state`),
+    prepareRealtime,
     state,
     operation,
     owner: () => owner ?? null,
