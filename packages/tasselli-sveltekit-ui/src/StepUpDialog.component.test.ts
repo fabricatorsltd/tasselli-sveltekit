@@ -227,6 +227,24 @@ describe('StepUpDialog', () => {
     expect(await second).toBe(false);
   });
 
+  it('offers only the password with its own description for a primary request, and every method again afterwards', async () => {
+    const client = fakeClient({ '/reauthentication/password': ok }, strong);
+    const { component } = render(StepUpHost, { props: { config: { client } } });
+    const user = userEvent.setup();
+    const first = component.run({ factor: 'primary' });
+    const field = await screen.findByLabelText(/^Password/);
+    expect(screen.queryByRole('radio')).toBeNull();
+    expect(dialog().textContent).toContain('Enter your password so this session also counts the method you are adding');
+    await user.type(field, 'pw{Enter}');
+    expect(await first).toBe(true);
+    expect(client.calls).toEqual([{ path: '/reauthentication/password', body: { password: 'pw' }, method: 'POST' }]);
+    const second = component.run();
+    expect(await screen.findByRole('radio', { name: 'Authenticator app' })).toBeTruthy();
+    expect(dialog().textContent).toContain('This action needs a recent verification.');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await second).toBe(false);
+  });
+
   it('serves concurrent requests one after the other', async () => {
     const client = fakeClient({ '/reauthentication/password': ok }, password);
     const { component } = render(StepUpHost, { props: { config: { client } } });

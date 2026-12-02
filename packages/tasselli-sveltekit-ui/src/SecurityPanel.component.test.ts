@@ -218,6 +218,62 @@ describe('SecurityPanel: authenticator app', () => {
     expect(client.count('/factors/totp/enrollment')).toBe(2);
   });
 
+  it('with primaryProof asks the handler for the password before the begin of a Primary session', async () => {
+    const order: string[] = [];
+    const stepUp = vi.fn(async () => (order.push('stepUp'), true));
+    const { client, user } = mount({
+      handlers: { '/factors/totp/enrollment': () => (order.push('begin'), Promise.resolve(enrollment)) },
+      config: { stepUp },
+      panel: { primaryProof: true },
+    });
+    await begin(user);
+    await screen.findByLabelText('Authenticator code');
+    expect(stepUp).toHaveBeenCalledWith({ error: undefined, factor: 'primary' });
+    expect(order).toEqual(['stepUp', 'begin']);
+    expect(client.count('/factors/totp/enrollment')).toBe(1);
+  });
+
+  it('with primaryProof and a mounted StepUpDialog, the dialog asks only for the password, then the begin runs', async () => {
+    const order: string[] = [];
+    const { client, user } = mount({
+      state: withFactors({ factors: { password: true, totp: false, passkeys: 1, recoveryCodes: false }, stepUp: { assurance: 'multiFactor', methods: ['passkey'] } }),
+      handlers: { '/reauthentication/password': () => (order.push('password'), Promise.resolve({ state: null })), '/factors/totp/enrollment': () => (order.push('begin'), Promise.resolve(enrollment)) },
+      panel: { primaryProof: true },
+      dialog: true,
+    });
+    await begin(user);
+    const modal = await screen.findByRole('dialog', { name: 'Verify your identity' });
+    expect(within(modal).queryByRole('radio')).toBeNull();
+    await user.type(await within(modal).findByLabelText(/^Password/), 'pw{Enter}');
+    await screen.findByLabelText('Authenticator code');
+    expect(order).toEqual(['password', 'begin']);
+    expect(client.calls.find((call) => call.path === '/reauthentication/password')?.body).toEqual({ password: 'pw' });
+  });
+
+  it('with primaryProof begins nothing when the person closes the password dialog', async () => {
+    const { client, user } = mount({ handlers: { '/factors/totp/enrollment': enrollment }, config: { stepUp: async () => false }, panel: { primaryProof: true } });
+    await begin(user);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(client.count('/factors/totp/enrollment')).toBe(0);
+    expect(alertText()).toBe('');
+    expect(screen.getByLabelText('Name')).toBeTruthy();
+  });
+
+  for (const [why, state, panel] of [
+    ['without primaryProof', plain, {}],
+    ['on a MultiFactor session', authenticated({ session: { id: 's1', assurance: 'multiFactor' } }), { primaryProof: true }],
+    ['without password reauthentication', authenticated({ reauthentication: { password: false, providers: ['google'] } }), { primaryProof: true }],
+  ] as const) {
+    it(`asks for no password ${why}`, async () => {
+      const stepUp = vi.fn(async () => true);
+      const { client, user } = mount({ state, handlers: { '/factors/totp/enrollment': enrollment }, config: { stepUp }, panel });
+      await begin(user);
+      await screen.findByLabelText('Authenticator code');
+      expect(stepUp).not.toHaveBeenCalled();
+      expect(client.count('/factors/totp/enrollment')).toBe(1);
+    });
+  }
+
   it('shows the step-up message and delivers nothing when the person does not verify', async () => {
     const { client, user } = mount({ handlers: { '/factors/totp/enrollment': () => Promise.reject(refusal) }, config: { stepUp: async () => false } });
     await begin(user);
@@ -421,6 +477,24 @@ describe('SecurityPanel: passkey', () => {
 
   const live = () => ({ state: null, value: { publicKey: { challenge: 'AQ', user: { id: 'AQ' }, timeout: 30_000 }, expiresAt: new Date(Date.now() + 300_000).toISOString() } });
   const gesture = () => Promise.reject(new DOMException('needs a press', 'NotAllowedError'));
+
+  it('with primaryProof asks for the password first and, when the browser then wants a press, keeps the options for it', async () => {
+    let creates = 0;
+    const create = vi.fn(async () => (++creates === 1 ? gesture() : { toJSON: () => ({ id: 'new-cred' }) }));
+    stubPasskeys(create);
+    const stepUp = vi.fn(async () => true);
+    const { client, user } = mount({
+      handlers: { '/factors/passkeys/enrollment': live(), '/factors/passkeys/enrollment/complete': { state: null, value: { signInAgainForMfa: false } } },
+      config: { stepUp },
+      panel: { primaryProof: true },
+    });
+    await begin(user);
+    await user.click(await screen.findByRole('button', { name: 'Create the passkey' }));
+    await waitFor(() => expect(client.count('/factors/passkeys/enrollment/complete')).toBe(1));
+    expect(stepUp).toHaveBeenCalledWith({ error: undefined, factor: 'primary' });
+    expect(client.count('/factors/passkeys/enrollment')).toBe(1);
+    expect(screen.queryByText('Sign in again to use your new method when you sign in.')).toBeNull();
+  });
 
   it('asks for a press when the browser refuses the automatic attempt after a verification, and the press reuses the options', async () => {
     let creates = 0;

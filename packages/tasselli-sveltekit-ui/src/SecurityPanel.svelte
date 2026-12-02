@@ -19,7 +19,7 @@
   // When the BFF refuses one with 409 `Bff.StepUpRequired`, the provider's step-up handler (a mounted `StepUpDialog`)
   // verifies the person and the write runs again once. Secrets the BFF delivers once (the authenticator key, the
   // recovery codes) live in this component only until the person is done with them.
-  let { client, initialState, qr, onSignedOut, onChanged, sessions = true, formatInstant, headingLevel = 2, recoveryCodesFilename, appName, account, empty, factorRow, actions, extra, class: className }: SecurityPanelProps = $props();
+  let { client, initialState, qr, onSignedOut, onChanged, sessions = true, primaryProof = false, formatInstant, headingLevel = 2, recoveryCodesFilename, appName, account, empty, factorRow, actions, extra, class: className }: SecurityPanelProps = $props();
 
   const ui = getUiContext();
   const id = $props.id();
@@ -176,6 +176,15 @@
     throw outcome.error;
   }
 
+  // With `primaryProof`, an enrollment on a Primary session begins under a fresh password proof, which the BFF sends with
+  // the begin: Tasselli 0.32 then raises the session to MultiFactor at the completion. `closed`: the person closed the
+  // dialog and nothing begins. `skipped`: no handler or no password to prove, and the enrollment runs as before.
+  async function provePrimary(): Promise<'skipped' | 'proven' | 'closed'> {
+    const handler = ui.stepUp;
+    if (!primaryProof || !handler || identity?.session.assurance !== 'primary' || !identity.reauthentication.password) return 'skipped';
+    return (await handler({ error: undefined, factor: 'primary' })) === true && !destroyed ? 'proven' : 'closed';
+  }
+
   async function act(work: () => Promise<void>): Promise<boolean> {
     if (pending || !api) return false;
     pending = true;
@@ -223,7 +232,10 @@
     event.preventDefault();
     const label = name.trim() || ui.t('kit.security.default_totp_name');
     own(current);
+    let begun = false;
     const ok = await act(async () => {
+      if ((await provePrimary()) === 'closed') return;
+      begun = true;
       const {
         value: { value },
       } = await guarded(() => api!.operation<{ sharedSecret?: string; provisioningUri?: string; expiresAt?: string }>('/factors/totp/enrollment', { name: label }));
@@ -241,7 +253,7 @@
       const expiresAt = value.expiresAt ? Date.parse(value.expiresAt) : Number.NaN;
       enrolment = { kind: 'totp', phase: 'code', secret: value.sharedSecret, address: value.provisioningUri, image, expiresAt: Number.isNaN(expiresAt) ? undefined : expiresAt };
     });
-    if (ok) void focusAfter(() => panel?.querySelector<HTMLElement>('[data-kit-initial]') ?? undefined);
+    if (ok && begun) void focusAfter(() => panel?.querySelector<HTMLElement>('[data-kit-initial]') ?? undefined);
   }
 
   async function completeTotp(event: SubmitEvent) {
@@ -294,7 +306,7 @@
   const enrollment = createPasskeyEnrollment<PasskeyOptions>({
     begin: async () => {
       const { value: answer, steppedUp } = await guarded(() => api!.operation<{ publicKey: unknown; expiresAt?: string }>('/factors/passkeys/enrollment'));
-      lastSteppedUp = steppedUp;
+      if (steppedUp) lastSteppedUp = true;
       const expiresAt = answer.value?.expiresAt;
       return { publicKey: answer.value?.publicKey, ...(typeof expiresAt === 'string' ? { expiresAt } : {}) };
     },
@@ -375,6 +387,10 @@
     await act(async () => {
       lastError = undefined;
       lastSteppedUp = false;
+      const proof = await provePrimary();
+      if (proof === 'closed') return;
+      // The dialog spends the press the browser wants for the passkey, as a step-up at the begin does.
+      lastSteppedUp = proof === 'proven';
       ok = await enrollment.run();
       if (ok) return;
       // After a verification the browser may want the person's own press: keep the options for it.

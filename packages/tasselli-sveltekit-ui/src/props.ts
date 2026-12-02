@@ -1,7 +1,7 @@
 import type { Snippet } from 'svelte';
 import type { HTMLInputAttributes } from 'svelte/elements';
 import type { Toaster } from './toast.js';
-import type { InstantFormatter, QrRenderer, UiConfig } from './context.js';
+import type { InstantFormatter, QrRenderer, StepUpRequest, UiConfig } from './context.js';
 import type { CeremonyAuthState, CeremonyClient } from './ceremony.js';
 import type { EmailCodeFormat } from './email-code.js';
 
@@ -159,8 +159,11 @@ export interface StepUpDialogProps {
 }
 
 export interface StepUpDialogApi {
-  /** Opens the dialog and answers `true` once the person verified, `false` when it closed without one. Concurrent calls take turns. */
-  run(): Promise<boolean>;
+  /**
+   * Opens the dialog and answers `true` once the person verified, `false` when it closed without one. Concurrent calls
+   * take turns. A request for the `primary` factor offers the password only.
+   */
+  run(request?: Pick<StepUpRequest, 'factor'>): Promise<boolean>;
   show(): void;
   close(): void;
 }
@@ -386,6 +389,13 @@ export interface SecurityPanelProps {
    * show. Default true.
    */
   sessions?: boolean;
+  /**
+   * Tasselli 0.32 and later: before an enrollment begins on a Primary session whose person can reauthenticate with a
+   * password, ask the provider's step-up handler for that password (`factor: 'primary'`). The BFF sends the proof with
+   * the begin, and Tasselli then raises the session to MultiFactor when the enrollment completes, so the person need
+   * not sign in again. Closing the dialog starts no enrollment. A 0.31 host ignores the proof. Default false.
+   */
+  primaryProof?: boolean;
   /** Formats the instants of the session list. Default: the provider's `formatInstant`, else the browser's `Intl`. */
   formatInstant?: InstantFormatter;
   /** The level of the section headings, 2 to 5. Default 2. */

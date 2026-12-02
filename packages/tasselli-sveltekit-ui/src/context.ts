@@ -18,6 +18,12 @@ export type ErrorMessage = (error: unknown) => string | undefined;
 /** What a step-up handler is asked to verify: the refusal the action ran into. */
 export interface StepUpRequest {
   readonly error: unknown;
+  /**
+   * `primary`: the person proves the first factor again (the password), asked by `SecurityPanel` with `primaryProof`
+   * before an enrollment so Tasselli 0.32 can raise the session. A handler that verifies another way leaves the session
+   * as it was.
+   */
+  readonly factor?: 'primary';
 }
 
 /**

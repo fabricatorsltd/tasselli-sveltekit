@@ -25,6 +25,8 @@
   let phase = $state<'loading' | 'choose' | 'code'>('loading');
   let methods = $state<StepUpMethod[]>([]);
   let method = $state('');
+  // The request being answered asks for the first factor: only the password is offered.
+  let primary = $state(false);
   let password = $state('');
   // The password shows as text: only a product's `passwordSuffix` turns it on.
   let visible = $state(false);
@@ -51,13 +53,14 @@
   }
 
   /** Opens the dialog and answers whether the person verified. Requests take turns: each proof is used once. */
-  export function run(): Promise<boolean> {
+  export function run(request: { factor?: 'primary' } = {}): Promise<boolean> {
     const next = queue.then(
       () =>
         new Promise<boolean>((resolve) => {
           // A dialog that is gone cannot verify anyone: the requests still in line answer false at once.
           if (destroyed) return resolve(false);
           waiting = resolve;
+          primary = request.factor === 'primary';
           open = true;
         }),
     );
@@ -65,7 +68,7 @@
     return next;
   }
 
-  onMount(() => (register ? ui.registerStepUp(() => run()) : undefined));
+  onMount(() => (register ? ui.registerStepUp((request) => run(request)) : undefined));
 
   // Unmounted while a request waits (the page changed, the product removed it): the caller hears "not verified", so a
   // ConfirmDialog behind it stops working and shows the step-up message instead of waiting for ever.
@@ -93,7 +96,7 @@
       if (!api) throw new TypeError('StepUpDialog needs a client: pass `client` or give the UiProvider one.');
       const state = await api.state();
       if (mine !== generation) return;
-      methods = stepUpMethods(state, { passkeys: supportsPasskeys() });
+      methods = stepUpMethods(state, { passkeys: supportsPasskeys() }).filter((value) => !primary || value === 'password');
       method = methods[0] ?? '';
     } catch (error) {
       if (mine !== generation) return;
@@ -171,6 +174,7 @@
   function closed() {
     const ok = verified;
     verified = false;
+    primary = false;
     password = '';
     visible = false;
     code = '';
@@ -183,7 +187,7 @@
 
 {#snippet passwordReveal()}{@render passwordSuffix?.({ name: 'password', visible, toggle: () => (visible = !visible), setVisible: (value: boolean) => (visible = value) })}{/snippet}
 
-<Dialog bind:open title={title ?? ui.t('kit.stepup.title')} description={description ?? ui.t('kit.stepup.description')} describedby="{id}-error" dismissible={!pending} closeButton={!pending} onclose={closed} class={className}>
+<Dialog bind:open title={title ?? ui.t('kit.stepup.title')} description={primary ? ui.t('kit.stepup.primary_description') : (description ?? ui.t('kit.stepup.description'))} describedby="{id}-error" dismissible={!pending} closeButton={!pending} onclose={closed} class={className}>
   <div bind:this={body}>
     <form id="{id}-form" class="kit-stepup" onsubmit={submit}>
       {#if phase === 'code'}

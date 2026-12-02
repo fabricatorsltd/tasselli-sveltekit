@@ -44,6 +44,7 @@
   "kit.auth.verify": "Verify",
   "kit.stepup.title": "Verify your identity",
   "kit.stepup.description": "This action needs a recent verification.",
+  "kit.stepup.primary_description": "Enter your password so this session also counts the method you are adding, without signing in again.",
   "kit.stepup.method_legend": "Verification method",
   "kit.stepup.loading": "Checking how you can verify",
   "kit.stepup.no_methods": "No verification method is available for this account.",

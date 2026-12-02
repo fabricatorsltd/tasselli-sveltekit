@@ -44,6 +44,7 @@
   "kit.auth.verify": "Verifica",
   "kit.stepup.title": "Verifica la tua identità",
   "kit.stepup.description": "Questa azione richiede una verifica recente.",
+  "kit.stepup.primary_description": "Inserisci la password perché questa sessione conti anche il metodo che stai aggiungendo, senza accedere di nuovo.",
   "kit.stepup.method_legend": "Metodo di verifica",
   "kit.stepup.loading": "Ricerca dei metodi di verifica disponibili",
   "kit.stepup.no_methods": "Per questo account non è disponibile alcun metodo di verifica.",
