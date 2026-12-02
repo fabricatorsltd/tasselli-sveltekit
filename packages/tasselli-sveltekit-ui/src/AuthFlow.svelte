@@ -134,6 +134,12 @@
     void tick().then(() => heading?.focus());
   });
 
+  // A screen of its own or one the product binds through `mode`: no password field keeps a revealed value.
+  $effect(() => {
+    void screen;
+    visible = {};
+  });
+
   // The reset form states the password rule when the BFF reads it; without it the form still works, and the server decides.
   $effect(() => {
     if (screen !== 'reset-complete' || !api || rule) return;
@@ -157,7 +163,6 @@
     code = '';
     password = '';
     newPassword = '';
-    visible = {};
   }
 
   async function refresh() {
@@ -209,6 +214,8 @@
   async function signIn(event: SubmitEvent) {
     event.preventDefault();
     if (locked || !complete(['login', login], ['password', password])) return;
+    // The password is hidden while the answer is awaited, and a password manager sees a password field.
+    visible.password = false;
     await run(
       async () => {
         try {
@@ -323,6 +330,7 @@
   async function completeReset(event: SubmitEvent) {
     event.preventDefault();
     if (locked || !complete(['token', token], ['newPassword', newPassword])) return;
+    visible.newPassword = false;
     await run(
       async () => {
         try {

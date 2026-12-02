@@ -668,6 +668,52 @@ describe('AuthFlow: password suffix', () => {
     expect(input('New password').type).toBe('password');
   });
 
+  it('hides the password as the attempt starts, before the answer arrives', async () => {
+    let settle!: (value: unknown) => void;
+    const client = fakeClient({ '/login/password': () => new Promise((done) => (settle = done)) as never });
+    const user = mount(client, { passwordSuffix: eye([]) as never });
+    await user.type(screen.getByLabelText('Username or email'), 'ada');
+    await user.type(input('Password'), 'pw');
+    await user.click(screen.getByTestId('eye-password'));
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await waitFor(() => expect(client.count('/login/password')).toBe(1));
+    expect(input('Password').type).toBe('password');
+    settle(signedIn);
+    await waitFor(() => expect(status()).toBe('You are signed in.'));
+  });
+
+  it('hides the new password as the reset starts, before the answer arrives', async () => {
+    let settle!: (value: unknown) => void;
+    const client = fakeClient({ '/password-reset/complete': () => new Promise((done) => (settle = done)) as never });
+    const user = mount(client, { passwordSuffix: eye([]) as never }, { mode: 'reset-complete', token: 'abc' });
+    await user.type(input('New password'), 'a long phrase');
+    await user.click(screen.getByTestId('eye-newPassword'));
+    await user.click(screen.getByRole('button', { name: 'Set password' }));
+    await waitFor(() => expect(client.count('/password-reset/complete')).toBe(1));
+    expect(input('New password').type).toBe('password');
+    settle({ state: anonymous() });
+  });
+
+  it('hides the password when the screen changes, by its own links or by a bound mode', async () => {
+    const { component } = render(AuthHost, { props: { config: { client: fakeClient() }, flow: { passwordSuffix: eye([]) as never } } });
+    const user = userEvent.setup();
+    await user.type(input('Password'), 'pw');
+    await user.click(screen.getByTestId('eye-password'));
+    expect(input('Password').type).toBe('text');
+    await user.click(screen.getByRole('button', { name: 'Forgot your password?' }));
+    await user.click(screen.getByRole('button', { name: 'Back to sign in' }));
+    expect(input('Password').type).toBe('password');
+    await user.type(input('Password'), 'pw');
+    await user.click(screen.getByTestId('eye-password'));
+    expect(input('Password').type).toBe('text');
+    component.setMode('email-link');
+    await waitFor(() => expect(heading().textContent).toBe('Sign in with an email link'));
+    component.setMode('login');
+    await waitFor(() => expect(heading().textContent).toBe('Sign in'));
+    expect(input('Password').value).toBe('pw');
+    expect(input('Password').type).toBe('password');
+  });
+
   it('renders the password field as before without the snippet', () => {
     mount(fakeClient());
     const field = input('Password');

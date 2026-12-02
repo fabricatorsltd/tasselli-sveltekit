@@ -134,6 +134,8 @@
       return;
     }
     missing = false;
+    // The password is hidden while the answer is awaited, and a password manager sees a password field.
+    visible = false;
     pending = true;
     failure = undefined;
     try {

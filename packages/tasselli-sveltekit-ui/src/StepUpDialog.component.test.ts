@@ -283,6 +283,30 @@ describe('StepUpDialog: password suffix', () => {
     expect(field.type).toBe('password');
   });
 
+  it('hides the password as the attempt starts, and shows it hidden when the dialog opens again', async () => {
+    let settle!: (value: unknown) => void;
+    const client = fakeClient({ '/reauthentication/password': () => new Promise((done) => (settle = done)) as never }, password);
+    const { component } = render(StepUpHost, { props: { config: { client }, dialog: { passwordSuffix: eye([]) as never } } });
+    const user = userEvent.setup();
+    const first = component.run();
+    let field = (await screen.findByLabelText(/^Password/)) as HTMLInputElement;
+    await user.type(field, 'pw');
+    await user.click(screen.getByTestId('eye'));
+    await user.click(screen.getByRole('button', { name: 'Verify' }));
+    await waitFor(() => expect(client.count('/reauthentication/password')).toBe(1));
+    expect(field.type).toBe('password');
+    settle(ok);
+    expect(await first).toBe(true);
+    const second = component.run();
+    await user.click(await screen.findByTestId('eye'));
+    field = screen.getByLabelText(/^Password/) as HTMLInputElement;
+    expect(field.type).toBe('text');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await second).toBe(false);
+    component.run();
+    await waitFor(() => expect((screen.getByLabelText(/^Password/) as HTMLInputElement).type).toBe('password'));
+  });
+
   it('renders the password field as before without the snippet', async () => {
     render(StepUpHost, { props: { config: { client: fakeClient({}, password) }, open: true } });
     const field = (await screen.findByLabelText(/^Password/)) as HTMLInputElement;

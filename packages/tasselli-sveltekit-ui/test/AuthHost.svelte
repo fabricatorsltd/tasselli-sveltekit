@@ -9,6 +9,11 @@
   let { config = {}, flow = {}, mode: initialMode = 'login', token: initialToken = '' }: { config?: UiConfig; flow?: AuthFlowProps; mode?: AuthFlowMode; token?: string } = $props();
   let mode = $state<AuthFlowMode>(untrack(() => initialMode));
   let token = $state(untrack(() => initialToken));
+
+  /** Moves the bound mode from outside, as a product's own navigation does. */
+  export function setMode(next: AuthFlowMode) {
+    mode = next;
+  }
 </script>
 
 <UiProvider {...config}>

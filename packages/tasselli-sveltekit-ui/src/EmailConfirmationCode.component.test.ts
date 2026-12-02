@@ -99,6 +99,9 @@ describe('EmailConfirmationCode', () => {
     await waitFor(() => expect(fieldError()).toBe('That code is not right. Check it and try again.'));
     expect(codeInput()).not.toBeNull();
     expect(client.calls.at(-1)!.body).toEqual({ code: '123456' });
+    await user.type(codeInput()!, '{Backspace}');
+    expect(fieldError()).toBe('');
+    expect(codeInput()!.getAttribute('aria-invalid')).toBeNull();
   });
 
   it.each([
