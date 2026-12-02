@@ -8,7 +8,7 @@ ceremony screens (step-up, sign-in, security and accessibility panels) have [the
 `ConfirmDialog` has the hook the step-up dialog plugs into.
 
 ```sh
-npm install --save-exact @tasselli/sveltekit-ui@0.3.1
+npm install --save-exact @tasselli/sveltekit-ui@0.3.2
 ```
 
 Peer dependencies: `svelte` ^5.57.3, and optionally `@tasselli/sveltekit-presentation` (only the accessibility
@@ -430,7 +430,7 @@ in the dialog itself (a `Notice`, or the `ConfirmDialog` error line), or raise t
 Every component accepts `class` on its root. The parts a product changes are snippets: `Dialog` (`children`, `footer`,
 `header`), `ConfirmDialog` (`trigger`, `children`), `Field` (`suffix`), `DataTable` (`cell`, `empty`), `Notice`
 (`children`, `actions`), and the password fields of `AuthFlow`, `StepUpDialog` and `LinkPassword` (`passwordSuffix`,
-unreleased).
+0.3.2).
 Types are exported from each component's module:
 `import type { DataColumn } from '@tasselli/sveltekit-ui/DataTable.svelte'`,
 `import type { ConfirmDialogProps } from '@tasselli/sveltekit-ui/ConfirmDialog.svelte'`.

@@ -3,7 +3,7 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
-## 0.3.2 (unreleased)
+## 0.3.2 (2026-12-02)
 
 - `@tasselli/sveltekit-ui`: `AuthFlow`, `StepUpDialog` and `LinkPassword` take a `passwordSuffix` snippet, rendered
   after each password input they draw, with a `PasswordSuffixControl` (`{ name, visible, toggle(), setVisible(visible) }`).
