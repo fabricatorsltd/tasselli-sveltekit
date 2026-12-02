@@ -69,7 +69,7 @@ function setup(routes: Record<string, Handler[]>, extra: Partial<SessionOptions<
   const unauthorized: string[] = [];
   const session = createSession<Drafts>({
     layer,
-    transport: { config, send: fake.send, routes: [{ method: 'POST', path: /^\/orders$/ }, { method: 'GET', path: /^\/orders$/ }] },
+    transport: { config, send: fake.send, routes: [{ method: 'POST', path: /^\/orders$/ }, { method: 'GET', path: /^\/orders$/ }, { method: 'POST', path: /^\/auth\/identity\/factors\/totp\/enrollment\/complete$/ }] },
     onUnauthorized: (_event, context) => {
       unauthorized.push(context.product.theme ?? 'none');
     },
@@ -842,6 +842,25 @@ test('a refresh rewrites the client cookie but keeps the binding: the CSRF token
     assert.strictEqual(session.strategy.binding?.(event, context), before, 'the binding id survives the resealed cookie');
     assert.strictEqual(context.stepUp?.token, 'proof');
     assert.strictEqual(context.backendCsrf, 'csrf-r');
+  });
+});
+
+test('the grant of an enrollment that raised the session rewrites the cookies but keeps the binding: the CSRF token survives', async () => {
+  const changes: string[] = [];
+  const { session, run } = setup(
+    { 'POST /auth/identity/factors/totp/enrollment/complete': [tasselliSessionResponse({ signInAgainForMfa: false }, { cookies: tasselliGrantCookies({ access: 'a2', refresh: 'r2', client: 'binding-rewritten' }) })] },
+    { onBindingChange: (_event, _context, change) => changes.push(change.path) },
+  );
+  await run(async (context, event) => {
+    signedInJar(context);
+    context.backendCsrf = 'csrf-1';
+    context.backendCsrfAt = Date.now();
+    const before = session.strategy.binding?.(event, context);
+    await session.authenticatedUpstream(event, context, '/auth/identity/factors/totp/enrollment/complete', { method: 'POST', body: { code: '123456' } });
+    assert.strictEqual(context.cookies[`${prefix}refresh`]?.value, 'r2');
+    assert.strictEqual(session.strategy.binding?.(event, context), before, 'the binding id survives the resealed cookie');
+    assert.strictEqual(context.backendCsrf, 'csrf-1');
+    assert.deepEqual(changes, []);
   });
 });
 

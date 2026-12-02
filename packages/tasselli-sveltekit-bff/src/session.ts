@@ -118,6 +118,9 @@ export interface SealedContextOptions {
   paths?: Partial<SessionPaths>;
 }
 
+// The factor enrollment completions whose answer may carry a raised session's grant (Tasselli 0.32).
+const raisedEnrollment = /\/factors\/(?:totp|passkeys)\/enrollment\/complete$/;
+
 export const tasselliSessionPaths: Readonly<SessionPaths> = Object.freeze({
   context: '/auth/session/browser/context',
   login: '/auth/session/browser/login',
@@ -273,9 +276,10 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
       const before = context.cookies[names.client]?.value;
       context.cookies = jar;
       // Tasselli writes the client cookie anew with every grant, but only a login rotates the binding inside it;
-      // a refresh keeps it (SessionHttpTransport.WriteGrant, InteractiveSessionService.RefreshAsync).
+      // a refresh keeps it (SessionHttpTransport.WriteGrant, InteractiveSessionService.RefreshAsync), and so does the
+      // grant of a factor enrollment that raised the session (Tasselli 0.32, RaiseAfterEnrollmentAsync).
       const after = jar[names.client]?.value;
-      const bindingChanged = path !== paths.refresh && before !== after;
+      const bindingChanged = path !== paths.refresh && !raisedEnrollment.test(path) && before !== after;
       if (bindingChanged) {
         if (after) context.bindingId = randomToken();
         else delete context.bindingId;
