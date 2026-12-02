@@ -1270,6 +1270,8 @@ test('an authenticator enrollment begun under a held password proof sends it onc
   const signedIn = await b.op('/login/password', { login: 'raise@contract.test', password });
   assert.equal(signedIn.body.state.identity.session.assurance, 'primary');
   const sessionId = signedIn.body.state.identity.session.id as string;
+  const binding = signedIn.body.state.binding as string;
+  assert.isString(binding);
   assert.equal((await b.op('/reauthentication/password', { password })).status, 200);
   const from = b.exchanges.length;
   const begun = await b.op('/factors/totp/enrollment', { name: 'Phone' });
@@ -1284,6 +1286,7 @@ test('an authenticator enrollment begun under a held password proof sends it onc
   assert.isFalse(enrolled.body.value.signInAgainForMfa);
   const identity = (await b.state()).identity;
   assert.equal(identity.session.id, sessionId, 'the same session');
+  assert.equal((await b.state()).binding, binding, 'the resealed client cookie is the same binding');
   assert.equal(identity.session.assurance, raisesOnEnrollment() ? 'multiFactor' : 'primary');
   // The raise replaced the access and refresh cookies: past the access lifetime, the BFF renews with the new refresh
   // cookie and the session stays signed in.
@@ -1329,6 +1332,8 @@ test('a non-resident passkey signs in only from the allow-list a product begin g
     const done = await b.op('/factors/passkeys/enrollment/complete', { credential, name: resident ? 'Resident' : 'Non-resident' });
     assert.equal(done.status, 200, JSON.stringify(done.body));
     enrolled.push(passkey);
+    // The first passkey was added under the password proof: Tasselli 0.32 raised the session.
+    if (enrolled.length === 1) assert.equal((await b.state()).identity.session.assurance, raisesOnEnrollment() ? 'multiFactor' : 'primary');
   }
   const [resident, nonResident] = enrolled as [SyntheticPasskey, SyntheticPasskey];
   assert.equal((await b.op('/session/sign-out')).status, 200);
