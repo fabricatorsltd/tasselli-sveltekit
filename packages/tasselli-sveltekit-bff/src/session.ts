@@ -118,8 +118,6 @@ export interface SealedContextOptions {
   paths?: Partial<SessionPaths>;
 }
 
-// The factor enrollment completions whose answer may carry a raised session's grant (Tasselli 0.32).
-const raisedEnrollment = /\/factors\/(?:totp|passkeys)\/enrollment\/complete$/;
 
 export const tasselliSessionPaths: Readonly<SessionPaths> = Object.freeze({
   context: '/auth/session/browser/context',
@@ -239,6 +237,11 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
     { method: 'POST', path: exact(paths.elevate) },
     { method: 'GET', path: exact(paths.state) },
   ];
+  // The factor enrollment completions whose answer may carry a raised session's grant (Tasselli 0.32), under the
+  // identity routes the state path sits in; with a state path of another shape every completion counts as a change.
+  const identityBase = /\/state$/.test(paths.state) ? paths.state.slice(0, -'/state'.length) : null;
+  const raisedEnrollment = identityBase === null ? null
+    : new RegExp(`^${escape(identityBase)}/factors/(?:totp|passkeys)/enrollment/complete$`);
   if (paths.sessions) routes.push({ method: 'GET', path: exact(paths.sessions) });
   if (paths.revokeSession) routes.push({ method: 'POST', path: new RegExp(`^${escape(paths.revokeSession)}/${guidSegment}$`), bodyless: true });
 
@@ -279,7 +282,7 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
       // a refresh keeps it (SessionHttpTransport.WriteGrant, InteractiveSessionService.RefreshAsync), and so does the
       // grant of a factor enrollment that raised the session (Tasselli 0.32, RaiseAfterEnrollmentAsync).
       const after = jar[names.client]?.value;
-      const bindingChanged = path !== paths.refresh && !raisedEnrollment.test(path) && before !== after;
+      const bindingChanged = path !== paths.refresh && !raisedEnrollment?.test(path) && before !== after;
       if (bindingChanged) {
         if (after) context.bindingId = randomToken();
         else delete context.bindingId;

@@ -53,7 +53,8 @@ breaking minor release carries a migration note.
   for the password (`StepUpRequest.factor: 'primary'`); the BFF sends the held proof with the begin in
   `X-Tasselli-Step-Up`, and the session is MultiFactor once the enrollment completes, with no new sign-in. Closing the
   dialog begins nothing. Tasselli never asks for this proof, so the panel asks before the begin only when the product
-  opts in; without it, and on Tasselli 0.31, the enrollment runs as before and still answers `signInAgainForMfa`.
+  opts in; without it the enrollment runs as before and still answers `signInAgainForMfa`. Leave it off with Tasselli
+  0.31: the panel would ask for the password, and 0.31 never raises the session.
 - `StepUpDialog.run(request)` takes the request: one for the `primary` factor offers only the password, with the new
   catalog message `kit.stepup.primary_description` (en and it).
 

@@ -69,7 +69,7 @@ function setup(routes: Record<string, Handler[]>, extra: Partial<SessionOptions<
   const unauthorized: string[] = [];
   const session = createSession<Drafts>({
     layer,
-    transport: { config, send: fake.send, routes: [{ method: 'POST', path: /^\/orders$/ }, { method: 'GET', path: /^\/orders$/ }, { method: 'POST', path: /^\/auth\/identity\/factors\/totp\/enrollment\/complete$/ }] },
+    transport: { config, send: fake.send, routes: [{ method: 'POST', path: /^\/orders$/ }, { method: 'GET', path: /^\/orders$/ }, { method: 'POST', path: /^\/auth\/identity\/factors\/totp\/enrollment\/complete$/ }, { method: 'POST', path: /^\/orders\/factors\/totp\/enrollment\/complete$/ }] },
     onUnauthorized: (_event, context) => {
       unauthorized.push(context.product.theme ?? 'none');
     },
@@ -861,6 +861,23 @@ test('the grant of an enrollment that raised the session rewrites the cookies bu
     assert.strictEqual(session.strategy.binding?.(event, context), before, 'the binding id survives the resealed cookie');
     assert.strictEqual(context.backendCsrf, 'csrf-1');
     assert.deepEqual(changes, []);
+  });
+});
+
+test('a product route ending like an enrollment completion still counts a rewritten client cookie as a new binding', async () => {
+  const changes: string[] = [];
+  const { session, run } = setup(
+    { 'POST /orders/factors/totp/enrollment/complete': [tasselliSessionResponse({}, { cookies: tasselliGrantCookies({ access: 'a2', refresh: 'r2', client: 'binding-rewritten' }) })] },
+    { onBindingChange: (_event, _context, change) => changes.push(change.path) },
+  );
+  await run(async (context, event) => {
+    signedInJar(context);
+    context.backendCsrf = 'csrf-1';
+    context.backendCsrfAt = Date.now();
+    const before = session.strategy.binding?.(event, context);
+    await session.authenticatedUpstream(event, context, '/orders/factors/totp/enrollment/complete', { method: 'POST', body: {} });
+    assert.notStrictEqual(session.strategy.binding?.(event, context), before);
+    assert.deepEqual(changes, ['/orders/factors/totp/enrollment/complete']);
   });
 });
 
