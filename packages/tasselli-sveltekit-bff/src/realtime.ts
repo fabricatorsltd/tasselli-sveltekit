@@ -6,6 +6,7 @@ import { AppError } from './internal/app-error.ts';
 import { bffInternals } from './internal/bff-internals.ts';
 import { flowAccess } from './internal/flow-context.ts';
 import { identityListeners } from './internal/identity-listeners.ts';
+import { realtimeSinkKey, realtimeSinkVersion } from './internal/realtime-sink.ts';
 import { BffConfigurationError, type BffSettings } from './internal/settings.ts';
 import { defaultSend, safePath } from './internal/target.ts';
 import { childTraceparent, traceFromRequest, visibleTraceId, type TraceLocals, type TraceTrust } from './trace.ts';
@@ -122,9 +123,7 @@ export interface Realtime {
   readonly hubs: readonly RealtimeHub[];
 }
 
-/** The sink protocol version; the Node server wrapper exits when the bundled handle speaks another. */
-export const realtimeSinkVersion = 1;
-export const realtimeSinkKey = Symbol.for('tasselli.realtime.upgrade');
+export { realtimeSinkKey, realtimeSinkVersion } from './internal/realtime-sink.ts';
 
 /** The close reason the Workers relay sends with 1008 when the browser signed out; the client helper stops on it. */
 export const realtimeSignedOutReason = 'Bff.SignedOut';

@@ -118,6 +118,11 @@
       "svelte": "./dist/realtime.js",
       "default": "./dist/realtime.js"
     },
+    "./node-server": {
+      "types": "./dist/node-server.d.ts",
+      "svelte": "./dist/node-server.js",
+      "default": "./dist/node-server.js"
+    },
     "./package.json": "./package.json"
   },
   "fabricators": {
@@ -140,7 +145,8 @@
       "./ceremonies": "workers-safe",
       "./links": "workers-safe",
       "./honeypot": "workers-safe",
-      "./realtime": "workers-safe"
+      "./realtime": "workers-safe",
+      "./node-server": "node-only"
     },
     "tasselli": {
       "trace": ">=0.29.0 <0.31.0",
