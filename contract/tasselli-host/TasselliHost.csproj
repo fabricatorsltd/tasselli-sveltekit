@@ -23,6 +23,16 @@
   <ItemGroup Condition="'$(TasselliRuntimeLogin)' != 'true'">
     <Compile Remove="RuntimeLogin.cs" />
   </ItemGroup>
+  <!-- The test hub needs Tasselli.Realtime.SignalR as Tasselli 0.32 ships it; older builds leave it out. -->
+  <PropertyGroup Condition="'$(TasselliRealtime)' == 'true'">
+    <DefineConstants>$(DefineConstants);TASSELLI_REALTIME</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TasselliRealtime)' != 'true'">
+    <Compile Remove="Realtime.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TasselliRealtime)' == 'true'">
+    <PackageReference Include="Tasselli.Realtime.SignalR" Version="$(TasselliVersion)" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Tasselli.Authentication.AspNetCore" Version="$(TasselliVersion)" />
     <PackageReference Include="Tasselli.Authentication.EntityFrameworkCore" Version="$(TasselliVersion)" />

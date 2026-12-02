@@ -12,6 +12,8 @@ import { defineProductContext, type IdentityEventInfo, type KitContext } from '@
 import { AppError } from '@tasselli/sveltekit-bff/transport';
 import { defineProvider } from '@tasselli/sveltekit-bff/providers';
 import { createHoneypotHandle } from '@tasselli/sveltekit-bff/honeypot';
+import { openUpstreamSocket } from '@tasselli/sveltekit-bff/node-server';
+import { createRealtime, realtimeSinkKey, realtimeSinkVersion, type RealtimeAdmission } from '@tasselli/sveltekit-bff/realtime';
 import {
   tasselliAuthenticationState,
   tasselliErrorBody,
@@ -2160,6 +2162,163 @@ test.runIf(runtimeLogin)('a link and a reauthentication on the fixed callback re
     assert.equal((await records())[counter], before[counter] + 1, 'nothing recorded for the refused one');
   }
 });
+
+// Realtime (Tasselli 0.32 and later): the gate admits the upgrade on the real session, the Node upstream code opens the
+// hub handshake to the host's MapTasselliRealtime hub, and SignalR's JSON protocol runs over it. The test plays the
+// server wrapper: it hands the gate a sink and relays nothing, it reads the frames itself.
+const servesRealtime = major > 0 || minor >= 32;
+const separator = '\u001e';
+
+function clientFrame(text: string): Buffer {
+  const payload = Buffer.from(text);
+  const mask = randomBytes(4);
+  const length = payload.length < 126 ? Buffer.from([0x80 | payload.length]) : Buffer.from([0x80 | 126, payload.length >> 8, payload.length & 0xff]);
+  const masked = Buffer.from(payload.map((byte, index) => byte ^ mask[index % 4]!));
+  return Buffer.concat([Buffer.from([0x81]), length, mask, masked]);
+}
+
+// Server frames (unmasked): text payloads, and the close code when one arrives.
+function frameReader() {
+  let buffer = Buffer.alloc(0);
+  const texts: string[] = [];
+  let closed: number | undefined;
+  return {
+    push(chunk: Buffer) {
+      buffer = Buffer.concat([buffer, chunk]);
+      for (;;) {
+        if (buffer.length < 2) return;
+        const opcode = buffer[0]! & 0x0f;
+        let length = buffer[1]! & 0x7f;
+        let offset = 2;
+        if (length === 126) {
+          if (buffer.length < 4) return;
+          length = buffer.readUInt16BE(2);
+          offset = 4;
+        } else if (length === 127) {
+          if (buffer.length < 10) return;
+          length = Number(buffer.readBigUInt64BE(2));
+          offset = 10;
+        }
+        if (buffer.length < offset + length) return;
+        const payload = buffer.subarray(offset, offset + length);
+        buffer = buffer.subarray(offset + length);
+        if (opcode === 1) texts.push(...payload.toString().split(separator).filter(Boolean));
+        if (opcode === 8) closed = payload.length >= 2 ? payload.readUInt16BE(0) : 1005;
+      }
+    },
+    texts,
+    closed: () => closed,
+  };
+}
+
+async function openHub(b: ReturnType<typeof browser>) {
+  const realtime = createRealtime(b.bff, { hubs: [{ name: 'notices', path: '/hubs/notices' }] });
+  let upstream: { socket: import('node:net').Socket; head: Buffer } | undefined;
+  let admitted: RealtimeAdmission | undefined;
+  const ended: string[] = [];
+  const sink = {
+    version: realtimeSinkVersion,
+    kind: 'upgrade' as const,
+    async connect(admission: RealtimeAdmission) {
+      admitted = admission;
+      // The gate names the configured origin; the host listens on the loopback address behind it.
+      const answer = await openUpstreamSocket({ url: backend + new URL(admission.url).pathname, headers: admission.headers, timeoutMs: admission.handshakeTimeoutMs });
+      if ('socket' in answer) {
+        upstream = answer;
+        admission.opened((cause) => {
+          ended.push(cause);
+          answer.socket.destroy();
+        });
+      }
+      return { status: answer.status };
+    },
+  };
+  const event = requestEvent({
+    url: `${publicOrigin}/realtime/notices`,
+    headers: { upgrade: 'websocket', 'sec-websocket-key': randomBytes(16).toString('base64'), 'sec-websocket-version': '13', origin: publicOrigin, 'user-agent': 'Contract/1.0' },
+    cookies: b.id() ? { [contextCookie]: b.id()! } : {},
+    platform: { req: { [realtimeSinkKey]: sink } } as never,
+  });
+  const response = await realtime.handle({ event, resolve: async () => new Response('resolved') });
+  const reader = frameReader();
+  upstream?.socket.on('data', (chunk: Buffer) => reader.push(chunk));
+  if (upstream?.head.length) reader.push(upstream.head);
+  const until = async (check: () => boolean, ms = 5_000) => {
+    const end = Date.now() + ms;
+    while (!check() && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 20));
+    return check();
+  };
+  return {
+    realtime,
+    response,
+    admission: () => admitted,
+    ended,
+    reader,
+    until,
+    send: (message: unknown) => upstream!.socket.write(clientFrame(JSON.stringify(message) + separator)),
+    handshake: async () => {
+      upstream!.socket.write(clientFrame(`{"protocol":"json","version":1}${separator}`));
+      assert.ok(await until(() => reader.texts.includes('{}')), 'the hub answered the handshake');
+    },
+    message: (match: (value: any) => boolean) => reader.texts.map((text) => JSON.parse(text)).find(match),
+    close: () => upstream?.socket.destroy(),
+  };
+}
+
+test.runIf(servesRealtime)('realtime: the gate opens the hub handshake on the sealed session; invoke, publish and hub errors pass', async () => {
+  const b = browser();
+  await b.signIn();
+  const hub = await openHub(b);
+  assert.equal(hub.response.status, 204, await hub.response.clone().text());
+  assert.equal(hub.admission()!.headers.Origin, publicOrigin);
+  await hub.handshake();
+  hub.send({ type: 1, invocationId: '1', target: 'Echo', arguments: ['hi'] });
+  assert.ok(await hub.until(() => !!hub.message((value) => value.invocationId === '1')));
+  assert.equal(hub.message((value) => value.invocationId === '1').result, 'echo:hi');
+  assert.equal((await fetch(`${backend}/contract/test/realtime/publish`, { method: 'POST' })).status, 204);
+  assert.ok(await hub.until(() => !!hub.message((value) => value.target === 'changed')));
+  assert.deepEqual(hub.message((value) => value.target === 'changed').arguments, [{ eventId: 'contract-1', type: 'contract.changed', revision: 1 }]);
+  hub.send({ type: 1, invocationId: '2', target: 'Fail', arguments: [] });
+  hub.send({ type: 1, invocationId: '3', target: 'Crash', arguments: [] });
+  assert.ok(await hub.until(() => !!hub.message((value) => value.invocationId === '3')));
+  assert.include(hub.message((value) => value.invocationId === '2').error, 'Contract.HubFailed', 'a HubException message reaches the client');
+  assert.notInclude(hub.message((value) => value.invocationId === '3').error, 'db.internal', 'an internal error shows the generic message only');
+  assert.notInclude(hub.reader.texts.join(''), new URL(backend).host, 'the backend address appears in no frame');
+
+  // A sign-out through the BFF ends the browser's connection at once.
+  await b.op('/session/sign-out');
+  assert.deepEqual(hub.ended, ['signOut']);
+});
+
+test.runIf(servesRealtime)('realtime: a session revoked on the backend is refused at the hub handshake and by a verified prepare', async () => {
+  const b = browser();
+  await b.signIn();
+  const other = browser();
+  await other.signIn();
+  const revoked = await other.op('/session/revoke-others');
+  assert.equal(revoked.status, 200, JSON.stringify(revoked.body));
+
+  // The access cookie still has time left, so the gate admits; the host refuses the revoked session.
+  const hub = await openHub(b);
+  assert.equal(hub.response.status, 401);
+  assert.equal((await hub.response.json()).code, 'Bff.SessionExpired');
+
+  const prepare = createRealtime(b.bff, { hubs: [{ name: 'notices', path: '/hubs/notices' }] }).prepare;
+  const answer = await b.send(prepare as never, {
+    method: 'POST',
+    url: `${publicOrigin}/api/realtime/prepare`,
+    headers: { origin: publicOrigin, 'content-type': 'application/json', 'x-app-csrf': b.csrf()! },
+    body: JSON.stringify({ verify: true }),
+  });
+  assert.equal(answer.status, 401);
+  assert.equal((await answer.json()).code, 'Bff.SessionExpired');
+});
+
+// Pending on Tasselli T1 (the immediate-close registry of Tasselli 0.32.0), which is not in the Tasselli build these
+// cases run against yet: an open hub connection closes within one second of each revocation path. Enable with T1.
+for (const path of ['revoke from another browser', 'revoke-others', 'password reset', 'admin factor reset', 'subject invalidation']) {
+  test.skip(`realtime: ${path} closes the open hub connection within one second (pending on Tasselli T1)`, () => undefined);
+}
 
 test('decoy hits the BFF forwards reach the host honeypot under the platform address, and a forged address does not', async () => {
   const signals = async () => (await (await fetch(`${backend}/contract/test/honeypot-signals`)).json()) as { rule: string; source: string | null }[];

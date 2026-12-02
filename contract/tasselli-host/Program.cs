@@ -103,6 +103,9 @@ services.AddInteractiveSessions(options =>
 });
 services.AddAuthentication(InteractiveSessionDefaults.Scheme);
 services.AddAuthorization();
+#if TASSELLI_REALTIME
+ContractRealtime.AddServices(services);
+#endif
 // The user agent a login sends is recorded, so the session list shows the browser the BFF forwards.
 services.AddTasselliSessionHttp(options =>
 {
@@ -279,6 +282,9 @@ app.MapTasselliSessions();
 app.MapTasselliIdentity();
 app.MapTasselliLogin();
 app.MapTasselliPasswordRoutes();
+#if TASSELLI_REALTIME
+ContractRealtime.Map(app);
+#endif
 #if TASSELLI_EMAIL_CODES
 ContractEmailCodes.Map(app, subject);
 #endif

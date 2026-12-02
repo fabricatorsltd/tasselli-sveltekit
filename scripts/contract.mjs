@@ -65,7 +65,9 @@ const tasselliVersion = process.env.TASSELLI_VERSION || '0.30.0';
 if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tasselliVersion)) fail(`TASSELLI_VERSION ${tasselliVersion} is not a package version.`);
 const [major, minor] = tasselliVersion.split(/[.-]/).map(Number);
 const emailCodes = major > 0 || minor >= 30;
-const msbuild = [`-p:TasselliVersion=${tasselliVersion}`, ...(emailCodes ? ['-p:TasselliEmailCodes=true', '-p:TasselliRuntimeLogin=true'] : [])];
+// The realtime test hub needs Tasselli.Realtime.SignalR as 0.32 ships it.
+const realtime = major > 0 || minor >= 32;
+const msbuild = [`-p:TasselliVersion=${tasselliVersion}`, ...(emailCodes ? ['-p:TasselliEmailCodes=true', '-p:TasselliRuntimeLogin=true'] : []), ...(realtime ? ['-p:TasselliRealtime=true'] : [])];
 
 let configFile = join(host, 'nuget.config');
 let restoreHint = 'restoring the Tasselli packages from nuget.org failed.';
