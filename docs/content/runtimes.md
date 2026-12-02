@@ -7,10 +7,12 @@ never call the global `fetch` and read configuration per request. Each `package.
 | Subpath | Runtime |
 | --- | --- |
 | `@tasselli/sveltekit-presentation/time`, `/locale`, `/presentation`, `/accessibility`, `/prefs`, `/client`, `/scope` | Workers-safe |
-| `@tasselli/sveltekit-bff` (root, `createBff`), `/config`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing` | Workers-safe |
+| `@tasselli/sveltekit-presentation/realtime-client` | Workers-safe; runs in the browser with the product's `@microsoft/signalr` |
+| `@tasselli/sveltekit-bff` (root, `createBff`), `/config`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing`, `/realtime` | Workers-safe (`/realtime` relays on Workers; on Node it needs `/node-server`) |
 | `@tasselli/sveltekit-seo/policy`, `/head`, `/schema`, `/sitemap`, `/robots`, `/llms`, `/vitals`, `/Seo.svelte` | Workers-safe (`/vitals` runs in the browser) |
 | `@tasselli/sveltekit-bff/config/node` | Node only (`process.env`) |
 | `@tasselli/sveltekit-bff/context/file-store` | Node only (sealed files) |
+| `@tasselli/sveltekit-bff/node-server` | Node only: `startNodeServer`, the entry around adapter-node's build with the realtime upgrade listener and byte relay, and `openUpstreamSocket` ([realtime](realtime.md#node)) |
 | `@tasselli/sveltekit-bff/context/durable-object` | Workers only (Durable Objects); imports nothing from Node or `cloudflare:workers` |
 | `@tasselli/sveltekit-ui` (every subpath) | Workers-safe: components render on the server and behave in the browser |
 | `@tasselli/sveltekit-tools`, `/seo-checks`, `/seo-checks/playwright` | Build time only (Node, dev dependency); never part of the deployed app |
@@ -18,7 +20,9 @@ never call the global `fetch` and read configuration per request. Each `package.
 ## Node
 
 Use `bffConfigFromEnv` from `/config/node`. Any SvelteKit Node adapter works; the Kit is tested with
-`@sveltejs/adapter-node` 6.
+`@sveltejs/adapter-node` 6. A product that serves a [realtime hub](realtime.md) starts adapter-node's build with
+`startNodeServer` from `/node-server` (`node server.js`) instead of `node build/index.js`, and develops it with
+`vite build` plus `node server.js`: `vite dev` does not serve upgrades in 0.4.0.
 
 ## Cloudflare Workers
 
@@ -37,7 +41,8 @@ keep Node built-ins out of a Worker, set both opt-out flags in the Wrangler conf
 ```
 
 `@sveltejs/adapter-cloudflare` adds `nodejs_als` for SvelteKit's own request context; that flag does not enable
-other Node modules.
+other Node modules. A Worker that relays a [realtime hub](realtime.md#cloudflare-workers) also sets
+`no_web_socket_compression` and needs an edge rate limiting rule on the realtime prefix.
 
 ## Versions of Tasselli
 

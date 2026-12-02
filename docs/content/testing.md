@@ -111,6 +111,23 @@ assertSignInIsolation(drafts, {
 });
 ```
 
+## Realtime
+
+The Kit tests the realtime relay at three levels, which a product can mirror:
+
+- the gate in unit tests: `createRealtime(bff, ...).handle({ event, resolve })` with a `requestEvent` that carries the
+  upgrade headers, the context cookie, and on `platform.req` under `realtimeSinkKey` a stand-in sink
+  (`{ version: realtimeSinkVersion, kind: 'upgrade', connect(admission) }`) that records the admission (the upstream
+  URL and headers, `closeAt`) and answers the upstream status. `fakeSend` and `memoryContextStore` serve the session
+  as for any other call; `createRealtimeLimiter` and `realtimeDefaults` test the caps without sockets;
+- the Workers relay in workerd: `relayWorkersSockets` with real `WebSocketPair` sockets, and the handle against a
+  send port whose `fetch` answers a 101 with a `webSocket` (`realtime.workers.test.ts` in the Kit);
+- the Node wrapper as a product runs it: the built app started with `node server.js` in a child process, raw sockets
+  on both sides, a stand-in hub over TLS (`fixtures/node-app/realtime-smoke.mjs`), and the Workers build in Miniflare
+  with a hub Worker behind a service binding (`fixtures/workers-app/realtime-smoke.mjs`).
+
+`websocketAccept(key)` from `/node-server` computes the `Sec-WebSocket-Accept` a stand-in hub answers.
+
 ## The Kit's contract test
 
 In the Kit repository, `npm run test:contract` runs the BFF, composed with `createBff` as a product composes it,

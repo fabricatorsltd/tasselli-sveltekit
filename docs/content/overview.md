@@ -13,6 +13,7 @@ options and callbacks.
 - Backend calls: [the transport, identity providers and request input](transport.md).
 - Intrusion detection: [report hits on decoy paths to the backend's honeypot with the real client address](honeypot.md).
 - Sessions: [bind, refresh, sign in and out, read the authentication state and step up](session.md).
+- Realtime: [a SignalR hub through the BFF on Node and Workers, with the client helper](realtime.md).
 - Ceremonies and `createBff`: [compose the BFF and serve login, step-up and factor management](ceremonies.md).
 - Email confirmation: [confirm a signed-up address by an emailed link, with an explicit step](email-confirmation.md).
 - Email confirmation by code: [a signed-in person confirms an address with a numeric or alphanumeric code (Tasselli 0.30)](email-confirmation-code.md).

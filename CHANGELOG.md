@@ -36,6 +36,32 @@ breaking minor release carries a migration note.
   raised (`/factors/totp/enrollment/complete`, `/factors/passkeys/enrollment/complete`): the new access and refresh
   cookies are kept, and the resealed client cookie no longer counts as a binding change, so the CSRF token and a held
   proof survive and `onBindingChange` is not called, as after a refresh.
+- Realtime: a SignalR hub mapped with Tasselli's `MapTasselliRealtime` reaches the browser through
+  `wss://<app>/realtime/<hub>`, WebSockets only. `createRealtime(bff, { hubs })` from the new `/realtime` subpath
+  checks each upgrade (exact `Origin`, no query string, the context cookie, the caps of 6 connections per browser, 30
+  per client address and 5000 per process), refreshes a session that runs low, opens the hub handshake with the sealed
+  session cookies and relays on Workers; `realtime.prepare` is the request the client helper sends before every
+  connect. A sign-out, expiry or sign-in through the BFF ends the browser's connections. Tasselli 0.32.0 closes a
+  revoked session's connections at once; an older backend keeps the access lifetime as the bound. See
+  [Use a realtime hub through the BFF](docs/content/realtime.md).
+- `/node-server` (Node only): `startNodeServer({ build, realtime: { tls } })`, the entry around adapter-node's build
+  that serves the realtime upgrades (`node server.js` instead of `node build/index.js`). It exits with code 1 when no
+  realtime handle answers its start-up probe, or when `createBff` got its own `send` port and `realtime.tls` is
+  missing. Realtime is developed with `vite build` and `node server.js`; `vite dev` does not serve upgrades yet.
+- On Workers a relaying Worker needs the `no_web_socket_compression` compatibility flag and an edge rate limiting rule
+  on the realtime prefix.
+- New error codes: 429 `Bff.RateLimited` (a realtime cap) and 403 `Bff.Forbidden` (the hub refused the handshake).
+- `withContext(event, action, { cookieless: true })`: a read-only open mode that refuses, before anything is
+  written, any change that would need a new context cookie. A 401 `Bff.SignInRequired` from it no longer counts as a
+  refused refresh.
+
+### @tasselli/sveltekit-presentation
+
+- `/realtime-client`: `realtimeConnectionOptions(hub, { prepare, onSignedOut, onReconnected })`, the `withUrl`
+  options for `@microsoft/signalr` (WebSockets, no negotiate, an empty token), with `attach(connection)`: it prepares
+  one tab at a time, stops on a sign-out or a revocation close, verifies the session after a close it did not start,
+  and restarts shortly before the access credential expires. `client.prepareRealtime(body)` sends the prepare request
+  with the kept CSRF token.
 
 ### @tasselli/sveltekit-ui
 

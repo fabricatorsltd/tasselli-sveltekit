@@ -177,6 +177,34 @@ keeps it held and gives it back with the next accepted state. A refusal for anot
 that names another subject than the last one runs the `sessionExpired` reducer as well. The reducers never see a
 refused snapshot as an identity.
 
+### The read-only mode
+
+`layer.withContext(event, action, { cookieless: true })` opens the context for an answer that never carries the
+request's cookies, as the [realtime gate](realtime.md#what-the-gate-checks) does for an upgrade answered from a handle.
+The context is still stored when it changed under the same id with the same cookie (a refresh), but anything that would
+need the context cookie to change (a rotation, a discarded record, a change of the browser-session flag, a record not
+stored before, a CSRF token for a browser without a cookie) answers 401 `Bff.SignInRequired` before anything is
+sealed or written, at the end of the action and through `checkpoint` alike. A refresh refused that way does not end
+the session: the stored session stays, with its checkpointed request id, for the next request to send again.
+
+## The realtime prepare request
+
+`realtime.prepare` from [`createRealtime`](realtime.md) is the `POST` the client helper sends before every connect
+and reconnect of a hub connection (mount it at `/api/realtime/prepare`, the path `client.prepareRealtime` uses). It
+opens the context as an ordinary write: `admitWrite` (exact `Origin`, no cross-site `Sec-Fetch-Site`, the context's
+CSRF token), then:
+
+- without a session: 401 `Bff.SignInRequired`;
+- with `{ verify: true }`: with `verify: 'state'` (the default of `createRealtime`) a state read through `call`, which
+  refreshes once on a lapsed session, so a session revoked on the backend answers 401 `Bff.SessionExpired` even while
+  its access cookie has time left; with `verify: 'refresh'`, for a backend without `MapTasselliIdentity`, a `renew`;
+- a refresh when the access credential has less than `minAccessMs` (90 seconds) left;
+- answers `{ expiresAt }`, the access expiry in milliseconds since the epoch, or null when the credential carries
+  none (a login without "remember me").
+
+A refused refresh ends the session as everywhere else (401 `Bff.SessionExpired`). A version race or a refresh
+conflict with another tab answers 409 with `Retry-After: 1`, and the helper retries it.
+
 ## Call the backend for a signed-in person
 
 Every session function takes the request event and the context opened by `withContext`. A BFF route that writes
