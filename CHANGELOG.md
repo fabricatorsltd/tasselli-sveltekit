@@ -3,7 +3,7 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
-## 0.3.3 (unreleased)
+## 0.3.3 (2026-12-02)
 
 - `@tasselli/sveltekit-bff`: the `Authentication.AccountNotLinked` answer of an OIDC login passes the registration
   handle to the browser again. The handle check refused the `<guid>.<secret>` format Tasselli issues, so the error
