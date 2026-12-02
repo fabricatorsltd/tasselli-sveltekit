@@ -113,6 +113,11 @@
       "svelte": "./dist/honeypot.js",
       "default": "./dist/honeypot.js"
     },
+    "./realtime": {
+      "types": "./dist/realtime.d.ts",
+      "svelte": "./dist/realtime.js",
+      "default": "./dist/realtime.js"
+    },
     "./package.json": "./package.json"
   },
   "fabricators": {
@@ -134,7 +139,8 @@
       "./elevation": "workers-safe",
       "./ceremonies": "workers-safe",
       "./links": "workers-safe",
-      "./honeypot": "workers-safe"
+      "./honeypot": "workers-safe",
+      "./realtime": "workers-safe"
     },
     "tasselli": {
       "trace": ">=0.29.0 <0.31.0",
