@@ -84,7 +84,7 @@ beforeAll(async () => {
     seenUpstream.push(req.headers);
     if (req.url === '/hubs/deny') return socket.end('HTTP/1.1 401 Unauthorized\r\nSet-Cookie: backend=1\r\nLocation: https://api.internal/x\r\nServer: Kestrel\r\nContent-Length: 0\r\n\r\n');
     const accept = req.url === '/hubs/wrong-accept' ? websocketAccept('b3RoZXIga2V5IGF0IGFsbA==') : websocketAccept(String(req.headers['sec-websocket-key']));
-    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nServer: Kestrel\r\n\r\nHELLO`);
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nServer: Kestrel\r\nSet-Cookie: backend=1\r\nLocation: https://api.internal/x\r\n\r\nHELLO`);
     socket.on('data', (chunk) => socket.write(`echo:${chunk}`));
     socket.on('error', () => undefined);
   });

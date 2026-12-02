@@ -4,12 +4,13 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { request as httpRequest } from 'node:http';
 import { createServer } from 'node:https';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import assert from 'node:assert/strict';
 
 const directory = mkdtempSync(join(tmpdir(), 'fixture-node-realtime-'));
@@ -45,9 +46,11 @@ const valid = {
   FIXTURE_SHUTDOWN_SPREAD_MS: '200',
 };
 
+// Each server gets its own context directory: the file store of a killed one leaves its lock behind.
+let servers = 0;
 function start(entry, env) {
   // An undefined value leaves the variable out.
-  const merged = Object.fromEntries(Object.entries({ ...process.env, HOST: '127.0.0.1', PORT: '0', ORIGIN: 'https://app.example', ...env }).filter(([, value]) => value !== undefined));
+  const merged = Object.fromEntries(Object.entries({ ...process.env, HOST: '127.0.0.1', PORT: '0', ORIGIN: 'https://app.example', ...env, FIXTURE_STATE_DIRECTORY: join(directory, `contexts-${++servers}`) }).filter(([, value]) => value !== undefined));
   const child = spawn(process.execPath, [entry], { env: merged, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
   child.stdout.on('data', (chunk) => (output += chunk));
@@ -205,6 +208,41 @@ try {
     relayed.socket.destroy();
   } finally {
     derived.child.kill('SIGKILL');
+  }
+  // adapter-node behind a proxy that names the host and protocol in its own headers, without ORIGIN: the probe sends
+  // them too, and the upgrade's origin comes from them as for any request.
+  const proxied = start('server.js', { ...valid, ORIGIN: undefined, HOST_HEADER: 'x-forwarded-host', PROTOCOL_HEADER: 'x-forwarded-proto' });
+  try {
+    const proxiedBase = await proxied.ready;
+    const forwarded = { 'x-forwarded-host': 'app.example', 'x-forwarded-proto': 'https' };
+    const { cookie } = await signIn(proxiedBase, forwarded);
+    const relayed = upgrade(proxiedBase, '/realtime/notices', { Cookie: cookie, 'X-Forwarded-Host': 'app.example', 'X-Forwarded-Proto': 'https' });
+    assert.ok(await until(() => relayed.received().includes('HELLO')), relayed.received() + proxied.output());
+    relayed.socket.destroy();
+  } finally {
+    proxied.child.kill('SIGKILL');
+  }
+
+  // A build with adapter-node's instrumentation entry: build/index.js loads the instrumentation first, then the server.
+  const instrumented = join(directory, 'build-instrumented');
+  const instrumentation = join(import.meta.dirname, 'src', 'instrumentation.server.ts');
+  writeFileSync(instrumentation, "console.log('fixture instrumentation loaded');\n");
+  try {
+    const vite = join(dirname(createRequire(import.meta.url).resolve('vite/package.json')), 'bin', 'vite.js');
+    execFileSync(process.execPath, [vite, 'build', '--logLevel', 'error'], { cwd: import.meta.dirname, env: { ...process.env, FIXTURE_ADAPTER_OUT: instrumented }, stdio: 'inherit' });
+  } finally {
+    rmSync(instrumentation, { force: true });
+  }
+  const traced = start('server.js', { ...valid, FIXTURE_BUILD: instrumented });
+  try {
+    const tracedBase = await traced.ready;
+    assert.match(traced.output(), /fixture instrumentation loaded[\s\S]*Listening on/, 'the instrumentation ran before the server');
+    const { cookie } = await signIn(tracedBase);
+    const relayed = upgrade(tracedBase, '/realtime/notices', { Cookie: cookie });
+    assert.ok(await until(() => relayed.received().includes('HELLO')), relayed.received() + traced.output());
+    relayed.socket.destroy();
+  } finally {
+    traced.child.kill('SIGKILL');
   }
   console.log('realtime smoke: passed');
 } finally {

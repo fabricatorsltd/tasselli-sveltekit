@@ -6,5 +6,5 @@ import { providers } from './src/lib/providers';
 import { kitRuntimeGuard } from '../../scripts/runtime-guard.mjs';
 
 export default defineConfig({
-  plugins: [kitRuntimeGuard(), hardenDevServer(), requireMessages(), sveltekit({ adapter: adapter(), csrf: { trustedOrigins: [...providers.origins] } })],
+  plugins: [kitRuntimeGuard(), hardenDevServer(), requireMessages(), sveltekit({ adapter: adapter({ out: process.env.FIXTURE_ADAPTER_OUT ?? 'build' }), csrf: { trustedOrigins: [...providers.origins] } })],
 });
