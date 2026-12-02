@@ -24,7 +24,8 @@ breaking minor release carries a migration note.
   write such state from a form action. See
   [Parallel calls of one browser](docs/content/session.md#parallel-calls-of-one-browser).
 - `@tasselli/sveltekit-bff`: one request reads the authentication state once per backend credentials: the hook and
-  the loads of a render share the answer until the request sends a backend write.
+  the loads of a render share the answer, also after a refresh or a sign-in renewed the credentials, until the request
+  sends another backend write.
 
 ## 0.3.3 (2026-12-02)
 

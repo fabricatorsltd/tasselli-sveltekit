@@ -555,7 +555,7 @@ test('readState refreshes a lapsed session once; a revoked one answers anonymous
   await run(async (context, event) => {
     signedInJar(context);
     assert.strictEqual((await session.readState(event, context)).status, 'authenticated');
-    assert.deepEqual(await session.readState(event, context), { status: 'anonymous', sessionError: 'expired-or-revoked' });
+    assert.deepEqual(await session.readState(later(event), context), { status: 'anonymous', sessionError: 'expired-or-revoked' });
     assert.notProperty(context.cookies, `${prefix}refresh`);
   });
   assert.strictEqual(unauthorized.length, 1);
@@ -1626,4 +1626,41 @@ test('one request reads the authentication state once: the hook, its parallel lo
   // Another request reads for itself.
   await run((context, other) => session.readState(other, context));
   assert.deepEqual(calls(), ['GET /auth/identity/state', 'POST /orders', 'GET /auth/identity/state', 'GET /auth/identity/state']);
+});
+
+test('a render that refreshes reads the renewed state once: the loads after the refresh share it', async () => {
+  const { session, layer, run, loads, calls } = parallelSetup({
+    'GET /auth/identity/state': [tasselliSessionErrorResponse('Authentication.InvalidSession'), stateAnswer(), stateAnswer()],
+    'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies({ access: 'a2', client: 'binding-1' }) })],
+  });
+  await run(async (context) => signedInJar(context));
+  const { event, loads: two } = loads(2);
+  const read = (load: TestRequestEvent) => layer.withContext(load, (context) => session.readState(load, context));
+  assert.strictEqual((await read({ ...event } as TestRequestEvent)).status, 'authenticated', 'the hook refreshes a lapsed session');
+  assert.deepEqual((await Promise.all(two.map(read))).map((state) => state.status), ['authenticated', 'authenticated']);
+  assert.deepEqual(calls(), ['GET /auth/identity/state', 'POST /auth/session/browser/refresh', 'GET /auth/identity/state']);
+});
+
+test('after a sign-in the state is read once for the new session; a lost sign-in answer reads again', async () => {
+  const userId = '9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a';
+  const { session, run, calls } = setup({
+    'GET /auth/session/browser/context': [contextAnswer(), contextAnswer('csrf-2', [])],
+    'POST /auth/session/browser/login': [
+      tasselliSessionResponse(tasselliSessionGrant({ csrfToken: 'csrf-l', session: { userId } }), { cookies: [...tasselliGrantCookies(), client('binding-2')] }),
+      new Response('down', { status: 503 }),
+    ],
+    'GET /auth/identity/state': [stateAnswer({ userId }), stateAnswer({ userId }), stateAnswer({ userId })],
+  });
+  await run(async (context, event) => {
+    await session.establishSession(event, context, { userId, proof: 'login-proof' });
+    await session.readState(event, context);
+    await session.readState(event, context);
+  });
+  assert.deepEqual(calls(), ['GET /auth/session/browser/context', 'POST /auth/session/browser/login', 'GET /auth/identity/state']);
+  await run(async (context, event) => {
+    await rejected(session.establishSession(event, context, { userId, proof: 'again' }));
+    await session.readState(event, context);
+    await session.readState(event, context);
+  });
+  assert.deepEqual(calls().slice(3).filter((call) => call === 'GET /auth/identity/state'), ['GET /auth/identity/state', 'GET /auth/identity/state'], 'after a lost write every read asks again');
 });

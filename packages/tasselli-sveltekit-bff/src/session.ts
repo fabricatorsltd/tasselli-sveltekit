@@ -708,9 +708,10 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   const credentials = (event: RequestEvent, context: KitContext<Product>) => new Headers(strategy.requestHeaders(event, context, paths.refresh)).get('cookie') ?? '';
 
   // The state reads of one request (per `event.cookies`, shared by the hook and the parallel loads of a render): one
-  // answer per credentials until the request sends its first write. After a write every read goes to the backend: a
-  // write whose answer was lost may still change the state, and a later check must see it. Only a 200 answer that set
-  // no cookie is shared.
+  // answer per credentials until the request sends a write. After a write every read goes to the backend: a write
+  // whose answer was lost may still change the state, and a later check must see it. A refresh or a login that
+  // succeeds is no such write: it replaces the credentials, and with them the key of the next read. Only a 200 answer
+  // that set no cookie is shared.
   const stateReads = new WeakMap<RequestEvent['cookies'], { wrote: boolean; reads: Map<string, Promise<{ value: unknown } | undefined>> }>();
   const readsOf = (event: RequestEvent) => {
     let reads = stateReads.get(event.cookies);
@@ -778,8 +779,10 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       }
       request.onResponse?.(answer, status);
     };
-    // A write may change what the state says: no state read after it is answered from before it.
-    if (write) wrote(event);
+    // A write may change what the state says: no state read after it is answered from before it. A refresh or a login
+    // counts only when it fails, since its grant changes the credentials the reads are keyed by.
+    const issuesCredentials = path === paths.refresh || path === paths.login;
+    if (write && !issuesCredentials) wrote(event);
     try {
       const { proof: _proof, [retryUndispatchedElevation]: retry, [checkElevationReplay]: _checkReplay, [singleElevationWrite]: _singleWrite, ...sent } = request;
       const binding = proof?.binding;
@@ -789,6 +792,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       const prepared = { ...sent, headers, onResponse, [retryUndispatchedElevation]: retryElevation };
       return await transport.upstream<T>(event, path, prepared);
     } catch (error) {
+      if (write && issuesCredentials) wrote(event);
       if (!write || retried || request[singleElevationWrite] || !(error instanceof AppError) || !(csrf.rejected(error) || strategy.bindingRejected(error))) throw error;
       csrf.forget(context);
       await ensureBinding(event, context);

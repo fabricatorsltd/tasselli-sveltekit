@@ -304,7 +304,10 @@ One request reads the state once per backend credentials: the reads of a hook an
 with the same `event.cookies`) share one answer, and a read that starts while another is in flight waits for it. Each
 caller gets its own copy and runs every check on it. Only a 200 answer that set no cookie is shared. Once the request
 sends a backend write through the session functions (any method but GET), every later read asks the backend again,
-since a write, even one whose answer was lost, may change the state.
+since a write, even one whose answer was lost, may change the state. A refresh or a sign-in that succeeds is not such
+a write: its grant replaces the credentials, so the reads after it share one answer for the new ones (a page that
+refreshed a lapsed session in its hook reads the state once more, not once per load). One that fails counts as a
+write.
 
 | Status | Members | When |
 | --- | --- | --- |
