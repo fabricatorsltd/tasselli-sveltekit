@@ -161,3 +161,47 @@ test('the helper restarts before the expiry, and its own restart is not verified
   assert.isTrue(bodies.every((body) => body.verify !== true), 'no verified prepare for its own restart');
   assert.include(reconnected, 'refetch', 'the product refetches after the restart');
 });
+
+test('a restart whose start fails is retried with a verified prepare, then reported', async () => {
+  const bodies: Array<{ verify?: boolean }> = [];
+  let refuse = 0;
+  const failed: unknown[] = [];
+  const reconnected: string[] = [];
+  const options = realtimeConnectionOptions('notices', {
+    prepare: async (body) => {
+      bodies.push(body);
+      if (refuse-- > 0) throw Object.assign(new Error('Bff.BackendUnavailable'), { status: 503 });
+      return { expiresAt: Date.now() + 100 };
+    },
+    renewBeforeMs: 100,
+    jitterMs: 1,
+    restartDelaysMs: [10, 10],
+    onFailed: (error) => void failed.push(error),
+    onReconnected: () => void reconnected.push('refetch'),
+  });
+  const target = connection(options);
+  await target.start();
+  refuse = 2;
+  await sleep(120);
+  assert.deepEqual(failed, [], 'the second retry started it');
+  assert.include(reconnected, 'refetch');
+  assert.deepEqual(bodies.slice(1, 4).map((body) => body.verify === true), [false, true, true], 'the retries prove the session');
+  await options.stop();
+
+  let first = true;
+  const giving = realtimeConnectionOptions('notices', {
+    prepare: async () => {
+      if (!first) throw Object.assign(new Error('Bff.BackendUnavailable'), { status: 503 });
+      first = false;
+      return { expiresAt: Date.now() + 100 };
+    },
+    renewBeforeMs: 100,
+    jitterMs: 1,
+    restartDelaysMs: [10],
+    onFailed: (error) => void failed.push((error as { status?: number }).status),
+  });
+  const stuck = connection(giving);
+  await stuck.start();
+  await sleep(80);
+  assert.deepEqual(failed, [503], 'reported once the retries ran out');
+});

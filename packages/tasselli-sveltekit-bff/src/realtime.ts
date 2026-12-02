@@ -219,6 +219,17 @@ interface WorkersSocket {
 }
 
 const open = 1;
+
+// An upstream socket the relay will not use: accepted, so it can be closed, then closed.
+function discard(socket: WorkersSocket | null | undefined) {
+  if (!socket) return;
+  try {
+    socket.accept();
+    socket.close(1001, 'Bff.ConnectionEnded');
+  } catch {
+    // Already closed.
+  }
+}
 const encoder = new TextEncoder();
 const sizeOf = (data: unknown) => (typeof data === 'string' ? encoder.encode(data).byteLength : data instanceof ArrayBuffer ? data.byteLength : ArrayBuffer.isView(data) ? data.byteLength : 0);
 
@@ -347,8 +358,18 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
   };
   // A sign-in also ends them: the context moves to a new id, and a socket opened before never carries over.
   const ending = new Set(['signIn', 'signOut', 'revokeAll', 'sessionExpired', 'securityResetFinished']);
+  // When each browser last ended its identity, so a handshake admitted before and opened after still ends. Entries
+  // older than any handshake can be are dropped.
+  const endedAt = new Map<string, number>();
+  const endedWindowMs = handshakeTimeoutMs + 30_000;
   listeners.add((_event, context, name) => {
-    if (ending.has(name)) endAll(access.openedId(context), 'signOut');
+    if (!ending.has(name)) return;
+    const id = access.openedId(context);
+    if (id === undefined) return;
+    const now = Date.now();
+    for (const [key, at] of endedAt) if (at < now - endedWindowMs) endedAt.delete(key);
+    endedAt.set(id, now);
+    endAll(id, 'signOut');
   });
 
   const log = (traceId: string, line: string) => console.info(`[trace ${traceId}] Realtime ${line}`);
@@ -454,6 +475,8 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
           if (!ends) registry.set(browserId, (ends = new Set()));
           ends.add(fn);
           log(traceId, `opened hub=${name}`);
+          // A sign-out between the gate's context read and this moment found nothing to end yet.
+          if ((endedAt.get(browserId) ?? 0) >= started) fn('signOut');
         },
         ended(cause: RealtimeEndCause, bytes?: { up: number; down: number }) {
           if (ended) return;
@@ -483,16 +506,28 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
     try {
       const target = send(event);
       const url = new URL(admission.url, target.origin);
-      const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new AppError('Bff.BackendUnavailable', 503)), admission.handshakeTimeoutMs));
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new AppError('Bff.BackendUnavailable', 503)), admission.handshakeTimeoutMs)));
       timeout.catch(() => undefined);
-      answer = await Promise.race([target.fetch(url, { headers: admission.headers }), timeout]);
+      const fetched = target.fetch(url, { headers: admission.headers });
+      try {
+        answer = await Promise.race([fetched, timeout]);
+      } catch (error) {
+        // A 101 that arrives after the timeout is closed, never left open.
+        void fetched.then((late) => discard((late as Response & { webSocket?: WorkersSocket | null }).webSocket)).catch(() => undefined);
+        throw error;
+      } finally {
+        clearTimeout(timer);
+      }
     } catch (error) {
       admission.ended('upstream');
       if (error instanceof AppError) throw error;
       throw new AppError('Bff.BackendUnavailable', 503);
     }
     const upstream = (answer as Response & { webSocket?: WorkersSocket | null }).webSocket;
-    if (answer.status !== 101 || !upstream) {
+    // The hub must choose the subprotocol asked for, and none when none was.
+    if (answer.status !== 101 || !upstream || (answer.headers.get('sec-websocket-protocol') ?? undefined) !== admission.protocol) {
+      discard(upstream);
       admission.ended('upstream');
       // The answer's body and headers stay here; only the mapped code reaches the browser.
       await answer.body?.cancel().catch(() => undefined);

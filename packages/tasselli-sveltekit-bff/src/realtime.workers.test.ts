@@ -22,7 +22,7 @@ const config = defineBffConfig(
 const prefix = '__Host-tasselli-';
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function setup(answer: 'socket' | number = 'socket') {
+function setup(answer: 'socket' | 'protocol' | number = 'socket') {
   const upstreamRequests: Request[] = [];
   const server: Socket[] = [];
   const binding = {
@@ -30,11 +30,13 @@ function setup(answer: 'socket' | number = 'socket') {
       const request = new Request(input, init);
       if (new URL(request.url).pathname === '/auth/session/browser/logout') return tasselliSessionResponse(null);
       upstreamRequests.push(request);
-      if (answer !== 'socket') return new Response('Kestrel detail', { status: answer, headers: { server: 'Kestrel', 'set-cookie': 'leak=1', location: 'https://api.example/x' } });
+      if (typeof answer === 'number') return new Response('Kestrel detail', { status: answer, headers: { server: 'Kestrel', 'set-cookie': 'leak=1', location: 'https://api.example/x' } });
       const pair = new Pair();
       pair[1].accept();
       server.push(pair[1]);
-      return new Response(null, { status: 101, webSocket: pair[0], headers: { server: 'Kestrel' } } as ResponseInit);
+      const headers: Record<string, string> = { server: 'Kestrel' };
+      if (answer === 'protocol') headers['sec-websocket-protocol'] = 'chosen-by-backend';
+      return new Response(null, { status: 101, webSocket: pair[0], headers } as ResponseInit);
     },
   };
   const bff = createBff({ config, store: memoryContextStore(), bindings: () => ({ BACKEND: binding }) });
@@ -125,4 +127,12 @@ test('a refused upstream handshake on Workers answers the mapped code and nothin
   assert.strictEqual((JSON.parse(text) as { code: string }).code, 'Bff.Forbidden');
   assert.notInclude(text, 'Kestrel');
   for (const name of ['server', 'set-cookie', 'location']) assert.isNull(response.headers.get(name), name);
+});
+
+test('a hub 101 that names a subprotocol nobody asked for is refused', async () => {
+  const { bff, realtime } = setup('protocol');
+  const id = await signedInBrowser(bff);
+  const response = await realtime.handle({ event: upgrade(id), resolve: () => Promise.resolve(new Response('resolved')) });
+  assert.strictEqual(response.status, 502);
+  assert.strictEqual(((await response.json()) as { code: string }).code, 'Bff.InvalidBackendResponse');
 });

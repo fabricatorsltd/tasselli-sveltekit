@@ -37,6 +37,13 @@ export interface RealtimeHelperOptions {
   renewBeforeMs?: number;
   /** The largest random jitter added to `renewBeforeMs`, so tabs do not restart together. Default 30 seconds. */
   jitterMs?: number;
+  /**
+   * The helper's own restart before expiry could not start the connection again, after its retries (SignalR retries
+   * only a connection that dropped, not a failed start). The connection stays stopped; start it again later.
+   */
+  onFailed?: (error: unknown) => void;
+  /** Waits before each retry of a failed restart, each with a random jitter. Default 2, 10 and 30 seconds. */
+  restartDelaysMs?: readonly number[];
   /** Defaults to `navigator.locks` when the browser has it; otherwise one prepare at a time within the tab. */
   locks?: RealtimeLocks;
 }
@@ -101,6 +108,7 @@ export function realtimeConnectionOptions(hub: string, options: RealtimeHelperOp
   const renewBeforeMs = options.renewBeforeMs ?? 60_000;
   const jitterMs = options.jitterMs ?? 30_000;
   const locks = options.locks ?? defaultLocks();
+  const restartDelaysMs = options.restartDelaysMs ?? [2_000, 10_000, 30_000];
   let connection: RealtimeConnection | undefined;
   let stopped = false;
   // Set after any close the helper did not cause: the next prepare proves the session is still alive.
@@ -129,15 +137,32 @@ export function realtimeConnectionOptions(hub: string, options: RealtimeHelperOp
   async function restart() {
     if (!connection || stopped) return;
     restarting = true;
+    let failure: unknown;
     try {
       await connection.stop();
       if (!stopped) await connection.start();
       if (!stopped) options.onReconnected?.();
-    } catch {
-      // A failed start already went through prepare: a 401 signed out there.
+      return;
+    } catch (error) {
+      failure = error;
     } finally {
       restarting = false;
     }
+    // A 401 already signed out through prepare; anything else is retried, and the next prepare proves the session.
+    for (const wait of restartDelaysMs) {
+      if (stopped) return;
+      verify = true;
+      await new Promise((resolve) => setTimeout(resolve, wait * (0.5 + Math.random())));
+      if (stopped) return;
+      try {
+        await connection.start();
+        if (!stopped) options.onReconnected?.();
+        return;
+      } catch (error) {
+        failure = error;
+      }
+    }
+    if (!stopped) options.onFailed?.(failure);
   }
 
   async function prepared(): Promise<RealtimePrepareAnswer> {

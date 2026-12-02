@@ -410,6 +410,18 @@ test('identity events end the connections the browser opened, under the id it pr
   assert.deepEqual(theirs.ends, [], 'another browser keeps its connection');
 });
 
+test('a sign-out while the handshake is in flight ends the connection as soon as it opens', async () => {
+  const { bff, realtime } = setup({ 'POST /auth/session/browser/logout': [tasselliSessionResponse(null)] });
+  const id = await browser(bff);
+  const racing = sink();
+  racing.during = async () => {
+    const event = requestEvent({ method: 'POST', cookies: { '__Host-app-context': id } });
+    await bff.layer.withContext(event, (context) => bff.session.signOut(event, context));
+  };
+  assert.strictEqual((await realtime.handle({ event: upgrade(id, { sink: racing }), resolve: resolved })).status, 204);
+  assert.deepEqual(racing.ends.map((end) => end()), ['signOut']);
+});
+
 test('the start-up probe is answered before anything else, with the prefix, the hubs and customSend', async () => {
   const { realtime } = setup();
   let seen: RealtimeProbeAnswer | undefined;

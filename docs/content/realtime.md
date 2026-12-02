@@ -131,8 +131,10 @@ A backend that is itself a Worker on the same account must be reached through a 
 fetch another `workers.dev` Worker of the same account by its public URL. A backend outside Cloudflare is reached by
 its origin, as for every other call.
 
-Workers allow I/O on a socket only from the request that opened it. A sign-out (another request) therefore marks the
-connection, and the relay closes it at its next message or its next check, which runs every second.
+Workers allow I/O on a socket only from the request that opened it (closing it from another request fails with
+"Cannot perform I/O on behalf of a different request"). A sign-out, which arrives in another request, therefore marks
+the connection, and the relay closes it at its next message or its next check, which runs every second in the
+relay's own context. A hub 101 that names a subprotocol the gate did not ask for is refused with 502.
 
 Not verified for 0.4.0: a custom domain or route in front of the relay Worker (only `workers.dev` was exercised),
 upgrades through a VPC binding, and whether Cloudflare bills a relaying Worker's duration for the connection's life.
@@ -209,6 +211,9 @@ SignalR's automatic reconnect runs after any close, so the client helper decides
 - it restarts the connection shortly before the access credential expires, with a random jitter so tabs do not
   restart together, and calls `onReconnected` after every reconnect: pushes sent while the connection was down are
   lost, so refetch the current state.
+- when that restart cannot start the connection again (SignalR retries only a connection that dropped, not a failed
+  start), it retries after `restartDelaysMs` (2, 10 and 30 seconds, with jitter), each with a verified prepare, and
+  then calls `onFailed`.
 
 `realtimeConnectionOptions` returns the `withUrl` options plus `url`, `attach(connection)` and `stop()`: the helper
 needs the built connection to stop and restart it.
