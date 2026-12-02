@@ -3,6 +3,7 @@ import { chosenLocale } from '@tasselli/sveltekit-presentation/locale';
 import { AppError } from './internal/app-error.ts';
 import type { BffConfig, BffSettings } from './internal/settings.ts';
 import { onAmbiguousElevation, retryUndispatchedElevation, type ElevationRecovery, type ElevationRetry, type NotDispatched, type Send, type Upstream } from './internal/send.ts';
+import { defaultSend, safePath } from './internal/target.ts';
 import { childTraceparent, isTraceId, traceFromRequest, visibleTraceId, type Trace, type TraceLocals } from './trace.ts';
 
 export { AppError, type AppErrorDetails, type ErrorSource } from './internal/app-error.ts';
@@ -177,7 +178,6 @@ export interface Transport {
 }
 
 const methods = new Set<HttpMethod>(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
-const pathPattern = /^\/(?:[A-Za-z0-9._~!$&'()*+,;=:@%-]+\/?)*$/;
 const headerName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const codePattern = /^[A-Za-z][A-Za-z0-9]*\.[A-Za-z][A-Za-z0-9]*$/;
 const localePattern = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,4}$/;
@@ -194,37 +194,6 @@ const authority = new Set(['cookie', 'authorization', 'proxy-authorization', 'fo
 // Overrides some backends honour, which would get around the method or route allowlist.
 const overrides = new Set(['x-http-method-override', 'x-http-method', 'x-method-override', 'x-original-url', 'x-rewrite-url']);
 const forbiddenForProduct = (name: string) => hopByHop.has(name) || authority.has(name) || overrides.has(name) || name.startsWith('x-forwarded-');
-
-/**
- * Whether a path is safe to append to the backend origin: absolute, no empty or dot segments, no query, and no
- * encoded slash, backslash, NUL or percent, which a decoding proxy in front of the backend could turn into traversal.
- */
-function safePath(path: string): boolean {
-  if (!pathPattern.test(path) || path.includes('//') || /%(?:2f|5c|00|25)/i.test(path)) return false;
-  return !path.split('/').some((segment) => /^(?:\.|%2e){1,2}$/i.test(segment));
-}
-
-/**
- * The URL origin of requests through a binding configured without `backendOrigin`. A service binding routes by the
- * binding, not by the URL; `.invalid` (RFC 6761) never resolves, so the origin cannot reach anything else.
- */
-const bindingOrigin = 'https://backend.invalid';
-
-function defaultSend(config: BffConfig, bindings: TransportOptions['bindings']): Send {
-  return (event) => {
-    const backend = config(event).backend;
-    if (backend.kind === 'origin') return { origin: backend.origin, fetch: (input, init) => globalThis.fetch(input, init) }; // kit-allow-global-fetch: the default send port
-    // A named binding that is missing never falls back to the network.
-    const env = bindings?.(event);
-    const binding = env && typeof env === 'object' ? (env as Record<string, unknown>)[backend.binding] : undefined;
-    const send = binding && (typeof binding === 'object' || typeof binding === 'function') ? (binding as { fetch?: unknown }).fetch : undefined;
-    if (typeof send !== 'function') {
-      console.error(`[trace ${visibleTraceId((event.locals as TraceLocals | undefined)?.trace) ?? 'unknown'}] Invalid configuration: the backend binding ${backend.binding} is missing or cannot send`);
-      throw new AppError('Bff.InvalidConfiguration', 503);
-    }
-    return { origin: backend.origin ?? bindingOrigin, fetch: (input, init) => send.call(binding, input, init) as Promise<Response> };
-  };
-}
 
 function retryAfter(response: Response): number | undefined {
   const raw = response.headers.get('retry-after');

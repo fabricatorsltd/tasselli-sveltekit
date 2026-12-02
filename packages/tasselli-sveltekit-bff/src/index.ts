@@ -3,10 +3,11 @@ import { ceremonyTable, createCeremonies, type Ceremonies, type CeremoniesOption
 import { createContextLayer, type ContextLayer, type ContextStore, type ProductContextDefinition } from './context.ts';
 import type { CsrfStrategy } from './csrf.ts';
 import { createElevation, type Elevation, type ElevationOptions } from './elevation.ts';
+import { bffInternals } from './internal/bff-internals.ts';
 import type { BffConfig } from './internal/settings.ts';
 import { providerRegistry, type Provider, type ProviderRegistry } from './providers.ts';
 import { createSession, type Session, type SessionOptions, type SessionStrategy } from './session.ts';
-import type { RouteMatcher, Transport, TransportOptions } from './transport.ts';
+import { tasselliHeaders, type RouteMatcher, type Transport, type TransportOptions } from './transport.ts';
 
 // One factory for the whole BFF: the context layer, the session with its transport, step-up and the ceremonies,
 // built from one options object. Workers-safe: the store is passed in, so the Node file store is never imported.
@@ -124,7 +125,7 @@ export function createBff<Product = null, State = unknown>(options: BffOptions<P
     ...(shapeState ? { shapeState } : {}),
     clientHeaders: { requestId: clientHeaders?.requestId },
   });
-  return {
+  const bff: Bff<Product, State> = {
     config,
     layer,
     session,
@@ -138,4 +139,6 @@ export function createBff<Product = null, State = unknown>(options: BffOptions<P
     oidcCallback: ceremonies.oidcCallback,
     cancel: ceremonies.cancel,
   };
+  bffInternals.set(bff, { send: options.send, bindings: options.bindings, headers: Object.freeze({ ...tasselliHeaders, ...options.headers }) });
+  return bff;
 }
