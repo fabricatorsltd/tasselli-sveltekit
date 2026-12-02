@@ -38,6 +38,8 @@ var resetSubject = new AuthenticationSubject(ContractDefaults.Authority, Contrac
 var tabsSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.TabsUserId);
 var factorSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.FactorUserId);
 var passkeySubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.PasskeyUserId);
+var raiseSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.RaiseUserId);
+var keepSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.KeepUserId);
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
@@ -59,6 +61,8 @@ services.AddSingleton<IAuthenticationAccountResolver>(
         [ContractDefaults.TabsLogin] = tabsSubject,
         [ContractDefaults.FactorLogin] = factorSubject,
         [ContractDefaults.PasskeyLogin] = passkeySubject,
+        [ContractDefaults.RaiseLogin] = raiseSubject,
+        [ContractDefaults.KeepLogin] = keepSubject,
     })
 );
 services.AddSingleton<ContractProfiles>();
@@ -170,6 +174,12 @@ await using (AsyncServiceScope scope = app.Services.CreateAsyncScope())
     await scope
         .ServiceProvider.GetRequiredService<PasswordCredentialService>()
         .SetPasswordAsync(passkeySubject, password, "contract:seed", FactorChangeSessionEffect.Preserve);
+    await scope
+        .ServiceProvider.GetRequiredService<PasswordCredentialService>()
+        .SetPasswordAsync(raiseSubject, password, "contract:seed", FactorChangeSessionEffect.Preserve);
+    await scope
+        .ServiceProvider.GetRequiredService<PasswordCredentialService>()
+        .SetPasswordAsync(keepSubject, password, "contract:seed", FactorChangeSessionEffect.Preserve);
 }
 #if TASSELLI_EMAIL_CODES
 ContractEmailCodes.RestrictAfterSeeding(app.Services);
@@ -548,6 +558,13 @@ internal static class ContractDefaults
     // A fifth person, who enrolls passkeys and signs in with them.
     public const string PasskeyLogin = "passkey@contract.test";
     public static readonly Guid PasskeyUserId = Guid.Parse("7c2d9e4f-1a3b-4c5d-8e6f-0a1b2c3d4e5f");
+
+    // Two people who each enroll an authenticator app: one under a password proof (raised from Tasselli 0.32), one
+    // with no proof at all.
+    public const string RaiseLogin = "raise@contract.test";
+    public static readonly Guid RaiseUserId = Guid.Parse("4b6e8d1c-2f3a-4a5b-9c7d-6e8f0a1b2c3d");
+    public const string KeepLogin = "keep@contract.test";
+    public static readonly Guid KeepUserId = Guid.Parse("8d1f3a5c-7e9b-4c2d-a4f6-1b3d5e7f9a0c");
 }
 
 internal sealed record ClockShift(int AdvanceSeconds);

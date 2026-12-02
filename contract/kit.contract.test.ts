@@ -1261,6 +1261,54 @@ function assertion(passkey: SyntheticPasskey, options: { challenge: string }) {
   };
 }
 
+// Tasselli 0.32 raises a Primary session to MultiFactor when a factor enrollment carries a fresh password proof; older
+// hosts, and every host without the proof, complete the enrollment and keep the session as it was.
+const raisesOnEnrollment = () => major > 0 || minor >= 32;
+
+test('an authenticator enrollment begun under a held password proof sends it once in the step-up header and, from Tasselli 0.32, raises the session the BFF keeps using, against the real host', async () => {
+  const b = browser();
+  const signedIn = await b.op('/login/password', { login: 'raise@contract.test', password });
+  assert.equal(signedIn.body.state.identity.session.assurance, 'primary');
+  const sessionId = signedIn.body.state.identity.session.id as string;
+  assert.equal((await b.op('/reauthentication/password', { password })).status, 200);
+  const from = b.exchanges.length;
+  const begun = await b.op('/factors/totp/enrollment', { name: 'Phone' });
+  assert.equal(begun.status, 200, JSON.stringify(begun.body));
+  assert.deepEqual(b.exchanges.slice(from).filter((line) => !line.startsWith('GET ')), ['POST /auth/identity/factors/totp/enrollment 200 (proof)'], 'the held proof goes once, with the begin');
+  assert.isTrue((await b.context()).stepUp?.used, 'the proof is spent');
+  const completing = b.exchanges.length;
+  const enrolled = await b.op('/factors/totp/enrollment/complete', { code: totp(begun.body.value.sharedSecret as string, await hostNow()) });
+  assert.equal(enrolled.status, 200, JSON.stringify(enrolled.body));
+  assert.notInclude(b.exchanges.slice(completing).join('\n'), '(proof)', 'the completion sends none');
+  assert.deepEqual(Object.keys(enrolled.body.value), ['signInAgainForMfa'], 'the new grant never reaches the browser');
+  assert.isFalse(enrolled.body.value.signInAgainForMfa);
+  const identity = (await b.state()).identity;
+  assert.equal(identity.session.id, sessionId, 'the same session');
+  assert.equal(identity.session.assurance, raisesOnEnrollment() ? 'multiFactor' : 'primary');
+  // The raise replaced the access and refresh cookies: past the access lifetime, the BFF renews with the new refresh
+  // cookie and the session stays signed in.
+  await advanceHostClock(90);
+  const later = await b.state();
+  assert.equal(later.status, 'authenticated', b.exchanges.join('\n'));
+  assert.equal(later.identity.session.assurance, raisesOnEnrollment() ? 'multiFactor' : 'primary');
+  assert.equal((await b.op('/session/sign-out')).status, 200);
+});
+
+test('an authenticator enrollment with no proof held completes with no step-up asked and keeps a Primary session, against the real host', async () => {
+  const b = browser();
+  assert.equal((await b.op('/login/password', { login: 'keep@contract.test', password })).status, 200);
+  const from = b.exchanges.length;
+  const begun = await b.op('/factors/totp/enrollment', { name: 'Phone' });
+  assert.equal(begun.status, 200, `${JSON.stringify(begun.body)}\n${b.exchanges.join('\n')}`);
+  const enrolled = await b.op('/factors/totp/enrollment/complete', { code: totp(begun.body.value.sharedSecret as string, await hostNow()) });
+  assert.equal(enrolled.status, 200, JSON.stringify(enrolled.body));
+  assert.deepEqual(Object.keys(enrolled.body.value), ['signInAgainForMfa']);
+  assert.notInclude(b.exchanges.slice(from).join('\n'), '(proof)', 'no step-up proof was sent');
+  assert.notInclude(b.exchanges.slice(from).join('\n'), 'StepUpRequired', 'no step-up was asked');
+  assert.equal((await b.state()).identity.session.assurance, 'primary');
+  assert.equal((await b.op('/session/sign-out')).status, 200);
+});
+
 test('a non-resident passkey signs in only from the allow-list a product begin gets from Tasselli for the named person; a resident one also discoverably, against the real host', async () => {
   const b = browser();
   const passkeyLogin = 'passkey@contract.test';
