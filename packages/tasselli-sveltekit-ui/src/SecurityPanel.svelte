@@ -19,7 +19,7 @@
   // When the BFF refuses one with 409 `Bff.StepUpRequired`, the provider's step-up handler (a mounted `StepUpDialog`)
   // verifies the person and the write runs again once. Secrets the BFF delivers once (the authenticator key, the
   // recovery codes) live in this component only until the person is done with them.
-  let { client, initialState, qr, onSignedOut, onChanged, sessions = true, formatInstant, headingLevel = 2, empty, factorRow, actions, extra, class: className }: SecurityPanelProps = $props();
+  let { client, initialState, qr, onSignedOut, onChanged, sessions = true, formatInstant, headingLevel = 2, recoveryCodesFilename, appName, account, empty, factorRow, actions, extra, class: className }: SecurityPanelProps = $props();
 
   const ui = getUiContext();
   const id = $props.id();
@@ -53,6 +53,8 @@
     | undefined
   >();
   let codes = $state<string[] | undefined>();
+  // When the codes arrived, for the header of their file.
+  let codesAt = '';
   let listHeading = $state<HTMLElement>();
   let codesHeading = $state<HTMLElement>();
   let sessionsHeading = $state<HTMLElement>();
@@ -85,6 +87,7 @@
     enrollment.reset();
     const target = api;
     codes = undefined;
+    codesAt = '';
     enrolment = undefined;
     code = '';
     if (dropping) dropServerWork(target);
@@ -453,6 +456,7 @@
 
   function savedCodes() {
     codes = undefined;
+    codesAt = '';
     void focusAfter(() => codesHeading);
     void changed();
   }
@@ -490,6 +494,23 @@
     return Number.isNaN(at) ? instant : new Intl.DateTimeFormat(document.documentElement.lang || undefined, { dateStyle: 'medium' }).format(at);
   };
   const timeText = (at: number) => new Intl.DateTimeFormat(document.documentElement.lang || undefined, { timeStyle: 'short' }).format(at);
+  // A Tasselli code is 32 hex characters: shown, copied and saved in groups of four split by a space, as the email code
+  // field groups its digits. Tasselli strips spaces and hyphens from a typed code. Any other shape stays as it came.
+  const grouped = (value: string) => (/^[0-9A-Fa-f]{32}$/.test(value) ? value.match(/.{4}/g)!.join(' ') : value);
+  const codesFilename = $derived(recoveryCodesFilename || 'recovery-codes.txt');
+  const codesText = (list: string[]) => list.map(grouped).join('\n');
+  // The file: a short header (the product, the account, when, that each code works once), a blank line, one code per
+  // line, LF line ends and a final one.
+  const codesFile = (list: string[]) =>
+    [
+      appName ? ui.t('kit.security.codes_file_app', { app: appName }) : ui.t('kit.security.codes_title'),
+      ...(account ? [ui.t('kit.security.codes_file_account', { account })] : []),
+      ui.t('kit.security.codes_file_date', { date: instantText(codesAt) }),
+      ui.t('kit.security.codes_file_once'),
+      '',
+      codesText(list),
+      '',
+    ].join('\n');
   const factorName = (factor: SecurityFactor) => factor.name || methodNames[factor.method] || factor.method;
 
   // Client-supplied text, shortened by characters (never inside a surrogate pair) and shown as text only.
@@ -652,9 +673,10 @@
     <p class="kit-security__text">{ui.t('kit.security.codes_text')}</p>
     {#if codes}
       <p class="kit-security__text"><strong>{ui.t('kit.security.codes_shown')}</strong></p>
-      <CopyValue name={ui.t('kit.security.codes_name')} value={codes.join('\n')}>
+      {@const list = codes}
+      <CopyValue class="kit-security__codebox" name={ui.t('kit.security.codes_name')} value={codesText(list)} download={{ filename: codesFilename, content: () => codesFile(list) }}>
         <ul class="kit-security__codes" aria-label={ui.t('kit.security.codes_list')}>
-          {#each codes as item, index (index)}<li><code>{item}</code></li>{/each}
+          {#each list as item, index (index)}<li><code>{#each grouped(item).split(' ') as part, at (at)}{#if at > 0}{' '}{/if}<span class="kit-security__group">{part}</span>{/each}</code></li>{/each}
         </ul>
       </CopyValue>
       <div class="kit-security__actions"><Button tone="primary" onclick={savedCodes}>{ui.t('kit.security.codes_saved')}</Button></div>
@@ -668,6 +690,7 @@
         action={generateCodes}
         onDone={(value) => {
           codes = value as string[];
+          codesAt = new Date().toISOString();
           void focusAfter(() => codesHeading);
         }}
         returnFocus={() => codesHeading}
@@ -888,12 +911,26 @@
   .kit-security__qr {
     border-radius: var(--kit-radius-small);
   }
+  /* One code per line across the section. A line breaks only between groups of four, never inside one, so a narrow
+     screen or large text never scrolls sideways. */
+  .kit-security :global(.kit-security__codebox) {
+    align-self: stretch;
+  }
+  .kit-security :global(.kit-security__codebox > .kit-copy__value) {
+    flex: 1 1 100%;
+  }
   .kit-security__codes {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
-    gap: var(--kit-space-1) var(--kit-space-4);
+    gap: var(--kit-space-2);
     margin: 0;
     padding: 0;
     list-style: none;
+    font-size: var(--kit-font-size-small);
+  }
+  .kit-security__codes code {
+    overflow-wrap: normal;
+  }
+  .kit-security__group {
+    white-space: nowrap;
   }
 </style>

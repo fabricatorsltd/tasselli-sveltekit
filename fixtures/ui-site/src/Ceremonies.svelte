@@ -40,6 +40,9 @@
       <StepUpDialog />
       <SecurityPanel onSignedOut={() => (result = 'signed-out')} />
       <output data-testid="result">{result}</output>
+    {:else if scene === 'recovery-codes'}
+      <StepUpDialog />
+      <SecurityPanel sessions={false} appName="Example" account="ada@example.com" recoveryCodesFilename="example-recovery-codes.txt" />
     {:else if scene === 'link-password'}
       <LinkPassword onDone={() => (result = 'saved')} />
       <output data-testid="result">{result}</output>

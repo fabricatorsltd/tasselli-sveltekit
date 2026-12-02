@@ -390,6 +390,12 @@ export interface SecurityPanelProps {
   formatInstant?: InstantFormatter;
   /** The level of the section headings, 2 to 5. Default 2. */
   headingLevel?: 2 | 3 | 4 | 5;
+  /** The name of the text file the new recovery codes download as. Default (also for an empty name) `recovery-codes.txt`. */
+  recoveryCodesFilename?: string;
+  /** The product's name, on the first line of the recovery codes file (`kit.security.codes_file_app`). Default: that line is `kit.security.codes_title`. */
+  appName?: string;
+  /** The account as the person knows it (an email address, a user name), on the recovery codes file. Default: none. */
+  account?: string;
   /** Replaces the line shown when the person has no method in the list. */
   empty?: Snippet;
   /** Replaces the name and details of one method in the list; the remove button and its confirmation stay the Kit's. */

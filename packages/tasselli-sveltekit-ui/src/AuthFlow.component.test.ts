@@ -214,6 +214,18 @@ describe('AuthFlow: the second factor', () => {
     expect(client.calls.at(-1)!.body).toEqual({ code: 'abcd-efgh' });
   });
 
+  it('sends a recovery code pasted in the groups SecurityPanel shows, as pasted: Tasselli strips the spaces', async () => {
+    const client = fakeClient({ '/login/password': { state: secondFactor(['totp', 'recovery']) }, '/login/second-factor/recovery': signedIn });
+    const user = mount(client);
+    await login(user);
+    await user.click(await screen.findByRole('radio', { name: 'Recovery code' }));
+    await user.click(screen.getByRole('textbox', { name: 'Recovery code' }));
+    await user.paste('0123 4567 89AB CDEF 0123 4567 89AB CDEF');
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(client.count('/login/second-factor/recovery')).toBe(1));
+    expect(client.calls.at(-1)!.body).toEqual({ code: '0123 4567 89AB CDEF 0123 4567 89AB CDEF' });
+  });
+
   it('keeps the screen after a wrong code, clears the field and says why', async () => {
     const client = fakeClient({ '/login/password': { state: secondFactor(['totp']) }, '/login/second-factor/totp': () => Promise.reject(failure('Authentication.InvalidProof')) });
     const user = mount(client);

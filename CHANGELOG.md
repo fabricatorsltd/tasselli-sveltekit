@@ -3,6 +3,17 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## 0.3.4 (unreleased)
+
+- `@tasselli/sveltekit-ui`: `SecurityPanel` downloads the new recovery codes as a text file next to Copy: a header
+  (the product's `appName`, the `account` when given, when the codes were generated, that each works once), then one
+  code per line. The file name is `recoveryCodesFilename` (default `recovery-codes.txt`). The file is built in the
+  browser on the press and its object URL is revoked right after the download starts, or when the panel goes. The
+  key and address of an authenticator enrollment keep only Copy.
+- `@tasselli/sveltekit-ui`: `SecurityPanel` shows a 32 character recovery code in groups of four split by a space, one
+  code per line; a narrow screen or large text breaks a code only between groups. Copy and the download carry that
+  form; Tasselli strips the spaces when the code is used. A code of another shape is shown as it came.
+
 ## 0.3.3 (2026-12-02)
 
 - `@tasselli/sveltekit-bff`: the `Authentication.AccountNotLinked` answer of an OIDC login passes the registration

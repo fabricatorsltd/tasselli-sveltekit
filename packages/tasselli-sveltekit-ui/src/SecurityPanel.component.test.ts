@@ -165,6 +165,8 @@ describe('SecurityPanel: authenticator app', () => {
     expect(within(region).getByText(/otpauth:\/\/totp/)).toBeTruthy();
     expect(within(region).queryByRole('img')).toBeNull();
     expect(within(region).getByRole('button', { name: 'Copy the key' })).toBeTruthy();
+    // Only the recovery codes download as a file.
+    expect(within(region).queryByRole('button', { name: /^Download/ })).toBeNull();
     const code = within(region).getByLabelText('Authenticator code');
     await waitFor(() => expect(document.activeElement).toBe(code));
     expect(client.calls[0]).toEqual({ path: '/factors/totp/enrollment', body: { name: 'Authenticator app' }, method: 'POST' });
@@ -549,6 +551,100 @@ describe('SecurityPanel: recovery codes', () => {
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Generate' }));
     const list = await screen.findByRole('list', { name: 'Your recovery codes' });
     expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['aaaa-1111', 'aaaa-1111', 'cccc-3333']);
+  });
+
+  const hex = ['0123456789ABCDEF0123456789ABCDEF', 'FEDCBA9876543210FEDCBA9876543210'];
+  const grouped = ['0123 4567 89AB CDEF 0123 4567 89AB CDEF', 'FEDC BA98 7654 3210 FEDC BA98 7654 3210'];
+
+  // jsdom has no object URLs and no navigation: both are stood in for, and the press on the hidden link is recorded.
+  function stubDownloads() {
+    const created: Blob[] = [];
+    const clicked: { href: string; download: string; connected: boolean }[] = [];
+    const create = vi.fn((blob: Blob) => (created.push(blob), `blob:test/${created.length}`));
+    const revoke = vi.fn();
+    Object.assign(URL, { createObjectURL: create, revokeObjectURL: revoke });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      clicked.push({ href: this.href, download: this.download, connected: this.isConnected });
+    });
+    return {
+      created,
+      clicked,
+      create,
+      revoke,
+      restore: () => {
+        click.mockRestore();
+        Reflect.deleteProperty(URL, 'createObjectURL');
+        Reflect.deleteProperty(URL, 'revokeObjectURL');
+      },
+    };
+  }
+
+  async function generate(panel: Partial<SecurityPanelProps> = {}) {
+    const { client, user } = mount({ state: withFactors(), factors: factorList, handlers: { '/factors/recovery-codes': { state: null, value: { codes: hex } } }, panel });
+    await user.click(await screen.findByRole('button', { name: 'Generate recovery codes' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Generate' }));
+    await screen.findByRole('list', { name: 'Your recovery codes' });
+    return { client, user };
+  }
+
+  it('shows a 32 character code in groups of four and copies it as shown', async () => {
+    const { user } = await generate();
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const items = within(screen.getByRole('list', { name: 'Your recovery codes' })).getAllByRole('listitem');
+    expect(items.map((item) => item.textContent)).toEqual(grouped);
+    await user.click(screen.getByRole('button', { name: 'Copy the recovery codes' }));
+    expect(writeText).toHaveBeenCalledWith(grouped.join('\n'));
+  });
+
+  it('downloads the codes as a text file with a header, revokes its address and says so', async () => {
+    const downloads = stubDownloads();
+    try {
+      const { user } = await generate({ appName: 'Example', account: 'ada@example.com', recoveryCodesFilename: 'example-codes.txt', formatInstant: () => '2 Dec 2026, 10:00' });
+      await user.click(screen.getByRole('button', { name: 'Download .txt with the recovery codes' }));
+      expect(downloads.clicked).toEqual([{ href: 'blob:test/1', download: 'example-codes.txt', connected: true }]);
+      expect(document.querySelector('a[download]')).toBeNull();
+      const [blob] = downloads.created;
+      expect(blob!.type).toBe('text/plain;charset=utf-8');
+      expect(await blob!.text()).toBe(
+        ['Example recovery codes', 'Account: ada@example.com', 'Generated: 2 Dec 2026, 10:00', 'Each code works once. Keep this file somewhere safe.', '', ...grouped, ''].join('\n'),
+      );
+      await waitFor(() => expect(downloads.revoke).toHaveBeenCalledWith('blob:test/1'));
+      expect(screen.getByText('Download started: example-codes.txt').getAttribute('role')).toBe('status');
+    } finally {
+      downloads.restore();
+    }
+  });
+
+  it('names the file generically, also for an empty name, and leaves out the lines the product does not give', async () => {
+    const downloads = stubDownloads();
+    try {
+      const { user } = await generate({ recoveryCodesFilename: '', formatInstant: () => 'today' });
+      await user.click(screen.getByRole('button', { name: 'Download .txt with the recovery codes' }));
+      expect(downloads.clicked[0]!.download).toBe('recovery-codes.txt');
+      expect(await downloads.created[0]!.text()).toBe(['Recovery codes', 'Generated: today', 'Each code works once. Keep this file somewhere safe.', '', ...grouped, ''].join('\n'));
+    } finally {
+      downloads.restore();
+    }
+  });
+
+  it('revokes a download address still pending when the panel goes', async () => {
+    const downloads = stubDownloads();
+    try {
+      const client = fakeClient({ '/factors/recovery-codes': { state: null, value: { codes: hex } } }, withFactors(), { '/api/factors': { state: null, value: factorList } });
+      const { unmount } = render(SecurityHost, { props: { config: { client } } });
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('button', { name: 'Generate recovery codes' }));
+      await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Generate' }));
+      // A plain click, so no timer runs before the unmount.
+      (await screen.findByRole('button', { name: 'Download .txt with the recovery codes' })).click();
+      expect(downloads.create).toHaveBeenCalledTimes(1);
+      expect(downloads.revoke).not.toHaveBeenCalled();
+      unmount();
+      expect(downloads.revoke).toHaveBeenCalledWith('blob:test/1');
+    } finally {
+      downloads.restore();
+    }
   });
 
   it('warns that existing codes stop working when some exist', async () => {

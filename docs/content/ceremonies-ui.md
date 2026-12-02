@@ -354,7 +354,7 @@ app or a passkey, removing a factor, replacing the recovery codes, and ending se
 | Authenticator app | `/factors/totp/enrollment` (`{ name }`; one-time `{ sharedSecret, provisioningUri, expiresAt }`), `/factors/totp/enrollment/complete` (`{ code }`). Offered when `mfa.allowedFactors` has `totp` and none is set up (Tasselli keeps one). |
 | Passkey | `/factors/passkeys/enrollment` (`{ publicKey, expiresAt }`), `/factors/passkeys/enrollment/complete` (`{ credential, name }`). Offered when allowed and the browser supports WebAuthn; otherwise a line says passkeys are not available here. |
 | Remove | `DELETE`-method `/factors/remove` (`{ factorId }`), behind a confirmation. |
-| Recovery codes | `/factors/recovery-codes` (one-time `{ codes }`), behind a confirmation that warns when codes exist. Needs an authenticator or a passkey. |
+| Recovery codes | `/factors/recovery-codes` (one-time `{ codes }`), behind a confirmation that warns when codes exist. Needs an authenticator or a passkey. Shown one per line, with a copy button and a download as a text file (unreleased). |
 | Sessions | `GET <apiBase>/sessions` (Tasselli 0.30): the live sessions, this device first and marked, a staff session marked as support access without naming anyone; each row shows the device name (or `Web browser` or `App`), when it signed in and was last active, and the user agent, all as text, shortened to 60 and 90 characters. The device name is the client's own text and may read like a mark
 ("This device"); the real marks are separate badges, and inside the confirmation title and a button's accessible name
 the name is isolated (FIRST STRONG ISOLATE ... POP DIRECTORY ISOLATE) so bidi characters in it cannot reorder the
@@ -407,6 +407,19 @@ one-time answer is never requested again by the panel: a retry would answer 409
 `Bff.OneTimeResponseAlreadyDelivered`, which the panel reports. The key and, when there is no QR, the provisioning
 address are plain text with a copy button (announced), so a person who cannot scan can still enter it.
 
+**Recovery codes on screen and in a file (unreleased).** A Tasselli code (32 hex characters) is shown in groups of four
+split by a space (`0123 4567 89AB ...`), as the email code field groups its digits, one code per line. A line breaks
+only between groups, never inside one, so a narrow screen or large text wraps a code over two lines instead of
+scrolling sideways. A code of any other shape is shown as it came. Copy and the download carry the grouped form the person sees; Tasselli strips
+spaces and hyphens from a recovery code before it checks it, and `AuthFlow` sends the code as typed, so a pasted or
+retyped grouped code signs in. The download (only for the codes, never for the authenticator key) is a
+`text/plain;charset=utf-8` file built in the browser on the press: a header (`appName` as
+`kit.security.codes_file_app`, else `kit.security.codes_title`; `account` when given; the time the codes arrived,
+through `formatInstant`; `kit.security.codes_file_once`), a blank line, one code per line, LF line ends and a final
+one. Its object URL exists from the press to the next task, and one still pending is revoked when the panel goes, so
+the codes do not outlive the panel through it. The browser does not tell whether the file was kept, so the status
+says the download started (`kit.copy.downloaded`).
+
 **The QR code.** The spec named the `qrcode` package; the Kit adds no dependency. `qr` (a prop, or `UiProvider`'s) is
 `(uri) => string | Promise<string>` answering a `data:image/(png|gif|jpeg|webp|svg+xml)` URL, which `QRCode.toDataURL`
 does; any other answer, or a throw, falls back to the text. The image is an `<img>` with a text alternative, never
@@ -436,6 +449,9 @@ its dialog has closed (the panel is inert while a modal is open).
 | `sessions` | `true` | Show the sessions section. |
 | `formatInstant` | the provider's | Formats the instants of the session list. |
 | `headingLevel` | `2` | Level of the section headings (2 to 5). |
+| `recoveryCodesFilename` | `recovery-codes.txt` (also for `''`) | Name of the text file the new recovery codes download as (unreleased). |
+| `appName` | none | The product's name, on the first line of the recovery codes file (`kit.security.codes_file_app`); without it the line is `kit.security.codes_title` (unreleased). |
+| `account` | none | The account as the person knows it (an email address, a user name), on the recovery codes file; without it the file has no account line (unreleased). |
 | `empty` | none | Snippet that replaces the line shown when the list has no method. |
 | `factorRow(context)` | none | Snippet that replaces the name and details of one method: `{ factor, label, method, added }`. The remove button and its confirmation stay the Kit's. |
 | `actions(context)` | none | Snippet that replaces the buttons that start adding a method: `{ addTotp, addPasskey, busy }`; a start is `undefined` when that method cannot be added now, and does nothing while `busy`. |
@@ -620,6 +636,9 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.copy.copy_label` | Copy {name} | `SecurityPanel` (copy buttons) |
 | `kit.copy.copied` | Copied | `SecurityPanel` (copy buttons) |
 | `kit.copy.failed` | Copy failed. Select the text and copy it by hand. | `SecurityPanel` (copy buttons) |
+| `kit.copy.download` | Download .txt | `SecurityPanel` (recovery codes) |
+| `kit.copy.download_label` | Download .txt with {name} | `SecurityPanel` (recovery codes) |
+| `kit.copy.downloaded` | Download started: {file} | `SecurityPanel` (recovery codes) |
 | `kit.security.methods_title` | Sign-in methods | `SecurityPanel` |
 | `kit.security.methods_text` | What you use to sign in and to confirm sensitive actions. | `SecurityPanel` |
 | `kit.security.summary_password` | Password | `SecurityPanel` |
@@ -676,6 +695,10 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.security.codes_name` | the recovery codes | `SecurityPanel` |
 | `kit.security.codes_saved` | I saved them | `SecurityPanel` |
 | `kit.security.codes_list` | Your recovery codes | `SecurityPanel` |
+| `kit.security.codes_file_app` | {app} recovery codes | `SecurityPanel` (recovery codes file, with `appName`) |
+| `kit.security.codes_file_account` | Account: {account} | `SecurityPanel` (recovery codes file, with `account`) |
+| `kit.security.codes_file_date` | Generated: {date} | `SecurityPanel` (recovery codes file) |
+| `kit.security.codes_file_once` | Each code works once. Keep this file somewhere safe. | `SecurityPanel` (recovery codes file) |
 | `kit.security.sessions_title` | Sessions | `SecurityPanel` |
 | `kit.security.sessions_text` | Where you are signed in. | `SecurityPanel` |
 | `kit.security.revoke_others` | Sign out other sessions | `SecurityPanel` |
