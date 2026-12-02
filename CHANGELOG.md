@@ -5,11 +5,11 @@ breaking minor release carries a migration note.
 
 ## 0.3.2 (unreleased)
 
-- `@tasselli/sveltekit-ui`: `AuthFlow` and `StepUpDialog` take a `passwordSuffix` snippet, rendered after each
-  password input they draw, with a `PasswordSuffixControl` (`{ name, visible, toggle(), setVisible(visible) }`). The
-  component keeps the visibility per field and shows the input as text while it is visible. It hides it again as
-  each attempt starts, on a screen change (including a `mode` the product sets) and when the dialog opens or closes.
-  Without the snippet nothing changes; the Kit adds no style for it.
+- `@tasselli/sveltekit-ui`: `AuthFlow`, `StepUpDialog` and `LinkPassword` take a `passwordSuffix` snippet, rendered
+  after each password input they draw, with a `PasswordSuffixControl` (`{ name, visible, toggle(), setVisible(visible) }`).
+  The component keeps the visibility per field and shows the input as text while it is visible. It hides it again as
+  each attempt starts and after it, on a screen change (including a `mode` the product sets) and when the dialog
+  opens or closes. Without the snippet nothing changes; the Kit adds no style for it.
 - `@tasselli/sveltekit-ui`: a field's own error goes as soon as the person edits it, with its `aria-invalid`, instead of
   at the next submit: the required mark in `AuthFlow`, `StepUpDialog`, `LinkPassword` and `SecurityPanel`, and the
   code error of `EmailConfirmationCode`. A field the person edits after a failed step no longer points at the failure

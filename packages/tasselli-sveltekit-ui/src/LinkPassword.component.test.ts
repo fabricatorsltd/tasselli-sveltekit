@@ -1,3 +1,4 @@
+import { createRawSnippet } from 'svelte';
 import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -151,5 +152,63 @@ describe('LinkPassword', () => {
     mount(fakeClient());
     await waitFor(() => expect(alertText()).toBe('This page needs the link from your email. Open the link from the email again, or ask for new instructions.'));
     expect(field()).toBeNull();
+  });
+});
+
+describe('LinkPassword: password suffix', () => {
+  type Control = { name: string; visible: boolean; toggle: () => void; setVisible: (visible: boolean) => void };
+  // A show/hide button of the product's: each click records what the control said, then toggles it.
+  function eye(seen: Array<{ name: string; visible: boolean }>) {
+    return createRawSnippet<[Control]>((control) => ({
+      render: () => `<button type="button" data-testid="eye">Show</button>`,
+      setup: (element) => {
+        element.addEventListener('click', () => {
+          seen.push({ name: control().name, visible: control().visible });
+          control().toggle();
+        });
+      },
+    }));
+  }
+
+  it('renders the snippet after the new password and switches the input type when it toggles', async () => {
+    const seen: Array<{ name: string; visible: boolean }> = [];
+    const user = mount(fakeClient(), { passwordSuffix: eye(seen) as never }, { token });
+    await waitFor(() => expect(field()).not.toBeNull());
+    expect(field()!.autocomplete).toBe('new-password');
+    expect(field()!.closest('.kit-field__control')?.querySelector('[data-testid="eye"]')).toBeTruthy();
+    await user.click(screen.getByTestId('eye'));
+    expect(field()!.type).toBe('text');
+    await user.click(screen.getByTestId('eye'));
+    expect(field()!.type).toBe('password');
+    expect(seen).toEqual([
+      { name: 'newPassword', visible: false },
+      { name: 'newPassword', visible: true },
+    ]);
+  });
+
+  it('hides the password as the attempt starts, and after a refusal clears it', async () => {
+    let settle!: (value: unknown) => void;
+    const client = fakeClient({ '/password-reset/complete': () => new Promise((_done, refuse) => (settle = refuse)) as never });
+    const user = mount(client, { passwordSuffix: eye([]) as never }, { token });
+    await waitFor(() => expect(field()).not.toBeNull());
+    await user.type(field()!, 'short');
+    await user.click(screen.getByTestId('eye'));
+    expect(field()!.type).toBe('text');
+    await user.click(submit()!);
+    await waitFor(() => expect(client.count('/password-reset/complete')).toBe(1));
+    expect(field()!.type).toBe('password');
+    await user.click(screen.getByTestId('eye'));
+    expect(field()!.type).toBe('text');
+    settle(failure('Authentication.PasswordPolicy', { status: 422, source: 'backend' }));
+    await waitFor(() => expect(alertText()).toBe('This password does not meet the rules. Choose another one.'));
+    expect(field()!.value).toBe('');
+    expect(field()!.type).toBe('password');
+  });
+
+  it('renders the password field as before without the snippet', async () => {
+    mount(fakeClient(), {}, { token });
+    await waitFor(() => expect(field()).not.toBeNull());
+    expect(field()!.type).toBe('password');
+    expect([...field()!.closest('.kit-field__control')!.children]).toEqual([field()]);
   });
 });

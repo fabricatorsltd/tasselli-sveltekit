@@ -25,6 +25,7 @@
     headingLevel = 1,
     onDone,
     header,
+    passwordSuffix,
     footer,
     class: className,
   }: LinkPasswordProps = $props();
@@ -44,6 +45,8 @@
   let mounted = $state(false);
   let pending = $state(false);
   let password = $state('');
+  // The password shows as text: only a product's `passwordSuffix` turns it on.
+  let visible = $state(false);
   let missing = $state(false);
   let settled = $state<'done' | 'invalid' | 'refused' | 'unknown' | undefined>();
   let failure = $state<{ error: unknown } | undefined>();
@@ -97,6 +100,8 @@
     if (locked || outcome !== 'ready') return;
     missing = password === '';
     if (missing) return;
+    // The password is hidden while the answer is awaited, and a password manager sees a password field.
+    visible = false;
     pending = true;
     failure = undefined;
     try {
@@ -113,12 +118,15 @@
     } finally {
       // The password is a secret: it goes after every attempt. The token stays only for a retry the link allows.
       password = '';
+      visible = false;
       pending = false;
     }
   }
 
   const Heading = $derived(`h${headingLevel}` as 'h1');
 </script>
+
+{#snippet passwordReveal()}{@render passwordSuffix?.({ name: 'newPassword', visible, toggle: () => (visible = !visible), setVisible: (value: boolean) => (visible = value) })}{/snippet}
 
 <svelte:head>
   <!-- The page holds a token until it is sent: no address it links to learns where the person came from. -->
@@ -135,7 +143,7 @@
         <Field
           label={ui.t('kit.auth.new_password')}
           name="{id}-password"
-          type="password"
+          type={passwordSuffix && visible ? 'text' : 'password'}
           bind:value={password}
           autocomplete="new-password"
           maxlength={rule?.max}
@@ -143,6 +151,7 @@
           error={missing ? ui.t('kit.error.required') : undefined}
           aria-describedby={policyRefused && edited !== failure ? `${id}-error` : undefined}
           oninput={() => ((missing = false), (edited = failure))}
+          suffix={passwordSuffix ? passwordReveal : undefined}
         />
         <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.link_password.submit')}</Button>
       </form>

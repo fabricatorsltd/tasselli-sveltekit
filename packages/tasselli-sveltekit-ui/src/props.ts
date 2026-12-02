@@ -186,9 +186,9 @@ export interface AuthFlowProviderContext {
   disabled: boolean;
 }
 
-/** What the `passwordSuffix` snippet of `AuthFlow` and `StepUpDialog` is given for each password field. */
+/** What the `passwordSuffix` snippet of `AuthFlow`, `StepUpDialog` and `LinkPassword` is given for each password field. */
 export interface PasswordSuffixControl {
-  /** The field: `password` (sign-in and step-up) or `newPassword` (password reset). */
+  /** The field: `password` (sign-in and step-up) or `newPassword` (password reset, `LinkPassword`). */
   name: string;
   /** The password shows as text. */
   visible: boolean;
@@ -317,6 +317,8 @@ export interface LinkPasswordProps {
   onDone?: (value: unknown) => void;
   /** Content above the heading, for example a logo. */
   header?: Snippet<[LinkPasswordContext]>;
+  /** Content after the password input, for example a show/hide button; the input shows as text while `visible`. */
+  passwordSuffix?: Snippet<[PasswordSuffixControl]>;
   /** Content below, for example the way to sign in, or to ask for new instructions. */
   footer?: Snippet<[LinkPasswordContext]>;
   class?: string;

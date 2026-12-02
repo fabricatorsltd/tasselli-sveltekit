@@ -317,6 +317,7 @@ password on the product's own wire. The same link handling as `EmailConfirmation
 | `headingLevel` | `1` | The level of the heading. |
 | `onDone(value)` | none | Called once the password is saved, with the answer's `value` (none for Tasselli's reset or a 204). |
 | `header`, `footer` | none | Snippets; both get `{ outcome, busy }`, `outcome` being `ready`, `done`, `invalid`, `refused`, `unknown` or `missing`. |
+| `passwordSuffix(control)` | none | Snippet after the password input, for example a show/hide button. `control` is a `PasswordSuffixControl`: `{ name, visible, toggle(), setVisible(visible) }`, `name` being `newPassword` whatever `passwordField` sends. The input is `type="text"` while `visible`, `autocomplete` is unchanged, and it is hidden again as each attempt starts (so it is a password field when the request leaves, and stays hidden while the answer is awaited) and after it, when the password is cleared. Without it the field is unchanged. Unreleased. |
 
 Behavior worth knowing:
 
