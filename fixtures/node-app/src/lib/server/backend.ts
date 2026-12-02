@@ -42,6 +42,11 @@ function session(request: Request, path: string): Response | Promise<Response> |
         : Response.json({ isSuccess: false, value: null, error: { code: 'Authentication.EmailConfirmationWrongCode', description: '', type: 2 } }, { status: 400 }),
     );
   }
+  if (path === '/auth/session/browser/logout') {
+    const headers = new Headers();
+    for (const name of ['access', 'refresh']) headers.append('set-cookie', `__Host-tasselli-${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/; secure; samesite=lax; httponly`);
+    return new Response(null, { status: 204, headers });
+  }
   if (path === '/auth/identity/state') {
     if (!sent.includes('__Host-tasselli-access=a1')) return Response.json({ isSuccess: false, value: null, error: { code: 'Authentication.InvalidSession', description: '', type: 10 } }, { status: 401 });
     const now = Date.now();
