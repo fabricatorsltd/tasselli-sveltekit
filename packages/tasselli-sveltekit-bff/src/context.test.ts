@@ -730,3 +730,121 @@ test('a frozen product state held by the action is replaced by the merge, not wr
   stored.open();
   assert.strictEqual(await holding, 'dark', 'the merge took the stored product state in');
 });
+
+// The read-only mode a realtime upgrade opens the context in: its answer never carries cookies.
+function countingStore() {
+  const inner = memoryContextStore();
+  const writes: string[] = [];
+  const store: ContextStore & { records: typeof inner.records; writes: string[] } = {
+    records: inner.records,
+    writes,
+    read: (id) => inner.read(id),
+    write: (id, sealed, version) => (writes.push(`write ${id}`), inner.write(id, sealed, version)),
+    rotate: (from, to, sealed, version) => (writes.push(`rotate ${from}`), inner.rotate(from, to, sealed, version)),
+    remove: (id) => inner.remove(id),
+  };
+  return store;
+}
+
+async function storedForCookieless(layer: ReturnType<typeof setup>['layer'], init: (context: KitContext<Drafts>) => void = () => undefined) {
+  const first = requestEvent();
+  await layer.withContext(first, async (context) => {
+    context.product.theme = 'dark';
+    init(context);
+  });
+  return cookieOf(first)!.value!;
+}
+
+test('a cookieless open refuses a rotation, a transient flag change and a never-stored record, and writes nothing', async () => {
+  const store = countingStore();
+  const { layer } = setup(store);
+  const id = await storedForCookieless(layer, (context) => {
+    context.cookies.access = { value: 'a', expiresAt: Date.now() + 60_000 };
+  });
+  const before = store.records.get(id)!.version;
+  store.writes.length = 0;
+  const open = (cookies: Record<string, string>, action: (context: KitContext<Drafts>, event: TestRequestEvent) => void) => {
+    const event = requestEvent({ cookies });
+    return { event, run: layer.withContext(event, async (context) => action(context, event), { cookieless: true }) };
+  };
+
+  const rotated = open({ '__Host-app-context': id }, (context, event) => layer.rotateContext(event, context));
+  assert.deepEqual([(await rejected(rotated.run)).code, (await rejected(rotated.run)).status], ['Bff.SignInRequired', 401]);
+  const transient = open({ '__Host-app-context': id }, (context) => {
+    context.cookies.access = { value: 'b' };
+  });
+  assert.strictEqual((await rejected(transient.run)).code, 'Bff.SignInRequired', 'a browser-session cookie would need a new context cookie');
+  const unknown = open({ '__Host-app-context': 'n'.repeat(43) }, (context) => {
+    context.product.theme = 'light';
+  });
+  assert.strictEqual((await rejected(unknown.run)).code, 'Bff.SignInRequired', 'a record never stored needs its first cookie');
+  const looked = open({ '__Host-app-context': 'n'.repeat(43) }, () => undefined);
+  await looked.run;
+
+  assert.deepEqual(store.writes, [], 'no write and no rotation reached the store');
+  assert.strictEqual(store.records.get(id)!.version, before);
+  for (const event of [rotated.event, transient.event, unknown.event, looked.event]) assert.deepEqual(event.cookieWrites, []);
+});
+
+test('a cookieless open refuses a discarded record before replacing it', async () => {
+  const store = countingStore();
+  const { layer } = setup(store);
+  const id = await storedForCookieless(layer);
+  const damaged = store.records.get(id)!.sealed;
+  damaged[40] = (damaged[40] ?? 0) ^ 1;
+  store.writes.length = 0;
+  const event = requestEvent({ cookies: { '__Host-app-context': id } });
+  const original = console.warn;
+  console.warn = () => undefined;
+  try {
+    assert.strictEqual((await rejected(layer.withContext(event, async () => undefined, { cookieless: true }))).code, 'Bff.SignInRequired');
+  } finally {
+    console.warn = original;
+  }
+  assert.deepEqual(store.writes, []);
+  assert.deepEqual(event.cookieWrites, []);
+});
+
+test('a cookieless open stores a change under the same id and flag, also through a checkpoint', async () => {
+  const store = countingStore();
+  const { layer } = setup(store);
+  const id = await storedForCookieless(layer, (context) => {
+    context.cookies.access = { value: 'a', expiresAt: Date.now() + 60_000 };
+  });
+  store.writes.length = 0;
+  const event = requestEvent({ cookies: { '__Host-app-context': id } });
+  await layer.withContext(event, async (context) => {
+    // A refresh: the request id is checkpointed before the send, then the new credential replaces the old one.
+    context.refreshRetry = 'r'.repeat(43);
+    await layer.checkpoint(event, context);
+    context.cookies.access = { value: 'b', expiresAt: Date.now() + 120_000 };
+    delete context.refreshRetry;
+  }, { cookieless: true });
+  assert.deepEqual(store.writes, [`write ${id}`, `write ${id}`]);
+  assert.deepEqual(event.cookieWrites, []);
+  const seen = await layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => context.cookies.access?.value);
+  assert.strictEqual(seen, 'b');
+});
+
+test('a cookieless open hands out no token for a browser without a cookie', async () => {
+  const { layer } = setup(countingStore());
+  const event = requestEvent();
+  assert.strictEqual((await rejected(layer.withContext(event, async (context) => layer.csrfToken(event, context), { cookieless: true }))).code, 'Bff.SignInRequired');
+  assert.deepEqual(event.cookieWrites, []);
+});
+
+test('a cookieless checkpoint that would rotate refuses before the store sees it', async () => {
+  const store = countingStore();
+  const { layer } = setup(store);
+  const id = await storedForCookieless(layer);
+  store.writes.length = 0;
+  const event = requestEvent({ cookies: { '__Host-app-context': id }, method: 'POST' });
+  const error = await rejected(
+    layer.withContext(event, async (context) => {
+      layer.rotateContext(event, context);
+      await layer.checkpoint(event, context);
+    }, { cookieless: true }),
+  );
+  assert.strictEqual(error.code, 'Bff.SignInRequired');
+  assert.deepEqual(store.writes, []);
+});

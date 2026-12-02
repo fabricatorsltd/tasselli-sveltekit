@@ -180,6 +180,16 @@ export interface ContextOptions<Product> {
   contextCookie?: { sameSite?: 'lax' | 'none' };
 }
 
+export interface ContextOpenOptions {
+  /**
+   * Read-only open mode, for an answer that never carries the request's cookies (a realtime upgrade answered from a
+   * handle without `resolve`). The context may still be stored under the same id with the same cookie (a refresh), but
+   * anything that would need a cookie change (a rotation, a discarded record, a changed browser-session flag, a record
+   * not stored before) answers 401 `Bff.SignInRequired` before anything is written.
+   */
+  cookieless?: boolean;
+}
+
 export interface ContextLayer<Product> {
   /**
    * Opens this browser's context, runs `action`, then seals and stores it when it changed. A GET or HEAD request of a
@@ -194,7 +204,7 @@ export interface ContextLayer<Product> {
    * kept beyond one, since calls on the same `cookies` object share the new browser's id and its record. The cookie is
    * a browser-session cookie while a backend cookie in the context has no expiry.
    */
-  withContext<T>(event: RequestEvent, action: (context: KitContext<Product>) => Promise<T>): Promise<T>;
+  withContext<T>(event: RequestEvent, action: (context: KitContext<Product>) => Promise<T>, options?: ContextOpenOptions): Promise<T>;
   /**
    * Stores the context now, before an upstream call whose outcome must survive a crash. In a call opened side by side
    * (a GET or HEAD request), a field this call and another changed since it opened answers 409 `Bff.ContextConflict`,
@@ -242,6 +252,8 @@ interface OpenContext {
   holding: boolean;
   /** The cookie moved to `id` after `snapshot` was read (a rotation by another call of the request). */
   moved: boolean;
+  /** Opened in the read-only mode: no write that needs a cookie change. */
+  cookieless: boolean;
 }
 
 function failure(event: RequestEvent, operation: string, error: unknown): never {
@@ -256,6 +268,8 @@ function failure(event: RequestEvent, operation: string, error: unknown): never 
 const transientJar = (context: KitContext<unknown>) => Object.values(context.cookies).some((cookie) => cookie.expiresAt === undefined);
 
 const conflict = () => new AppError('Bff.ContextConflict', 409);
+// A cookieless open cannot set a cookie, so a write that needs one is refused as a missing sign-in.
+const cookieRequired = () => new AppError('Bff.SignInRequired', 401);
 
 const isPlain = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
@@ -538,6 +552,8 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     const record = recordOf(context);
     const snapshot = JSON.stringify(record);
     const target = context.rotation ?? state.id;
+    // Checked before anything is sealed or stored: a refused write leaves the store as it was.
+    if (state.cookieless && (target !== state.id || !state.known || !state.stored || transientJar(context) !== state.transient)) throw cookieRequired();
     let version: number | false;
     try {
       const sealed = await seal(storeSettings(event).key, target, record);
@@ -591,7 +607,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   // `presented` opens a stored context by an id the request named outside the context cookie (an OIDC flow cookie):
   // only an existing record `admit` accepts, as the browser that holds its cookie. `locked` holds the lock for the
   // whole action whatever the request method.
-  async function openContext<T>(event: RequestEvent, action: (context: KitContext<Product>) => Promise<T>, presented?: { id: string; admit: (context: KitContext<Product>) => boolean }, locked = false): Promise<T> {
+  async function openContext<T>(event: RequestEvent, action: (context: KitContext<Product>) => Promise<T>, presented?: { id: string; admit: (context: KitContext<Product>) => boolean }, locked = false, cookieless = false): Promise<T> {
     const { id, known } = presented ? { id: presented.id, known: true } : browserId(event);
     const method = event.request.method;
     // A read of a stored context opens without the lock: the record is merged under the lock only if the call changed
@@ -600,7 +616,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
       const loaded = await load(event, id);
       if (loaded.stored && !loaded.discarded) {
         const presentedCsrf = await csrfTokenFor(storeSettings(event).key, id);
-        const state: OpenContext = { id, version: loaded.version, known, stored: true, transient: transientJar(loaded.context), snapshot: JSON.stringify(loaded.context), presentedCsrf, presented: false, shared: true, holding: false, moved: false };
+        const state: OpenContext = { id, version: loaded.version, known, stored: true, transient: transientJar(loaded.context), snapshot: JSON.stringify(loaded.context), presentedCsrf, presented: false, shared: true, holding: false, moved: false, cookieless };
         return run(event, loaded.context, state, action);
       }
     }
@@ -614,14 +630,14 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
         if (now.known && now.id !== id) {
           release();
           held = false;
-          return await openContext(event, action, undefined, locked);
+          return await openContext(event, action, undefined, locked, cookieless);
         }
       }
       const loaded = await load(event, id);
       if (presented && (!loaded.stored || loaded.discarded || !presented.admit(loaded.context))) throw new AppError('Bff.FlowExpired', 409);
       const context = loaded.context;
       const presentedCsrf = known ? await csrfTokenFor(storeSettings(event).key, id) : undefined;
-      const state: OpenContext = { id, version: loaded.version, known, stored: loaded.stored, transient: transientJar(context), snapshot: JSON.stringify(context), presentedCsrf, presented: !!presented, shared: false, holding: true, moved: false };
+      const state: OpenContext = { id, version: loaded.version, known, stored: loaded.stored, transient: transientJar(context), snapshot: JSON.stringify(context), presentedCsrf, presented: !!presented, shared: false, holding: true, moved: false, cookieless };
       if (loaded.discarded) rotateContext(event, context);
       return await run(event, context, state, action);
     } finally {
@@ -629,7 +645,8 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     }
   }
 
-  const withContext = <T>(event: RequestEvent, action: (context: KitContext<Product>) => Promise<T>): Promise<T> => openContext(event, action);
+  const withContext = <T>(event: RequestEvent, action: (context: KitContext<Product>) => Promise<T>, options: ContextOpenOptions = {}): Promise<T> =>
+    openContext(event, action, undefined, false, options.cookieless === true);
 
   async function exclusive<T>(event: RequestEvent, context: KitContext<Product>, section: () => Promise<T>): Promise<T> {
     const state = open.get(context);
@@ -660,6 +677,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
       if (now.known && now.id !== state.id) return csrfTokenFor(storeSettings(event).key, now.id);
     }
     if (!context.rotation && !state.known) {
+      if (state.cookieless) throw cookieRequired();
       // The cookie must name the id the token is bound to; the record waits until something real changes.
       setCookie(event, state.id, state.transient);
       state.known = true;
