@@ -209,6 +209,7 @@
           bind:value
           hint={ui.t(format === 'numeric' ? 'kit.email_code.hint_numeric' : 'kit.email_code.hint_alphanumeric')}
           error={codeError || undefined}
+          oncode={() => (codeError = '')}
           autofocus={serverFocus === 'input' || undefined}
         />
         <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.email_code.submit')}</Button>

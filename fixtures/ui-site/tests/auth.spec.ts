@@ -60,6 +60,18 @@ test('a pasted password longer than 128 characters reaches the BFF whole', async
   expect(seen.find((call) => call.path === '/login/password')?.body).toMatchObject({ login: 'ada', password: long });
 });
 
+test('an empty field loses its mark as soon as the person types in it', async ({ page }) => {
+  await bff(page, { 'GET /state': { body: anonymous() } });
+  await page.goto('/ceremonies.html?scene=auth');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByLabel('Username or email')).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByLabel('Password')).toHaveAttribute('aria-invalid', 'true');
+  await page.getByLabel('Username or email').pressSequentially('a');
+  await expect(page.getByLabel('Username or email')).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByLabel('Password')).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByText('Fill in this field.')).toHaveCount(1);
+});
+
 test('a provider login follows the BFF navigate path and locks the controls while the page leaves', async ({ page }) => {
   await bff(page, {
     'GET /state': { body: anonymous() },

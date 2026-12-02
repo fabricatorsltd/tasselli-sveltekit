@@ -80,6 +80,18 @@ describe('StepUpDialog', () => {
     expect(client.calls).toEqual([]);
   });
 
+  it('drops the mark of the empty password as soon as the person types', async () => {
+    const client = fakeClient({ '/reauthentication/password': ok }, password);
+    render(StepUpHost, { props: { config: { client }, open: true } });
+    const user = userEvent.setup();
+    const field = await screen.findByLabelText(/^Password/);
+    await user.click(screen.getByRole('button', { name: 'Verify' }));
+    await waitFor(() => expect(screen.getByText('Fill in this field.')).toBeTruthy());
+    await user.type(field, 'p');
+    expect(screen.queryByText('Fill in this field.')).toBeNull();
+    expect(field.getAttribute('aria-invalid')).toBeNull();
+  });
+
   it('submits with Enter in the field', async () => {
     const client = fakeClient({ '/reauthentication/password': ok }, password);
     render(StepUpHost, { props: { config: { client }, open: true } });

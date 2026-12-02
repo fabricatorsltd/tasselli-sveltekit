@@ -47,6 +47,8 @@
   let missing = $state(false);
   let settled = $state<'done' | 'invalid' | 'refused' | 'unknown' | undefined>();
   let failure = $state<{ error: unknown } | undefined>();
+  // The failure the person edited the password after: the field no longer points at it, the failure line stays.
+  let edited = $state<{ error: unknown }>();
   let readRule = $state<{ min: number; max: number } | undefined>();
   let heading = $state<HTMLElement>();
 
@@ -139,7 +141,8 @@
           maxlength={rule?.max}
           hint={rule ? ui.t('kit.auth.password_rule', { min: rule.min, max: rule.max }) : undefined}
           error={missing ? ui.t('kit.error.required') : undefined}
-          aria-describedby={policyRefused ? `${id}-error` : undefined}
+          aria-describedby={policyRefused && edited !== failure ? `${id}-error` : undefined}
+          oninput={() => ((missing = false), (edited = failure))}
         />
         <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.link_password.submit')}</Button>
       </form>

@@ -77,8 +77,8 @@ Accessibility: the dialog is a `Dialog` (labelled, described by the failure line
 follows the step (the first control, then the code field), the failure (`alert`) and progress (`status`) regions stay
 mounted, Cancel and the close button are unavailable while a verification runs (the method radios stay focusable and
 keep their choice), and an empty field is reported beside it
-instead of being sent. A stacked dialog is the platform's: the confirmation behind it is inert and Escape closes only
-the top one (proven in Chromium by `fixtures/ui-site`).
+instead of being sent, until the person types in it. A stacked dialog is the platform's: the confirmation behind it is
+inert and Escape closes only the top one (proven in Chromium by `fixtures/ui-site`).
 
 ## AuthFlow
 
@@ -165,10 +165,12 @@ History API call; the call keeps `history.state`, so the router's data stays int
 Behavior worth knowing:
 
 - Every step keeps what the person typed except secrets: the password, the code and the new password are cleared after
-  each attempt, success or not. An empty required field is marked beside it and nothing is sent.
+  each attempt, success or not. An empty required field is marked beside it and nothing is sent; the mark goes as
+  soon as the person types in that field.
 - A step that failed is explained in the `alert` region (the product's `errorMessage` first, then `kit.error.*`), with the
   `traceId` as the copyable reference. The fields the failed step sent point at that line (`aria-describedby`) until
-  the next attempt, so a screen reader reads the reason with the field. After a failed second step the component reads the state again: a continuation
+  the next attempt or until the person edits that field (the line itself stays), so a screen reader reads the reason
+  with the field. After a failed second step the component reads the state again: a continuation
   the BFF dropped (a repeated step, `Bff.FlowExpired`) returns the person to the login with the reason, instead of a
   screen that can no longer work.
 - The pending second step lapses at the state's `expiresAt` (epoch milliseconds): the screen says so and offers to start
@@ -267,7 +269,8 @@ Behavior worth knowing:
 - The format comes from the BFF's answer to the request (`codeFormat`), never from the product's markup.
 - A code that is not six characters of the format reads `kit.email_code.invalid_numeric` or `_alphanumeric` at the
   input and is not sent. 400 `Authentication.EmailConfirmationWrongCode` reads `kit.email_code.wrong` at the input,
-  which keeps the code for another try. `Authentication.EmailConfirmationExhausted` reads `kit.email_code.exhausted`;
+  which keeps the code for another try. Either error goes as soon as the person edits the code.
+  `Authentication.EmailConfirmationExhausted` reads `kit.email_code.exhausted`;
   `Authentication.EmailConfirmationExpired`, `Authentication.InvalidProof` and `Bff.ChallengeExpired` read
   `kit.email_code.spent`. Both end the code step (outcome `spent`) and leave the button for a new code.
   409 `Authentication.EmailConfirmationUsed` reads as confirmed. 409 `Bff.OutcomeUnknown` and
@@ -318,9 +321,9 @@ password on the product's own wire. The same link handling as `EmailConfirmation
 Behavior worth knowing:
 
 - Nothing is sent on load. The submit sends `{ token, <passwordField>: password }` once; a submit while it runs is
-  ignored, and an empty password is marked beside the field and sends nothing.
+  ignored, and an empty password is marked beside the field and sends nothing; the mark goes when the person types.
 - The password is cleared after every attempt. 422 `Authentication.PasswordPolicy` keeps the token in memory, points
-  the field at the reason and allows another password.
+  the field at the reason until the person types a new one, and allows another password.
 - 409 `Authentication.PasswordWriteRefused` (outcome `refused`), a refused link (`invalid`) and an unknown outcome
   (`unknown`) clear both inputs and end the form: the link cannot be used again. Other 409s keep their meaning and the
   form stays.
@@ -416,7 +419,8 @@ answered the options and asks the person to press "Create the passkey", which th
 completion. Without a step-up it runs straight through.
 
 Focus and announcements: each enrollment form takes focus on its first field (the code field, once the key is shown;
-a refused code points it at the failure line with `aria-describedby`),
+a refused code points it at the failure line with `aria-describedby` until the person edits it, and an empty one is
+marked until the person types),
 the button that follows a step-up takes it on the second press, and the list heading takes it after a change; removing
 a factor returns focus to that heading when the row is gone. What the person should hear after a confirmation is said once
 its dialog has closed (the panel is inert while a modal is open).

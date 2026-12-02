@@ -73,6 +73,18 @@ describe('AuthFlow: password login', () => {
     expect(client.calls).toEqual([]);
   });
 
+  it('drops the mark of an empty field as soon as the person types in it', async () => {
+    const user = mount(fakeClient());
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await user.type(screen.getByLabelText('Username or email'), 'a');
+    expect(screen.getAllByText('Fill in this field.')).toHaveLength(1);
+    expect(screen.getByLabelText('Username or email').getAttribute('aria-invalid')).toBeNull();
+    expect(screen.getByLabelText('Password').getAttribute('aria-invalid')).toBe('true');
+    await user.type(screen.getByLabelText('Password'), 'b');
+    expect(screen.queryByText('Fill in this field.')).toBeNull();
+    expect(screen.getByLabelText('Password').getAttribute('aria-invalid')).toBeNull();
+  });
+
   it('keeps the person typing after a refusal: the name stays, the password goes, the reason is announced', async () => {
     const client = fakeClient({ '/login/password': () => Promise.reject(failure('Authentication.InvalidCredentials', { traceId: 'b'.repeat(32) })) });
     const user = mount(client);
@@ -101,6 +113,22 @@ describe('AuthFlow: password login', () => {
     await user.click(screen.getByRole('button', { name: 'Forgot your password?' }));
     const again = screen.getByLabelText('Username or email');
     expect(describedBy(again).some((ref) => document.getElementById(ref)?.getAttribute('role') === 'alert')).toBe(false);
+  });
+
+  it('unties a field the person edits from the refusal, and keeps the refusal on the page', async () => {
+    const client = fakeClient({ '/login/password': () => Promise.reject(failure('Authentication.InvalidCredentials')) });
+    const user = mount(client);
+    const name = screen.getByLabelText('Username or email');
+    const secret = screen.getByLabelText('Password');
+    const tied = (element: HTMLElement) => (element.getAttribute('aria-describedby') ?? '').split(' ').some((ref) => document.getElementById(ref)?.getAttribute('role') === 'alert');
+    await user.type(name, 'ada');
+    await user.type(secret, 'nope{Enter}');
+    await waitFor(() => expect(alertText()).toContain('The sign-in details are not right'));
+    expect(tied(name) && tied(secret)).toBe(true);
+    await user.type(name, 'x');
+    expect(tied(name)).toBe(false);
+    expect(tied(secret)).toBe(true);
+    expect(alertText()).toContain('The sign-in details are not right');
   });
 
   it('maps a failure through the product callback before the Kit words', async () => {

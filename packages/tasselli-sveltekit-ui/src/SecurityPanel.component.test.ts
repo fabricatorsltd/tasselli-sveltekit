@@ -249,6 +249,9 @@ describe('SecurityPanel: authenticator app', () => {
     await waitFor(() => expect(alertText()).toContain('That code was not accepted'));
     const line = document.querySelector('.kit-security > .kit-feedback .kit-feedback__error')!;
     expect(field.getAttribute('aria-describedby')?.split(' ')).toContain(line.id);
+    await user.type(field, '1');
+    expect(field.getAttribute('aria-describedby')?.split(' ')).not.toContain(line.id);
+    expect(alertText()).toContain('That code was not accepted');
   });
 
   it('does not send an empty code', async () => {
@@ -258,6 +261,9 @@ describe('SecurityPanel: authenticator app', () => {
     await user.click(screen.getByRole('button', { name: 'Verify and turn on' }));
     expect(screen.getByText('Fill in this field.')).toBeTruthy();
     expect(client.count('/factors/totp/enrollment/complete')).toBe(0);
+    await user.type(screen.getByLabelText('Authenticator code'), '1');
+    expect(screen.queryByText('Fill in this field.')).toBeNull();
+    expect(screen.getByLabelText('Authenticator code').getAttribute('aria-invalid')).toBeNull();
   });
 
   it('drops the secret and the challenge when cancelled', async () => {

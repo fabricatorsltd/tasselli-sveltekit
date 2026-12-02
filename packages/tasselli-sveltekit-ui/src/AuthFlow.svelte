@@ -198,6 +198,11 @@
   }
   const required = (name: string) => (missing[name] ? ui.t('kit.error.required') : undefined);
   const cause = (name: string) => (failure && blamed.includes(name) ? `${id}-error` : undefined);
+  // A field the person edits loses its own mark and its link to the failure line; the failure line stays.
+  function edited(name: string) {
+    if (missing[name]) delete missing[name];
+    if (blamed.includes(name)) blamed = blamed.filter((field) => field !== name);
+  }
   const reveal = (name: string) => ({ name, visible: visible[name] === true, toggle: () => (visible[name] = !visible[name]), setVisible: (value: boolean) => (visible[name] = value) });
   const passwordType = (name: string) => (passwordSuffix && visible[name] ? 'text' : 'password');
 
@@ -411,6 +416,7 @@
             maxlength={128}
             error={required('code')}
             aria-describedby={cause('code')}
+            oninput={() => edited('code')}
           />
         {/if}
         <Button type="submit" tone="primary" aria-disabled={locked}>{factor === 'passkey' ? ui.t('kit.auth.use_passkey') : ui.t('kit.auth.verify')}</Button>
@@ -420,8 +426,8 @@
     {/if}
   {:else if screen === 'login'}
     <form class="kit-auth__form" onsubmit={signIn}>
-      <Field label={ui.t('kit.auth.login')} name="{id}-login" bind:value={login} autocomplete="username" maxlength={254} error={required('login')} aria-describedby={cause('login')} />
-      <Field label={ui.t('kit.auth.password')} name="{id}-password" type={passwordType('password')} bind:value={password} autocomplete="current-password" error={required('password')} aria-describedby={cause('password')} suffix={passwordSuffix ? passwordReveal : undefined} />
+      <Field label={ui.t('kit.auth.login')} name="{id}-login" bind:value={login} autocomplete="username" maxlength={254} error={required('login')} aria-describedby={cause('login')} oninput={() => edited('login')} />
+      <Field label={ui.t('kit.auth.password')} name="{id}-password" type={passwordType('password')} bind:value={password} autocomplete="current-password" error={required('password')} aria-describedby={cause('password')} oninput={() => edited('password')} suffix={passwordSuffix ? passwordReveal : undefined} />
       <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.auth.submit_login')}</Button>
     </form>
     {#if (passkeys && passkeysOk) || providers.length > 0}
@@ -445,7 +451,7 @@
   {:else if screen === 'email-link'}
     <form class="kit-auth__form" onsubmit={requestLink}>
       <p class="kit-auth__text">{ui.t('kit.auth.email_link_text')}</p>
-      <Field label={ui.t('kit.auth.login')} name="{id}-login" bind:value={login} autocomplete="username" maxlength={254} error={required('login')} aria-describedby={cause('login')} />
+      <Field label={ui.t('kit.auth.login')} name="{id}-login" bind:value={login} autocomplete="username" maxlength={254} error={required('login')} aria-describedby={cause('login')} oninput={() => edited('login')} />
       <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.auth.send_link')}</Button>
     </form>
     <div class="kit-auth__links">
@@ -454,7 +460,7 @@
     </div>
   {:else if screen === 'email-link-complete'}
     <form class="kit-auth__form" onsubmit={completeLink}>
-      <Field label={ui.t('kit.auth.link_code')} name="{id}-token" bind:value={token} autocomplete="one-time-code" maxlength={4096} error={required('token')} aria-describedby={cause('token')} />
+      <Field label={ui.t('kit.auth.link_code')} name="{id}-token" bind:value={token} autocomplete="one-time-code" maxlength={4096} error={required('token')} aria-describedby={cause('token')} oninput={() => edited('token')} />
       <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.auth.complete_link')}</Button>
     </form>
     <div class="kit-auth__links">
@@ -464,7 +470,7 @@
   {:else if screen === 'reset-request'}
     <form class="kit-auth__form" onsubmit={requestReset}>
       <p class="kit-auth__text">{ui.t('kit.auth.reset_text')}</p>
-      <Field label={ui.t('kit.auth.login')} name="{id}-login" bind:value={login} autocomplete="username" maxlength={254} error={required('login')} aria-describedby={cause('login')} />
+      <Field label={ui.t('kit.auth.login')} name="{id}-login" bind:value={login} autocomplete="username" maxlength={254} error={required('login')} aria-describedby={cause('login')} oninput={() => edited('login')} />
       <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.auth.send_reset')}</Button>
     </form>
     <div class="kit-auth__links">
@@ -481,7 +487,7 @@
       </div>
     {:else}
       <form class="kit-auth__form" onsubmit={completeReset}>
-        <Field label={ui.t('kit.auth.link_code')} name="{id}-token" bind:value={token} autocomplete="one-time-code" maxlength={4096} error={required('token')} aria-describedby={cause('token')} />
+        <Field label={ui.t('kit.auth.link_code')} name="{id}-token" bind:value={token} autocomplete="one-time-code" maxlength={4096} error={required('token')} aria-describedby={cause('token')} oninput={() => edited('token')} />
         <Field
           label={ui.t('kit.auth.new_password')}
           name="{id}-new-password"
@@ -492,6 +498,7 @@
           hint={rule ? ui.t('kit.auth.password_rule', { min: rule.min, max: rule.max }) : undefined}
           error={required('newPassword')}
           aria-describedby={cause('newPassword')}
+          oninput={() => edited('newPassword')}
           suffix={passwordSuffix ? newPasswordReveal : undefined}
         />
         <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.auth.complete_reset')}</Button>

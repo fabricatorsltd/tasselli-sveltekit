@@ -9,6 +9,10 @@ breaking minor release carries a migration note.
   password input they draw, with a `PasswordSuffixControl` (`{ name, visible, toggle(), setVisible(visible) }`). The
   component keeps the visibility per field, shows the input as text while it is visible and hides it again when the
   password is cleared. Without the snippet nothing changes; the Kit adds no style for it.
+- `@tasselli/sveltekit-ui`: a field's own error goes as soon as the person edits it, with its `aria-invalid`, instead of
+  at the next submit: the required mark in `AuthFlow`, `StepUpDialog`, `LinkPassword` and `SecurityPanel`, and the
+  code error of `EmailConfirmationCode`. A field the person edits after a failed step no longer points at the failure
+  line (`aria-describedby`); the line stays until the next attempt.
 
 ## 0.3.1 (2026-12-01)
 

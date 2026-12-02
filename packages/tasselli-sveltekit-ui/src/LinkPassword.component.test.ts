@@ -56,6 +56,10 @@ describe('LinkPassword', () => {
     expect(field()!.value).toBe('');
     expect(field()!.getAttribute('aria-describedby')).toContain(screen.getAllByRole('alert')[0]!.id);
     expect(screen.getByTestId('token').textContent).toBe(token);
+    await user.type(field()!, 'a');
+    expect(field()!.getAttribute('aria-describedby')).not.toContain(screen.getAllByRole('alert')[0]!.id);
+    expect(alertText()).toBe('This password does not meet the rules. Choose another one.');
+    await user.clear(field()!);
     await user.type(field()!, 'a good long password{Enter}');
     await waitFor(() => expect(status()).toBe('Your password is saved. Sign in with it.'));
     expect(client.calls.map((call) => (call.body as { token: string }).token)).toEqual([token, token]);
@@ -109,6 +113,10 @@ describe('LinkPassword', () => {
     await user.click(submit()!);
     expect(screen.getByText('Fill in this field.')).toBeTruthy();
     expect(client.calls).toEqual([]);
+    await user.type(field()!, 'a');
+    expect(screen.queryByText('Fill in this field.')).toBeNull();
+    expect(field()!.getAttribute('aria-invalid')).toBeNull();
+    await user.clear(field()!);
     await user.type(field()!, 'a good long password{Enter}');
     await waitFor(() => expect(submit()!.getAttribute('aria-disabled')).toBe('true'));
     await user.click(submit()!);

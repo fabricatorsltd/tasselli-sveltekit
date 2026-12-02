@@ -185,7 +185,7 @@
   <div bind:this={body}>
     <form id="{id}-form" class="kit-stepup" onsubmit={submit}>
       {#if phase === 'code'}
-        <Field label={ui.t('kit.auth.code_totp')} name="{id}-code" bind:value={code} autocomplete="one-time-code" inputmode="numeric" maxlength={16} error={missing ? ui.t('kit.error.required') : undefined} data-kit-initial />
+        <Field label={ui.t('kit.auth.code_totp')} name="{id}-code" bind:value={code} autocomplete="one-time-code" inputmode="numeric" maxlength={16} error={missing ? ui.t('kit.error.required') : undefined} oninput={() => (missing = false)} data-kit-initial />
         <Button small class="kit-stepup__other" onclick={() => ((phase = 'choose'), (code = ''), (failure = undefined), (missing = false))}>{ui.t('kit.stepup.different_method')}</Button>
       {:else if phase === 'choose'}
         {#if methods.length === 0}
@@ -195,7 +195,7 @@
             <Choice legend={ui.t('kit.stepup.method_legend')} options={methods.map((value) => ({ value, label: labels[value] }))} bind:value={method} locked={pending} />
           {/if}
           {#if method === 'password'}
-            <Field label={ui.t('kit.auth.password')} name="{id}-password" type={passwordSuffix && visible ? 'text' : 'password'} bind:value={password} autocomplete="current-password" error={missing ? ui.t('kit.error.required') : undefined} suffix={passwordSuffix ? passwordReveal : undefined} data-kit-initial />
+            <Field label={ui.t('kit.auth.password')} name="{id}-password" type={passwordSuffix && visible ? 'text' : 'password'} bind:value={password} autocomplete="current-password" error={missing ? ui.t('kit.error.required') : undefined} oninput={() => (missing = false)} suffix={passwordSuffix ? passwordReveal : undefined} data-kit-initial />
           {:else if method === 'passkey'}
             <p class="kit-stepup__hint">{ui.t('kit.stepup.passkey_hint')}</p>
           {:else if method === 'totp'}

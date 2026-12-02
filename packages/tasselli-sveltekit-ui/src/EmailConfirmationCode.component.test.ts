@@ -93,6 +93,8 @@ describe('EmailConfirmationCode', () => {
     expect(codeInput()!.getAttribute('aria-invalid')).toBe('true');
     expect(client.count('/email-confirmation/code')).toBe(0);
     await user.type(codeInput()!, '6');
+    expect(fieldError()).toBe('');
+    expect(codeInput()!.getAttribute('aria-invalid')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Confirm' }));
     await waitFor(() => expect(fieldError()).toBe('That code is not right. Check it and try again.'));
     expect(codeInput()).not.toBeNull();
