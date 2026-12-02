@@ -564,8 +564,11 @@ test('Workers relay: the message cap closes 1009, a sign-out 1008 with the BFF r
   assert.deepEqual([capped.browser.closed, capped.upstream.closed, capped.ended], [[1009, 'Bff.MessageTooBig'], [1009, 'Bff.MessageTooBig'], ['limit 0/0']]);
   const signedOut = relayed();
   signedOut.end('signOut');
-  assert.deepEqual([signedOut.browser.closed, signedOut.ended], [[1008, realtimeSignedOutReason], ['signOut 0/0']]);
+  assert.isUndefined(signedOut.browser.closed, 'another request only marks the connection');
+  signedOut.upstream.emit('message', { data: 'next' });
+  assert.deepEqual([signedOut.browser.closed, signedOut.browser.sent, signedOut.ended], [[1008, realtimeSignedOutReason], [], ['signOut 0/0']]);
   signedOut.end('signOut');
+  signedOut.upstream.emit('message', { data: 'later' });
   assert.deepEqual(signedOut.ended, ['signOut 0/0'], 'ended once');
   const revoked = relayed();
   revoked.upstream.readyState = 3;
@@ -578,4 +581,11 @@ test('Workers relay: the message cap closes 1009, a sign-out 1008 with the BFF r
   const expired = relayed(Date.now() - 1);
   expired.browser.emit('message', { data: 'x' });
   assert.deepEqual([expired.browser.closed, expired.upstream.sent], [[1001, 'Bff.ConnectionExpired'], []]);
+});
+
+test('Workers relay: its own periodic check closes a marked connection without any message', async () => {
+  const quiet = relayed();
+  quiet.end('signOut');
+  await new Promise((resolve) => setTimeout(resolve, 1_100));
+  assert.deepEqual([quiet.browser.closed, quiet.upstream.closed, quiet.ended], [[1008, realtimeSignedOutReason], [1008, realtimeSignedOutReason], ['signOut 0/0']]);
 });

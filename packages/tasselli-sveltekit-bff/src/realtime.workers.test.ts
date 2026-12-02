@@ -112,7 +112,7 @@ test('a sign-out in the same isolate closes the relay with 1008 and the BFF reas
   const seen = collect(browser);
   const event = requestEvent({ method: 'POST', cookies: { '__Host-app-context': id } });
   await bff.layer.withContext(event, (context) => bff.session.signOut(event, context));
-  await sleep(20);
+  await sleep(1_100);
   assert.deepEqual(seen.closed, [1008, realtimeSignedOutReason]);
 });
 

@@ -227,15 +227,19 @@ function sendableCode(code: number): number {
   return code === 1000 || (code >= 1001 && code <= 1014 && code !== 1005 && code !== 1006) || (code >= 3000 && code <= 4999) ? code : 1000;
 }
 
+/** How often a Workers relay checks, in its own request context, for a sign-out or its close time. */
+const workersCheckMs = 1_000;
+
 /**
  * The Workers relay: accepts the upstream socket, pairs it with a new one for the browser and relays messages both
  * ways with a size cap. Every send and close is guarded by the socket state: a message that arrives after the other
- * side closed is dropped.
+ * side closed is dropped. Workers allow I/O on a socket only from the request that opened it, so a sign-out (which
+ * arrives in another request) only marks the connection; the relay closes it at its next check or message.
  */
 export function relayWorkersSockets(upstream: WorkersSocket, browser: WorkersSocket, admission: Pick<RealtimeAdmission, 'closeAt' | 'opened' | 'ended'>, messageBytes: number): void {
   let finished = false;
+  let requested: RealtimeEndCause | undefined;
   const bytes = { up: 0, down: 0 };
-  let timer: ReturnType<typeof setTimeout> | undefined;
   const close = (socket: WorkersSocket, code: number, reason: string) => {
     if (socket.readyState !== open) return;
     try {
@@ -244,17 +248,32 @@ export function relayWorkersSockets(upstream: WorkersSocket, browser: WorkersSoc
       // Already closing: nothing to send.
     }
   };
-  const end = (cause: RealtimeEndCause, code: number, reason: string) => {
-    if (finished) return;
+  const finish = (cause: RealtimeEndCause) => {
     finished = true;
-    if (timer !== undefined) clearTimeout(timer);
-    close(browser, code, reason);
-    close(upstream, code, reason);
+    clearInterval(timer);
     admission.ended(cause, bytes);
   };
-  const forward = (from: 'up' | 'down', target: WorkersSocket, data: unknown) => {
+  const end = (cause: RealtimeEndCause, code: number, reason: string) => {
     if (finished) return;
-    if (Date.now() >= admission.closeAt) return end('expiry', 1001, 'Bff.ConnectionExpired');
+    close(browser, code, reason);
+    close(upstream, code, reason);
+    finish(cause);
+  };
+  // Runs in the relay's own context: a requested end, then the close time.
+  const due = () => {
+    if (finished) return true;
+    if (requested !== undefined) {
+      end(requested, 1008, requested === 'signOut' ? realtimeSignedOutReason : 'Bff.ConnectionEnded');
+      return true;
+    }
+    if (Date.now() >= admission.closeAt) {
+      end('expiry', 1001, 'Bff.ConnectionExpired');
+      return true;
+    }
+    return false;
+  };
+  const forward = (from: 'up' | 'down', target: WorkersSocket, data: unknown) => {
+    if (due()) return;
     const size = sizeOf(data);
     if (size > messageBytes) return end('limit', 1009, 'Bff.MessageTooBig');
     bytes[from] += size;
@@ -266,23 +285,21 @@ export function relayWorkersSockets(upstream: WorkersSocket, browser: WorkersSoc
   upstream.addEventListener('message', (event) => forward('down', browser, event.data));
   browser.addEventListener('close', (event) => {
     if (finished) return;
-    finished = true;
-    if (timer !== undefined) clearTimeout(timer);
     close(upstream, event.code, event.reason);
-    admission.ended('browser', bytes);
+    finish('browser');
   });
   upstream.addEventListener('close', (event) => {
     if (finished) return;
-    finished = true;
-    if (timer !== undefined) clearTimeout(timer);
     // The backend's own close (an expiry, Tasselli's revocation) reaches the browser with its code and reason.
     close(browser, event.code, event.reason);
-    admission.ended('upstream', bytes);
+    finish('upstream');
   });
   browser.addEventListener('error', () => end('browser', 1011, ''));
   upstream.addEventListener('error', () => end('upstream', 1011, ''));
-  timer = setTimeout(() => end('expiry', 1001, 'Bff.ConnectionExpired'), Math.max(0, admission.closeAt - Date.now()));
-  admission.opened((cause) => end(cause, cause === 'signOut' ? 1008 : cause === 'shutdown' ? 1001 : 1008, cause === 'signOut' ? realtimeSignedOutReason : 'Bff.ConnectionEnded'));
+  const timer = setInterval(due, workersCheckMs);
+  admission.opened((cause) => {
+    requested ??= cause;
+  });
 }
 
 /** Builds the realtime gate, the Workers relay, the prepare handler and the sign-out registry for one `createBff`. */
