@@ -409,7 +409,8 @@ Closing the dialog starts no enrollment. Without a handler, on a session already
 no password reauthentication (an email link or provider only), the panel begins as before. When the begin itself
 asks for a step-up (an old sign-in), the dialog offers the password first, so that proof raises the session too unless
 the person picks another method. The completion answer replaces every access and refresh cookie of the session;
-the BFF keeps the new ones as it keeps any backend cookie (the browser still receives only `signInAgainForMfa`, now
+the BFF keeps the new ones and, as after a refresh, treats the resealed client cookie as the same binding, so the CSRF
+token, a held proof and `onBindingChange` are left alone (the browser still receives only `signInAgainForMfa`, now
 false), and the panel reads the state again,
 which shows MultiFactor. The raise is best effort: past Tasselli's `StepUpMaximumAge` (10 minutes by default) between
 the password and the completion, or on a restricted or impersonated session, the factor is still added and the panel

@@ -32,6 +32,10 @@ breaking minor release carries a migration note.
 - One request reads the authentication state once per backend credentials: the hook and the loads of a render share
   the answer, also after a refresh or a sign-in renewed the credentials, until the request sends another backend
   write.
+- `sealedContext` keeps the binding when a factor enrollment completion carries the grant of a session Tasselli 0.32
+  raised (`/factors/totp/enrollment/complete`, `/factors/passkeys/enrollment/complete`): the new access and refresh
+  cookies are kept, and the resealed client cookie no longer counts as a binding change, so the CSRF token and a held
+  proof survive and `onBindingChange` is not called, as after a refresh.
 
 ### @tasselli/sveltekit-ui
 
