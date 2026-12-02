@@ -1123,7 +1123,8 @@ const requestIdPattern = /^[A-Za-z0-9_-]{20,64}$/;
 const headerName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const localPath = /^\/(?:[A-Za-z0-9._~-]+\/?)*$/;
 const instantPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
-const handlePattern = /^[A-Za-z0-9_-]{16,100}$/;
+// An external registration handle: `<base64url guid>.<base64url 32-byte secret>`.
+const handlePattern = /^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/;
 const continuationPattern = /^[A-Za-z0-9._~+/=-]{16,2048}$/;
 const statusName = /^[a-z][a-zA-Z0-9]*(?:-[a-z0-9]+)*$/;
 const encoder = new TextEncoder();

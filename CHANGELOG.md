@@ -3,6 +3,12 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## 0.3.3 (unreleased)
+
+- `@tasselli/sveltekit-bff`: the `Authentication.AccountNotLinked` answer of an OIDC login passes the registration
+  handle to the browser again. The handle check refused the `<guid>.<secret>` format Tasselli issues, so the error
+  reached `AuthFlow` without `registration` and the product could not open its registration screen.
+
 ## 0.3.2 (2026-12-02)
 
 - `@tasselli/sveltekit-ui`: `AuthFlow`, `StepUpDialog` and `LinkPassword` take a `passwordSuffix` snippet, rendered

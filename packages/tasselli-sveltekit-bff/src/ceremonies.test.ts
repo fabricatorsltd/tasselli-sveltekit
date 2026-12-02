@@ -933,15 +933,22 @@ test('a flow reaches the backend only through its own callback handler', async (
 });
 
 test('AccountNotLinked reaches the browser with the registration handle', async () => {
-  const { op } = setup({
+  // The backend issues `<base64url guid>.<base64url 32-byte secret>`.
+  const handle = 'AAECAwQFBgcICQoLDA0ODw.' + 'h'.repeat(42) + 'g';
+  const notLinked = (registration: string) => ({
     'GET /auth/session/browser/context': [contextAnswer()],
     'POST /auth/identity/login/browser/oidc/complete': [
-      tasselliErrorResponse('Authentication.AccountNotLinked', { status: 403, error: { registration: 'h'.repeat(43), registrationExpiresAt: '2026-11-23T10:10:00+00:00' } }),
+      tasselliErrorResponse('Authentication.AccountNotLinked', { status: 403, error: { registration, registrationExpiresAt: '2026-11-23T10:10:00+00:00' } }),
     ],
   });
-  const answer = await op('/login/oidc/complete');
+  const answer = await setup(notLinked(handle)).op('/login/oidc/complete');
   assert.deepEqual([answer.status, answer.body.code, answer.body.source], [403, 'Authentication.AccountNotLinked', 'backend']);
-  assert.deepEqual(answer.body.params, { registration: 'h'.repeat(43), registrationExpiresAt: '2026-11-23T10:10:00+00:00' });
+  assert.deepEqual(answer.body.params, { registration: handle, registrationExpiresAt: '2026-11-23T10:10:00+00:00' });
+  for (const malformed of ['h'.repeat(43), handle + 'x', handle.replace('.', '!'), 'AAECAwQFBgcICQoLDA0ODw.' + 'h'.repeat(42) + '=']) {
+    const refused = await setup(notLinked(malformed)).op('/login/oidc/complete');
+    assert.strictEqual(refused.body.code, 'Authentication.AccountNotLinked');
+    assert.isUndefined(refused.body.params, malformed);
+  }
 });
 
 test('cancel needs an admitted write and drops only the named flow', async () => {
