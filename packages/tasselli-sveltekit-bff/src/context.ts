@@ -1,6 +1,7 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import { AppError } from './internal/app-error.ts';
 import { constantTimeEqual, csrfTokenFor, randomToken, seal, unseal } from './internal/crypto.ts';
+import { contextLocks } from './internal/context-lock.ts';
 import { flowAccess } from './internal/flow-context.ts';
 import type { BffConfig } from './internal/settings.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
@@ -181,8 +182,12 @@ export interface ContextOptions<Product> {
 
 export interface ContextLayer<Product> {
   /**
-   * Opens this browser's context, runs `action`, then seals and stores it when it changed. Calls for the same browser
-   * run one after the other in this process; a write that loses to another process answers 409 `Bff.ContextConflict`.
+   * Opens this browser's context, runs `action`, then seals and stores it when it changed. A GET or HEAD request of a
+   * browser with a stored context opens it without waiting: calls of one browser run side by side, and a call that
+   * changed the context stores it under a per-browser lock of this process, merged with what other calls stored
+   * meanwhile. Two calls that changed the same field to different values (other than the backend cookies and CSRF
+   * token, where the stored one wins) answer 409 `Bff.ContextConflict`, as does a write that loses to another process.
+   * Any other request, and a new browser, holds the lock for the whole action, so its calls run one after the other.
    * A new browser gets its cookie once its context is stored, or when its CSRF token is handed out (`csrfToken`),
    * which stores nothing. Its id is fixed once per request (per `event.cookies` object), so parallel server loads of
    * one request open the same context in turn; pass the request's own `cookies`, never one shared between requests or
@@ -190,7 +195,11 @@ export interface ContextLayer<Product> {
    * a browser-session cookie while a backend cookie in the context has no expiry.
    */
   withContext<T>(event: RequestEvent, action: (context: KitContext<Product>) => Promise<T>): Promise<T>;
-  /** Stores the context now, before an upstream call whose outcome must survive a crash. */
+  /**
+   * Stores the context now, before an upstream call whose outcome must survive a crash. In a call opened side by side
+   * (a GET or HEAD request), a field this call and another changed since it opened answers 409 `Bff.ContextConflict`,
+   * even when both changed it to the same value, so two calls never both claim the same one-time state.
+   */
   checkpoint(event: RequestEvent, context: KitContext<Product>): Promise<void>;
   /**
    * Moves the context to a new browser id, and so a new CSRF token, with a full lifetime; used on every sign-in. The
@@ -225,6 +234,14 @@ interface OpenContext {
   snapshot: string;
   /** The CSRF token of the id the browser presented; undefined for a new browser. */
   presentedCsrf: string | undefined;
+  /** Opened by an id the request named outside the context cookie: it never follows the cookie. */
+  presented: boolean;
+  /** Opened without the lock (a GET or HEAD request of a stored context): other calls may store meanwhile. */
+  shared: boolean;
+  /** This call holds the browser's lock now. */
+  holding: boolean;
+  /** The cookie moved to `id` after `snapshot` was read (a rotation by another call of the request). */
+  moved: boolean;
 }
 
 function failure(event: RequestEvent, operation: string, error: unknown): never {
@@ -238,12 +255,75 @@ function failure(event: RequestEvent, operation: string, error: unknown): never 
 // cookie that leads to it must not outlive that session either.
 const transientJar = (context: KitContext<unknown>) => Object.values(context.cookies).some((cookie) => cookie.expiresAt === undefined);
 
+const conflict = () => new AppError('Bff.ContextConflict', 409);
+
+const isPlain = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+
+// Structural equality of JSON values; key order and absent-versus-undefined members do not count.
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) return a.length === (b as unknown[]).length && a.every((item, index) => same(item, (b as unknown[])[index]));
+  const left = Object.entries(a).filter(([, value]) => value !== undefined);
+  const right = Object.keys(b).filter((key) => (b as Record<string, unknown>)[key] !== undefined);
+  return left.length === right.length && left.every(([key, value]) => same(value, (b as Record<string, unknown>)[key]));
+}
+
+// Fields where, when this call and a stored write both changed them, the stored value wins: the backend session
+// (`cookies`, merged per cookie) and what is bound to it. Every exchange that issues them (bind, refresh, login,
+// logout) stores its outcome under the lock, so a stored change this call did not see answers a later exchange than
+// the one this call's credentials came from.
+const storedWins = new Set(['bindingId', 'backendCsrf', 'backendCsrfAt']);
+
+/**
+ * Three-way merge of a record: what this call changed since `base` is applied to what is stored now. A field only one
+ * side changed takes that side; plain objects merge member by member. A field both changed takes the stored value for
+ * the backend session, is kept when both agree (unless `claim`), and is a conflict otherwise.
+ */
+function mergeRecord(base: Record<string, unknown>, ours: Record<string, unknown>, theirs: Record<string, unknown>, claim: boolean): Record<string, unknown> {
+  const merged: Record<string, unknown> = {};
+  for (const key of new Set([...Object.keys(base), ...Object.keys(ours), ...Object.keys(theirs)])) {
+    const value = key === 'cookies' ? mergeJar(base[key], ours[key], theirs[key]) : mergeValue(base[key], ours[key], theirs[key], claim, storedWins.has(key));
+    if (value !== undefined) merged[key] = value;
+  }
+  return merged;
+}
+
+function mergeValue(base: unknown, ours: unknown, theirs: unknown, claim: boolean, stored: boolean): unknown {
+  if (same(ours, base)) return theirs;
+  if (same(theirs, base)) return ours;
+  if (stored) return theirs;
+  if (!claim && same(ours, theirs)) return ours;
+  if (isPlain(base) && isPlain(ours) && isPlain(theirs)) {
+    const merged: Record<string, unknown> = {};
+    for (const key of new Set([...Object.keys(base), ...Object.keys(ours), ...Object.keys(theirs)])) {
+      const value = mergeValue(base[key], ours[key], theirs[key], claim, false);
+      if (value !== undefined) merged[key] = value;
+    }
+    return merged;
+  }
+  throw conflict();
+}
+
+// Per cookie name: a cookie only this call changed (set, replaced or deleted by an answer it received) is applied; a
+// cookie both changed keeps the stored one, which a locked exchange wrote after this call's credentials were read.
+function mergeJar(base: unknown, ours: unknown, theirs: unknown): Record<string, BackendCookie> {
+  const [b, o, t] = [base, ours, theirs].map((jar) => (isPlain(jar) ? jar : {})) as Record<string, BackendCookie>[];
+  const merged: Record<string, BackendCookie> = {};
+  for (const name of new Set([...Object.keys(b!), ...Object.keys(o!), ...Object.keys(t!)])) {
+    const cookie = same(o![name], b![name]) ? t![name] : same(t![name], b![name]) ? o![name] : t![name];
+    if (cookie !== undefined) merged[name] = cookie;
+  }
+  return merged;
+}
+
 export function createContextLayer<Product = null>(options: ContextOptions<Product>): ContextLayer<Product> {
   const product = (options.product ?? noProduct) as Readonly<ProductContextDefinition<Product>>;
   const lifetime = options.lifetimeMs ?? 30 * 86_400_000;
   const sameSite: unknown = options.contextCookie?.sameSite === undefined ? 'lax' : options.contextCookie.sameSite;
   if (sameSite !== 'lax' && sameSite !== 'none') throw new TypeError("contextCookie.sameSite must be 'lax' or 'none'.");
-  const queues = new Map<string, Promise<unknown>>();
+  // The per-browser lock of this process: the tail of the calls waiting for each browser id.
+  const locks = new Map<string, Promise<void>>();
   const open = new WeakMap<KitContext<Product>, OpenContext>();
 
   const storeSettings = (event: RequestEvent) => {
@@ -297,13 +377,16 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     }
   }
 
-  async function load(event: RequestEvent, id: string): Promise<{ context: KitContext<Product>; version: number | null; discarded: boolean; stored: boolean }> {
-    let stored: StoredContext | null;
+  async function read(event: RequestEvent, id: string): Promise<StoredContext | null> {
     try {
-      stored = await options.store.read(id);
+      return await options.store.read(id);
     } catch (error) {
       failure(event, 'read', error);
     }
+  }
+
+  async function load(event: RequestEvent, id: string, stored?: StoredContext | null): Promise<{ context: KitContext<Product>; version: number | null; discarded: boolean; stored: boolean }> {
+    if (stored === undefined) stored = await read(event, id);
     if (!stored) return { context: fresh(), version: null, discarded: false, stored: false };
     let value: Partial<KitContext<Product>>;
     try {
@@ -351,11 +434,77 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
 
   // A record is written only when it changed, so requests that only look (crawlers, health checks, a state read)
   // leave no record behind.
-  async function persist(event: RequestEvent, context: KitContext<Product>, state: OpenContext): Promise<void> {
+  const changed = (context: KitContext<Product>, state: OpenContext) => (context.rotation ?? state.id) !== state.id || JSON.stringify(recordOf(context)) !== state.snapshot;
+
+  // Waits for the browser's lock; the returned function releases it.
+  async function acquire(id: string): Promise<() => void> {
+    const previous = locks.get(id) ?? Promise.resolve();
+    let release!: () => void;
+    const done = new Promise<void>((resolve) => (release = resolve));
+    const tail = previous.then(() => done);
+    locks.set(id, tail);
+    await previous;
+    return () => {
+      release();
+      if (locks.get(id) === tail) locks.delete(id);
+    };
+  }
+
+  // Runs `section` holding the lock of the id the request's cookie names now: when another call of the request rotated
+  // the context meanwhile, this call follows it to the new id.
+  async function withLock<T>(event: RequestEvent, state: OpenContext, section: () => Promise<T>): Promise<T> {
+    for (;;) {
+      const id = state.id;
+      const release = await acquire(id);
+      if (!state.presented) {
+        const now = browserId(event);
+        if (now.known && now.id !== id) {
+          release();
+          state.id = now.id;
+          state.known = true;
+          state.moved = true;
+          continue;
+        }
+      }
+      state.holding = true;
+      try {
+        return await section();
+      } finally {
+        state.holding = false;
+        release();
+      }
+    }
+  }
+
+  // Under the lock: takes into `context` what other calls stored since it was read, keeping what this call changed.
+  // A record that went away meanwhile (rotated or removed by another request, expired, unreadable) is never written
+  // again under this id: 409.
+  async function rebase(event: RequestEvent, context: KitContext<Product>, state: OpenContext, claim: boolean): Promise<void> {
+    const stored = await read(event, state.id);
+    if (!state.moved && (stored?.version ?? null) === state.version) return;
+    const theirs = await load(event, state.id, stored);
+    if (!theirs.stored || theirs.discarded) throw conflict();
+    // Both sides drop what lapsed, so an expiry is never taken for a change.
+    const base = JSON.parse(state.snapshot) as KitContext<Product>;
+    expire(base);
+    const stale = JSON.stringify(theirs.context);
+    expire(theirs.context);
+    const merged = mergeRecord(base as unknown as Record<string, unknown>, recordOf(context) as unknown as Record<string, unknown>, theirs.context as unknown as Record<string, unknown>, claim);
+    const rotation = context.rotation;
+    for (const key of Object.keys(context)) delete (context as unknown as Record<string, unknown>)[key];
+    Object.assign(context, merged, rotation === undefined ? {} : { rotation });
+    state.version = theirs.version;
+    state.snapshot = stale;
+    state.stored = true;
+    state.moved = false;
+    state.transient = transientJar(theirs.context);
+  }
+
+  // Seals and stores the record under the version this call holds; false when another writer stored first.
+  async function write(event: RequestEvent, context: KitContext<Product>, state: OpenContext): Promise<boolean> {
     const record = recordOf(context);
     const snapshot = JSON.stringify(record);
     const target = context.rotation ?? state.id;
-    if (target === state.id && snapshot === state.snapshot) return;
     let version: number | false;
     try {
       const sealed = await seal(storeSettings(event).key, target, record);
@@ -363,7 +512,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     } catch (error) {
       failure(event, 'write', error);
     }
-    if (version === false) throw new AppError('Bff.ContextConflict', 409);
+    if (version === false) return false;
     const transient = transientJar(context);
     if (target !== state.id || !state.known || transient !== state.transient) setCookie(event, target, transient);
     state.id = target;
@@ -373,56 +522,110 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     state.transient = transient;
     state.snapshot = snapshot;
     delete context.rotation;
+    return true;
+  }
+
+  // Holding the lock, the version read is the one to write over. A call opened side by side takes the lock now and
+  // merges with what was stored meanwhile, retrying a write that lost to another process; a checkpoint (`claim`)
+  // never retries and treats any field both changed as a conflict.
+  async function persist(event: RequestEvent, context: KitContext<Product>, state: OpenContext, claim = false): Promise<void> {
+    if (!changed(context, state)) return;
+    if (state.holding) {
+      if (!(await write(event, context, state))) throw conflict();
+      return;
+    }
+    await withLock(event, state, async () => {
+      for (let attempt = 1; ; attempt++) {
+        await rebase(event, context, state, claim);
+        if (!changed(context, state)) return;
+        if (await write(event, context, state)) return;
+        if (claim || attempt === 3) throw conflict();
+      }
+    });
+  }
+
+  async function run<T>(event: RequestEvent, context: KitContext<Product>, state: OpenContext, action: (context: KitContext<Product>) => Promise<T>): Promise<T> {
+    expire(context);
+    open.set(context, state);
+    try {
+      return await action(context);
+    } finally {
+      await persist(event, context, state);
+      open.delete(context);
+    }
   }
 
   // `presented` opens a stored context by an id the request named outside the context cookie (an OIDC flow cookie):
-  // only an existing record `admit` accepts, as the browser that holds its cookie.
-  async function openContext<T>(event: RequestEvent, action: (context: KitContext<Product>) => Promise<T>, presented?: { id: string; admit: (context: KitContext<Product>) => boolean }): Promise<T> {
+  // only an existing record `admit` accepts, as the browser that holds its cookie. `locked` holds the lock for the
+  // whole action whatever the request method.
+  async function openContext<T>(event: RequestEvent, action: (context: KitContext<Product>) => Promise<T>, presented?: { id: string; admit: (context: KitContext<Product>) => boolean }, locked = false): Promise<T> {
     const { id, known } = presented ? { id: presented.id, known: true } : browserId(event);
-    const previous = queues.get(id) ?? Promise.resolve();
-    const run = previous
-      .catch(() => undefined)
-      .then(async () => {
-        // An earlier call of the same request moved the cookie to another id (a rotation, or the first cookie of a new
-        // browser under a rotated id): this call follows it instead of opening the id it started with.
-        if (!presented) {
-          const now = browserId(event);
-          if (now.known && now.id !== id) return withContext(event, action);
-        }
-        const loaded = await load(event, id);
-        if (presented && (!loaded.stored || loaded.discarded || !presented.admit(loaded.context))) throw new AppError('Bff.FlowExpired', 409);
-        const context = loaded.context;
-        const presentedCsrf = known ? await csrfTokenFor(storeSettings(event).key, id) : undefined;
-        const state: OpenContext = { id, version: loaded.version, known, stored: loaded.stored, transient: transientJar(context), snapshot: JSON.stringify(context), presentedCsrf };
-        if (loaded.discarded) rotateContext(event, context);
-        expire(context);
-        open.set(context, state);
-        try {
-          return await action(context);
-        } finally {
-          await persist(event, context, state);
-          open.delete(context);
-        }
-      });
-    queues.set(id, run);
+    const method = event.request.method;
+    // A read of a stored context opens without the lock: the record is merged under the lock only if the call changed
+    // it. A new browser (its first cookie and record), an unreadable record and every other request keep the lock.
+    if (!presented && !locked && known && (method === 'GET' || method === 'HEAD')) {
+      const loaded = await load(event, id);
+      if (loaded.stored && !loaded.discarded) {
+        const presentedCsrf = await csrfTokenFor(storeSettings(event).key, id);
+        const state: OpenContext = { id, version: loaded.version, known, stored: true, transient: transientJar(loaded.context), snapshot: JSON.stringify(loaded.context), presentedCsrf, presented: false, shared: true, holding: false, moved: false };
+        return run(event, loaded.context, state, action);
+      }
+    }
+    const release = await acquire(id);
+    let held = true;
     try {
-      return await run;
+      // An earlier call of the same request moved the cookie to another id (a rotation, or the first cookie of a new
+      // browser under a rotated id): this call follows it instead of opening the id it started with.
+      if (!presented) {
+        const now = browserId(event);
+        if (now.known && now.id !== id) {
+          release();
+          held = false;
+          return await openContext(event, action, undefined, locked);
+        }
+      }
+      const loaded = await load(event, id);
+      if (presented && (!loaded.stored || loaded.discarded || !presented.admit(loaded.context))) throw new AppError('Bff.FlowExpired', 409);
+      const context = loaded.context;
+      const presentedCsrf = known ? await csrfTokenFor(storeSettings(event).key, id) : undefined;
+      const state: OpenContext = { id, version: loaded.version, known, stored: loaded.stored, transient: transientJar(context), snapshot: JSON.stringify(context), presentedCsrf, presented: !!presented, shared: false, holding: true, moved: false };
+      if (loaded.discarded) rotateContext(event, context);
+      return await run(event, context, state, action);
     } finally {
-      if (queues.get(id) === run) queues.delete(id);
+      if (held) release();
     }
   }
 
   const withContext = <T>(event: RequestEvent, action: (context: KitContext<Product>) => Promise<T>): Promise<T> => openContext(event, action);
 
+  async function exclusive<T>(event: RequestEvent, context: KitContext<Product>, section: () => Promise<T>): Promise<T> {
+    const state = open.get(context);
+    if (!state) throw new TypeError('exclusive needs a context opened by withContext.');
+    if (state.holding) return section();
+    return withLock(event, state, async () => {
+      await rebase(event, context, state, false);
+      try {
+        return await section();
+      } finally {
+        await persist(event, context, state);
+      }
+    });
+  }
+
   async function checkpoint(event: RequestEvent, context: KitContext<Product>): Promise<void> {
     const state = open.get(context);
     if (!state) throw new TypeError('checkpoint needs a context opened by withContext.');
-    await persist(event, context, state);
+    await persist(event, context, state, true);
   }
 
   async function csrfToken(event: RequestEvent, context: KitContext<Product>): Promise<string> {
     const state = open.get(context);
     if (!state) throw new TypeError('csrfToken needs a context opened by withContext.');
+    if (!context.rotation && state.shared && !state.holding) {
+      // Another call of the request rotated the context and stored it: the cookie names the new id, so does the token.
+      const now = browserId(event);
+      if (now.known && now.id !== state.id) return csrfTokenFor(storeSettings(event).key, now.id);
+    }
     if (!context.rotation && !state.known) {
       // The cookie must name the id the token is bound to; the record waits until something real changes.
       setCookie(event, state.id, state.transient);
@@ -448,6 +651,10 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
       return state && (context.rotation ?? state.id);
     },
     open: (event, id, admit, action) => openContext(event, action as (context: KitContext<Product>) => Promise<never>, { id, admit: admit as (context: KitContext<Product>) => boolean }),
+  });
+  contextLocks.set(layer, {
+    exclusive: (event, context, section) => exclusive(event, context as KitContext<Product>, section),
+    withContext: (event, action) => openContext(event, action as (context: KitContext<Product>) => Promise<never>, undefined, true),
   });
   return layer;
 }

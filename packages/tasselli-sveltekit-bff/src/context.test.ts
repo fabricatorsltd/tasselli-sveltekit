@@ -1,6 +1,6 @@
 import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
-import { createContextLayer, defineProductContext, namespacedStore, type ContextStore } from './context.ts';
+import { createContextLayer, defineProductContext, namespacedStore, type ContextStore, type KitContext } from './context.ts';
 import { AppError } from './internal/app-error.ts';
 import { memoryContextStore, requestEvent, type TestRequestEvent } from './testing.ts';
 
@@ -176,20 +176,20 @@ test('a checkpoint stores the context before the action ends', async () => {
   assert.strictEqual(record.version, 2, 'the final write follows the checkpoint');
 });
 
-test('calls for one browser run one after the other', async () => {
+test('calls for one browser outside GET and HEAD run one after the other', async () => {
   const { layer } = setup();
   const first = requestEvent();
   await layer.withContext(first, async (context) => void (context.product.theme = 'x'));
   const cookies = { '__Host-app-context': cookieOf(first)!.value! };
   const order: string[] = [];
   await Promise.all([
-    layer.withContext(requestEvent({ cookies }), async (context) => {
+    layer.withContext(requestEvent({ cookies, method: 'POST' }), async (context) => {
       order.push('a-start');
       await new Promise((resolve) => setTimeout(resolve, 10));
       context.product.mine.push({ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 'a' });
       order.push('a-end');
     }),
-    layer.withContext(requestEvent({ cookies }), async (context) => {
+    layer.withContext(requestEvent({ cookies, method: 'POST' }), async (context) => {
       order.push('b-start');
       context.product.mine.push({ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 'b' });
     }),
@@ -276,7 +276,8 @@ test('a load that waited behind a rotation of a request that carries the cookie 
   });
   const known = cookieOf(first)!.value!;
   const oldToken = await layer.withContext(requestEvent({ cookies: { '__Host-app-context': known } }), (context) => layer.csrfToken(requestEvent(), context));
-  const event = requestEvent({ cookies: { '__Host-app-context': known } });
+  // A form action: every call of the request holds the lock, so the second waits for the rotation.
+  const event = requestEvent({ cookies: { '__Host-app-context': known }, method: 'POST' });
   const [rotatedToken, [laterToken, theme, oldAccepted]] = await Promise.all([
     layer.withContext({ ...event } as TestRequestEvent, async (context) => {
       context.product.theme = 'dark';
@@ -318,13 +319,20 @@ test('a write that loses to another writer answers 409; a failing store answers 
   await layer.withContext(first, async (context) => void (context.product.theme = 'x'));
   const id = cookieOf(first)!.value!;
   const conflict = await rejected(
-    layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => {
+    layer.withContext(requestEvent({ cookies: { '__Host-app-context': id }, method: 'POST' }), async (context) => {
       context.product.theme = 'changed';
       const record = store.records.get(id)!;
       await store.write(id, record.sealed, record.version);
     }),
   );
   assert.deepEqual([conflict.code, conflict.status], ['Bff.ContextConflict', 409]);
+  // A read opened side by side merges over a write that changed nothing it changed.
+  await layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => {
+    context.product.theme = 'merged';
+    const record = store.records.get(id)!;
+    await store.write(id, record.sealed, record.version);
+  });
+  assert.strictEqual(await layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => context.product.theme), 'merged');
   const broken: ContextStore = { ...store, read: () => Promise.reject(Object.assign(new Error('disk on fire /var/secret'), { code: 'EIO' })) };
   const logs: string[] = [];
   const original = console.error;
@@ -479,4 +487,192 @@ test('settings that declare a shared store refuse a single-node store, also behi
   });
   assert.strictEqual(cookieOf(event)?.name, '__Host-app-context', 'a shared store works without a directory or the single-node flag');
   await createContextLayer({ config, store: singleNode }).withContext(requestEvent(), async () => undefined);
+});
+
+// GET and HEAD calls of a browser with a stored context open side by side and store under the lock, merged.
+
+const gate = () => {
+  let open!: () => void;
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  return { opened, open };
+};
+
+async function storedBrowser(layer: ReturnType<typeof setup>['layer'], change: (context: KitContext<Drafts>) => void = (context) => void (context.product.theme = 'x')) {
+  const first = requestEvent();
+  await layer.withContext(first, async (context) => change(context));
+  return cookieOf(first)!.value!;
+}
+
+test('GET calls of one browser run side by side; changes to different fields merge', async () => {
+  const store = memoryContextStore();
+  const { layer } = setup(store);
+  const id = await storedBrowser(layer);
+  const cookies = { '__Host-app-context': id };
+  const order: string[] = [];
+  const both = gate();
+  let started = 0;
+  const call = (name: string, change: (context: KitContext<Drafts>) => void) =>
+    layer.withContext(requestEvent({ cookies }), async (context) => {
+      order.push(`${name}-start`);
+      if (++started === 2) both.open();
+      await both.opened;
+      change(context);
+      order.push(`${name}-end`);
+    });
+  await Promise.all([
+    call('a', (context) => void (context.product.theme = 'dark')),
+    call('b', (context) => void context.product.mine.push({ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 'b' })),
+  ]);
+  assert.deepEqual(order.slice(0, 2), ['a-start', 'b-start'], 'the second opened while the first was running');
+  assert.deepEqual(await layer.withContext(requestEvent({ cookies }), async (context) => context.product), { mine: [{ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 'b' }], theme: 'dark' });
+  assert.strictEqual(store.records.get(id)!.version, 3, 'each change stored once');
+});
+
+test('GET calls that change one field to different values: the later write answers 409; the same value merges', async () => {
+  const { layer } = setup();
+  const id = await storedBrowser(layer);
+  const cookies = { '__Host-app-context': id };
+  const both = gate();
+  let started = 0;
+  const call = (theme: string) =>
+    layer.withContext(requestEvent({ cookies }), async (context) => {
+      if (++started === 2) both.open();
+      await both.opened;
+      context.product.theme = theme;
+    });
+  const results = await Promise.allSettled([call('a'), call('b')]);
+  assert.deepEqual(results.map((result) => result.status), ['fulfilled', 'rejected']);
+  const error = (results[1] as PromiseRejectedResult).reason as AppError;
+  assert.deepEqual([error.code, error.status], ['Bff.ContextConflict', 409]);
+  assert.strictEqual(await layer.withContext(requestEvent({ cookies }), async (context) => context.product.theme), 'a', 'the first write stays');
+  started = 0;
+  const again = gate();
+  const same = () =>
+    layer.withContext(requestEvent({ cookies }), async (context) => {
+      if (++started === 2) again.open();
+      await again.opened;
+      context.product.theme = 'same';
+    });
+  await Promise.all([same(), same()]);
+});
+
+test('concurrent backend cookie updates merge per cookie; a cookie both changed keeps the stored one', async () => {
+  const { layer } = setup();
+  const id = await storedBrowser(layer, (context) => {
+    context.cookies = { access: { value: 'a1', expiresAt: Date.now() + 60_000 }, kept: { value: 'k1' }, gone: { value: 'g1' } };
+  });
+  const cookies = { '__Host-app-context': id };
+  const both = gate();
+  let started = 0;
+  const call = (change: (jar: KitContext<Drafts>['cookies']) => void) =>
+    layer.withContext(requestEvent({ cookies }), async (context) => {
+      if (++started === 2) both.open();
+      await both.opened;
+      change(context.cookies);
+    });
+  await Promise.all([
+    call((jar) => {
+      jar.access = { value: 'a2', expiresAt: Date.now() + 120_000 };
+      jar.first = { value: 'f' };
+      delete jar.gone;
+    }),
+    call((jar) => {
+      // Answered from the credentials of before the first call's change: the stored cookie wins.
+      delete jar.access;
+      jar.second = { value: 's' };
+      jar.kept = { value: 'k2' };
+    }),
+  ]);
+  const jar = await layer.withContext(requestEvent({ cookies }), async (context) => Object.fromEntries(Object.entries(context.cookies).map(([name, cookie]) => [name, cookie.value])));
+  assert.deepEqual(jar, { access: 'a2', kept: 'k2', first: 'f', second: 's' });
+});
+
+test('a checkpoint of a GET call claims: when another call stored the same change first, it answers 409', async () => {
+  const { layer } = setup();
+  const id = await storedBrowser(layer, (context) => void (context.stepUp = { token: 'proof', expiresAt: Date.now() + 60_000 }));
+  const cookies = { '__Host-app-context': id };
+  const both = gate();
+  let started = 0;
+  const spend = () =>
+    layer.withContext(requestEvent({ cookies }), async (context) => {
+      if (++started === 2) both.open();
+      await both.opened;
+      if (context.stepUp?.used) throw new AppError('Bff.StepUpRequired', 409);
+      context.stepUp!.used = true;
+      const event = requestEvent({ cookies });
+      await layer.checkpoint(event, context);
+      return 'sent';
+    });
+  const results = await Promise.allSettled([spend(), spend()]);
+  assert.deepEqual(results.map((result) => (result.status === 'fulfilled' ? result.value : (result.reason as AppError).code)), ['sent', 'Bff.ContextConflict']);
+});
+
+test('a GET write that loses to another process merges and retries; a record removed meanwhile is never written again', async () => {
+  const inner = memoryContextStore();
+  let foreign = true;
+  let writes = 0;
+  const { layer } = setup({
+    ...inner,
+    read: (id) => inner.read(id),
+    rotate: (from, to, sealed, version) => inner.rotate(from, to, sealed, version),
+    remove: (id) => inner.remove(id),
+    write: async (id, sealed, version) => {
+      writes++;
+      if (foreign && version !== null) {
+        foreign = false;
+        // Another process stores the record first (here an equal copy under a new version).
+        const record = inner.records.get(id)!;
+        await inner.write(id, record.sealed, record.version);
+      }
+      return inner.write(id, sealed, version);
+    },
+  });
+  const id = await storedBrowser(layer);
+  writes = 0;
+  const cookies = { '__Host-app-context': id };
+  await layer.withContext(requestEvent({ cookies }), async (context) => void (context.product.theme = 'retried'));
+  assert.strictEqual(writes, 2, 'one lost write, one merged retry');
+  assert.strictEqual(await layer.withContext(requestEvent({ cookies }), async (context) => context.product.theme), 'retried');
+  const removed = await rejected(
+    layer.withContext(requestEvent({ cookies }), async (context) => {
+      await inner.remove(id);
+      context.product.theme = 'resurrected';
+    }),
+  );
+  assert.deepEqual([removed.code, removed.status], ['Bff.ContextConflict', 409]);
+  assert.isFalse(inner.records.has(id), 'the removed record stays removed');
+});
+
+test('a GET call that overlaps a rotation of its request stores its change under the rotated id; a call that opens after follows it', async () => {
+  const store = memoryContextStore();
+  const { layer } = setup(store);
+  const known = await storedBrowser(layer, (context) => void (context.product.theme = 'light'));
+  const event = requestEvent({ cookies: { '__Host-app-context': known } });
+  const both = gate();
+  const rotated = gate();
+  let started = 0;
+  const rotating = layer.withContext({ ...event } as TestRequestEvent, async (context) => {
+    if (++started === 2) both.open();
+    await both.opened;
+    context.product.theme = 'dark';
+    layer.rotateContext(event, context);
+    return layer.csrfToken(event, context);
+  });
+  const overlapping = layer.withContext({ ...event } as TestRequestEvent, async (context) => {
+    if (++started === 2) both.open();
+    await both.opened;
+    await rotated.opened;
+    context.product.mine.push({ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 'overlap' });
+    return layer.csrfToken(event, context);
+  });
+  const rotatedToken = await rotating;
+  rotated.open();
+  const overlapToken = await overlapping;
+  assert.strictEqual(overlapToken, rotatedToken, 'once the rotation is stored, the token names the new id');
+  const id = cookieOf(event)!.value!;
+  assert.notStrictEqual(id, known);
+  assert.deepEqual([...store.records.keys()], [id], 'the old id is gone and nothing wrote it again');
+  const after = await layer.withContext({ ...event } as TestRequestEvent, async (context) => [await layer.csrfToken(event, context), context.product] as const);
+  assert.deepEqual(after, [rotatedToken, { mine: [{ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 'overlap' }], theme: 'dark' }]);
+  assert.strictEqual(cookieOf(event)!.value, id, 'the browser stays on the rotated id');
 });

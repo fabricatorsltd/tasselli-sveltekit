@@ -98,6 +98,42 @@ Within one process a directory has one store, whatever path names it (symbolic l
 `store.close()` stops pruning, releases the directory and deletes the lock if it is still this store's; call it from
 the host's shutdown path, or before opening the directory again in tests. A closed store refuses every call.
 
+### Parallel calls of one browser
+
+Each process keeps a lock per browser id (per isolate on Workers). A GET or HEAD request of a browser whose context
+is stored opens it without the lock, so the parallel loads of a dashboard send their backend calls side by side: seven
+reads of 150 ms take one round trip, not seven. The lock is taken only for what must not run twice at once:
+
+| Taken by | Why |
+| --- | --- |
+| Binding (`ensureBinding`) and refresh | Single-flight per browser. A call that waited finds the binding or the renewed credentials the first one stored and uses them; it never sends a second refresh, which Tasselli would answer by revoking the session outside its retry window |
+| Storing a context that changed | The record is merged with what other calls stored since it was read, then written under its version |
+| A `checkpoint` | Stored before the upstream call it protects, as a claim (below) |
+| Every ceremony (`operation`, `getState`, `cancel`, `navigate`, `oidcCallback`), every request that is not GET or HEAD (form actions, POST endpoints), a new browser (its first cookie and record) and an unreadable record | Held for the whole call, so these run one after the other as before: a flow, an OIDC outcome or a receipt is found by one request only, and a rotation is followed by the calls that come after it |
+
+The merge applies what the call changed since it opened to the stored record: a field only one side changed takes
+that side, and plain objects (the product state, a flow) merge member by member. When both changed the same field:
+
+- The backend cookies merge per cookie. A cookie only one side set, replaced or deleted is applied; a cookie both
+  changed keeps the stored one. Every exchange that issues credentials (bind, refresh, login, logout) stores its
+  outcome under the lock, while a parallel read sent the credentials of the record it opened, so a stored change it
+  did not see answers a later exchange than the one its own answer came from. The order of the exchanges is known from
+  the lock; expiry dates do not encode it, so they decide nothing. `bindingId` and the backend CSRF token follow the
+  same rule.
+- Any other field changed to the same value merges; changed to different values, the later write answers 409
+  `Bff.ContextConflict`, as a write that loses to another process does. Keep product state a GET load writes to fields
+  of its own, or write it from a form action.
+- A `checkpoint` is stricter: a field both changed is a conflict even when both wrote the same value, so two calls
+  never both claim one held proof or one refresh request id.
+
+A record that went away meanwhile (rotated by another request, removed, expired or unreadable) is never written again
+under its id: 409. A write that loses to another process is merged and retried up to three times. When another call
+of the same request rotated the context and stored it, a call still open follows the cookie: its changes are stored
+under the new id and its `csrfToken` names the new id. A call already past its `csrfToken` when the rotation is
+stored handed out the token of the old id, which is refused from then on. The Kit itself rotates only inside
+ceremonies and for an unreadable record, both under the lock; a product that rotates from a GET load should not hand
+out a token from another load of the same render.
+
 ### Namespaces
 
 `namespacedStore(store, namespace)` (`/context`) keeps the records of one product under `<namespace>:<browser id>`,
@@ -168,9 +204,10 @@ export const PUT: RequestHandler = (event) =>
 
 A refresh that the backend refuses (400, 401, or 409 `RefreshSuperseded`) ends the session: the access, refresh and
 context cookies are dropped, together with `refreshRetry` and the `identityContextFields`; the product's
-`sessionExpired` hook runs, then `onUnauthorized`, and the call answers 401 `Bff.SessionExpired`. Calls of one
-browser run one after the other (`withContext`), so two requests that both find an expired access cookie refresh once:
-the second sees the renewed cookie. On Workers this holds per isolate.
+`sessionExpired` hook runs, then `onUnauthorized`, and the call answers 401 `Bff.SessionExpired`. A refresh holds the
+browser's lock ([Parallel calls of one browser](#parallel-calls-of-one-browser)), so calls that both find an expired
+access cookie refresh once: the others wait, find the renewed cookie and send their call with it. On Workers this holds
+per isolate.
 
 The refresh request id is stored with the context before the send and dropped only after a grant, so a lost answer, a
 crash or a CSRF recovery sends the same id again, and Tasselli replays the same grant inside its retry window. Two
@@ -262,6 +299,12 @@ token, the `identityContextFields`, `pending`, `loginRetry`, `loginStep`, `refre
 unless a second factor or a legacy login (`loginRetry`) is pending; a pending OIDC flow does not stop it. Without an access or refresh cookie it asks nothing: it answers `anonymous` (or
 `second-factor-required` while a second factor is pending), so a visitor that only looks gets no record and no
 cookie.
+
+One request reads the state once per backend credentials: the reads of a hook and of the loads of one render (calls
+with the same `event.cookies`) share one answer, and a read that starts while another is in flight waits for it. Each
+caller gets its own copy and runs every check on it. Only a 200 answer that set no cookie is shared. Once the request
+sends a backend write through the session functions (any method but GET), every later read asks the backend again,
+since a write, even one whose answer was lost, may change the state.
 
 | Status | Members | When |
 | --- | --- | --- |

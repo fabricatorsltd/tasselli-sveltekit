@@ -1859,7 +1859,7 @@ test('with a product check, a refused state refuses every signed-in ceremony bef
 test('with a product check, an accepted state lets the signed-in ceremony run as before', async () => {
   const { send, ceremonies, calls, withContext } = setup(
     {
-      'GET /auth/identity/state': [stateAnswer(), stateAnswer()],
+      'GET /auth/identity/state': [stateAnswer()],
       'GET /auth/identity/factors': [tasselliSuccessResponse([])],
     },
     { stateCheck: (identity) => identity.userId === tasselliTestUserId },
@@ -1868,7 +1868,7 @@ test('with a product check, an accepted state lets the signed-in ceremony run as
   const read = await send(ceremonies.operation('/factors'), { url: 'https://app.example/api/factors' });
   assert.strictEqual(read.status, 200);
   assert.deepEqual((await read.json()).value, []);
-  assert.deepEqual(calls(), ['GET /auth/identity/state', 'GET /auth/identity/factors', 'GET /auth/identity/state']);
+  assert.deepEqual(calls(), ['GET /auth/identity/state', 'GET /auth/identity/factors'], 'the answer reuses the state the check read: the request sent no write');
 });
 
 test('without a product check the ceremonies read no extra state', async () => {
@@ -2343,7 +2343,8 @@ test('a cancel scoped to a session drops nothing under another session or none, 
   });
   await cancel(JSON.stringify({ session: current, binding }));
   assert.deepEqual(await held(), kept, 'without a session nothing is scoped to one');
-  assert.deepEqual(calls(), Array.from({ length: 6 }, () => 'GET /auth/identity/state'), 'one read gives the binding, one checks each scoped cancel, one answers after the drop');
+  // The scoped cancel of the own session answers with the state its check read: the drop sends nothing upstream.
+  assert.deepEqual(calls(), Array.from({ length: 5 }, () => 'GET /auth/identity/state'), 'one read gives the binding, one checks each scoped cancel, one answers each unscoped cancel');
 });
 
 test('a cancel naming its session and binding drops nothing once the binding changed under the same session', async () => {

@@ -3,6 +3,7 @@ import type { ContextLayer, KitContext } from './context.ts';
 import type { Elevation } from './elevation.ts';
 import { AppError } from './internal/app-error.ts';
 import { constantTimeEqual, hmacSha256, randomToken, sealFlow, unsealFlow } from './internal/crypto.ts';
+import { contextLocks } from './internal/context-lock.ts';
 import { flowAccess } from './internal/flow-context.ts';
 import type { BffConfig } from './internal/settings.ts';
 import { linkPageHeaders, tasselliLinkToken } from './links.ts';
@@ -1329,9 +1330,16 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     }
   }
 
+  // Every ceremony holds the browser's lock for its whole run, whatever the method: a one-time step (a flow, an OIDC
+  // outcome, a receipt) is found by one request only. A layer of another make opens as it does.
+  const lockedContext = <T>(event: RequestEvent, action: (context: KitContext<Product>) => Promise<T>): Promise<T> => {
+    const lock = contextLocks.get(layer);
+    return lock ? lock.withContext(event, action as (context: KitContext<unknown>) => Promise<T>) : layer.withContext(event, action);
+  };
+
   async function respond(event: RequestEvent, what: string, action: (context: KitContext<Product>) => Promise<Response>): Promise<Response> {
     try {
-      return await layer.withContext(event, action);
+      return await lockedContext(event, action);
     } catch (error) {
       logUnexpected(event, what, error);
       return errorResponse(error, event);
@@ -1968,7 +1976,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
 
   const navigate: RequestHandler = async (event) => {
     try {
-      return await layer.withContext(event, async (context) => {
+      return await lockedContext(event, async (context) => {
         const pending = context.pending;
         if (pending?.kind !== 'oidc' || typeof pending.navigation !== 'string' || typeof pending.provider !== 'string' || !options.providers) return redirect(flowReturn(pending));
         const navigation = pending.navigation;
@@ -2117,7 +2125,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           };
           return await access.open(event, id, admit, (context) => handle(event, context as KitContext<Product>));
         }
-        return await layer.withContext(event, (context) => handle(event, context));
+        return await lockedContext(event, (context) => handle(event, context));
       } catch (error) {
         logUnexpected(event, 'OIDC callback', error);
         return redirect(returnPath);

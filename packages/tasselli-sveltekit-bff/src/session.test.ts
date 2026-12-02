@@ -111,6 +111,10 @@ function signedInJar(context: Ctx, accessExpiresAt = Date.now() + 300_000) {
   context.backendCsrfAt = Date.now();
 }
 
+// A later request of the same browser: its own cookie jar, so it reads the state again instead of sharing the answer
+// an earlier read of the request got.
+const later = (event: TestRequestEvent) => ({ ...event, cookies: requestEvent({ cookies: { '__Host-app-context': event.cookies.get('__Host-app-context') ?? '' } }).cookies }) as TestRequestEvent;
+
 function accessOnlyJar(context: Ctx) {
   signedInJar(context);
   delete context.cookies[`${prefix}refresh`];
@@ -494,7 +498,7 @@ test('a locale outside the configured ones counts as null; an unreported one is 
     signedInJar(context);
     await session.readState(event, context);
     assert.isNull(context.preferredLocale);
-    await session.readState(event, context);
+    await session.readState(later(event), context);
     assert.notProperty(context, 'preferredLocale');
   });
 });
@@ -585,9 +589,9 @@ test('currentAuth answers the signed-in person, or 401 and 429 errors', async ()
   await run(async (context, event) => {
     accessOnlyJar(context);
     assert.strictEqual((await session.currentAuth(event, context)).userId, tasselliTestUserId);
-    const anonymous = await rejected(session.currentAuth(event, context));
+    const anonymous = await rejected(session.currentAuth(later(event), context));
     assert.deepEqual([anonymous.code, anonymous.status], ['Bff.SignInRequired', 401]);
-    const limited = await rejected(session.currentAuth(event, context));
+    const limited = await rejected(session.currentAuth(later(event), context));
     assert.deepEqual([limited.code, limited.status], ['Authentication.AttemptsExceeded', 429]);
     assert.isAtLeast(limited.retryAfterSeconds!, 11);
   });
@@ -1191,7 +1195,7 @@ test('a refused state clears what the last good one left: elevation window, save
     context.freshProof = Date.now() + 60_000;
     context.stepUp = { token: 'held-proof', expiresAt: Date.now() + 60_000 };
     context.enrollment = { kind: 'totp', challengeId: 'c-1', expiresAt: Date.now() + 60_000 };
-    assert.strictEqual((await session.readState(event, context)).status, 'unavailable');
+    assert.strictEqual((await session.readState(later(event), context)).status, 'unavailable');
     for (const name of ['elevatedUntil', 'preferredLocale', 'freshProof', 'stepUp', 'enrollment'] as const) assert.isUndefined(context[name], name);
   });
 });
@@ -1269,7 +1273,7 @@ test('a state refused for the same subject withholds the product state from page
     signedInJar(context);
     assert.strictEqual((await session.readState(event, context)).status, 'authenticated');
     context.product = structuredClone(drafted);
-    assert.strictEqual((await session.readState(event, context)).status, 'unavailable');
+    assert.strictEqual((await session.readState(later(event), context)).status, 'unavailable');
     assert.deepEqual(context.product, { mine: [], theme: null }, 'pages see the initial state');
     assert.deepEqual(context.heldProduct, drafted);
     assert.strictEqual(context.subject, first);
@@ -1277,7 +1281,7 @@ test('a state refused for the same subject withholds the product state from page
   assert.deepEqual(seen, [], 'no reducer ran for the same subject');
   await run(async (context, event) => {
     assert.deepEqual(context.heldProduct, drafted, 'validated and kept across requests');
-    assert.strictEqual((await session.readState(event, context)).status, 'authenticated');
+    assert.strictEqual((await session.readState(later(event), context)).status, 'authenticated');
     assert.deepEqual(context.product, drafted);
     assert.isUndefined(context.heldProduct);
   });
@@ -1300,12 +1304,12 @@ test('a state refused for another or an unknown subject ends the last person\'s 
       signedInJar(context);
       await session.readState(event, context);
       context.product = { mine: [{ userId: first, text: 'mine' }], theme: 'dark' };
-      assert.strictEqual((await session.readState(event, context)).status, 'unavailable');
+      assert.strictEqual((await session.readState(later(event), context)).status, 'unavailable');
       assert.deepEqual(seen.map(([name]) => name), ['sessionExpired']);
       assert.isUndefined(context.subject);
       assert.deepEqual(context.product, { mine: [], theme: null }, 'still withheld');
       assert.deepEqual(context.heldProduct, { mine: [], theme: 'dark' }, 'only what the expiry hook keeps');
-      assert.strictEqual((await session.readState(event, context)).status, 'authenticated');
+      assert.strictEqual((await session.readState(later(event), context)).status, 'authenticated');
       assert.deepEqual(context.product, { mine: [], theme: 'dark' });
     });
   }
@@ -1320,7 +1324,7 @@ test('an accepted state naming another subject than the last one ends the last p
     signedInJar(context);
     await session.readState(event, context);
     context.product = { mine: [{ userId: first, text: 'mine' }], theme: 'dark' };
-    await session.readState(event, context);
+    await session.readState(later(event), context);
     assert.deepEqual(seen.map(([name]) => name), ['sessionExpired']);
     assert.deepEqual(context.product, { mine: [], theme: 'dark' });
     assert.strictEqual(context.subject, actorId);
@@ -1514,4 +1518,112 @@ test('prototype names are never kept, even under a pattern that matches every na
     assert.deepEqual(Object.keys(context.cookies), ['kept']);
     assert.strictEqual(Object.getPrototypeOf(context.cookies), Object.prototype);
   });
+});
+
+// Parallel calls of one browser: the reads overlap, binding and refresh stay single-flight, cookies merge, and one
+// request reads the authentication state once.
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function parallelSetup(routes: Record<string, Handler[]>) {
+  const tab = setup(routes);
+  const loads = (count: number) => {
+    const event = requestEvent({ url: 'https://app.example/dashboard', cookies: { '__Host-app-context': tab.browserId()! } });
+    return { event, loads: Array.from({ length: count }, () => ({ ...event }) as TestRequestEvent) };
+  };
+  return { ...tab, loads };
+}
+
+test('parallel reads of one browser overlap instead of queueing', async () => {
+  let inFlight = 0;
+  let peak = 0;
+  const slow = async () => {
+    peak = Math.max(peak, ++inFlight);
+    await pause(150);
+    inFlight--;
+    return tasselliSessionResponse({ ok: true });
+  };
+  const { session, layer, run, loads } = parallelSetup({ 'GET /orders': Array.from({ length: 7 }, () => slow) });
+  await run(async (context) => signedInJar(context));
+  const { event, loads: seven } = loads(7);
+  const started = performance.now();
+  const results = await Promise.all(seven.map((load) => layer.withContext(load, (context) => session.call(load, context, '/orders'))));
+  const elapsed = performance.now() - started;
+  assert.strictEqual(peak, 7, 'every read was in flight at once');
+  assert.isBelow(elapsed, 600, 'one round trip, not seven');
+  assert.deepEqual(results.map((result) => result.data), Array.from({ length: 7 }, () => ({ ok: true })));
+  assert.deepEqual(event.cookieWrites, [], 'a read changes nothing and stores nothing');
+});
+
+test('parallel calls that find an expired access cookie refresh once; the others use its credentials', async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const { session, layer, run, loads, requests } = parallelSetup({
+    'POST /auth/session/browser/refresh': [
+      async () => {
+        await held;
+        return tasselliSessionResponse(tasselliSessionGrant({ csrfToken: 'csrf-2' }), { cookies: tasselliGrantCookies({ access: 'a2', refresh: 'r2', client: 'binding-1' }) });
+      },
+    ],
+    'GET /orders': Array.from({ length: 5 }, (_, index) => tasselliSessionResponse({ n: index })),
+  });
+  await run(async (context) => signedInJar(context, Date.now() - 1));
+  const calls = loads(5).loads.map((load) => layer.withContext(load, (context) => session.authenticatedUpstream(load, context, '/orders')));
+  await pause(10);
+  release();
+  await Promise.all(calls);
+  const sent = requests.map((request) => `${request.method} ${new URL(request.url).pathname}`);
+  assert.deepEqual(sent, ['POST /auth/session/browser/refresh', ...Array.from({ length: 5 }, () => 'GET /orders')], 'exactly one refresh');
+  for (const request of requests.slice(1)) assert.include(request.headers.get('cookie')!, `${prefix}access=a2`, 'every read carries the renewed access cookie');
+  await run(async (context) => {
+    assert.strictEqual(context.cookies[`${prefix}refresh`]?.value, 'r2');
+    assert.strictEqual(context.backendCsrf, 'csrf-2');
+    assert.isUndefined(context.refreshRetry);
+  });
+});
+
+test('parallel calls of a browser without a binding bind once', async () => {
+  const { session, layer, run, loads, calls } = parallelSetup({
+    'GET /auth/session/browser/context': [async () => (await pause(20), contextAnswer('csrf-9'))],
+    'GET /orders': Array.from({ length: 3 }, () => tasselliSessionResponse({})),
+  });
+  await run(async (context) => void (context.product.theme = 'stored'));
+  await Promise.all(loads(3).loads.map((load) => layer.withContext(load, (context) => session.call(load, context, '/orders'))));
+  assert.deepEqual(calls(), ['GET /auth/session/browser/context', 'GET /orders', 'GET /orders', 'GET /orders']);
+  await run(async (context) => assert.strictEqual(context.backendCsrf, 'csrf-9'));
+});
+
+test('cookies set by the answers of parallel reads are all kept', async () => {
+  const answer = (name: string, value: string) => async () => (await pause(10), tasselliSessionResponse({}, { cookies: [tasselliCookie(`${prefix}${name}`, value)] }));
+  const { session, layer, run, loads } = parallelSetup({ 'GET /orders': [answer('context', 'c1'), answer('continuation', 'k1')] });
+  await run(async (context) => signedInJar(context));
+  await Promise.all(loads(2).loads.map((load) => layer.withContext(load, (context) => session.call(load, context, '/orders'))));
+  await run(async (context) => {
+    assert.strictEqual(context.cookies[`${prefix}context`]?.value, 'c1');
+    assert.strictEqual(context.cookies[`${prefix}continuation`]?.value, 'k1');
+    assert.strictEqual(context.cookies[`${prefix}access`]?.value, 'a1');
+  });
+});
+
+test('one request reads the authentication state once: the hook, its parallel loads and a later read share the answer until it writes', async () => {
+  const { session, layer, run, loads, calls } = parallelSetup({
+    'GET /auth/identity/state': [async () => (await pause(20), stateAnswer()), stateAnswer(), stateAnswer()],
+    'POST /orders': [tasselliSessionResponse({})],
+  });
+  await run(async (context) => signedInJar(context));
+  const { event, loads: three } = loads(3);
+  const read = (load: TestRequestEvent) => layer.withContext(load, (context) => session.readState(load, context));
+  const hook = await read({ ...event } as TestRequestEvent);
+  const views = await Promise.all(three.map(read));
+  assert.deepEqual([hook, ...views].map((state) => state.status), ['authenticated', 'authenticated', 'authenticated', 'authenticated']);
+  assert.notStrictEqual((views[0] as { identity: unknown }).identity, (views[1] as { identity: unknown }).identity, 'each caller gets its own copy');
+  assert.deepEqual(calls(), ['GET /auth/identity/state']);
+  // A write of the request: every later read asks the backend again.
+  await layer.withContext({ ...event } as TestRequestEvent, async (context) => {
+    await session.upstream(event, context, '/orders', { method: 'POST', body: {} });
+    await session.readState(event, context);
+  });
+  // Another request reads for itself.
+  await run((context, other) => session.readState(other, context));
+  assert.deepEqual(calls(), ['GET /auth/identity/state', 'POST /orders', 'GET /auth/identity/state', 'GET /auth/identity/state']);
 });

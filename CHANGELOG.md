@@ -13,6 +13,18 @@ breaking minor release carries a migration note.
 - `@tasselli/sveltekit-ui`: `SecurityPanel` shows a 32 character recovery code in groups of four split by a space, one
   code per line; a narrow screen or large text breaks a code only between groups. Copy and the download carry that
   form; Tasselli strips the spaces when the code is used. A code of another shape is shown as it came.
+- `@tasselli/sveltekit-bff`: calls of one browser no longer queue behind each other for their whole run. A GET or HEAD
+  request of a browser with a stored context opens it without the per-browser lock, so the parallel loads of a page
+  send their backend calls side by side (seven reads of 150 ms took 1.06 s, now one round trip). The lock is taken
+  for binding and refresh, which stay single-flight (a call that waited uses the credentials the first stored), for
+  storing a changed context, merged with what other calls stored meanwhile (backend cookies per cookie, the stored
+  one winning when both changed it), and for a checkpoint. Ceremonies, requests that are not GET or HEAD, a new
+  browser and an unreadable record still hold it for the whole call. Two parallel GET calls that change the same
+  field to different values now answer 409 `Bff.ContextConflict` to the later write, where they used to run in turn;
+  write such state from a form action. See
+  [Parallel calls of one browser](docs/content/session.md#parallel-calls-of-one-browser).
+- `@tasselli/sveltekit-bff`: one request reads the authentication state once per backend credentials: the hook and
+  the loads of a render share the answer until the request sends a backend write.
 
 ## 0.3.3 (2026-12-02)
 

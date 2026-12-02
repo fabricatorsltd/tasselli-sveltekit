@@ -2,6 +2,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { identityContextFields, type BackendCookie, type ContextLayer, type IdentityEvent, type IdentityEventInfo, type KitContext } from './context.ts';
 import { tasselliSession, type CsrfStrategy } from './csrf.ts';
 import { AppError } from './internal/app-error.ts';
+import { contextLocks } from './internal/context-lock.ts';
 import { checkElevationReplay, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry } from './internal/send.ts';
 import { randomToken } from './internal/crypto.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
@@ -9,8 +10,9 @@ import { createTransport, type RouteMatcher, type Transport, type TransportOptio
 
 // The browser session against the backend: the session strategy carries the backend session (cookies held in the
 // sealed context for Tasselli), the CSRF strategy proves writes, and the session functions bind, refresh, sign in,
-// read the authentication state and sign out. Every function runs inside `withContext`, whose per-browser queue makes
-// a refresh single-flight per browser in one process (one isolate on Workers).
+// read the authentication state and sign out. Every function runs inside `withContext`. Binding and refresh take the
+// context layer's per-browser lock, which makes them single-flight per browser in one process (one isolate on
+// Workers): a call that waited for the lock finds the outcome another call stored and uses it.
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The session strategy port
@@ -698,6 +700,28 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   const paths = strategy.paths;
   const clientCsrfHeader = options.clientHeaders?.csrf ?? 'X-App-CSRF';
   if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(clientCsrfHeader)) throw new TypeError(`"${clientCsrfHeader}" is not a valid header name.`);
+  // The layer's per-browser lock; a layer of another make runs the section as it is.
+  const lock = contextLocks.get(layer);
+  const exclusive = <T>(event: RequestEvent, context: KitContext<Product>, section: () => Promise<T>): Promise<T> =>
+    lock ? lock.exclusive(event, context as KitContext<unknown>, section) : section();
+  // The backend credentials a refresh would send: when another call changed them, it refreshed (or signed in or out).
+  const credentials = (event: RequestEvent, context: KitContext<Product>) => new Headers(strategy.requestHeaders(event, context, paths.refresh)).get('cookie') ?? '';
+
+  // The state reads of one request (per `event.cookies`, shared by the hook and the parallel loads of a render): one
+  // answer per credentials until the request sends its first write. After a write every read goes to the backend: a
+  // write whose answer was lost may still change the state, and a later check must see it. Only a 200 answer that set
+  // no cookie is shared.
+  const stateReads = new WeakMap<RequestEvent['cookies'], { wrote: boolean; reads: Map<string, Promise<{ value: unknown } | undefined>> }>();
+  const readsOf = (event: RequestEvent) => {
+    let reads = stateReads.get(event.cookies);
+    if (!reads) stateReads.set(event.cookies, (reads = { wrote: false, reads: new Map() }));
+    return reads;
+  };
+  const wrote = (event: RequestEvent) => {
+    const reads = readsOf(event);
+    reads.wrote = true;
+    reads.reads.clear();
+  };
 
   // Ends the flow in progress; an OIDC flow takes the bridge cookies its begin set with it.
   const endPending = (context: KitContext<Product>) => {
@@ -754,6 +778,8 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       }
       request.onResponse?.(answer, status);
     };
+    // A write may change what the state says: no state read after it is answered from before it.
+    if (write) wrote(event);
     try {
       const { proof: _proof, [retryUndispatchedElevation]: retry, [checkElevationReplay]: _checkReplay, [singleElevationWrite]: _singleWrite, ...sent } = request;
       const binding = proof?.binding;
@@ -774,19 +800,30 @@ export function createSession<Product = null, State = unknown>(options: SessionO
 
   async function ensureBinding(event: RequestEvent, context: KitContext<Product>) {
     if (strategy.inspect(event, context).bound && csrf.current(context)) return;
-    const result = await upstream(event, context, paths.context);
-    csrf.adopt(context, result.data, { required: true });
+    // Single-flight: a call that waited for the lock finds the binding another call stored.
+    await exclusive(event, context, async () => {
+      if (strategy.inspect(event, context).bound && csrf.current(context)) return;
+      const result = await upstream(event, context, paths.context);
+      csrf.adopt(context, result.data, { required: true });
+    });
   }
 
+  /** Renews the credentials; undefined when another call of this browser renewed them while this one waited. */
   async function refresh(event: RequestEvent, context: KitContext<Product>) {
-    await ensureBinding(event, context);
-    context.refreshRetry ??= randomToken();
-    await layer.checkpoint(event, context);
-    const result = await upstream<{ session?: { id?: unknown; userId?: unknown } }>(event, context, paths.refresh, { method: 'POST', body: { requestId: context.refreshRetry }, forwardUserAgent: true });
-    // The session already renewed: a missing token is only dropped, so the next call binds again.
-    csrf.adopt(context, result.data, { required: false });
-    delete context.refreshRetry;
-    return result;
+    const held = credentials(event, context);
+    return exclusive(event, context, async () => {
+      // Another call refreshed (or signed in or out) and stored it: its credentials are used, never refreshed again. A
+      // held request id means a refresh whose answer was lost, which is sent again.
+      if (credentials(event, context) !== held && context.refreshRetry === undefined) return undefined;
+      await ensureBinding(event, context);
+      context.refreshRetry ??= randomToken();
+      await layer.checkpoint(event, context);
+      const result = await upstream<{ session?: { id?: unknown; userId?: unknown } }>(event, context, paths.refresh, { method: 'POST', body: { requestId: context.refreshRetry }, forwardUserAgent: true });
+      // The session already renewed: a missing token is only dropped, so the next call binds again.
+      csrf.adopt(context, result.data, { required: false });
+      delete context.refreshRetry;
+      return result;
+    });
   }
 
   async function sessionExpired(event: RequestEvent, context: KitContext<Product>) {
@@ -827,7 +864,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       if (!spendsProof(send)) return upstream<T>(event, context, path, send);
       if (!retryLapse || error.source !== 'backend' || path !== paths.elevate || send.method !== 'POST' || !send.proof ||
         typeof binding !== 'string' || binding !== send.proof.binding || strategy.binding?.(event, context) !== binding ||
-        subject === undefined || context.subject !== subject || grant.data?.session?.userId !== subject ||
+        subject === undefined || context.subject !== subject || grant?.data?.session?.userId !== subject ||
         grant.status !== 200 || !csrf.current(context)) throw stepUpRequired();
       const accessAfter = accessCookie ? context.cookies[accessCookie] : undefined;
       if (!accessBefore || !accessAfter?.value || accessAfter.value === accessBefore ||
@@ -844,7 +881,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
         throw stepUpRequired();
       }
       if (state.status !== 'authenticated' || state.identity.userId !== subject ||
-        state.identity.session.id !== grant.data.session.id || state.identity.session.restriction || state.identity.actor) throw stepUpRequired();
+        state.identity.session.id !== grant.data?.session?.id || state.identity.session.restriction || state.identity.actor) throw stepUpRequired();
       retryLapse();
       const { [retryUndispatchedElevation]: _retry, ...resend } = send;
       return upstream<T>(event, context, path, resend);
@@ -1046,7 +1083,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     if (!facts.refreshable && facts.accessExpiresAt === null) return withoutSession(event, context);
     try {
       await ensureBinding(event, context);
-      const read = async () => envelopeValue((await upstream(event, context, paths.state)).data);
+      const read = () => stateValue(event, context);
       let value: unknown;
       let signedIn = false;
       try {
@@ -1076,6 +1113,34 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       if (!(error instanceof AppError)) throw error;
       const retryAt = error.status !== 429 ? undefined : (error.retryAt ?? (error.retryAfterSeconds !== undefined ? Date.now() + error.retryAfterSeconds * 1000 : undefined));
       return { status: 'unavailable', error: retryAt === undefined ? { code: error.code, status: error.status } : { code: error.code, status: error.status, retryAt } };
+    }
+  }
+
+  // The value of the state answer, read once per request and credentials (see `stateReads`). A caller that finds a
+  // read in flight waits for it, and reads itself when that answer cannot be shared (a failure, or cookies set).
+  async function stateValue(event: RequestEvent, context: KitContext<Product>): Promise<unknown> {
+    const reads = readsOf(event);
+    if (reads.wrote) return envelopeValue((await upstream(event, context, paths.state)).data);
+    const key = new Headers(strategy.requestHeaders(event, context, paths.state)).get('cookie') ?? '';
+    const pending = reads.reads.get(key);
+    if (pending) {
+      const shared = await pending;
+      if (shared) return structuredClone(shared.value);
+    }
+    let settle!: (shared: { value: unknown } | undefined) => void;
+    const mine = new Promise<{ value: unknown } | undefined>((resolve) => (settle = resolve));
+    reads.reads.set(key, mine);
+    let setsCookies = false;
+    try {
+      const result = await upstream(event, context, paths.state, { onResponse: (headers) => void (setsCookies ||= headers.getSetCookie().length > 0) });
+      const value = envelopeValue(result.data);
+      settle(result.status === 200 && !setsCookies && !reads.wrote ? { value: structuredClone(value) } : undefined);
+      return value;
+    } catch (error) {
+      settle(undefined);
+      throw error;
+    } finally {
+      if (reads.reads.get(key) === mine && !(await mine)) reads.reads.delete(key);
     }
   }
 
