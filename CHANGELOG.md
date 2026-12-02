@@ -7,8 +7,8 @@ breaking minor release carries a migration note.
 
 - `@tasselli/sveltekit-ui`: `serializeCredential` (and so `createPasskey` and `getPasskey`) adds
   `clientExtensionResults`, from `getClientExtensionResults()` or `{}`, when a credential's own `toJSON()` leaves it
-  out. A password manager that returns its own credential object (1Password) did that, and Tasselli refused the
-  passkey with `Authentication.InvalidProof`.
+  out, as the credential object returned by 1Password does. Tasselli refused that passkey with
+  `Authentication.InvalidProof`.
 
 ## 0.3.0 (2026-12-01)
 
