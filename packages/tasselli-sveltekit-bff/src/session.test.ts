@@ -1811,3 +1811,34 @@ test('a proof held under a binding that a parallel call replaced is never sent: 
     assert.strictEqual(context.cookies[`${prefix}client`]?.value, 'binding-2');
   });
 });
+
+test('a refresh cookie that lapses while the call waits for the lock ends the session with its hooks, and sends nothing', async () => {
+  const gate = held();
+  const { session, layer, run, loads, calls, unauthorized } = parallelSetup({
+    'GET /auth/session/browser/context': [
+      async () => {
+        gate.arrive();
+        await gate.released;
+        return contextAnswer('csrf-2');
+      },
+    ],
+  });
+  await run(async (context) => {
+    signedInJar(context, Date.now() - 1);
+    context.cookies[`${prefix}refresh`]!.expiresAt = Date.now() + 40;
+  });
+  const [binder, reader] = loads(2).loads;
+  const binding = layer.withContext(binder!, async (context) => {
+    delete context.backendCsrf;
+    await session.ensureBinding(binder!, context);
+  });
+  await gate.arrived;
+  const read = layer.withContext(reader!, (context) => session.authenticatedUpstream(reader!, context, '/orders'));
+  await pause(60);
+  gate.release();
+  await binding;
+  const error = await rejected(read);
+  assert.deepEqual([error.code, error.status], ['Bff.SessionExpired', 401]);
+  assert.strictEqual(unauthorized.length, 1, 'the call that saw the lapse runs the hooks');
+  assert.deepEqual(calls(), ['GET /auth/session/browser/context'], 'no refresh is sent');
+});

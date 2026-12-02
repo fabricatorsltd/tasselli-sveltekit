@@ -259,14 +259,23 @@ const conflict = () => new AppError('Bff.ContextConflict', 409);
 
 const isPlain = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
+// Own members only, written as own data properties: a stored record is parsed JSON, where `__proto__`, `constructor`
+// or `prototype` are ordinary keys. Read through `own` and written through `put`, such a key stays a member of its
+// object and never reaches a prototype.
+const own = (object: Record<string, unknown>, key: string): unknown => (Object.hasOwn(object, key) ? object[key] : undefined);
+const put = (object: Record<string, unknown>, key: string, value: unknown) => {
+  Object.defineProperty(object, key, { value, writable: true, enumerable: true, configurable: true });
+};
+const keysOf = (...objects: Record<string, unknown>[]) => new Set(objects.flatMap((object) => Object.keys(object)));
+
 // Structural equality of JSON values; key order and absent-versus-undefined members do not count.
 function same(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
   if (Array.isArray(a)) return a.length === (b as unknown[]).length && a.every((item, index) => same(item, (b as unknown[])[index]));
   const left = Object.entries(a).filter(([, value]) => value !== undefined);
-  const right = Object.keys(b).filter((key) => (b as Record<string, unknown>)[key] !== undefined);
-  return left.length === right.length && left.every(([key, value]) => same(value, (b as Record<string, unknown>)[key]));
+  const right = Object.keys(b).filter((key) => own(b as Record<string, unknown>, key) !== undefined);
+  return left.length === right.length && left.every(([key, value]) => same(value, own(b as Record<string, unknown>, key)));
 }
 
 // Fields where, when this call and a stored write both changed them, the stored value wins: the backend session
@@ -282,9 +291,10 @@ const storedWins = new Set(['bindingId', 'backendCsrf', 'backendCsrfAt']);
  */
 function mergeRecord(base: Record<string, unknown>, ours: Record<string, unknown>, theirs: Record<string, unknown>, claim: boolean): Record<string, unknown> {
   const merged: Record<string, unknown> = {};
-  for (const key of new Set([...Object.keys(base), ...Object.keys(ours), ...Object.keys(theirs)])) {
-    const value = key === 'cookies' ? mergeJar(base[key], ours[key], theirs[key]) : mergeValue(base[key], ours[key], theirs[key], claim, storedWins.has(key));
-    if (value !== undefined) merged[key] = value;
+  for (const key of keysOf(base, ours, theirs)) {
+    const [b, o, t] = [own(base, key), own(ours, key), own(theirs, key)];
+    const value = key === 'cookies' ? mergeJar(b, o, t) : mergeValue(b, o, t, claim, storedWins.has(key));
+    if (value !== undefined) put(merged, key, value);
   }
   return merged;
 }
@@ -296,9 +306,9 @@ function mergeValue(base: unknown, ours: unknown, theirs: unknown, claim: boolea
   if (!claim && same(ours, theirs)) return ours;
   if (isPlain(base) && isPlain(ours) && isPlain(theirs)) {
     const merged: Record<string, unknown> = {};
-    for (const key of new Set([...Object.keys(base), ...Object.keys(ours), ...Object.keys(theirs)])) {
-      const value = mergeValue(base[key], ours[key], theirs[key], claim, false);
-      if (value !== undefined) merged[key] = value;
+    for (const key of keysOf(base, ours, theirs)) {
+      const value = mergeValue(own(base, key), own(ours, key), own(theirs, key), claim, false);
+      if (value !== undefined) put(merged, key, value);
     }
     return merged;
   }
@@ -307,15 +317,19 @@ function mergeValue(base: unknown, ours: unknown, theirs: unknown, claim: boolea
 
 // Puts `source` into `target`, keeping every object and array `target` holds where `source` has one of the same kind,
 // so a reference the running action holds (`context.product`, a flow) sees the merged value instead of going stale.
+// Kept means the same slot, not the same entity: `context.pending` stays the object the action holds even when another
+// call stored a different flow there, so compare a flow by its values (as the Kit does), never by identity. A frozen,
+// sealed or otherwise non-extensible object is replaced instead.
 function settle(target: unknown, source: unknown): unknown {
+  if (!target || typeof target !== 'object' || !Object.isExtensible(target) || Object.isSealed(target)) return source;
   if (Array.isArray(target) && Array.isArray(source)) {
     const items = source.map((item, index) => settle(target[index], item));
     target.splice(0, target.length, ...items);
     return target;
   }
   if (isPlain(target) && isPlain(source)) {
-    for (const key of Object.keys(target)) if (!(key in source)) delete target[key];
-    for (const [key, value] of Object.entries(source)) target[key] = settle(target[key], value);
+    for (const key of Object.keys(target)) if (!Object.hasOwn(source, key)) delete target[key];
+    for (const [key, value] of Object.entries(source)) put(target, key, settle(own(target, key), value));
     return target;
   }
   return source;
@@ -326,9 +340,10 @@ function settle(target: unknown, source: unknown): unknown {
 function mergeJar(base: unknown, ours: unknown, theirs: unknown): Record<string, BackendCookie> {
   const [b, o, t] = [base, ours, theirs].map((jar) => (isPlain(jar) ? jar : {})) as Record<string, BackendCookie>[];
   const merged: Record<string, BackendCookie> = {};
-  for (const name of new Set([...Object.keys(b!), ...Object.keys(o!), ...Object.keys(t!)])) {
-    const cookie = same(o![name], b![name]) ? t![name] : same(t![name], b![name]) ? o![name] : t![name];
-    if (cookie !== undefined) merged[name] = cookie;
+  for (const name of keysOf(b!, o!, t!)) {
+    const [bc, oc, tc] = [own(b!, name), own(o!, name), own(t!, name)];
+    const cookie = same(oc, bc) ? tc : same(tc, bc) ? oc : tc;
+    if (cookie !== undefined) put(merged, name, cookie);
   }
   return merged;
 }

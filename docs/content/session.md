@@ -106,7 +106,7 @@ reads of 150 ms take one round trip, not seven. The lock is taken only for what 
 
 | Taken by | Why |
 | --- | --- |
-| Binding (`ensureBinding`) and refresh | Single-flight per browser. A call that waited finds the binding or the renewed credentials the first one stored and uses them; it never sends a second refresh, which Tasselli would answer by revoking the session outside its retry window. A refresh token Tasselli refused is dropped before the lock is released, so a waiting call answers 401 `Bff.SessionExpired` without sending it; one whose answer was lost keeps its request id, which the waiting call sends again |
+| Binding (`ensureBinding`) and refresh | Single-flight per browser. A call that waited finds the binding or the renewed credentials the first one stored and uses them; it never sends a second refresh, which Tasselli would answer by revoking the session outside its retry window. A refresh token Tasselli refused is dropped before the lock is released, so a waiting call answers 401 `Bff.SessionExpired` without sending it; one whose answer was lost keeps its request id, which the waiting call sends again. A refresh cookie that lapsed while the call waited ends the session there as a refusal does (`sessionExpired`, `onUnauthorized`, 401), with nothing sent |
 | Storing a context that changed | The record is merged with what other calls stored since it was read, then written under its version |
 | A `checkpoint` | Stored before the upstream call it protects, as a claim (below) |
 | Every ceremony (`operation`, `getState`, `cancel`, `navigate`, `oidcCallback`), every request that is not GET or HEAD (form actions, POST endpoints), a new browser (its first cookie and record) and an unreadable record | Held for the whole call, so these run one after the other as before: a flow, an OIDC outcome or a receipt is found by one request only, and a rotation is followed by the calls that come after it |
@@ -388,7 +388,10 @@ signed-in route is a lapsed session and goes through refresh instead.
 `SessionStrategy` (`paths`, `routes`, `requestHeaders`, `acceptResponse`, `inspect`, the optional `binding`,
 `forget`, `identityEvent`) and `CsrfStrategy` (`writeHeaders`, `current`, `adopt`, `rejected`, `forget`,
 `identityEvent`) are fixed in 0.1, so the strategies of later releases (`passthroughCookies`, `aspnetAntiforgery`)
-add no breaking change. Each member is documented in the type declarations.
+add no breaking change. Each member is documented in the type declarations. `requestHeaders` must give the same
+headers for the same session on every call: the Kit compares them to tell whether another call already refreshed, and
+keys the shared state read of a request on them, so a per-call signature or proof (a DPoP proof, a signed nonce)
+defeats both and makes every waiting call refresh again.
 
 ## Step-up: `/elevation`
 

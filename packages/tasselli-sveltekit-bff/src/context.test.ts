@@ -676,3 +676,57 @@ test('a GET call that overlaps a rotation of its request stores its change under
   assert.deepEqual(after, [rotatedToken, { mine: [{ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 'overlap' }], theme: 'dark' }]);
   assert.strictEqual(cookieOf(event)!.value, id, 'the browser stays on the rotated id');
 });
+
+test('a __proto__ key in product state merges as an own member and never reaches Object.prototype', async () => {
+  const store = memoryContextStore();
+  const { layer } = setup(store);
+  const id = await storedBrowser(layer);
+  const cookies = { '__Host-app-context': id };
+  const both = gate();
+  let started = 0;
+  const call = (change: (context: KitContext<Drafts>) => void) =>
+    layer.withContext(requestEvent({ cookies }), async (context) => {
+      if (++started === 2) both.open();
+      await both.opened;
+      change(context);
+    });
+  try {
+    await Promise.all([
+      call((context) => {
+        context.product = JSON.parse('{"mine":[],"theme":"x","__proto__":{"polluted":true},"nested":{"__proto__":{"polluted":true},"constructor":{"prototype":{"polluted":true}},"a":1}}') as Drafts;
+      }),
+      call((context) => void (context.product.mine = [{ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 'other' }])),
+    ]);
+    assert.isUndefined(({} as { polluted?: unknown }).polluted, 'Object.prototype is untouched');
+    const product = await layer.withContext(requestEvent({ cookies }), async (context) => context.product as unknown as Record<string, unknown>);
+    assert.strictEqual(Object.getPrototypeOf(product), Object.prototype);
+    assert.isTrue(Object.hasOwn(product, '__proto__'), 'kept as an own member');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(product, '__proto__')!.value, { polluted: true });
+    const nested = product.nested as Record<string, unknown>;
+    assert.strictEqual(Object.getPrototypeOf(nested), Object.prototype);
+    assert.isTrue(Object.hasOwn(nested, '__proto__'));
+    assert.deepEqual(product.mine, [{ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 'other' }], 'the other call merged in');
+  } finally {
+    delete (Object.prototype as { polluted?: unknown }).polluted;
+  }
+});
+
+test('a frozen product state held by the action is replaced by the merge, not written into', async () => {
+  const { layer } = setup();
+  const id = await storedBrowser(layer);
+  const cookies = { '__Host-app-context': id };
+  const both = gate();
+  const stored = gate();
+  const holding = layer.withContext(requestEvent({ cookies }), async (context) => {
+    context.product = Object.freeze({ ...context.product, mine: Object.freeze([...context.product.mine]) as Drafts['mine'] });
+    both.open();
+    await stored.opened;
+    context.stepUp = { token: 'proof', expiresAt: Date.now() + 60_000 };
+    await layer.checkpoint(requestEvent({ cookies }), context);
+    return context.product.theme;
+  });
+  await both.opened;
+  await layer.withContext(requestEvent({ cookies }), async (context) => void (context.product.theme = 'dark'));
+  stored.open();
+  assert.strictEqual(await holding, 'dark', 'the merge took the stored product state in');
+});

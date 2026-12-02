@@ -70,7 +70,12 @@ export interface SessionStrategy {
   readonly paths: Readonly<SessionPaths>;
   /** The upstream routes the strategy owns; `createSession` registers them with the transport. */
   readonly routes: readonly RouteMatcher[];
-  /** Headers that carry the backend session on an upstream call to `path` (the Cookie header). */
+  /**
+   * Headers that carry the backend session on an upstream call to `path` (the Cookie header). They must be the same
+   * for the same session on every call: the Kit compares them to tell whether another call refreshed, and keys the
+   * shared state read of a request on them, so a per-call signature or proof (a DPoP proof, a signed nonce) defeats
+   * both and makes every waiting call refresh again.
+   */
   requestHeaders(event: RequestEvent, context: KitContext<unknown>, path: string): HeadersInit | undefined;
   /**
    * Takes the session state the answer of `path` carries (Set-Cookie), on success and failure answers alike. A
@@ -824,10 +829,18 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   /** Renews the credentials; undefined when another call of this browser renewed them while this one waited. */
   async function refresh(event: RequestEvent, context: KitContext<Product>) {
     const held = credentials(event, context);
+    const heldCookie = refreshCookie ? context.cookies[refreshCookie] : undefined;
     return exclusive(event, context, async () => {
       // Another call refreshed (or signed in or out) and stored it: its credentials are used, never refreshed again. A
       // held request id means a refresh whose answer was lost, which is sent again.
-      if (credentials(event, context) !== held && context.refreshRetry === undefined) return undefined;
+      if (credentials(event, context) !== held && context.refreshRetry === undefined) {
+        // This call's own refresh cookie lapsed while it waited: the session ended here, and ends as a refused refresh
+        // does, with the hooks.
+        if (!strategy.inspect(event, context).refreshable && heldCookie?.expiresAt !== undefined && heldCookie.expiresAt <= Date.now()) {
+          throw new AppError('Bff.SessionExpired', 401);
+        }
+        return undefined;
+      }
       await ensureBinding(event, context);
       context.refreshRetry ??= randomToken();
       await layer.checkpoint(event, context);
