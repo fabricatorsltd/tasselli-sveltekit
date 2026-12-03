@@ -10,6 +10,7 @@ import { realtimeSinkKey, realtimeSinkVersion } from './internal/realtime-sink.t
 import type { BffConfig, BffSettings } from './internal/settings.ts';
 import {
   answerUnsubscribe,
+  unsubscribeAnswerHeaders,
   checkUnsubscribePrefix,
   defaultUnsubscribePrefix,
   underUnsubscribePrefix,
@@ -521,7 +522,7 @@ function unsubscribeForwarder(settings: UnsubscribeSettings, env: (name: string)
     // The forwarder answers before the body may be read in full: the connection is not reused.
     res.shouldKeepAlive = false;
     let status = 200;
-    let headers: Record<string, string> = { 'cache-control': 'no-store', 'content-length': '0' };
+    let headers: Record<string, string> = { ...unsubscribeAnswerHeaders };
     try {
       const config = settings.config({ platform: { req } } as never);
       if (config.backend.kind !== 'origin') throw new TypeError('unsubscribe needs a backend origin.');

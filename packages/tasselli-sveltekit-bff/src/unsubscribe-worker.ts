@@ -7,6 +7,7 @@ import {
   defaultUnsubscribePrefix,
   readLimitedStream,
   unsubscribeBodyLimit,
+  unsubscribeAnswerHeaders,
   unsubscribeTimeoutMs,
   type UnsubscribeSend,
 } from './internal/unsubscribe.ts';
@@ -58,8 +59,8 @@ export function createUnsubscribeWorker(options: UnsubscribeWorkerOptions): Unsu
     async fetch(request: Request, env: unknown): Promise<Response> {
       const url = new URL(request.url);
       const post = request.method.toUpperCase() === 'POST';
-      const empty = (status: number, headers: Record<string, string>) => new Response(null, { status, headers });
-      if (!url.pathname.startsWith(prefix)) return empty(404, { 'cache-control': 'no-store' });
+      const empty = (status: number, headers: Readonly<Record<string, string>>) => new Response(null, { status, headers });
+      if (!url.pathname.startsWith(prefix)) return empty(404, unsubscribeAnswerHeaders);
       // Only what the forwarder needs of an event: the platform for the configuration and the bindings.
       const event = { platform: { env }, locals: {} } as unknown as RequestEvent;
       let settings;
@@ -70,7 +71,7 @@ export function createUnsubscribeWorker(options: UnsubscribeWorkerOptions): Unsu
       } catch (error) {
         const why = error instanceof BffConfigurationError ? error.issues.join('; ') : error instanceof Error ? error.name : 'unknown';
         console.error(`[unsubscribe] invalid configuration: ${why}`);
-        return empty(post ? 200 : 404, { 'cache-control': 'no-store' });
+        return empty(post ? 200 : 404, unsubscribeAnswerHeaders);
       }
       const send: UnsubscribeSend = async (address, init) => {
         const response = await target.fetch(address, { method: init.method, headers: init.headers, ...(init.body ? { body: init.body } : {}), redirect: 'manual', signal: AbortSignal.timeout(unsubscribeTimeoutMs) });

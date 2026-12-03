@@ -49,13 +49,19 @@ writeFileSync(
   `import { readFileSync } from 'node:fs';
 import { startNodeServer } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, 'node-server.ts')).href)};
 import { defineBffConfig } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, 'config.ts')).href)};
-const config = defineBffConfig(() => ({
+const base = defineBffConfig(() => ({
   publicOrigin: 'https://app.example',
   ...(process.env.FAKE_BINDING ? { backendBinding: 'BACKEND' } : { backendOrigin: process.env.FAKE_BACKEND }),
   bffSecret: ${JSON.stringify(secret)},
   locales: ['en'],
   baseLocale: 'en',
 }));
+// FAKE_CONFIG_FAILS: the configuration answers at start and fails on every request after it.
+let calls = 0;
+const config = (event) => {
+  if (process.env.FAKE_CONFIG_FAILS && calls++ > 0) throw new TypeError('configuration source down');
+  return base(event);
+};
 const tls = process.env.FAKE_NO_TLS ? undefined : { ca: readFileSync(${JSON.stringify(certFile)}) };
 await startNodeServer({
   build: ${JSON.stringify(directory)},
@@ -233,5 +239,20 @@ test('an unreachable backend answers the same 200; realtime stays optional and k
     );
     assert.strictEqual(failed.code, 1, failed.output);
     assert.match(failed.output, message);
+  }
+});
+
+// Every answer on the prefix carries the token-path headers, the failure path included.
+test('a request that fails inside the forwarder still answers with the token-path headers', async () => {
+  const server = await start({ FAKE_CONFIG_FAILS: '1' });
+  try {
+    for (const [init, status] of [[formPost(), 200], [{}, 404]] as const) {
+      const answer = await http(server.port, `/notifications/unsubscribe/${token}`, init);
+      assert.strictEqual(answer.status, status);
+      assert.deepEqual([answer.headers['cache-control'], answer.headers['referrer-policy'], answer.headers['x-robots-tag'], answer.body], ['no-store', 'no-referrer', 'noindex', '']);
+    }
+    assert.match(server.output(), /the request failed: TypeError/);
+  } finally {
+    server.child.kill('SIGKILL');
   }
 });

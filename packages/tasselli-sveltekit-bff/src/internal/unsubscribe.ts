@@ -68,10 +68,20 @@ export function underUnsubscribePrefix(pathname: string, prefix: string): boolea
 const formType = /^(?:application\/x-www-form-urlencoded|multipart\/form-data)\s*(?:;[\x20-\x7e]*)?$/i;
 const retryAfterPattern = /^[0-9]{1,9}$/;
 
+/**
+ * The headers of every answer on the unsubscribe prefix, refusals and failures included: the path holds a token, so no
+ * cache keeps it, no Referer leaves with it and no search engine lists it.
+ */
+export const unsubscribeAnswerHeaders: Readonly<Record<string, string>> = Object.freeze({
+  'cache-control': 'no-store',
+  'referrer-policy': 'no-referrer',
+  'x-robots-tag': 'noindex',
+  'content-length': '0',
+});
+
 const answer = (status: UnsubscribeAnswer['status'], extra: Record<string, string> = {}): UnsubscribeAnswer => ({
   status,
-  // The path holds a token: no cache keeps it, no Referer leaves with it, no search engine lists it.
-  headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex', 'content-length': '0', ...extra },
+  headers: { ...unsubscribeAnswerHeaders, ...extra },
 });
 
 // A redirect to the preferences page passes only as a local path or an https URL that does not name the backend.

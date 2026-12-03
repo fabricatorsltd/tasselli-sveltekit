@@ -144,9 +144,19 @@ test('a body the client abandons midway answers the uniform 200 and reaches noth
 
 test('a missing binding or an invalid configuration reaches nothing and answers as a refusal', async () => {
   const worker = createUnsubscribeWorker({ config });
-  assert.strictEqual((await worker.fetch(new Request(`https://app.example/notifications/unsubscribe/${token}`, form()), {})).status, 200);
   const broken = createUnsubscribeWorker({ config: defineBffConfig(() => ({ publicOrigin: 'nope' })) });
-  assert.strictEqual((await broken.fetch(new Request(`https://app.example/notifications/unsubscribe/${token}`, { headers: { 'cf-connecting-ip': '1.2.3.4' } }), {})).status, 404);
+  const answers: Array<[Response, number]> = [
+    [await worker.fetch(new Request(`https://app.example/notifications/unsubscribe/${token}`, form()), {}), 200],
+    [await broken.fetch(new Request(`https://app.example/notifications/unsubscribe/${token}`, { headers: { 'cf-connecting-ip': '1.2.3.4' } }), {}), 404],
+    [await worker.fetch(new Request('https://app.example/other'), {}), 404],
+  ];
+  for (const [response, status] of answers) {
+    // Every answer the Worker gives carries the token-path headers, refusals and failures included.
+    assert.deepEqual(
+      [response.status, response.headers.get('cache-control'), response.headers.get('referrer-policy'), response.headers.get('x-robots-tag')],
+      [status, 'no-store', 'no-referrer', 'noindex'],
+    );
+  }
 });
 
 test('createUnsubscribeWorker checks its options', () => {
