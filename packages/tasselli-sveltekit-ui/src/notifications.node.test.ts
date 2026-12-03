@@ -232,6 +232,72 @@ describe('createNotificationFeed', () => {
     expect(feed.current().items[0]!.read).toBe(true);
   });
 
+  it('drops a list answer that arrives while a mark is in flight and reads the list once the mark ends', async () => {
+    const answers: Array<(page: NotificationPage) => void> = [];
+    let settle!: () => void;
+    const client: NotificationClient = {
+      async get<T>(path: string) {
+        if (path.includes('/unread')) return { unread: 1, capped: false } as T;
+        return new Promise<T>((resolve) => answers.push((page) => resolve(structuredClone(page) as T)));
+      },
+      operation: () => new Promise((resolve) => (settle = () => resolve(undefined))),
+    };
+    const unread = { items: [entry(1)], unread: 1, unreadCapped: false, nextAfter: null };
+    const feed = createNotificationFeed(client, { scope: 'a', page: fakePage() });
+    feed.start();
+    feed.showList();
+    await vi.runAllTimersAsync();
+    answers[0]!(unread);
+    await vi.runAllTimersAsync();
+    const marking = feed.markRead(guid(1));
+    void feed.refresh();
+    await vi.runAllTimersAsync();
+    answers[1]!(unread);
+    await vi.runAllTimersAsync();
+    expect(feed.current()).toMatchObject({ unread: 0, loading: false });
+    expect(feed.current().items[0]!.read).toBe(true);
+    expect(answers).toHaveLength(2);
+    settle();
+    await marking;
+    await vi.runAllTimersAsync();
+    expect(answers).toHaveLength(3);
+    answers[2]!({ ...unread, items: [entry(1, { read: true })], unread: 0 });
+    await vi.runAllTimersAsync();
+    expect(feed.current()).toMatchObject({ unread: 0, loading: false });
+    expect(feed.current().items[0]!.read).toBe(true);
+  });
+
+  it('loads the next page again when its answer was sent before a mark all read', async () => {
+    const answers: Array<{ path: string; answer: (page: NotificationPage) => void }> = [];
+    const client: NotificationClient = {
+      async get<T>(path: string) {
+        if (path.includes('/unread')) return { unread: 2, capped: false } as T;
+        return new Promise<T>((resolve) => answers.push({ path, answer: (page) => resolve(structuredClone(page) as T) }));
+      },
+      operation: async () => undefined,
+    };
+    const feed = createNotificationFeed(client, { scope: 'a', page: fakePage() });
+    feed.start();
+    feed.showList();
+    await vi.runAllTimersAsync();
+    answers[0]!.answer({ items: [entry(2)], unread: 2, unreadCapped: false, nextAfter: 'c1' });
+    await vi.runAllTimersAsync();
+    const more = feed.loadMore();
+    await vi.runAllTimersAsync();
+    await feed.markAllRead();
+    answers[1]!.answer({ items: [entry(1)], unread: 2, unreadCapped: false, nextAfter: null });
+    await vi.runAllTimersAsync();
+    expect(answers).toHaveLength(3);
+    expect(answers[2]!.path).toContain('after=c1');
+    answers[2]!.answer({ items: [entry(1, { read: true })], unread: 0, unreadCapped: false, nextAfter: null });
+    await more;
+    expect(feed.current()).toMatchObject({ unread: 0, loading: false, more: false });
+    expect(feed.current().items.map((item) => [item.id, item.read])).toEqual([
+      [guid(2), true],
+      [guid(1), true],
+    ]);
+  });
+
   it('marks all read in the scope', async () => {
     const { client, writes } = fakeClient({ '/api/notifications': { items: [entry(2), entry(1, { read: true })], unread: 1, unreadCapped: false, nextAfter: null } });
     const feed = createNotificationFeed(client, { page: fakePage() });
