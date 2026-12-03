@@ -225,6 +225,7 @@ export async function startNodeServer(options: NodeServerOptions): Promise<NodeS
   if (!server || typeof server.on !== 'function') fatal(`${directory}index.js exports no server: is this an adapter-node 6 build?`);
 
   let ready: RealtimeProbeAnswer | undefined;
+  let warnedPlain = false;
   let closing = false;
   const relays = new Set<Relay>();
 
@@ -268,6 +269,11 @@ export async function startNodeServer(options: NodeServerOptions): Promise<NodeS
       kind: 'upgrade',
       async connect(admission: RealtimeAdmission): Promise<RealtimeConnectResult> {
         if (taken || socket.destroyed || closing) return { status: 0 };
+        if (answer.customSend && admission.url.startsWith('http:') && !warnedPlain) {
+          // The TLS options only apply to an https origin: the backend is reached in plain text past the send port.
+          warnedPlain = true;
+          console.warn('[realtime] the BFF has its own send port, but the backend origin is http: realtime.tls is not used.');
+        }
         const upstream = await openUpstreamSocket({ url: admission.url, headers: admission.headers, tls: realtimeOptions.tls, timeoutMs: admission.handshakeTimeoutMs, ...(admission.protocol === undefined ? {} : { protocol: admission.protocol }) });
         if (!('socket' in upstream)) return { status: upstream.status };
         if (socket.destroyed || closing) {

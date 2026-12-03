@@ -2,10 +2,10 @@ import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
 import type { ContextStore, KitContext } from './context.ts';
 import { createBff, type Bff } from './index.ts';
+import { identityListeners } from './internal/identity-listeners.ts';
+import { createRealtimeLimiter, realtimeSessionChangedReason, relayWorkersSockets } from './internal/realtime-relay.ts';
 import {
   createRealtime,
-  createRealtimeLimiter,
-  relayWorkersSockets,
   realtimeSignedOutReason,
   realtimeDefaults,
   realtimeSinkKey,
@@ -21,7 +21,6 @@ import {
   memoryContextStore,
   requestEvent,
   tasselliAuthenticationState,
-  tasselliCookie,
   tasselliGrantCookies,
   tasselliSessionErrorResponse,
   tasselliSessionGrant,
@@ -191,7 +190,20 @@ test('the gate refuses in order, and touches no context before the cookie check'
   assert.strictEqual(wrongHost.status, 421);
 });
 
-test('a refused refresh ends the session; a version race and a refresh conflict answer a retryable 409 and keep it', async () => {
+test('the gate never refreshes: a lapsed access credential answers 401 Bff.RefreshRequired and nothing is sent or stored', async () => {
+  const { bff, realtime, fake, store } = setup();
+  const id = await browser(bff, (context) => signedIn(context, Date.now() - 1));
+  store.counts.writes = 0;
+  const event = upgrade(id, { sink: sink() });
+  const seen = await answer(await realtime.handle({ event, resolve: resolved }));
+  assert.deepEqual([seen.status, seen.code], [401, 'Bff.RefreshRequired']);
+  assert.strictEqual(fake.calls.length, 0, 'no refresh token is spent by an answer that could not store the grant');
+  assert.deepEqual(event.cookieWrites, []);
+  const kept = await bff.layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => [context.cookies[`${prefix}refresh`]?.value, context.refreshRetry]);
+  assert.deepEqual(kept, ['r1', undefined], 'the session stays for prepare to refresh');
+});
+
+test('prepare: a refused refresh ends the session; a refresh conflict and a version race answer a retryable 409 and keep it', async () => {
   for (const [answerOf, status, code, ended] of [
     [() => tasselliSessionErrorResponse('Authentication.InvalidRefreshToken', { status: 401 }), 401, 'Bff.SessionExpired', true],
     [() => tasselliSessionErrorResponse('Authentication.RefreshSuperseded', { status: 409 }), 401, 'Bff.SessionExpired', true],
@@ -200,7 +212,7 @@ test('a refused refresh ends the session; a version race and a refresh conflict 
   ] as const) {
     const { bff, realtime } = setup({ 'POST /auth/session/browser/refresh': [answerOf()] });
     const id = await browser(bff, (context) => signedIn(context, Date.now() + 10_000));
-    const seen = await answer(await realtime.handle({ event: upgrade(id, { sink: sink() }), resolve: resolved }));
+    const seen = await answer(await realtime.prepare(prepareEvent(id, await tokenOf(bff, id)) as never));
     assert.deepEqual([seen.status, seen.code], [status, code], code);
     if (status === 409) assert.strictEqual(seen.retryAfter, '1');
     const refresh = await bff.layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => context.cookies[`${prefix}refresh`]?.value);
@@ -209,8 +221,9 @@ test('a refused refresh ends the session; a version race and a refresh conflict 
 
   const { bff, realtime, store } = setup({ 'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies() })] });
   const id = await browser(bff, (context) => signedIn(context, Date.now() + 10_000));
+  const csrf = await tokenOf(bff, id);
   store.fail = true;
-  const raced = await answer(await realtime.handle({ event: upgrade(id, { sink: sink() }), resolve: resolved }));
+  const raced = await answer(await realtime.prepare(prepareEvent(id, csrf) as never));
   assert.deepEqual([raced.status, raced.code, raced.retryAfter], [409, 'Bff.ContextConflict', '1']);
 });
 
@@ -289,36 +302,24 @@ test('upstream answers other than 101 map to Kit codes and carry nothing of the 
   }
 });
 
-test('the gate stores a refresh under the same id, writes no cookie and releases the browser before the relay starts', async () => {
-  const { bff, realtime } = setup({ 'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies({ access: 'a2' }) })] });
-  const id = await browser(bff, (context) => signedIn(context, Date.now() + 10_000));
+test('the gate admits a short-lived credential as it is, writes no cookie and releases the browser before the relay starts', async () => {
+  const { bff, realtime, fake } = setup();
+  const expiry = Date.now() + 10_000;
+  const id = await browser(bff, (context) => signedIn(context, expiry));
   const target = sink();
   target.during = async () => {
     // Another request of the same browser that holds the lock: it must not wait for the socket.
     const write = requestEvent({ method: 'POST', cookies: { '__Host-app-context': id } });
     const done = bff.layer.withContext(write, async (context) => context.cookies[`${prefix}access`]?.value);
     const late = new Promise((resolve) => setTimeout(() => resolve('blocked'), 500));
-    assert.strictEqual(await Promise.race([done, late]), 'a2', 'the refreshed credential is stored and the lock is free');
+    assert.strictEqual(await Promise.race([done, late]), 'a1', 'the lock is free');
   };
   const event = upgrade(id, { sink: target });
   assert.strictEqual((await realtime.handle({ event, resolve: resolved })).status, 204);
   assert.deepEqual(event.cookieWrites, [], 'the upgrade answer sets no cookie');
-  const admission = target.admissions[0]!;
-  assert.include(admission.headers.Cookie, `${prefix}access=a2`);
-  assert.approximately(admission.closeAt, Date.now() + 300_000 + realtimeDefaults.closeGraceMs, 2_000, 'the refreshed expiry plus the grace');
+  assert.strictEqual(fake.calls.length, 0, 'no refresh');
+  assert.strictEqual(target.admissions[0]!.closeAt, expiry + realtimeDefaults.closeGraceMs, 'the connection ends with the credential it has');
   target.ends.length = 0;
-});
-
-test('a refresh that would make the context cookie a browser-session one refuses the upgrade', async () => {
-  const transient = [tasselliCookie(`${prefix}access`, 'a2'), tasselliCookie(`${prefix}refresh`, 'r2', { expires: new Date(Date.now() + 86_400_000) })];
-  const { bff, realtime } = setup({ 'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant(), { cookies: transient })] });
-  const id = await browser(bff, (context) => signedIn(context, Date.now() + 10_000));
-  const event = upgrade(id, { sink: sink() });
-  const seen = await answer(await realtime.handle({ event, resolve: resolved }));
-  assert.deepEqual([seen.status, seen.code], [401, 'Bff.SignInRequired']);
-  assert.deepEqual(event.cookieWrites, []);
-  const kept = await bff.layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => [context.cookies[`${prefix}access`]?.value, context.cookies[`${prefix}refresh`]?.value, context.refreshRetry !== undefined]);
-  assert.deepEqual(kept, ['a1', 'r1', true], 'the stored session is untouched apart from the checkpointed request id, which the next refresh resends');
 });
 
 test('closeAt: the access expiry plus the grace, or the lifetime cap for a transient session', async () => {
@@ -408,6 +409,19 @@ test('identity events end the connections the browser opened, under the id it pr
   await bff.layer.withContext(event, (context) => bff.session.signOut(event, context));
   assert.deepEqual(mine.ends.map((end) => end()), ['signOut', 'signOut'], 'both of this browser');
   assert.deepEqual(theirs.ends, [], 'another browser keeps its connection');
+});
+
+test('a sign-in on the same browser ends its connections with their own cause, not as a sign-out', async () => {
+  const { bff, realtime } = setup();
+  const id = await browser(bff);
+  const target = sink();
+  await realtime.handle({ event: upgrade(id, { sink: target }), resolve: resolved });
+  const event = requestEvent({ method: 'POST', cookies: { '__Host-app-context': id } });
+  const listeners = identityListeners.get(bff.session)!;
+  await bff.layer.withContext(event, async (context) => {
+    for (const listener of listeners) listener(event, context as never, 'signIn', {});
+  });
+  assert.deepEqual(target.ends.map((end) => end()), ['signIn']);
 });
 
 test('a sign-out while the handshake is in flight ends the connection as soon as it opens', async () => {
@@ -586,6 +600,14 @@ test('Workers relay: the message cap closes 1009, a sign-out 1008 with the BFF r
   revoked.upstream.readyState = 3;
   revoked.upstream.emit('close', { code: 1008, reason: 'Authentication.SessionRevoked' });
   assert.deepEqual([revoked.browser.closed, revoked.ended], [[1008, 'Authentication.SessionRevoked'], ['upstream 0/0']]);
+  const binary = relayed();
+  binary.browser.emit('message', { data: new ArrayBuffer(4) });
+  assert.deepEqual([binary.browser.closed, binary.upstream.sent, binary.ended], [[1003, 'Bff.BinaryRefused'], [], ['limit 0/0']]);
+  binary.upstream.emit('message', { data: 'late' });
+  const changed = relayed();
+  changed.end('signIn');
+  changed.upstream.emit('message', { data: 'next' });
+  assert.deepEqual(changed.browser.closed, [1008, realtimeSessionChangedReason], 'the helper reconnects on it');
   const reserved = relayed();
   reserved.upstream.readyState = 3;
   reserved.upstream.emit('close', { code: 1006, reason: '' });

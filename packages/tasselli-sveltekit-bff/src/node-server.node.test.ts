@@ -246,5 +246,13 @@ test('start-up exits with code 1: no realtime handle, an origin it cannot derive
     assert.match(failed.output, message);
   }
   const withTls = await start({ FAKE_MODE: 'custom', FAKE_TLS: '1' });
-  withTls.child.kill('SIGKILL');
+  try {
+    // The stand-in hub is plain http: the TLS options cannot apply, which the wrapper says once.
+    const browser = raw(withTls.port, '/realtime/notices');
+    assert.isTrue(await until(() => browser.received().includes('HELLO')));
+    browser.socket.destroy();
+    assert.isTrue(await until(() => /realtime\.tls is not used/.test(withTls.output())), withTls.output());
+  } finally {
+    withTls.child.kill('SIGKILL');
+  }
 });

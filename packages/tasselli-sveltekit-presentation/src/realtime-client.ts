@@ -64,6 +64,8 @@ export interface RealtimeConnectionOptions {
 
 /** The close reason the BFF's Workers relay sends with 1008 on a sign-out (`realtimeSignedOutReason` of `/realtime`). */
 export const realtimeSignedOutReason = 'Bff.SignedOut';
+/** The close reason after a sign-in on the same browser: the helper reconnects under the new session. */
+export const realtimeSessionChangedReason = 'Bff.SessionChanged';
 /** The reason Tasselli names when it ends a revoked session's connections. */
 export const realtimeSessionRevokedReason = 'Authentication.SessionRevoked';
 

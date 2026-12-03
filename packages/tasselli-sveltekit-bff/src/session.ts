@@ -702,10 +702,9 @@ const lapsedCodes = new Set(['Authentication.InvalidSession', 'Authentication.Un
 /** A 401 that means the access credential lapsed; StepUpRequired and the other 401 codes are not. */
 export const sessionLapsed = (error: unknown): error is AppError => error instanceof AppError && error.status === 401 && lapsedCodes.has(error.code);
 
-// A refused refresh ends the session; a superseded one means another request already spent this refresh token. A
-// context opened read-only that cannot store the grant (`Bff.SignInRequired`) refused nothing: the session stays.
+// A refused refresh ends the session; a superseded one means another request already spent this refresh token.
 const refreshRefused = (error: unknown): error is AppError =>
-  error instanceof AppError && error.code !== 'Bff.SignInRequired' && (error.status === 400 || error.status === 401 || error.code === 'Authentication.RefreshSuperseded');
+  error instanceof AppError && (error.status === 400 || error.status === 401 || error.code === 'Authentication.RefreshSuperseded');
 
 export function createSession<Product = null, State = unknown>(options: SessionOptions<Product, State>): Session<Product, State> {
   const { layer } = options;

@@ -134,10 +134,13 @@ test("the BFF's sign-out close and Tasselli's revocation close stop the connecti
   });
   const target = connection(options);
   await target.start();
+  target.reconnecting(new Error('WebSocket closed with status code: 1008 (Bff.SessionChanged).'));
+  assert.deepEqual(target.calls, ['start'], 'a sign-in on the same browser is no sign-out: the helper reconnects');
+  await options.accessTokenFactory();
   target.reconnecting(new Error('WebSocket closed with status code: 1006 (no reason given).'));
   await options.accessTokenFactory();
   await options.accessTokenFactory();
-  assert.deepEqual(bodies, [{}, { verify: true }, {}], 'only the first prepare after the unexpected close verifies');
+  assert.deepEqual(bodies, [{}, { verify: true }, { verify: true }, {}], 'only the first prepare after each close it did not start verifies');
 });
 
 test('the helper restarts before the expiry, and its own restart is not verified', async () => {

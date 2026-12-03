@@ -6,6 +6,7 @@ import { AppError } from './internal/app-error.ts';
 import { bffInternals } from './internal/bff-internals.ts';
 import { flowAccess } from './internal/flow-context.ts';
 import { identityListeners } from './internal/identity-listeners.ts';
+import { createRealtimeLimiter, discard, relayWorkersSockets, type WorkersSocket } from './internal/realtime-relay.ts';
 import { realtimeSinkKey, realtimeSinkVersion } from './internal/realtime-sink.ts';
 import { BffConfigurationError, type BffSettings } from './internal/settings.ts';
 import { defaultSend, safePath } from './internal/target.ts';
@@ -43,7 +44,7 @@ export interface RealtimeOptions {
   prefix?: string;
   /** The allowlist of hubs. */
   hubs: readonly RealtimeHub[];
-  /** Refresh before connecting when the access credential has less than this left. Default 90 seconds. */
+  /** The prepare request refreshes when the access credential has less than this left. Default 90 seconds. */
   minAccessMs?: number;
   /** The longest a connection lives when the access expiry is unknown (a transient session). Default 15 minutes. */
   maxLifetimeMs?: number;
@@ -70,7 +71,7 @@ export interface RealtimeOptions {
 }
 
 /** Why a connection ended, as the close log line names it. */
-export type RealtimeEndCause = 'expiry' | 'signOut' | 'idle' | 'limit' | 'upstream' | 'browser' | 'shutdown';
+export type RealtimeEndCause = 'expiry' | 'signOut' | 'signIn' | 'idle' | 'limit' | 'upstream' | 'browser' | 'shutdown';
 
 /** What the gate admitted: the upstream handshake and the callbacks a relay calls. Built by the gate only. */
 export interface RealtimeAdmission {
@@ -125,8 +126,7 @@ export interface Realtime {
 
 export { realtimeSinkKey, realtimeSinkVersion } from './internal/realtime-sink.ts';
 
-/** The close reason the Workers relay sends with 1008 when the browser signed out; the client helper stops on it. */
-export const realtimeSignedOutReason = 'Bff.SignedOut';
+export { realtimeSessionChangedReason, realtimeSignedOutReason } from './internal/realtime-relay.ts';
 
 /** The decided defaults (RT 5.5, decision 3). */
 export const realtimeDefaults = Object.freeze({
@@ -150,36 +150,6 @@ const minIdleMs = 30_000;
 function positive(value: unknown, name: string, minimum = 1): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < minimum) throw new TypeError(`realtime ${name} must be a whole number of at least ${minimum}.`);
   return value;
-}
-
-/** Counters for the three connection caps; a reservation is released exactly once. */
-export function createRealtimeLimiter(limits: { perContext: number; perClientIp: number; perProcess: number }) {
-  const contexts = new Map<string, number>();
-  const addresses = new Map<string, number>();
-  let total = 0;
-  const bump = (map: Map<string, number>, key: string, by: number) => {
-    const next = (map.get(key) ?? 0) + by;
-    if (next > 0) map.set(key, next);
-    else map.delete(key);
-  };
-  return {
-    /** A release function, or undefined when a cap is reached. */
-    reserve(context: string, address: string): (() => void) | undefined {
-      if (total >= limits.perProcess || (contexts.get(context) ?? 0) >= limits.perContext || (addresses.get(address) ?? 0) >= limits.perClientIp) return undefined;
-      total++;
-      bump(contexts, context, 1);
-      bump(addresses, address, 1);
-      let released = false;
-      return () => {
-        if (released) return;
-        released = true;
-        total--;
-        bump(contexts, context, -1);
-        bump(addresses, address, -1);
-      };
-    },
-    counts: () => ({ total, contexts: contexts.size, addresses: addresses.size }),
-  };
 }
 
 // The refusals of upstream answers (gate step 9): never the backend's own body or headers.
@@ -206,111 +176,6 @@ function cookieless(event: RequestEvent): RequestEvent {
   };
   const cookies = Object.create(event.cookies, { set: { value: refuse }, delete: { value: refuse } }) as RequestEvent['cookies'];
   return { ...event, cookies } as RequestEvent;
-}
-
-interface WorkersSocket {
-  readonly readyState: number;
-  accept(): void;
-  send(data: string | ArrayBuffer | ArrayBufferView): void;
-  close(code?: number, reason?: string): void;
-  addEventListener(type: 'message', listener: (event: { data: unknown }) => void): void;
-  addEventListener(type: 'close', listener: (event: { code: number; reason: string }) => void): void;
-  addEventListener(type: 'error', listener: () => void): void;
-}
-
-const open = 1;
-
-// An upstream socket the relay will not use: accepted, so it can be closed, then closed.
-function discard(socket: WorkersSocket | null | undefined) {
-  if (!socket) return;
-  try {
-    socket.accept();
-    socket.close(1001, 'Bff.ConnectionEnded');
-  } catch {
-    // Already closed.
-  }
-}
-const encoder = new TextEncoder();
-const sizeOf = (data: unknown) => (typeof data === 'string' ? encoder.encode(data).byteLength : data instanceof ArrayBuffer ? data.byteLength : ArrayBuffer.isView(data) ? data.byteLength : 0);
-
-// Codes a close frame may carry from an endpoint (RFC 6455 7.4): 1005, 1006 and 1015 are reserved.
-function sendableCode(code: number): number {
-  return code === 1000 || (code >= 1001 && code <= 1014 && code !== 1005 && code !== 1006) || (code >= 3000 && code <= 4999) ? code : 1000;
-}
-
-/** How often a Workers relay checks, in its own request context, for a sign-out or its close time. */
-const workersCheckMs = 1_000;
-
-/**
- * The Workers relay: accepts the upstream socket, pairs it with a new one for the browser and relays messages both
- * ways with a size cap. Every send and close is guarded by the socket state: a message that arrives after the other
- * side closed is dropped. Workers allow I/O on a socket only from the request that opened it, so a sign-out (which
- * arrives in another request) only marks the connection; the relay closes it at its next check or message.
- */
-export function relayWorkersSockets(upstream: WorkersSocket, browser: WorkersSocket, admission: Pick<RealtimeAdmission, 'closeAt' | 'opened' | 'ended'>, messageBytes: number): void {
-  let finished = false;
-  let requested: RealtimeEndCause | undefined;
-  const bytes = { up: 0, down: 0 };
-  const close = (socket: WorkersSocket, code: number, reason: string) => {
-    if (socket.readyState !== open) return;
-    try {
-      socket.close(sendableCode(code), reason);
-    } catch {
-      // Already closing: nothing to send.
-    }
-  };
-  const finish = (cause: RealtimeEndCause) => {
-    finished = true;
-    clearInterval(timer);
-    admission.ended(cause, bytes);
-  };
-  const end = (cause: RealtimeEndCause, code: number, reason: string) => {
-    if (finished) return;
-    close(browser, code, reason);
-    close(upstream, code, reason);
-    finish(cause);
-  };
-  // Runs in the relay's own context: a requested end, then the close time.
-  const due = () => {
-    if (finished) return true;
-    if (requested !== undefined) {
-      end(requested, 1008, requested === 'signOut' ? realtimeSignedOutReason : 'Bff.ConnectionEnded');
-      return true;
-    }
-    if (Date.now() >= admission.closeAt) {
-      end('expiry', 1001, 'Bff.ConnectionExpired');
-      return true;
-    }
-    return false;
-  };
-  const forward = (from: 'up' | 'down', target: WorkersSocket, data: unknown) => {
-    if (due()) return;
-    const size = sizeOf(data);
-    if (size > messageBytes) return end('limit', 1009, 'Bff.MessageTooBig');
-    bytes[from] += size;
-    if (target.readyState === open) target.send(data as string | ArrayBuffer);
-  };
-  upstream.accept();
-  browser.accept();
-  browser.addEventListener('message', (event) => forward('up', upstream, event.data));
-  upstream.addEventListener('message', (event) => forward('down', browser, event.data));
-  browser.addEventListener('close', (event) => {
-    if (finished) return;
-    close(upstream, event.code, event.reason);
-    finish('browser');
-  });
-  upstream.addEventListener('close', (event) => {
-    if (finished) return;
-    // The backend's own close (an expiry, Tasselli's revocation) reaches the browser with its code and reason.
-    close(browser, event.code, event.reason);
-    finish('upstream');
-  });
-  browser.addEventListener('error', () => end('browser', 1011, ''));
-  upstream.addEventListener('error', () => end('upstream', 1011, ''));
-  const timer = setInterval(due, workersCheckMs);
-  admission.opened((cause) => {
-    requested ??= cause;
-  });
 }
 
 /** Builds the realtime gate, the Workers relay, the prepare handler and the sign-out registry for one `createBff`. */
@@ -360,16 +225,16 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
   const ending = new Set(['signIn', 'signOut', 'revokeAll', 'sessionExpired', 'securityResetFinished']);
   // When each browser last ended its identity, so a handshake admitted before and opened after still ends. Entries
   // older than any handshake can be are dropped.
-  const endedAt = new Map<string, number>();
+  const endedAt = new Map<string, { at: number; cause: RealtimeEndCause }>();
   const endedWindowMs = handshakeTimeoutMs + 30_000;
   listeners.add((_event, context, name) => {
     if (!ending.has(name)) return;
     const id = access.openedId(context);
     if (id === undefined) return;
     const now = Date.now();
-    for (const [key, at] of endedAt) if (at < now - endedWindowMs) endedAt.delete(key);
-    endedAt.set(id, now);
-    endAll(id, 'signOut');
+    for (const [key, entry] of endedAt) if (entry.at < now - endedWindowMs) endedAt.delete(key);
+    endedAt.set(id, { at: now, cause: name === 'signIn' ? 'signIn' : 'signOut' });
+    endAll(id, name === 'signIn' ? 'signIn' : 'signOut');
   });
 
   const log = (traceId: string, line: string) => console.info(`[trace ${traceId}] Realtime ${line}`);
@@ -411,14 +276,12 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
       // Step 6: the context opens read-only and is released before any socket work.
       const view = cookieless(event);
       const { cookie, accessExpiresAt } = await bff.layer.withContext(view, async (context: KitContext<Product>) => {
-        let facts = strategy.inspect(view, context);
+        const facts = strategy.inspect(view, context);
         if (facts.accessExpiresAt === null && !facts.refreshable) throw new AppError('Bff.SignInRequired', 401);
-        if (facts.refreshable && (facts.accessExpiresAt === null || facts.accessExpiresAt - Date.now() < minAccessMs)) {
-          await session.renew!(view, context);
-          facts = strategy.inspect(view, context);
-        }
-        // Without a refresh credential the connection lives until the access credential it has.
-        if (facts.accessExpiresAt === null || facts.accessExpiresAt <= Date.now()) throw new AppError('Bff.SessionExpired', 401);
+        // The gate never refreshes: its answer cannot carry the context cookie, and a grant it could not store would be
+        // lost while the backend already spent the refresh token. The prepare request refreshes first; a lapsed
+        // credential here asks the client to run it (the helper's reconnect does).
+        if (facts.accessExpiresAt === null || facts.accessExpiresAt <= Date.now()) throw new AppError('Bff.RefreshRequired', 401);
         const cookie = new Headers(strategy.requestHeaders(view, context, hubPath)).get('cookie');
         if (!cookie) throw new AppError('Bff.SignInRequired', 401);
         return { cookie, accessExpiresAt: facts.accessExpiresAt };
@@ -476,7 +339,8 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
           ends.add(fn);
           log(traceId, `opened hub=${name}`);
           // A sign-out between the gate's context read and this moment found nothing to end yet.
-          if ((endedAt.get(browserId) ?? 0) >= started) fn('signOut');
+          const last = endedAt.get(browserId);
+          if (last !== undefined && last.at >= started) fn(last.cause);
         },
         ended(cause: RealtimeEndCause, bytes?: { up: number; down: number }) {
           if (ended) return;
@@ -509,7 +373,8 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
       let timer: ReturnType<typeof setTimeout> | undefined;
       const timeout = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new AppError('Bff.BackendUnavailable', 503)), admission.handshakeTimeoutMs)));
       timeout.catch(() => undefined);
-      const fetched = target.fetch(url, { headers: admission.headers });
+      // Never follow a redirect: the handshake carries the BFF secret and the session cookies.
+      const fetched = target.fetch(url, { headers: admission.headers, redirect: 'manual' });
       try {
         answer = await Promise.race([fetched, timeout]);
       } catch (error) {

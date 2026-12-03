@@ -22,7 +22,7 @@ const config = defineBffConfig(
 const prefix = '__Host-tasselli-';
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function setup(answer: 'socket' | 'protocol' | number = 'socket') {
+function setup(answer: 'socket' | 'protocol' | 'redirect' | number = 'socket') {
   const upstreamRequests: Request[] = [];
   const server: Socket[] = [];
   const binding = {
@@ -30,6 +30,7 @@ function setup(answer: 'socket' | 'protocol' | number = 'socket') {
       const request = new Request(input, init);
       if (new URL(request.url).pathname === '/auth/session/browser/logout') return tasselliSessionResponse(null);
       upstreamRequests.push(request);
+      if (answer === 'redirect') return new Response(null, { status: 302, headers: { location: 'https://elsewhere.example/hubs/notices' } });
       if (typeof answer === 'number') return new Response('Kestrel detail', { status: answer, headers: { server: 'Kestrel', 'set-cookie': 'leak=1', location: 'https://api.example/x' } });
       const pair = new Pair();
       pair[1].accept();
@@ -135,4 +136,15 @@ test('a hub 101 that names a subprotocol nobody asked for is refused', async () 
   const response = await realtime.handle({ event: upgrade(id), resolve: () => Promise.resolve(new Response('resolved')) });
   assert.strictEqual(response.status, 502);
   assert.strictEqual(((await response.json()) as { code: string }).code, 'Bff.InvalidBackendResponse');
+});
+
+test('a redirect from the backend is never followed: the handshake carries the BFF secret and the session cookies', async () => {
+  const { bff, realtime, upstreamRequests } = setup('redirect');
+  const id = await signedInBrowser(bff);
+  const response = await realtime.handle({ event: upgrade(id), resolve: () => Promise.resolve(new Response('resolved')) });
+  assert.strictEqual(response.status, 502);
+  assert.strictEqual(((await response.json()) as { code: string }).code, 'Bff.InvalidBackendResponse');
+  assert.isNull(response.headers.get('location'));
+  assert.strictEqual(upstreamRequests.length, 1, 'one request, to the backend only');
+  assert.strictEqual(upstreamRequests[0]!.redirect, 'manual');
 });
