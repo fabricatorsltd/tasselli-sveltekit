@@ -382,7 +382,8 @@ test('two concurrent requests of one browser refresh once', async () => {
   const second = run((context, event) => session.authenticatedUpstream(event, context, '/orders'));
   release();
   const results = await Promise.all([first, second]);
-  assert.deepEqual(results.map((result) => result.data), [{ n: 1 }, { n: 2 }]);
+  // Each call read once after the one refresh; which of them reached the backend first is up to the scheduler.
+  assert.sameDeepMembers(results.map((result) => result.data), [{ n: 1 }, { n: 2 }]);
   assert.deepEqual(calls(), ['POST /auth/session/browser/refresh', 'GET /orders', 'GET /orders']);
 });
 
@@ -1751,11 +1752,15 @@ test('a lost refresh answer with a call waiting for it: the waiting call sends t
     'GET /orders': [tasselliSessionResponse({ n: 1 })],
   });
   await run(async (context) => signedInJar(context, Date.now() - 1));
-  const [first, second] = loads(2).loads.map((load) => layer.withContext(load, (context) => session.authenticatedUpstream(load, context, '/orders')).catch((error: unknown) => error));
+  const answers = loads(2).loads.map((load) => layer.withContext(load, (context) => session.authenticatedUpstream(load, context, '/orders')).catch((error: unknown) => error));
   await gate.arrived;
   gate.release();
-  assert.strictEqual(((await first) as AppError).code, 'Bff.BackendUnavailable');
-  assert.deepEqual(((await second) as { data: unknown }).data, { n: 1 });
+  // Whichever call opened first sends the refresh whose answer is lost; the other one sends it again and reads.
+  const settled = await Promise.all(answers);
+  const lostCall = settled.find((answer) => answer instanceof AppError) as AppError | undefined;
+  const readCall = settled.find((answer) => !(answer instanceof AppError)) as { data: unknown } | undefined;
+  assert.strictEqual(lostCall?.code, 'Bff.BackendUnavailable', 'the call whose refresh answer was lost');
+  assert.deepEqual(readCall?.data, { n: 1 }, 'the other call');
   assert.deepEqual(calls(), ['POST /auth/session/browser/refresh', 'POST /auth/session/browser/refresh', 'GET /orders']);
   const [lost, resent] = await Promise.all(requests.slice(0, 2).map((request) => request.json() as Promise<{ requestId: string }>));
   assert.strictEqual(resent!.requestId, lost!.requestId);
