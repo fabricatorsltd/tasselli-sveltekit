@@ -2,8 +2,9 @@
 
 Runtime-neutral server core for SvelteKit BFF products on Tasselli: configuration, trace, transport, identity
 providers, request input, server hooks, the sealed context, sessions, CSRF, step-up, the login and security
-ceremonies, emailed links, honeypot reporting and test helpers. Every subpath is Workers-safe except `/config/node` and
-`/context/file-store`, which are Node-only.
+ceremonies, emailed links, honeypot reporting, realtime hubs, the notification inbox and test helpers. Every subpath is
+Workers-safe except `/config/node`, `/context/file-store` and `/node-server`, which are Node-only, and
+`/context/durable-object` and `/unsubscribe-worker`, which are Workers-only.
 
 Requirements: Node 22.17 or later, `svelte` 5.57.3 or later, `@sveltejs/kit` 3.2.0 or later. ESM only; import by
 subpath. All Kit packages share one version; pin it exactly. The backend side of these flows is described in the
@@ -157,3 +158,28 @@ when another process changes the session.
   (`Referrer-Policy: no-referrer`, `Cache-Control: private, no-store`, `X-Robots-Tag: noindex`), `buildLink(settings,
   path, token)` for the absolute link a mail carries (token in the fragment), and `tasselliLinkToken` for the token's
   shape.
+
+## `/realtime` (Workers-safe) and `/node-server` (Node-only)
+
+- `createRealtime(bff, { hubs })`: a SignalR hub mapped with Tasselli 0.32's `MapTasselliRealtime` reaches the browser
+  at `wss://<app>/realtime/<hub>`, WebSockets only. `realtime.handle` goes first in `sequence(...)`, before
+  `createHandle`: it checks each upgrade (exact `Origin`, the context cookie, the per-browser, per-address and
+  per-process caps), opens the hub handshake with the sealed session and relays on Workers. `realtime.prepare` is the
+  POST the client helper sends before every connect. A sign-out, expiry or sign-in through the BFF ends the browser's
+  connections. A Worker that relays needs the `no_web_socket_compression` compatibility flag.
+- `startNodeServer({ build, realtime: { tls } })`: the Node entry around adapter-node's build (`node server.js`
+  instead of `node build/index.js`) that serves the upgrades; `realtime: false` starts a build without a hub.
+  `nodeHubConnector({ tls })` is the upstream of the notification stream on Node. `unsubscribe: { config }` adds the
+  one-click unsubscribe forwarder.
+
+## `/notifications` (Workers-safe) and `/unsubscribe-worker` (Workers-only)
+
+- `createNotifications(bff, { scope, links, stream })`: one route handler per inbox route of Tasselli 0.32's
+  `MapTasselliNotifications` (`list`, `unread`, `scopes`, `read`, `readAll`, `preferences`, `setPreference`,
+  `setDigest`), through the sealed session. `scope(event, context)` names the scope of each request (null answers
+  404), writes need the CSRF token and a link that is not local or allowlisted reaches the browser as null. Pass
+  `notificationRoutes()` in `createBff({ routes })`. `stream: { enabled: true }` adds `stream`, a server-sent event
+  fallback of the notification hub.
+- `createUnsubscribeWorker({ config })`: the one-click unsubscribe forwarder for notification mails as a Worker
+  module, outside SvelteKit, whose origin check refuses a mailbox provider's form POST. It forwards only the token and
+  the form body, with the BFF secret and the client address.

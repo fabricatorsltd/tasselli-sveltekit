@@ -220,6 +220,6 @@ out, and neither does the screen.
 - Node fixture (`npm run fixture:node`): a real SvelteKit build; without JavaScript the request and code forms post to
   the page's actions, a cross-site post is refused, a wrong code keeps the step, a separator-typed code confirms and a
   resubmitted form replays.
-- Contract against Tasselli 0.30.0 ([testing](testing.md#the-kits-contract-test)): both formats with and
+- Contract against Tasselli 0.32.0 and 0.30.0 ([testing](testing.md#the-kits-contract-test)): both formats with and
   without separator, wrong code, exhausted attempts, resend, expiry, replay, a missing or foreign CSRF token, a
   restricted session, a request without an address and Link mode.

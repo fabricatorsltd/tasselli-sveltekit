@@ -519,7 +519,7 @@ ceremonyTable({
 - Each runtime provider still needs a registry entry with its authorization hosts (`defineProvider`) and its id in
   the configured `providers`.
 - The host side is Tasselli 0.30's `AddTasselliIdentityExternalLogin` with `UseTasselliExternalLoginCallbacks`
-  (`fabricators.tasselli.runtimeLogin`). The contract suite runs it against a 0.30 host with two runtime providers, by
+  (`fabricators.tasselli.runtimeLogin`). The contract suite runs it against a 0.32 and a 0.30 host with two runtime providers, by
   query and by form_post: the begin cookies stay with the flow, both finish through `/login/oidc/complete`, a callback
   by the other method or over the host's form limits records the host's `Authentication.ExternalRejected` as
   `flowError` and keeps the flow, and a link and a reauthentication report their own outcome.
@@ -568,7 +568,7 @@ authority records its completion (for example against the `ActionBinding` it put
 action checks that record server-side. If the authority opens an elevation window instead, the next state read shows it
 (`identity.session.elevation`), and `stepUpWrite` uses it.
 
-The contract suite runs both flows against a Tasselli 0.30 and a 0.29 host with a synthetic OpenID provider: a Google-profile
+The contract suite runs both flows against Tasselli 0.32, 0.30 and 0.29 hosts with a synthetic OpenID provider: a Google-profile
 provider and a single-tenant Microsoft-profile provider (a tenant Guid, so Tasselli's multi-tenant issuer rules do not
 apply). Real provider registrations are not part of the Kit's tests.
 
@@ -623,7 +623,7 @@ the callback, an entry that needs the continuation answers 409 `Bff.FlowExpired`
 any OIDC flow. Product routing, domain admission (who may register, which domains are admitted) and the meaning of
 each status stay in the product's routes and pages.
 
-The contract suite runs the bridge against stand-in product routes on the Tasselli 0.30 and 0.29 hosts, with the Google- and
+The contract suite runs the bridge against stand-in product routes on the Tasselli 0.32, 0.30 and 0.29 hosts, with the Google- and
 Microsoft-profile synthetic providers: a linked person signs in through prepare, begin, callback and resume; an
 unlinked one gets `registration-required`, registers and signs in with the mailed code; a browser-supplied
 continuation is refused as an unknown field; another browser has no flow.

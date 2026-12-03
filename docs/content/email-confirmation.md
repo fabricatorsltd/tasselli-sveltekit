@@ -276,7 +276,7 @@ refused. The `footer` can offer to sign in there.
 - Browser: `fixtures/ui-site/tests/confirm-email.spec.ts` drives the component and the real presentation client in
   Chromium (no request on load, no token in the address, CSRF and request id on the POST, no Referer, a reload and a
   back and forward through history that send nothing and keep the token out of every address).
-- Contract: `npm run test:contract` runs the flow against a real Tasselli host (0.30.0, and 0.29.1) with a product route like the one
+- Contract: `npm run test:contract` runs the flow against a real Tasselli host (0.32.0, 0.30.0 and 0.29.1) with a product route like the one
   above and a synthetic in-memory outbox: a scanner GET consumes nothing, a valid link confirms once, a lost answer is
   replayed without a second confirmation, a resent link is void after the confirmation, and an expired, a replayed, a
   tampered, a malformed and a non-canonical link are refused with the same answer

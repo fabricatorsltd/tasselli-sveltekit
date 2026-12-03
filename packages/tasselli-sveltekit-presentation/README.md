@@ -88,3 +88,18 @@ request id reused across retries of the same write), and failures throw `AppRequ
 Owner-scoped client state: `LifecycleLease` (stale work after a newer start or an unmount), `createScopedCache` (an
 in-memory stale-while-revalidate cache for one signed-in owner and scope, cleared on an owner change, a read that outlived its owner rejecting with `OwnerChangedError`, invalidated per
 scope prefix) and `reconcileLostSave` (settles a save whose answer was lost from a fresh revisioned read).
+
+## `/realtime-client`
+
+`realtimeConnectionOptions(hub, { prepare, onSignedOut, onReconnected })` returns the `withUrl` options of
+`@microsoft/signalr` (a dependency of the product) for a hub served through the BFF's `/realtime`: WebSockets, no
+negotiate, an empty token, and `attach(connection)`. It sends the prepare request before every connect, one tab at a
+time, stops on a sign-out or a revocation close and restarts on a growing, jittered wait. `client.prepareRealtime(body)`
+from `/client` is the `prepare` to pass:
+
+```ts
+const options = realtimeConnectionOptions('notices', { prepare: (body) => client.prepareRealtime(body) });
+const connection = new HubConnectionBuilder().withUrl(options.url, options).build();
+options.attach(connection);
+await connection.start();
+```

@@ -174,7 +174,8 @@ export const GET = notifications.stream;
 | `limits` | 6, 30, 5000 | Open streams per browser context (`perContext`), per client address (`perClientIp`) and per process or isolate (`perProcess`). At the per-context cap a new stream that passed every check and watches takes the place of the browser's oldest, which ends (`retry` only), at most once per browser per minute; otherwise, and at the other two caps, the new stream gets a `retry` |
 
 The stream is an ordinary streaming answer: on Node it runs under plain `node build/index.js` as well as under
-`startNodeServer`, and needs no upgrade listener. On Workers the isolate stays alive for as long as a stream is open.
+`startNodeServer`, and needs no upgrade listener. On Workers the isolate stays alive for as long as a stream is open
+(not verified for 0.4.0: whether Cloudflare bills the Worker's duration for the stream's life).
 Rate-limit the stream path in front of the app on both runtimes: an edge rate limiting rule on Workers, as for the
 realtime prefix, and the reverse proxy on Node. On Node behind a reverse proxy, set adapter-node's `ADDRESS_HEADER`
 (and `XFF_DEPTH`): without them every stream comes from the proxy's address, and `perClientIp` (30) caps the whole
@@ -184,6 +185,10 @@ A cap slot is released when the stream ends, including when the browser leaves a
 slot whose release never runs (a request the runtime dropped without telling the stream) frees itself after
 admission time, the longest stream life and a minute; at the per-browser cap the browser's oldest stream gives way to
 a new one that watches, once a minute, so such a slot cannot lock a browser out. A refused request ends no stream.
+On Workers the edge notices a browser that left (a dropped HTTP/1.1 connection, an HTTP/2 stream reset) only at the
+stream's next write, so the slot is released within about 40 seconds (the heartbeat runs every 25), not at once;
+checked on `workers.dev` for 0.4.0. Local workerd never reports the drop, so a local run frees such a slot only by its
+expiry or by the oldest stream giving way.
 
 Each stream opens its own hub connection: the BFF runs SignalR's JSON hub protocol (handshake, `Watch(scope)` with an
 invocation id and its completion, pings every 15 seconds so the hub keeps the connection past its 30-second client
@@ -317,8 +322,8 @@ the service binding `BACKEND_BINDING` names, or at the backend origin. The clien
 are those of the Node wrapper, and `bindings(env)` returns where the binding is found (the Worker's `env` by default).
 
 A `*.workers.dev` host carries no routes: an app served only on `workers.dev` gives the unsubscribe Worker its own
-host, and Tasselli's `PublicUnsubscribeOrigin` names it. Not verified for 0.4.0: the route on a custom domain (only
-local workerd runs exercised the Worker).
+host, and Tasselli's `PublicUnsubscribeOrigin` names it. The Worker was checked for 0.4.0 on its own `workers.dev`
+host. Not verified for 0.4.0: the route on a custom domain.
 
 ### Behind a proxy
 

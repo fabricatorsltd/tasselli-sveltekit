@@ -152,10 +152,11 @@ the product's preferences page, where `NotificationPreferences` shows the settin
 
 - Proven in Chromium only (`npm run test:ui`): the popover's place, Tab into it, Escape, a press outside, the polite
   count and a 320 pixel screen. No screen reader has been run.
-- `signalrLive` and `eventSourceLive` are tested with a fake hub connection and a fake `EventSource`. Not verified for
-  0.4.0: the relay against Tasselli's notification hub and the stream route, which arrives with the notification stream.
-- The notice method `inbox` is the name the notification hub channel on Tasselli's side sends, not yet in a
-  released Tasselli build; a host with its own channel passes `method`.
+- `signalrLive` and `eventSourceLive` are tested with a fake hub connection and a fake `EventSource`, and the contract
+  test runs the feed with `eventSourceLive` over the notification stream against a Tasselli 0.32 host. Not verified for
+  0.4.0: `signalrLive` through the realtime relay against Tasselli's notification hub.
+- The notice method `inbox` is the name Tasselli 0.32's notification hub channel sends; a host with its own channel
+  passes `method`.
 - On a 320 pixel screen the settings table fits, but a long email choice is cut inside its select.
 
 ## Catalog keys
