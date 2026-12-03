@@ -171,11 +171,19 @@ export const GET = notifications.stream;
 | `enabled` | `false` | Off, `stream` answers 404 `Bff.RouteRejected` |
 | `hub` | `/hubs/notifications` | The backend path of `MapTasselliNotificationHub` |
 | `connect` | the send port | Opens the upstream hub WebSocket. On Workers the default is an `Upgrade` fetch through the send port (the backend origin or the service binding). Node's `fetch` cannot upgrade: pass `nodeHubConnector()` from `/node-server`, which reaches the configured backend origin; without it the stream answers 503 `Bff.InvalidConfiguration` |
-| `limits` | 6, 30, 5000 | Open streams per browser context (`perContext`), per client address (`perClientIp`) and per process or isolate (`perProcess`) |
+| `limits` | 6, 30, 5000 | Open streams per browser context (`perContext`), per client address (`perClientIp`) and per process or isolate (`perProcess`). At the per-context cap the browser's oldest stream ends (`retry` only) and gives its place to the new one; at the other two the new stream gets a `retry` |
 
 The stream is an ordinary streaming answer: on Node it runs under plain `node build/index.js` as well as under
-`startNodeServer`, and needs no upgrade listener. On Workers the isolate stays alive for as long as a stream is open;
-add an edge rate limiting rule on the stream path, as for the realtime prefix.
+`startNodeServer`, and needs no upgrade listener. On Workers the isolate stays alive for as long as a stream is open.
+Rate-limit the stream path in front of the app on both runtimes: an edge rate limiting rule on Workers, as for the
+realtime prefix, and the reverse proxy on Node. On Node behind a reverse proxy, set adapter-node's `ADDRESS_HEADER`
+(and `XFF_DEPTH`): without them every stream comes from the proxy's address, and `perClientIp` (30) caps the whole
+site.
+
+A cap slot is released when the stream ends, including when the browser leaves and the runtime cancels the body. A
+slot whose release never runs (a request the runtime dropped without telling the stream) frees itself after
+admission time, the longest stream life and a minute; at the per-browser cap the browser's oldest stream gives way at
+once, so such a slot cannot lock a browser out.
 
 Each stream opens its own hub connection: the BFF runs SignalR's JSON hub protocol (handshake, `Watch(scope)` with an
 invocation id and its completion, pings every 15 seconds so the hub keeps the connection past its 30-second client
@@ -190,7 +198,7 @@ since `EventSource` gives up for good on any other status or content type. The b
 | Line | Meaning |
 | --- | --- |
 | `retry: <3000 to 10000>` | The first line of an open stream, and the whole body of a refusal that may pass later: `EventSource` reconnects after that many milliseconds and the route checks everything again |
-| `event: inbox` with `data: {}` | The inbox of the scope changed: read the count (and the list, when shown) again. The notice's value never reaches the browser |
+| `event: inbox` with `data: {}` | The inbox of the scope changed: read the count (and the list, when shown) again. The notice's value never reaches the browser; a reader that falls behind gets one event for all the notices it missed |
 | `event: denied` with `data: {}` | Stop: the person has no session, the session ended, or the scope is not theirs. Close the `EventSource` and open it again only after a new sign-in or a page focus |
 | `:` (a comment) | Heartbeat, every 25 seconds |
 
@@ -201,11 +209,12 @@ on `open` misses no notice. A stream that ends without `event: denied` is reconn
 | Situation | Answer |
 | --- | --- |
 | Not a GET | 404 `Bff.RouteRejected` (JSON) |
-| `Origin` present and not the public origin, or `Sec-Fetch-Site: cross-site` | 403 `Bff.CsrfRejected` (JSON) |
+| `Origin` present and not the public origin, `Sec-Fetch-Site: cross-site`, `Sec-Fetch-Mode` present and not `cors`, or `Sec-Fetch-Dest` present and not `empty` (an `EventSource` sends `cors` and `empty`) | 403 `Bff.CsrfRejected` (JSON) |
 | No context cookie, no session, a refused renewal, a scope the callback refuses | `event: denied`, no hub connection |
 | Hub handshake answering 401, 403 or 404, or `Watch` failing with `Notifications.Denied` | `event: denied` |
 | A cap, a version race (409), the hub answering 429 or 5xx or not at all, `Watch` failing with `Notifications.Unavailable` or anything else | `retry` only |
-| The hub closing or sending a close message, 45 seconds without a message from the hub, a message above 64 KiB | the open stream ends, `retry` only |
+| The hub closing or sending a close message, 45 seconds without a message from the hub, a message above 64 KiB, a newer stream of the browser at its cap | the open stream ends, `retry` only |
+| A close message from the hub naming `Notifications.Denied` | the open stream ends with `event: denied` |
 | A sign-out, revocation or expiry through the BFF | the open stream ends with `event: denied` (within two seconds) |
 | A sign-in on the same browser | the open stream ends, `retry` only |
 
@@ -213,14 +222,15 @@ on `open` misses no notice. A stream that ends without `event: denied` is reconn
 
 The context is opened only for the checks: an access credential with less than 90 seconds left is renewed there,
 before the first byte, and no refresh ever happens inside a stream. A stream ends 30 seconds before the access
-credential expires, less 0 to 30 seconds of jitter, and lives between 30 seconds and 5 minutes; the reconnect renews.
+credential expires, less 0 to 30 seconds of jitter, and lives between 30 seconds and 5 minutes, never past the access
+credential's expiry plus 5 seconds (a session that cannot renew); the reconnect renews.
 
 With Tasselli 0.32 a session revoked on the backend (a sign-out elsewhere, a password reset, a staff invalidation)
 has its hub connections closed at once; the stream then ends with `retry` only, and the reconnect gets a refused
 renewal or a 401 handshake, which answers `event: denied`.
 
 Each stream writes `Notification stream opened` and `Notification stream closed cause=<cause> durationMs=<ms>`
-(causes `expiry`, `idle`, `upstream`, `signOut`, `browser`) with the trace id, and never the scope, the context id or a
+(causes `expiry`, `idle`, `upstream`, `signOut`, `limit`, `browser`) with the trace id, and never the scope, the context id or a
 cookie.
 
 ## One-click unsubscribe
