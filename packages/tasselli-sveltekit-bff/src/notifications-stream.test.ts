@@ -297,12 +297,19 @@ test('an access credential below 90 seconds is renewed before the first byte; a 
   assert.strictEqual(refused.requests.length, 0);
 });
 
-test('at the per-browser cap the oldest stream of the browser gives its place; the other caps answer a retry', async () => {
+test('at the per-browser cap a new stream that watches takes the place of the oldest, once a minute; a refused one ends nothing', async () => {
   const first = standIn();
+  const refusedWatch = standIn(() => ({ error: 'HubException: Notifications.Denied' }));
   const second = standIn();
-  const { bff, notifications } = setup([first, second, standIn()], { limits: { perContext: 1, perClientIp: 2 } });
+  const { bff, notifications, requests } = setup([first, refusedWatch, second, standIn()], { limits: { perContext: 1 } });
   const id = await browser(bff);
   const old = await notifications.stream(streamEvent(id));
+
+  // A request the hub refuses, at the cap: denied, and the open stream lives on.
+  assert.strictEqual(await (await notifications.stream(streamEvent(id))).text(), 'event: denied\ndata: {}\n\n');
+  assert.ok(!first.closed(), 'a refused request ends no stream');
+
+  // A request that watches takes the place: the oldest ends with a retry only.
   const replacing = await notifications.stream(streamEvent(id));
   const kept = await read(replacing, (text) => text.startsWith('retry:'));
   assert.ok(!kept.ended, 'the new stream is admitted');
@@ -311,16 +318,37 @@ test('at the per-browser cap the oldest stream of the browser gives its place; t
   assert.match(evicted.text, /^retry: \d+\n\n$/);
   assert.ok(first.closed());
 
-  // Another browser on the same address: the address cap (2) holds the one open stream and this one.
-  const other = await browser(bff);
-  const third = await notifications.stream(streamEvent(other));
-  const thirdBody = await read(third, (text) => text.startsWith('retry:'));
-  assert.ok(!thirdBody.ended);
-  const refused = await notifications.stream(streamEvent(await browser(bff)));
-  assert.match(await refused.text(), /^retry: \d+\n\n$/, 'a third browser on the address gets a retry only');
+  // Within the minute the browser gets a retry instead, before any hub work.
+  const connects = requests.length;
+  assert.match(await (await notifications.stream(streamEvent(id))).text(), /^retry: \d+\n\n$/);
+  assert.strictEqual(requests.length, connects, 'no hub connection');
+  assert.ok(!second.closed(), 'the stream that took the place stays');
   await kept.cancel();
-  await thirdBody.cancel();
 }, 15_000);
+
+test('the address and process caps answer a retry and evict nothing', async () => {
+  for (const limits of [{ perContext: 1, perClientIp: 1 }, { perContext: 1, perProcess: 1 }]) {
+    const first = standIn();
+    const { bff, notifications, requests } = setup([first, standIn()], { limits });
+    const id = await browser(bff);
+    const open = await read(await notifications.stream(streamEvent(id)), (text) => text.startsWith('retry:'));
+    assert.match(await (await notifications.stream(streamEvent(id))).text(), /^retry: \d+\n\n$/, JSON.stringify(limits));
+    assert.strictEqual(requests.length, 1, 'no second hub connection');
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    assert.ok(!first.closed(), `the open stream stays (${JSON.stringify(limits)})`);
+    await open.cancel();
+  }
+}, 15_000);
+
+test('the limiter names the cap that blocks: the process, then the address, then the context', () => {
+  const limiter = createRealtimeLimiter({ perContext: 1, perClientIp: 2, perProcess: 3 });
+  assert.ok('release' in limiter.take('a', 'x'));
+  assert.deepEqual(limiter.take('a', 'y'), { blocked: 'perContext' });
+  assert.ok('release' in limiter.take('b', 'x'));
+  assert.deepEqual(limiter.take('c', 'x'), { blocked: 'perClientIp' });
+  assert.ok('release' in limiter.take('c', 'y'));
+  assert.deepEqual(limiter.take('d', 'z'), { blocked: 'perProcess' });
+});
 
 test('without a connector a runtime without WebSocketPair answers 503 instead of a fetch that cannot upgrade', async () => {
   if (typeof (globalThis as { WebSocketPair?: unknown }).WebSocketPair === 'function') return;

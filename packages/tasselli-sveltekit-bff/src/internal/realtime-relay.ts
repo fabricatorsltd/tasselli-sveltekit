@@ -23,32 +23,44 @@ export function createRealtimeLimiter(limits: { perContext: number; perClientIp:
     if (next > 0) map.set(key, next);
     else map.delete(key);
   };
+  /** A release function, or the cap that is reached (per process first, then per client address, then per context). */
+  function take(context: string, address: string): { release: () => void } | { blocked: 'perProcess' | 'perClientIp' | 'perContext' } {
+    if (options.expireMs !== undefined) {
+      const oldest = Date.now() - options.expireMs;
+      // Held in the order they were taken: the first one still young ends the sweep.
+      for (const entry of held) {
+        if (entry.at >= oldest) break;
+        entry.release();
+      }
+    }
+    if (total >= limits.perProcess) return { blocked: 'perProcess' };
+    if ((addresses.get(address) ?? 0) >= limits.perClientIp) return { blocked: 'perClientIp' };
+    if ((contexts.get(context) ?? 0) >= limits.perContext) return { blocked: 'perContext' };
+    total++;
+    bump(contexts, context, 1);
+    bump(addresses, address, 1);
+    let released = false;
+    const entry = {
+      at: Date.now(),
+      release: () => {
+        if (released) return;
+        released = true;
+        held.delete(entry);
+        total--;
+        bump(contexts, context, -1);
+        bump(addresses, address, -1);
+      },
+    };
+    if (options.expireMs !== undefined) held.add(entry);
+    return { release: entry.release };
+  }
   return {
     /** A release function, or undefined when a cap is reached. */
     reserve(context: string, address: string): (() => void) | undefined {
-      if (options.expireMs !== undefined) {
-        const oldest = Date.now() - options.expireMs;
-        for (const entry of held) if (entry.at < oldest) entry.release();
-      }
-      if (total >= limits.perProcess || (contexts.get(context) ?? 0) >= limits.perContext || (addresses.get(address) ?? 0) >= limits.perClientIp) return undefined;
-      total++;
-      bump(contexts, context, 1);
-      bump(addresses, address, 1);
-      let released = false;
-      const entry = {
-        at: Date.now(),
-        release: () => {
-          if (released) return;
-          released = true;
-          held.delete(entry);
-          total--;
-          bump(contexts, context, -1);
-          bump(addresses, address, -1);
-        },
-      };
-      if (options.expireMs !== undefined) held.add(entry);
-      return entry.release;
+      const taken = take(context, address);
+      return 'release' in taken ? taken.release : undefined;
     },
+    take,
     counts: () => ({ total, contexts: contexts.size, addresses: addresses.size }),
   };
 }

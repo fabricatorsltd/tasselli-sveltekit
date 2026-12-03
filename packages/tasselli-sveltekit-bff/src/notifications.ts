@@ -517,10 +517,17 @@ function notificationStream<Product, State>(
   // Browser id -> the end requests of its open streams. A request only marks the stream: on Workers a stream's I/O
   // belongs to the request that opened it, so its own timer ends it.
   const registry = new Map<string, Set<(outcome: Exclude<HubOutcome, 'watching'>) => void>>();
-  // Browser id -> its open streams, oldest first. At the per-browser cap the oldest gives its place to the new one: a
-  // stream whose browser left without the runtime telling the stream (seen in local workerd) cannot lock the browser
-  // out, and over HTTP/1.1 a browser holds at most six connections to the origin anyway.
+  // Browser id -> its open streams, oldest first. At the per-browser cap the oldest gives its place to a new one that
+  // passed every check and watches, at most once per browser per minute: a stream whose browser left without the
+  // runtime telling the stream (seen in local workerd) cannot lock the browser out, a refused request never ends a live
+  // stream, and a browser with more tabs than the cap does not cycle them.
   const streams = new Map<string, Array<{ evict: () => void }>>();
+  const evictedAt = new Map<string, number>();
+  const evictionWindowMs = 60_000;
+  const mayEvict = (id: string, now: number) => {
+    for (const [key, at] of evictedAt) if (at <= now - evictionWindowMs) evictedAt.delete(key);
+    return !evictedAt.has(id) && (streams.get(id)?.length ?? 0) > 0;
+  };
   const endedAt = new Map<string, { at: number; outcome: Exclude<HubOutcome, 'watching'> }>();
   const ending = new Set(['signIn', 'signOut', 'revokeAll', 'sessionExpired', 'securityResetFinished']);
   listeners.add((_event, context, name) => {
@@ -604,14 +611,12 @@ function notificationStream<Product, State>(
     // No context cookie: no context work at all, and nothing to watch.
     const browserId = settings.store ? event.cookies.get(settings.store.contextCookie) : undefined;
     if (!browserId || !browserIdPattern.test(browserId)) return verdictStream('denied', traceId);
-    let release = limiter.reserve(browserId, event.getClientAddress());
-    const oldest = streams.get(browserId)?.[0];
-    if (!release && oldest) {
-      oldest.evict();
-      release = limiter.reserve(browserId, event.getClientAddress());
-    }
-    if (!release) return verdictStream('retry', traceId);
-    const reservation = release;
+    const address = event.getClientAddress();
+    const taken = limiter.take(browserId, address);
+    // Only the per-browser cap can be lifted, by the eviction once this request watches; the others answer a retry.
+    if (!('release' in taken) && (taken.blocked !== 'perContext' || !mayEvict(browserId, Date.now()))) return verdictStream('retry', traceId);
+    let release: () => void = 'release' in taken ? taken.release : () => undefined;
+    let holding = 'release' in taken;
     const started = Date.now();
     let client: ReturnType<typeof hubClient> | undefined;
     try {
@@ -701,6 +706,24 @@ function notificationStream<Product, State>(
         log(traceId, `refused watch outcome=${outcome}`);
         return verdictStream(outcome, traceId);
       }
+      if (!holding) {
+        // Admitted in full at the per-browser cap: the browser's oldest stream gives way, if no other did this minute.
+        const oldest = streams.get(browserId)?.[0];
+        const now = Date.now();
+        if (oldest && mayEvict(browserId, now)) {
+          evictedAt.set(browserId, now);
+          oldest.evict();
+        }
+        const retaken = limiter.take(browserId, address);
+        if (!('release' in retaken)) {
+          client.close();
+          log(traceId, `refused cap=${retaken.blocked}`);
+          return verdictStream('retry', traceId);
+        }
+        release = retaken.release;
+        holding = true;
+      }
+      const reservation = release;
 
       // Ends 30 s before the access credential, less 0 to 30 s of jitter, within 30 s and 5 minutes.
       const now = Date.now();
@@ -729,10 +752,13 @@ function notificationStream<Product, State>(
       log(traceId, 'opened');
       // Where the runtime reports a browser that left as an aborted request signal, the stream ends then too.
       request.signal?.addEventListener('abort', () => finish('browser', 'browser'), { once: true });
+      if (request.signal?.aborted) finish('browser', 'browser');
 
       const body = new ReadableStream<Uint8Array>({
         start(stream) {
           controller = stream;
+          // The browser left before the body began.
+          if (finished) return stream.close();
           stream.enqueue(encoder.encode(`retry: ${retryDelay()}\n\n`));
           if (inboxPending) {
             inboxPending = false;

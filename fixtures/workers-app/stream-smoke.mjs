@@ -74,19 +74,6 @@ try {
   assert.ok(firstBody.ended, firstBody.text);
   assert.match(firstBody.text, /^retry: \d+\n\nevent: inbox\ndata: \{\}\n\nevent: inbox\ndata: \{\}\n\n$/);
 
-  // Seven streams of one browser opened and dropped in turn are all admitted (the cap is six per context): a browser
-  // leaving releases its place in workerd.
-  // Over a real HTTP connection, which the client closes as a browser does.
-  const base = await miniflare.ready;
-  for (let cycle = 1; cycle <= 7; cycle++) {
-    const leaving = new AbortController();
-    const opened = await fetch(new URL('/api/rt/notifications/stream', base), { headers: { cookie }, signal: leaving.signal });
-    const body = await read(opened, (text) => text.includes('event: inbox'));
-    assert.ok(body.text.includes('event: inbox') && !body.ended, `cycle ${cycle}: ${body.text}`);
-    leaving.abort();
-    await body.reader.cancel().catch(() => undefined);
-  }
-
   // A sign-out in the same isolate ends the next stream as denied, from the stream's own request.
   const second = await request('/api/rt/notifications/stream', { headers: { cookie } });
   const opened = await read(second, (text) => text.includes('event: inbox'));
@@ -108,6 +95,33 @@ try {
 
   const after = await request('/api/rt/notifications/stream', { headers: { cookie } });
   assert.equal(await after.text(), 'event: denied\ndata: {}\n\n', 'the old context id carries no session');
+
+  // A browser of its own for the drop cycles: they leave its places taken.
+  const fresh = await request('/api/rt/state');
+  cookie = fresh.headers.getSetCookie().find((line) => line.startsWith('__Host-app-context=')).split(';')[0];
+  const again = await request('/api/rt/login/password', {
+    method: 'POST',
+    headers: { cookie, origin: 'https://app.example', 'content-type': 'application/json', 'x-app-csrf': (await fresh.json()).csrf, 'x-app-request-id': 'workers-stream-login-0002' },
+    body: JSON.stringify({ login: 'ada@example.com', password: 'correct horse' }),
+  });
+  assert.equal(again.status, 200);
+  cookie = again.headers.getSetCookie().find((line) => line.startsWith('__Host-app-context=')).split(';')[0];
+  // Seven streams of one browser opened and dropped in turn are all admitted (the cap is six per context). Local workerd
+  // never tells the stream that the client left, so the six places stay taken: the seventh is admitted because the
+  // browser's oldest stream gives way, which this checks. Releasing a place on a disconnect is not shown here.
+  // Over a real HTTP connection, which the client closes as a browser does.
+  const base = await miniflare.ready;
+  for (let cycle = 1; cycle <= 7; cycle++) {
+    const leaving = new AbortController();
+    const opened = await fetch(new URL('/api/rt/notifications/stream', base), { headers: { cookie }, signal: leaving.signal });
+    const body = await read(opened, (text) => text.includes('event: inbox'));
+    assert.ok(body.text.includes('event: inbox') && !body.ended, `cycle ${cycle}: ${body.text}`);
+    leaving.abort();
+    await body.reader.cancel().catch(() => undefined);
+  }
+  // The eighth within the minute: the places stay taken and no second stream gives way.
+  const eighth = await read(await request('/api/rt/notifications/stream', { headers: { cookie } }));
+  assert.ok(eighth.ended && /^retry: \d+\n\n$/.test(eighth.text), eighth.text);
 } finally {
   await miniflare.dispose();
 }
