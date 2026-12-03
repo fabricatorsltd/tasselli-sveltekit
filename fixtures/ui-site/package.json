@@ -10,7 +10,7 @@
     "verify": "npm run check && npm run build"
   },
   "dependencies": {
-    "@tasselli/sveltekit-ui": "0.4.0",
-    "@tasselli/sveltekit-presentation": "0.4.0"
+    "@tasselli/sveltekit-ui": "0.4.1",
+    "@tasselli/sveltekit-presentation": "0.4.1"
   }
 }
