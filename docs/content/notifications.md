@@ -75,7 +75,7 @@ or `error`, `createdAt` is the ISO 8601 text the backend wrote, and `link` is ch
 and `weekday` 1 (Monday) to 7 (Sunday). `nextAfter` is the opaque `after` of the next page, null on the last.
 
 Every answer carries `Cache-Control: private, no-store`. Each handler checks its method and answers 404
-`Bff.RouteRejected` for another one.
+`Bff.RouteRejected` for another one; the read handlers also take a HEAD, which SvelteKit hands to the GET export.
 
 ## What the BFF checks
 
@@ -89,7 +89,9 @@ Before any backend call:
   outside `tasselli:` in any letter case; null, undefined or anything else answers 404 `Bff.RouteRejected`;
 - an `id` that is not a lowercase Guid and a `type` that is not a Tasselli type key answer 404 `Bff.RouteRejected`;
 - bodies are JSON (415 `Bff.JsonRequired`), at most 8 KiB (413 `Bff.InputTooLarge`), and hold exactly the members of
-  the route with the values above (400 `Bff.InvalidInput`); the backend receives a body rebuilt from them;
+  the route with the values above (400 `Bff.InvalidInput`); the backend receives a body rebuilt from them. The BFF
+  checks `channel` and `setting` each against its list; whether the pair fits (`daily` for in-app, say) is the
+  backend's check;
 - a repeated `after` or `limit`, a cursor that is not base64url, or a limit outside 1 to 50 answers 400
   `Bff.InvalidInput`.
 
@@ -108,8 +110,9 @@ The backend checks every read again through the product's `IInboxAccess`: a scop
 accept 400 `Notifications.InvalidSetting`. These pass to the browser with their code and `source: "backend"`.
 
 Answers are checked field by field: an id, type, tone, locale, instant, count or setting outside its shape, a title
-above 160 or a text above 1000 characters, or more than 50 items answer 502 `Bff.InvalidBackendResponse` with no
-detail. Members the backend adds are dropped.
+above 160 or a text above 1000 characters, more than 50 items, a scope label above 1000 characters, or more than 1000
+scopes or preference types answer 502 `Bff.InvalidBackendResponse` with no detail. Members the backend adds are
+dropped.
 
 ## Links
 
@@ -118,12 +121,12 @@ A notification link reaches the browser only as:
 - a path starting with a single `/`, with no `//` at its start; or
 - an `https` URL without user name or password whose origin is the public origin or one of `links.allowedOrigins`.
 
-A link with a control, format or white space character or a backslash, a `javascript:` or any other scheme, a
-relative path without the leading slash, another port of the public host and a look-alike host all reach the browser
-as `link: null`; the notification itself stays. Tasselli checks links at publish against its own
-`AllowedLinkOrigins`; the BFF checks again with the public origin from the configuration, never a request header, so
-an origin the backend allows but the product did not list here is dropped. The UI checks once more against
-`location.origin` before it renders a link.
+A link with a control, format or white space character or a backslash, a `javascript:` or any other scheme (an `http`
+URL of the public host included: links are `https` only, as Tasselli requires), a relative path without the leading
+slash, another port of the public host and a look-alike host all reach the browser as `link: null`; the notification
+itself stays. Tasselli checks links at publish against its own `AllowedLinkOrigins`; the BFF checks again with the
+public origin from the configuration, never a request header, so an origin the backend allows but the product did not
+list here is dropped. The UI checks once more against `location.origin` before it renders a link.
 
 ## One-click unsubscribe
 
@@ -136,8 +139,9 @@ token path segment (format-checked: `u1.`, 35 and 43 base64url characters), a `C
 with `Retry-After` when the backend limits the client; a malformed token, another content type, a larger body or an
 unreachable backend get the same 200 and reach nothing. A GET changes nothing: the backend's 303 to the preferences
 page passes when its `Location` is a local path or an `https` URL that does not name the backend, and anything else
-answers 404 (a HEAD is forwarded as a GET). Answers carry `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex`, and
-nothing the forwarder logs holds the path.
+answers 404 (a HEAD is forwarded as a GET). Every answer on the prefix, a refusal or a failure included, carries
+`Cache-Control: no-store`, `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex`, and nothing the forwarder logs
+holds the path.
 
 The backend route (`MapTasselliNotificationUnsubscribe`) arrives with Tasselli's unsubscribe work; until then the
 forwarders are tested against stand-in backends only.
@@ -170,9 +174,10 @@ await startNodeServer({
 
 The client address follows adapter-node's rules: the socket address, or `ADDRESS_HEADER` with `XFF_DEPTH` for
 `X-Forwarded-For`. When the header is missing, or holds fewer addresses than `XFF_DEPTH`, the request is not forwarded
-and answers the uniform 200. Behind a reverse proxy set `ADDRESS_HEADER`: without it every client has the proxy's
-address, and one sender can spend the backend's per-client unsubscribe limit for everybody. `realtime: false` turns the realtime part of the wrapper off; without it the wrapper still
-requires a realtime handle to answer its start-up probe.
+and gets the uniform answer. Behind a reverse proxy set `ADDRESS_HEADER`: without it every client has the proxy's
+address, and one sender can spend the backend's per-client unsubscribe limit for everybody. `realtime: false` turns
+the realtime part of the wrapper off; without it the wrapper still requires a realtime handle to answer its start-up
+probe, and `startNodeServer` is typed with a defined `realtime` answer.
 
 ### Cloudflare Workers
 
