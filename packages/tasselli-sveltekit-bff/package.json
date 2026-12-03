@@ -123,6 +123,11 @@
       "svelte": "./dist/node-server.js",
       "default": "./dist/node-server.js"
     },
+    "./notifications": {
+      "types": "./dist/notifications.d.ts",
+      "svelte": "./dist/notifications.js",
+      "default": "./dist/notifications.js"
+    },
     "./package.json": "./package.json"
   },
   "fabricators": {
@@ -146,7 +151,8 @@
       "./links": "workers-safe",
       "./honeypot": "workers-safe",
       "./realtime": "workers-safe",
-      "./node-server": "node-only"
+      "./node-server": "node-only",
+      "./notifications": "workers-safe"
     },
     "tasselli": {
       "trace": ">=0.29.0 <0.31.0",
@@ -156,7 +162,8 @@
       "emailConfirmation": ">=0.30.0 <0.31.0",
       "detection": ">=0.29.0 <0.31.0",
       "sessionList": ">=0.30.0 <0.31.0",
-      "runtimeLogin": ">=0.30.0 <0.31.0"
+      "runtimeLogin": ">=0.30.0 <0.31.0",
+      "notifications": ">=0.32.0 <0.33.0"
     }
   },
   "scripts": {

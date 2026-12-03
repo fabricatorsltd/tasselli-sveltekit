@@ -139,6 +139,6 @@ export function createBff<Product = null, State = unknown>(options: BffOptions<P
     oidcCallback: ceremonies.oidcCallback,
     cancel: ceremonies.cancel,
   };
-  bffInternals.set(bff, { send: options.send, bindings: options.bindings, headers: Object.freeze({ ...tasselliHeaders, ...options.headers }) });
+  bffInternals.set(bff, { send: options.send, bindings: options.bindings, headers: Object.freeze({ ...tasselliHeaders, ...options.headers }), routes: Object.freeze([...allRoutes, ...session.strategy.routes]) });
   return bff;
 }
