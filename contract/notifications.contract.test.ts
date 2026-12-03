@@ -263,25 +263,29 @@ test.runIf(serves)('the UI feed reads the count and the list of a scope, marks a
   const feed = createNotificationFeed(feedClient(b), { scope: otherScope, page: { visible: () => true, onFocus: () => () => {}, onVisible: () => () => {} } });
   const stop = feed.start();
   await feed.refresh();
-  const unread = feed.current().unread;
-  assert.ok(feed.current().counted && unread >= 0, JSON.stringify(feed.current()));
+  // The other scope holds one seeded notification that no other case reads or marks.
+  assert.deepEqual([feed.current().counted, feed.current().unread, feed.current().capped], [true, 1, false], JSON.stringify(feed.current().error));
   const hide = feed.showList();
   await feed.refresh();
   const state = feed.current();
   assert.equal(state.listed, true, JSON.stringify(state.error));
-  assert.deepEqual(state.items.map((item) => [item.type, item.title]), [['contract.inbox.security', 'Security']]);
-  const security = state.items[0]!;
-  await feed.markRead(security.id);
+  assert.deepEqual(state.items.map((item) => [item.type, item.title, item.read]), [['contract.inbox.security', 'Security', false]]);
+  await feed.markRead(state.items[0]!.id);
   assert.equal(feed.current().items[0]!.read, true);
   assert.equal((await b.read('unread', `/notifications/unread?scope=${encodeURIComponent(otherScope)}`)).body.unread, 0);
-  await feed.markAllRead();
+
+  // The seeded scope: two pages, then read-all by the feed itself, whatever earlier cases marked.
   feed.setScope(scope);
   await feed.refresh();
   assert.equal(feed.current().items.length, 20);
-  assert.ok(feed.current().items.every((item) => item.read), 'read-all of the earlier case');
+  assert.equal(feed.current().more, true);
   await feed.loadMore();
   assert.equal(feed.current().items.length, 25);
   assert.equal(feed.current().more, false);
+  await feed.markAllRead();
+  assert.deepEqual([feed.current().unread, feed.current().items.every((item) => item.read)], [0, true]);
+  assert.deepEqual((await b.read('unread', '/notifications/unread')).body, { unread: 0, capped: false });
+
   feed.setScope('contract:closed');
   await feed.refresh();
   assert.equal((feed.current().error as { code?: string }).code, 'Notifications.NotFound');
