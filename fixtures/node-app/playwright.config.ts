@@ -8,6 +8,9 @@ import { join } from 'node:path';
 // reach it over https through a TLS front (tls-front.mjs) on a second port.
 const port = Number(process.env.FIXTURE_PORT ?? 41741);
 const frontPort = Number(process.env.FIXTURE_FRONT_PORT ?? 41742);
+// The realtime tests: the app runs through startNodeServer (node server.js) with a stand-in hub over TLS.
+const hubPort = Number(process.env.FIXTURE_HUB_PORT ?? 41743);
+const hubControlPort = Number(process.env.FIXTURE_HUB_CONTROL_PORT ?? 41744);
 
 export default defineConfig({
   testDir: 'tests',
@@ -16,7 +19,7 @@ export default defineConfig({
   reporter: [['list']],
   webServer: [
     {
-      command: 'node build/index.js',
+      command: 'node realtime-e2e-server.mjs',
       port,
       reuseExistingServer: false,
       env: {
@@ -29,6 +32,8 @@ export default defineConfig({
         FIXTURE_STATE_DIRECTORY: join(mkdtempSync(join(tmpdir(), 'fixture-node-browser-')), 'contexts'),
         FIXTURE_STATE_KEY: 'k'.repeat(43),
         FIXTURE_SINGLE_NODE: 'true',
+        FIXTURE_HUB_PORT: String(hubPort),
+        FIXTURE_HUB_CONTROL_PORT: String(hubControlPort),
       },
     },
     { command: 'node tls-front.mjs', port: frontPort, reuseExistingServer: false, env: { FRONT_PORT: String(frontPort), FIXTURE_PORT: String(port) } },
@@ -36,13 +41,13 @@ export default defineConfig({
   projects: [
     {
       name: 'http',
-      testIgnore: /sign-in\.spec\.ts/,
+      testIgnore: /(?:sign-in|realtime)\.spec\.ts/,
       use: { baseURL: 'http://app.example', launchOptions: { args: [`--host-resolver-rules=MAP app.example 127.0.0.1:${port}`] } },
     },
     {
       name: 'https',
-      testMatch: /sign-in\.spec\.ts/,
-      use: { baseURL: 'https://app.example', ignoreHTTPSErrors: true, launchOptions: { args: [`--host-resolver-rules=MAP app.example 127.0.0.1:${frontPort}`] } },
+      testMatch: /(?:sign-in|realtime)\.spec\.ts/,
+      use: { baseURL: 'https://app.example', ignoreHTTPSErrors: true, launchOptions: { args: [`--host-resolver-rules=MAP app.example 127.0.0.1:${frontPort}, MAP evil.example 127.0.0.1:${frontPort}`] } },
     },
   ],
 });

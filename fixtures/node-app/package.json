@@ -18,7 +18,8 @@
     "@tasselli/sveltekit-ui": "0.3.3"
   },
   "devDependencies": {
-    "@tasselli/sveltekit-tools": "0.3.3",
-    "@sveltejs/adapter-node": "6.0.2"
+    "@microsoft/signalr": "10.0.11",
+    "@sveltejs/adapter-node": "6.0.2",
+    "@tasselli/sveltekit-tools": "0.3.3"
   }
 }
