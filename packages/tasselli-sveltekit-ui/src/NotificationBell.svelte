@@ -1,6 +1,6 @@
 <script lang="ts">
   import './theme.css';
-  import { onMount, untrack } from 'svelte';
+  import { untrack } from 'svelte';
   import { getUiContext } from './context.js';
   import type { NotificationFeedState } from './notifications.js';
   import Icon from './Icon.svelte';
@@ -19,11 +19,16 @@
   let wrapper = $state<HTMLElement>();
   let button = $state<HTMLButtonElement>();
   let announced = $state('');
-  // The count last announced; the first one is not, a page load is no news.
+  // The count last heard, by value (a change of language is no news); the first one is not announced, nor a change
+  // while the inbox is open, which says itself what the person did.
   let heard: string | undefined;
 
   $effect(() => feed.subscribe((next) => (current = next)));
-  onMount(() => feed.start());
+  // Started for as long as the bell is mounted, on the feed it was given (again for a new one).
+  $effect(() => {
+    const started = feed;
+    return untrack(() => started.start());
+  });
 
   const cap = 999;
   const badge = $derived(current.capped || current.unread > cap ? ui.t('kit.notifications.badge_capped', { count: cap }) : String(current.unread));
@@ -43,8 +48,9 @@
           : current.unread === 1
             ? ui.t('kit.notifications.announce_one', { count: 1 })
             : ui.t('kit.notifications.announce_other', { count: current.unread });
-    if (heard !== undefined && heard !== text) announced = text;
-    heard = text;
+    const key = `${current.unread}:${current.capped}`;
+    if (heard !== undefined && heard !== key && !untrack(() => open)) announced = text;
+    heard = key;
   });
 
   function close(refocus: boolean) {

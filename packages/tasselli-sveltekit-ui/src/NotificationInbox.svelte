@@ -28,8 +28,14 @@
 
   onMount(() => {
     origin = window.location.origin;
-    return feed.showList();
   });
+  // The list is shown for as long as the inbox is mounted, on the feed it was given (again for a new one).
+  $effect(() => {
+    const shown = feed;
+    return untrack(() => shown.showList());
+  });
+
+  const itemElement = (id: string) => [...(list?.querySelectorAll<HTMLElement>('[data-id]') ?? [])].find((element) => element.dataset.id === id);
 
   const Heading = $derived(`h${headingLevel}` as 'h2');
   const formatter = $derived(formatInstant ?? ui.formatInstant);
@@ -72,7 +78,7 @@
       await feed.markRead(entry.id);
       status = ui.t('kit.notifications.marked_read');
       await tick();
-      list?.querySelector<HTMLElement>(`[data-id="${entry.id}"]`)?.focus();
+      itemElement(entry.id)?.focus();
     } catch (error) {
       failure = { error };
     }

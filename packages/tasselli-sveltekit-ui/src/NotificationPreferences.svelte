@@ -81,12 +81,12 @@
     void read();
   }
 
-  // Shows the change at once, saves it, and puts it back when the BFF or Tasselli refuses it.
-  async function save(path: string, body: Record<string, unknown>, apply: (current: NotificationPreferences) => NotificationPreferences) {
+  // Shows the change at once, saves it, and when the BFF or Tasselli refuses it takes back only that change: another
+  // edit made meanwhile stays.
+  async function save(path: string, body: Record<string, unknown>, apply: (current: NotificationPreferences) => NotificationPreferences, undo: (current: NotificationPreferences) => NotificationPreferences) {
     if (!api || typeof settings !== 'object') return;
     const at = generation;
-    const before = settings;
-    settings = apply(before);
+    settings = apply(settings);
     failure = undefined;
     status = ui.t('kit.notifications.saving');
     pending += 1;
@@ -97,7 +97,7 @@
       onChange?.();
     } catch (error) {
       if (at !== generation) return;
-      settings = before;
+      if (typeof settings === 'object') settings = undo(settings);
       status = '';
       failure = { error };
     } finally {
@@ -107,16 +107,27 @@
 
   function setChannel(entry: NotificationTypePreference, channel: 'inApp' | 'mail', setting: NotificationSetting) {
     if (entry.mandatory || entry.channels[channel] === setting) return;
-    void save(`/notifications/preferences/${entry.type}`, { channel, setting }, (current) => ({
+    const previous = entry.channels[channel];
+    // Sets the channel of this type from one value to another, unless a later edit already changed it.
+    const move = (from: NotificationSetting, to: NotificationSetting) => (current: NotificationPreferences) => ({
       ...current,
-      types: current.types.map((item) => (item.type === entry.type ? { ...item, channels: { ...item.channels, [channel]: setting } } : item)),
-    }));
+      types: current.types.map((item) => (item.type === entry.type && item.channels[channel] === from ? { ...item, channels: { ...item.channels, [channel]: to } } : item)),
+    });
+    void save(`/notifications/preferences/${encodeURIComponent(entry.type)}`, { channel, setting }, move(previous, setting), move(setting, previous));
   }
 
   function setDigest(change: Partial<NotificationPreferences['digest']>) {
     if (typeof settings !== 'object') return;
     const digest = { ...settings.digest, ...change };
-    void save('/notifications/preferences/digest', { enabled: digest.enabled, hour: digest.hour, weekday: digest.weekday }, (current) => ({ ...current, digest }));
+    const previous = settings.digest;
+    const fields = Object.keys(change) as Array<keyof NotificationPreferences['digest']>;
+    void save(
+      '/notifications/preferences/digest',
+      { enabled: digest.enabled, hour: digest.hour, weekday: digest.weekday },
+      (current) => ({ ...current, digest: { ...current.digest, ...change } }),
+      // Only the fields this edit set, and only where no later edit changed them.
+      (current) => ({ ...current, digest: { ...current.digest, ...Object.fromEntries(fields.filter((field) => current.digest[field] === digest[field]).map((field) => [field, previous[field]])) } }),
+    );
   }
 
   const nameOf = (entry: NotificationTypePreference) => typeLabel?.(entry) ?? entry.type;
@@ -202,8 +213,8 @@
     <section class="kit-notify-prefs__group" aria-labelledby="{id}-digest">
       <svelte:element this={Heading} id="{id}-digest" class="kit-notify-prefs__title">{ui.t('kit.notifications.digest_title')}</svelte:element>
       <label class="kit-notify-prefs__toggle">
-        <span class="kit-notify-prefs__toggle-text"><strong>{ui.t('kit.notifications.digest_enabled')}</strong><span class="kit-notify-prefs__hint">{ui.t('kit.notifications.digest_enabled_text')}</span></span>
-        <input type="checkbox" role="switch" class="kit-notify-prefs__switch" checked={digest.enabled} onchange={(event) => setDigest({ enabled: event.currentTarget.checked })} />
+        <span class="kit-notify-prefs__toggle-text"><strong id="{id}-digest-name">{ui.t('kit.notifications.digest_enabled')}</strong><span id="{id}-digest-hint" class="kit-notify-prefs__hint">{ui.t('kit.notifications.digest_enabled_text')}</span></span>
+        <input type="checkbox" role="switch" class="kit-notify-prefs__switch" checked={digest.enabled} aria-labelledby="{id}-digest-name" aria-describedby="{id}-digest-hint" onchange={(event) => setDigest({ enabled: event.currentTarget.checked })} />
       </label>
       <div class="kit-notify-prefs__when">
         <Select label={ui.t('kit.notifications.digest_hour')} options={hourOptions} value={String(digest.hour)} hint={zoneText} onchange={(value) => setDigest({ hour: Number(value) })} />

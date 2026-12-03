@@ -21,7 +21,7 @@ const entry = (n: number, extra: Partial<NotificationItem> = {}): NotificationIt
   read: false,
   ...extra,
 });
-const isolate = (text: string) => `⁨${text}⁩`;
+const isolate = (text: string) => `\u2068${text}\u2069`;
 
 interface Call {
   path: string;
@@ -246,6 +246,30 @@ describe('NotificationBell', () => {
     await waitFor(() => expect(live().textContent).toBe('1 unread notification'));
   });
 
+  it('starts a new feed given to a mounted bell and releases the old one', async () => {
+    const one = fakeClient({ '/api/notifications/unread': { unread: 1, capped: false } });
+    const two = fakeClient({ '/api/notifications/unread': { unread: 6, capped: false } });
+    const first = createNotificationFeed(one.client);
+    const { rerender } = render(NotificationBell, { props: { feed: first } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Notifications, 1 unread' })).toBeTruthy());
+    await rerender({ feed: createNotificationFeed(two.client) });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Notifications, 6 unread' })).toBeTruthy());
+    expect(two.got).toEqual(['/api/notifications/unread']);
+    window.dispatchEvent(new Event('focus'));
+    await waitFor(() => expect(two.got).toHaveLength(2));
+    expect(one.got).toHaveLength(1);
+  });
+
+  it('says nothing about the count while the open inbox speaks for the mark', async () => {
+    const { user, counts } = mount({ unread: 1, capped: false });
+    await waitFor(() => expect(bellButton().getAttribute('aria-label')).toBe('Notifications, 1 unread'));
+    await user.click(bellButton());
+    counts.unread = 0;
+    await user.click(await screen.findByRole('button', { name: `Mark ${isolate('Notice 1')} as read` }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Notifications' }).getAttribute('aria-expanded')).toBe('true'));
+    expect(document.querySelector('.kit-bell__live')!.textContent).toBe('');
+  });
+
   it('speaks Italian with the Italian catalog', async () => {
     const fake = fakeClient({ '/api/notifications/unread': { unread: 1, capped: false }, '/api/notifications': page([entry(1)]) });
     const feed = createNotificationFeed(fake.client);
@@ -307,6 +331,33 @@ describe('NotificationPreferences', () => {
     expect((screen.getByRole('switch', { name: 'Comments in the app' }) as HTMLInputElement).checked).toBe(true);
   });
 
+  it('takes back only the refused one of two edits in flight', async () => {
+    const pending: Array<{ call: Call; settle: (error?: unknown) => void }> = [];
+    const client: NotificationClient = {
+      get: async <T>(path: string) => structuredClone(path.includes('/scopes') ? scopes : settings()) as T,
+      operation: (path, body, options) => new Promise((resolve, reject) => pending.push({ call: { path, body, method: options?.method ?? 'POST' }, settle: (error) => (error ? reject(error) : resolve(undefined)) })),
+    };
+    const user = userEvent.setup();
+    render(NotificationPreferences, { props: { client, typeLabel: () => 'Comments' } });
+    await user.click(await screen.findByRole('switch', { name: 'Comments in the app' }));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Comments by email' }), 'Daily digest');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Time of the digest' }), '18:00');
+    expect(pending.map((entry) => entry.call.body)).toEqual([{ channel: 'inApp', setting: 'off' }, { channel: 'mail', setting: 'daily' }, { enabled: true, hour: 18, weekday: 1 }]);
+    pending[0]!.settle({ code: 'Notifications.InvalidSetting', status: 400 });
+    pending[1]!.settle();
+    pending[2]!.settle();
+    expect(await screen.findByText('That choice is not available for this notification.')).toBeTruthy();
+    expect((screen.getByRole('switch', { name: 'Comments in the app' }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole('combobox', { name: 'Comments by email' }) as HTMLSelectElement).value).toBe('daily');
+    expect((screen.getByRole('combobox', { name: 'Time of the digest' }) as HTMLSelectElement).value).toBe('18');
+  });
+
+  it('describes the digest switch with its help text', async () => {
+    mount();
+    const toggle = await screen.findByRole('switch', { name: 'Send digests' });
+    expect(document.getElementById(toggle.getAttribute('aria-describedby')!)!.textContent).toBe('Notifications set to a daily or weekly digest arrive together in one email.');
+  });
+
   it('edits the digest switch, hour and weekday with the whole setting, the time zone shown', async () => {
     const { user, calls } = mount();
     const hour = (await screen.findByRole('combobox', { name: 'Time of the digest' })) as HTMLSelectElement;
@@ -314,7 +365,7 @@ describe('NotificationPreferences', () => {
     expect(screen.getByText('Times are in the Europe/Rome time zone.').id).toBe(hour.getAttribute('aria-describedby')!.split(' ')[0]);
     await user.selectOptions(hour, '18:00');
     await user.selectOptions(screen.getByRole('combobox', { name: 'Day of the weekly digest' }), 'Friday');
-    await user.click(screen.getByRole('switch', { name: /Send digests/ }));
+    await user.click(screen.getByRole('switch', { name: 'Send digests' }));
     expect(calls.map((call) => call.body)).toEqual([
       { enabled: true, hour: 18, weekday: 1 },
       { enabled: true, hour: 18, weekday: 5 },
