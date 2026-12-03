@@ -1,3 +1,4 @@
+import { realtimeConnectionOptions } from '@tasselli/sveltekit-presentation/realtime-client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   backoff,
@@ -197,7 +198,8 @@ describe('createNotificationFeed', () => {
     const refused = { code: 'Notifications.NotFound', status: 404 };
     fail.set(`/notifications/${guid(1)}/read`, refused);
     await expect(feed.markRead(guid(1))).rejects.toBe(refused);
-    expect(feed.current()).toMatchObject({ unread: 1 });
+    await vi.runAllTimersAsync();
+    expect(feed.current()).toMatchObject({ unread: 3 });
     expect(feed.current().items[1]!.read).toBe(false);
   });
 
@@ -211,6 +213,75 @@ describe('createNotificationFeed', () => {
     expect(writes).toEqual([{ path: '/notifications/read-all', body: {}, method: 'POST' }]);
     expect(feed.current()).toMatchObject({ unread: 0, capped: false });
     expect(feed.current().items.every((item) => item.read)).toBe(true);
+  });
+
+  it('reads the count again after a failed mark instead of guessing it', async () => {
+    const { client, reads, fail, setUnread } = fakeClient({ '/api/notifications': { items: [entry(1)], unread: 1, unreadCapped: false, nextAfter: null } });
+    const feed = createNotificationFeed(client, { page: fakePage() });
+    feed.start();
+    feed.showList();
+    await vi.runAllTimersAsync();
+    setUnread({ unread: 7, capped: false });
+    fail.set(`/notifications/${guid(1)}/read`, { code: 'Bff.Unavailable', status: 503 });
+    await expect(feed.markRead(guid(1))).rejects.toMatchObject({ code: 'Bff.Unavailable' });
+    await vi.runAllTimersAsync();
+    expect(reads.at(-1)).toBe('/api/notifications/unread');
+    expect(feed.current()).toMatchObject({ unread: 7 });
+    expect(feed.current().items[0]!.read).toBe(false);
+  });
+
+  it('lets a write that settles after a scope change touch nothing of the new scope', async () => {
+    const answers: Record<string, NotificationPage> = {
+      '/api/notifications?scope=a&limit=20': { items: [entry(1), entry(2)], unread: 2, unreadCapped: false, nextAfter: null },
+      '/api/notifications?scope=b&limit=20': { items: [entry(3)], unread: 5, unreadCapped: false, nextAfter: null },
+    };
+    let settle!: (error?: unknown) => void;
+    const reads: string[] = [];
+    const client: NotificationClient = {
+      async get<T>(path: string) {
+        reads.push(path);
+        if (path.includes('/unread')) return { unread: path.includes('scope=b') ? 5 : 2, capped: false } as T;
+        return structuredClone(answers[path]) as T;
+      },
+      operation: () => new Promise((resolve, reject) => (settle = (error) => (error ? reject(error) : resolve(undefined)))),
+    };
+    const feed = createNotificationFeed(client, { scope: 'a', page: fakePage() });
+    feed.start();
+    feed.showList();
+    await vi.runAllTimersAsync();
+    const marking = feed.markRead(guid(1));
+    feed.setScope('b');
+    await vi.runAllTimersAsync();
+    const before = reads.length;
+    settle({ code: 'Bff.Unavailable', status: 503 });
+    await expect(marking).rejects.toMatchObject({ code: 'Bff.Unavailable' });
+    await vi.runAllTimersAsync();
+    expect(feed.current()).toMatchObject({ scope: 'b', unread: 5 });
+    expect(feed.current().items.map((item) => [item.id, item.read])).toEqual([[guid(3), false]]);
+    expect(reads.length).toBe(before);
+    const all = feed.markAllRead();
+    feed.setScope('a');
+    await vi.runAllTimersAsync();
+    settle();
+    await all;
+    expect(feed.current()).toMatchObject({ scope: 'a', unread: 2 });
+    expect(feed.current().items.every((item) => !item.read)).toBe(true);
+  });
+
+  it('starts nothing when the live source refuses the scope, at start and at a scope change', async () => {
+    const { client } = fakeClient();
+    const page = fakePage();
+    const hub = fakeHub();
+    const feed = createNotificationFeed(client, { live: signalrLive(hub.build), page });
+    expect(() => feed.start()).toThrow(TypeError);
+    expect(page.listeners()).toBe(0);
+    feed.setScope('a');
+    const stop = feed.start();
+    expect(page.listeners()).toBe(2);
+    expect(() => feed.setScope(undefined)).toThrow(TypeError);
+    expect(feed.current().scope).toBe('a');
+    stop();
+    expect(page.listeners()).toBe(0);
   });
 
   it('keeps a read failure as the error and clears it on the next good read', async () => {
@@ -290,7 +361,7 @@ function fakeHub(watch: () => Promise<unknown> = async () => undefined) {
   };
   const build = (given: NotificationHubEvents) => {
     events = given;
-    return connection;
+    return { connection, stop: () => connection.stop() };
   };
   return { build, handlers, invoked, state, events: () => events };
 }
@@ -398,6 +469,82 @@ describe('signalrLive', () => {
     expect(hub.handlers.size).toBe(0);
     expect(() => signalrLive(fakeHub().build)(undefined, events())).toThrow(TypeError);
     expect(() => signalrLive(undefined as never)).toThrow(TypeError);
+  });
+});
+
+// A connection that behaves as @microsoft/signalr's toward the realtime client helper: stop() closes it, which the
+// helper hears through onclose.
+function helperConnection(watch: () => Promise<unknown> = async () => undefined) {
+  const closes: Array<(error?: Error) => void> = [];
+  const counts = { starts: 0, stops: 0, prepares: 0 };
+  const connection = {
+    async start() {
+      counts.starts += 1;
+    },
+    async stop() {
+      counts.stops += 1;
+      for (const close of closes) close(undefined);
+    },
+    on() {},
+    off() {},
+    invoke: async () => watch(),
+    onclose: (callback: (error?: Error) => void) => void closes.push(callback),
+    onreconnecting() {},
+    onreconnected() {},
+  };
+  const build = (events: NotificationHubEvents) => {
+    const options = realtimeConnectionOptions('notifications', {
+      prepare: async () => ((counts.prepares += 1), { expiresAt: Date.now() + 120_000 }),
+      restartDelaysMs: [10, 10, 10],
+      renewBeforeMs: 0,
+      jitterMs: 0,
+      ...events,
+    });
+    options.attach(connection);
+    return { connection, stop: options.stop };
+  };
+  return { build, counts, close: (error?: Error) => closes.forEach((close) => close(error)) };
+}
+
+describe('signalrLive with the realtime client helper', () => {
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it('starts nothing again after stop: no restart after the close and no renewal', async () => {
+    const hub = helperConnection();
+    const handle = signalrLive(hub.build)('s', { notice() {}, connected() {} });
+    await wait(30);
+    expect(hub.counts.starts).toBe(1);
+    handle.stop();
+    await wait(200);
+    expect(hub.counts.starts).toBe(1);
+    expect(hub.counts.stops).toBeGreaterThanOrEqual(1);
+  });
+
+  it('starts nothing again after Notifications.Denied', async () => {
+    const hub = helperConnection(async () => Promise.reject(hubError('Notifications.Denied')));
+    const onStopped = vi.fn();
+    signalrLive(hub.build, { onStopped })('s', { notice() {}, connected() {} });
+    await wait(200);
+    expect(onStopped).toHaveBeenCalledWith('denied');
+    expect(hub.counts.starts).toBe(1);
+    hub.close(new Error('Server closed'));
+    await wait(100);
+    expect(hub.counts.starts).toBe(1);
+  });
+
+  it('still starts again after a close it did not cause, and watches on the new start', async () => {
+    let watches = 0;
+    const hub = helperConnection(async () => void (watches += 1));
+    signalrLive(hub.build)('s', { notice() {}, connected() {} });
+    await wait(30);
+    hub.close(new Error('Server closed'));
+    await wait(200);
+    expect(hub.counts.starts).toBe(2);
+    expect(watches).toBe(2);
+  });
+
+  it('refuses a build that does not answer the helper stop', () => {
+    expect(() => signalrLive(() => ({}) as never)('s', { notice() {}, connected() {} })).toThrow(TypeError);
   });
 });
 

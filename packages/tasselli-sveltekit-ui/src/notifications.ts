@@ -114,7 +114,10 @@ export interface NotificationFeedOptions {
   scope?: string | undefined;
   /** After a notice or a reconnect the feed waits a random 0 to `spreadMs` before it reads, so watchers spread their reads. Default 2000. */
   spreadMs?: number;
-  /** Where the BFF mounts its API. Default `/api`. */
+  /**
+   * Where the BFF mounts its API, for the reads. Default `/api`. The writes go through the client's `operation`, which
+   * adds the client's own `apiBase`: give both the same value.
+   */
   apiBase?: string;
   /** Items per page, 1 to 50. Default 20. */
   pageSize?: number;
@@ -270,11 +273,10 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
     }, Math.random() * spreadMs);
   }
 
-  function watch() {
-    live?.stop();
-    live = undefined;
-    if (!options.live || starts === 0) return;
-    live = options.live(state.scope, { notice: soon, connected: soon });
+  // Starts the live source of a scope; a source that refuses the scope (signalrLive without one) throws here,
+  // before the caller changed anything.
+  function watching(scope: string | undefined): NotificationLiveHandle | undefined {
+    return options.live ? options.live(scope, { notice: soon, connected: soon }) : undefined;
   }
 
   function stopAll() {
@@ -294,13 +296,13 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
     },
     current: () => state,
     start() {
-      starts += 1;
-      if (starts === 1) {
+      if (starts === 0) {
+        live = watching(state.scope);
+        starts = 1;
         page = options.page ?? browserPageEvents();
         unlisten = [page.onFocus(() => void refresh()), page.onVisible(() => (stale ? void refresh() : undefined))];
         void refresh();
-        watch();
-      }
+      } else starts += 1;
       let released = false;
       return () => {
         if (released) return;
@@ -335,31 +337,40 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
         if (at === generation) set({ loading: false, error });
       }
     },
+    // A write answers for the scope it was sent in: after a scope change its outcome touches nothing.
     async markRead(id) {
+      const at = generation;
       const before = state.items.find((item) => item.id === id);
-      const wasUnread = before !== undefined && !before.read;
       if (before?.read) return;
-      if (before) set({ items: state.items.map((item) => (item.id === id ? { ...item, read: true } : item)), unread: wasUnread ? Math.max(0, state.unread - 1) : state.unread });
+      if (before) set({ items: state.items.map((item) => (item.id === id ? { ...item, read: true } : item)), unread: Math.max(0, state.unread - 1) });
       try {
         await client.operation(`/notifications/${encodeURIComponent(id)}/read${query()}`, {});
-        if (!before) void readCount();
+        if (!before && at === generation) void readCount();
       } catch (error) {
-        if (before) set({ items: state.items.map((item) => (item.id === id ? { ...item, read: false } : item)), unread: wasUnread ? state.unread + 1 : state.unread });
+        if (at === generation) {
+          // Not read after all: the item shows unread again and the count comes from the BFF, not from arithmetic.
+          if (before) set({ items: state.items.map((item) => (item.id === id ? { ...item, read: false } : item)) });
+          void readCount();
+        }
         throw error;
       }
     },
     async markAllRead() {
+      const at = generation;
       await client.operation(`/notifications/read-all${query()}`, {});
+      if (at !== generation) return;
       set({ items: state.items.map((item) => (item.read ? item : { ...item, read: true })), unread: 0, capped: false });
     },
     setScope(scope) {
       if (scope === state.scope) return;
+      const next = starts > 0 ? watching(scope) : undefined;
+      live?.stop();
+      live = next;
       generation += 1;
       after = null;
       deep = false;
       set({ ...empty, scope });
       if (starts === 0) return;
-      watch();
       void (viewers > 0 ? readList() : readCount());
     },
   };
@@ -386,6 +397,15 @@ export interface NotificationHubConnection {
 }
 
 /**
+ * What `build` answers: the built connection, attached to the realtime client helper, and the helper's `stop` (of the
+ * options `realtimeConnectionOptions` returned), which ends the connection, its renewal timer and its restarts.
+ */
+export interface NotificationHubBuild {
+  connection: NotificationHubConnection;
+  stop(): Promise<void>;
+}
+
+/**
  * Pass these to the realtime client helper (`realtimeConnectionOptions(hub, { prepare, ...events })` of the
  * presentation package's `/realtime-client`), so the source knows when the helper connected again, signed out or gave
  * up.
@@ -407,11 +427,13 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 
 /**
  * The relay source: a SignalR connection to the notification hub through the BFF. `build` gets the events for the
- * realtime client helper and answers the built connection, already attached to the helper. After every connect the
- * source calls `Watch(scope)`; `Notifications.Unavailable` sends it again after a growing wait of at least 2 s,
- * `Notifications.Denied` stops the connection. The scope is required: the hub has no default.
+ * realtime client helper and answers the built connection, already attached to the helper, with the helper's `stop`.
+ * After every connect the source calls `Watch(scope)`; `Notifications.Unavailable` sends it again after a growing wait
+ * of at least 2 s. `Notifications.Denied`, a sign-out, a helper that gave up and `stop()` end it through the helper's
+ * `stop`, so neither the helper's restart after a close nor its renewal timer starts it again. The scope is required:
+ * the hub has no default.
  */
-export function signalrLive(build: (events: NotificationHubEvents) => NotificationHubConnection, options: SignalrLiveOptions = {}): NotificationLive {
+export function signalrLive(build: (events: NotificationHubEvents) => NotificationHubBuild, options: SignalrLiveOptions = {}): NotificationLive {
   if (typeof build !== 'function') throw new TypeError('signalrLive needs build, the function that builds the hub connection.');
   const method = options.method ?? 'inbox';
   return (scope, events) => {
@@ -428,7 +450,7 @@ export function signalrLive(build: (events: NotificationHubEvents) => Notificati
       stopped = true;
       if (timer !== undefined) clearTimeout(timer);
       connection.off(method, handler);
-      void connection.stop().catch(() => undefined);
+      void halt().catch(() => undefined);
       options.onStopped?.(reason);
     };
 
@@ -479,11 +501,14 @@ export function signalrLive(build: (events: NotificationHubEvents) => Notificati
       }
     }
 
-    const connection = build({
+    const built = build({
       onReconnected: () => void watch(),
       onSignedOut: () => end('signed-out'),
       onFailed: () => end('failed'),
     });
+    if (!built || typeof built.stop !== 'function' || !built.connection) throw new TypeError('build answers { connection, stop }: the connection and the stop of the realtime helper options.');
+    const { connection } = built;
+    const halt = () => built.stop();
     connection.on(method, handler);
     void begin();
     return {
@@ -492,7 +517,7 @@ export function signalrLive(build: (events: NotificationHubEvents) => Notificati
         stopped = true;
         if (timer !== undefined) clearTimeout(timer);
         connection.off(method, handler);
-        void connection.stop().catch(() => undefined);
+        void halt().catch(() => undefined);
       },
     };
   };
