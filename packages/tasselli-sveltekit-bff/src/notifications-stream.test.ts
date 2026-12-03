@@ -253,6 +253,19 @@ test('a sign-out of the browser ends its stream as denied; another browser keeps
   await (await read(kept, () => true)).cancel();
 });
 
+test('a sign-out that closes the hub connection before its identity event still ends the stream as denied', async () => {
+  const hub = standIn();
+  const { bff, notifications } = setup([hub], {}, { 'POST /auth/session/browser/logout': [tasselliSessionResponse(null)] });
+  const id = await browser(bff);
+  const response = await notifications.stream(streamEvent(id));
+  hub.drop();
+  const event = requestEvent({ method: 'POST', cookies: { '__Host-app-context': id } });
+  await bff.layer.withContext(event, (context) => bff.session.signOut(event, context));
+  const body = await read(response, () => false, 4_000);
+  assert.ok(body.ended);
+  assert.match(body.text, /event: denied\ndata: \{\}\n\n$/);
+});
+
 test('an access credential below 90 seconds is renewed before the first byte; a refused renewal answers denied', async () => {
   const hub = standIn();
   const grant = tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies() });

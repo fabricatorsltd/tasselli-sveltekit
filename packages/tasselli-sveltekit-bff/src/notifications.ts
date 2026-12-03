@@ -631,9 +631,13 @@ function notificationStream<Product, State>(
       };
       let finished = false;
       let requested: Exclude<HubOutcome, 'watching'> | undefined;
+      let requestedAt = 0;
       let timer: ReturnType<typeof setInterval> | undefined;
+      // Denied wins: a sign-out closes the backend's hub connection first, and its identity event follows.
       const requestEnd = (outcome: Exclude<HubOutcome, 'watching'>) => {
-        requested ??= outcome;
+        if (requested === 'denied' || requested === outcome) return;
+        requested = outcome === 'denied' || requested === undefined ? outcome : requested;
+        requestedAt = Date.now();
       };
       const finish = (outcome: Exclude<HubOutcome, 'watching'> | 'browser', why: string) => {
         if (finished) return;
@@ -689,7 +693,8 @@ function notificationStream<Product, State>(
           // One timer in the stream's own request: ends asked for elsewhere, the lifetime, the heartbeat and the pings.
           timer = setInterval(() => {
             const at = Date.now();
-            if (requested !== undefined) return finish(requested, requested === 'denied' ? 'signOut' : 'upstream');
+            // A retry waits a second for an identity event that would make it a denial.
+            if (requested === 'denied' || (requested === 'retry' && at - requestedAt >= 1_000)) return finish(requested, requested === 'denied' ? 'signOut' : 'upstream');
             if (at >= endAt) return finish('retry', 'expiry');
             if (at - client!.lastSeen() >= defaults.idleMs) return finish('retry', 'idle');
             if (at >= pingAt) {

@@ -206,7 +206,7 @@ on `open` misses no notice. A stream that ends without `event: denied` is reconn
 | Hub handshake answering 401, 403 or 404, or `Watch` failing with `Notifications.Denied` | `event: denied` |
 | A cap, a version race (409), the hub answering 429 or 5xx or not at all, `Watch` failing with `Notifications.Unavailable` or anything else | `retry` only |
 | The hub closing or sending a close message, 45 seconds without a message from the hub, a message above 64 KiB | the open stream ends, `retry` only |
-| A sign-out, revocation or expiry through the BFF | the open stream ends with `event: denied` (within a second) |
+| A sign-out, revocation or expiry through the BFF | the open stream ends with `event: denied` (within two seconds) |
 | A sign-in on the same browser | the open stream ends, `retry` only |
 
 #### Renewal, lifetime and revocation
