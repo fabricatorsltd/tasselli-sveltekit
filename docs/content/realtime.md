@@ -111,6 +111,10 @@ through as bytes.
 Run as plain `node build/index.js`, the realtime handle answers its prefix with 404 `Bff.RouteRejected`: Node's
 global `fetch` cannot open an upgrade, so there is nothing to relay.
 
+The same wrapper serves the [one-click unsubscribe forwarder](notifications.md#node) (`unsubscribe`). A build without
+a realtime hub passes `realtime: false`: no upgrade listener, no probe, and upgrades are served as plain adapter-node
+serves them.
+
 **Local development (limitation of 0.4.0):** `vite dev` has no adapter build, so the wrapper is not in the path and
 upgrades under `vite dev` are not served. Develop realtime with `vite build` and `node server.js`. A Vite plugin for
 upgrades under `vite dev` is planned for a later release.

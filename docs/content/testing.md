@@ -128,6 +128,20 @@ The Kit tests the realtime relay at three levels, which a product can mirror:
 
 `websocketAccept(key)` from `/node-server` computes the `Sec-WebSocket-Accept` a stand-in hub answers.
 
+## Notifications
+
+The inbox handlers of `createNotifications` take a `requestEvent` like any BFF route: give the BFF
+`routes: notificationRoutes()` and a `fakeSend` that answers `tasselliSuccessResponse({ items, unread, ... })` for
+`GET /notifications?scope=...` (the scope is percent-encoded), sign the context in as for any signed-in call, and pass
+the route parameters (`params: { id }`, `params: { type }`). The Kit's own cases are in `notifications.test.ts`.
+
+The one-click unsubscribe forwarders run outside SvelteKit, so their tests are built servers: the Node fixture starts
+`node server.js` with a stand-in backend over TLS and posts a form without `Origin`
+(`fixtures/node-app/unsubscribe-smoke.mjs`), and the Workers fixture bundles a product's unsubscribe Worker and runs
+it in Miniflare beside the app Worker, which refuses the same post (`fixtures/workers-app/unsubscribe-smoke.mjs`). A
+product's own Worker can be tested by calling `createUnsubscribeWorker(...).fetch(request, env)` with a stand-in
+binding in `env`.
+
 ## The Kit's contract test
 
 In the Kit repository, `npm run test:contract` runs the BFF, composed with `createBff` as a product composes it,
@@ -186,6 +200,14 @@ the intent, correlation and nonce cookies with the flow; finish by query and by 
 context cookie settings, with an Apple-style `user` field); answer a callback by the other method, or over the host's
 16 form values, with the host's `Authentication.ExternalRejected` as `flowError` while the flow stays; and report a
 link and a reauthentication on the fixed callback as their own outcome.
+
+From 0.32, when the Tasselli feed holds `Tasselli.Notifications.AspNetCore`, the host maps `MapTasselliNotifications`
+with a product access port, two types (one mandatory), an in-memory catalog and 25 seeded notifications for a person
+of their own (`contract/tasselli-host/Notifications.cs`), and `contract/notifications.contract.test.ts` runs the
+inbox through `createNotifications`: two pages through `nextAfter`, a link the host allows and the Kit does not,
+a scope the product admits from the browser and one the host has no reader for, mark read, read-all per scope, a
+write without the CSRF token, the preferences with a mandatory type and a setting the channel refuses, and a browser
+without a session. The one-click unsubscribe case waits for Tasselli's unsubscribe route and is skipped.
 
 The tests read the version as `CONTRACT_TASSELLI_VERSION`. From 0.30 they list the sessions of two browsers of one
 person, revoke the other browser's session by id (and, past the revocation age, ask for a step-up, succeed with one

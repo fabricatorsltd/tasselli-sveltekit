@@ -1,0 +1,221 @@
+# Serve the notification inbox through the BFF
+
+Tasselli 0.32 keeps an inbox per person and product scope (`MapTasselliNotifications`). The browser reaches it only
+through the BFF: `createNotifications` from `@tasselli/sveltekit-bff/notifications` gives one route handler per inbox
+route, each of which opens the browser's context, asks the product which scope the request reads, calls the backend
+with the sealed session and answers a body rebuilt from checked fields. The browser never sees the backend origin,
+a backend cookie or token, or Tasselli's result envelope.
+
+One-click unsubscribe links in notification mails are not SvelteKit routes: see
+[One-click unsubscribe](#one-click-unsubscribe).
+
+## Set it up
+
+The transport accepts only the upstream routes `createBff` was given. Add the inbox routes there, then create the
+handlers:
+
+```ts
+// src/lib/server/bff.ts
+import { createBff } from '@tasselli/sveltekit-bff';
+import { createNotifications, notificationRoutes } from '@tasselli/sveltekit-bff/notifications';
+
+export const bff = createBff({ config, store, product, routes: [...productRoutes, ...notificationRoutes()] });
+
+export const notifications = createNotifications(bff, {
+  // Required: the scope this request reads, from the product's server-side context. Null answers 404.
+  scope: (event, context) => context.product.companyScope,
+  // Origins (bare https) a notification link may name besides the public origin. Default none.
+  links: { allowedOrigins: ['https://help.example.com'] },
+});
+```
+
+```ts
+// src/routes/api/notifications/+server.ts
+export const GET = notifications.list;
+// src/routes/api/notifications/unread/+server.ts
+export const GET = notifications.unread;
+// src/routes/api/notifications/scopes/+server.ts
+export const GET = notifications.scopes;
+// src/routes/api/notifications/read-all/+server.ts
+export const POST = notifications.readAll;
+// src/routes/api/notifications/[id]/read/+server.ts
+export const POST = notifications.read;
+// src/routes/api/notifications/preferences/+server.ts
+export const GET = notifications.preferences;
+// src/routes/api/notifications/preferences/digest/+server.ts
+export const PUT = notifications.setDigest;
+// src/routes/api/notifications/preferences/[type]/+server.ts
+export const PUT = notifications.setPreference;
+```
+
+SvelteKit matches the static `preferences/digest` before `preferences/[type]`; a type key always holds a dot, so
+`digest` is never a type.
+
+`createNotifications` throws `TypeError` when it is called without a `scope` callback, with an `upstream` that is not
+a safe backend path, with an allowlisted origin that is not a bare `https` origin, or with a BFF whose routes do not
+include `notificationRoutes(upstream)`. `upstream` (default `/notifications`) is the prefix the backend passed to
+`MapTasselliNotifications`; give the same value to `notificationRoutes`.
+
+## Routes
+
+| Handler | Method | Browser sends | Answer |
+| --- | --- | --- | --- |
+| `list` | GET | `?after=&limit=` (limit 1 to 50, default 20 at the backend) | 200 `{ items, unread, unreadCapped, nextAfter }` |
+| `unread` | GET | | 200 `{ unread, capped }`, at most 999 |
+| `scopes` | GET | | 200 `{ scopes: [{ scope, label }] }`, the scopes the person may select |
+| `preferences` | GET | | 200 `{ digest: { enabled, hour, weekday }, types: [{ type, category, mandatory, channels: { inApp, mail } }] }` |
+| `read` | POST | route parameter `id` (a lowercase Guid), body `{}` or none | 204 |
+| `readAll` | POST | body `{}` or none | 204 |
+| `setPreference` | PUT | route parameter `type`, body `{ channel, setting }` | 204 |
+| `setDigest` | PUT | body `{ enabled, hour, weekday }` | 204 |
+
+An item is `{ id, type, tone, title, text, link, locale, createdAt, read }`: `tone` is `info`, `success`, `warning`
+or `error`, `createdAt` is the ISO 8601 text the backend wrote, and `link` is checked (below). `channel` is `inApp` or
+`mail`; `setting` is `on` or `off` for in-app and `immediate`, `daily`, `weekly` or `off` for mail; `hour` is 0 to 23
+and `weekday` 1 (Monday) to 7 (Sunday). `nextAfter` is the opaque `after` of the next page, null on the last.
+
+Every answer carries `Cache-Control: private, no-store`. Each handler checks its method and answers 404
+`Bff.RouteRejected` for another one.
+
+## What the BFF checks
+
+Before any backend call:
+
+- a browser without a backend session gets 401 `Bff.SignInRequired`;
+- writes (POST, PUT) need the `Origin` of the public origin, no cross-site `Sec-Fetch-Site` and the context's CSRF
+  token in the client CSRF header (`X-App-CSRF` by default), as every BFF write: 403 `Bff.CsrfRejected` otherwise.
+  The backend's own CSRF header (`X-Session-CSRF`) is added by the session, never by the browser;
+- the scope callback's answer must be a Tasselli scope (1 to 200 ASCII letters, digits, `.`, `_`, `:`, `/` or `-`)
+  outside `tasselli:` in any letter case; null, undefined or anything else answers 404 `Bff.RouteRejected`;
+- an `id` that is not a lowercase Guid and a `type` that is not a Tasselli type key answer 404 `Bff.RouteRejected`;
+- bodies are JSON (415 `Bff.JsonRequired`), at most 8 KiB (413 `Bff.InputTooLarge`), and hold exactly the members of
+  the route with the values above (400 `Bff.InvalidInput`); the backend receives a body rebuilt from them;
+- a repeated `after` or `limit`, a cursor that is not base64url, or a limit outside 1 to 50 answers 400
+  `Bff.InvalidInput`.
+
+The scope is never taken from the browser by the Kit. A product that lets the person pick one (the scope list feeds
+a selector) reads the browser's value in its callback and admits it only when the person may use it:
+
+```ts
+scope: (event, context) => {
+  const asked = event.url.searchParams.get('scope');
+  return asked !== null && context.product.scopes.includes(asked) ? asked : context.product.defaultScope;
+},
+```
+
+The backend checks every read again through the product's `IInboxAccess`: a scope without a reader answers 404
+`Notifications.NotFound`, a write on a mandatory type 409 `Notifications.Mandatory`, and a setting the channel does not
+accept 400 `Notifications.InvalidSetting`. These pass to the browser with their code and `source: "backend"`.
+
+Answers are checked field by field: an id, type, tone, locale, instant, count or setting outside its shape, a title
+above 160 or a text above 1000 characters, or more than 50 items answer 502 `Bff.InvalidBackendResponse` with no
+detail. Members the backend adds are dropped.
+
+## Links
+
+A notification link reaches the browser only as:
+
+- a path starting with a single `/`, with no `//` at its start; or
+- an `https` URL without user name or password whose origin is the public origin or one of `links.allowedOrigins`.
+
+A link with a control, format or white space character or a backslash, a `javascript:` or any other scheme, a
+relative path without the leading slash, another port of the public host and a look-alike host all reach the browser
+as `link: null`; the notification itself stays. Tasselli checks links at publish against its own
+`AllowedLinkOrigins`; the BFF checks again with the public origin from the configuration, never a request header, so
+an origin the backend allows but the product did not list here is dropped. The UI checks once more against
+`location.origin` before it renders a link.
+
+## One-click unsubscribe
+
+Mailbox providers send a one-click unsubscribe (RFC 8058) as a form POST without the app's `Origin`. SvelteKit
+refuses such a POST before any hook runs, and turning off its origin check is not acceptable, so the unsubscribe URL
+is served outside SvelteKit and forwarded to Tasselli's unsubscribe route. The forwarders pass only the method, the
+token path segment (format-checked: `u1.`, 35 and 43 base64url characters), a `Content-Type` of
+`application/x-www-form-urlencoded` or `multipart/form-data`, and at most 8 KiB of body, with `X-Bff-Secret` and
+`X-Bff-Client-IP`; never a cookie, a query string or another header. Every POST answers an empty 200, except a 429
+with `Retry-After` when the backend limits the client; a malformed token, another content type, a larger body or an
+unreachable backend get the same 200 and reach nothing. A GET changes nothing: the backend's 303 to the preferences
+page passes when its `Location` is a local path or an `https` URL that does not name the backend, and anything else
+answers 404. Answers carry `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex`, and
+nothing the forwarder logs holds the path.
+
+The backend route (`MapTasselliNotificationUnsubscribe`) arrives with Tasselli's unsubscribe work; until then the
+forwarders are tested against stand-in backends only.
+
+### Node
+
+`startNodeServer` takes the requests under the prefix before adapter-node's handler:
+
+```js
+// server.js
+import { bffConfigFromEnv } from '@tasselli/sveltekit-bff/config/node';
+import { startNodeServer } from '@tasselli/sveltekit-bff/node-server';
+
+await startNodeServer({
+  build: new URL('./build/', import.meta.url),
+  unsubscribe: { config: bffConfigFromEnv({ envPrefix: 'APP_' }) },
+  // A build without a realtime hub: no upgrade listener and no start-up probe.
+  realtime: false,
+});
+```
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| `config` | required | The BFF configuration: the backend origin and the BFF secret are read from it. A backend binding cannot be used on Node; the wrapper exits with code 1 at start, as for an invalid configuration |
+| `prefix` | `/notifications/unsubscribe/` | The public path prefix the mail's URL names |
+| `upstream` | `prefix` | The backend prefix of `MapTasselliNotificationUnsubscribe` |
+| `tls` | `realtime.tls` | TLS or agent options to reach the backend; required (here or in `realtime.tls`) when `createBff` got its own send port, and the wrapper exits with code 1 without it when the realtime probe reports `customSend` |
+| `headers` | `X-Bff-Secret`, `X-Bff-Client-IP` | The names of `createBff({ headers })`, when the product renamed them |
+
+The client address follows adapter-node's rules: the socket address, or `ADDRESS_HEADER` with `XFF_DEPTH` for
+`X-Forwarded-For`. When the header is missing, or holds fewer addresses than `XFF_DEPTH`, the request is not forwarded
+and answers the uniform 200. `realtime: false` turns the realtime part of the wrapper off; without it the wrapper still
+requires a realtime handle to answer its start-up probe.
+
+### Cloudflare Workers
+
+adapter-cloudflare generates the app's Worker with no custom entry, so the product deploys the unsubscribe forwarder
+as a Worker of its own, on a route for the prefix of its custom domain:
+
+```ts
+// unsubscribe/src/index.ts
+import { bffConfigFromBindings } from '@tasselli/sveltekit-bff/config';
+import { createUnsubscribeWorker } from '@tasselli/sveltekit-bff/unsubscribe-worker';
+
+export default createUnsubscribeWorker({
+  config: bffConfigFromBindings({ envPrefix: 'APP_', bindings: (event) => event.platform?.env }),
+});
+```
+
+```jsonc
+// unsubscribe/wrangler.jsonc
+{
+  "name": "product-unsubscribe",
+  "main": "src/index.ts",
+  "compatibility_flags": ["no_nodejs_compat", "no_nodejs_compat_v2"],
+  "routes": [{ "pattern": "app.example.com/notifications/unsubscribe/*", "zone_name": "example.com" }],
+  "services": [{ "binding": "BACKEND", "service": "product-backend" }]
+}
+```
+
+The configuration is called with `{ platform: { env } }` for each request and needs the same variables as the app
+(`PUBLIC_ORIGIN`, the backend origin or `BACKEND_BINDING`, `BFF_SECRET`, the locales). The backend is reached through
+the service binding `BACKEND_BINDING` names, or at the backend origin. The client address is `CF-Connecting-IP`
+(`clientAddress` replaces it); a request without one is not forwarded. The options `prefix`, `upstream` and `headers`
+are those of the Node wrapper, and `bindings(env)` returns where the binding is found (the Worker's `env` by default).
+
+A `*.workers.dev` host carries no routes: an app served only on `workers.dev` gives the unsubscribe Worker its own
+host, and Tasselli's `PublicUnsubscribeOrigin` names it. Not verified for 0.4.0: the route on a custom domain (only
+local workerd runs exercised the Worker).
+
+### Behind a proxy
+
+A reverse proxy or an edge rule may send only the unsubscribe prefix to the backend instead. The mail's URL names
+the public origin, never the backend's own host. The proxy sets `X-Bff-Secret` and `X-Bff-Client-IP` (from the
+connecting address) as the forwarders do, so the backend's per-client rate limit sees each client; a proxy that
+cannot add headers needs an edge per-client rate limiting rule on the prefix instead, and the backend limit then sees
+one client.
+
+### Logs
+
+The path holds the token. Redact it in proxy and access logs in front of the app; the forwarders never log it.

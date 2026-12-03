@@ -8,11 +8,12 @@ never call the global `fetch` and read configuration per request. Each `package.
 | --- | --- |
 | `@tasselli/sveltekit-presentation/time`, `/locale`, `/presentation`, `/accessibility`, `/prefs`, `/client`, `/scope` | Workers-safe |
 | `@tasselli/sveltekit-presentation/realtime-client` | Workers-safe; runs in the browser with the product's `@microsoft/signalr` |
-| `@tasselli/sveltekit-bff` (root, `createBff`), `/config`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing`, `/realtime` | Workers-safe (`/realtime` relays on Workers; on Node it needs `/node-server`) |
+| `@tasselli/sveltekit-bff` (root, `createBff`), `/config`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing`, `/realtime`, `/notifications` | Workers-safe (`/realtime` relays on Workers; on Node it needs `/node-server`) |
 | `@tasselli/sveltekit-seo/policy`, `/head`, `/schema`, `/sitemap`, `/robots`, `/llms`, `/vitals`, `/Seo.svelte` | Workers-safe (`/vitals` runs in the browser) |
 | `@tasselli/sveltekit-bff/config/node` | Node only (`process.env`) |
 | `@tasselli/sveltekit-bff/context/file-store` | Node only (sealed files) |
-| `@tasselli/sveltekit-bff/node-server` | Node only: `startNodeServer`, the entry around adapter-node's build with the realtime upgrade listener and byte relay, and `openUpstreamSocket` ([realtime](realtime.md#node)) |
+| `@tasselli/sveltekit-bff/node-server` | Node only: `startNodeServer`, the entry around adapter-node's build with the realtime upgrade listener and byte relay and the [one-click unsubscribe forwarder](notifications.md#node), and `openUpstreamSocket` ([realtime](realtime.md#node)) |
+| `@tasselli/sveltekit-bff/unsubscribe-worker` | Workers only: `createUnsubscribeWorker`, the [one-click unsubscribe forwarder](notifications.md#cloudflare-workers) as a Worker module of its own |
 | `@tasselli/sveltekit-bff/context/durable-object` | Workers only (Durable Objects); imports nothing from Node or `cloudflare:workers` |
 | `@tasselli/sveltekit-ui` (every subpath) | Workers-safe: components render on the server and behave in the browser |
 | `@tasselli/sveltekit-tools`, `/seo-checks`, `/seo-checks/playwright` | Build time only (Node, dev dependency); never part of the deployed app |
@@ -61,6 +62,7 @@ and 0.29.1 for this release.
 | emailConfirmation | `>=0.30.0 <0.31.0` | `MapTasselliEmailConfirmation`, for the email confirmation by code |
 | sessionList | `>=0.30.0 <0.31.0` | `GET /auth/session/browser/sessions`; a 0.29 host answers 404 and `SecurityPanel` shows no list |
 | runtimeLogin | `>=0.30.0 <0.31.0` | Tasselli's runtime external login on the fixed callback `/auth/external/callback`, served by `oidcCallback()` |
+| notifications | `>=0.32.0 <0.33.0` | `MapTasselliNotifications` for `/notifications`; the unsubscribe forwarders speak the token and route of NT 9.6, not yet checked against a Tasselli build |
 
 Releases before 0.29.0 use the old header and cookie names, which the Kit no longer speaks. The `/testing` fixtures
 describe the Tasselli 0.29.0 wire, which 0.30 keeps.

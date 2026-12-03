@@ -50,6 +50,17 @@ breaking minor release carries a migration note.
   missing. Realtime is developed with `vite build` and `node server.js`; `vite dev` does not serve upgrades yet.
 - On Workers a relaying Worker needs the `no_web_socket_compression` compatibility flag and an edge rate limiting rule
   on the realtime prefix.
+- Notifications (Tasselli 0.32): `createNotifications(bff, { scope, links })` from the new `/notifications` subpath
+  serves the inbox of `MapTasselliNotifications` (list, unread count, scopes, mark read, read-all, preferences, digest)
+  through the sealed session. The product's `scope` callback names the scope of each request (null answers 404),
+  writes need the CSRF token, bodies are rebuilt from checked fields, and a link that is not a local path or an
+  allowlisted https origin reaches the browser as null. Pass `notificationRoutes()` in `createBff({ routes })`. See
+  [Serve the notification inbox through the BFF](docs/content/notifications.md).
+- One-click unsubscribe forwarders for notification mails, served outside SvelteKit, whose origin check refuses a
+  mailbox provider's form POST: `startNodeServer({ unsubscribe: { config } })` on Node and
+  `createUnsubscribeWorker({ config })` from the new `/unsubscribe-worker` subpath on Workers. They forward only the
+  token, a form body of at most 8 KiB and its content type, with the BFF secret and the client address, and answer an
+  empty 200 (or a 429). `startNodeServer({ realtime: false })` starts a build that serves no realtime hub.
 - New error codes: 429 `Bff.RateLimited` (a realtime cap), 403 `Bff.Forbidden` (the hub refused the handshake) and
   401 `Bff.RefreshRequired` (the gate never refreshes: run the prepare request first).
 - `withContext(event, action, { cookieless: true })`: a read-only open mode that refuses, before anything is
