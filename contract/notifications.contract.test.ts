@@ -8,6 +8,7 @@ import { ceremonyTable } from '@tasselli/sveltekit-bff/ceremonies';
 import { defineBffConfig } from '@tasselli/sveltekit-bff/config';
 import { createNotifications, notificationRoutes, type NotificationsOptions } from '@tasselli/sveltekit-bff/notifications';
 import { memoryContextStore, requestEvent } from '@tasselli/sveltekit-bff/testing';
+import { createNotificationFeed, type NotificationClient } from '@tasselli/sveltekit-ui/notifications';
 
 const serves = process.env.CONTRACT_NOTIFICATIONS === '1';
 
@@ -226,6 +227,72 @@ test.runIf(serves)('a browser without a session gets 401 from the BFF and reache
   assert.deepEqual([answer.status, answer.body.code], [401, 'Bff.SignInRequired']);
   assert.ok(b.exchanges.every((line) => !line.includes('/notifications')), b.exchanges.join('\n'));
 });
+
+// The UI's feed (createNotificationFeed of @tasselli/sveltekit-ui/notifications) over the BFF handlers: the paths it
+// asks for and the shapes it reads are the ones the routes serve. The client hands each call to the handler the
+// product's route files would mount at that path.
+function feedClient(b: ReturnType<typeof browser>): NotificationClient {
+  const failed = (status: number, body: { code?: string } | null) => Object.assign(new Error(body?.code ?? String(status)), { code: body?.code, status });
+  return {
+    async get<T>(path: string) {
+      const local = path.replace(/^\/api/, '');
+      const name = local.split('?')[0]!;
+      const handler = name === '/notifications' ? 'list' : name === '/notifications/unread' ? 'unread' : name === '/notifications/scopes' ? 'scopes' : 'preferences';
+      const answer = await b.read(handler, local);
+      if (answer.status !== 200) throw failed(answer.status, answer.body);
+      return answer.body as T;
+    },
+    async operation(path, body) {
+      const name = path.split('?')[0]!;
+      const id = /^\/notifications\/([0-9a-f-]{36})\/read$/.exec(name)?.[1];
+      const answer = id
+        ? await b.write('read', path, body, { params: { id } })
+        : name === '/notifications/read-all'
+          ? await b.write('readAll', path, body)
+          : name === '/notifications/preferences/digest'
+            ? await b.write('setDigest', path, body)
+            : await b.write('setPreference', path, body, { params: { type: name.slice('/notifications/preferences/'.length) } });
+      if (answer.status !== 204) throw failed(answer.status, answer.body);
+      return undefined;
+    },
+  };
+}
+
+test.runIf(serves)('the UI feed reads the count and the list of a scope, marks an item read and marks all read through the BFF at the host', async () => {
+  const b = await person();
+  const feed = createNotificationFeed(feedClient(b), { scope: otherScope, page: { visible: () => true, onFocus: () => () => {}, onVisible: () => () => {} } });
+  const stop = feed.start();
+  await feed.refresh();
+  const unread = feed.current().unread;
+  assert.ok(feed.current().counted && unread >= 0, JSON.stringify(feed.current()));
+  const hide = feed.showList();
+  await feed.refresh();
+  const state = feed.current();
+  assert.equal(state.listed, true, JSON.stringify(state.error));
+  assert.deepEqual(state.items.map((item) => [item.type, item.title]), [['contract.inbox.security', 'Security']]);
+  const security = state.items[0]!;
+  await feed.markRead(security.id);
+  assert.equal(feed.current().items[0]!.read, true);
+  assert.equal((await b.read('unread', `/notifications/unread?scope=${encodeURIComponent(otherScope)}`)).body.unread, 0);
+  await feed.markAllRead();
+  feed.setScope(scope);
+  await feed.refresh();
+  assert.equal(feed.current().items.length, 20);
+  assert.ok(feed.current().items.every((item) => item.read), 'read-all of the earlier case');
+  await feed.loadMore();
+  assert.equal(feed.current().items.length, 25);
+  assert.equal(feed.current().more, false);
+  feed.setScope('contract:closed');
+  await feed.refresh();
+  assert.equal((feed.current().error as { code?: string }).code, 'Notifications.NotFound');
+  hide();
+  stop();
+});
+
+// NT 10.2 and 11.2: eventSourceLive against the real notification stream, and signalrLive against the notification hub
+// through the relay, run after K6 lands the stream (notifications.stream) and the contract host maps the notification
+// hub; the sources are covered by unit tests with a fake EventSource and a fake hub connection until then.
+test.skip('the UI live sources against the notification stream and the hub relay (pending: the notification stream, K6, is not merged)', () => undefined);
 
 // NT 9.6 and 12: the one-click unsubscribe from a received mail, through startNodeServer and the unsubscribe Worker on
 // built servers, needs Tasselli's MapTasselliNotificationUnsubscribe (N6), which is not built yet. The forwarders are
