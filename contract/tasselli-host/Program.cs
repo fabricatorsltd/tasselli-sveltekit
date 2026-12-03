@@ -283,7 +283,12 @@ app.MapTasselliIdentity();
 app.MapTasselliLogin();
 app.MapTasselliPasswordRoutes();
 #if TASSELLI_REALTIME
-ContractRealtime.Map(app);
+ContractRealtime.Map(app, new Dictionary<string, AuthenticationSubject>(StringComparer.OrdinalIgnoreCase)
+{
+    [login] = subject,
+    [ContractDefaults.ResetLogin] = resetSubject,
+    [ContractDefaults.TabsLogin] = tabsSubject,
+});
 #endif
 #if TASSELLI_EMAIL_CODES
 ContractEmailCodes.Map(app, subject);

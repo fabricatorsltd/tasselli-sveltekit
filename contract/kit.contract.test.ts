@@ -2241,6 +2241,8 @@ async function openHub(b: ReturnType<typeof browser>) {
   });
   const response = await realtime.handle({ event, resolve: async () => new Response('resolved') });
   const reader = frameReader();
+  let socketClosed = false;
+  upstream?.socket.on('close', () => (socketClosed = true));
   upstream?.socket.on('data', (chunk: Buffer) => reader.push(chunk));
   if (upstream?.head.length) reader.push(upstream.head);
   const until = async (check: () => boolean, ms = 5_000) => {
@@ -2262,6 +2264,8 @@ async function openHub(b: ReturnType<typeof browser>) {
     },
     message: (match: (value: any) => boolean) => reader.texts.map((text) => JSON.parse(text)).find(match),
     close: () => upstream?.socket.destroy(),
+    /** The hub ended the connection: a close frame, or the socket closed. */
+    hubEnded: () => socketClosed || reader.closed() !== undefined,
   };
 }
 
@@ -2314,11 +2318,98 @@ test.runIf(servesRealtime)('realtime: a session revoked on the backend is refuse
   assert.equal((await answer.json()).code, 'Bff.SessionExpired');
 });
 
-// Pending on Tasselli T1 (the immediate-close registry of Tasselli 0.32.0), which is not in the Tasselli build these
-// cases run against yet: an open hub connection closes within one second of each revocation path. Enable with T1.
-for (const path of ['revoke from another browser', 'revoke-others', 'password reset', 'admin factor reset', 'subject invalidation']) {
-  test.skip(`realtime: ${path} closes the open hub connection within one second (pending on Tasselli T1)`, () => undefined);
+// Tasselli 0.32's immediate close: every session-ending path closes the open hub connections of the sessions it ended
+// within a second, and the next verified prepare answers 401, so the client helper stops after one request.
+const verifiedPrepare = async (b: ReturnType<typeof browser>) => {
+  const prepare = createRealtime(b.bff, { hubs: [{ name: 'notices', path: '/hubs/notices' }] }).prepare;
+  const answer = await b.send(prepare as never, {
+    method: 'POST',
+    url: `${publicOrigin}/api/realtime/prepare`,
+    headers: { origin: publicOrigin, 'content-type': 'application/json', 'x-app-csrf': b.csrf()! },
+    body: JSON.stringify({ verify: true }),
+  });
+  return { status: answer.status, code: ((await answer.json()) as { code?: string }).code };
+};
+
+async function connected(b: ReturnType<typeof browser>) {
+  const hub = await openHub(b);
+  assert.equal(hub.response.status, 204, await hub.response.clone().text());
+  await hub.handshake();
+  return hub;
 }
+
+async function closesWithinOneSecond(hub: Awaited<ReturnType<typeof openHub>>, path: string) {
+  const started = Date.now();
+  assert.ok(await hub.until(() => hub.hubEnded(), 1_000), `${path}: the hub connection closed within one second`);
+  return Date.now() - started;
+}
+
+test.runIf(servesRealtime)('realtime: a revoke by id from another browser closes the open hub connection at once', async () => {
+  const b = browser();
+  await b.signIn();
+  const hub = await connected(b);
+  const sessionId = (await b.state()).identity.session.id as string;
+  const other = browser();
+  await other.signIn();
+  assert.equal((await other.op('/session/revoke', { sessionId })).status, 200);
+  await closesWithinOneSecond(hub, 'revoke by id');
+  assert.deepEqual(await verifiedPrepare(b), { status: 401, code: 'Bff.SessionExpired' });
+});
+
+test.runIf(servesRealtime)('realtime: revoke-others closes the other sessions\' hub connections and keeps the caller\'s', async () => {
+  const b = browser();
+  await b.signIn();
+  const hub = await connected(b);
+  const other = browser();
+  await other.signIn();
+  const own = await connected(other);
+  assert.equal((await other.op('/session/revoke-others')).status, 200);
+  await closesWithinOneSecond(hub, 'revoke-others');
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.isFalse(own.hubEnded(), 'the caller keeps its connection');
+  own.send({ type: 1, invocationId: '9', target: 'Echo', arguments: ['still'] });
+  assert.ok(await own.until(() => !!own.message((value) => value.invocationId === '9')));
+  own.close();
+  assert.deepEqual(await verifiedPrepare(b), { status: 401, code: 'Bff.SessionExpired' });
+});
+
+test.runIf(servesRealtime)('realtime: a password reset (RevokeAll) closes the person\'s hub connections at once', async () => {
+  const b = browser();
+  assert.equal((await b.op('/login/password', { login: resetLogin, password: resetPassword })).status, 200);
+  const hub = await connected(b);
+  const token = await requestReset();
+  const chosen = `realtime-${randomBytes(12).toString('base64url')}`;
+  const done = await browser().op('/password-reset/complete', { token, newPassword: chosen });
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  resetPassword = chosen;
+  await closesWithinOneSecond(hub, 'password reset');
+  assert.deepEqual(await verifiedPrepare(b), { status: 401, code: 'Bff.SessionExpired' });
+});
+
+test.runIf(servesRealtime)('realtime: an admin factor reset closes the person\'s hub connections at once', async () => {
+  const b = browser();
+  const tabs = 'tabs@contract.test';
+  assert.equal((await b.op('/login/password', { login: tabs, password })).status, 200);
+  assert.equal((await b.op('/reauthentication/password', { password })).status, 200);
+  const begun = await b.op('/factors/totp/enrollment', { name: 'Phone' });
+  assert.equal(begun.status, 200, JSON.stringify(begun.body));
+  const enrolled = await b.op('/factors/totp/enrollment/complete', { code: totp(begun.body.value.sharedSecret, await hostNow()) });
+  assert.equal(enrolled.status, 200, JSON.stringify(enrolled.body));
+  const hub = await connected(b);
+  const reset = await fetch(`${backend}/contract/test/realtime/reset-factors/${tabs}`, { method: 'POST' });
+  assert.deepEqual(await reset.json(), { applied: true });
+  await closesWithinOneSecond(hub, 'admin factor reset');
+  assert.deepEqual(await verifiedPrepare(b), { status: 401, code: 'Bff.SessionExpired' });
+});
+
+test.runIf(servesRealtime)('realtime: a subject invalidation closes the person\'s hub connections at once', async () => {
+  const b = browser();
+  await b.signIn();
+  const hub = await connected(b);
+  assert.equal((await fetch(`${backend}/contract/test/realtime/invalidate/${login}`, { method: 'POST' })).status, 204);
+  await closesWithinOneSecond(hub, 'subject invalidation');
+  assert.deepEqual(await verifiedPrepare(b), { status: 401, code: 'Bff.SessionExpired' });
+});
 
 test('decoy hits the BFF forwards reach the host honeypot under the platform address, and a forged address does not', async () => {
   const signals = async () => (await (await fetch(`${backend}/contract/test/honeypot-signals`)).json()) as { rule: string; source: string | null }[];
