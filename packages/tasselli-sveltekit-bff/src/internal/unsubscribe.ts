@@ -138,7 +138,14 @@ export async function readLimitedStream(stream: ReadableStream<Uint8Array> | nul
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
-    const { done, value } = await reader.read();
+    let next: ReadableStreamReadResult<Uint8Array>;
+    try {
+      next = await reader.read();
+    } catch {
+      // The client went away mid-body: refused as any unreadable body is, with the uniform answer.
+      return undefined;
+    }
+    const { done, value } = next;
     if (done) break;
     size += value.byteLength;
     if (size > unsubscribeBodyLimit) {

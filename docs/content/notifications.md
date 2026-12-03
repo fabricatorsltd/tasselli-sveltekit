@@ -136,7 +136,7 @@ token path segment (format-checked: `u1.`, 35 and 43 base64url characters), a `C
 with `Retry-After` when the backend limits the client; a malformed token, another content type, a larger body or an
 unreachable backend get the same 200 and reach nothing. A GET changes nothing: the backend's 303 to the preferences
 page passes when its `Location` is a local path or an `https` URL that does not name the backend, and anything else
-answers 404. Answers carry `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex`, and
+answers 404 (a HEAD is forwarded as a GET). Answers carry `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex`, and
 nothing the forwarder logs holds the path.
 
 The backend route (`MapTasselliNotificationUnsubscribe`) arrives with Tasselli's unsubscribe work; until then the
@@ -164,12 +164,14 @@ await startNodeServer({
 | `config` | required | The BFF configuration: the backend origin and the BFF secret are read from it. A backend binding cannot be used on Node; the wrapper exits with code 1 at start, as for an invalid configuration |
 | `prefix` | `/notifications/unsubscribe/` | The public path prefix the mail's URL names |
 | `upstream` | `prefix` | The backend prefix of `MapTasselliNotificationUnsubscribe` |
-| `tls` | `realtime.tls` | TLS or agent options to reach the backend; required (here or in `realtime.tls`) when `createBff` got its own send port, and the wrapper exits with code 1 without it when the realtime probe reports `customSend` |
+| `tls` | `realtime.tls` | TLS or agent options to reach the backend; required (here or in `realtime.tls`) when `createBff` got its own send port |
+| `customSend` | `false` | Set it when `createBff` got a `send` port: the forwarder cannot use that port, so the wrapper exits with code 1 without `tls`. With realtime on, the start-up probe reports a send port as well; with `realtime: false` only this option says it |
 | `headers` | `X-Bff-Secret`, `X-Bff-Client-IP` | The names of `createBff({ headers })`, when the product renamed them |
 
 The client address follows adapter-node's rules: the socket address, or `ADDRESS_HEADER` with `XFF_DEPTH` for
 `X-Forwarded-For`. When the header is missing, or holds fewer addresses than `XFF_DEPTH`, the request is not forwarded
-and answers the uniform 200. `realtime: false` turns the realtime part of the wrapper off; without it the wrapper still
+and answers the uniform 200. Behind a reverse proxy set `ADDRESS_HEADER`: without it every client has the proxy's
+address, and one sender can spend the backend's per-client unsubscribe limit for everybody. `realtime: false` turns the realtime part of the wrapper off; without it the wrapper still
 requires a realtime handle to answer its start-up probe.
 
 ### Cloudflare Workers
@@ -218,4 +220,5 @@ one client.
 
 ### Logs
 
-The path holds the token. Redact it in proxy and access logs in front of the app; the forwarders never log it.
+The path holds the token. Redact it in proxy and access logs in front of the app, and on Workers in Workers Logs and
+Logpush, which record the request URL of the unsubscribe Worker; the forwarders never log it.

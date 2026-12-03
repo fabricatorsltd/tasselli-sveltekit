@@ -131,8 +131,13 @@ export interface NodeUnsubscribeOptions {
   prefix?: string;
   /** The backend prefix of `MapTasselliNotificationUnsubscribe`. Default: the same as `prefix`. */
   upstream?: string;
-  /** TLS or agent options to reach the backend. Default `realtime.tls`; required when the BFF declares `customSend`. */
+  /** TLS or agent options to reach the backend. Default `realtime.tls`; required when the BFF has its own send port. */
   tls?: NodeRealtimeTls;
+  /**
+   * True when `createBff` got a `send` port: the forwarder cannot use it, so the start fails without `tls` (here or in
+   * `realtime.tls`). With realtime on, the start-up probe reports it as well; with `realtime: false` only this says it.
+   */
+  customSend?: boolean;
   /** The header names of `createBff({ headers })`, when the product renamed them. */
   headers?: { bffSecret?: string; clientIp?: string };
 }
@@ -258,7 +263,11 @@ export async function startNodeServer(options: NodeServerOptions): Promise<NodeS
   const { server } = (await import(new URL('index.js', directory).href)) as { server?: Server };
   if (!server || typeof server.on !== 'function') fatal(`${directory}index.js exports no server: is this an adapter-node 6 build?`);
   // Before anything else can await: index.js listens as soon as it is imported, and no request is read before then.
+  // Requests under the prefix never reach adapter-node's listener, so its request count (idle and shutdown handling)
+  // does not see them; each answer closes its connection, so none outlives a shutdown. A listener added after this
+  // one also runs for them.
   if (unsubscribe) {
+    if (unsubscribe.customSend && !unsubscribe.tls && !realtimeOptions.tls) fatal('the BFF has its own send port (unsubscribe.customSend): startNodeServer needs unsubscribe.tls or realtime.tls to reach the backend the same way.');
     const forward = unsubscribeForwarder(unsubscribe, env, unsubscribe.tls ?? realtimeOptions.tls);
     const others = server.listeners('request') as Array<(req: IncomingMessage, res: ServerResponse) => void>;
     server.removeAllListeners('request');
@@ -291,7 +300,6 @@ export async function startNodeServer(options: NodeServerOptions): Promise<NodeS
   const answer = probed.answer;
   if (answer.version !== realtimeSinkVersion) fatal(`the realtime handle in the build speaks sink version ${String(answer.version)}, this server ${realtimeSinkVersion}: install the same @tasselli/sveltekit-bff version for both.`);
   if (answer.customSend && !realtimeOptions.tls) fatal('the BFF has its own send port (customSend): startNodeServer needs realtime.tls to reach the backend the same way.');
-  if (answer.customSend && unsubscribe && !unsubscribe.tls && !realtimeOptions.tls) fatal('the BFF has its own send port (customSend): startNodeServer needs unsubscribe.tls or realtime.tls to reach the backend the same way.');
   ready = answer;
 
   function handOff(req: IncomingMessage, socket: Socket, head: Buffer) {

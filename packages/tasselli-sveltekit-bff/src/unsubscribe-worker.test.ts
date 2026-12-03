@@ -125,6 +125,23 @@ test('a GET changes nothing: the 303 to the preferences page passes unless it na
   assert.strictEqual(requests.length, 7);
 });
 
+test('a body the client abandons midway answers the uniform 200 and reaches nothing', async () => {
+  const { env, seen: requests } = backend();
+  const worker = createUnsubscribeWorker({ config });
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('List-Unsub'));
+    },
+    pull(controller) {
+      controller.error(new TypeError('the client went away'));
+    },
+  });
+  const init = { ...form(), body, duplex: 'half' } as RequestInit;
+  const answer = await seen(await worker.fetch(new Request(`https://app.example/notifications/unsubscribe/${token}`, init), env));
+  assert.deepEqual([answer.status, answer.body], [200, '']);
+  assert.strictEqual(requests.length, 0);
+});
+
 test('a missing binding or an invalid configuration reaches nothing and answers as a refusal', async () => {
   const worker = createUnsubscribeWorker({ config });
   assert.strictEqual((await worker.fetch(new Request(`https://app.example/notifications/unsubscribe/${token}`, form()), {})).status, 200);

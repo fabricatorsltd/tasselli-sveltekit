@@ -59,7 +59,7 @@ const config = defineBffConfig(() => ({
 const tls = process.env.FAKE_NO_TLS ? undefined : { ca: readFileSync(${JSON.stringify(certFile)}) };
 await startNodeServer({
   build: ${JSON.stringify(directory)},
-  unsubscribe: { config, ...(process.env.FAKE_REALTIME_TLS ? {} : { tls }) },
+  unsubscribe: { config, ...(process.env.FAKE_REALTIME_TLS ? {} : { tls }), customSend: process.env.FAKE_UNSUBSCRIBE_CUSTOM === '1' },
   realtime: process.env.FAKE_REALTIME ? { ...(process.env.FAKE_REALTIME_TLS ? { tls } : {}) } : false,
 });
 console.log('READY');
@@ -222,6 +222,7 @@ test('an unreachable backend answers the same 200; realtime stays optional and k
   for (const [env, message] of [
     [{ FAKE_BINDING: '1' }, /a backend binding cannot be reached from Node/],
     [{ FAKE_REALTIME: '1', FAKE_CUSTOM: '1', FAKE_NO_TLS: '1' }, /needs realtime\.tls/],
+    [{ FAKE_UNSUBSCRIBE_CUSTOM: '1', FAKE_NO_TLS: '1' }, /unsubscribe\.customSend\): startNodeServer needs unsubscribe\.tls or realtime\.tls/],
   ] as const) {
     const failed = await start(env).then(
       (running) => {
