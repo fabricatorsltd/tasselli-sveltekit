@@ -1,6 +1,7 @@
 # Serve the notification inbox through the BFF
 
-Tasselli 0.32 keeps an inbox per person and product scope (`MapTasselliNotifications`). The browser reaches it only
+Tasselli 0.32 keeps an inbox per person and product scope (`MapTasselliNotifications`; `fabricators.tasselli.notifications`
+`>=0.32.0 <0.33.0`, see [versions of Tasselli](runtimes.md#versions-of-tasselli)). The browser reaches it only
 through the BFF: `createNotifications` from `@tasselli/sveltekit-bff/notifications` gives one route handler per inbox
 route, each of which opens the browser's context, asks the product which scope the request reads, calls the backend
 with the sealed session and answers a body rebuilt from checked fields. The browser never sees the backend origin,

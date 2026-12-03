@@ -13,7 +13,8 @@ subpath. The ceremony screens call the operations of `@tasselli/sveltekit-bff` (
 
 - Components (each its own subpath): `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`,
   `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`,
-  `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/LinkPassword.svelte`,
+  `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/EmailConfirmationCode.svelte`,
+  `/EmailCodeInput.svelte`, `/LinkPassword.svelte`,
   `/NotificationBell.svelte`, `/NotificationInbox.svelte`, `/NotificationPreferences.svelte`, and `/UiProvider.svelte`, which passes copy, icons, the
   error-message callback, the step-up handler, the BFF client, the QR renderer and the toaster to everything below it.
 - `/context`, `/messages` (and `/messages/en.json` and `/messages/it.json`, the English and Italian `kit` catalogs; `/messages/it` exports the Italian one as `kitMessagesIt`), `/toast` (`createToaster`), `/confirm`

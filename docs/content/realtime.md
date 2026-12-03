@@ -19,9 +19,10 @@ Three subpaths take part:
 | `@tasselli/sveltekit-bff/node-server` | Node only | `startNodeServer(options)`: the Node entry around adapter-node's build, with the upgrade listener and the byte relay; `openUpstreamSocket`; `nodeHubConnector`, the upstream of the [notification stream](notifications.md#the-stream) |
 | `@tasselli/sveltekit-presentation/realtime-client` | Browser | `realtimeConnectionOptions(hub, { prepare })`: the `withUrl` options and the stop and restart rules |
 
-The backend needs Tasselli 0.32.0, which closes a revoked session's hub connections at once. Against an older
-backend the relay works, but a revoked session's connection lives until its access credential expires (at most one
-access lifetime, 5 minutes by default); the Kit cannot tell the backend version at runtime.
+The backend needs Tasselli 0.32.0 (`fabricators.tasselli.realtime` `>=0.32.0 <0.33.0`, see
+[versions of Tasselli](runtimes.md#versions-of-tasselli)), which closes a revoked session's hub connections at once.
+Against an older backend the relay works, but a revoked session's connection lives until its access credential expires
+(at most one access lifetime, 5 minutes by default); the Kit cannot tell the backend version at runtime.
 
 ## Set it up
 
