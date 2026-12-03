@@ -112,8 +112,12 @@ jobs:
           dotnet-version: '10.0.x'
       - run: npm ci
       - run: npm run build
+      - name: Contract test against Tasselli 0.32.0
+        run: npm run test:contract
       - name: Contract test against Tasselli 0.30.0
         run: npm run test:contract
+        env:
+          TASSELLI_VERSION: 0.30.0
       - name: Contract test against Tasselli 0.29.1
         run: npm run test:contract
         env:

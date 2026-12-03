@@ -1,11 +1,12 @@
-// A minimal Tasselli 0.30.0 host for the Kit's contract test (a 0.29 build leaves the 0.30 parts out): the browser
-// session routes, the identity, login and password routes, one seeded person, two product writes that need a step-up,
-// a product sign-up whose email address is confirmed by an emailed link (a one-time intent), Tasselli's password
-// reset for a second seeded person, a third seeded person for the session-scoped cancel, a fourth for second-factor
-// logins, a fifth for passkey sign-ins, the honeypot middleware for the hits the BFF forwards and, from 0.30, the
-// email confirmation and runtime external login stand-ins. Every mail is synthetic and kept in memory. It listens on
-// plain HTTP on the loopback address and stands in for a TLS-terminating proxy itself, because Tasselli's browser
-// routes require HTTPS. Never deploy it: the clock route moves its time for everyone.
+// A minimal Tasselli 0.32.0 host for the Kit's contract test (a 0.30 or 0.29 build leaves the later parts out): the
+// browser session routes, the identity, login and password routes, one seeded person, two product writes that need a
+// step-up, a product sign-up whose email address is confirmed by an emailed link (a one-time intent), Tasselli's
+// password reset for a second seeded person, a third seeded person for the session-scoped cancel, a fourth for
+// second-factor logins, a fifth for passkey sign-ins, the honeypot middleware for the hits the BFF forwards, from 0.30
+// the email confirmation and runtime external login stand-ins and, from 0.32, the realtime test hub and the
+// notification inbox, hub and unsubscribe route. Every mail is synthetic and kept in memory. It listens on plain HTTP
+// on the loopback address and stands in for a TLS-terminating proxy itself, because Tasselli's browser routes require
+// HTTPS. Never deploy it: the clock route moves its time for everyone.
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using Tasselli.Application.Security;

@@ -6,8 +6,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <!-- 0.30.0 from nuget.org by default; scripts/contract.mjs sets another version (0.29.1, a local or prerelease feed). -->
-    <TasselliVersion Condition="'$(TasselliVersion)' == ''">0.30.0</TasselliVersion>
+    <!-- 0.32.0 from nuget.org by default; scripts/contract.mjs sets another version (0.30.0, 0.29.1, a local or prerelease feed). -->
+    <TasselliVersion Condition="'$(TasselliVersion)' == ''">0.32.0</TasselliVersion>
   </PropertyGroup>
   <!-- The email confirmation routes exist from Tasselli 0.30; the default 0.29 build leaves their stand-ins out. -->
   <PropertyGroup Condition="'$(TasselliEmailCodes)' == 'true'">

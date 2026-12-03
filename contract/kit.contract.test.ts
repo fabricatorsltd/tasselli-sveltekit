@@ -1,4 +1,4 @@
-// The Kit's BFF, composed with createBff as a product composes it, against a running Tasselli 0.30 or 0.29 host
+// The Kit's BFF, composed with createBff as a product composes it, against a running Tasselli 0.32, 0.30 or 0.29 host
 // (contract/tasselli-host). Started by `npm run test:contract`, which sets the CONTRACT_* variables.
 import { createHash, createHmac, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -1833,7 +1833,7 @@ test('a product bridge link resumes with the status and null proof the product w
 });
 
 // The session list and revoke by id (Tasselli 0.30 and later; a 0.29 host has no list route).
-const tasselliVersion = process.env.CONTRACT_TASSELLI_VERSION ?? '0.30.0';
+const tasselliVersion = process.env.CONTRACT_TASSELLI_VERSION ?? '0.32.0';
 const [major = 0, minor = 0] = tasselliVersion.split(/[.-]/).map(Number);
 const listsSessions = major > 0 || minor >= 30;
 

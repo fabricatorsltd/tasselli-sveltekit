@@ -69,7 +69,7 @@ tasselliErrorResponse('Orders.Locked', {
 
 `tasselliContract` lists the Tasselli header names and the Tasselli version the fixtures describe (0.29.0).
 The fixtures are written from the Tasselli documentation and serializer types, and the Kit's
-[contract test](#the-kits-contract-test) checks the same flows against a running Tasselli host, 0.30.0 and 0.29.1.
+[contract test](#the-kits-contract-test) checks the same flows against a running Tasselli host, 0.32.0, 0.30.0 and 0.29.1.
 
 ## Tasselli session answers
 
@@ -145,7 +145,7 @@ binding in `env`.
 ## The Kit's contract test
 
 In the Kit repository, `npm run test:contract` runs the BFF, composed with `createBff` as a product composes it,
-against a real Tasselli 0.30.0 host (`contract/tasselli-host`, ASP.NET Core with SQLite and an in-process stub
+against a real Tasselli 0.32.0 host (`contract/tasselli-host`, ASP.NET Core with SQLite and an in-process stub
 OIDC provider). It covers a password login and the state, a refresh ahead of expiry and after a lapse (with the
 binding and a receipt kept), a step-up write through the elevation window and through the step-up header, sign-out,
 an OIDC login through the begin route, `navigate`, the callback and `/login/oidc/complete`, and an email confirmation
@@ -170,17 +170,18 @@ TASSELLI_FEED=https://nuget.pkg.github.com/fabricatorsltd/index.json TASSELLI_FE
 Packages from `TASSELLI_FEED` are restored into the host's `obj/` folder, never into the global NuGet cache, and the
 generated config with the token is deleted after the restore.
 
-`TASSELLI_VERSION` picks the Tasselli release the host references: 0.30.0 by default, and 0.29.1 for the 0.29 line
-the Kit still supports; CI runs both. `TASSELLI_SOURCE` names a local tasselli-dotnet checkout instead: the script
-exports `TASSELLI_SOURCE_REV` (`HEAD` by default) with `git archive`, packs it with `dotnet pack` as
-`0.30.0-local.<commit>` (`TASSELLI_SOURCE_VERSION` changes the `0.30.0`) into the folder `TASSELLI_FEED`, and
-restores the host from there. The checkout itself is never built in. `TASSELLI_VERSION` alone reuses a folder packed
-before:
+`TASSELLI_VERSION` picks the Tasselli release the host references: 0.32.0 by default, and 0.30.0 and 0.29.1 for the
+older lines the Kit still supports, where the 0.32 cases are skipped; CI runs all three. `TASSELLI_SOURCE` names a
+local tasselli-dotnet checkout instead: the script exports `TASSELLI_SOURCE_REV` (`HEAD` by default) with
+`git archive`, packs it with `dotnet pack` as `0.32.0-local.<commit>` (`TASSELLI_SOURCE_VERSION` changes the
+`0.32.0`) into the folder `TASSELLI_FEED`, and restores the host from there. The checkout itself is never built in.
+`TASSELLI_VERSION` alone reuses a folder packed before:
 
 ```sh
+TASSELLI_VERSION=0.30.0 npm run test:contract
 TASSELLI_VERSION=0.29.1 npm run test:contract
 TASSELLI_SOURCE=../tasselli-dotnet TASSELLI_SOURCE_REV=<commit> TASSELLI_FEED=/tmp/tasselli-feed npm run test:contract
-TASSELLI_FEED=/tmp/tasselli-feed TASSELLI_VERSION=0.30.0-local.<commit> npm run test:contract
+TASSELLI_FEED=/tmp/tasselli-feed TASSELLI_VERSION=0.32.0-local.<commit> npm run test:contract
 ```
 
 From 0.30 the host also maps `MapTasselliEmailConfirmation` with a synthetic outbox and target
