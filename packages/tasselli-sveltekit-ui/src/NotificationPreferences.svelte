@@ -27,6 +27,12 @@
   let pending = $state(0);
   // Every read and scope change counts: an answer for an older one is dropped.
   let generation = 0;
+  type Digest = NotificationPreferences['digest'];
+  // Digest saves go one at a time, each with the whole setting: the one the server holds (read or saved last), the
+  // edit waiting for the request in flight, and whether one is in flight.
+  let digestSaved: Digest | undefined;
+  let digestNext: Digest | undefined;
+  let digestBusy = false;
 
   const Heading = $derived(`h${headingLevel}` as 'h2');
   const query = () => (scope === undefined ? '' : `?scope=${encodeURIComponent(scope)}`);
@@ -65,7 +71,11 @@
     }
     try {
       const answer = await api.get<NotificationPreferences>(`${ui.apiBase}/notifications/preferences${query()}`);
-      if (at === generation) settings = answer;
+      if (at === generation) {
+        settings = answer;
+        digestSaved = answer.digest;
+        digestNext = undefined;
+      }
     } catch (error) {
       if (at !== generation) return;
       settings = 'failed';
@@ -116,18 +126,53 @@
     void save(`/notifications/preferences/${encodeURIComponent(entry.type)}`, { channel, setting }, move(previous, setting), move(setting, previous));
   }
 
-  function setDigest(change: Partial<NotificationPreferences['digest']>) {
+  function setDigest(change: Partial<Digest>) {
     if (typeof settings !== 'object') return;
     const digest = { ...settings.digest, ...change };
-    const previous = settings.digest;
-    const fields = Object.keys(change) as Array<keyof NotificationPreferences['digest']>;
-    void save(
-      '/notifications/preferences/digest',
-      { enabled: digest.enabled, hour: digest.hour, weekday: digest.weekday },
-      (current) => ({ ...current, digest: { ...current.digest, ...change } }),
-      // Only the fields this edit set, and only where no later edit changed them.
-      (current) => ({ ...current, digest: { ...current.digest, ...Object.fromEntries(fields.filter((field) => current.digest[field] === digest[field]).map((field) => [field, previous[field]])) } }),
-    );
+    settings = { ...settings, digest };
+    digestNext = digest;
+    if (!digestBusy) void sendDigest();
+  }
+
+  // Sends the latest digest edit, then the one made while it ran, until none waits. The screen ends on what the server
+  // holds: the last edit when its save went through, else the last setting it accepted.
+  async function sendDigest() {
+    if (!api) return;
+    const at = generation;
+    let refused: { error: unknown } | undefined;
+    digestBusy = true;
+    pending += 1;
+    failure = undefined;
+    status = ui.t('kit.notifications.saving');
+    try {
+      while (digestNext && at === generation) {
+        const sending = digestNext;
+        digestNext = undefined;
+        try {
+          await api.operation(`/notifications/preferences/digest${query()}`, { enabled: sending.enabled, hour: sending.hour, weekday: sending.weekday }, { method: 'PUT' });
+          if (at === generation) digestSaved = sending;
+          refused = undefined;
+        } catch (error) {
+          refused = { error };
+        }
+      }
+    } finally {
+      digestBusy = false;
+      pending -= 1;
+    }
+    if (at !== generation) {
+      // An edit of the scope read since then waited for this run to end.
+      if (digestNext) void sendDigest();
+      return;
+    }
+    if (refused) {
+      if (typeof settings === 'object' && digestSaved) settings = { ...settings, digest: digestSaved };
+      status = '';
+      failure = refused;
+    } else {
+      status = ui.t('kit.notifications.saved');
+      onChange?.();
+    }
   }
 
   const nameOf = (entry: NotificationTypePreference) => typeLabel?.(entry) ?? entry.type;

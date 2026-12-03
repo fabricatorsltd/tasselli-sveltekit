@@ -352,6 +352,50 @@ describe('NotificationPreferences', () => {
     expect((screen.getByRole('combobox', { name: 'Time of the digest' }) as HTMLSelectElement).value).toBe('18');
   });
 
+  it('sends digest edits one at a time and ends on what the server holds', async () => {
+    const pending: Array<{ body: unknown; settle: (error?: unknown) => void }> = [];
+    const client: NotificationClient = {
+      get: async <T>(path: string) => structuredClone(path.includes('/scopes') ? scopes : settings()) as T,
+      operation: (_path, body) => new Promise((resolve, reject) => pending.push({ body, settle: (error) => (error ? reject(error) : resolve(undefined)) })),
+    };
+    const user = userEvent.setup();
+    render(NotificationPreferences, { props: { client } });
+    const hour = (await screen.findByRole('combobox', { name: 'Time of the digest' })) as HTMLSelectElement;
+    const weekday = screen.getByRole('combobox', { name: 'Day of the weekly digest' }) as HTMLSelectElement;
+    await user.selectOptions(hour, '18:00');
+    await user.selectOptions(weekday, 'Friday');
+    await user.selectOptions(hour, '20:00');
+    // One request in flight; the two later edits wait and go as one, with both of them.
+    expect(pending.map((entry) => entry.body)).toEqual([{ enabled: true, hour: 18, weekday: 1 }]);
+    pending[0]!.settle();
+    await waitFor(() => expect(pending).toHaveLength(2));
+    expect(pending[1]!.body).toEqual({ enabled: true, hour: 20, weekday: 5 });
+    pending[1]!.settle({ code: 'Bff.Unavailable', status: 503 });
+    // The server holds 18:00 on Monday: the screen goes back to it, not to the values before any edit.
+    await waitFor(() => expect(hour.value).toBe('18'));
+    expect(weekday.value).toBe('1');
+    expect(pending).toHaveLength(2);
+  });
+
+  it('keeps the last edit when an earlier digest save fails and the later one goes through', async () => {
+    const pending: Array<{ body: unknown; settle: (error?: unknown) => void }> = [];
+    const client: NotificationClient = {
+      get: async <T>(path: string) => structuredClone(path.includes('/scopes') ? scopes : settings()) as T,
+      operation: (_path, body) => new Promise((resolve, reject) => pending.push({ body, settle: (error) => (error ? reject(error) : resolve(undefined)) })),
+    };
+    const user = userEvent.setup();
+    render(NotificationPreferences, { props: { client } });
+    const hour = (await screen.findByRole('combobox', { name: 'Time of the digest' })) as HTMLSelectElement;
+    await user.selectOptions(hour, '18:00');
+    await user.selectOptions(hour, '20:00');
+    pending[0]!.settle({ code: 'Bff.Unavailable', status: 503 });
+    await waitFor(() => expect(pending).toHaveLength(2));
+    pending[1]!.settle();
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Saved.'));
+    expect(hour.value).toBe('20');
+    expect(screen.queryByRole('alert')?.textContent ?? '').toBe('');
+  });
+
   it('describes the digest switch with its help text', async () => {
     mount();
     const toggle = await screen.findByRole('switch', { name: 'Send digests' });

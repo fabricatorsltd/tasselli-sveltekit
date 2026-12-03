@@ -402,7 +402,7 @@ export interface NotificationHubConnection {
  */
 export interface NotificationHubBuild {
   connection: NotificationHubConnection;
-  stop(): Promise<void>;
+  stop(): void | Promise<void>;
 }
 
 /**
@@ -508,7 +508,8 @@ export function signalrLive(build: (events: NotificationHubEvents) => Notificati
     });
     if (!built || typeof built.stop !== 'function' || !built.connection) throw new TypeError('build answers { connection, stop }: the connection and the stop of the realtime helper options.');
     const { connection } = built;
-    const halt = () => built.stop();
+    // A stop that throws or answers no promise still ends here, never in the caller.
+    const halt = () => Promise.resolve().then(() => built.stop());
     connection.on(method, handler);
     void begin();
     return {

@@ -465,6 +465,7 @@ describe('signalrLive', () => {
     const handle = signalrLive(hub.build)('s', events());
     await vi.runAllTimersAsync();
     handle.stop();
+    await vi.runAllTimersAsync();
     expect(hub.state.stopped).toBe(1);
     expect(hub.handlers.size).toBe(0);
     expect(() => signalrLive(fakeHub().build)(undefined, events())).toThrow(TypeError);
@@ -541,6 +542,14 @@ describe('signalrLive with the realtime client helper', () => {
     await wait(200);
     expect(hub.counts.starts).toBe(2);
     expect(watches).toBe(2);
+  });
+
+  it('takes a helper stop that throws or answers no promise', async () => {
+    const hub = fakeHub();
+    const handle = signalrLive((events) => ({ ...hub.build(events), stop: () => { throw new Error('sync'); } }))('s', { notice() {}, connected() {} });
+    await wait(10);
+    expect(() => handle.stop()).not.toThrow();
+    await wait(10);
   });
 
   it('refuses a build that does not answer the helper stop', () => {
