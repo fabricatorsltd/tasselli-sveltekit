@@ -1058,6 +1058,47 @@ test('a sign-out whose logout the backend refused keeps the 409 when another pro
   assert.isFalse(inner.records.has(old!));
 });
 
+test('a sign-out that sends no logout keeps the 409 when another process renewed the session, and the retry signs out with its credentials', async () => {
+  const { store: counted, inner } = countedStore();
+  let old: string | undefined;
+  let armed = false;
+  const store = {
+    ...counted,
+    rotate: async (from: string, to: string, sealed: Uint8Array, version: number | null) => {
+      if (armed) (armed = false), await renewElsewhere(inner, (old = from));
+      return counted.rotate(from, to, sealed, version);
+    },
+  };
+  const { op, withContext, browser, calls } = setup({ 'POST /auth/session/browser/logout': [tasselliSessionResponse(null)] }, { store: store as typeof inner });
+  await withContext((context) => {
+    signedIn(context);
+    delete context.cookies[`${prefix}refresh`];
+  });
+  armed = true;
+  const refused = await op('/session/sign-out');
+  assert.deepEqual([refused.status, refused.body.code], [409, 'Bff.ContextConflict']);
+  assert.deepEqual(calls(), [], 'no logout is sent without a refresh credential');
+  assert.strictEqual(browser(), old);
+  assert.strictEqual(await withContext((context) => context.cookies[`${prefix}refresh`]?.value), 'r2', 'the renewed credentials are kept');
+  assert.strictEqual((await op('/session/sign-out')).status, 200);
+  assert.deepEqual(calls(), ['POST /auth/session/browser/logout']);
+  assert.isFalse(inner.records.has(old!));
+});
+
+test('revoke-all ends the context when another process renewed the session while it was sent', async () => {
+  const { store, inner } = countedStore();
+  let old: string | undefined;
+  const { op, withContext, browser } = setup({
+    'POST /auth/session/browser/revoke-all': [async () => (await renewElsewhere(inner, (old = browser()!)), tasselliSessionResponse(null))],
+  }, { store });
+  await withContext(signedIn);
+  const answer = await op('/session/revoke-all');
+  assert.strictEqual(answer.status, 200);
+  assert.notStrictEqual(browser(), old);
+  assert.isFalse(inner.records.has(old!), 'the old record and the credentials renewed there are removed');
+  assert.deepEqual(await withContext((context) => context.cookies), {});
+});
+
 test('a login step stores its receipt and request id in one write before the send, and warms the id it rotates to', async () => {
   const { store, log } = countedStore();
   let before: string[] = [];

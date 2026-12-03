@@ -625,6 +625,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     state.transient = transient;
     state.snapshot = snapshot;
     state.due = false;
+    state.ended = false;
     delete context.rotation;
   }
 
@@ -774,7 +775,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   // the backend call that may lead to it. The read only warms the store; its answer is not used.
   function prepareRotation(context: KitContext<Product>) {
     const state = open.get(context);
-    if (!state || context.rotation !== undefined || state.next !== undefined) return;
+    if (!state || options.store.singleNode || context.rotation !== undefined || state.next !== undefined) return;
     const next = (state.next = randomToken());
     void Promise.resolve()
       .then(() => options.store.read(next))

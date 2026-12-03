@@ -1233,8 +1233,9 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   }
 
   async function signOut(event: RequestEvent, context: KitContext<Product>) {
-    let closed = true;
-    if (strategy.inspect(event, context).refreshable) {
+    // Only a logout the backend answered ends the session there: without one, a write that loses answers 409.
+    let closed = strategy.inspect(event, context).refreshable;
+    if (closed) {
       try {
         await ensureBinding(event, context);
         lock?.prepareRotation(context as KitContext<unknown>);

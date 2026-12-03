@@ -12,7 +12,8 @@ breaking minor release carries a migration note.
   is stored under its new id, instead of answering 409 `Bff.ContextConflict`. What the other call stored is dropped,
   so no credential it renewed comes back. The same holds for revoke-all and a finished security reset. A logout
   answered 401 or 403 keeps the 409, so a retry signs out with credentials another process renewed. A sign-out stores
-  nothing before its send.
+  nothing before its send. A sign-out without a refresh credential sends no logout and keeps the 409. A product that
+  calls `session.endSession` itself gets the same: the ended context is stored over another process's write.
 - A request without a context cookie makes no context store call: its new id has no record to read. The anonymous
   sign-in page went from three store reads to none.
 - One request reads a browser's record once: the parallel loads of a render share the read, and a load after a write
@@ -20,7 +21,7 @@ breaking minor release carries a migration note.
 - A ceremony stores its receipt and its request id in one write before the send, instead of two.
 - A login step and a sign-out mint the id the context rotates to before the backend call and read it alongside, so on
   Workers the new id's Durable Object starts during the backend call instead of after it. The id stays in memory until
-  the rotation is stored.
+  the rotation is stored. A shared `ContextStore` may now be asked to read an id never written; the file store is not.
 
 ## 0.4.0 (2026-12-03)
 
