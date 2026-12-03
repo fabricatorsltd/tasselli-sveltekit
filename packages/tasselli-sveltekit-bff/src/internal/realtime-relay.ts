@@ -8,10 +8,15 @@ export const realtimeSignedOutReason = 'Bff.SignedOut';
 /** The close reason after a sign-in on the same browser: the helper reconnects under the new session. */
 export const realtimeSessionChangedReason = 'Bff.SessionChanged';
 
-/** Counters for the three connection caps; a reservation is released exactly once. */
-export function createRealtimeLimiter(limits: { perContext: number; perClientIp: number; perProcess: number }) {
+/**
+ * Counters for the three connection caps; a reservation is released exactly once. With `expireMs`, a reservation older
+ * than that is dropped at the next reserve, so one whose release never ran (a request the runtime abandoned) cannot hold
+ * a slot for good.
+ */
+export function createRealtimeLimiter(limits: { perContext: number; perClientIp: number; perProcess: number }, options: { expireMs?: number } = {}) {
   const contexts = new Map<string, number>();
   const addresses = new Map<string, number>();
+  const held = new Set<{ at: number; release: () => void }>();
   let total = 0;
   const bump = (map: Map<string, number>, key: string, by: number) => {
     const next = (map.get(key) ?? 0) + by;
@@ -21,18 +26,28 @@ export function createRealtimeLimiter(limits: { perContext: number; perClientIp:
   return {
     /** A release function, or undefined when a cap is reached. */
     reserve(context: string, address: string): (() => void) | undefined {
+      if (options.expireMs !== undefined) {
+        const oldest = Date.now() - options.expireMs;
+        for (const entry of held) if (entry.at < oldest) entry.release();
+      }
       if (total >= limits.perProcess || (contexts.get(context) ?? 0) >= limits.perContext || (addresses.get(address) ?? 0) >= limits.perClientIp) return undefined;
       total++;
       bump(contexts, context, 1);
       bump(addresses, address, 1);
       let released = false;
-      return () => {
-        if (released) return;
-        released = true;
-        total--;
-        bump(contexts, context, -1);
-        bump(addresses, address, -1);
+      const entry = {
+        at: Date.now(),
+        release: () => {
+          if (released) return;
+          released = true;
+          held.delete(entry);
+          total--;
+          bump(contexts, context, -1);
+          bump(addresses, address, -1);
+        },
       };
+      if (options.expireMs !== undefined) held.add(entry);
+      return entry.release;
     },
     counts: () => ({ total, contexts: contexts.size, addresses: addresses.size }),
   };

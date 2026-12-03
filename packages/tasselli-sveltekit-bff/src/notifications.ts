@@ -118,6 +118,7 @@ export const notificationStreamDefaults = Object.freeze({
   messageBytes: 65_536,
   minLifetimeMs: 30_000,
   maxLifetimeMs: 5 * 60_000,
+  closeGraceMs: 5_000,
   retryMs: [3_000, 10_000] as const,
   limits: Object.freeze({ perContext: 6, perClientIp: 30, perProcess: 5_000 }),
 });
@@ -503,7 +504,9 @@ function notificationStream<Product, State>(
   const listeners = identityListeners.get(bff.session);
   const access = flowAccess.get(bff.layer);
   if (!listeners || !access) throw new TypeError('createNotifications needs the BFF that createBff returned.');
-  const limiter = createRealtimeLimiter(limits);
+  // A reservation whose release never ran (a request the runtime dropped during admission) frees itself once no stream
+  // could still be using it: admission, the handshake and Watch, the longest life and a margin.
+  const limiter = createRealtimeLimiter(limits, { expireMs: 2 * notificationStreamDefaults.handshakeTimeoutMs + notificationStreamDefaults.maxLifetimeMs + 60_000 });
   const send = internals.send ?? defaultSend(bff.config, internals.bindings);
   const connect = options.connect;
   const { session, layer } = bff;
@@ -514,6 +517,10 @@ function notificationStream<Product, State>(
   // Browser id -> the end requests of its open streams. A request only marks the stream: on Workers a stream's I/O
   // belongs to the request that opened it, so its own timer ends it.
   const registry = new Map<string, Set<(outcome: Exclude<HubOutcome, 'watching'>) => void>>();
+  // Browser id -> its open streams, oldest first. At the per-browser cap the oldest gives its place to the new one: a
+  // stream whose browser left without the runtime telling the stream (seen in local workerd) cannot lock the browser
+  // out, and over HTTP/1.1 a browser holds at most six connections to the origin anyway.
+  const streams = new Map<string, Array<{ evict: () => void }>>();
   const endedAt = new Map<string, { at: number; outcome: Exclude<HubOutcome, 'watching'> }>();
   const ending = new Set(['signIn', 'signOut', 'revokeAll', 'sessionExpired', 'securityResetFinished']);
   listeners.add((_event, context, name) => {
@@ -575,7 +582,17 @@ function notificationStream<Product, State>(
     }
     // A GET outside SvelteKit's form check: Origin, when the browser sends one, and Sec-Fetch-Site guard it.
     const origin = request.headers.get('origin');
-    if ((origin !== null && origin !== settings.publicOrigin) || request.headers.get('Sec-Fetch-Site') === 'cross-site') return errorResponse(new AppError('Bff.CsrfRejected', 403), event);
+    // EventSource sends Sec-Fetch-Mode cors and Sec-Fetch-Dest empty; a navigation, a frame or a script include does not.
+    const mode = request.headers.get('Sec-Fetch-Mode');
+    const destination = request.headers.get('Sec-Fetch-Dest');
+    if (
+      (origin !== null && origin !== settings.publicOrigin) ||
+      request.headers.get('Sec-Fetch-Site') === 'cross-site' ||
+      (mode !== null && mode !== 'cors') ||
+      (destination !== null && destination !== 'empty')
+    ) {
+      return errorResponse(new AppError('Bff.CsrfRejected', 403), event);
+    }
     if (!connect && typeof (globalThis as { WebSocketPair?: unknown }).WebSocketPair !== 'function') {
       console.error(`[trace ${traceId}] Invalid configuration: the notification stream on Node needs stream.connect (nodeHubConnector from /node-server)`);
       return errorResponse(new AppError('Bff.InvalidConfiguration', 503), event);
@@ -587,8 +604,14 @@ function notificationStream<Product, State>(
     // No context cookie: no context work at all, and nothing to watch.
     const browserId = settings.store ? event.cookies.get(settings.store.contextCookie) : undefined;
     if (!browserId || !browserIdPattern.test(browserId)) return verdictStream('denied', traceId);
-    const release = limiter.reserve(browserId, event.getClientAddress());
+    let release = limiter.reserve(browserId, event.getClientAddress());
+    const oldest = streams.get(browserId)?.[0];
+    if (!release && oldest) {
+      oldest.evict();
+      release = limiter.reserve(browserId, event.getClientAddress());
+    }
     if (!release) return verdictStream('retry', traceId);
+    const reservation = release;
     const started = Date.now();
     let client: ReturnType<typeof hubClient> | undefined;
     try {
@@ -624,19 +647,24 @@ function notificationStream<Product, State>(
       }
 
       let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
-      const pending: string[] = [];
-      const write = (text: string) => {
-        if (controller) controller.enqueue(encoder.encode(text));
-        else pending.push(text);
+      // A reader that does not keep up gets one inbox event for all the notices it missed: each only says "read again".
+      let inboxPending = false;
+      const inboxEvent = encoder.encode('event: inbox\ndata: {}\n\n');
+      const notice = () => {
+        if (finished) return;
+        if (!controller || (controller.desiredSize ?? 1) <= 0) inboxPending = true;
+        else controller.enqueue(inboxEvent);
       };
       let finished = false;
       let requested: Exclude<HubOutcome, 'watching'> | undefined;
+      let requestedBy: 'signOut' | 'upstream' | 'limit' = 'upstream';
       let requestedAt = 0;
       let timer: ReturnType<typeof setInterval> | undefined;
       // Denied wins: a sign-out closes the backend's hub connection first, and its identity event follows.
-      const requestEnd = (outcome: Exclude<HubOutcome, 'watching'>) => {
+      const requestEnd = (outcome: Exclude<HubOutcome, 'watching'>, by: 'signOut' | 'upstream' | 'limit' = 'signOut') => {
         if (requested === 'denied' || requested === outcome) return;
         requested = outcome === 'denied' || requested === undefined ? outcome : requested;
+        requestedBy = by;
         requestedAt = Date.now();
       };
       const finish = (outcome: Exclude<HubOutcome, 'watching'> | 'browser', why: string) => {
@@ -648,6 +676,9 @@ function notificationStream<Product, State>(
         const ends = registry.get(browserId);
         ends?.delete(requestEnd);
         if (ends?.size === 0) registry.delete(browserId);
+        const mine = streams.get(browserId)?.filter((item) => item !== entry);
+        if (mine?.length) streams.set(browserId, mine);
+        else streams.delete(browserId);
         if (outcome !== 'browser' && controller) {
           try {
             if (outcome === 'denied') controller.enqueue(encoder.encode('event: denied\ndata: {}\n\n'));
@@ -660,8 +691,8 @@ function notificationStream<Product, State>(
       };
       client = hubClient(opened.socket, {
         messageBytes: defaults.messageBytes,
-        inbox: () => write('event: inbox\ndata: {}\n\n'),
-        ended: () => requestEnd('retry'),
+        inbox: notice,
+        ended: (outcome) => requestEnd(outcome, 'upstream'),
       });
       const outcome = await client.watch(admitted.scope, defaults.handshakeTimeoutMs);
       if (outcome !== 'watching') {
@@ -674,27 +705,44 @@ function notificationStream<Product, State>(
       // Ends 30 s before the access credential, less 0 to 30 s of jitter, within 30 s and 5 minutes.
       const now = Date.now();
       const lifetime = Math.min(defaults.maxLifetimeMs, Math.max(defaults.minLifetimeMs, admitted.accessExpiresAt - now - 30_000 - Math.floor(Math.random() * 30_000)));
-      const endAt = now + lifetime;
+      // Never past the access credential: a session that cannot renew ends with it (and the grace of the relay).
+      const endAt = Math.min(now + lifetime, admitted.accessExpiresAt + defaults.closeGraceMs);
       let heartbeatAt = now + defaults.heartbeatMs;
       let pingAt = now + defaults.pingMs;
       let ends = registry.get(browserId);
       if (!ends) registry.set(browserId, (ends = new Set()));
       ends.add(requestEnd);
+      // Evicted: the place is free at once, the stream itself ends at its next check, from its own request.
+      const entry = {
+        evict: () => {
+          reservation();
+          requestEnd('retry', 'limit');
+          const left = streams.get(browserId)?.filter((item) => item !== entry);
+          if (left?.length) streams.set(browserId, left);
+          else streams.delete(browserId);
+        },
+      };
+      streams.set(browserId, [...(streams.get(browserId) ?? []), entry]);
       // A sign-out between the context work and this moment found nothing to end yet.
       const last = endedAt.get(browserId);
       if (last !== undefined && last.at >= started) requestEnd(last.outcome);
       log(traceId, 'opened');
+      // Where the runtime reports a browser that left as an aborted request signal, the stream ends then too.
+      request.signal?.addEventListener('abort', () => finish('browser', 'browser'), { once: true });
 
       const body = new ReadableStream<Uint8Array>({
         start(stream) {
           controller = stream;
           stream.enqueue(encoder.encode(`retry: ${retryDelay()}\n\n`));
-          for (const text of pending.splice(0)) stream.enqueue(encoder.encode(text));
+          if (inboxPending) {
+            inboxPending = false;
+            stream.enqueue(inboxEvent);
+          }
           // One timer in the stream's own request: ends asked for elsewhere, the lifetime, the heartbeat and the pings.
           timer = setInterval(() => {
             const at = Date.now();
             // A retry waits a second for an identity event that would make it a denial.
-            if (requested === 'denied' || (requested === 'retry' && at - requestedAt >= 1_000)) return finish(requested, requested === 'denied' ? 'signOut' : 'upstream');
+            if (requested === 'denied' || (requested === 'retry' && (requestedBy === 'limit' || at - requestedAt >= 1_000))) return finish(requested, requestedBy);
             if (at >= endAt) return finish('retry', 'expiry');
             if (at - client!.lastSeen() >= defaults.idleMs) return finish('retry', 'idle');
             if (at >= pingAt) {
@@ -703,9 +751,15 @@ function notificationStream<Product, State>(
             }
             if (at >= heartbeatAt) {
               heartbeatAt = at + defaults.heartbeatMs;
-              write(':\n\n');
+              // A reader with data still queued needs no heartbeat.
+              if ((stream.desiredSize ?? 1) > 0) stream.enqueue(encoder.encode(':\n\n'));
             }
           }, 1_000);
+        },
+        pull(stream) {
+          if (!inboxPending || finished) return;
+          inboxPending = false;
+          stream.enqueue(inboxEvent);
         },
         cancel() {
           finish('browser', 'browser');

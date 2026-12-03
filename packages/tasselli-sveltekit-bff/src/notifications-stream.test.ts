@@ -3,6 +3,7 @@ import { defineBffConfig } from './config.ts';
 import type { KitContext } from './context.ts';
 import { createBff, type Bff } from './index.ts';
 import { hubClient, workersHubSocket, type HubSocket } from './internal/hub-protocol.ts';
+import { createRealtimeLimiter } from './internal/realtime-relay.ts';
 import { createNotifications, notificationRoutes, type NotificationHubConnector, type NotificationStreamOptions } from './notifications.ts';
 import { fakeSend, memoryContextStore, requestEvent, tasselliGrantCookies, tasselliSessionGrant, tasselliSessionResponse } from './testing.ts';
 
@@ -161,7 +162,14 @@ test('admission: another method, another Origin or a cross-site fetch answer bef
   const { bff, notifications, requests } = setup();
   const id = await browser(bff);
   assert.strictEqual((await notifications.stream(streamEvent(id, {}, 'POST'))).status, 404);
-  for (const headers of [{ origin: 'https://evil.example' }, { 'sec-fetch-site': 'cross-site' }] as Array<Record<string, string>>) {
+  for (const headers of [
+    { origin: 'https://evil.example' },
+    { 'sec-fetch-site': 'cross-site' },
+    { 'sec-fetch-mode': 'navigate' },
+    { 'sec-fetch-mode': 'no-cors' },
+    { 'sec-fetch-dest': 'document' },
+    { 'sec-fetch-dest': 'iframe' },
+  ] as Array<Record<string, string>>) {
     const response = await notifications.stream(streamEvent(id, headers));
     assert.strictEqual(response.status, 403);
     assert.strictEqual((await response.json()).code, 'Bff.CsrfRejected');
@@ -217,13 +225,13 @@ test('the handshake and Watch answers map to denied or a retry', async () => {
   }
 });
 
-test('the hub ending, a close message (whatever its error) or an oversized message ends the stream with a retry only: the reconnect decides', async () => {
+test('the hub ending, a close message or an oversized message ends the stream with a retry only; a close message naming Denied ends it as denied', async () => {
   const runs: Promise<void>[] = [];
   for (const [end, denied] of [
     [(hub: Hub) => hub.drop(), false],
     [(hub: Hub) => hub.push({ type: 7, allowReconnect: true }), false],
     [(hub: Hub) => hub.push({ type: 1, target: 'inbox', arguments: ['x'.repeat(70_000)] }), false],
-    [(hub: Hub) => hub.push({ type: 7, error: 'HubException: Notifications.Denied' }), false],
+    [(hub: Hub) => hub.push({ type: 7, error: 'HubException: Notifications.Denied' }), true],
   ] as const) {
     // Side by side: each end waits up to two seconds (a retry waits a second for a sign-out that would deny).
     runs.push(
@@ -289,18 +297,30 @@ test('an access credential below 90 seconds is renewed before the first byte; a 
   assert.strictEqual(refused.requests.length, 0);
 });
 
-test('the caps answer a retry and are released when a stream ends', async () => {
+test('at the per-browser cap the oldest stream of the browser gives its place; the other caps answer a retry', async () => {
   const first = standIn();
-  const { bff, notifications } = setup([first, standIn()], { limits: { perContext: 1 } });
+  const second = standIn();
+  const { bff, notifications } = setup([first, second, standIn()], { limits: { perContext: 1, perClientIp: 2 } });
   const id = await browser(bff);
-  const open = await notifications.stream(streamEvent(id));
-  assert.match(await (await notifications.stream(streamEvent(id))).text(), /^retry: \d+\n\n$/);
-  await (await read(open, () => true)).cancel();
-  const again = await notifications.stream(streamEvent(id));
-  const body = await read(again, (text) => text.startsWith('retry:'));
-  assert.ok(!body.ended, 'a stream opens once the first released its place');
-  await body.cancel();
-});
+  const old = await notifications.stream(streamEvent(id));
+  const replacing = await notifications.stream(streamEvent(id));
+  const kept = await read(replacing, (text) => text.startsWith('retry:'));
+  assert.ok(!kept.ended, 'the new stream is admitted');
+  const evicted = await read(old, () => false, 3_000);
+  assert.ok(evicted.ended, 'the oldest ends');
+  assert.match(evicted.text, /^retry: \d+\n\n$/);
+  assert.ok(first.closed());
+
+  // Another browser on the same address: the address cap (2) holds the one open stream and this one.
+  const other = await browser(bff);
+  const third = await notifications.stream(streamEvent(other));
+  const thirdBody = await read(third, (text) => text.startsWith('retry:'));
+  assert.ok(!thirdBody.ended);
+  const refused = await notifications.stream(streamEvent(await browser(bff)));
+  assert.match(await refused.text(), /^retry: \d+\n\n$/, 'a third browser on the address gets a retry only');
+  await kept.cancel();
+  await thirdBody.cancel();
+}, 15_000);
 
 test('without a connector a runtime without WebSocketPair answers 503 instead of a fetch that cannot upgrade', async () => {
   if (typeof (globalThis as { WebSocketPair?: unknown }).WebSocketPair === 'function') return;
@@ -348,4 +368,65 @@ test('the Workers socket adapter refuses a binary message and reports the close 
   assert.deepEqual(texts, ['{}']);
   assert.deepEqual(closes, [[1003, 'Bff.BinaryRefused']]);
   assert.strictEqual(ended, 1);
+});
+
+test('the fetch metadata of an EventSource (cors, empty, same-origin) is admitted', async () => {
+  const hub = standIn();
+  const { bff, notifications } = setup([hub]);
+  const response = await notifications.stream(streamEvent(await browser(bff), { 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty', 'sec-fetch-site': 'same-origin' }));
+  const body = await read(response, (text) => text.startsWith('retry:'));
+  assert.ok(!body.ended, body.text);
+  await body.cancel();
+});
+
+test('a session that cannot renew ends its stream within five seconds after the access credential, below the 30-second floor', async () => {
+  const hub = standIn();
+  const { bff, notifications } = setup([hub]);
+  const id = await browser(bff, (context) => {
+    signedIn(1_500)(context);
+    delete context.cookies[`${prefix}refresh`];
+  });
+  const started = Date.now();
+  const response = await notifications.stream(streamEvent(id));
+  const body = await read(response, () => false, 10_000);
+  assert.ok(body.ended, body.text);
+  assert.ok(Date.now() - started < 8_500, `ended after ${Date.now() - started} ms`);
+  assert.match(body.text, /^retry: \d+\n\n$/);
+}, 15_000);
+
+test('a reader that does not keep up gets one inbox event for the notices it missed', async () => {
+  const hub = standIn();
+  const { bff, notifications } = setup([hub]);
+  const response = await notifications.stream(streamEvent(await browser(bff)));
+  for (let index = 0; index < 5; index++) hub.push({ type: 1, target: 'inbox', arguments: [{ v: index }] });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  const chunk = async () => {
+    const next = await reader.read();
+    return next.done ? '' : decoder.decode(next.value);
+  };
+  assert.match(await chunk(), /^retry: \d+\n\n$/);
+  assert.strictEqual(await chunk(), 'event: inbox\ndata: {}\n\n');
+  const third = chunk();
+  const waited = await Promise.race([third, new Promise<'none'>((resolve) => setTimeout(() => resolve('none'), 200))]);
+  assert.strictEqual(waited, 'none', 'the five notices made one event');
+  hub.push({ type: 1, target: 'inbox', arguments: [{ v: 9 }] });
+  assert.strictEqual(await third, 'event: inbox\ndata: {}\n\n', 'a later notice still arrives');
+  await reader.cancel();
+});
+
+test('a reservation whose release never ran frees its slot once it is older than the expiry', async () => {
+  const limiter = createRealtimeLimiter({ perContext: 1, perClientIp: 10, perProcess: 10 }, { expireMs: 50 });
+  assert.ok(limiter.reserve('c', 'a'));
+  assert.strictEqual(limiter.reserve('c', 'a'), undefined);
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  const again = limiter.reserve('c', 'a');
+  assert.ok(again, 'the abandoned reservation expired');
+  again!();
+  assert.deepEqual(limiter.counts(), { total: 0, contexts: 0, addresses: 0 });
+  const kept = createRealtimeLimiter({ perContext: 1, perClientIp: 10, perProcess: 10 });
+  assert.ok(kept.reserve('c', 'a'));
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.strictEqual(kept.reserve('c', 'a'), undefined, 'without an expiry a reservation holds until released');
 });

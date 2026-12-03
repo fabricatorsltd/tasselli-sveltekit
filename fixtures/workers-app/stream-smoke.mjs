@@ -13,6 +13,8 @@ const modules = [wrangler.main, ...files.filter((file) => file !== wrangler.main
 
 const miniflare = new Miniflare(
   convertV4MiniflareOptions({
+    // Requests over HTTP (the drop cycles) reach the app under its public origin.
+    upstream: 'https://app.example',
     workers: [
       {
         name: 'app',
@@ -71,6 +73,19 @@ try {
   const firstBody = await read(first);
   assert.ok(firstBody.ended, firstBody.text);
   assert.match(firstBody.text, /^retry: \d+\n\nevent: inbox\ndata: \{\}\n\nevent: inbox\ndata: \{\}\n\n$/);
+
+  // Seven streams of one browser opened and dropped in turn are all admitted (the cap is six per context): a browser
+  // leaving releases its place in workerd.
+  // Over a real HTTP connection, which the client closes as a browser does.
+  const base = await miniflare.ready;
+  for (let cycle = 1; cycle <= 7; cycle++) {
+    const leaving = new AbortController();
+    const opened = await fetch(new URL('/api/rt/notifications/stream', base), { headers: { cookie }, signal: leaving.signal });
+    const body = await read(opened, (text) => text.includes('event: inbox'));
+    assert.ok(body.text.includes('event: inbox') && !body.ended, `cycle ${cycle}: ${body.text}`);
+    leaving.abort();
+    await body.reader.cancel().catch(() => undefined);
+  }
 
   // A sign-out in the same isolate ends the next stream as denied, from the stream's own request.
   const second = await request('/api/rt/notifications/stream', { headers: { cookie } });

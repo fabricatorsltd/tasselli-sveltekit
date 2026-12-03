@@ -41,16 +41,17 @@ export interface HubClient {
 }
 
 // A HubException reaches the client as "... HubException: <message>" with detailed errors off.
-function verdict(error: string): HubOutcome {
+function verdict(error: string): Exclude<HubOutcome, 'watching'> {
   return error.endsWith('Notifications.Denied') ? 'denied' : 'retry';
 }
 
 /**
  * Wraps a socket. `inbox` runs for each pushed `inbox` invocation, its arguments never read (D14: the browser gets no
  * value); `ended` runs once, after `watch` answered `watching`, when the hub closes, sends a close message, sends
- * something malformed or too large, or the socket ends.
+ * something malformed or too large, or the socket ends: `denied` for a close message naming Notifications.Denied,
+ * else `retry`.
  */
-export function hubClient(socket: HubSocket, options: { messageBytes: number; inbox: () => void; ended: () => void }): HubClient {
+export function hubClient(socket: HubSocket, options: { messageBytes: number; inbox: () => void; ended: (outcome: Exclude<HubOutcome, 'watching'>) => void }): HubClient {
   let buffered = '';
   let handshaken = false;
   let watching = false;
@@ -60,14 +61,14 @@ export function hubClient(socket: HubSocket, options: { messageBytes: number; in
   let settle: ((outcome: HubOutcome) => void) | undefined;
   const invocationId = '1';
 
-  const finish = (outcome: HubOutcome) => {
+  const finish = (outcome: Exclude<HubOutcome, 'watching'>) => {
     if (finished) return;
     finished = true;
     if (settle) {
       settle(outcome);
       settle = undefined;
     } else if (watching) {
-      options.ended();
+      options.ended(outcome);
     }
     socket.close();
   };
