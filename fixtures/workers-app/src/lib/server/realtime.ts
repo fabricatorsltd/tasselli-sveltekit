@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { createBff } from '@tasselli/sveltekit-bff';
 import { bffConfigFromBindings } from '@tasselli/sveltekit-bff/config';
+import { createNotifications, notificationRoutes } from '@tasselli/sveltekit-bff/notifications';
 import { createRealtime } from '@tasselli/sveltekit-bff/realtime';
 import { memoryContextStore } from '@tasselli/sveltekit-bff/testing';
 
@@ -9,6 +10,9 @@ import { memoryContextStore } from '@tasselli/sveltekit-bff/testing';
 // fixture only, never for production, where a shared store (a Durable Object) keeps the contexts.
 const config = bffConfigFromBindings({ envPrefix: 'FIXTURE_', bindings: () => env, sealedContext: true, contextStore: 'shared' });
 
-export const realtimeBff = createBff({ config, store: memoryContextStore(), bindings: () => env });
+export const realtimeBff = createBff({ config, store: memoryContextStore(), bindings: () => env, routes: notificationRoutes() });
 
 export const realtime = createRealtime(realtimeBff, { hubs: [{ name: 'notices', path: '/hubs/notices' }], trace: { trust: 'cf-ray' }, hostCheck: 'url' });
+
+// The notification stream on Workers: the upstream hub socket is an Upgrade fetch through the same binding.
+export const notifications = createNotifications(realtimeBff, { scope: () => 'fixture:inbox', stream: { enabled: true } });

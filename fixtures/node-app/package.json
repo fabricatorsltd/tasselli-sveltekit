@@ -6,7 +6,7 @@
   "scripts": {
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "build": "vite build",
-    "smoke": "node smoke.mjs && node realtime-smoke.mjs && node unsubscribe-smoke.mjs",
+    "smoke": "node smoke.mjs && node realtime-smoke.mjs && node unsubscribe-smoke.mjs && node stream-smoke.mjs",
     "catalogs": "tasselli-sveltekit-tools catalogs messages && tasselli-sveltekit-tools text",
     "verify": "npm run catalogs && npm run check && npm run build && npm run smoke",
     "test:browser": "playwright test"

@@ -2,6 +2,7 @@ import { createBff } from '@tasselli/sveltekit-bff';
 import { ceremonyTable, emailConfirmation, emailConfirmationCode, emailConfirmationForm, emailConfirmationOperation, oidcBegin } from '@tasselli/sveltekit-bff/ceremonies';
 import { bffConfigFromEnv } from '@tasselli/sveltekit-bff/config/node';
 import { tasselliLinkToken } from '@tasselli/sveltekit-bff/links';
+import { notificationRoutes } from '@tasselli/sveltekit-bff/notifications';
 import { fileContextStore } from '@tasselli/sveltekit-bff/context/file-store';
 import { providers } from '../providers';
 import { fakeBackend } from './backend';
@@ -20,7 +21,7 @@ export const bff = createBff({
   config,
   store: fileContextStore({ directory: process.env.FIXTURE_STATE_DIRECTORY ?? '/nonexistent/fixture-state' }),
   send: fakeBackend,
-  routes: [{ method: 'GET', path: /^\/orders\/[0-9]{1,6}$/ }],
+  routes: [{ method: 'GET', path: /^\/orders\/[0-9]{1,6}$/ }, ...notificationRoutes()],
   providers,
   ceremonies: ceremonyTable({
     entries: {
