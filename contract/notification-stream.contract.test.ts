@@ -11,6 +11,7 @@ import { defineBffConfig } from '@tasselli/sveltekit-bff/config';
 import { nodeHubConnector } from '@tasselli/sveltekit-bff/node-server';
 import { createNotifications, notificationRoutes } from '@tasselli/sveltekit-bff/notifications';
 import { memoryContextStore, requestEvent } from '@tasselli/sveltekit-bff/testing';
+import { createNotificationFeed, eventSourceLive, type NotificationEventSource } from '@tasselli/sveltekit-ui/notifications';
 
 const serves = process.env.CONTRACT_NOTIFICATIONS === '1';
 
@@ -98,6 +99,81 @@ function browser() {
     },
     signOut: () => op('/session/sign-out'),
     stream: (query = '') => send(notifications.stream, { path: `/notifications/stream${query}`, headers: { origin: publicOrigin, accept: 'text/event-stream' } }),
+    // A GET under /api as the browser's fetch would send it: the feed's reads and the stream.
+    get: (path: string) => {
+      const route = new URL(path, publicOrigin).pathname;
+      const handler = route === '/api/notifications/unread' ? notifications.unread : route === '/api/notifications/stream' ? notifications.stream : route === '/api/notifications' ? notifications.list : undefined;
+      if (!handler) throw new Error(`no route for ${path}`);
+      return send(handler, { path: path.slice('/api'.length), headers: { origin: publicOrigin } });
+    },
+  };
+}
+
+// Node has no EventSource and the Kit has no polyfill: the part of the WHATWG one eventSourceLive uses, over the
+// stream handler's answer. It opens on a 200 event stream, dispatches `event:` blocks with their `data`, reconnects an
+// ended body after the server's `retry`, and gives up (CLOSED, then error) on any other answer.
+function testEventSource(open: (url: string) => Promise<Response>) {
+  return class implements NotificationEventSource {
+    readyState = 0;
+    #listeners = new Map<string, Array<(event: Event) => void>>();
+    #body: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    #retry = 3_000;
+    #closed = false;
+
+    constructor(readonly url: string) {
+      void this.#connect();
+    }
+
+    addEventListener(type: string, listener: (event: Event) => void) {
+      this.#listeners.set(type, [...(this.#listeners.get(type) ?? []), listener]);
+    }
+
+    close() {
+      this.#closed = true;
+      this.readyState = 2;
+      void this.#body?.cancel().catch(() => undefined);
+    }
+
+    #dispatch(type: string, data?: string) {
+      const event = data === undefined ? new Event(type) : new MessageEvent(type, { data });
+      for (const listener of this.#listeners.get(type) ?? []) listener(event);
+    }
+
+    async #connect() {
+      const response = await open(this.url);
+      if (this.#closed) return void response.body?.cancel().catch(() => undefined);
+      if (response.status !== 200 || !(response.headers.get('content-type') ?? '').startsWith('text/event-stream')) {
+        this.readyState = 2;
+        return this.#dispatch('error');
+      }
+      this.readyState = 1;
+      this.#dispatch('open');
+      this.#body = response.body!.getReader();
+      const decoder = new TextDecoder();
+      let buffered = '';
+      for (;;) {
+        const next = await this.#body.read().catch(() => ({ done: true as const, value: undefined }));
+        if (next.done || this.#closed) break;
+        buffered += decoder.decode(next.value, { stream: true });
+        let end: number;
+        while ((end = buffered.indexOf('\n\n')) >= 0) {
+          const block = buffered.slice(0, end);
+          buffered = buffered.slice(end + 2);
+          let type = 'message';
+          let data: string | undefined;
+          for (const line of block.split('\n')) {
+            if (line.startsWith('retry: ')) this.#retry = Number(line.slice(7));
+            else if (line.startsWith('event: ')) type = line.slice(7);
+            else if (line.startsWith('data: ')) data = data === undefined ? line.slice(6) : `${data}\n${line.slice(6)}`;
+          }
+          if (data !== undefined && !this.#closed) this.#dispatch(type, data);
+        }
+      }
+      if (this.#closed) return;
+      this.readyState = 0;
+      this.#dispatch('error');
+      setTimeout(() => void this.#connect(), this.#retry);
+    }
   };
 }
 
@@ -168,6 +244,46 @@ test.runIf(serves)('the hub stays open past its client timeout on the stream\'s 
   assert.equal(await refused.text(), denied, 'the host Watch throws Notifications.Denied');
   assert.equal(handshakes.at(-1), 101, 'the handshake passed, the Watch refused');
 }, 60_000);
+
+test.runIf(serves && channel)('the UI feed with eventSourceLive over the stream reads the count when it connects and again after a dispatched notice', async () => {
+  const b = await person();
+  const reads: string[] = [];
+  const client = {
+    get: async <T>(path: string) => {
+      reads.push(path);
+      const response = await b.get(path);
+      const body = await response.json();
+      if (response.status !== 200) throw Object.assign(new Error(body.code), body);
+      return body as T;
+    },
+    operation: async () => {
+      throw new Error('no writes in this case');
+    },
+  };
+  const page = { visible: () => true, onVisible: () => () => undefined, onFocus: () => () => undefined };
+  let denied = 0;
+  const live = eventSourceLive('/api/notifications/stream', { EventSource: testEventSource((url) => b.get(url)), page, onDenied: () => denied++ });
+  const feed = createNotificationFeed(client, { live, scope, spreadMs: 0, page });
+  const stop = feed.start();
+  const until = async (check: () => boolean, ms = 10_000) => {
+    const end = Date.now() + ms;
+    while (!check() && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 20));
+    return check();
+  };
+  try {
+    assert.ok(await until(() => feed.current().counted && handshakes.at(-1) === 101), JSON.stringify(feed.current()));
+    // The connect read follows the open, which the stream sends only once Watch completed.
+    assert.ok(await until(() => reads.length >= 2));
+    const before = feed.current().unread;
+    const readsBefore = reads.length;
+    await publish();
+    assert.ok(await until(() => feed.current().unread === before + 1), `unread ${feed.current().unread}, was ${before}`);
+    assert.ok(reads.slice(readsBefore).every((path) => path.startsWith(`/api/notifications/unread?scope=${encodeURIComponent(scope)}`)), reads.join(' '));
+    assert.equal(denied, 0);
+  } finally {
+    stop();
+  }
+});
 
 test.runIf(serves)('a sign-out through the BFF ends the open stream as denied, and the next stream of that browser is denied', async () => {
   const b = await person();

@@ -293,10 +293,10 @@ test.runIf(serves)('the UI feed reads the count and the list of a scope, marks a
   stop();
 });
 
-// NT 10.2 and 11.2: eventSourceLive against the real notification stream, and signalrLive against the notification hub
-// through the relay, run after K6 lands the stream (notifications.stream) and the contract host maps the notification
-// hub; the sources are covered by unit tests with a fake EventSource and a fake hub connection until then.
-test.skip('the UI live sources against the notification stream and the hub relay (pending: the notification stream, K6, is not merged)', () => undefined);
+// NT 10.2 and 11.2: eventSourceLive against the real notification stream runs in notification-stream.contract.test.ts,
+// with the stream's own person. signalrLive against the notification hub through the relay is covered by unit tests with
+// a fake hub connection; the relay itself runs against a real hub in kit.contract.test.ts.
+test.skip('signalrLive against the notification hub through the relay (pending: not written)', () => undefined);
 
 // NT 9.6 and 12: the one-click unsubscribe from a received mail, through startNodeServer and the unsubscribe Worker on
 // built servers, needs Tasselli's MapTasselliNotificationUnsubscribe (N6), which is not built yet. The forwarders are
