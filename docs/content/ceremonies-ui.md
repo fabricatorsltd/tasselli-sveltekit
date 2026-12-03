@@ -72,7 +72,7 @@ message.
 Methods: `run(request?)` opens the dialog and answers `true` after a verification, `false` after it closed without one;
 `show()` and `close()`. A request with `factor: 'primary'` (the provider handler passes the `StepUpRequest` on, so a
 `SecurityPanel` with `primaryProof` sends one) offers only the password, described by `kit.stepup.primary_description`
-instead of the `description`; the next request offers every method again (0.4.0, unreleased). The plain-TypeScript parts are `stepUpMethods(state, { passkeys })`, `verifyWithPassword`,
+instead of the `description`; the next request offers every method again (0.4.0). The plain-TypeScript parts are `stepUpMethods(state, { passkeys })`, `verifyWithPassword`,
 `beginTotp`, `completeTotp` and `verifyWithPasskey` from `/stepup`, for a product that builds its own screen.
 
 Accessibility: the dialog is a `Dialog` (labelled, described by the failure line, focus moves in and back), focus
@@ -356,7 +356,7 @@ app or a passkey, removing a factor, replacing the recovery codes, and ending se
 | Authenticator app | `/factors/totp/enrollment` (`{ name }`; one-time `{ sharedSecret, provisioningUri, expiresAt }`), `/factors/totp/enrollment/complete` (`{ code }`). Offered when `mfa.allowedFactors` has `totp` and none is set up (Tasselli keeps one). |
 | Passkey | `/factors/passkeys/enrollment` (`{ publicKey, expiresAt }`), `/factors/passkeys/enrollment/complete` (`{ credential, name }`). Offered when allowed and the browser supports WebAuthn; otherwise a line says passkeys are not available here. |
 | Remove | `DELETE`-method `/factors/remove` (`{ factorId }`), behind a confirmation. |
-| Recovery codes | `/factors/recovery-codes` (one-time `{ codes }`), behind a confirmation that warns when codes exist. Needs an authenticator or a passkey. Shown one per line, with a copy button and a download as a text file (0.4.0, unreleased). |
+| Recovery codes | `/factors/recovery-codes` (one-time `{ codes }`), behind a confirmation that warns when codes exist. Needs an authenticator or a passkey. Shown one per line, with a copy button and a download as a text file (0.4.0). |
 | Sessions | `GET <apiBase>/sessions` (Tasselli 0.30): the live sessions, this device first and marked, a staff session marked as support access without naming anyone; each row shows the device name (or `Web browser` or `App`), when it signed in and was last active, and the user agent, all as text, shortened to 60 and 90 characters. The device name is the client's own text and may read like a mark
 ("This device"); the real marks are separate badges, and inside the confirmation title and a button's accessible name
 the name is isolated (FIRST STRONG ISOLATE ... POP DIRECTORY ISOLATE) so bidi characters in it cannot reorder the
@@ -396,7 +396,7 @@ teardown cancel of an unmount the panel sends nothing more: an expiry check or a
 runs no `/cancel` and no begin again. A held passkey enrollment also ends when a state names another binding. The fallback press needs `expiresAt` in the begin answer (Tasselli's carries it); without it the panel shows the
 error instead of the press.
 
-**A session raised by the enrollment (Tasselli 0.32, 0.4.0 unreleased).** Tasselli 0.32 raises a Primary session to
+**A session raised by the enrollment (Tasselli 0.32, 0.4.0).** Tasselli 0.32 raises a Primary session to
 MultiFactor when a factor enrollment carries a fresh step-up proof of the first factor (a password reauthentication),
 minted for that session: the person keeps the session and needs no new sign-in. Tasselli never asks for that proof.
 Without it the enrollment completes as on 0.31 and answers `signInAgainForMfa`. So the panel cannot react to a
@@ -430,7 +430,7 @@ one-time answer is never requested again by the panel: a retry would answer 409
 `Bff.OneTimeResponseAlreadyDelivered`, which the panel reports. The key and, when there is no QR, the provisioning
 address are plain text with a copy button (announced), so a person who cannot scan can still enter it.
 
-**Recovery codes on screen and in a file (0.4.0, unreleased).** A Tasselli code (32 hex characters) is shown in groups of four
+**Recovery codes on screen and in a file (0.4.0).** A Tasselli code (32 hex characters) is shown in groups of four
 split by a space (`0123 4567 89AB ...`), as the email code field groups its digits, one code per line. A line breaks
 only between groups, never inside one, so a narrow screen or large text wraps a code over two lines instead of
 scrolling sideways. A code of any other shape is shown as it came. Copy and the download carry the grouped form the person sees; Tasselli strips
@@ -470,12 +470,12 @@ its dialog has closed (the panel is inert while a modal is open).
 | `onSignedOut()` | none | Every session, this one included, was ended. |
 | `onChanged(state)` | none | A factor was added or removed, or codes were replaced; the state after it. |
 | `sessions` | `true` | Show the sessions section. |
-| `primaryProof` | `false` | Tasselli 0.32 and later: ask for the password before an enrollment begins on a Primary session, so the completion raises the session to MultiFactor (see above) (0.4.0, unreleased). |
+| `primaryProof` | `false` | Tasselli 0.32 and later: ask for the password before an enrollment begins on a Primary session, so the completion raises the session to MultiFactor (see above) (0.4.0). |
 | `formatInstant` | the provider's | Formats the instants of the session list. |
 | `headingLevel` | `2` | Level of the section headings (2 to 5). |
-| `recoveryCodesFilename` | `recovery-codes.txt` (also for `''`) | Name of the text file the new recovery codes download as (0.4.0, unreleased). |
-| `appName` | none | The product's name, on the first line of the recovery codes file (`kit.security.codes_file_app`); without it the line is `kit.security.codes_title` (0.4.0, unreleased). |
-| `account` | none | The account as the person knows it (an email address, a user name), on the recovery codes file; without it the file has no account line (0.4.0, unreleased). |
+| `recoveryCodesFilename` | `recovery-codes.txt` (also for `''`) | Name of the text file the new recovery codes download as (0.4.0). |
+| `appName` | none | The product's name, on the first line of the recovery codes file (`kit.security.codes_file_app`); without it the line is `kit.security.codes_title` (0.4.0). |
+| `account` | none | The account as the person knows it (an email address, a user name), on the recovery codes file; without it the file has no account line (0.4.0). |
 | `empty` | none | Snippet that replaces the line shown when the list has no method. |
 | `factorRow(context)` | none | Snippet that replaces the name and details of one method: `{ factor, label, method, added }`. The remove button and its confirmation stay the Kit's. |
 | `actions(context)` | none | Snippet that replaces the buttons that start adding a method: `{ addTotp, addPasskey, busy }`; a start is `undefined` when that method cannot be added now, and does nothing while `busy`. |

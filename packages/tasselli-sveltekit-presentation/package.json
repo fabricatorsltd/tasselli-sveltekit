@@ -1,6 +1,6 @@
 {
   "name": "@tasselli/sveltekit-presentation",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "description": "Isomorphic time and locale formatting, request presentation resolution, accessibility preferences and device preference helpers for SvelteKit products on Tasselli.",
   "license": "MPL-2.0",
   "homepage": "https://tassel.li/",

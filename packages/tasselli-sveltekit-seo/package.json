@@ -1,6 +1,6 @@
 {
   "name": "@tasselli/sveltekit-seo",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "description": "Route indexing policy, public-page SEO (head, structured data, sitemap, llms.txt) and crawler rules for SvelteKit products on Tasselli.",
   "license": "MPL-2.0",
   "homepage": "https://tassel.li/",

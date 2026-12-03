@@ -3,7 +3,11 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
-## 0.4.0 (unreleased)
+## 0.4.0 (2026-12-03)
+
+The Kit for Tasselli .NET 0.32.0: realtime hubs through the BFF on Node and Workers, the notification inbox with its
+stream, screens and one-click unsubscribe forwarders, parallel reads of one browser, the session raised at a factor
+enrollment and the recovery codes download.
 
 ### Breaking changes
 
