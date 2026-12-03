@@ -22,12 +22,13 @@ feed per page and hand it to the components:
   let { data, children } = $props();
   const client = createClient();
 
-  // The relay source: the realtime client helper builds the connection, the source watches the scope on it.
+  // The relay source: the realtime client helper builds the connection, the source watches the scope on it and ends
+  // it through the helper's stop.
   const live = signalrLive((events) => {
     const options = realtimeConnectionOptions('notifications', { prepare: (body) => client.prepareRealtime(body), ...events });
     const connection = new HubConnectionBuilder().withUrl(options.url, options).withAutomaticReconnect([2_000, 10_000, 30_000]).build();
     options.attach(connection);
-    return connection;
+    return { connection, stop: options.stop };
   });
   const feed = createNotificationFeed(client, { live, scope: data.scope });
 </script>
@@ -49,7 +50,7 @@ The bell starts the feed when it mounts and stops it when it goes; a page withou
 | `live` | none | `signalrLive(...)` or `eventSourceLive(...)`. Without one the feed reads on start, on focus and when the page is shown again. |
 | `scope` | none | Sent as `?scope=`. The product's `scope` callback on the server admits it or answers 404; without one the callback picks. |
 | `spreadMs` | `2000` | After a notice or a reconnect the feed waits a random 0 to `spreadMs` and reads once, however many notices came in that time. |
-| `apiBase` | `/api` | Where the BFF mounts its routes. |
+| `apiBase` | `/api` | Where the BFF mounts its routes, for the reads. The writes go through the client's `operation`, which adds the client's own `apiBase`: give both the same value. |
 | `pageSize` | `20` | Items per page, 1 to 50. |
 | `page` | the browser's document and window | Focus and visibility, for tests. |
 
@@ -57,17 +58,22 @@ It reads only the count (`GET /api/notifications/unread`) unless a list is on sc
 alone or inside the open bell) calls `showList()`, and the feed then reads the first page after each notice, keeping
 the pages loaded with "Load more" below it. While the page is hidden it reads nothing and catches up once when shown.
 `markRead(id)` shows the item read at once and puts it back when the BFF refuses; `markAllRead()` marks the scope;
-`setScope(scope)` drops the items and watches the new scope. The state carries `items`, `unread`, `capped` (more than
+`setScope(scope)` drops the items and watches the new scope; a write that settles after a scope change touches nothing
+of the new scope, and a failed mark reads the count again. A live source that refuses the scope (`signalrLive` without
+one) throws from `start()` or `setScope()` before anything changed. The state carries `items`, `unread`, `capped` (more than
 999), `counted`, `listed`, `loading`, `more`, the last read's `error` and `scope`.
 
 ## Live sources
 
 `signalrLive(build, { method, onStopped })` is the relay source (realtime hub through the BFF, see
 [realtime](realtime.md)). `build(events)` gets `onReconnected`, `onSignedOut` and `onFailed` for the realtime client
-helper and answers the built connection, attached to the helper. After every connect the source invokes
+helper and answers `{ connection, stop }`: the built connection, attached to the helper, and the `stop` of the helper's
+options. The source ends the connection only through that `stop`, so the helper neither starts it again after the
+close nor renews it later. After every connect the source invokes
 `Watch(scope)`, so the scope is required: the hub has no default. `Notifications.Unavailable` sends `Watch` again after
 at least 2 seconds plus a growing random wait (the hub refuses a second `Watch` within 2 seconds); `Notifications.Denied`,
-a sign-out or a helper that gave up stops it for good and calls `onStopped('denied' | 'signed-out' | 'failed')`. The
+a sign-out or a helper that gave up stops it for good and calls `onStopped('denied' | 'signed-out' | 'failed')`; so
+does the feed's own stop. The
 notice method is `inbox` (Tasselli's hub channel); `method` changes it. The Kit does not depend on `@microsoft/signalr`.
 
 `eventSourceLive(url, { onDenied })` is the fallback for a deployment without the relay: `url` is the stream route
