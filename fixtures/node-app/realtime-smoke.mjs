@@ -209,16 +209,23 @@ try {
   } finally {
     derived.child.kill('SIGKILL');
   }
-  // adapter-node behind a proxy that names the host and protocol in its own headers, without ORIGIN: the probe sends
-  // them too, and the upgrade's origin comes from them as for any request.
-  const proxied = start('server.js', { ...valid, ORIGIN: undefined, HOST_HEADER: 'x-forwarded-host', PROTOCOL_HEADER: 'x-forwarded-proto' });
+  // adapter-node behind a proxy that names the host, protocol and port in its own headers, without ORIGIN: the probe
+  // sends the host and protocol too, and the upgrade's origin comes from them as for any request.
+  const proxied = start('server.js', { ...valid, ORIGIN: undefined, HOST_HEADER: 'x-forwarded-host', PROTOCOL_HEADER: 'x-forwarded-proto', PORT_HEADER: 'x-forwarded-port' });
   try {
     const proxiedBase = await proxied.ready;
-    const forwarded = { 'x-forwarded-host': 'app.example', 'x-forwarded-proto': 'https' };
+    const forwarded = { 'x-forwarded-host': 'app.example', 'x-forwarded-proto': 'https', 'x-forwarded-port': '443' };
     const { cookie } = await signIn(proxiedBase, forwarded);
-    const relayed = upgrade(proxiedBase, '/realtime/notices', { Cookie: cookie, 'X-Forwarded-Host': 'app.example', 'X-Forwarded-Proto': 'https' });
+    const relayed = upgrade(proxiedBase, '/realtime/notices', { Cookie: cookie, 'X-Forwarded-Host': 'app.example', 'X-Forwarded-Proto': 'https', 'X-Forwarded-Port': '443' });
     assert.ok(await until(() => relayed.received().includes('HELLO')), relayed.received() + proxied.output());
     relayed.socket.destroy();
+    // A port header that is not a number fails adapter-node's origin detection: a 400 through res, nothing relayed.
+    const badPort = upgrade(proxiedBase, '/realtime/notices', { Cookie: cookie, 'X-Forwarded-Host': 'app.example', 'X-Forwarded-Proto': 'https', 'X-Forwarded-Port': 'x' });
+    await badPort.closed;
+    assert.match(badPort.received(), /^HTTP\/1\.1 400 /);
+    const again = upgrade(proxiedBase, '/realtime/notices', { Cookie: cookie, 'X-Forwarded-Host': 'app.example', 'X-Forwarded-Proto': 'https', 'X-Forwarded-Port': '443' });
+    assert.ok(await until(() => again.received().includes('HELLO')), again.received() + proxied.output());
+    again.socket.destroy();
   } finally {
     proxied.child.kill('SIGKILL');
   }

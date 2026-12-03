@@ -13,22 +13,24 @@ const files = (await readdir(workerDirectory, { recursive: true })).filter((file
 const modules = [wrangler.main, ...files.filter((file) => file !== wrangler.main)].map((file) => ({ type: 'ESModule', path: join(workerDirectory, file) }));
 
 const secret = 'fixture-secret-'.padEnd(40, 'x');
-const miniflare = new Miniflare(
-  convertV4MiniflareOptions({
-    workers: [
-      {
-        name: 'app',
-        modules,
-        modulesRoot: workerDirectory,
-        compatibilityDate: wrangler.compatibility_date,
-        compatibilityFlags: wrangler.compatibility_flags,
-        bindings: { ...wrangler.vars, FIXTURE_BFF_SECRET: secret, FIXTURE_BACKEND_BINDING: 'BACKEND', FIXTURE_STATE_KEY: 'k'.repeat(43) },
-        serviceBindings: { ASSETS: () => new Response('Not found', { status: 404 }), BACKEND: 'hub' },
-      },
-      { name: 'hub', modules: true, scriptPath: join(import.meta.dirname, 'hub-worker.mjs'), compatibilityDate: wrangler.compatibility_date },
-    ],
-  }),
-);
+const worker = (bindings = {}) =>
+  new Miniflare(
+    convertV4MiniflareOptions({
+      workers: [
+        {
+          name: 'app',
+          modules,
+          modulesRoot: workerDirectory,
+          compatibilityDate: wrangler.compatibility_date,
+          compatibilityFlags: wrangler.compatibility_flags,
+          bindings: { ...wrangler.vars, FIXTURE_BFF_SECRET: secret, FIXTURE_BACKEND_BINDING: 'BACKEND', FIXTURE_STATE_KEY: 'k'.repeat(43), ...bindings },
+          serviceBindings: { ASSETS: () => new Response('Not found', { status: 404 }), BACKEND: 'hub' },
+        },
+        { name: 'hub', modules: true, scriptPath: join(import.meta.dirname, 'hub-worker.mjs'), compatibilityDate: wrangler.compatibility_date },
+      ],
+    }),
+  );
+const miniflare = worker();
 
 const request = (path, init) => miniflare.dispatchFetch(`https://app.example${path}`, init);
 const upgradeHeaders = (cookie, extra = {}) => ({
@@ -113,7 +115,36 @@ try {
   assert.deepEqual(secondSeen.closed, [1008, 'Bff.SignedOut']);
   const afterSignOut = await request('/realtime/notices', { headers: upgradeHeaders(cookie) });
   assert.equal(afterSignOut.status, 401, 'the old context id carries no session');
-  console.log('workers fixture: realtime checks passed in workerd');
 } finally {
   await miniflare.dispose();
 }
+
+// The whole createHandle in front of the realtime handle (informational: the docs advise the realtime handle first).
+const reversed = worker({ FIXTURE_REALTIME_ORDER: 'kit-first' });
+try {
+  const send = (path, init) => reversed.dispatchFetch(`https://app.example${path}`, init);
+  const state = await send('/api/rt/state');
+  let cookie = state.headers.getSetCookie().find((line) => line.startsWith('__Host-app-context=')).split(';')[0];
+  const login = await send('/api/rt/login/password', {
+    method: 'POST',
+    headers: { cookie, origin: 'https://app.example', 'content-type': 'application/json', 'x-app-csrf': (await state.json()).csrf, 'x-app-request-id': 'workers-realtime-reversed-1' },
+    body: JSON.stringify({ login: 'ada@example.com', password: 'correct horse' }),
+  });
+  assert.equal(login.status, 200);
+  cookie = login.headers.getSetCookie().find((line) => line.startsWith('__Host-app-context=')).split(';')[0];
+  const opened = await send('/realtime/notices', { headers: upgradeHeaders(cookie) });
+  assert.equal(opened.status, 101, 'the 101 and its socket pass createHandle');
+  const socket = opened.webSocket;
+  socket.accept();
+  const seen = listen(socket);
+  socket.send('{"protocol":"json","version":1}\u001e');
+  assert.ok(await until(() => seen.messages.length >= 1));
+  assert.equal(seen.messages[0], '{}\u001e');
+  const added = ['cache-control', 'x-frame-options', 'x-robots-tag', 'content-security-policy', 'set-cookie'].filter((name) => opened.headers.get(name) !== null);
+  assert.ok(!added.includes('set-cookie'), 'no cookie on a 101');
+  console.log(`workers fixture: a 101 behind createHandle relays; createHandle added ${added.join(', ') || 'no listed header'}`);
+  socket.close(1000);
+} finally {
+  await reversed.dispose();
+}
+console.log('workers fixture: realtime checks passed in workerd');
