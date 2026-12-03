@@ -108,7 +108,9 @@ function closeOf(error: Error | undefined): { code?: number; reason: string } {
 
 /**
  * The connection options for one hub behind the BFF. Pass them to `withUrl(options.url, options)` with
- * `withAutomaticReconnect()`, then hand the built connection to `options.attach(connection)` before `start()`.
+ * `withAutomaticReconnect([2_000, 10_000, 30_000])` (no first retry at 0 ms: every reconnect runs a prepare), then hand
+ * the built connection to `options.attach(connection)` before `start()`. Throws `TypeError` for a bad hub name, a
+ * missing `prepare` or a `stableAfterMs` that is not a finite number, 0 or more.
  */
 export function realtimeConnectionOptions(hub: string, options: RealtimeHelperOptions): RealtimeConnectionOptions {
   if (!hubPattern.test(hub)) throw new TypeError('A realtime hub name is 1 to 32 lowercase letters, digits or hyphens, starting with a letter.');
@@ -119,6 +121,7 @@ export function realtimeConnectionOptions(hub: string, options: RealtimeHelperOp
   const locks = options.locks ?? defaultLocks();
   const restartDelaysMs = options.restartDelaysMs ?? [2_000, 10_000, 30_000];
   const stableAfterMs = options.stableAfterMs ?? 30_000;
+  if (!Number.isFinite(stableAfterMs) || stableAfterMs < 0) throw new TypeError('stableAfterMs is a finite number of milliseconds, 0 or more.');
   // Consecutive rounds of starting again, and when the connection last opened.
   let round = 0;
   let openedAt: number | undefined;

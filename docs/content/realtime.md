@@ -55,10 +55,14 @@ const options = realtimeConnectionOptions('notices', {
   onSignedOut: () => showSignedOut(),
   onReconnected: () => refetchState(),
 });
-const connection = new HubConnectionBuilder().withUrl(options.url, options).withAutomaticReconnect().build();
+const connection = new HubConnectionBuilder().withUrl(options.url, options).withAutomaticReconnect([2_000, 10_000, 30_000]).build();
 options.attach(connection);
 await connection.start();
 ```
+
+Pass `withAutomaticReconnect` a policy without SignalR's default first retry at 0 ms: every reconnect runs a prepare,
+so after a server restart or a deploy every open tab would hit the BFF and the backend at the same moment. Delays of
+2, 10 and 30 seconds match the helper's own `restartDelaysMs`; a custom `IRetryPolicy` can add a random jitter.
 
 `createRealtime` validates its options when it is called and throws `TypeError` for a hub name that is not 1 to 32
 lowercase letters, digits or hyphens, an unsafe hub path, a repeated hub, a prefix that is not plain lowercase

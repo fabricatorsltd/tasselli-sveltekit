@@ -302,3 +302,52 @@ test('a connection that stayed open resets the wait to its first step', async ()
   lives = [];
   await options.stop();
 });
+
+test('stableAfterMs is a finite number of milliseconds, 0 or more', () => {
+  for (const stableAfterMs of [Number.NaN, -1, Number.POSITIVE_INFINITY]) {
+    assert.throws(() => realtimeConnectionOptions('notices', { prepare: async () => ({ expiresAt: null }), stableAfterMs }), TypeError);
+  }
+  assert.doesNotThrow(() => realtimeConnectionOptions('notices', { prepare: async () => ({ expiresAt: null }), stableAfterMs: 0 }));
+});
+
+test('stop() during the wait before a start again starts nothing', async () => {
+  const failed: unknown[] = [];
+  const options = realtimeConnectionOptions('notices', {
+    prepare: async () => ({ expiresAt: null }),
+    restartDelaysMs: [100],
+    onFailed: (error) => void failed.push(error),
+  });
+  const target = connection(options);
+  await target.start();
+  target.close();
+  await sleep(20);
+  await options.stop();
+  await sleep(200);
+  assert.deepEqual(
+    target.calls.filter((call) => call === 'start'),
+    ['start'],
+  );
+  assert.deepEqual(failed, []);
+});
+
+test('a close with an error after SignalR gave up reconnecting goes through the wait, then a verified prepare', async () => {
+  const bodies: Array<{ verify?: boolean }> = [];
+  const reconnected: string[] = [];
+  const options = realtimeConnectionOptions('notices', {
+    prepare: async (body) => (bodies.push(body), { expiresAt: null }),
+    restartDelaysMs: [60],
+    onReconnected: () => void reconnected.push('refetch'),
+    onFailed: () => assert.fail('not given up'),
+  });
+  const target = connection(options);
+  await target.start();
+  const error = new Error('WebSocket closed with status code: 1006 ().');
+  target.reconnecting(error);
+  target.close(error);
+  await sleep(10);
+  assert.strictEqual(bodies.length, 1, 'no start before the wait');
+  await sleep(150);
+  assert.deepEqual(bodies.slice(1), [{ verify: true }]);
+  assert.deepEqual(reconnected, ['refetch']);
+  await options.stop();
+});
