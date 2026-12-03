@@ -64,6 +64,14 @@ breaking minor release carries a migration note.
   `createUnsubscribeWorker({ config })` from the new `/unsubscribe-worker` subpath on Workers. They forward only the
   token, a form body of at most 8 KiB and its content type, with the BFF secret and the client address, and answer an
   empty 200 (or a 429). `startNodeServer({ realtime: false })` starts a build that serves no realtime hub.
+- The notification stream, the server-sent event fallback of the notification hub for a product that cannot use the
+  realtime relay: `createNotifications(bff, { stream: { enabled: true } })` adds `notifications.stream`, a GET that
+  answers `text/event-stream` on Workers and on Node. The BFF opens the hub with the sealed session (an `Upgrade`
+  fetch through the send port on Workers, `nodeHubConnector()` from `/node-server` on Node), watches the product's
+  scope and passes each notice as `event: inbox` with `data: {}`; a refusal for good is `event: denied`, anything
+  that may pass later only a `retry`, with a heartbeat every 25 seconds. The access credential is renewed before the
+  first byte, a stream lives at most 5 minutes and ends before the credential expires, and a sign-out through the BFF
+  or Tasselli 0.32's revocation ends it. See [The stream](docs/content/notifications.md#the-stream).
 - New error codes: 429 `Bff.RateLimited` (a realtime cap), 403 `Bff.Forbidden` (the hub refused the handshake) and
   401 `Bff.RefreshRequired` (the gate never refreshes: run the prepare request first).
 - `withContext(event, action, { cookieless: true })`: a read-only open mode that refuses, before anything is

@@ -211,6 +211,16 @@ without a session. The one-click unsubscribe case waits for Tasselli's unsubscri
 without `Tasselli.Notifications.AspNetCore` at the tested version fails the run; `CONTRACT_SKIP_NOTIFICATIONS=1` leaves
 the notification cases out on purpose (a 0.32 build from before the notification routes) and says so.
 
+The host also maps `MapTasselliNotificationHub` and runs the notification dispatcher (no mail: its recipient directory
+names no address), and `contract/notification-stream.contract.test.ts` runs `notifications.stream` with
+`nodeHubConnector` against it, as a person of its own: a notification published through a test route reaches the
+open stream as `event: inbox` (only when the host's hub registers a realtime channel; the host reports it at
+`/contract/test/notifications/realtime`), the stream outlives the hub's client timeout (20 seconds on this host) on its pings,
+`Watch` of a scope without a reader answers `event: denied`, a sign-out through the BFF ends the stream as denied, and
+a staff invalidation on the host ends it at once with a retry, after which the reconnect is denied. The same stream
+runs once more on Workers: `contract/stream-worker.mjs`, bundled from the Kit's sources and run in workerd
+(Miniflare), opens the host's hub with an `Upgrade` fetch through the send port.
+
 The tests read the version as `CONTRACT_TASSELLI_VERSION`. From 0.30 they list the sessions of two browsers of one
 person, revoke the other browser's session by id (and, past the revocation age, ask for a step-up, succeed with one
 proof in the header, refuse that proof spent and refuse an elevation window alone; the same for signing out the

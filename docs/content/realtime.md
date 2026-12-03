@@ -7,14 +7,16 @@ when it runs low; the BFF then checks the upgrade, opens the hub handshake itsel
 backend call does), and relays the connection until either side closes, the session expires or the person signs out.
 
 WebSockets only, without negotiate (`skipNegotiation`): one request per connection, so no sticky routing is needed for
-the connection itself. Server-sent events, long polling and the Azure SignalR Service are not served.
+the connection itself. Server-sent events, long polling and the Azure SignalR Service are not served. The one
+exception is Tasselli's notification hub, whose notices a product may also read as server-sent events that the BFF
+republishes ([the notification stream](notifications.md#the-stream)), when it cannot use the relay.
 
 Three subpaths take part:
 
 | Subpath | Runtime | What |
 | --- | --- | --- |
 | `@tasselli/sveltekit-bff/realtime` | Workers-safe | `createRealtime(bff, options)`: the handle (the gate, and the relay on Workers) and the prepare request |
-| `@tasselli/sveltekit-bff/node-server` | Node only | `startNodeServer(options)`: the Node entry around adapter-node's build, with the upgrade listener and the byte relay; `openUpstreamSocket` |
+| `@tasselli/sveltekit-bff/node-server` | Node only | `startNodeServer(options)`: the Node entry around adapter-node's build, with the upgrade listener and the byte relay; `openUpstreamSocket`; `nodeHubConnector`, the upstream of the [notification stream](notifications.md#the-stream) |
 | `@tasselli/sveltekit-presentation/realtime-client` | Browser | `realtimeConnectionOptions(hub, { prepare })`: the `withUrl` options and the stop and restart rules |
 
 The backend needs Tasselli 0.32.0, which closes a revoked session's hub connections at once. Against an older

@@ -12,7 +12,7 @@ never call the global `fetch` and read configuration per request. Each `package.
 | `@tasselli/sveltekit-seo/policy`, `/head`, `/schema`, `/sitemap`, `/robots`, `/llms`, `/vitals`, `/Seo.svelte` | Workers-safe (`/vitals` runs in the browser) |
 | `@tasselli/sveltekit-bff/config/node` | Node only (`process.env`) |
 | `@tasselli/sveltekit-bff/context/file-store` | Node only (sealed files) |
-| `@tasselli/sveltekit-bff/node-server` | Node only: `startNodeServer`, the entry around adapter-node's build with the realtime upgrade listener and byte relay and the [one-click unsubscribe forwarder](notifications.md#node), and `openUpstreamSocket` ([realtime](realtime.md#node)) |
+| `@tasselli/sveltekit-bff/node-server` | Node only: `startNodeServer`, the entry around adapter-node's build with the realtime upgrade listener and byte relay and the [one-click unsubscribe forwarder](notifications.md#node), `openUpstreamSocket` ([realtime](realtime.md#node)) and `nodeHubConnector`, the upstream of the [notification stream](notifications.md#the-stream) |
 | `@tasselli/sveltekit-bff/unsubscribe-worker` | Workers only: `createUnsubscribeWorker`, the [one-click unsubscribe forwarder](notifications.md#cloudflare-workers) as a Worker module of its own |
 | `@tasselli/sveltekit-bff/context/durable-object` | Workers only (Durable Objects); imports nothing from Node or `cloudflare:workers` |
 | `@tasselli/sveltekit-ui` (every subpath) | Workers-safe: components render on the server and behave in the browser |

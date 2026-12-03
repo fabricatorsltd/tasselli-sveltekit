@@ -130,6 +130,99 @@ itself stays. Tasselli checks links at publish against its own `AllowedLinkOrigi
 public origin from the configuration, never a request header, so an origin the backend allows but the product did not
 list here is dropped. The UI checks once more against `location.origin` before it renders a link.
 
+## Live notices: the relay or the stream
+
+A browser learns of a new notification from Tasselli's notification hub (`MapTasselliNotificationHub`), which sends
+`inbox` with no information when the inbox of a watched scope changes; the browser then reads the count or the list
+again. Two ways reach the hub:
+
+- the realtime relay (default): `{ name: 'notifications', path: '/hubs/notifications' }` in `createRealtime`, the
+  realtime client helper and `@microsoft/signalr`, with `Watch(scope)` after every connect. See
+  [Use a realtime hub through the BFF](realtime.md);
+- the stream (fallback), for a product that cannot use the relay or chooses not to: `notifications.stream`, a GET
+  that answers `text/event-stream` for `EventSource`, on Workers and on Node.
+
+### The stream
+
+```ts
+// src/lib/server/notifications.ts (Workers)
+export const notifications = createNotifications(bff, {
+  scope: (event, context) => context.product.companyScope,
+  stream: { enabled: true },
+});
+
+// src/lib/server/notifications.ts (Node)
+import { nodeHubConnector } from '@tasselli/sveltekit-bff/node-server';
+
+export const notifications = createNotifications(bff, {
+  scope: (event, context) => context.product.companyScope,
+  // tls as for realtime.tls; required when createBff got its own send port, which the stream cannot use.
+  stream: { enabled: true, connect: nodeHubConnector({ tls: { ca } }) },
+});
+```
+
+```ts
+// src/routes/api/notifications/stream/+server.ts
+export const GET = notifications.stream;
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `false` | Off, `stream` answers 404 `Bff.RouteRejected` |
+| `hub` | `/hubs/notifications` | The backend path of `MapTasselliNotificationHub` |
+| `connect` | the send port | Opens the upstream hub WebSocket. On Workers the default is an `Upgrade` fetch through the send port (the backend origin or the service binding). Node's `fetch` cannot upgrade: pass `nodeHubConnector()` from `/node-server`, which reaches the configured backend origin; without it the stream answers 503 `Bff.InvalidConfiguration` |
+| `limits` | 6, 30, 5000 | Open streams per browser context (`perContext`), per client address (`perClientIp`) and per process or isolate (`perProcess`) |
+
+The stream is an ordinary streaming answer: on Node it runs under plain `node build/index.js` as well as under
+`startNodeServer`, and needs no upgrade listener. On Workers the isolate stays alive for as long as a stream is open;
+add an edge rate limiting rule on the stream path, as for the realtime prefix.
+
+Each stream opens its own hub connection: the BFF runs SignalR's JSON hub protocol (handshake, `Watch(scope)` with an
+invocation id and its completion, pings every 15 seconds so the hub keeps the connection past its 30-second client
+timeout) and republishes each `inbox` invocation. A backend that lowers the hub's `ClientTimeoutInterval` keeps it
+above 15 seconds.
+
+#### What the browser receives
+
+Every answer after the admission checks below is 200 `text/event-stream` with `Cache-Control: private, no-store`,
+since `EventSource` gives up for good on any other status or content type. The body holds only:
+
+| Line | Meaning |
+| --- | --- |
+| `retry: <3000 to 10000>` | The first line of an open stream, and the whole body of a refusal that may pass later: `EventSource` reconnects after that many milliseconds and the route checks everything again |
+| `event: inbox` with `data: {}` | The inbox of the scope changed: read the count (and the list, when shown) again. The notice's value never reaches the browser |
+| `event: denied` with `data: {}` | Stop: the person has no session, the session ended, or the scope is not theirs. Close the `EventSource` and open it again only after a new sign-in or a page focus |
+| `:` (a comment) | Heartbeat, every 25 seconds |
+
+Headers arrive only after the hub completed `Watch`: an `open` event means the stream watches the scope, so a read
+on `open` misses no notice. A stream that ends without `event: denied` is reconnected by `EventSource` after its
+`retry`.
+
+| Situation | Answer |
+| --- | --- |
+| Not a GET | 404 `Bff.RouteRejected` (JSON) |
+| `Origin` present and not the public origin, or `Sec-Fetch-Site: cross-site` | 403 `Bff.CsrfRejected` (JSON) |
+| No context cookie, no session, a refused renewal, a scope the callback refuses | `event: denied`, no hub connection |
+| Hub handshake answering 401, 403 or 404, or `Watch` failing with `Notifications.Denied` | `event: denied` |
+| A cap, a version race (409), the hub answering 429 or 5xx or not at all, `Watch` failing with `Notifications.Unavailable` or anything else | `retry` only |
+| The hub closing or sending a close message, 45 seconds without a message from the hub, a message above 64 KiB | the open stream ends, `retry` only |
+| A sign-out, revocation or expiry through the BFF | the open stream ends with `event: denied` (within a second) |
+| A sign-in on the same browser | the open stream ends, `retry` only |
+
+#### Renewal, lifetime and revocation
+
+The context is opened only for the checks: an access credential with less than 90 seconds left is renewed there,
+before the first byte, and no refresh ever happens inside a stream. A stream ends 30 seconds before the access
+credential expires, less 0 to 30 seconds of jitter, and lives between 30 seconds and 5 minutes; the reconnect renews.
+
+With Tasselli 0.32 a session revoked on the backend (a sign-out elsewhere, a password reset, a staff invalidation)
+has its hub connections closed at once; the stream then ends with `retry` only, and the reconnect gets a refused
+renewal or a 401 handshake, which answers `event: denied`.
+
+Each stream writes `Notification stream opened` and `Notification stream closed cause=<cause> durationMs=<ms>`
+(causes `expiry`, `idle`, `upstream`, `signOut`, `browser`) with the trace id, and never the scope, the context id or a
+cookie.
+
 ## One-click unsubscribe
 
 Mailbox providers send a one-click unsubscribe (RFC 8058) as a form POST without the app's `Origin`. SvelteKit
