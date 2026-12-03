@@ -44,6 +44,7 @@ var passkeySubject = new AuthenticationSubject(ContractDefaults.Authority, Contr
 var raiseSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.RaiseUserId);
 var keepSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.KeepUserId);
 var inboxSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.InboxUserId);
+var streamSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.StreamUserId);
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
@@ -68,6 +69,7 @@ services.AddSingleton<IAuthenticationAccountResolver>(
         [ContractDefaults.RaiseLogin] = raiseSubject,
         [ContractDefaults.KeepLogin] = keepSubject,
         [ContractDefaults.InboxLogin] = inboxSubject,
+        [ContractDefaults.StreamLogin] = streamSubject,
     })
 );
 services.AddSingleton<ContractProfiles>();
@@ -194,6 +196,9 @@ await using (AsyncServiceScope scope = app.Services.CreateAsyncScope())
     await scope
         .ServiceProvider.GetRequiredService<PasswordCredentialService>()
         .SetPasswordAsync(inboxSubject, password, "contract:seed", FactorChangeSessionEffect.Preserve);
+    await scope
+        .ServiceProvider.GetRequiredService<PasswordCredentialService>()
+        .SetPasswordAsync(streamSubject, password, "contract:seed", FactorChangeSessionEffect.Preserve);
 #if TASSELLI_NOTIFICATIONS
     await ContractNotifications.SeedAsync(scope.ServiceProvider, inboxSubject);
 #endif
@@ -305,6 +310,7 @@ ContractRealtime.Map(app, new Dictionary<string, AuthenticationSubject>(StringCo
     [login] = subject,
     [ContractDefaults.ResetLogin] = resetSubject,
     [ContractDefaults.TabsLogin] = tabsSubject,
+    [ContractDefaults.StreamLogin] = streamSubject,
 });
 #endif
 #if TASSELLI_EMAIL_CODES
@@ -312,6 +318,10 @@ ContractEmailCodes.Map(app, subject);
 #endif
 #if TASSELLI_NOTIFICATIONS
 ContractNotifications.Map(app);
+ContractNotifications.MapStream(app, new Dictionary<string, AuthenticationSubject>(StringComparer.OrdinalIgnoreCase)
+{
+    [ContractDefaults.StreamLogin] = streamSubject,
+});
 #endif
 
 // Test control: moves this host's clock forward, so an access token lapses or a sign-in grows old without waiting.
@@ -601,6 +611,11 @@ internal static class ContractDefaults
     // notification cases.
     public const string InboxLogin = "inbox@contract.test";
     public static readonly Guid InboxUserId = Guid.Parse("2c4e6a8b-1d3f-4b5c-9e7a-0b2d4f6a8c1e");
+
+    // A person of the notification stream cases only (Tasselli 0.32 and later): the hub watches its inbox, and its
+    // sessions are invalidated there, so the other cases keep theirs.
+    public const string StreamLogin = "stream@contract.test";
+    public static readonly Guid StreamUserId = Guid.Parse("6e1a3c5b-8d2f-4e7a-b9c1-3d5f7a9b1c2e");
 }
 
 internal sealed record ClockShift(int AdvanceSeconds);

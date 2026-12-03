@@ -5,11 +5,15 @@
 using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Tasselli.Application.Localization;
+using Tasselli.Application.Mailing;
 using Tasselli.Application.Notifications;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication.AspNetCore;
 using Tasselli.Infrastructure.Notifications;
+using Tasselli.Kernel.Common.Pagination;
 using Tasselli.Kernel.Security;
 using Tasselli.Notifications.AspNetCore;
 
@@ -52,11 +56,46 @@ internal static class ContractNotifications
             options.DefaultLocale = "en";
             options.AllowedLinkOrigins = [AllowedOrigin];
         });
+        // The notification hub and the dispatcher that sends its realtime notices (the stream cases). Mail is never
+        // sent: the recipient directory names no address, and the outbox only satisfies the dispatcher's start check.
+        services.AddTasselliNotificationHub();
+        // Shorter than SignalR's 30 seconds, so the stream case sees the BFF's pings keep a connection past it.
+        services.Configure<HubOptions<TasselliNotificationHub>>(options => options.ClientTimeoutInterval = TimeSpan.FromSeconds(20));
+        services.TryAddSingleton<IMailOutbox, ContractNoMailOutbox>();
+        services.TryAddSingleton<IInboxRecipientDirectory, ContractRecipients>();
+        services.AddTasselliNotificationDispatcher<ContractContext>();
     }
 
     public static void Use(WebApplication app) => app.UseRateLimiter();
 
     public static void Map(WebApplication app) => app.MapTasselliNotifications("/notifications", Policy, RateLimit);
+
+    public const string Hub = "/hubs/notifications";
+
+    // The hub and the test controls of the stream cases: whether this build sends realtime notices at all (a Tasselli
+    // build whose hub registers no IInboxRealtimeChannel claims them unsent), and a notification published to one
+    // person of the stream cases, which the dispatcher then sends to the hub group its watch joined.
+    public static void MapStream(WebApplication app, IReadOnlyDictionary<string, AuthenticationSubject> people)
+    {
+        app.MapTasselliNotificationHub(Hub, Policy);
+        app.MapGet(
+            "/contract/test/notifications/realtime",
+            (IServiceProvider services) => Results.Ok(new { channel = services.GetService<IInboxRealtimeChannel>() is not null })
+        );
+        app.MapPost(
+            "/contract/test/notifications/publish/{login}",
+            async (string login, IInboxPublisher publisher) =>
+            {
+                await publisher.PublishAndSaveAsync(
+                    new InboxPublication(Scope, App, NoticeType, InboxAudience.ForSubject(people[login]), $"stream-{Guid.NewGuid():N}")
+                    {
+                        Params = Json("{\"n\":1}"),
+                    }
+                );
+                return Results.NoContent();
+            }
+        );
+    }
 
     // Published oldest first, so the list answers the last one first. The newest links to an origin the host allows
     // (AllowedLinkOrigins) and the Kit does not by default.
@@ -131,4 +170,26 @@ internal sealed class ContractInboxAccess : IInboxAccess
 
     public ValueTask<IReadOnlyList<InboxScopeChoice>> ScopesAsync(ClaimsPrincipal principal, CancellationToken cancellationToken) =>
         ValueTask.FromResult<IReadOnlyList<InboxScopeChoice>>([new(ContractNotifications.Scope, "Contract inbox"), new(ContractNotifications.OtherScope, "Other")]);
+}
+
+// Every person the dispatcher asks for has no address: notifications reach the inbox and the hub only.
+internal sealed class ContractRecipients : IInboxRecipientDirectory
+{
+    public ValueTask<IReadOnlyList<InboxRecipient>> ResolveAsync(string scope, IReadOnlyList<AuthenticationSubject> subjects, CancellationToken cancellationToken) =>
+        ValueTask.FromResult<IReadOnlyList<InboxRecipient>>(subjects.Select(subject => new InboxRecipient(subject, null, "en", "UTC")).ToArray());
+}
+
+internal sealed class ContractNoMailOutbox : IMailOutbox
+{
+    public Task<MailEnqueueResult> EnqueueAndSaveAsync(MailOutboxItem item, CancellationToken cancellationToken = default) => throw new NotSupportedException("The contract host sends no mail.");
+
+    public Task<bool> CancelAsync(Guid id, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+    public Task<MailRequeueResult> RequeueUnknownAsync(Guid id, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+    public Task<bool> AbandonUnknownAsync(Guid id, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+    public Task<OffsetPage<MailOutboxEntry>> QueryAsync(MailOutboxFilter filter, OffsetPaginationRequest page, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+    public Task<MailKeyRingProbe> ProbeKeyRingAsync(int sampleSize, CancellationToken cancellationToken = default) => throw new NotSupportedException();
 }
