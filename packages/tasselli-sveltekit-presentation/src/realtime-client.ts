@@ -38,12 +38,19 @@ export interface RealtimeHelperOptions {
   /** The largest random jitter added to `renewBeforeMs`, so tabs do not restart together. Default 30 seconds. */
   jitterMs?: number;
   /**
-   * The helper's own restart before expiry could not start the connection again, after its retries (SignalR retries
-   * only a connection that dropped, not a failed start). The connection stays stopped; start it again later.
+   * The helper gave up: after a final close (or a failed restart) it started the connection again once per entry of
+   * `restartDelaysMs`, and each attempt failed or closed again before `stableAfterMs`. The connection and the helper
+   * are stopped; build a new pair to try again later (for example on the next user action).
    */
   onFailed?: (error: unknown) => void;
-  /** Waits before each retry of a failed restart, each with a random jitter. Default 2, 10 and 30 seconds. */
+  /**
+   * The wait before each start after a final close or a failed restart, each with a random jitter (half to one and a
+   * half times), growing on consecutive closes; its length is how many rounds run before `onFailed`. Default 2, 10
+   * and 30 seconds: three rounds.
+   */
   restartDelaysMs?: readonly number[];
+  /** A connection that stayed open this long resets the wait to the first entry. Default 30 seconds. */
+  stableAfterMs?: number;
   /** Defaults to `navigator.locks` when the browser has it; otherwise one prepare at a time within the tab. */
   locks?: RealtimeLocks;
 }
@@ -111,6 +118,10 @@ export function realtimeConnectionOptions(hub: string, options: RealtimeHelperOp
   const jitterMs = options.jitterMs ?? 30_000;
   const locks = options.locks ?? defaultLocks();
   const restartDelaysMs = options.restartDelaysMs ?? [2_000, 10_000, 30_000];
+  const stableAfterMs = options.stableAfterMs ?? 30_000;
+  // Consecutive rounds of starting again, and when the connection last opened.
+  let round = 0;
+  let openedAt: number | undefined;
   let connection: RealtimeConnection | undefined;
   let stopped = false;
   // Set after any close the helper did not cause: the next prepare proves the session is still alive.
@@ -132,18 +143,18 @@ export function realtimeConnectionOptions(hub: string, options: RealtimeHelperOp
     timer = undefined;
     if (expiresAt === null || !connection || stopped) return;
     const wait = expiresAt - Date.now() - renewBeforeMs - Math.random() * jitterMs;
-    timer = setTimeout(() => void restart(true), Math.max(0, wait));
+    timer = setTimeout(() => void restart(), Math.max(0, wait));
   };
 
-  // The helper's own stop and start before the expiry close (`stopFirst`), or a start after a close the server made,
-  // which SignalR never reconnects by itself (Tasselli ends a revoked session's connections with a plain Close).
-  async function restart(stopFirst = true) {
+  // The helper's own stop and start shortly before the expiry close; a failure goes on as after a final close.
+  async function restart() {
     if (!connection || stopped || restarting) return;
     restarting = true;
     let failure: unknown;
     try {
-      if (stopFirst) await connection.stop();
-      if (!stopped) await connection.start();
+      await connection.stop();
+      if (stopped) return;
+      await connection.start();
       if (!stopped) options.onReconnected?.();
       return;
     } catch (error) {
@@ -151,22 +162,43 @@ export function realtimeConnectionOptions(hub: string, options: RealtimeHelperOp
     } finally {
       restarting = false;
     }
-    // A 401 already signed out through prepare; anything else is retried, and the next prepare proves the session.
-    for (const wait of restartDelaysMs) {
+    if (!stopped) void revive(failure);
+  }
+
+  // Starts the connection again after a final close (Tasselli ends a revoked session's connection with a plain
+  // Close, which SignalR never reconnects by itself) or a failed start: after a growing, jittered wait, with a
+  // verified prepare, at most one round per `restartDelaysMs` entry unless the connection stayed open in between.
+  async function revive(failure: unknown) {
+    if (!connection || stopped || restarting) return;
+    if (openedAt !== undefined && Date.now() - openedAt >= stableAfterMs) round = 0;
+    openedAt = undefined;
+    if (round >= restartDelaysMs.length) {
+      // Given up: the helper is stopped for good, so the stop's own close starts nothing again.
+      stopped = true;
+      if (timer !== undefined) clearTimeout(timer);
+      void connection.stop().catch(() => undefined);
+      options.onFailed?.(failure);
+      return;
+    }
+    const wait = restartDelaysMs[round++]! * (0.5 + Math.random());
+    restarting = true;
+    let failed: { error: unknown } | undefined;
+    try {
+      await new Promise((resolve) => setTimeout(resolve, wait));
       if (stopped) return;
       verify = true;
-      await new Promise((resolve) => setTimeout(resolve, wait * (0.5 + Math.random())));
-      if (stopped) return;
-      try {
-        await connection.start();
-        if (!stopped) options.onReconnected?.();
-        return;
-      } catch (error) {
-        failure = error;
-      }
+      await connection.start();
+    } catch (error) {
+      failed = { error };
+    } finally {
+      restarting = false;
     }
-    if (!stopped) options.onFailed?.(failure);
+    if (stopped) return;
+    // A 401 already signed out through prepare; any other failure is another round.
+    if (failed) void revive(failed.error);
+    else options.onReconnected?.();
   }
+
 
   async function prepared(): Promise<RealtimePrepareAnswer> {
     const body = verify ? { verify: true } : {};
@@ -191,6 +223,7 @@ export function realtimeConnectionOptions(hub: string, options: RealtimeHelperOp
     if (stopped) throw new Error('Bff.SignedOut');
     const answer = await prepared();
     schedule(answer.expiresAt);
+    openedAt = Date.now();
     // Empty: the client then adds no access_token to the URL; the BFF sends the session upstream itself.
     return '';
   };
@@ -204,7 +237,7 @@ export function realtimeConnectionOptions(hub: string, options: RealtimeHelperOp
     }
     verify = true;
     // A final close (a server Close, or SignalR's reconnect giving up): start again; the verified prepare decides.
-    if (final) void restart(false);
+    if (final) void revive(error);
   };
 
   return Object.freeze({
@@ -218,6 +251,7 @@ export function realtimeConnectionOptions(hub: string, options: RealtimeHelperOp
       target.onreconnecting((error) => ended(error, false));
       target.onclose((error) => ended(error, true));
       target.onreconnected(() => {
+        openedAt = Date.now();
         if (!stopped) options.onReconnected?.();
       });
     },

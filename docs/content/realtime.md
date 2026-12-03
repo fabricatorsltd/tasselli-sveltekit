@@ -211,7 +211,8 @@ SignalR's automatic reconnect runs after any close, so the client helper decides
   the connection (without waiting for `stop()`, which waits for a pending retry) and calls `onSignedOut`;
 - after a final close (Tasselli ends a revoked session's live connection with a plain Close, after which
   `@microsoft/signalr` 10 calls `onclose` and never reconnects by itself; or SignalR's own reconnect gave up), the
-  helper starts the connection again, so the verified prepare below decides whether the person is still signed in. A
+  helper starts the connection again after a wait (see the last rule), so the verified prepare below decides whether
+  the person is still signed in. A
   close at registration that names `Authentication.SessionRevoked` (matched as a substring) stops without a prepare;
 - after any other close it did not start, the next prepare sends `{ verify: true }`, which proves the session on the
   backend: a session revoked there answers 401 even while its access cookie has time left, instead of every
@@ -219,9 +220,13 @@ SignalR's automatic reconnect runs after any close, so the client helper decides
 - it restarts the connection shortly before the access credential expires, with a random jitter so tabs do not
   restart together, and calls `onReconnected` after every reconnect: pushes sent while the connection was down are
   lost, so refetch the current state.
-- when that restart cannot start the connection again (SignalR retries only a connection that dropped, not a failed
-  start), it retries after `restartDelaysMs` (2, 10 and 30 seconds, with jitter), each with a verified prepare, and
-  then calls `onFailed`.
+- every start after a final close, or after a restart that could not start the connection (SignalR retries only a
+  connection that dropped, not a failed start), waits the next entry of `restartDelaysMs` (2, 10 and 30 seconds, each
+  times a random factor between 0.5 and 1.5) and sends a verified prepare. Consecutive closes climb that ladder; a
+  connection that stayed open `stableAfterMs` (30 seconds) resets it to the first entry. When a start fails or closes
+  again after the last entry (three rounds by default: one per entry), the helper stops the connection, stops itself
+  and calls `onFailed`; build a new connection and helper to try again. So a server that closes every connection at
+  once costs three starts per tab, not a tight loop.
 
 `realtimeConnectionOptions` returns the `withUrl` options plus `url`, `attach(connection)` and `stop()`: the helper
 needs the built connection to stop and restart it.

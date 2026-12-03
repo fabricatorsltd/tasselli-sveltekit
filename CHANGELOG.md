@@ -60,7 +60,8 @@ breaking minor release carries a migration note.
 - `/realtime-client`: `realtimeConnectionOptions(hub, { prepare, onSignedOut, onReconnected })`, the `withUrl`
   options for `@microsoft/signalr` (WebSockets, no negotiate, an empty token), with `attach(connection)`: it prepares
   one tab at a time, stops on a sign-out or a revocation close, verifies the session after a close it did not start,
-  and restarts shortly before the access credential expires. `client.prepareRealtime(body)` sends the prepare request
+  restarts shortly before the access credential expires, and after a final close starts again on a growing, jittered
+  wait (`restartDelaysMs`, reset by `stableAfterMs`), calling `onFailed` after three rounds. `client.prepareRealtime(body)` sends the prepare request
   with the kept CSRF token.
 
 ### @tasselli/sveltekit-ui

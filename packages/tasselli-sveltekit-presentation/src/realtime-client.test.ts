@@ -227,7 +227,7 @@ test('after a plain server close the helper starts again with a verified prepare
       },
       onReconnected: () => void seen.push('reconnected'),
       onSignedOut: () => void seen.push('signedOut'),
-      restartDelaysMs: [],
+      restartDelaysMs: [5],
     });
     const target = connection(options, { stop: () => Promise.resolve() });
     await target.start();
@@ -251,4 +251,54 @@ test('a registration close naming Authentication.SessionRevoked stops at once, w
   target.close(new Error("Server returned an error on close: Connection closed with an error. An unexpected error occurred invoking 'OnConnectedAsync' on the server. HubException: Authentication.SessionRevoked"));
   await sleep(20);
   assert.deepEqual([bodies.length, seen, target.calls], [1, ['signedOut'], ['start', 'stop']]);
+});
+
+// A connection whose every start the server closes at once: the helper waits longer each round, then gives up.
+function closingConnection(options: RealtimeConnectionOptions, closeAfterMs: () => number) {
+  const target = connection(options, { stop: () => Promise.resolve() });
+  const start = target.start;
+  target.start = async () => {
+    await start();
+    setTimeout(() => target.close(), closeAfterMs());
+  };
+  return target;
+}
+
+test('a server that closes every connection at once meets a growing wait, then onFailed and a stop', async () => {
+  const prepared: number[] = [];
+  const failed: unknown[] = [];
+  const options = realtimeConnectionOptions('notices', {
+    prepare: async () => (prepared.push(Date.now()), { expiresAt: null }),
+    restartDelaysMs: [10, 100, 400],
+    onFailed: () => void failed.push('failed'),
+  });
+  const target = closingConnection(options, () => 0);
+  await target.start();
+  await sleep(1_200);
+  assert.strictEqual(prepared.length, 4, 'the first start and three rounds');
+  const gaps = prepared.slice(1).map((at, index) => at - prepared[index]!);
+  assert.isTrue(gaps[0]! < gaps[1]! && gaps[1]! < gaps[2]!, `the waits grow: ${gaps.join(', ')}`);
+  assert.isAtLeast(gaps[2]!, 200);
+  assert.deepEqual(failed, ['failed'], 'reported once, then no more starts');
+  assert.strictEqual(target.calls.filter((call) => call === 'stop').length, 1);
+});
+
+test('a connection that stayed open resets the wait to its first step', async () => {
+  const prepared: number[] = [];
+  let lives = [0, 80, 0];
+  const options = realtimeConnectionOptions('notices', {
+    prepare: async () => (prepared.push(Date.now()), { expiresAt: null }),
+    restartDelaysMs: [10, 600],
+    stableAfterMs: 50,
+    onFailed: () => undefined,
+  });
+  const target = closingConnection(options, () => lives.shift() ?? 10_000);
+  await target.start();
+  await sleep(250);
+  // First start closed at once (round one, about 10 ms), the second lived 80 ms, past stableAfterMs: the third start
+  // again waits the first step, not the 600 ms second one.
+  assert.strictEqual(prepared.length, 3, prepared.map((at) => at - prepared[0]!).join(', '));
+  assert.isBelow(prepared[2]! - prepared[1]!, 80 + 100);
+  lives = [];
+  await options.stop();
 });
