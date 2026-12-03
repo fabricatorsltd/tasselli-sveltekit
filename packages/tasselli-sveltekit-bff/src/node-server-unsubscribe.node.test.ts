@@ -12,6 +12,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, assert, beforeAll, test } from 'vitest';
+import type { NodeServer, NodeServerOptions } from './node-server.ts';
+import type { RealtimeProbeAnswer } from './realtime.ts';
 
 const token = `u1.${'A'.repeat(35)}.${'b'.repeat(43)}`;
 const secret = 's'.repeat(40);
@@ -255,4 +257,16 @@ test('a request that fails inside the forwarder still answers with the token-pat
   } finally {
     server.child.kill('SIGKILL');
   }
+});
+
+// Type-level (svelte-check): a caller that does not pass realtime: false keeps a defined probe answer. Never called.
+async function typedStart(options: NodeServerOptions): Promise<[RealtimeProbeAnswer, undefined, NodeServer]> {
+  const { startNodeServer } = await import('./node-server.ts');
+  const on = await startNodeServer(options);
+  const off = await startNodeServer({ ...options, realtime: false });
+  return [on.realtime, off.realtime, on];
+}
+
+test('startNodeServer keeps a defined realtime answer for callers that keep realtime on', () => {
+  assert.isFunction(typedStart);
 });

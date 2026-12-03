@@ -161,11 +161,11 @@ export interface NodeServerOptions {
   envPrefix?: string;
 }
 
-export interface NodeServer {
+export interface NodeServer<Realtime extends RealtimeProbeAnswer | undefined = RealtimeProbeAnswer> {
   /** adapter-node's server. */
   readonly server: Server;
   /** What the realtime handle answered the probe; undefined with `realtime: false`. */
-  readonly realtime: RealtimeProbeAnswer | undefined;
+  readonly realtime: Realtime;
   /** Open relayed connections. */
   connections(): number;
 }
@@ -244,7 +244,9 @@ interface Relay {
  * probe, when the handle speaks another sink version, when the BFF declares `customSend` without `realtime.tls`, or
  * when `IDLE_TIMEOUT` is set with socket activation (adapter-node's idle shutdown does not see relayed connections).
  */
-export async function startNodeServer(options: NodeServerOptions): Promise<NodeServer> {
+export function startNodeServer(options: NodeServerOptions & { realtime: false }): Promise<NodeServer<undefined>>;
+export function startNodeServer(options: NodeServerOptions): Promise<NodeServer>;
+export async function startNodeServer(options: NodeServerOptions): Promise<NodeServer<RealtimeProbeAnswer | undefined>> {
   const envPrefix = options.envPrefix ?? '';
   const env = (name: string) => process.env[envPrefix + name];
   const socketActivation = Number(env('LISTEN_PID') ?? 0) === process.pid && Number(env('LISTEN_FDS') ?? 0) === 1;
