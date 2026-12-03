@@ -69,12 +69,12 @@ one) throws from `start()` or `setScope()` before anything changed. The state ca
 [realtime](realtime.md)). `build(events)` gets `onReconnected`, `onSignedOut` and `onFailed` for the realtime client
 helper and answers `{ connection, stop }`: the built connection, attached to the helper, and the `stop` of the helper's
 options. The source ends the connection only through that `stop`, so the helper neither starts it again after the
-close nor renews it later. After every connect the source invokes
-`Watch(scope)`, so the scope is required: the hub has no default. `Notifications.Unavailable` sends `Watch` again after
-at least 2 seconds plus a growing random wait (the hub refuses a second `Watch` within 2 seconds); `Notifications.Denied`,
-a sign-out or a helper that gave up stops it for good and calls `onStopped('denied' | 'signed-out' | 'failed')`; so
-does the feed's own stop. The
-notice method is `inbox` (Tasselli's hub channel); `method` changes it. The Kit does not depend on `@microsoft/signalr`.
+close nor renews it later. After every connect the source invokes `Watch(scope)`, so the scope is required: the hub
+has no default. `Notifications.Unavailable` sends `Watch` again after at least 2 seconds plus a growing random wait
+(the hub refuses a second `Watch` within 2 seconds). `Notifications.Denied`, a sign-out or a helper that gave up
+stops it for good and calls `onStopped('denied' | 'signed-out' | 'failed')`; the feed's own stop ends it the same way
+without calling `onStopped`. The notice method is `inbox` (Tasselli's hub channel); `method` changes it. The Kit does
+not depend on `@microsoft/signalr`.
 
 `eventSourceLive(url, { onDenied })` is the fallback for a deployment without the relay: `url` is the stream route
 (for example `/api/notifications/stream`), the scope is added as `?scope=`. Each `event: inbox` is a notice; the
@@ -123,7 +123,9 @@ The person's settings for one scope, saved one change at a time with `PUT` throu
 - a scope selector, shown when `GET /api/notifications/scopes` answers more than one scope;
 - a table of the types by channel: in the app on or off (a switch), by email right away, in the daily or weekly digest,
   or off (a select). A mandatory type shows its values as text with "Required, cannot be turned off." and no control;
-- the digest switch, the hour (0 to 23) and the weekday, with the person's time zone shown under the hour.
+- the digest switch, the hour (0 to 23) and the weekday, with the person's time zone shown under the hour. Digest
+  saves go one at a time, each with the whole setting; an edit made meanwhile is sent after, and a refused last save
+  puts back the setting the server holds.
 
 A change shows at once; a refused one is put back and explained (`Notifications.Mandatory`,
 `Notifications.InvalidSetting`, `Bff.RouteRejected`). The preferences answer carries no time zone: Tasselli computes
