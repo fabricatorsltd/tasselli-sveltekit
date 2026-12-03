@@ -9,7 +9,7 @@
 // 0.30 the host also maps the email confirmation routes: after the other contract tests, the email confirmation tests
 // run once per CONTRACT_EMAIL_MODE (numeric, alphanumeric, link and restricted), each against a fresh host.
 // The tests read the version as CONTRACT_TASSELLI_VERSION and run the session list only from 0.30; the notification
-// cases run when the host maps the inbox (CONTRACT_NOTIFICATIONS), from 0.32 builds that ship Tasselli.Notifications.AspNetCore.
+// cases run from 0.32 (CONTRACT_NOTIFICATIONS), unless CONTRACT_SKIP_NOTIFICATIONS=1 leaves them out.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -68,10 +68,17 @@ const [major, minor] = tasselliVersion.split(/[.-]/).map(Number);
 const emailCodes = major > 0 || minor >= 30;
 // The realtime test hub needs Tasselli.Realtime.SignalR as 0.32 ships it.
 const realtime = major > 0 || minor >= 32;
-// The notification inbox needs Tasselli.Notifications.AspNetCore, which a 0.32 build without the notification routes
-// does not ship: a local feed folder must hold that package at this version.
+// The notification inbox needs Tasselli.Notifications.AspNetCore, which every 0.32 build ships. A local feed folder
+// without it at this version fails the run, unless CONTRACT_SKIP_NOTIFICATIONS=1 leaves the notification cases out on
+// purpose (a 0.32 build from before the notification routes); the skip is printed.
 const localFeed = process.env.TASSELLI_FEED && !/^https?:\/\//i.test(process.env.TASSELLI_FEED) ? resolve(process.env.TASSELLI_FEED) : undefined;
-const notifications = realtime && (!localFeed || existsSync(join(localFeed, `Tasselli.Notifications.AspNetCore.${tasselliVersion}.nupkg`)));
+const skipNotifications = process.env.CONTRACT_SKIP_NOTIFICATIONS === '1';
+const notificationPackage = `Tasselli.Notifications.AspNetCore.${tasselliVersion}.nupkg`;
+if (realtime && !skipNotifications && localFeed && !existsSync(join(localFeed, notificationPackage))) {
+  fail(`${localFeed} holds no ${notificationPackage}; set CONTRACT_SKIP_NOTIFICATIONS=1 to run without the notification cases.`);
+}
+const notifications = realtime && !skipNotifications;
+if (realtime && skipNotifications) console.log('contract: CONTRACT_SKIP_NOTIFICATIONS=1: the notification cases are skipped');
 const msbuild = [`-p:TasselliVersion=${tasselliVersion}`, ...(emailCodes ? ['-p:TasselliEmailCodes=true', '-p:TasselliRuntimeLogin=true'] : []), ...(realtime ? ['-p:TasselliRealtime=true'] : []), ...(notifications ? ['-p:TasselliNotifications=true'] : [])];
 
 let configFile = join(host, 'nuget.config');

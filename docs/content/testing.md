@@ -201,13 +201,15 @@ context cookie settings, with an Apple-style `user` field); answer a callback by
 16 form values, with the host's `Authentication.ExternalRejected` as `flowError` while the flow stays; and report a
 link and a reauthentication on the fixed callback as their own outcome.
 
-From 0.32, when the Tasselli feed holds `Tasselli.Notifications.AspNetCore`, the host maps `MapTasselliNotifications`
+From 0.32 the host maps `MapTasselliNotifications`
 with a product access port, two types (one mandatory), an in-memory catalog and 25 seeded notifications for a person
 of their own (`contract/tasselli-host/Notifications.cs`), and `contract/notifications.contract.test.ts` runs the
 inbox through `createNotifications`: two pages through `nextAfter`, a link the host allows and the Kit does not,
 a scope the product admits from the browser and one the host has no reader for, mark read, read-all per scope, a
 write without the CSRF token, the preferences with a mandatory type and a setting the channel refuses, and a browser
-without a session. The one-click unsubscribe case waits for Tasselli's unsubscribe route and is skipped.
+without a session. The one-click unsubscribe case waits for Tasselli's unsubscribe route and is skipped. A local feed
+without `Tasselli.Notifications.AspNetCore` at the tested version fails the run; `CONTRACT_SKIP_NOTIFICATIONS=1` leaves
+the notification cases out on purpose (a 0.32 build from before the notification routes) and says so.
 
 The tests read the version as `CONTRACT_TASSELLI_VERSION`. From 0.30 they list the sessions of two browsers of one
 person, revoke the other browser's session by id (and, past the revocation age, ask for a step-up, succeed with one
