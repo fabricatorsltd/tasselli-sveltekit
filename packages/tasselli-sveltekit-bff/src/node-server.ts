@@ -18,6 +18,7 @@ import {
   unsubscribeTimeoutMs,
   type UnsubscribeSend,
 } from './internal/unsubscribe.ts';
+import type { NotificationHubConnector, NotificationHubSocket } from './notifications.ts';
 import type { RealtimeAdmission, RealtimeConnectResult, RealtimeEndCause, RealtimeProbeAnswer, RealtimeUpgradeSink } from './realtime.ts';
 
 // The Node entry around adapter-node's build: it imports build/index.js (which starts adapter-node's own server) and
@@ -119,6 +120,141 @@ export function openUpstreamSocket(options: UpstreamSocketOptions): Promise<Upst
     request.on('error', () => settle({ status: 0 }));
     request.end();
   });
+}
+
+/**
+ * The upstream of the notification stream on Node (`createNotifications(bff, { stream: { connect } })`): the hub
+ * handshake through `openUpstreamSocket`, then client WebSocket frames over the socket. `tls` as for `realtime.tls`;
+ * needed when the BFF has its own send port, which the stream cannot use.
+ */
+export function nodeHubConnector(options: { tls?: NodeRealtimeTls } = {}): NotificationHubConnector {
+  return async (request) => {
+    const answer = await openUpstreamSocket({ url: request.url, headers: request.headers, timeoutMs: request.timeoutMs, ...(options.tls ? { tls: options.tls } : {}) });
+    if (!('socket' in answer)) return { status: answer.status };
+    return { status: 101, socket: clientFrames(answer.socket, answer.head) };
+  };
+}
+
+// The largest message the framer assembles; the hub client caps a message at 64 KiB itself.
+const maxFramedBytes = 1 << 20;
+
+// RFC 6455 as a client: masked frames out; unmasked text frames in, with continuations, pings answered with pongs, a
+// close answered and ended. A binary frame, a masked server frame or an oversized message ends the socket.
+function clientFrames(socket: Socket, head: Buffer): NotificationHubSocket {
+  const textListeners: Array<(text: string) => void> = [];
+  // Messages that arrive before a listener is registered are kept for the first one.
+  const early: string[] = [];
+  const closeListeners: Array<() => void> = [];
+  let buffer: Buffer = Buffer.alloc(0);
+  let fragments: Buffer[] = [];
+  let fragmentBytes = 0;
+  let closed = false;
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const frame = (opcode: number, payload: Buffer) => {
+    const mask = randomBytes(4);
+    const length = payload.length;
+    const header = length < 126 ? Buffer.from([0x80 | opcode, 0x80 | length]) : length < 65_536 ? Buffer.from([0x80 | opcode, 0x80 | 126, length >> 8, length & 0xff]) : Buffer.concat([Buffer.from([0x80 | opcode, 0x80 | 127]), (() => {
+      const size = Buffer.alloc(8);
+      size.writeBigUInt64BE(BigInt(length));
+      return size;
+    })()]);
+    const masked = Buffer.alloc(length);
+    for (let index = 0; index < length; index++) masked[index] = payload[index]! ^ mask[index % 4]!;
+    return Buffer.concat([header, mask, masked]);
+  };
+  const notify = () => {
+    if (closed) return;
+    closed = true;
+    for (const listener of closeListeners) listener();
+  };
+  const end = () => {
+    socket.destroy();
+    notify();
+  };
+  // A close frame, then the socket ends; it is destroyed if the hub does not finish the close in a second.
+  const closeWith = (code: number) => {
+    if (closed) return;
+    const payload = Buffer.alloc(2);
+    payload.writeUInt16BE(code);
+    if (socket.writable) socket.write(frame(8, payload));
+    socket.end();
+    setTimeout(() => socket.destroy(), 1_000).unref();
+    notify();
+  };
+  const read = (chunk: Buffer) => {
+    buffer = buffer.length ? Buffer.concat([buffer, chunk]) : chunk;
+    while (!closed && buffer.length >= 2) {
+      const first = buffer[0]!;
+      const second = buffer[1]!;
+      const opcode = first & 0x0f;
+      if (second & 0x80) return closeWith(1002);
+      let length = second & 0x7f;
+      let offset = 2;
+      if (length === 126) {
+        if (buffer.length < 4) return;
+        length = buffer.readUInt16BE(2);
+        offset = 4;
+      } else if (length === 127) {
+        if (buffer.length < 10) return;
+        const big = buffer.readBigUInt64BE(2);
+        if (big > BigInt(maxFramedBytes)) return closeWith(1009);
+        length = Number(big);
+        offset = 10;
+      }
+      if (buffer.length < offset + length) return;
+      const payload = buffer.subarray(offset, offset + length);
+      buffer = buffer.subarray(offset + length);
+      if (opcode === 8) {
+        if (socket.writable) socket.write(frame(8, Buffer.from(payload.subarray(0, 2))));
+        return end();
+      }
+      if (opcode === 9) {
+        if (socket.writable) socket.write(frame(10, Buffer.from(payload)));
+        continue;
+      }
+      if (opcode === 10) continue;
+      if (opcode !== 1 && opcode !== 0) return closeWith(1003);
+      if (opcode === 1 && fragments.length) return closeWith(1002);
+      if (opcode === 0 && !fragments.length) return closeWith(1002);
+      fragmentBytes += payload.length;
+      if (fragmentBytes > maxFramedBytes) return closeWith(1009);
+      fragments.push(Buffer.from(payload));
+      if (!(first & 0x80)) continue;
+      const whole = Buffer.concat(fragments);
+      fragments = [];
+      fragmentBytes = 0;
+      let text: string;
+      try {
+        text = decoder.decode(whole);
+      } catch {
+        return closeWith(1007);
+      }
+      if (textListeners.length) for (const listener of textListeners) listener(text);
+      else early.push(text);
+    }
+  };
+  socket.setNoDelay(true);
+  socket.on('data', read);
+  socket.on('end', end);
+  socket.on('close', end);
+  socket.on('error', end);
+  if (head.length) queueMicrotask(() => read(head));
+  return {
+    send(text) {
+      if (!closed && socket.writable) socket.write(frame(1, Buffer.from(text)));
+    },
+    close() {
+      closeWith(1000);
+    },
+    onText(listener) {
+      textListeners.push(listener);
+      for (const text of early.splice(0)) listener(text);
+    },
+    onClose(listener) {
+      closeListeners.push(listener);
+      if (closed) listener();
+    },
+  };
 }
 
 /** The one-click unsubscribe forwarder of `startNodeServer`. */

@@ -3,10 +3,17 @@ import type { KitContext } from './context.ts';
 import type { Bff } from './index.ts';
 import { AppError } from './internal/app-error.ts';
 import { bffInternals } from './internal/bff-internals.ts';
-import { safePath } from './internal/target.ts';
+import { flowAccess } from './internal/flow-context.ts';
+import { hubClient, workersHubSocket, type HubConnector, type HubOutcome, type WorkersHubSocketSource } from './internal/hub-protocol.ts';
+import { identityListeners } from './internal/identity-listeners.ts';
+import { createRealtimeLimiter } from './internal/realtime-relay.ts';
+import { BffConfigurationError } from './internal/settings.ts';
+import { defaultSend, safePath } from './internal/target.ts';
 import { envelopeValue } from './session.ts';
-import { visibleTraceId, type TraceLocals } from './trace.ts';
-import { errorResponse, type RouteMatcher } from './transport.ts';
+import { childTraceparent, visibleTraceId, type TraceLocals } from './trace.ts';
+import { errorResponse, forwardedUserAgent, type RouteMatcher } from './transport.ts';
+
+export type { HubConnectRequest as NotificationHubConnectRequest, HubConnectResult as NotificationHubConnectResult, HubSocket as NotificationHubSocket, HubConnector as NotificationHubConnector } from './internal/hub-protocol.ts';
 
 // The browser's inbox through the BFF: each route opens the browser's context, asks the product which scope the
 // request reads, calls Tasselli's inbox routes (MapTasselliNotifications) with the sealed session, and answers a body
@@ -56,6 +63,23 @@ export interface NotificationsOptions<Product> {
   scope: (event: RequestEvent, context: KitContext<Product>) => string | null | undefined | Promise<string | null | undefined>;
   /** Origins (bare https) a notification link may name besides the public origin. Default none. */
   links?: { allowedOrigins?: readonly string[] };
+  /** The server-sent event fallback of the notification hub (`stream`). Off by default. */
+  stream?: NotificationStreamOptions;
+}
+
+export interface NotificationStreamOptions {
+  /** False (the default) makes `stream` answer 404 `Bff.RouteRejected`. */
+  enabled?: boolean;
+  /** The backend path of `MapTasselliNotificationHub`. Default `/hubs/notifications`. */
+  hub?: string;
+  /**
+   * Opens the upstream hub WebSocket. On Node pass `nodeHubConnector()` from `@tasselli/sveltekit-bff/node-server`
+   * (Node's fetch refuses an upgrade); it reaches the configured backend origin. Without it the stream uses the send
+   * port with an `Upgrade` fetch, which only Workers answer with a socket.
+   */
+  connect?: HubConnector;
+  /** Open streams per browser context (6), per client address (30) and per process or isolate (5000). */
+  limits?: { perContext?: number; perClientIp?: number; perProcess?: number };
 }
 
 /** The route handlers; each checks its method and answers 404 `Bff.RouteRejected` for another. */
@@ -76,7 +100,27 @@ export interface Notifications {
   setPreference: RequestHandler;
   /** PUT `{ enabled, hour, weekday }`: 204. */
   setDigest: RequestHandler;
+  /**
+   * GET: `text/event-stream` of the scope's notices (`event: inbox`, `data: {}`) while the upstream hub watches it, or
+   * one `event: denied` (stop), or only a `retry:` (reconnect later). A cross-site request answers 403.
+   */
+  stream: RequestHandler;
 }
+
+/** The fixed numbers of the stream (NT 10.2): heartbeat, renewal floor, lifetime cap and reconnect delay. */
+export const notificationStreamDefaults = Object.freeze({
+  hub: '/hubs/notifications',
+  heartbeatMs: 25_000,
+  pingMs: 15_000,
+  idleMs: 45_000,
+  minAccessMs: 90_000,
+  handshakeTimeoutMs: 10_000,
+  messageBytes: 65_536,
+  minLifetimeMs: 30_000,
+  maxLifetimeMs: 5 * 60_000,
+  retryMs: [3_000, 10_000] as const,
+  limits: Object.freeze({ perContext: 6, perClientIp: 30, perProcess: 5_000 }),
+});
 
 const guidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // Tasselli's grammars (NotificationKeys): a scope, a type key, a category.
@@ -361,7 +405,10 @@ export function createNotifications<Product, State = unknown>(bff: Bff<Product, 
     return done();
   }
 
+  const stream = notificationStream(bff, options.stream, async (event, context) => checkedScope(await options.scope(event, context)));
+
   return Object.freeze({
+    stream,
     list: route('GET', 'list', async (event, context) => {
       const after = event.url.searchParams.getAll('after');
       const limit = event.url.searchParams.getAll('limit');
@@ -410,4 +457,272 @@ export function createNotifications<Product, State = unknown>(bff: Bff<Product, 
       return write(event, context, `${upstream}/preferences/digest`, 'PUT', { enabled: body.enabled, hour: body.hour, weekday: body.weekday });
     }),
   });
+}
+
+const retryDelay = () => {
+  const [low, high] = notificationStreamDefaults.retryMs;
+  return low + Math.floor(Math.random() * (high - low + 1));
+};
+const streamHeaders = { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'private, no-store', 'x-accel-buffering': 'no' };
+const encoder = new TextEncoder();
+
+// An answer that tells EventSource what to do and ends: any status but 200 or another content type would make it
+// give up for good, so every verdict after admission is a 200 event stream.
+function verdictStream(outcome: Exclude<HubOutcome, 'watching'>, traceId: string): Response {
+  const text = outcome === 'denied' ? 'event: denied\ndata: {}\n\n' : `retry: ${retryDelay()}\n\n`;
+  return new Response(text, { status: 200, headers: { ...streamHeaders, 'X-Trace-Id': traceId } });
+}
+
+// Refusals before or during the context work: 401, 403 and 404 are verdicts on the person or the scope; everything
+// else (a version race, a cap, an unreachable backend) may pass on a reconnect.
+function outcomeOf(error: unknown): Exclude<HubOutcome, 'watching'> {
+  return error instanceof AppError && (error.status === 401 || error.status === 403 || error.status === 404) ? 'denied' : 'retry';
+}
+
+const browserIdPattern = /^[A-Za-z0-9_-]{43}$/;
+
+function positiveLimit(value: unknown, name: string): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) throw new TypeError(`stream.limits.${name} must be a whole number of at least 1.`);
+  return value;
+}
+
+/** The server-sent event fallback (NT 10.2, RT 2.3): one upstream hub connection per browser stream. */
+function notificationStream<Product, State>(
+  bff: Bff<Product, State>,
+  options: NotificationStreamOptions | undefined,
+  scopeOf: (event: RequestEvent, context: KitContext<Product>) => Promise<string>,
+): RequestHandler {
+  if (options !== undefined && (typeof options !== 'object' || options === null)) throw new TypeError('stream must be an object.');
+  if (!options?.enabled) return async (event) => errorResponse(new AppError('Bff.RouteRejected', 404), event);
+  const hub = options.hub ?? notificationStreamDefaults.hub;
+  if (typeof hub !== 'string' || !safePath(hub) || hub.includes('?')) throw new TypeError('stream.hub must be an absolute, safe backend path.');
+  if (options.connect !== undefined && typeof options.connect !== 'function') throw new TypeError('stream.connect must be a function.');
+  const limits = { ...notificationStreamDefaults.limits, ...options.limits };
+  for (const [name, value] of Object.entries(limits)) positiveLimit(value, name);
+  const internals = bffInternals.get(bff)!;
+  const listeners = identityListeners.get(bff.session);
+  const access = flowAccess.get(bff.layer);
+  if (!listeners || !access) throw new TypeError('createNotifications needs the BFF that createBff returned.');
+  const limiter = createRealtimeLimiter(limits);
+  const send = internals.send ?? defaultSend(bff.config, internals.bindings);
+  const connect = options.connect;
+  const { session, layer } = bff;
+  const strategy = session.strategy;
+  const names = internals.headers;
+  const defaults = notificationStreamDefaults;
+
+  // Browser id -> the end requests of its open streams. A request only marks the stream: on Workers a stream's I/O
+  // belongs to the request that opened it, so its own timer ends it.
+  const registry = new Map<string, Set<(outcome: Exclude<HubOutcome, 'watching'>) => void>>();
+  const endedAt = new Map<string, { at: number; outcome: Exclude<HubOutcome, 'watching'> }>();
+  const ending = new Set(['signIn', 'signOut', 'revokeAll', 'sessionExpired', 'securityResetFinished']);
+  listeners.add((_event, context, name) => {
+    if (!ending.has(name)) return;
+    const id = access.openedId(context);
+    if (id === undefined) return;
+    // A sign-in moves the browser to another session: reconnect under it. Every other end stops the stream.
+    const outcome = name === 'signIn' ? 'retry' : 'denied';
+    const now = Date.now();
+    for (const [key, entry] of endedAt) if (entry.at < now - defaults.handshakeTimeoutMs - 30_000) endedAt.delete(key);
+    endedAt.set(id, { at: now, outcome });
+    for (const end of [...(registry.get(id) ?? [])]) end(outcome);
+  });
+
+  const log = (traceId: string, line: string) => console.info(`[trace ${traceId}] Notification stream ${line}`);
+
+  // The upstream socket: the product's connector to the configured origin, or the send port on Workers.
+  async function open(event: RequestEvent, headers: Record<string, string>, origin: string | undefined) {
+    if (connect) {
+      if (origin === undefined) throw new AppError('Bff.InvalidConfiguration', 503);
+      return connect({ url: new URL(hub, origin).href, headers, timeoutMs: defaults.handshakeTimeoutMs });
+    }
+    const target = send(event);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new AppError('Bff.BackendUnavailable', 503)), defaults.handshakeTimeoutMs)));
+    timeout.catch(() => undefined);
+    // Never follow a redirect: the handshake carries the BFF secret and the session cookies.
+    const fetched = target.fetch(new URL(hub, target.origin), { headers, redirect: 'manual' });
+    let answer: Response;
+    try {
+      answer = await Promise.race([fetched, timeout]);
+    } catch (error) {
+      void fetched.then((late) => discardSocket((late as Response & { webSocket?: WorkersHubSocketSource | null }).webSocket)).catch(() => undefined);
+      if (error instanceof AppError) throw error;
+      return { status: 0 };
+    } finally {
+      clearTimeout(timer);
+    }
+    const socket = (answer as Response & { webSocket?: WorkersHubSocketSource | null }).webSocket;
+    if (answer.status !== 101 || !socket) {
+      discardSocket(socket);
+      await answer.body?.cancel().catch(() => undefined);
+      return { status: answer.status === 101 ? 502 : answer.status };
+    }
+    return { status: 101 as const, socket: workersHubSocket(socket) };
+  }
+
+  return async (event) => {
+    const locals = event.locals as TraceLocals;
+    const traceId = visibleTraceId(locals.trace) ?? 'unknown';
+    const request = event.request;
+    if (request.method !== 'GET') return errorResponse(new AppError('Bff.RouteRejected', 404), event);
+    let settings;
+    try {
+      settings = bff.config(event);
+    } catch (failure) {
+      if (!(failure instanceof BffConfigurationError)) throw failure;
+      return errorResponse(new AppError(failure.code, failure.status), event);
+    }
+    // A GET outside SvelteKit's form check: Origin, when the browser sends one, and Sec-Fetch-Site guard it.
+    const origin = request.headers.get('origin');
+    if ((origin !== null && origin !== settings.publicOrigin) || request.headers.get('Sec-Fetch-Site') === 'cross-site') return errorResponse(new AppError('Bff.CsrfRejected', 403), event);
+    if (!connect && typeof (globalThis as { WebSocketPair?: unknown }).WebSocketPair !== 'function') {
+      console.error(`[trace ${traceId}] Invalid configuration: the notification stream on Node needs stream.connect (nodeHubConnector from /node-server)`);
+      return errorResponse(new AppError('Bff.InvalidConfiguration', 503), event);
+    }
+    if (connect && settings.backend.kind !== 'origin') {
+      console.error(`[trace ${traceId}] Invalid configuration: the notification stream connector needs a backend origin`);
+      return errorResponse(new AppError('Bff.InvalidConfiguration', 503), event);
+    }
+    // No context cookie: no context work at all, and nothing to watch.
+    const browserId = settings.store ? event.cookies.get(settings.store.contextCookie) : undefined;
+    if (!browserId || !browserIdPattern.test(browserId)) return verdictStream('denied', traceId);
+    const release = limiter.reserve(browserId, event.getClientAddress());
+    if (!release) return verdictStream('retry', traceId);
+    const started = Date.now();
+    let client: ReturnType<typeof hubClient> | undefined;
+    try {
+      // The context is held only for the checks and a renewal, never for the stream: the per-browser queue would block
+      // every other request of the browser behind it.
+      const admitted = await layer.withContext(event, async (context) => {
+        const facts = strategy.inspect(event, context);
+        if (facts.accessExpiresAt === null && !facts.refreshable) throw new AppError('Bff.SignInRequired', 401);
+        const scope = await scopeOf(event, context);
+        // Renew before the first byte: no refresh happens inside a stream.
+        if (facts.refreshable && (facts.accessExpiresAt === null || facts.accessExpiresAt - Date.now() < defaults.minAccessMs)) await session.renew!(event, context);
+        const accessExpiresAt = strategy.inspect(event, context).accessExpiresAt;
+        if (accessExpiresAt === null || accessExpiresAt <= Date.now()) throw new AppError('Bff.SessionExpired', 401);
+        const cookie = new Headers(strategy.requestHeaders(event, context, hub)).get('cookie');
+        if (!cookie) throw new AppError('Bff.SignInRequired', 401);
+        return { scope, cookie, accessExpiresAt };
+      });
+      const headers: Record<string, string> = { Upgrade: 'websocket', Origin: settings.publicOrigin, Cookie: admitted.cookie };
+      headers[names.clientIp] = event.getClientAddress();
+      headers[names.bffSecret] = settings.bffSecret;
+      if (locals.trace) headers[names.traceparent] = childTraceparent(locals.trace);
+      if (settings.traceSecret) headers[names.traceSecret] = settings.traceSecret;
+      const agent = forwardedUserAgent(request.headers);
+      if (agent !== undefined) headers['User-Agent'] = agent;
+
+      const opened = await open(event, headers, settings.backend.kind === 'origin' ? settings.backend.origin : undefined);
+      if (!('socket' in opened)) {
+        release();
+        // A refused handshake: 401 after a revocation, 403 or 404 for a hub the person may not open.
+        const outcome = opened.status === 401 || opened.status === 403 || opened.status === 404 ? 'denied' : 'retry';
+        log(traceId, `refused upstream=${opened.status} outcome=${outcome}`);
+        return verdictStream(outcome, traceId);
+      }
+
+      let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+      const pending: string[] = [];
+      const write = (text: string) => {
+        if (controller) controller.enqueue(encoder.encode(text));
+        else pending.push(text);
+      };
+      let finished = false;
+      let requested: Exclude<HubOutcome, 'watching'> | undefined;
+      let timer: ReturnType<typeof setInterval> | undefined;
+      const requestEnd = (outcome: Exclude<HubOutcome, 'watching'>) => {
+        requested ??= outcome;
+      };
+      const finish = (outcome: Exclude<HubOutcome, 'watching'> | 'browser', why: string) => {
+        if (finished) return;
+        finished = true;
+        clearInterval(timer);
+        client?.close();
+        release();
+        const ends = registry.get(browserId);
+        ends?.delete(requestEnd);
+        if (ends?.size === 0) registry.delete(browserId);
+        if (outcome !== 'browser' && controller) {
+          try {
+            if (outcome === 'denied') controller.enqueue(encoder.encode('event: denied\ndata: {}\n\n'));
+            controller.close();
+          } catch {
+            // The browser already went away.
+          }
+        }
+        log(traceId, `closed cause=${why} durationMs=${Date.now() - started}`);
+      };
+      client = hubClient(opened.socket, {
+        messageBytes: defaults.messageBytes,
+        inbox: () => write('event: inbox\ndata: {}\n\n'),
+        ended: () => requestEnd('retry'),
+      });
+      const outcome = await client.watch(admitted.scope, defaults.handshakeTimeoutMs);
+      if (outcome !== 'watching') {
+        client.close();
+        release();
+        log(traceId, `refused watch outcome=${outcome}`);
+        return verdictStream(outcome, traceId);
+      }
+
+      // Ends 30 s before the access credential, less 0 to 30 s of jitter, within 30 s and 5 minutes.
+      const now = Date.now();
+      const lifetime = Math.min(defaults.maxLifetimeMs, Math.max(defaults.minLifetimeMs, admitted.accessExpiresAt - now - 30_000 - Math.floor(Math.random() * 30_000)));
+      const endAt = now + lifetime;
+      let heartbeatAt = now + defaults.heartbeatMs;
+      let pingAt = now + defaults.pingMs;
+      let ends = registry.get(browserId);
+      if (!ends) registry.set(browserId, (ends = new Set()));
+      ends.add(requestEnd);
+      // A sign-out between the context work and this moment found nothing to end yet.
+      const last = endedAt.get(browserId);
+      if (last !== undefined && last.at >= started) requestEnd(last.outcome);
+      log(traceId, 'opened');
+
+      const body = new ReadableStream<Uint8Array>({
+        start(stream) {
+          controller = stream;
+          stream.enqueue(encoder.encode(`retry: ${retryDelay()}\n\n`));
+          for (const text of pending.splice(0)) stream.enqueue(encoder.encode(text));
+          // One timer in the stream's own request: ends asked for elsewhere, the lifetime, the heartbeat and the pings.
+          timer = setInterval(() => {
+            const at = Date.now();
+            if (requested !== undefined) return finish(requested, requested === 'denied' ? 'signOut' : 'upstream');
+            if (at >= endAt) return finish('retry', 'expiry');
+            if (at - client!.lastSeen() >= defaults.idleMs) return finish('retry', 'idle');
+            if (at >= pingAt) {
+              pingAt = at + defaults.pingMs;
+              client!.ping();
+            }
+            if (at >= heartbeatAt) {
+              heartbeatAt = at + defaults.heartbeatMs;
+              write(':\n\n');
+            }
+          }, 1_000);
+        },
+        cancel() {
+          finish('browser', 'browser');
+        },
+      });
+      return new Response(body, { status: 200, headers: { ...streamHeaders, 'X-Trace-Id': traceId } });
+    } catch (error) {
+      client?.close();
+      release();
+      if (!(error instanceof AppError)) console.error(`[trace ${traceId}] Notification stream failed: ${error instanceof Error ? error.name : 'unknown'}`);
+      if (error instanceof AppError && error.status === 503 && error.code === 'Bff.InvalidConfiguration') return errorResponse(error, event);
+      return verdictStream(outcomeOf(error), traceId);
+    }
+  };
+}
+
+function discardSocket(socket: WorkersHubSocketSource | null | undefined) {
+  if (!socket) return;
+  try {
+    socket.accept();
+    socket.close(1001, 'Bff.ConnectionEnded');
+  } catch {
+    // Already closed.
+  }
 }
