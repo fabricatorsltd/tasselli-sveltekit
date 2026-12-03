@@ -230,11 +230,11 @@ test.runIf(serves && channel)('a notification published to the person reaches th
   await stream.cancel();
 });
 
-test.runIf(serves)('the hub stays open past its client timeout on the stream\'s pings, and Watch of a scope with no reader answers denied', async () => {
+test.runIf(serves)('an open stream sends its heartbeat and stays open until its own end, and Watch of a scope with no reader answers denied', async () => {
   const b = await person();
   const stream = reader(await b.stream());
-  // The host's notification hub drops a client that sends nothing for 20 seconds (SignalR's default is 30): the stream
-  // pings every 15. Its own end comes 30 seconds in, the floor of its lifetime under the host's one-minute access.
+  // Its own end comes 30 seconds in, the floor of its lifetime under the host's one-minute access. This does not prove
+  // the pings: a run with them off passed too.
   await new Promise((resolve) => setTimeout(resolve, 27_000));
   assert.ok(!stream.seen.ended, stream.seen.text);
   assert.match(stream.seen.text, /^retry: \d+\n\n:\n\n/, 'the heartbeat comment after 25 seconds');

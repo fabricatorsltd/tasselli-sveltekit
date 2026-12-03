@@ -215,8 +215,10 @@ The host also maps `MapTasselliNotificationHub` and runs the notification dispat
 names no address), and `contract/notification-stream.contract.test.ts` runs `notifications.stream` with
 `nodeHubConnector` against it, as a person of its own: a notification published through a test route reaches the
 open stream as `event: inbox` (only when the host's hub registers a realtime channel; the host reports it at
-`/contract/test/notifications/realtime`), the stream outlives the hub's client timeout (20 seconds on this host) on its pings,
-`Watch` of a scope without a reader answers `event: denied`, a sign-out through the BFF ends the stream as denied, and
+`/contract/test/notifications/realtime`), an open stream sends its heartbeat and stays open until its own end (whether its pings keep the hub past its client timeout is INFERRED: a run with the pings off passed as well),
+`Watch` of a scope without a reader answers `event: denied`, the UI feed with `eventSourceLive` (over a minimal EventSource
+that reads the stream handler's answer, since Node has none) reads the count again after a dispatched notice, a
+sign-out through the BFF ends the stream as denied, and
 a staff invalidation on the host ends it at once with a retry, after which the reconnect is denied. The same stream
 runs once more on Workers: `contract/stream-worker.mjs`, bundled from the Kit's sources and run in workerd
 (Miniflare), opens the host's hub with an `Upgrade` fetch through the send port.

@@ -5,7 +5,6 @@
 using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.RateLimiting;
-using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Tasselli.Application.Localization;
 using Tasselli.Application.Mailing;
@@ -59,8 +58,6 @@ internal static class ContractNotifications
         // The notification hub and the dispatcher that sends its realtime notices (the stream cases). Mail is never
         // sent: the recipient directory names no address, and the outbox only satisfies the dispatcher's start check.
         services.AddTasselliNotificationHub();
-        // Shorter than SignalR's 30 seconds, so the stream case sees the BFF's pings keep a connection past it.
-        services.Configure<HubOptions<TasselliNotificationHub>>(options => options.ClientTimeoutInterval = TimeSpan.FromSeconds(20));
         services.TryAddSingleton<IMailOutbox, ContractNoMailOutbox>();
         services.TryAddSingleton<IInboxRecipientDirectory, ContractRecipients>();
         services.AddTasselliNotificationDispatcher<ContractContext>();
