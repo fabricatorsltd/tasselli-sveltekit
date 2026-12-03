@@ -105,7 +105,7 @@ breaking minor release carries a migration note.
   every link again in the browser and renders server text as text. The settings show the scope selector, each type by
   channel with mandatory types locked and explained, and the digest switch, hour and weekday with the time zone the
   product passes (`timeZone`, default `UTC`). New catalog keys `kit.notifications.*` (en and it) and the icon name
-  `bell`. See [Show the notification inbox](docs/content/notifications-ui.md).
+  `bell` in `UiIconName` (a product resolver typed as a map over every name needs a `bell` entry). See [Show the notification inbox](docs/content/notifications-ui.md).
 
 ## 0.3.3 (2026-12-02)
 
