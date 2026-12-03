@@ -2,8 +2,8 @@
 
 A product's ASP.NET Core SignalR hub, mapped with Tasselli's `MapTasselliRealtime`, reaches the browser through a
 same-origin path of the BFF: `wss://app.example/realtime/<hub>`. The browser keeps the official `@microsoft/signalr`
-client and never learns the backend origin or holds a backend credential. The BFF checks the upgrade, refreshes the
-session when it runs low, opens the hub handshake itself with the sealed Tasselli session cookies (as every other
+client and never learns the backend origin or holds a backend credential. The prepare request refreshes the session
+when it runs low; the BFF then checks the upgrade, opens the hub handshake itself with the sealed Tasselli session cookies (as every other
 backend call does), and relays the connection until either side closes, the session expires or the person signs out.
 
 WebSockets only, without negotiate (`skipNegotiation`): one request per connection, so no sticky routing is needed for
@@ -116,8 +116,10 @@ upgrades under `vite dev` is planned for a later release.
 adapter-cloudflare has no custom entry, so the handle relays: it fetches the hub with `Upgrade: websocket` through the
 BFF's send port (the backend origin, or the service binding of `backendBinding`), accepts the upstream socket, pairs
 it with a new socket for the browser and answers its own 101 with an allowlist of headers. The relay works on
-messages: a message above `limits.messageBytes` closes both sides with 1009, an expiry with 1001, a sign-out with 1008
-and the reason `Bff.SignedOut`.
+messages: a message above `limits.messageBytes` closes both sides with 1009, a binary frame from the browser with 1003
+(the hub speaks SignalR's JSON protocol), an expiry with 1001, a sign-out with 1008 and the reason `Bff.SignedOut`, and
+a sign-in on the same browser with 1008 and `Bff.SessionChanged`. The handshake never follows a redirect: it carries
+the BFF secret and the session cookies, so a 3xx answers 502.
 
 Required in the Worker's Wrangler configuration and on the zone:
 
@@ -145,7 +147,7 @@ upgrades through a VPC binding, and whether Cloudflare bills a relaying Worker's
 | --- | --- | --- |
 | `hubs` | required | `{ name, path }`: `<prefix>/<name>` relays to the backend hub path, exact match |
 | `prefix` | `/realtime` | The public path prefix |
-| `minAccessMs` | 90 000 | The gate and prepare refresh first when the access credential has less than this left |
+| `minAccessMs` | 90 000 | Prepare refreshes when the access credential has less than this left; the gate never refreshes |
 | `maxLifetimeMs` | 15 minutes | The longest a connection lives when the access expiry is unknown (a login without "remember me") |
 | `closeGraceMs` | 5 000 | The BFF ends the connection this long after the access credential expires; the hub's own expiry close comes first |
 | `handshakeTimeoutMs` | 10 000 | The upstream handshake must answer within this |
@@ -172,14 +174,14 @@ In this order; each refusal is a JSON error answer with the request's trace id a
 | `Origin` equals the public origin, `Sec-Fetch-Site` is not `cross-site` | 403 `Bff.CsrfRejected` |
 | A context cookie (before any context is read) | 401 `Bff.SignInRequired` |
 | The caps per browser, client address and process | 429 `Bff.RateLimited` with `Retry-After: 10` |
-| A signed-in session; a refresh when below `minAccessMs` | 401 `Bff.SignInRequired`, or 401 `Bff.SessionExpired` when the refresh was refused |
+| A signed-in session | 401 `Bff.SignInRequired` |
+| An access credential that has not lapsed (the gate never refreshes: its answer cannot carry the context cookie, and a grant it could not store would be lost after the backend spent the refresh token) | 401 `Bff.RefreshRequired`: run prepare, then connect again (the helper's reconnect does) |
 | A version race or a refresh conflict with another tab | 409 `Bff.ContextConflict` or `Authentication.RefreshConflict` with `Retry-After: 1`: retryable, the session stays |
 | The hub's handshake answer | 401 `Bff.SessionExpired`, 403 `Bff.Forbidden`, 404 `Bff.RouteRejected`, 502 `Bff.InvalidBackendResponse`, 503 `Bff.BackendUnavailable` (no answer) |
 
 The context opens in the read-only mode (`withContext(event, action, { cookieless: true })`): an upgrade answer never
 carries cookies, so anything that would change the context cookie (a rotation, a browser-session flag change, a
-record not stored before) answers 401 `Bff.SignInRequired` and nothing is written. A refresh keeps the context id and
-is stored. The context is released before any socket work, so the browser's other requests never wait behind an open
+record not stored before) answers 401 `Bff.SignInRequired` and nothing is written. The context is released before any socket work, so the browser's other requests never wait behind an open
 connection.
 
 The upstream handshake is built from scratch: `Upgrade`, the session cookies for the hub path, `Origin` set to the
@@ -192,8 +194,10 @@ extension, else 502.
 
 ## Sign-out, expiry and revocation
 
-- A sign-out, revoke-all, expiry, finished security reset or sign-in through this BFF ends that browser's
-  connections in this process or isolate.
+- A sign-out, revoke-all, expiry or finished security reset through this BFF ends that browser's connections in this
+  process or isolate (log cause `signOut`; on Workers close 1008 `Bff.SignedOut`, which stops the helper). A sign-in on
+  the same browser ends them too (cause `signIn`; on Workers 1008 `Bff.SessionChanged`), and the helper reconnects
+  under the new session. On Node both are a dropped socket (1006): the helper's verified prepare decides.
 - Tasselli 0.32.0 closes a revoked session's hub connections from its own revocation paths (another device, staff,
   a password or factor change), on every backend instance through the product's session-end channel. That close
   reaches the browser through either relay.
@@ -203,7 +207,7 @@ SignalR's automatic reconnect runs after any close, so the client helper decides
 
 - it runs prepare before every connect and reconnect, one tab at a time (`navigator.locks`), and retries a 409 at
   most twice after a short random wait;
-- a 401 from prepare, a 1008 close with `Bff.SignedOut`, or a close that names `Authentication.SessionRevoked` stops
+- a 401 from prepare, a 1008 close with `Bff.SignedOut` (not `Bff.SessionChanged`), or a close that names `Authentication.SessionRevoked` stops
   the connection (without waiting for `stop()`, which waits for a pending retry) and calls `onSignedOut`;
 - after any other close it did not start, the next prepare sends `{ verify: true }`, which proves the session on the
   backend: a session revoked there answers 401 even while its access cookie has time left, instead of every
@@ -241,7 +245,7 @@ null for a login without "remember me"). With `{ verify: true }` it proves the s
 ## Logs
 
 One line when a connection opens and one when it closes, with the trace id, the hub, the duration, the bytes each way
-and the end cause (`expiry`, `signOut`, `idle`, `limit`, `upstream`, `browser`, `shutdown`). Never the context id,
+and the end cause (`expiry`, `signOut`, `signIn`, `idle`, `limit`, `upstream`, `browser`, `shutdown`). Never the context id,
 cookies, client address or user agent.
 
 ## Test it

@@ -119,8 +119,8 @@ The Kit tests the realtime relay at three levels, which a product can mirror:
   upgrade headers, the context cookie, and on `platform.req` under `realtimeSinkKey` a stand-in sink
   (`{ version: realtimeSinkVersion, kind: 'upgrade', connect(admission) }`) that records the admission (the upstream
   URL and headers, `closeAt`) and answers the upstream status. `fakeSend` and `memoryContextStore` serve the session
-  as for any other call; `createRealtimeLimiter` and `realtimeDefaults` test the caps without sockets;
-- the Workers relay in workerd: `relayWorkersSockets` with real `WebSocketPair` sockets, and the handle against a
+  as for any other call, and `realtimeDefaults` names the decided caps;
+- the Workers relay in workerd: the handle with real `WebSocketPair` sockets, against a
   send port whose `fetch` answers a 101 with a `webSocket` (`realtime.workers.test.ts` in the Kit);
 - the Node wrapper as a product runs it: the built app started with `node server.js` in a child process, raw sockets
   on both sides, a stand-in hub over TLS (`fixtures/node-app/realtime-smoke.mjs`), and the Workers build in Miniflare

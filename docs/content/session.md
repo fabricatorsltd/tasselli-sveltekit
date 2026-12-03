@@ -184,8 +184,8 @@ request's cookies, as the [realtime gate](realtime.md#what-the-gate-checks) does
 The context is still stored when it changed under the same id with the same cookie (a refresh), but anything that would
 need the context cookie to change (a rotation, a discarded record, a change of the browser-session flag, a record not
 stored before, a CSRF token for a browser without a cookie) answers 401 `Bff.SignInRequired` before anything is
-sealed or written, at the end of the action and through `checkpoint` alike. A refresh refused that way does not end
-the session: the stored session stays, with its checkpointed request id, for the next request to send again.
+sealed or written, at the end of the action and through `checkpoint` alike. Do not refresh in this mode: the backend
+spends the refresh token before the refused write, so the new grant would be lost. The realtime gate never does.
 
 ## The realtime prepare request
 
