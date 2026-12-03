@@ -1,12 +1,22 @@
 // The notification inbox through the Kit's BFF (createNotifications), against a Tasselli 0.32 host that maps
 // MapTasselliNotifications and seeds one person's inbox (contract/tasselli-host/Notifications.cs). Runs only when
 // scripts/contract.mjs built the host with the notification package (CONTRACT_NOTIFICATIONS).
+import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, assert, test } from 'vitest';
 import { createBff } from '@tasselli/sveltekit-bff';
 import { ceremonyTable } from '@tasselli/sveltekit-bff/ceremonies';
 import { defineBffConfig } from '@tasselli/sveltekit-bff/config';
 import { createNotifications, notificationRoutes, type NotificationsOptions } from '@tasselli/sveltekit-bff/notifications';
+import { createUnsubscribeWorker } from '@tasselli/sveltekit-bff/unsubscribe-worker';
 import { memoryContextStore, requestEvent } from '@tasselli/sveltekit-bff/testing';
 import { createNotificationFeed, type NotificationClient } from '@tasselli/sveltekit-ui/notifications';
 
@@ -45,7 +55,7 @@ afterEach((context) => {
 
 // One browser: the BFF with the inbox routes, its context cookie and synchronizer token. The scope comes from the
 // browser's `scope` query value when the product's list admits it, else the product's default.
-function browser(options: Partial<NotificationsOptions<null>> = {}) {
+function browser(options: Partial<NotificationsOptions<null>> = {}, as = login) {
   const exchanges: string[] = [];
   exchanged = exchanges;
   const bff = createBff<null>({
@@ -89,7 +99,7 @@ function browser(options: Partial<NotificationsOptions<null>> = {}) {
       method: 'POST',
       path: '/login/password',
       headers: { origin: publicOrigin, 'content-type': 'application/json', 'x-app-csrf': csrf!, 'x-app-request-id': requestId() },
-      body: JSON.stringify({ login, password }),
+      body: JSON.stringify({ login: as, password }),
     });
     const body = await response.json();
     assert.equal(response.status, 200, JSON.stringify(body));
@@ -298,7 +308,163 @@ test.runIf(serves)('the UI feed reads the count and the list of a scope, marks a
 // a fake hub connection; the relay itself runs against a real hub in kit.contract.test.ts.
 test.skip('signalrLive against the notification hub through the relay (pending: not written)', () => undefined);
 
-// NT 9.6 and 12: the one-click unsubscribe from a received mail, through startNodeServer and the unsubscribe Worker on
-// built servers, needs Tasselli's MapTasselliNotificationUnsubscribe (N6), which is not built yet. The forwarders are
-// covered by the unit tests and the fixture smoke tests against stand-in backends until then.
-test.skip('one-click unsubscribe from a received mail through the built forwarders (pending: Tasselli N6 is not built)', () => undefined);
+// NT 9.6 and 12: the one-click unsubscribe from a received mail. The host's dispatcher mails a person of its own into an
+// in-memory outbox; the List-Unsubscribe URL of that mail is posted, as a mailbox provider posts it (a form, no Origin,
+// no cookie), through the Node pre-handler of startNodeServer and through the unsubscribe Worker. The pre-handler runs
+// in a child process on a stand-in adapter-node build, reaching the host through a TLS front, since the forwarders
+// need an https backend; the Worker runs in this process with a stand-in binding to the host. The built app servers
+// and SvelteKit's refusal of the same post are covered by the fixtures' unsubscribe smoke tests.
+const mailLogin = 'mail@contract.test';
+const tokenUrl = /^https:\/\/app\.contract\.test\/notifications\/unsubscribe\/(u1\.[A-Za-z0-9_-]{35}\.[A-Za-z0-9_-]{43})$/;
+type Mail = { model: unknown; listUnsubscribe: string | null; oneClick: boolean };
+
+// The host's synthetic address of the mail person (ContractNotifications.Address): its user id without hyphens.
+const mailAddress = '9f2b4d6e3a5c4e7b8d1f5b7d9e1a3c4f@mail.contract.test';
+
+async function mails(): Promise<Mail[]> {
+  return (await (await fetch(`${backend}/contract/test/notifications/mail?to=${encodeURIComponent(mailAddress)}`)).json()) as Mail[];
+}
+
+async function waitForMail(count: number) {
+  const end = Date.now() + 20_000;
+  for (;;) {
+    const list = await mails();
+    if (list.length >= count) return list;
+    if (Date.now() > end) assert.fail(`the dispatcher mailed ${list.length} of ${count} mails`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+async function publishMail(kind: 'notice' | 'mandatory') {
+  const response = await fetch(`${backend}/contract/test/notifications/mail/${mailLogin}/${kind}`, { method: 'POST' });
+  assert.equal(response.status, 204);
+}
+
+// startNodeServer with the unsubscribe forwarder on a stand-in adapter-node build, in a child process.
+async function nodeForwarder() {
+  const directory = mkdtempSync(join(tmpdir(), 'contract-unsubscribe-'));
+  const [keyFile, certFile] = [join(directory, 'key.pem'), join(directory, 'cert.pem')];
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', keyFile, '-out', certFile, '-days', '1', '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1'], { stdio: 'ignore' });
+  // The TLS front: every request passes to the host as it came.
+  const front = createHttpsServer({ key: readFileSync(keyFile), cert: readFileSync(certFile) }, (req, res) => {
+    const upstream = httpRequest(new URL(req.url!, backend), { method: req.method, headers: req.headers }, (answer) => {
+      res.writeHead(answer.statusCode!, answer.headers);
+      answer.pipe(res);
+    });
+    upstream.on('error', () => res.destroy());
+    req.pipe(upstream);
+  });
+  front.listen(0, '127.0.0.1');
+  await once(front, 'listening');
+  writeFileSync(join(directory, 'package.json'), '{"type":"module"}');
+  writeFileSync(
+    join(directory, 'index.js'),
+    `import { createServer } from 'node:http';
+export const server = createServer((req, res) => res.writeHead(403).end('Cross-site POST form submissions are forbidden'));
+server.listen(0, '127.0.0.1', () => console.log('Listening on ' + server.address().port));
+`,
+  );
+  writeFileSync(join(directory, 'handler.js'), 'export const handler = (req, res) => res.writeHead(404).end();\n');
+  const module = (name: string) => JSON.stringify(pathToFileURL(join(import.meta.dirname, '..', 'packages', 'tasselli-sveltekit-bff', 'dist', `${name}.js`)).href);
+  const script = join(directory, 'server.mjs');
+  writeFileSync(
+    script,
+    `import { readFileSync } from 'node:fs';
+import { defineBffConfig } from ${module('config')};
+import { startNodeServer } from ${module('node-server')};
+const config = defineBffConfig(() => ({ publicOrigin: ${JSON.stringify(publicOrigin)}, backendOrigin: ${JSON.stringify(`https://127.0.0.1:${(front.address() as AddressInfo).port}`)}, bffSecret: ${JSON.stringify(bffSecret)}, locales: ['en'], baseLocale: 'en' }));
+await startNodeServer({ build: ${JSON.stringify(directory)}, unsubscribe: { config, tls: { ca: readFileSync(${JSON.stringify(certFile)}) } }, realtime: false });
+console.log('READY');
+`,
+  );
+  const child = spawn(process.execPath, [script], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = '';
+  child.stdout!.on('data', (chunk) => (output += chunk));
+  child.stderr!.on('data', (chunk) => (output += chunk));
+  const port = await new Promise<number>((resolve, reject) => {
+    const timer = setInterval(() => {
+      const found = /Listening on (\d+)/.exec(output)?.[1];
+      if (found && output.includes('READY')) {
+        clearInterval(timer);
+        resolve(Number(found));
+      }
+    }, 20);
+    child.once('exit', (code) => {
+      clearInterval(timer);
+      reject(new Error(`the forwarder exited ${code}: ${output}`));
+    });
+  });
+  const send = (path: string, method: 'GET' | 'POST') =>
+    new Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: string }>((resolve, reject) => {
+      const request = httpRequest({ host: '127.0.0.1', port, path, method, headers: { host: 'app.contract.test', ...(method === 'POST' ? { 'content-type': 'application/x-www-form-urlencoded' } : {}) } }, (response) => {
+        let body = '';
+        response.on('data', (chunk) => (body += chunk));
+        response.on('end', () => resolve({ status: response.statusCode!, headers: response.headers, body }));
+      });
+      request.on('error', reject);
+      request.end(method === 'POST' ? 'List-Unsubscribe=One-Click' : undefined);
+    });
+  const stop = () => {
+    child.kill('SIGKILL');
+    front.close();
+  };
+  return { send, stop, output: () => output };
+}
+
+test.runIf(serves)('one-click unsubscribe from a received mail through the Node pre-handler and the unsubscribe Worker; GET and a replayed old link change nothing, and mandatory mail has no link', async () => {
+  const b = browser({}, mailLogin);
+  await b.signIn();
+  exchanged = b.exchanges;
+  const mailSetting = async () => (await b.read('preferences', '/notifications/preferences')).body.types.find((type: { type: string }) => type.type === 'contract.inbox.notice').channels.mail;
+  assert.equal(await mailSetting(), 'immediate');
+
+  await publishMail('notice');
+  await publishMail('mandatory');
+  const first = await waitForMail(2);
+  const linked = first.filter((mail) => mail.listUnsubscribe !== null);
+  const plain = first.filter((mail) => mail.listUnsubscribe === null);
+  assert.equal(linked.length, 1, JSON.stringify(first));
+  assert.equal(plain.length, 1, 'mandatory mail carries no List-Unsubscribe');
+  assert.include(JSON.stringify(plain[0]!.model), 'Security');
+  assert.equal(plain[0]!.oneClick, false);
+  assert.equal(linked[0]!.oneClick, true, 'List-Unsubscribe-Post: List-Unsubscribe=One-Click');
+  const url = tokenUrl.exec(linked[0]!.listUnsubscribe!);
+  assert.ok(url, linked[0]!.listUnsubscribe!);
+  const path = new URL(linked[0]!.listUnsubscribe!).pathname;
+
+  const node = await nodeForwarder();
+  try {
+    // A GET (a scanner, a person opening the link) changes nothing and goes to the preferences page.
+    const scanner = await node.send(path, 'GET');
+    assert.deepEqual([scanner.status, scanner.headers.location, scanner.headers['cache-control'], scanner.headers['referrer-policy'], scanner.headers['x-robots-tag']], [303, '/settings/notifications', 'no-store', 'no-referrer', 'noindex']);
+    assert.equal(await mailSetting(), 'immediate', 'a GET changes nothing');
+
+    const posted = await node.send(path, 'POST');
+    assert.deepEqual([posted.status, posted.body], [200, '']);
+    assert.equal(await mailSetting(), 'off', 'the one-click post switched the mail of the type off');
+
+    // Mail turned back on later: the old link, issued before that choice, cannot undo it.
+    assert.equal((await b.write('setPreference', '/notifications/preferences/contract.inbox.notice', { channel: 'mail', setting: 'immediate' }, { params: { type: 'contract.inbox.notice' } })).status, 204);
+    const replay = await node.send(path, 'POST');
+    assert.deepEqual([replay.status, replay.body], [200, '']);
+    assert.equal(await mailSetting(), 'immediate', 'a replayed old link is ignored');
+    assert.notInclude(node.output(), url[1]!.slice(3, 30), 'the forwarder never logs the token');
+  } finally {
+    node.stop();
+  }
+
+  // A new mail, issued after the choice (the issue time has one-second precision), through the unsubscribe Worker.
+  await new Promise((resolve) => setTimeout(resolve, 1_100));
+  await publishMail('notice');
+  const second = (await waitForMail(3)).filter((mail) => mail.listUnsubscribe !== null && mail.listUnsubscribe !== linked[0]!.listUnsubscribe);
+  assert.equal(second.length, 1);
+  const workerConfig = defineBffConfig(() => ({ publicOrigin, backendBinding: 'BACKEND', backendOrigin: 'https://api.contract.test', bffSecret, locales: ['en'], baseLocale: 'en' }));
+  const env = { BACKEND: { fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(new URL(new URL(input instanceof Request ? input.url : input).pathname, backend), init) } };
+  const worker = createUnsubscribeWorker({ config: workerConfig });
+  const answer = await worker.fetch(
+    new Request(second[0]!.listUnsubscribe!, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'cf-connecting-ip': '198.51.100.7', cookie: '__Host-app-context=abc' }, body: 'List-Unsubscribe=One-Click' }),
+    env,
+  );
+  assert.deepEqual([answer.status, await answer.text(), answer.headers.get('referrer-policy')], [200, '', 'no-referrer']);
+  assert.equal(await mailSetting(), 'off', 'the Worker forwarded the one-click post');
+});

@@ -45,6 +45,7 @@ var raiseSubject = new AuthenticationSubject(ContractDefaults.Authority, Contrac
 var keepSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.KeepUserId);
 var inboxSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.InboxUserId);
 var streamSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.StreamUserId);
+var mailSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.MailUserId);
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
@@ -70,6 +71,7 @@ services.AddSingleton<IAuthenticationAccountResolver>(
         [ContractDefaults.KeepLogin] = keepSubject,
         [ContractDefaults.InboxLogin] = inboxSubject,
         [ContractDefaults.StreamLogin] = streamSubject,
+        [ContractDefaults.MailLogin] = mailSubject,
     })
 );
 services.AddSingleton<ContractProfiles>();
@@ -114,7 +116,7 @@ services.AddAuthorization();
 ContractRealtime.AddServices(services);
 #endif
 #if TASSELLI_NOTIFICATIONS
-ContractNotifications.AddServices(services);
+ContractNotifications.AddServices(services, publicOrigin);
 #endif
 // The user agent a login sends is recorded, so the session list shows the browser the BFF forwards.
 services.AddTasselliSessionHttp(options =>
@@ -199,6 +201,9 @@ await using (AsyncServiceScope scope = app.Services.CreateAsyncScope())
     await scope
         .ServiceProvider.GetRequiredService<PasswordCredentialService>()
         .SetPasswordAsync(streamSubject, password, "contract:seed", FactorChangeSessionEffect.Preserve);
+    await scope
+        .ServiceProvider.GetRequiredService<PasswordCredentialService>()
+        .SetPasswordAsync(mailSubject, password, "contract:seed", FactorChangeSessionEffect.Preserve);
 #if TASSELLI_NOTIFICATIONS
     await ContractNotifications.SeedAsync(scope.ServiceProvider, inboxSubject);
 #endif
@@ -321,6 +326,10 @@ ContractNotifications.Map(app);
 ContractNotifications.MapStream(app, new Dictionary<string, AuthenticationSubject>(StringComparer.OrdinalIgnoreCase)
 {
     [ContractDefaults.StreamLogin] = streamSubject,
+});
+ContractNotifications.MapUnsubscribe(app, new Dictionary<string, AuthenticationSubject>(StringComparer.OrdinalIgnoreCase)
+{
+    [ContractDefaults.MailLogin] = mailSubject,
 });
 #endif
 
@@ -616,6 +625,11 @@ internal static class ContractDefaults
     // sessions are invalidated there, so the other cases keep theirs.
     public const string StreamLogin = "stream@contract.test";
     public static readonly Guid StreamUserId = Guid.Parse("6e1a3c5b-8d2f-4e7a-b9c1-3d5f7a9b1c2e");
+
+    // A person of the one-click unsubscribe cases only (Tasselli 0.32 and later): mail is sent to it and its mail
+    // setting is switched off from the mail's link, so the other cases keep theirs.
+    public const string MailLogin = "mail@contract.test";
+    public static readonly Guid MailUserId = Guid.Parse("9f2b4d6e-3a5c-4e7b-8d1f-5b7d9e1a3c4f");
 }
 
 internal sealed record ClockShift(int AdvanceSeconds);
