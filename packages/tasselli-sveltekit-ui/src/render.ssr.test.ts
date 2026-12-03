@@ -13,12 +13,16 @@ import EmailConfirmation from './EmailConfirmation.svelte';
 import EmailConfirmationCode from './EmailConfirmationCode.svelte';
 import Field from './Field.svelte';
 import LinkPassword from './LinkPassword.svelte';
+import NotificationBell from './NotificationBell.svelte';
+import NotificationInbox from './NotificationInbox.svelte';
+import NotificationPreferences from './NotificationPreferences.svelte';
 import Notice from './Notice.svelte';
 import SecurityPanel from './SecurityPanel.svelte';
 import Select from './Select.svelte';
 import StepUpDialog from './StepUpDialog.svelte';
 import Toast from './Toast.svelte';
 import UiProvider from './UiProvider.svelte';
+import { createNotificationFeed } from './notifications.js';
 import { createToaster } from './toast.js';
 
 const text = (value: string) => createRawSnippet(() => ({ render: () => `<p>${value}</p>` }));
@@ -163,5 +167,21 @@ describe('server rendering', () => {
     const spent = render(EmailConfirmationCode, { props: { page, form: { step: 'code', error: { code: 'Authentication.EmailConfirmationExpired', status: 400 } } } }).body;
     expect(spent).toMatch(/<h2[^>]*tabindex="-1"[^>]*autofocus/);
     expect(spent).not.toContain('name="code"');
+  });
+
+  it('renders the notification bell, inbox and settings on the server without reading anything', () => {
+    const reads: string[] = [];
+    const client = { get: async <T>(path: string) => (reads.push(path), undefined as T), operation: async () => undefined };
+    const feed = createNotificationFeed(client);
+    const bell = render(NotificationBell, { props: { feed } }).body;
+    expect(bell).toContain('aria-label="Notifications"');
+    expect(bell).toContain('aria-expanded="false"');
+    expect(bell).toContain('role="status"');
+    const inbox = render(NotificationInbox, { props: { feed } }).body;
+    expect(inbox).toContain('Notifications');
+    expect(inbox).toContain('role="alert"');
+    const settings = render(NotificationPreferences, { props: { client } }).body;
+    expect(settings).toContain('Loading the settings');
+    expect(reads).toEqual([]);
   });
 });

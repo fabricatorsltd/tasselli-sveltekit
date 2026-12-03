@@ -6,12 +6,17 @@
   import ConfirmDialog from '@tasselli/sveltekit-ui/ConfirmDialog.svelte';
   import EmailConfirmation from '@tasselli/sveltekit-ui/EmailConfirmation.svelte';
   import LinkPassword from '@tasselli/sveltekit-ui/LinkPassword.svelte';
+  import NotificationBell from '@tasselli/sveltekit-ui/NotificationBell.svelte';
+  import NotificationPreferences from '@tasselli/sveltekit-ui/NotificationPreferences.svelte';
+  import { createNotificationFeed } from '@tasselli/sveltekit-ui/notifications';
   import SecurityPanel from '@tasselli/sveltekit-ui/SecurityPanel.svelte';
   import StepUpDialog from '@tasselli/sveltekit-ui/StepUpDialog.svelte';
   import UiProvider from '@tasselli/sveltekit-ui/UiProvider.svelte';
 
   const scene = new URLSearchParams(location.search).get('scene') ?? 'stepup';
   const client = createClient();
+  // The presentation client is the notification client as it is: svelte-check proves the structural fit.
+  const notifications = createNotificationFeed(client, { scope: 'team:1', spreadMs: 0 });
   let result = $state('none');
   let panel = $state(true);
 </script>
@@ -43,9 +48,19 @@
     {:else if scene === 'recovery-codes'}
       <StepUpDialog />
       <SecurityPanel sessions={false} appName="Example" account="ada@example.com" recoveryCodesFilename="example-recovery-codes.txt" />
+    {:else if scene === 'notifications'}
+      <header class="bar"><button type="button">Menu</button><NotificationBell feed={notifications} /></header>
+      <NotificationPreferences scope="team:1" timeZone="Europe/Rome" />
     {:else if scene === 'link-password'}
       <LinkPassword onDone={() => (result = 'saved')} />
       <output data-testid="result">{result}</output>
     {/if}
   </main>
 </UiProvider>
+
+<style>
+  .bar {
+    display: flex;
+    justify-content: space-between;
+  }
+</style>

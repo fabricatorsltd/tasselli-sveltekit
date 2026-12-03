@@ -1,0 +1,366 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import NotificationBell from './NotificationBell.svelte';
+import NotificationInbox from './NotificationInbox.svelte';
+import NotificationPreferences from './NotificationPreferences.svelte';
+import { kitMessagesIt } from './messages-it.js';
+import { createNotificationFeed, type NotificationClient, type NotificationItem, type NotificationLiveEvents, type NotificationPage, type NotificationPreferences as Preferences } from './notifications.js';
+import NotificationHost from '../test/NotificationHost.svelte';
+
+const guid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const entry = (n: number, extra: Partial<NotificationItem> = {}): NotificationItem => ({
+  id: guid(n),
+  type: 'app.notice',
+  tone: 'info',
+  title: `Notice ${n}`,
+  text: `Text ${n}`,
+  link: null,
+  locale: 'en',
+  createdAt: `2026-12-0${Math.min(n, 9)}T08:00:00Z`,
+  read: false,
+  ...extra,
+});
+const isolate = (text: string) => `⁨${text}⁩`;
+
+interface Call {
+  path: string;
+  body: unknown;
+  method: string;
+}
+
+// The BFF as the components see it: reads by path (without the query), writes recorded and answered by `write`.
+function fakeClient(reads: Record<string, unknown | ((path: string) => unknown)>, write: (call: Call) => unknown = () => undefined) {
+  const got: string[] = [];
+  const calls: Call[] = [];
+  const client: NotificationClient = {
+    async get<T>(path: string) {
+      got.push(path);
+      const found = reads[path] ?? reads[path.split('?')[0]!];
+      const value = typeof found === 'function' ? (found as (path: string) => unknown)(path) : found;
+      if (value instanceof Error || (value && typeof value === 'object' && 'code' in value && 'status' in value)) throw value;
+      if (value === undefined) throw Object.assign(new Error(path), { code: 'Test.Unexpected', status: 404 });
+      return structuredClone(value) as T;
+    },
+    async operation(path, body, options) {
+      const call = { path, body, method: options?.method ?? 'POST' };
+      calls.push(call);
+      const answer = write(call);
+      if (answer) throw answer;
+      return undefined;
+    },
+  };
+  return { client, got, calls };
+}
+
+const page = (items: NotificationItem[], extra: Partial<NotificationPage> = {}): NotificationPage => ({ items, unread: items.filter((item) => !item.read).length, unreadCapped: false, nextAfter: null, ...extra });
+const formatInstant = (instant: string) => `at ${instant.slice(0, 10)}`;
+const italian = { messages: kitMessagesIt };
+
+function liveSource() {
+  let events: NotificationLiveEvents | undefined;
+  return { live: (_scope: string | undefined, given: NotificationLiveEvents) => ((events = given), { stop() {} }), notice: () => events?.notice() };
+}
+
+beforeEach(() => {
+  // A followed link would navigate jsdom away; the component's own handler still runs.
+  document.addEventListener('click', prevent);
+});
+afterEach(() => document.removeEventListener('click', prevent));
+function prevent(event: Event) {
+  if ((event.target as Element | null)?.closest?.('a')) event.preventDefault();
+}
+
+describe('NotificationInbox', () => {
+  function mount(items: NotificationItem[], extra: Partial<NotificationPage> = {}, more: Record<string, unknown> = {}, write?: (call: Call) => unknown) {
+    const fake = fakeClient({ '/api/notifications': page(items, extra), '/api/notifications/unread': { unread: 0, capped: false }, ...more }, write);
+    const feed = createNotificationFeed(fake.client, { spreadMs: 0 });
+    const result = render(NotificationInbox, { props: { feed, formatInstant, allowedOrigins: ['https://help.example.com'] } });
+    return { ...result, ...fake, feed, user: userEvent.setup() };
+  }
+
+  it('lists the items with their tone, read state, time and only the links the browser accepts, server text as text', async () => {
+    mount([
+      entry(3, { tone: 'warning', link: '/inbox/3', title: '<img src=x onerror="document.title=\'hit\'">' }),
+      entry(2, { link: 'https://help.example.com/a', read: true }),
+      entry(1, { tone: 'error', link: 'javascript:alert(1)' }),
+    ]);
+    const region = screen.getByRole('region', { name: 'Notifications' });
+    const rows = await within(region).findAllByRole('listitem');
+    expect(rows).toHaveLength(3);
+    expect(within(rows[0]!).getByRole('img', { name: 'Warning' })).toBeTruthy();
+    expect(within(rows[0]!).getByRole('link').getAttribute('href')).toBe('/inbox/3');
+    expect(within(rows[0]!).getByRole('link').textContent).toBe('<img src=x onerror="document.title=\'hit\'">');
+    expect(region.querySelector('img')).toBeNull();
+    expect(within(rows[0]!).getByText('Unread')).toBeTruthy();
+    expect(within(rows[0]!).getByText('at 2026-12-03').getAttribute('datetime')).toBe('2026-12-03T08:00:00Z');
+    expect(within(rows[1]!).getByRole('link').getAttribute('href')).toBe('https://help.example.com/a');
+    expect(within(rows[1]!).queryByText('Unread')).toBeNull();
+    expect(within(rows[1]!).queryByRole('button')).toBeNull();
+    expect(within(rows[2]!).queryByRole('link')).toBeNull();
+    expect(within(rows[2]!).getByText('Notice 1')).toBeTruthy();
+    expect(within(rows[2]!).getByRole('img', { name: 'Error' })).toBeTruthy();
+  });
+
+  it('marks one item read, keeps focus on it and says so', async () => {
+    const { user, calls } = mount([entry(2), entry(1)]);
+    const button = await screen.findByRole('button', { name: `Mark ${isolate('Notice 2')} as read` });
+    await user.click(button);
+    expect(calls).toEqual([{ path: `/notifications/${guid(2)}/read`, body: {}, method: 'POST' }]);
+    const row = screen.getAllByRole('listitem')[0]!;
+    await waitFor(() => expect(document.activeElement).toBe(row));
+    expect(within(row).queryByRole('button')).toBeNull();
+    expect(screen.getByRole('status').textContent).toBe('Marked as read.');
+  });
+
+  it('puts an item back and explains a refused mark', async () => {
+    const { user } = mount([entry(1)], {}, {}, () => ({ code: 'Notifications.NotFound', status: 404 }));
+    await user.click(await screen.findByRole('button', { name: `Mark ${isolate('Notice 1')} as read` }));
+    expect(await screen.findByText('These notifications are not available.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: `Mark ${isolate('Notice 1')} as read` })).toBeTruthy();
+  });
+
+  it('marks all read, then moves focus to the heading', async () => {
+    const { user, calls } = mount([entry(2), entry(1)]);
+    await user.click(await screen.findByRole('button', { name: 'Mark all as read' }));
+    expect(calls.map((call) => call.path)).toEqual(['/notifications/read-all']);
+    expect(screen.queryAllByText('Unread')).toHaveLength(0);
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Notifications' }));
+    expect(screen.getByRole('status').textContent).toBe('All notifications are marked as read.');
+    expect(screen.getByRole('button', { name: 'Mark all as read' }).getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('marks an item read when its link is followed', async () => {
+    const { user, calls } = mount([entry(1, { link: '/inbox/1' })]);
+    await user.click(await screen.findByRole('link', { name: 'Notice 1' }));
+    expect(calls).toEqual([{ path: `/notifications/${guid(1)}/read`, body: {}, method: 'POST' }]);
+  });
+
+  it('loads more and, after the last page, focuses the first item it brought', async () => {
+    const { user, got } = mount([entry(5), entry(4)], { nextAfter: 'c1' }, {
+      '/api/notifications': (path: string) => (path.includes('after=c1') ? page([entry(3)]) : page([entry(5), entry(4)], { nextAfter: 'c1' })),
+    });
+    await user.click(await screen.findByRole('button', { name: 'Load more' }));
+    expect(got.at(-1)).toBe('/api/notifications?after=c1&limit=20');
+    const rows = screen.getAllByRole('listitem');
+    expect(rows).toHaveLength(3);
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+    expect(document.activeElement).toBe(rows[2]);
+  });
+
+  it('says when there is nothing, and when the list could not load, with a retry', async () => {
+    mount([]);
+    expect(await screen.findByText('No notifications.')).toBeTruthy();
+    document.body.innerHTML = '';
+    let fail = true;
+    const { user } = mount([], {}, { '/api/notifications': () => (fail ? { code: 'Bff.Unavailable', status: 503 } : page([entry(1)])) });
+    expect(await screen.findByText('The notifications could not be loaded.')).toBeTruthy();
+    fail = false;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Notice 1')).toBeTruthy();
+  });
+
+  it('asks a signed-out person to sign in', async () => {
+    mount([], {}, { '/api/notifications': { code: 'Bff.SignInRequired', status: 401 } });
+    expect(await screen.findByText('Sign in to see your notifications.')).toBeTruthy();
+  });
+
+  it('speaks Italian with the Italian catalog', async () => {
+    const fake = fakeClient({ '/api/notifications': page([entry(2), entry(1, { read: true })], { nextAfter: 'c' }) });
+    const feed = createNotificationFeed(fake.client);
+    render(NotificationHost, { props: { config: italian, inbox: { feed, formatInstant } } });
+    const region = screen.getByRole('region', { name: 'Notifiche' });
+    expect(await within(region).findByText('Non letta')).toBeTruthy();
+    expect(within(region).getByRole('button', { name: 'Segna tutte come lette' })).toBeTruthy();
+    expect(within(region).getByRole('button', { name: `Segna ${isolate('Notice 2')} come letta` })).toBeTruthy();
+    expect(within(region).getByRole('button', { name: 'Carica altre' })).toBeTruthy();
+    expect(within(region).getAllByRole('img', { name: 'Informazione' })).toHaveLength(2);
+  });
+});
+
+describe('NotificationBell', () => {
+  function mount(unread: { unread: number; capped: boolean }, items: NotificationItem[] = [entry(1)]) {
+    const counts = { ...unread };
+    const source = liveSource();
+    const fake = fakeClient({ '/api/notifications/unread': () => counts, '/api/notifications': () => page(items, { unread: counts.unread }) });
+    const feed = createNotificationFeed(fake.client, { live: source.live, spreadMs: 0 });
+    const result = render(NotificationHost, { props: { bell: { feed, formatInstant } } });
+    return { ...result, ...fake, feed, counts, source, user: userEvent.setup() };
+  }
+  const bellButton = () => screen.getByRole('button', { name: /^Notifications/ });
+
+  it('names the unread count on the button and shows it as a badge', async () => {
+    mount({ unread: 3, capped: false });
+    await waitFor(() => expect(bellButton().getAttribute('aria-label')).toBe('Notifications, 3 unread'));
+    expect(bellButton().querySelector('.kit-bell__badge')?.textContent).toBe('3');
+    expect(bellButton().getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('caps the count at 999+, and has no badge at zero', async () => {
+    mount({ unread: 999, capped: true });
+    await waitFor(() => expect(bellButton().getAttribute('aria-label')).toBe('Notifications, more than 999 unread'));
+    expect(bellButton().querySelector('.kit-bell__badge')?.textContent).toBe('999+');
+    document.body.innerHTML = '';
+    mount({ unread: 0, capped: false });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Notifications' }).querySelector('.kit-bell__badge')).toBeNull());
+  });
+
+  it('opens the inbox below the button, reads the list, and Escape closes it with focus back on the button', async () => {
+    const { user, got } = mount({ unread: 1, capped: false });
+    await waitFor(() => expect(bellButton().getAttribute('aria-label')).toBe('Notifications, 1 unread'));
+    await user.click(bellButton());
+    expect(bellButton().getAttribute('aria-expanded')).toBe('true');
+    const panel = document.getElementById(bellButton().getAttribute('aria-controls')!)!;
+    expect(await within(panel).findByText('Notice 1')).toBeTruthy();
+    expect(got).toContain('/api/notifications?limit=20');
+    await user.tab();
+    expect(panel.contains(document.activeElement)).toBe(true);
+    await user.keyboard('{Escape}');
+    expect(bellButton().getAttribute('aria-expanded')).toBe('false');
+    expect(bellButton().getAttribute('aria-controls')).toBeNull();
+    expect(document.activeElement).toBe(bellButton());
+  });
+
+  it('closes on a press outside and when focus moves to another control', async () => {
+    const { user } = mount({ unread: 1, capped: false });
+    await user.click(bellButton());
+    await fireEvent.pointerDown(screen.getByRole('button', { name: 'After' }));
+    expect(bellButton().getAttribute('aria-expanded')).toBe('false');
+    await user.click(bellButton());
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Before' }));
+    expect(bellButton().getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('announces a change of the count politely, not the first one', async () => {
+    const { counts, source } = mount({ unread: 1, capped: false });
+    const live = () => document.querySelector('.kit-bell__live')!;
+    await waitFor(() => expect(bellButton().getAttribute('aria-label')).toBe('Notifications, 1 unread'));
+    expect(live().getAttribute('role')).toBe('status');
+    expect(live().textContent).toBe('');
+    counts.unread = 4;
+    source.notice();
+    await waitFor(() => expect(live().textContent).toBe('4 unread notifications'));
+    counts.unread = 1;
+    source.notice();
+    await waitFor(() => expect(live().textContent).toBe('1 unread notification'));
+  });
+
+  it('speaks Italian with the Italian catalog', async () => {
+    const fake = fakeClient({ '/api/notifications/unread': { unread: 1, capped: false }, '/api/notifications': page([entry(1)]) });
+    const feed = createNotificationFeed(fake.client);
+    const user = userEvent.setup();
+    render(NotificationHost, { props: { config: italian, bell: { feed, formatInstant } } });
+    const button = await screen.findByRole('button', { name: 'Notifiche, 1 non letta' });
+    await user.click(button);
+    expect(await screen.findByRole('region', { name: 'Notifiche' })).toBeTruthy();
+  });
+});
+
+describe('NotificationPreferences', () => {
+  const settings = (): Preferences => ({
+    digest: { enabled: true, hour: 8, weekday: 1 },
+    types: [
+      { type: 'app.comment', category: 'work', mandatory: false, channels: { inApp: 'on', mail: 'immediate' } },
+      { type: 'tasselli.security.signed-in', category: null, mandatory: true, channels: { inApp: 'on', mail: 'off' } },
+    ],
+  });
+  const scopes = { scopes: [{ scope: 'team:1', label: 'Team one' }, { scope: 'team:2', label: 'Team two' }] };
+
+  function mount(props: Record<string, unknown> = {}, write?: (call: Call) => unknown, reads: Record<string, unknown> = {}) {
+    const fake = fakeClient({ '/api/notifications/preferences': settings(), '/api/notifications/scopes': scopes, ...reads }, write);
+    const onChange = vi.fn();
+    const result = render(NotificationPreferences, { props: { client: fake.client, scope: 'team:1', timeZone: 'Europe/Rome', typeLabel: (item: { type: string }) => (item.type === 'app.comment' ? 'Comments' : undefined), onChange, ...props } });
+    return { ...result, ...fake, onChange, user: userEvent.setup() };
+  }
+
+  it('shows each type by channel, and a mandatory type locked with its reason', async () => {
+    const { got } = mount();
+    const table = await screen.findByRole('table');
+    expect(got).toContain('/api/notifications/preferences?scope=team%3A1');
+    const rows = within(table).getAllByRole('row');
+    expect(within(rows[0]!).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['Notification', 'In the app', 'By email']);
+    expect((within(rows[1]!).getByRole('switch', { name: 'Comments in the app' }) as HTMLInputElement).checked).toBe(true);
+    expect((within(rows[1]!).getByRole('combobox', { name: 'Comments by email' }) as HTMLSelectElement).value).toBe('immediate');
+    expect(within(rows[2]!).getByRole('rowheader').textContent).toContain('tasselli.security.signed-in');
+    expect(within(rows[2]!).getByRole('rowheader').textContent).toContain('Required, cannot be turned off.');
+    expect(within(rows[2]!).queryByRole('switch')).toBeNull();
+    expect(within(rows[2]!).queryByRole('combobox')).toBeNull();
+    expect(within(rows[2]!).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['On', 'Off']);
+  });
+
+  it('saves a channel change at once and says so', async () => {
+    const { user, calls, onChange } = mount();
+    await user.click(await screen.findByRole('switch', { name: 'Comments in the app' }));
+    expect(calls).toEqual([{ path: '/notifications/preferences/app.comment?scope=team%3A1', body: { channel: 'inApp', setting: 'off' }, method: 'PUT' }]);
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Comments by email' }), 'Weekly digest');
+    expect(calls[1]).toEqual({ path: '/notifications/preferences/app.comment?scope=team%3A1', body: { channel: 'mail', setting: 'weekly' }, method: 'PUT' });
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Saved.'));
+    expect(onChange).toHaveBeenCalledTimes(2);
+  });
+
+  it('puts a refused change back and explains it', async () => {
+    const { user } = mount({}, () => ({ code: 'Notifications.InvalidSetting', status: 400 }));
+    const toggle = (await screen.findByRole('switch', { name: 'Comments in the app' })) as HTMLInputElement;
+    await user.click(toggle);
+    expect(await screen.findByText('That choice is not available for this notification.')).toBeTruthy();
+    expect((screen.getByRole('switch', { name: 'Comments in the app' }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('edits the digest switch, hour and weekday with the whole setting, the time zone shown', async () => {
+    const { user, calls } = mount();
+    const hour = (await screen.findByRole('combobox', { name: 'Time of the digest' })) as HTMLSelectElement;
+    expect(hour.value).toBe('8');
+    expect(screen.getByText('Times are in the Europe/Rome time zone.').id).toBe(hour.getAttribute('aria-describedby')!.split(' ')[0]);
+    await user.selectOptions(hour, '18:00');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Day of the weekly digest' }), 'Friday');
+    await user.click(screen.getByRole('switch', { name: /Send digests/ }));
+    expect(calls.map((call) => call.body)).toEqual([
+      { enabled: true, hour: 18, weekday: 1 },
+      { enabled: true, hour: 18, weekday: 5 },
+      { enabled: false, hour: 18, weekday: 5 },
+    ]);
+    expect(calls.every((call) => call.path === '/notifications/preferences/digest?scope=team%3A1' && call.method === 'PUT')).toBe(true);
+  });
+
+  it('shows UTC when the product names no time zone', async () => {
+    mount({ timeZone: undefined });
+    expect(await screen.findByText('Times are in the UTC time zone.')).toBeTruthy();
+  });
+
+  it('switches the scope from the selector and reads its settings', async () => {
+    const onScopeChange = vi.fn();
+    const { user, got } = mount({ onScopeChange });
+    const selector = (await screen.findByRole('combobox', { name: 'Settings for' })) as HTMLSelectElement;
+    expect([...selector.options].map((option) => option.textContent)).toEqual(['Team one', 'Team two']);
+    await user.selectOptions(selector, 'Team two');
+    expect(onScopeChange).toHaveBeenCalledWith('team:2');
+    await waitFor(() => expect(got.at(-1)).toBe('/api/notifications/preferences?scope=team%3A2'));
+  });
+
+  it('has no selector for a single scope, and offers a retry when the settings could not load', async () => {
+    let fail = true;
+    const { user } = mount({}, undefined, {
+      '/api/notifications/scopes': { scopes: [{ scope: 'team:1', label: 'Team one' }] },
+      '/api/notifications/preferences': () => (fail ? { code: 'Bff.Unavailable', status: 503 } : settings()),
+    });
+    expect(await screen.findByText('The settings could not be loaded.')).toBeTruthy();
+    expect(screen.queryByRole('combobox', { name: 'Settings for' })).toBeNull();
+    fail = false;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('table')).toBeTruthy();
+  });
+
+  it('speaks Italian with the Italian catalog', async () => {
+    const fake = fakeClient({ '/api/notifications/preferences': settings(), '/api/notifications/scopes': scopes });
+    render(NotificationHost, { props: { config: { ...italian, client: fake.client as never }, preferences: { timeZone: 'Europe/Rome' } } });
+    const table = await screen.findByRole('table');
+    expect(within(table).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['Notifica', "Nell'app", 'Per email']);
+    expect(within(table).getByRole('switch', { name: "app.comment nell'app" })).toBeTruthy();
+    expect(within(table).getByText('Obbligatoria, non si può disattivare.')).toBeTruthy();
+    expect(screen.getByText('Gli orari sono nel fuso orario Europe/Rome.')).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: 'Giorno del riepilogo settimanale' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: 'Lunedì' })).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: 'Impostazioni per' })).toBeTruthy();
+  });
+});
