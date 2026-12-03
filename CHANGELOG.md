@@ -76,6 +76,10 @@ breaking minor release carries a migration note.
   401 `Bff.RefreshRequired` (the gate never refreshes: run the prepare request first).
 - `withContext(event, action, { cookieless: true })`: a read-only open mode that refuses, before anything is
   written, any change that would need a new context cookie.
+- `fabricators.tasselli` (BFF, presentation): every range ends before 0.33.0, with 0.32.x the verified line; the lower
+  bounds stay. The new realtime `>=0.32.0 <0.33.0` names `MapTasselliRealtime` with the immediate close of a revoked
+  session's hub connections, beside notifications `>=0.32.0 <0.33.0`. Against an older backend the relay works with
+  the access lifetime as the bound.
 
 ### @tasselli/sveltekit-presentation
 
