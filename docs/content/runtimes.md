@@ -62,7 +62,7 @@ and 0.29.1 for this release.
 | emailConfirmation | `>=0.30.0 <0.31.0` | `MapTasselliEmailConfirmation`, for the email confirmation by code |
 | sessionList | `>=0.30.0 <0.31.0` | `GET /auth/session/browser/sessions`; a 0.29 host answers 404 and `SecurityPanel` shows no list |
 | runtimeLogin | `>=0.30.0 <0.31.0` | Tasselli's runtime external login on the fixed callback `/auth/external/callback`, served by `oidcCallback()` |
-| notifications | `>=0.32.0 <0.33.0` | `MapTasselliNotifications` for `/notifications`; the unsubscribe forwarders speak the token and route of NT 9.6, not yet checked against a Tasselli build |
+| notifications | `>=0.32.0 <0.33.0` | `MapTasselliNotifications` for `/notifications`; and `MapTasselliNotificationUnsubscribe` for the one-click unsubscribe forwarders |
 
 Releases before 0.29.0 use the old header and cookie names, which the Kit no longer speaks. The `/testing` fixtures
 describe the Tasselli 0.29.0 wire, which 0.30 keeps.

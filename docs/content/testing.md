@@ -207,12 +207,16 @@ of their own (`contract/tasselli-host/Notifications.cs`), and `contract/notifica
 inbox through `createNotifications`: two pages through `nextAfter`, a link the host allows and the Kit does not,
 a scope the product admits from the browser and one the host has no reader for, mark read, read-all per scope, a
 write without the CSRF token, the preferences with a mandatory type and a setting the channel refuses, and a browser
-without a session. The one-click unsubscribe case waits for Tasselli's unsubscribe route and is skipped. A local feed
+without a session. The host also maps `MapTasselliNotificationUnsubscribe` with a key for the run: the dispatcher mails
+a person of its own into an in-memory outbox, and the test posts the `List-Unsubscribe` URL of that mail, as a mailbox
+provider does (a form without `Origin` or cookie), through `startNodeServer`'s pre-handler on a stand-in build behind a
+TLS front and through the unsubscribe Worker, checks that the mail setting of the type is off, that a GET answers the
+303 to the preferences page and changes nothing, that the old link replayed after mail was turned back on changes
+nothing, and that mandatory mail carries no link. A local feed
 without `Tasselli.Notifications.AspNetCore` at the tested version fails the run; `CONTRACT_SKIP_NOTIFICATIONS=1` leaves
 the notification cases out on purpose (a 0.32 build from before the notification routes) and says so.
 
-The host also maps `MapTasselliNotificationHub` and runs the notification dispatcher (no mail: its recipient directory
-names no address), and `contract/notification-stream.contract.test.ts` runs `notifications.stream` with
+The host also maps `MapTasselliNotificationHub` and runs the notification dispatcher, and `contract/notification-stream.contract.test.ts` runs `notifications.stream` with
 `nodeHubConnector` against it, as a person of its own: a notification published through a test route reaches the
 open stream as `event: inbox` (only when the host's hub registers a realtime channel; the host reports it at
 `/contract/test/notifications/realtime`), an open stream sends its heartbeat and stays open until its own end (whether its pings keep the hub past its client timeout is INFERRED: a run with the pings off passed as well),

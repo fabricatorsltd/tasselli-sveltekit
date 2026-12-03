@@ -248,8 +248,8 @@ answers 404 (a HEAD is forwarded as a GET). Every answer on the prefix, a refusa
 `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex`, and nothing the forwarder logs
 holds the path.
 
-The backend route (`MapTasselliNotificationUnsubscribe`) arrives with Tasselli's unsubscribe work; until then the
-forwarders are tested against stand-in backends only.
+The backend route is Tasselli's `MapTasselliNotificationUnsubscribe` (0.32): the contract test posts the link of a
+mail Tasselli's dispatcher sent through both forwarders and checks the mail setting it switched off.
 
 ### Node
 
