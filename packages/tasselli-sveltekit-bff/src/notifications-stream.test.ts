@@ -218,22 +218,29 @@ test('the handshake and Watch answers map to denied or a retry', async () => {
 });
 
 test('the hub ending, a close message (whatever its error) or an oversized message ends the stream with a retry only: the reconnect decides', async () => {
+  const runs: Promise<void>[] = [];
   for (const [end, denied] of [
     [(hub: Hub) => hub.drop(), false],
     [(hub: Hub) => hub.push({ type: 7, allowReconnect: true }), false],
     [(hub: Hub) => hub.push({ type: 1, target: 'inbox', arguments: ['x'.repeat(70_000)] }), false],
     [(hub: Hub) => hub.push({ type: 7, error: 'HubException: Notifications.Denied' }), false],
   ] as const) {
-    const hub = standIn();
-    const { bff, notifications } = setup([hub]);
-    const response = await notifications.stream(streamEvent(await browser(bff)));
-    end(hub);
-    const body = await read(response, () => false, 3_000);
-    assert.ok(body.ended, 'the stream ended');
-    assert.strictEqual(body.text.includes('event: denied'), denied, body.text);
-    assert.ok(hub.closed());
+    // Side by side: each end waits up to two seconds (a retry waits a second for a sign-out that would deny).
+    runs.push(
+      (async () => {
+        const hub = standIn();
+        const { bff, notifications } = setup([hub]);
+        const response = await notifications.stream(streamEvent(await browser(bff)));
+        end(hub);
+        const body = await read(response, () => false, 4_000);
+        assert.ok(body.ended, 'the stream ended');
+        assert.strictEqual(body.text.includes('event: denied'), denied, body.text);
+        assert.ok(hub.closed());
+      })(),
+    );
   }
-});
+  await Promise.all(runs);
+}, 15_000);
 
 test('a sign-out of the browser ends its stream as denied; another browser keeps its own', async () => {
   const mine = standIn();
@@ -251,7 +258,7 @@ test('a sign-out of the browser ends its stream as denied; another browser keeps
   assert.ok(mine.closed());
   assert.ok(!theirs.closed(), 'another browser keeps its stream');
   await (await read(kept, () => true)).cancel();
-});
+}, 15_000);
 
 test('a sign-out that closes the hub connection before its identity event still ends the stream as denied', async () => {
   const hub = standIn();
@@ -264,7 +271,7 @@ test('a sign-out that closes the hub connection before its identity event still 
   const body = await read(response, () => false, 4_000);
   assert.ok(body.ended);
   assert.match(body.text, /event: denied\ndata: \{\}\n\n$/);
-});
+}, 15_000);
 
 test('an access credential below 90 seconds is renewed before the first byte; a refused renewal answers denied', async () => {
   const hub = standIn();

@@ -200,7 +200,7 @@ async function workersApp() {
   const { Miniflare, convertV4MiniflareOptions } = await import('miniflare');
   const { sourceAliases } = await import('../scripts/source-aliases.mjs');
   const { join } = await import('node:path');
-  // Inside the checkout (.artifacts is ignored): workerd failed to start this bundle from the system temp folder.
+  // Inside the checkout (.artifacts is ignored), as the Workers unit run keeps its bundle.
   const out = join(import.meta.dirname, '..', '.artifacts', 'contract-stream-worker');
   await build({
     configFile: false,
