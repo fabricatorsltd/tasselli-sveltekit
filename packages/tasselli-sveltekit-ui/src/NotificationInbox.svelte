@@ -209,7 +209,9 @@
     align-items: flex-start;
     gap: var(--kit-space-3);
     padding: var(--kit-space-3) 0;
+    padding-inline-start: var(--kit-space-2);
     border-block-end: var(--kit-border-width) solid var(--kit-color-border);
+    border-inline-start: 3px solid transparent;
   }
   .kit-inbox__item:focus {
     outline: none;
@@ -219,8 +221,7 @@
     outline-offset: var(--kit-focus-offset);
   }
   .kit-inbox__item--unread {
-    border-inline-start: 3px solid var(--kit-color-accent);
-    padding-inline-start: var(--kit-space-2);
+    border-inline-start-color: var(--kit-color-accent);
   }
   .kit-inbox :global(.kit-inbox__tone) {
     margin-block-start: 0.2rem;

@@ -296,28 +296,11 @@
     flex-wrap: wrap;
     gap: var(--kit-space-4);
   }
+  /* A narrow screen keeps the table (its headers name each cell) and lets the type names wrap. */
   @media (max-width: 30rem) {
-    .kit-notify-prefs__table thead {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-    }
-    .kit-notify-prefs__table tr {
-      display: grid;
-      grid-template-columns: auto 1fr;
-      gap: var(--kit-space-2);
-      padding-block: var(--kit-space-2);
-      border-block-end: var(--kit-border-width) solid var(--kit-color-border);
-    }
     .kit-notify-prefs__table th,
     .kit-notify-prefs__table td {
-      padding: 0;
-      border: 0;
-    }
-    .kit-notify-prefs__type {
-      grid-column: 1 / -1;
+      padding-inline: var(--kit-space-1);
     }
   }
 </style>
