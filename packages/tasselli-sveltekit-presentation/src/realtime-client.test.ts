@@ -208,3 +208,47 @@ test('a restart whose start fails is retried with a verified prepare, then repor
   await sleep(80);
   assert.deepEqual(failed, [503], 'reported once the retries ran out');
 });
+
+// Tasselli 0.32 ends a revoked session's live connection with a plain Close (no error, no allowReconnect), and the
+// SignalR JS client then calls onclose(undefined) and never reconnects by itself.
+test('after a plain server close the helper starts again with a verified prepare, and stops when prepare answers 401', async () => {
+  for (const [answer, outcome] of [
+    ['live', 'reconnected'],
+    ['revoked', 'signedOut'],
+  ] as const) {
+    const bodies: Array<{ verify?: boolean }> = [];
+    const seen: string[] = [];
+    let calls = 0;
+    const options = realtimeConnectionOptions('notices', {
+      prepare: async (body) => {
+        bodies.push(body);
+        if (++calls > 1 && answer === 'revoked') throw Object.assign(new Error('Bff.SessionExpired'), { status: 401 });
+        return { expiresAt: null };
+      },
+      onReconnected: () => void seen.push('reconnected'),
+      onSignedOut: () => void seen.push('signedOut'),
+      restartDelaysMs: [],
+    });
+    const target = connection(options, { stop: () => Promise.resolve() });
+    await target.start();
+    target.close();
+    await sleep(20);
+    assert.deepEqual(bodies, [{}, { verify: true }], answer);
+    assert.deepEqual(seen, [outcome], answer);
+    assert.deepEqual(target.calls, answer === 'live' ? ['start', 'start'] : ['start', 'start', 'stop'], answer);
+  }
+});
+
+test('a registration close naming Authentication.SessionRevoked stops at once, without a prepare', async () => {
+  const bodies: unknown[] = [];
+  const seen: string[] = [];
+  const options = realtimeConnectionOptions('notices', {
+    prepare: async (body) => (bodies.push(body), { expiresAt: null }),
+    onSignedOut: () => void seen.push('signedOut'),
+  });
+  const target = connection(options, { stop: () => Promise.resolve() });
+  await target.start();
+  target.close(new Error("Server returned an error on close: Connection closed with an error. An unexpected error occurred invoking 'OnConnectedAsync' on the server. HubException: Authentication.SessionRevoked"));
+  await sleep(20);
+  assert.deepEqual([bodies.length, seen, target.calls], [1, ['signedOut'], ['start', 'stop']]);
+});

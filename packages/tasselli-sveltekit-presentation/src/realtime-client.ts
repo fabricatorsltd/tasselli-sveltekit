@@ -132,16 +132,17 @@ export function realtimeConnectionOptions(hub: string, options: RealtimeHelperOp
     timer = undefined;
     if (expiresAt === null || !connection || stopped) return;
     const wait = expiresAt - Date.now() - renewBeforeMs - Math.random() * jitterMs;
-    timer = setTimeout(() => void restart(), Math.max(0, wait));
+    timer = setTimeout(() => void restart(true), Math.max(0, wait));
   };
 
-  // The helper's own stop and start before the expiry close: no verified prepare follows it.
-  async function restart() {
-    if (!connection || stopped) return;
+  // The helper's own stop and start before the expiry close (`stopFirst`), or a start after a close the server made,
+  // which SignalR never reconnects by itself (Tasselli ends a revoked session's connections with a plain Close).
+  async function restart(stopFirst = true) {
+    if (!connection || stopped || restarting) return;
     restarting = true;
     let failure: unknown;
     try {
-      await connection.stop();
+      if (stopFirst) await connection.stop();
       if (!stopped) await connection.start();
       if (!stopped) options.onReconnected?.();
       return;
@@ -194,7 +195,7 @@ export function realtimeConnectionOptions(hub: string, options: RealtimeHelperOp
     return '';
   };
 
-  const ended = (error: Error | undefined) => {
+  const ended = (error: Error | undefined, final: boolean) => {
     if (restarting || stopped) return;
     const close = closeOf(error);
     if (close.reason.includes(realtimeSessionRevokedReason) || (close.code === 1008 && close.reason === realtimeSignedOutReason)) {
@@ -202,6 +203,8 @@ export function realtimeConnectionOptions(hub: string, options: RealtimeHelperOp
       return;
     }
     verify = true;
+    // A final close (a server Close, or SignalR's reconnect giving up): start again; the verified prepare decides.
+    if (final) void restart(false);
   };
 
   return Object.freeze({
@@ -212,8 +215,8 @@ export function realtimeConnectionOptions(hub: string, options: RealtimeHelperOp
     attach(target: RealtimeConnection) {
       if (connection) throw new TypeError('This helper is already attached to a connection.');
       connection = target;
-      target.onreconnecting((error) => ended(error));
-      target.onclose((error) => ended(error));
+      target.onreconnecting((error) => ended(error, false));
+      target.onclose((error) => ended(error, true));
       target.onreconnected(() => {
         if (!stopped) options.onReconnected?.();
       });

@@ -209,6 +209,10 @@ SignalR's automatic reconnect runs after any close, so the client helper decides
   most twice after a short random wait;
 - a 401 from prepare, a 1008 close with `Bff.SignedOut` (not `Bff.SessionChanged`), or a close that names `Authentication.SessionRevoked` stops
   the connection (without waiting for `stop()`, which waits for a pending retry) and calls `onSignedOut`;
+- after a final close (Tasselli ends a revoked session's live connection with a plain Close, after which
+  `@microsoft/signalr` 10 calls `onclose` and never reconnects by itself; or SignalR's own reconnect gave up), the
+  helper starts the connection again, so the verified prepare below decides whether the person is still signed in. A
+  close at registration that names `Authentication.SessionRevoked` (matched as a substring) stops without a prepare;
 - after any other close it did not start, the next prepare sends `{ verify: true }`, which proves the session on the
   backend: a session revoked there answers 401 even while its access cookie has time left, instead of every
   reconnect failing until the retry policy runs out;
