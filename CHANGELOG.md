@@ -102,8 +102,9 @@ breaking minor release carries a migration note.
   `NotificationPreferences`, and `/notifications` with `createNotificationFeed(client, { live, scope, spreadMs })`,
   which reads the count on start, focus and reconnect, and the list only while one is shown, after a random wait of up
   to `spreadMs` that turns many notices into one read, and nothing while the page is hidden. Two live sources:
-  `signalrLive(build)`, where `build` answers the connection and the stop of the realtime helper options, watches the scope on the notification hub through the realtime relay (`Watch` again on
-  `Notifications.Unavailable`, stop on `Notifications.Denied`), and `eventSourceLive(url)` reads the notification
+  `signalrLive(build)`, where `build` answers the connection and the stop of the realtime helper options, watches the
+  scope on the notification hub through the realtime relay (`Watch` again on `Notifications.Unavailable`, stop on
+  `Notifications.Denied`), and `eventSourceLive(url)` reads the notification
   stream (`denied` closes it until focus, a failed stream opens again after 2 s doubling up to 60 s). The inbox checks
   every link again in the browser and renders server text as text. The settings show the scope selector, each type by
   channel with mandatory types locked and explained, and the digest switch, hour and weekday with the time zone the
@@ -142,9 +143,6 @@ callback, Apple's form_post, a Workers context store and backend binding, the ho
 
 ### Breaking changes
 
-- `@tasselli/sveltekit-ui`: `UiIconName` has the new name `bell`, the glyph of `NotificationBell`. A product icon
-  resolver typed as a map over every name (`Record<UiIconName, ...>`) no longer compiles. **Migration:** add a `bell`
-  entry, or type the map as `Partial<Record<UiIconName, ...>>` and answer `undefined` for the names it does not draw.
 - `/context`: the context cookie is `SameSite=Lax` by default instead of `None`, so a cross-site request no
   longer carries the session: an app page in a frame of another site reads anonymous state and its writes are
   refused. The Kit's default headers already deny framing (`X-Frame-Options: DENY`), so this reaches only a product
