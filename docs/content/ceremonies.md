@@ -519,10 +519,11 @@ ceremonyTable({
 - Each runtime provider still needs a registry entry with its authorization hosts (`defineProvider`) and its id in
   the configured `providers`.
 - The host side is Tasselli 0.30's `AddTasselliIdentityExternalLogin` with `UseTasselliExternalLoginCallbacks`
-  (`fabricators.tasselli.runtimeLogin`). The contract suite runs it against a 0.32 and a 0.30 host with two runtime providers, by
-  query and by form_post: the begin cookies stay with the flow, both finish through `/login/oidc/complete`, a callback
-  by the other method or over the host's form limits records the host's `Authentication.ExternalRejected` as
-  `flowError` and keeps the flow, and a link and a reauthentication report their own outcome.
+  (`fabricators.tasselli.runtimeLogin`). The contract suite runs it against a 0.32 and a 0.30 host with two runtime
+  providers, by query and by form_post: the begin cookies stay with the flow, both finish through
+  `/login/oidc/complete`, a callback by the other method or over the host's form limits records the host's
+  `Authentication.ExternalRejected` as `flowError` and keeps the flow, and a link and a reauthentication report their
+  own outcome.
 
 One flow runs per browser, and its cookies are its own:
 
