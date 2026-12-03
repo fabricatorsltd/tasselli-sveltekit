@@ -111,6 +111,18 @@ reads of 150 ms take one round trip, not seven. The lock is taken only for what 
 | A `checkpoint` | Stored before the upstream call it protects, as a claim (below) |
 | Every ceremony (`operation`, `getState`, `cancel`, `navigate`, `oidcCallback`), every request that is not GET or HEAD (form actions, POST endpoints), a new browser (its first cookie and record) and an unreadable record | Held for the whole call, so these run one after the other as before: a flow, an OIDC outcome or a receipt is found by one request only, and a rotation is followed by the calls that come after it |
 
+Within one request the context layer reads a browser's record once: the parallel loads of a render start from the
+same read, and a load after a write of the request starts from the record it stored. A merge under the lock always
+reads the store again, so a write of another request or process is never missed. A request without a context cookie
+reads nothing: its new id has no record until the request stores one.
+
+A call that ends a session the backend closed (a sign-out the backend answered, a revoke-all, a finished security
+reset) is not refused by a write of another process. When another process stored the record meanwhile, the old record
+is removed whatever it holds and the ended context is stored under its new id. What the other call stored is dropped:
+merging it could bring back credentials it renewed. A logout the backend answered 401 or 403 ended no session, so
+there the lost write still answers 409 `Bff.ContextConflict`: the other process may hold renewed credentials, and the
+retry signs out with them. A cookieless open and a store failure answer as before.
+
 The merge applies what the call changed since it opened to the stored record: a field only one side changed takes
 that side, and plain objects (the product state, a flow) merge member by member. When both changed the same field:
 

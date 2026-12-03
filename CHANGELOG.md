@@ -3,6 +3,25 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## Unreleased
+
+### @tasselli/sveltekit-bff
+
+- A sign-out the backend answered ends the context even when another process stored the browser's record while the
+  logout was sent (a parallel load on another Worker isolate): the old record is removed and the signed-out context
+  is stored under its new id, instead of answering 409 `Bff.ContextConflict`. What the other call stored is dropped,
+  so no credential it renewed comes back. The same holds for revoke-all and a finished security reset. A logout
+  answered 401 or 403 keeps the 409, so a retry signs out with credentials another process renewed. A sign-out stores
+  nothing before its send.
+- A request without a context cookie makes no context store call: its new id has no record to read. The anonymous
+  sign-in page went from three store reads to none.
+- One request reads a browser's record once: the parallel loads of a render share the read, and a load after a write
+  of the same request starts from the record it stored. A merge under the lock still reads the store.
+- A ceremony stores its receipt and its request id in one write before the send, instead of two.
+- A login step and a sign-out mint the id the context rotates to before the backend call and read it alongside, so on
+  Workers the new id's Durable Object starts during the backend call instead of after it. The id stays in memory until
+  the rotation is stored.
+
 ## 0.4.0 (2026-12-03)
 
 The Kit for Tasselli .NET 0.32.0: realtime hubs through the BFF on Node and Workers, the notification inbox with its
