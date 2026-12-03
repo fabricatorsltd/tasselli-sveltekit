@@ -171,7 +171,7 @@ export const GET = notifications.stream;
 | `enabled` | `false` | Off, `stream` answers 404 `Bff.RouteRejected` |
 | `hub` | `/hubs/notifications` | The backend path of `MapTasselliNotificationHub` |
 | `connect` | the send port | Opens the upstream hub WebSocket. On Workers the default is an `Upgrade` fetch through the send port (the backend origin or the service binding). Node's `fetch` cannot upgrade: pass `nodeHubConnector()` from `/node-server`, which reaches the configured backend origin; without it the stream answers 503 `Bff.InvalidConfiguration` |
-| `limits` | 6, 30, 5000 | Open streams per browser context (`perContext`), per client address (`perClientIp`) and per process or isolate (`perProcess`). At the per-context cap the browser's oldest stream ends (`retry` only) and gives its place to the new one; at the other two the new stream gets a `retry` |
+| `limits` | 6, 30, 5000 | Open streams per browser context (`perContext`), per client address (`perClientIp`) and per process or isolate (`perProcess`). At the per-context cap a new stream that passed every check and watches takes the place of the browser's oldest, which ends (`retry` only), at most once per browser per minute; otherwise, and at the other two caps, the new stream gets a `retry` |
 
 The stream is an ordinary streaming answer: on Node it runs under plain `node build/index.js` as well as under
 `startNodeServer`, and needs no upgrade listener. On Workers the isolate stays alive for as long as a stream is open.
@@ -182,8 +182,8 @@ site.
 
 A cap slot is released when the stream ends, including when the browser leaves and the runtime cancels the body. A
 slot whose release never runs (a request the runtime dropped without telling the stream) frees itself after
-admission time, the longest stream life and a minute; at the per-browser cap the browser's oldest stream gives way at
-once, so such a slot cannot lock a browser out.
+admission time, the longest stream life and a minute; at the per-browser cap the browser's oldest stream gives way to
+a new one that watches, once a minute, so such a slot cannot lock a browser out. A refused request ends no stream.
 
 Each stream opens its own hub connection: the BFF runs SignalR's JSON hub protocol (handshake, `Watch(scope)` with an
 invocation id and its completion, pings every 15 seconds so the hub keeps the connection past its 30-second client
