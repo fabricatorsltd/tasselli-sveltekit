@@ -338,7 +338,7 @@ test('a write that loses to another writer answers 409; a failing store answers 
   const original = console.error;
   console.error = (line: string) => logs.push(line);
   try {
-    const unavailable = await rejected(createContextLayer({ config, store: broken }).withContext(requestEvent(), async () => undefined));
+    const unavailable = await rejected(createContextLayer({ config, store: broken }).withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async () => undefined));
     assert.deepEqual([unavailable.code, unavailable.status], ['Bff.ContextUnavailable', 503]);
     assert.match(logs[0]!, /Context read failed: EIO$/);
     assert.notInclude(logs.join(), '/var/secret');
@@ -864,4 +864,52 @@ test('a cookieless checkpoint that would rotate refuses before the store sees it
   );
   assert.strictEqual(error.code, 'Bff.SignInRequired');
   assert.deepEqual(store.writes, []);
+});
+
+function callLog() {
+  const inner = memoryContextStore();
+  const calls: string[] = [];
+  const store: ContextStore = {
+    read: (id) => (calls.push('read'), inner.read(id)),
+    write: (id, sealed, version) => (calls.push('write'), inner.write(id, sealed, version)),
+    rotate: (from, to, sealed, version) => (calls.push('rotate'), inner.rotate(from, to, sealed, version)),
+    remove: (id) => (calls.push('remove'), inner.remove(id)),
+  };
+  return { store, inner, calls };
+}
+
+test('an anonymous request without a context cookie makes no store call; a load after a write of the request sees it', async () => {
+  const { store, calls } = callLog();
+  const { layer } = setup(store);
+  const event = requestEvent();
+  const tokens = await Promise.all([1, 2, 3].map(() => layer.withContext({ ...event } as TestRequestEvent, (context) => layer.csrfToken(event, context))));
+  assert.strictEqual(new Set(tokens).size, 1);
+  assert.deepEqual(calls, [], 'three loads and a token, no read');
+  await layer.withContext({ ...event } as TestRequestEvent, async (context) => void (context.product.theme = 'first'));
+  const theme = await layer.withContext({ ...event } as TestRequestEvent, async (context) => context.product.theme);
+  assert.strictEqual(theme, 'first');
+  assert.deepEqual(calls, ['write'], 'the record this request stored is not read back');
+  const later = requestEvent({ cookies: { '__Host-app-context': cookieOf(event)!.value! } });
+  assert.strictEqual(await layer.withContext(later, async (context) => context.product.theme), 'first');
+  assert.deepEqual(calls, ['write', 'read'], 'the next request reads it');
+});
+
+test('the parallel loads of one request read the store once and see what an earlier load of the request stored', async () => {
+  const { store, inner, calls } = callLog();
+  const { layer } = setup(store);
+  const id = await storedBrowser(layer);
+  calls.length = 0;
+  const event = requestEvent({ cookies: { '__Host-app-context': id } });
+  const themes = await Promise.all(Array.from({ length: 7 }, () => layer.withContext({ ...event } as TestRequestEvent, async (context) => context.product.theme)));
+  assert.deepEqual(themes, Array(7).fill('x'));
+  assert.deepEqual(calls, ['read'], 'seven loads, one read');
+  await layer.withContext({ ...event } as TestRequestEvent, async (context) => void (context.product.theme = 'y'));
+  assert.deepEqual(calls, ['read', 'read', 'write'], 'a write still checks the store under the lock');
+  assert.strictEqual(await layer.withContext({ ...event } as TestRequestEvent, async (context) => context.product.theme), 'y');
+  assert.deepEqual(calls, ['read', 'read', 'write'], 'a later load of the request starts from the record it stored');
+  // Another process stores meanwhile: the next write of the request still merges over it.
+  const record = inner.records.get(id)!;
+  await inner.write(id, record.sealed, record.version);
+  await layer.withContext({ ...event } as TestRequestEvent, async (context) => void (context.product.theme = 'z'));
+  assert.strictEqual(await layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => context.product.theme), 'z');
 });

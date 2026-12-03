@@ -983,6 +983,107 @@ test('sign-out ends the session and rotates the token', async () => {
   assert.deepEqual(calls(), ['POST /auth/session/browser/logout']);
 });
 
+function countedStore() {
+  const inner = memoryContextStore();
+  const log: string[] = [];
+  const store = {
+    records: inner.records,
+    read: (id: string) => (log.push(`read ${id}`), inner.read(id)),
+    write: (id: string, sealed: Uint8Array, version: number | null) => (log.push(`write ${id}`), inner.write(id, sealed, version)),
+    rotate: (from: string, to: string, sealed: Uint8Array, version: number | null) => (log.push(`rotate ${from} ${to}`), inner.rotate(from, to, sealed, version)),
+    remove: (id: string) => (log.push(`remove ${id}`), inner.remove(id)),
+  };
+  return { store, log, inner };
+}
+
+// Another process (a Worker isolate with its own lock) renews the session of the browser `id` names.
+async function renewElsewhere(store: ReturnType<typeof memoryContextStore>, id: string) {
+  const other = createContextLayer({ config: withGoogle, store });
+  await other.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => {
+    context.cookies[`${prefix}refresh`] = { value: 'r2', expiresAt: Date.now() + 86_400_000, path: '/' };
+  });
+}
+
+test('sign-out succeeds and clears the context when another process renews the session while the logout is sent', async () => {
+  const { store, inner } = countedStore();
+  let old: string | undefined;
+  let release!: () => void;
+  let late: Promise<unknown> | undefined;
+  const { op, withContext, browser, calls } = setup({
+    'POST /auth/session/browser/logout': [
+      async () => {
+        await renewElsewhere(inner, (old = browser()!));
+        // A load of the other process opened the record before the sign-out stored and changes it after.
+        const opened = new Promise<void>((resolve) => {
+          late = createContextLayer({ config: withGoogle, store: inner }).withContext(requestEvent({ cookies: { '__Host-app-context': old! } }), async (context) => {
+            resolve();
+            await new Promise<void>((done) => (release = done));
+            context.cookies[`${prefix}refresh`] = { value: 'r3', expiresAt: Date.now() + 86_400_000, path: '/' };
+          }).then(() => undefined, (error: AppError) => error.code);
+        });
+        await opened;
+        return tasselliSessionResponse(null);
+      },
+    ],
+  }, { store });
+  await withContext(signedIn);
+  const answer = await op('/session/sign-out');
+  assert.strictEqual(answer.status, 200);
+  assert.strictEqual(answer.body.state.status, 'anonymous');
+  assert.deepEqual(calls(), ['POST /auth/session/browser/logout']);
+  assert.notStrictEqual(browser(), old);
+  assert.isFalse(inner.records.has(old!), 'the old record and the credentials renewed there are removed');
+  assert.deepEqual(await withContext((context) => context.cookies), {}, 'the new context holds no backend credentials');
+  release();
+  assert.strictEqual(await late, 'Bff.ContextConflict', 'a load of the other process cannot store the old id again');
+  assert.isFalse(inner.records.has(old!));
+});
+
+test('a sign-out whose logout the backend refused keeps the 409 when another process renewed the session, and the retry signs out with its credentials', async () => {
+  const { store, inner } = countedStore();
+  let old: string | undefined;
+  const { op, withContext, browser, requests } = setup({
+    'POST /auth/session/browser/logout': [
+      async () => (await renewElsewhere(inner, (old = browser()!)), tasselliErrorResponse('Authentication.InvalidSession', { status: 401 })),
+      tasselliSessionResponse(null),
+    ],
+  }, { store });
+  await withContext(signedIn);
+  const refused = await op('/session/sign-out');
+  assert.deepEqual([refused.status, refused.body.code], [409, 'Bff.ContextConflict']);
+  assert.strictEqual(browser(), old);
+  assert.strictEqual(await withContext((context) => context.cookies[`${prefix}refresh`]?.value), 'r2', 'the renewed credentials are kept');
+  assert.strictEqual((await op('/session/sign-out')).status, 200);
+  assert.include(requests.at(-1)!.headers.get('cookie') ?? '', 'r2', 'the retry sends the renewed credentials');
+  assert.isFalse(inner.records.has(old!));
+});
+
+test('a login step stores its receipt and request id in one write before the send, and warms the id it rotates to', async () => {
+  const { store, log } = countedStore();
+  let before: string[] = [];
+  let held: unknown;
+  const harness = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/identity/login/browser/password': [
+      async () => {
+        before = [...log];
+        held = await harness.withContext((context) => [context.receipts?.map((receipt) => receipt.outcome), typeof context.loginStep?.requestId]);
+        return signedInAnswer();
+      },
+    ],
+    'GET /auth/identity/state': [stateAnswer()],
+  }, { store });
+  await harness.state();
+  const anonymous = harness.browser()!;
+  assert.deepEqual(log, [], 'an anonymous state read of a new browser makes no store call');
+  await harness.op('/login/password', { login: 'ada@example.com', password: 'correct horse' });
+  const rotated = harness.browser()!;
+  assert.notStrictEqual(rotated, anonymous);
+  assert.deepEqual(before, [`read ${anonymous}`, `write ${anonymous}`, `read ${rotated}`], 'one read, one write, the warm read of the next id');
+  assert.deepEqual(held, [['unknown'], 'string'], 'the one write held the receipt and the request id');
+  assert.include(log, `rotate ${anonymous} ${rotated}`);
+});
+
 test('the table is restricted, extended and checked at construction', () => {
   const small = ceremonyTable({ enable: ['/login/password'], entries: { '/profile/name': { kind: 'write', access: 'session', method: 'POST', path: '/profile/name', fields: { name: field.text(64) } } } });
   assert.deepEqual(Object.keys(small.entries), ['/login/password', '/profile/name']);

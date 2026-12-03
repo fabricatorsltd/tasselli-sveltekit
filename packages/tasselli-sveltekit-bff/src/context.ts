@@ -256,6 +256,12 @@ interface OpenContext {
   cookieless: boolean;
   /** The id the browser presented when this call opened it (or followed to); a rotation or a write never changes it. */
   opened: string;
+  /** A staged checkpoint not stored yet: stored before the next backend send, or when the call ends. */
+  due: boolean;
+  /** The session ended in this call (a sign-out): its rotation is stored even when another process wrote meanwhile. */
+  ended: boolean;
+  /** The id the next rotation moves to, minted ahead so its store could start; never disclosed before the rotation. */
+  next?: string;
 }
 
 function failure(event: RequestEvent, operation: string, error: unknown): never {
@@ -398,18 +404,39 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   // request takes this id, so they queue behind each other and hand out tokens for the id the cookie will name.
   const minted = new WeakMap<RequestEvent['cookies'], string>();
 
+  // The records this layer read or stored during one request (per `event.cookies` object), by id: the parallel loads
+  // of one render read the store once. A shared open (a GET or HEAD read) starts from it; a locked open reads the store
+  // again unless the id was minted by this request, which no other request can know; a merge always reads the store.
+  const seen = new WeakMap<RequestEvent['cookies'], Map<string, Promise<StoredContext | null>>>();
+  const recordsOf = (event: RequestEvent) => {
+    let records = seen.get(event.cookies);
+    if (!records) seen.set(event.cookies, (records = new Map()));
+    return records;
+  };
+  const remember = (event: RequestEvent, id: string, stored: StoredContext | null) => void recordsOf(event).set(id, Promise.resolve(stored));
+
   const browserId = (event: RequestEvent): { id: string; known: boolean } => {
     const current = event.cookies.get(storeSettings(event).contextCookie);
     if (current && browserIdPattern.test(current)) return { id: current, known: true };
     let id = minted.get(event.cookies);
-    if (id === undefined) minted.set(event.cookies, (id = randomToken()));
+    if (id === undefined) {
+      minted.set(event.cookies, (id = randomToken()));
+      // A new id has no record: nothing to read until this request stores one.
+      remember(event, id, null);
+    }
     return { id, known: false };
   };
 
   const fresh = (): KitContext<Product> => ({ schema: 1, expiresAt: Date.now() + lifetime, cookies: {}, product: product.initial() });
 
   const rotateContext = (_event: RequestEvent, context: KitContext<Product>) => {
-    context.rotation = randomToken();
+    const state = open.get(context);
+    context.rotation = state?.next ?? randomToken();
+    if (state) {
+      delete state.next;
+      // A later rotation (a sign-in after a sign-out in one call) stores its session the usual way.
+      state.ended = false;
+    }
     context.expiresAt = Date.now() + lifetime;
     delete context.requestSalt;
   };
@@ -425,11 +452,27 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   }
 
   async function read(event: RequestEvent, id: string): Promise<StoredContext | null> {
+    let stored: StoredContext | null;
     try {
-      return await options.store.read(id);
+      stored = await options.store.read(id);
     } catch (error) {
       failure(event, 'read', error);
     }
+    remember(event, id, stored);
+    return stored;
+  }
+
+  // The record this request last read or stored under `id`, or one read now, shared by the calls that ask meanwhile.
+  function cachedRead(event: RequestEvent, id: string): Promise<StoredContext | null> {
+    const records = recordsOf(event);
+    const known = records.get(id);
+    if (known) return known;
+    const reading = read(event, id);
+    records.set(id, reading);
+    reading.catch(() => {
+      if (records.get(id) === reading) records.delete(id);
+    });
+    return reading;
   }
 
   async function load(event: RequestEvent, id: string, stored?: StoredContext | null): Promise<{ context: KitContext<Product>; version: number | null; discarded: boolean; stored: boolean }> {
@@ -557,13 +600,22 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     // Checked before anything is sealed or stored: a refused write leaves the store as it was.
     if (state.cookieless && (target !== state.id || !state.known || !state.stored || transientJar(context) !== state.transient)) throw cookieRequired();
     let version: number | false;
+    let sealed: Uint8Array;
     try {
-      const sealed = await seal(storeSettings(event).key, target, record);
+      sealed = await seal(storeSettings(event).key, target, record);
       version = target === state.id ? await options.store.write(target, sealed, state.version) : await options.store.rotate(state.id, target, sealed, state.version);
     } catch (error) {
       failure(event, 'write', error);
     }
     if (version === false) return false;
+    stored(event, context, state, target, sealed, version, snapshot);
+    return true;
+  }
+
+  // Takes a stored write into the open context: the cookie, the id and version it holds, the request's records.
+  function stored(event: RequestEvent, context: KitContext<Product>, state: OpenContext, target: string, sealed: Uint8Array, version: number, snapshot: string) {
+    if (target !== state.id) remember(event, state.id, null);
+    remember(event, target, { sealed, version });
     const transient = transientJar(context);
     if (target !== state.id || !state.known || transient !== state.transient) setCookie(event, target, transient);
     state.id = target;
@@ -572,20 +624,52 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     state.stored = true;
     state.transient = transient;
     state.snapshot = snapshot;
+    state.due = false;
     delete context.rotation;
-    return true;
+  }
+
+  // Stores an ended session after its write lost to another process (a call of another instance stored the record
+  // meanwhile): the old record is removed whatever it holds now, then the ended context is stored under its new id.
+  // What the other call stored is dropped on purpose: merging it could bring back the credentials just forgotten.
+  async function storeEnded(event: RequestEvent, context: KitContext<Product>, state: OpenContext): Promise<void> {
+    context.rotation ??= randomToken();
+    const target = context.rotation;
+    const record = recordOf(context);
+    const snapshot = JSON.stringify(record);
+    let version: number | false;
+    let sealed: Uint8Array;
+    try {
+      await options.store.remove(state.id);
+      sealed = await seal(storeSettings(event).key, target, record);
+      version = await options.store.write(target, sealed, null);
+      // A record of this rotation the lost write left behind (its withdrawal failed): only this call knows the id.
+      if (version === false) version = await options.store.write(target, sealed, (await options.store.read(target))?.version ?? null);
+    } catch (error) {
+      failure(event, 'write', error);
+    }
+    if (version === false) throw conflict();
+    stored(event, context, state, target, sealed, version, snapshot);
   }
 
   // Holding the lock, the version read is the one to write over. A call opened side by side takes the lock now and
   // merges with what was stored meanwhile, retrying a write that lost to another process; a checkpoint (`claim`)
   // never retries and treats any field both changed as a conflict.
   async function persist(event: RequestEvent, context: KitContext<Product>, state: OpenContext, claim = false): Promise<void> {
-    if (!changed(context, state)) return;
-    if (state.holding) {
-      if (!(await write(event, context, state))) throw conflict();
+    if (!changed(context, state)) {
+      state.due = false;
       return;
     }
+    if (state.holding) {
+      if (await write(event, context, state)) return;
+      if (state.ended && !state.cookieless) return storeEnded(event, context, state);
+      throw conflict();
+    }
     await withLock(event, state, async () => {
+      // Forced only for the record this call opened: after following the cookie to another id, it merges as usual.
+      if (state.ended && !state.cookieless && !state.moved) {
+        if (await write(event, context, state)) return;
+        return storeEnded(event, context, state);
+      }
       for (let attempt = 1; ; attempt++) {
         await rebase(event, context, state, claim);
         if (!changed(context, state)) return;
@@ -615,10 +699,10 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     // A read of a stored context opens without the lock: the record is merged under the lock only if the call changed
     // it. A new browser (its first cookie and record), an unreadable record and every other request keep the lock.
     if (!presented && !locked && known && (method === 'GET' || method === 'HEAD')) {
-      const loaded = await load(event, id);
+      const loaded = await load(event, id, await cachedRead(event, id));
       if (loaded.stored && !loaded.discarded) {
         const presentedCsrf = await csrfTokenFor(storeSettings(event).key, id);
-        const state: OpenContext = { id, version: loaded.version, known, stored: true, transient: transientJar(loaded.context), snapshot: JSON.stringify(loaded.context), presentedCsrf, presented: false, shared: true, holding: false, moved: false, cookieless, opened: id };
+        const state: OpenContext = { id, version: loaded.version, known, stored: true, transient: transientJar(loaded.context), snapshot: JSON.stringify(loaded.context), presentedCsrf, presented: false, shared: true, holding: false, moved: false, cookieless, opened: id, due: false, ended: false };
         return run(event, loaded.context, state, action);
       }
     }
@@ -635,11 +719,12 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
           return await openContext(event, action, undefined, locked, cookieless);
         }
       }
-      const loaded = await load(event, id);
+      // An id this request minted has no record but what this request stored; any other is read under the lock.
+      const loaded = await load(event, id, !presented && minted.get(event.cookies) === id ? await cachedRead(event, id) : undefined);
       if (presented && (!loaded.stored || loaded.discarded || !presented.admit(loaded.context))) throw new AppError('Bff.FlowExpired', 409);
       const context = loaded.context;
       const presentedCsrf = known ? await csrfTokenFor(storeSettings(event).key, id) : undefined;
-      const state: OpenContext = { id, version: loaded.version, known, stored: loaded.stored, transient: transientJar(context), snapshot: JSON.stringify(context), presentedCsrf, presented: !!presented, shared: false, holding: true, moved: false, cookieless, opened: id };
+      const state: OpenContext = { id, version: loaded.version, known, stored: loaded.stored, transient: transientJar(context), snapshot: JSON.stringify(context), presentedCsrf, presented: !!presented, shared: false, holding: true, moved: false, cookieless, opened: id, due: false, ended: false };
       if (loaded.discarded) rotateContext(event, context);
       return await run(event, context, state, action);
     } finally {
@@ -668,6 +753,32 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     const state = open.get(context);
     if (!state) throw new TypeError('checkpoint needs a context opened by withContext.');
     await persist(event, context, state, true);
+  }
+
+  // A checkpoint that may wait for the next backend send: holding the lock, no call of this process stores meanwhile
+  // and a write of another process makes it fail all the same, so two checkpoints with no send between them are one
+  // write. A call opened side by side stores it now.
+  async function stage(event: RequestEvent, context: KitContext<Product>): Promise<void> {
+    const state = open.get(context);
+    if (!state) throw new TypeError('stage needs a context opened by withContext.');
+    if (state.holding) state.due = true;
+    else await persist(event, context, state, true);
+  }
+
+  async function flush(event: RequestEvent, context: KitContext<Product>): Promise<void> {
+    const state = open.get(context);
+    if (state?.due) await persist(event, context, state, true);
+  }
+
+  // Mints the id the next rotation of this call moves to and starts its store (for a Durable Object, its start) beside
+  // the backend call that may lead to it. The read only warms the store; its answer is not used.
+  function prepareRotation(context: KitContext<Product>) {
+    const state = open.get(context);
+    if (!state || context.rotation !== undefined || state.next !== undefined) return;
+    const next = (state.next = randomToken());
+    void Promise.resolve()
+      .then(() => options.store.read(next))
+      .catch(() => undefined);
   }
 
   async function csrfToken(event: RequestEvent, context: KitContext<Product>): Promise<string> {
@@ -709,6 +820,13 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   contextLocks.set(layer, {
     exclusive: (event, context, section) => exclusive(event, context as KitContext<Product>, section),
     withContext: (event, action) => openContext(event, action as (context: KitContext<Product>) => Promise<never>, undefined, true),
+    stage: (event, context) => stage(event, context as KitContext<Product>),
+    flush: (event, context) => flush(event, context as KitContext<Product>),
+    prepareRotation: (context) => prepareRotation(context as KitContext<Product>),
+    end: (context) => {
+      const state = open.get(context as KitContext<Product>);
+      if (state) state.ended = true;
+    },
   });
   return layer;
 }

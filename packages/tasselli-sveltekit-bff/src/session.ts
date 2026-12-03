@@ -784,6 +784,8 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   const spendsProof = (request: SessionRequestOptions) => request.proof !== undefined || [...new Headers(request.headers).keys()].length > 0;
 
   async function upstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: SessionRequestOptions & ElevationRetry & ElevationReplayGuard & ElevationRecovery = {}, retried = false): Promise<UpstreamResult<T>> {
+    // A staged checkpoint is stored before anything reaches the backend.
+    await lock?.flush(event, context as KitContext<unknown>);
     const write = (request.method ?? 'GET') !== 'GET';
     const headers = new Headers(request.headers);
     for (const [name, value] of new Headers(strategy.requestHeaders(event, context, path))) headers.set(name, value);
@@ -997,6 +999,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     if (!retry || typeof retry.userId !== 'string' || typeof retry.proof !== 'string' || typeof retry.requestId !== 'string') throw new AppError('Bff.LoginExpired', 409);
     await ensureBinding(event, context);
     await layer.checkpoint(event, context);
+    lock?.prepareRotation(context as KitContext<unknown>);
     const result = await upstream(event, context, paths.login, { method: 'POST', body: { userId: retry.userId, proof: retry.proof, requestId: retry.requestId }, forwardUserAgent: true });
     csrf.adopt(context, result.data, { required: false });
     return signedIn(event, context, isObject(result.data) ? (grantUser(event, context, result.data) ?? retry.userId) : retry.userId);
@@ -1218,26 +1221,33 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     throw new AppError(state.status === 'anonymous' && state.sessionError ? 'Bff.SessionExpired' : 'Bff.SignInRequired', 401);
   }
 
-  function endSession(event: RequestEvent, context: KitContext<Product>, reason: SignOutReason) {
+  // `closed`: the backend ended the session itself, so the ended context is stored even over a write of another process.
+  function endSession(event: RequestEvent, context: KitContext<Product>, reason: SignOutReason, closed = true) {
     strategy.forget(event, context, 'all');
     csrf.forget(context);
     clearIdentity(context);
     for (const field of ['pending', 'loginRetry', 'loginStep', 'refreshRetry', 'receipts', 'authReturn', 'authReturnExpiresAt'] as const) delete context[field];
     layer.rotateContext(event, context);
+    if (closed) lock?.end(context as KitContext<unknown>);
     emit(event, context, reason);
   }
 
   async function signOut(event: RequestEvent, context: KitContext<Product>) {
+    let closed = true;
     if (strategy.inspect(event, context).refreshable) {
       try {
         await ensureBinding(event, context);
+        lock?.prepareRotation(context as KitContext<unknown>);
         await upstream(event, context, paths.logout, { method: 'POST' });
       } catch (error) {
         // 401 and 403 mean the backend holds no session for these credentials any more; anything else is retried by the person.
         if (!(error instanceof AppError) || (error.status !== 401 && error.status !== 403)) throw error;
+        // Another process may have renewed the session meanwhile: its credentials are not dropped unseen, so a write
+        // that loses answers 409 and the person's retry signs out with them.
+        closed = false;
       }
     }
-    endSession(event, context, 'signOut');
+    endSession(event, context, 'signOut', closed);
   }
 
   async function revokeAll(event: RequestEvent, context: KitContext<Product>) {

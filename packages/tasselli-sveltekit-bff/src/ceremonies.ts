@@ -1692,6 +1692,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     if (value.kind === 'login') delete context.flowError;
     // Stored before the send: a held request id or a spent challenge must survive a crash during the call.
     if (value.requestId || spendFirst) await layer.checkpoint(event, context);
+    // A login step may sign in: the context's next id gets its store ready during the backend call.
+    if (value.kind === 'login') contextLocks.get(layer)?.prepareRotation(context as KitContext<unknown>);
 
     let notLinked: Record<string, string> | undefined;
     const onError = (data: unknown) => {
@@ -1874,7 +1876,9 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         admitFactor(context, value);
         await admitChallenge(event, context, value);
         let idempotencyKey = repeatWrite ? prior.key : undefined;
-        if (!repeatStep && !repeatWrite) {
+        // A sign-out stores nothing before its send: sending it again is harmless, and its only write is the ended
+        // context, which another process's write cannot refuse.
+        if (!repeatStep && !repeatWrite && value.kind !== 'sign-out') {
           const sentFrom = value.retry === 'idempotent' ? await bindingDigest(event, context) : undefined;
           if (value.retry === 'idempotent') idempotencyKey = randomToken();
           remember(context, {
@@ -1886,7 +1890,10 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
             ...(idempotencyKey ? { key: idempotencyKey } : {}),
             ...(sentFrom ? { binding: sentFrom } : {}),
           });
-          await layer.checkpoint(event, context);
+          // Stored with the step's own checkpoint when one follows before the send: one write instead of two.
+          const lock = contextLocks.get(layer);
+          if (lock) await lock.stage(event, context as KitContext<unknown>);
+          else await layer.checkpoint(event, context);
         }
         let answer: unknown;
         try {

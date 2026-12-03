@@ -12,6 +12,14 @@ export interface ContextLock {
   exclusive<T>(event: RequestEvent, context: KitContext<unknown>, section: () => Promise<T>): Promise<T>;
   /** Opens the context holding the browser's lock for the whole action, whatever the request method. */
   withContext<T>(event: RequestEvent, action: (context: KitContext<unknown>) => Promise<T>): Promise<T>;
+  /** A checkpoint that may wait until the next backend send (`flush`) or the end of the call. */
+  stage(event: RequestEvent, context: KitContext<unknown>): Promise<void>;
+  /** Stores a staged checkpoint; the session calls it before every backend send. */
+  flush(event: RequestEvent, context: KitContext<unknown>): Promise<void>;
+  /** Mints the id of the next rotation and warms its store beside the backend call that may lead to it. */
+  prepareRotation(context: KitContext<unknown>): void;
+  /** Marks the session ended in this call: its rotation is stored even when another process wrote the record meanwhile. */
+  end(context: KitContext<unknown>): void;
 }
 
 export const contextLocks = new WeakMap<object, ContextLock>();
