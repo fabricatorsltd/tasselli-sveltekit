@@ -128,6 +128,11 @@
       "svelte": "./dist/notifications.js",
       "default": "./dist/notifications.js"
     },
+    "./unsubscribe-worker": {
+      "types": "./dist/unsubscribe-worker.d.ts",
+      "svelte": "./dist/unsubscribe-worker.js",
+      "default": "./dist/unsubscribe-worker.js"
+    },
     "./package.json": "./package.json"
   },
   "fabricators": {
@@ -152,7 +157,8 @@
       "./honeypot": "workers-safe",
       "./realtime": "workers-safe",
       "./node-server": "node-only",
-      "./notifications": "workers-safe"
+      "./notifications": "workers-safe",
+      "./unsubscribe-worker": "workers-only"
     },
     "tasselli": {
       "trace": ">=0.29.0 <0.31.0",

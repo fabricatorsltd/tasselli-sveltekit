@@ -7,12 +7,24 @@ import process from 'node:process';
 import { Duplex } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { realtimeSinkKey, realtimeSinkVersion } from './internal/realtime-sink.ts';
+import type { BffConfig, BffSettings } from './internal/settings.ts';
+import {
+  answerUnsubscribe,
+  checkUnsubscribePrefix,
+  defaultUnsubscribePrefix,
+  underUnsubscribePrefix,
+  unsubscribeBodyLimit,
+  unsubscribeTimeoutMs,
+  type UnsubscribeSend,
+} from './internal/unsubscribe.ts';
 import type { RealtimeAdmission, RealtimeConnectResult, RealtimeEndCause, RealtimeProbeAnswer, RealtimeUpgradeSink } from './realtime.ts';
 
 // The Node entry around adapter-node's build: it imports build/index.js (which starts adapter-node's own server) and
 // build/handler.js, and adds an upgrade listener. An upgrade under the realtime prefix goes through adapter-node's own
 // handler with a sink on the request, so the realtime handle runs the gate on the real SvelteKit request; once the
-// gate admits it, this module opens the upstream socket and relays bytes. No WebSocket library: a byte relay.
+// gate admits it, this module opens the upstream socket and relays bytes. No WebSocket library: a byte relay. With
+// `unsubscribe`, requests under the one-click unsubscribe prefix are answered before adapter-node's handler, since
+// SvelteKit refuses a cross-site form POST without Origin, and forwarded to the backend.
 
 /** The GUID of RFC 6455 section 1.3, appended to the key for `Sec-WebSocket-Accept`. */
 export const websocketGuid = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -108,10 +120,30 @@ export function openUpstreamSocket(options: UpstreamSocketOptions): Promise<Upst
   });
 }
 
+/** The one-click unsubscribe forwarder of `startNodeServer`. */
+export interface NodeUnsubscribeOptions {
+  /**
+   * The BFF configuration, as `createBff` gets it (`bffConfigFromEnv()` from `/config/node`): the backend origin and
+   * the BFF secret are read from it. A backend binding cannot be used on Node.
+   */
+  config: BffConfig;
+  /** The public path prefix the mail's unsubscribe URL names. Default `/notifications/unsubscribe/`. */
+  prefix?: string;
+  /** The backend prefix of `MapTasselliNotificationUnsubscribe`. Default: the same as `prefix`. */
+  upstream?: string;
+  /** TLS or agent options to reach the backend. Default `realtime.tls`; required when the BFF declares `customSend`. */
+  tls?: NodeRealtimeTls;
+  /** The header names of `createBff({ headers })`, when the product renamed them. */
+  headers?: { bffSecret?: string; clientIp?: string };
+}
+
 export interface NodeServerOptions {
   /** The adapter-node output directory (with `index.js` and `handler.js`): a path, or a file URL such as `new URL('./build/', import.meta.url)`. */
   build: string | URL;
-  realtime?: {
+  /** Forwards one-click unsubscribe requests to the backend before SvelteKit sees them. */
+  unsubscribe?: NodeUnsubscribeOptions;
+  /** `false` when the build serves no realtime hub: no upgrade listener and no start-up probe. */
+  realtime?: false | {
     /** TLS or agent options for the upstream socket; required when the BFF declares `customSend`. */
     tls?: NodeRealtimeTls;
     /** On SIGTERM and SIGINT the open connections end spread over this long. Default 5 seconds. */
@@ -126,8 +158,8 @@ export interface NodeServerOptions {
 export interface NodeServer {
   /** adapter-node's server. */
   readonly server: Server;
-  /** What the realtime handle answered the probe. */
-  readonly realtime: RealtimeProbeAnswer;
+  /** What the realtime handle answered the probe; undefined with `realtime: false`. */
+  readonly realtime: RealtimeProbeAnswer | undefined;
   /** Open relayed connections. */
   connections(): number;
 }
@@ -211,8 +243,10 @@ export async function startNodeServer(options: NodeServerOptions): Promise<NodeS
   const env = (name: string) => process.env[envPrefix + name];
   const socketActivation = Number(env('LISTEN_PID') ?? 0) === process.pid && Number(env('LISTEN_FDS') ?? 0) === 1;
   if (socketActivation && Number(env('IDLE_TIMEOUT') ?? 0) > 0) fatal(`${envPrefix}IDLE_TIMEOUT cannot be used with socket activation: adapter-node's idle shutdown does not count relayed connections.`);
-  const realtimeOptions = options.realtime ?? {};
+  const realtimeOn = options.realtime !== false;
+  const realtimeOptions = options.realtime === false ? {} : (options.realtime ?? {});
   const spreadMs = realtimeOptions.shutdownSpreadMs ?? 5_000;
+  const unsubscribe = options.unsubscribe === undefined ? undefined : unsubscribeOptions(options.unsubscribe);
   if (!Number.isSafeInteger(spreadMs) || spreadMs < 0) throw new TypeError('realtime.shutdownSpreadMs must be a whole number of milliseconds.');
   let directory = typeof options.build !== 'string' ? options.build.href : options.build.startsWith('file:') ? options.build : pathToFileURL(resolvePath(options.build)).href;
   if (!directory.endsWith('/')) directory += '/';
@@ -223,6 +257,17 @@ export async function startNodeServer(options: NodeServerOptions): Promise<NodeS
   const handler: Handler = exported.handler;
   const { server } = (await import(new URL('index.js', directory).href)) as { server?: Server };
   if (!server || typeof server.on !== 'function') fatal(`${directory}index.js exports no server: is this an adapter-node 6 build?`);
+  // Before anything else can await: index.js listens as soon as it is imported, and no request is read before then.
+  if (unsubscribe) {
+    const forward = unsubscribeForwarder(unsubscribe, env, unsubscribe.tls ?? realtimeOptions.tls);
+    const others = server.listeners('request') as Array<(req: IncomingMessage, res: ServerResponse) => void>;
+    server.removeAllListeners('request');
+    server.on('request', (req: IncomingMessage, res: ServerResponse) => {
+      if (underUnsubscribePrefix(requestPath(req), unsubscribe.prefix)) return void forward(req, res);
+      for (const listener of others) listener.call(server, req, res);
+    });
+  }
+  if (!realtimeOn) return Object.freeze({ server, realtime: undefined, connections: () => 0 });
 
   let ready: RealtimeProbeAnswer | undefined;
   let warnedPlain = false;
@@ -246,6 +291,7 @@ export async function startNodeServer(options: NodeServerOptions): Promise<NodeS
   const answer = probed.answer;
   if (answer.version !== realtimeSinkVersion) fatal(`the realtime handle in the build speaks sink version ${String(answer.version)}, this server ${realtimeSinkVersion}: install the same @tasselli/sveltekit-bff version for both.`);
   if (answer.customSend && !realtimeOptions.tls) fatal('the BFF has its own send port (customSend): startNodeServer needs realtime.tls to reach the backend the same way.');
+  if (answer.customSend && unsubscribe && !unsubscribe.tls && !realtimeOptions.tls) fatal('the BFF has its own send port (customSend): startNodeServer needs unsubscribe.tls or realtime.tls to reach the backend the same way.');
   ready = answer;
 
   function handOff(req: IncomingMessage, socket: Socket, head: Buffer) {
@@ -369,4 +415,128 @@ export async function startNodeServer(options: NodeServerOptions): Promise<NodeS
   process.on('SIGINT', shutdown);
 
   return Object.freeze({ server, realtime: answer, connections: () => relays.size });
+}
+
+interface UnsubscribeSettings extends NodeUnsubscribeOptions {
+  prefix: string;
+  upstream: string;
+  names: { bffSecret: string; clientIp: string };
+}
+
+// Checked before the build is imported, so a wrong option throws before the server listens.
+function unsubscribeOptions(options: NodeUnsubscribeOptions): UnsubscribeSettings {
+  if (!options || typeof options.config !== 'function') throw new TypeError('unsubscribe.config must be the BFF configuration function.');
+  const prefix = checkUnsubscribePrefix(options.prefix ?? defaultUnsubscribePrefix, 'unsubscribe.prefix');
+  const upstream = checkUnsubscribePrefix(options.upstream ?? prefix, 'unsubscribe.upstream');
+  const names = { bffSecret: options.headers?.bffSecret ?? 'X-Bff-Secret', clientIp: options.headers?.clientIp ?? 'X-Bff-Client-IP' };
+  for (const name of Object.values(names)) if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name)) throw new TypeError(`"${name}" is not a valid header name.`);
+  return { ...options, prefix, upstream, names };
+}
+
+function requestPath(req: IncomingMessage): string {
+  try {
+    return new URL(req.url ?? '/', 'http://localhost').pathname;
+  } catch {
+    return '';
+  }
+}
+
+// adapter-node's client address (ADDRESS_HEADER and XFF_DEPTH, src/handler.js): the forwarder runs before its
+// handler, so the backend's per-client limit would otherwise see the proxy. Undefined where adapter-node would throw.
+function nodeClientAddress(req: IncomingMessage, env: (name: string) => string | undefined): string | undefined {
+  const header = (env('ADDRESS_HEADER') ?? '').toLowerCase();
+  if (!header) return req.socket?.remoteAddress;
+  const raw = req.headers[header];
+  if (raw === undefined) return undefined;
+  const value = Array.isArray(raw) ? raw.join(',') : raw;
+  if (header !== 'x-forwarded-for') return value;
+  const depth = Number.parseInt(env('XFF_DEPTH') ?? '1', 10);
+  const addresses = value.split(',');
+  if (!(depth >= 1) || depth > addresses.length) return undefined;
+  return addresses[addresses.length - depth]!.trim();
+}
+
+function readNodeBody(req: IncomingMessage): Promise<Uint8Array<ArrayBuffer> | undefined> {
+  const declared = Number(req.headers['content-length'] ?? 0);
+  if (declared > unsubscribeBodyLimit) return Promise.resolve(undefined);
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    const finish = (value: Uint8Array<ArrayBuffer> | undefined) => {
+      clearTimeout(timer);
+      req.removeAllListeners('data');
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish(undefined), unsubscribeTimeoutMs);
+    req.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > unsubscribeBodyLimit) return finish(undefined);
+      chunks.push(chunk);
+    });
+    req.on('end', () => finish(new Uint8Array(Buffer.concat(chunks))));
+    req.on('error', () => finish(undefined));
+  });
+}
+
+function nodeSend(tls: NodeRealtimeTls | undefined): UnsubscribeSend {
+  const { agent, ...options } = tls ?? {};
+  return (url, init) =>
+    new Promise((resolve, reject) => {
+      const send = url.protocol === 'https:' ? httpsRequest : httpRequest;
+      const headers = { ...init.headers, ...(init.body ? { 'Content-Length': String(init.body.byteLength) } : {}) };
+      const request = send(url, { method: init.method, headers, ...(agent ? { agent } : {}), ...(url.protocol === 'https:' ? options : {}) });
+      const timer = setTimeout(() => request.destroy(new Error('timeout')), unsubscribeTimeoutMs);
+      const one = (value: string | string[] | undefined) => (typeof value === 'string' ? value : null);
+      request.on('response', (answer) => {
+        clearTimeout(timer);
+        answer.resume();
+        resolve({ status: answer.statusCode ?? 0, location: one(answer.headers.location), retryAfter: one(answer.headers['retry-after']) });
+      });
+      request.on('error', (error) => {
+        clearTimeout(timer);
+        reject(error);
+      });
+      request.end(init.body);
+    });
+}
+
+function unsubscribeForwarder(settings: UnsubscribeSettings, env: (name: string) => string | undefined, tls: NodeRealtimeTls | undefined) {
+  const send = nodeSend(tls);
+  let checked: Readonly<BffSettings> | undefined;
+  try {
+    checked = settings.config({ platform: undefined });
+  } catch (error) {
+    fatal(`unsubscribe.config is invalid: ${error instanceof Error ? error.message : 'unknown error'}`);
+  }
+  if (checked.backend.kind !== 'origin') fatal('unsubscribe needs a backend origin: a backend binding cannot be reached from Node.');
+  return async (req: IncomingMessage, res: ServerResponse) => {
+    // The forwarder answers before the body may be read in full: the connection is not reused.
+    res.shouldKeepAlive = false;
+    let status = 200;
+    let headers: Record<string, string> = { 'cache-control': 'no-store', 'content-length': '0' };
+    try {
+      const config = settings.config({ platform: { req } } as never);
+      if (config.backend.kind !== 'origin') throw new TypeError('unsubscribe needs a backend origin.');
+      const url = new URL(req.url ?? '/', 'http://localhost');
+      const answer = await answerUnsubscribe(
+        {
+          method: req.method ?? 'GET',
+          pathname: url.pathname,
+          search: url.search,
+          contentType: req.headers['content-type'] ?? null,
+          readBody: () => readNodeBody(req),
+          clientAddress: nodeClientAddress(req, env),
+        },
+        { prefix: settings.prefix, upstream: settings.upstream, origin: config.backend.origin, backendOrigins: [new URL(config.backend.origin).origin], bffSecret: config.bffSecret, headers: settings.names, send },
+      );
+      status = answer.status;
+      headers = answer.headers;
+    } catch (error) {
+      console.error(`[unsubscribe] the request failed: ${error instanceof Error ? error.name : 'unknown'}`);
+      if ((req.method ?? '').toUpperCase() !== 'POST') status = 404;
+    }
+    if (res.headersSent) return;
+    res.writeHead(status, headers);
+    res.end();
+  };
 }
