@@ -4,7 +4,7 @@ import type { CeremonyClient } from './ceremony.js';
 import type { Toaster } from './toast.js';
 
 /** The generic glyphs the components draw. A product's resolver may answer its own artwork for any of them. */
-export type UiIconName = 'close' | 'chevron-down' | 'info' | 'success' | 'warning' | 'error';
+export type UiIconName = 'close' | 'chevron-down' | 'info' | 'success' | 'warning' | 'error' | 'bell';
 
 /** A component that draws one glyph. It receives `class` and must be decorative (`aria-hidden`). */
 export type IconComponent = Component<{ class?: string }>;

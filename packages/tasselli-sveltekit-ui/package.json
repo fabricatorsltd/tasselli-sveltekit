@@ -1,7 +1,7 @@
 {
   "name": "@tasselli/sveltekit-ui",
   "version": "0.3.3",
-  "description": "Customizable Svelte 5 primitives and ceremony screens for SvelteKit products on Tasselli: dialog, confirmation, field, table, toast, select, notice, step-up, sign-in, email confirmation by link or code, password link, security and accessibility panels.",
+  "description": "Customizable Svelte 5 primitives and ceremony screens for SvelteKit products on Tasselli: dialog, confirmation, field, table, toast, select, notice, step-up, sign-in, email confirmation by link or code, password link, security and accessibility panels, and the notification bell, inbox and settings.",
   "license": "MPL-2.0",
   "homepage": "https://tassel.li/",
   "type": "module",
@@ -164,6 +164,26 @@
       "svelte": "./dist/EmailConfirmationCode.svelte",
       "default": "./dist/EmailConfirmationCode.svelte"
     },
+    "./notifications": {
+      "types": "./dist/notifications.d.ts",
+      "svelte": "./dist/notifications.js",
+      "default": "./dist/notifications.js"
+    },
+    "./NotificationBell.svelte": {
+      "types": "./dist/NotificationBell.svelte.d.ts",
+      "svelte": "./dist/NotificationBell.svelte",
+      "default": "./dist/NotificationBell.svelte"
+    },
+    "./NotificationInbox.svelte": {
+      "types": "./dist/NotificationInbox.svelte.d.ts",
+      "svelte": "./dist/NotificationInbox.svelte",
+      "default": "./dist/NotificationInbox.svelte"
+    },
+    "./NotificationPreferences.svelte": {
+      "types": "./dist/NotificationPreferences.svelte.d.ts",
+      "svelte": "./dist/NotificationPreferences.svelte",
+      "default": "./dist/NotificationPreferences.svelte"
+    },
     "./package.json": "./package.json"
   },
   "fabricators": {
@@ -194,7 +214,11 @@
       "./EmailConfirmation.svelte": "workers-safe",
       "./LinkPassword.svelte": "workers-safe",
       "./EmailCodeInput.svelte": "workers-safe",
-      "./EmailConfirmationCode.svelte": "workers-safe"
+      "./EmailConfirmationCode.svelte": "workers-safe",
+      "./notifications": "workers-safe",
+      "./NotificationBell.svelte": "workers-safe",
+      "./NotificationInbox.svelte": "workers-safe",
+      "./NotificationPreferences.svelte": "workers-safe"
     }
   },
   "scripts": {

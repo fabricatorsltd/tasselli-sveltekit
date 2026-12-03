@@ -14,6 +14,7 @@
     success: 'M3.5 8.5l3 3 6-7',
     warning: 'M8 5v4M8 11.5v.01',
     error: 'M5.5 5.5l5 5M10.5 5.5l-5 5',
+    bell: 'M4 11.5V7a4 4 0 0 1 8 0v4.5l1 1H3l1-1zM6.5 14h3',
   };
 </script>
 

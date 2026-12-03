@@ -2,7 +2,8 @@
 
 Customizable Svelte 5 primitives and ceremony screens for SvelteKit products: `Dialog`, `ConfirmDialog` (with Shift to
 skip and a step-up hook), `Field`, `DataTable`, `Toast`, `Select` and `Notice`, and on the BFF ceremonies `StepUpDialog`,
-`AuthFlow`, `EmailConfirmation`, `LinkPassword`, `SecurityPanel` and `AccessibilityPanel`. Neutral by default: the theme is a table of `--kit-*` CSS
+`AuthFlow`, `EmailConfirmation`, `LinkPassword`, `SecurityPanel` and `AccessibilityPanel`, and on the BFF's notification
+routes `NotificationBell`, `NotificationInbox` and `NotificationPreferences`. Neutral by default: the theme is a table of `--kit-*` CSS
 custom properties, the copy is the reserved `kit` catalog namespace with product overrides, icons and error messages come
 from callbacks. No product concept, token, font or icon. Components render on the server and behave in the browser.
 
@@ -12,11 +13,13 @@ subpath. The ceremony screens call the operations of `@tasselli/sveltekit-bff` (
 
 - Components (each its own subpath): `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`,
   `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`,
-  `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/LinkPassword.svelte`, and `/UiProvider.svelte`, which passes copy, icons, the
+  `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/LinkPassword.svelte`,
+  `/NotificationBell.svelte`, `/NotificationInbox.svelte`, `/NotificationPreferences.svelte`, and `/UiProvider.svelte`, which passes copy, icons, the
   error-message callback, the step-up handler, the BFF client, the QR renderer and the toaster to everything below it.
 - `/context`, `/messages` (and `/messages/en.json` and `/messages/it.json`, the English and Italian `kit` catalogs; `/messages/it` exports the Italian one as `kitMessagesIt`), `/toast` (`createToaster`), `/confirm`
   (the shift skip rule and `runAction`), `/focus`, `/ceremony` (the client type and failure text), `/passkeys` (WebAuthn
   codecs), `/stepup` (the step-up operations), `/preferences` (`AccessibilityEditor`), `/link` (`captureLinkToken`, `takeLinkToken`),
+  `/notifications` (`createNotificationFeed`, `signalrLive`, `eventSourceLive`),
   `/theme.css`.
 
 Peer dependencies: `svelte` ^5.57.3, and optionally `@tasselli/sveltekit-presentation` (needed only by

@@ -1,0 +1,323 @@
+<script lang="ts">
+  import './theme.css';
+  import { onMount } from 'svelte';
+  import { getUiContext } from './context.js';
+  import { notificationErrorKey, type NotificationClient, type NotificationPreferences, type NotificationScopeChoice, type NotificationSetting, type NotificationTypePreference } from './notifications.js';
+  import Feedback from './Feedback.svelte';
+  import LinkButton from './LinkButton.svelte';
+  import Select from './Select.svelte';
+  import type { NotificationPreferencesProps } from './props.js';
+
+  // The person's notification settings for one scope: the scope selector (when there is more than one), each type by
+  // channel (in the app on or off, by email right away, in the daily or weekly digest, or off; a mandatory type is
+  // shown with its values and why it cannot change), and the digest switch, hour and weekday in the person's time zone.
+  // Each change is saved at once; a refused one is put back and explained.
+  let { client, scope: initialScope, onScopeChange, timeZone = 'UTC', typeLabel, scopeLabel, headingLevel = 2, onChange, class: className }: NotificationPreferencesProps = $props();
+
+  const ui = getUiContext();
+  const id = $props.id();
+  // The provider's client is the presentation client, which also sends the PUT of these writes.
+  const api = $derived(client ?? (ui.client as unknown as NotificationClient | undefined));
+
+  let scope = $state<string | undefined>();
+  let scopes = $state<NotificationScopeChoice[]>([]);
+  let settings = $state<NotificationPreferences | 'failed' | undefined>();
+  let failure = $state<{ error: unknown } | undefined>();
+  let status = $state('');
+  let pending = $state(0);
+  // Every read and scope change counts: an answer for an older one is dropped.
+  let generation = 0;
+
+  const Heading = $derived(`h${headingLevel}` as 'h2');
+  const query = () => (scope === undefined ? '' : `?scope=${encodeURIComponent(scope)}`);
+  const errorText = $derived.by(() => {
+    if (!failure) return '';
+    const known = ui.known(failure.error);
+    if (known !== undefined) return known;
+    const key = notificationErrorKey(failure.error);
+    return key ? ui.t(key) : ui.errorMessage(failure.error);
+  });
+
+  onMount(() => {
+    scope = initialScope;
+    void readScopes();
+    void read();
+  });
+
+  async function readScopes() {
+    if (!api) return;
+    try {
+      const answer = await api.get<{ scopes: NotificationScopeChoice[] }>(`${ui.apiBase}/notifications/scopes`);
+      scopes = Array.isArray(answer?.scopes) ? answer.scopes : [];
+    } catch {
+      // No selector: the settings of the product's scope still show.
+      scopes = [];
+    }
+  }
+
+  async function read() {
+    const at = ++generation;
+    settings = undefined;
+    failure = undefined;
+    if (!api) {
+      settings = 'failed';
+      return;
+    }
+    try {
+      const answer = await api.get<NotificationPreferences>(`${ui.apiBase}/notifications/preferences${query()}`);
+      if (at === generation) settings = answer;
+    } catch (error) {
+      if (at !== generation) return;
+      settings = 'failed';
+      failure = { error };
+    }
+  }
+
+  function pickScope(next: string) {
+    if (next === scope) return;
+    scope = next;
+    status = '';
+    onScopeChange?.(next);
+    void read();
+  }
+
+  // Shows the change at once, saves it, and puts it back when the BFF or Tasselli refuses it.
+  async function save(path: string, body: Record<string, unknown>, apply: (current: NotificationPreferences) => NotificationPreferences) {
+    if (!api || typeof settings !== 'object') return;
+    const at = generation;
+    const before = settings;
+    settings = apply(before);
+    failure = undefined;
+    status = ui.t('kit.notifications.saving');
+    pending += 1;
+    try {
+      await api.operation(`${path}${query()}`, body, { method: 'PUT' });
+      if (at !== generation) return;
+      status = ui.t('kit.notifications.saved');
+      onChange?.();
+    } catch (error) {
+      if (at !== generation) return;
+      settings = before;
+      status = '';
+      failure = { error };
+    } finally {
+      pending -= 1;
+    }
+  }
+
+  function setChannel(entry: NotificationTypePreference, channel: 'inApp' | 'mail', setting: NotificationSetting) {
+    if (entry.mandatory || entry.channels[channel] === setting) return;
+    void save(`/notifications/preferences/${entry.type}`, { channel, setting }, (current) => ({
+      ...current,
+      types: current.types.map((item) => (item.type === entry.type ? { ...item, channels: { ...item.channels, [channel]: setting } } : item)),
+    }));
+  }
+
+  function setDigest(change: Partial<NotificationPreferences['digest']>) {
+    if (typeof settings !== 'object') return;
+    const digest = { ...settings.digest, ...change };
+    void save('/notifications/preferences/digest', { enabled: digest.enabled, hour: digest.hour, weekday: digest.weekday }, (current) => ({ ...current, digest }));
+  }
+
+  const nameOf = (entry: NotificationTypePreference) => typeLabel?.(entry) ?? entry.type;
+  const mailNames = $derived<Record<string, string>>({
+    immediate: ui.t('kit.notifications.mail_immediate'),
+    daily: ui.t('kit.notifications.mail_daily'),
+    weekly: ui.t('kit.notifications.mail_weekly'),
+    off: ui.t('kit.notifications.mail_off'),
+  });
+  const mailOptions = $derived(['immediate', 'daily', 'weekly', 'off'].map((value) => ({ value, label: mailNames[value]! })));
+  const scopeOptions = $derived(scopes.map((choice) => ({ value: choice.scope, label: scopeLabel?.(choice) ?? choice.label })));
+  const hourOptions = Array.from({ length: 24 }, (_, hour) => ({ value: String(hour), label: `${String(hour).padStart(2, '0')}:00` }));
+  const weekdayOptions = $derived([
+    ui.t('kit.notifications.weekday_1'),
+    ui.t('kit.notifications.weekday_2'),
+    ui.t('kit.notifications.weekday_3'),
+    ui.t('kit.notifications.weekday_4'),
+    ui.t('kit.notifications.weekday_5'),
+    ui.t('kit.notifications.weekday_6'),
+    ui.t('kit.notifications.weekday_7'),
+  ].map((label, index) => ({ value: String(index + 1), label })));
+  const zoneText = $derived(ui.t('kit.notifications.time_zone', { zone: timeZone }));
+</script>
+
+<div class={['kit-notify-prefs', className]}>
+  {#if scopeOptions.length > 1}
+    <Select label={ui.t('kit.notifications.scope')} options={scopeOptions} value={scope ?? ''} placeholder={scope === undefined ? true : undefined} onchange={pickScope} />
+  {/if}
+
+  <section class="kit-notify-prefs__group" aria-labelledby="{id}-types" aria-busy={settings === undefined || undefined}>
+    <svelte:element this={Heading} id="{id}-types" class="kit-notify-prefs__title">{ui.t('kit.notifications.types_title')}</svelte:element>
+    {#if settings === undefined}
+      <p class="kit-notify-prefs__hint">{ui.t('kit.notifications.preferences_loading')}</p>
+    {:else if settings === 'failed'}
+      <p class="kit-notify-prefs__hint">{ui.t('kit.notifications.preferences_failed')}</p>
+      <div><LinkButton onclick={() => void read()}>{ui.t('kit.notifications.retry')}</LinkButton></div>
+    {:else if settings.types.length === 0}
+      <p class="kit-notify-prefs__hint">{ui.t('kit.notifications.no_types')}</p>
+    {:else}
+      <table class="kit-notify-prefs__table">
+        <thead>
+          <tr>
+            <th scope="col">{ui.t('kit.notifications.column_type')}</th>
+            <th scope="col">{ui.t('kit.notifications.column_in_app')}</th>
+            <th scope="col">{ui.t('kit.notifications.column_mail')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each settings.types as entry (entry.type)}
+            {@const name = nameOf(entry)}
+            <tr>
+              <th scope="row" class="kit-notify-prefs__type">
+                <span>{name}</span>
+                {#if entry.mandatory}<span class="kit-notify-prefs__hint">{ui.t('kit.notifications.mandatory')}</span>{/if}
+              </th>
+              {#if entry.mandatory}
+                <td>{entry.channels.inApp === 'off' ? ui.t('kit.notifications.in_app_off') : ui.t('kit.notifications.in_app_on')}</td>
+                <td>{mailNames[entry.channels.mail] ?? entry.channels.mail}</td>
+              {:else}
+                <td>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    class="kit-notify-prefs__switch"
+                    checked={entry.channels.inApp !== 'off'}
+                    aria-label={ui.t('kit.notifications.in_app_label', { type: name })}
+                    onchange={(event) => setChannel(entry, 'inApp', event.currentTarget.checked ? 'on' : 'off')}
+                  />
+                </td>
+                <td>
+                  <Select label={ui.t('kit.notifications.mail_label', { type: name })} hideLabel size="small" options={mailOptions} value={entry.channels.mail} onchange={(value) => setChannel(entry, 'mail', value as NotificationSetting)} />
+                </td>
+              {/if}
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    {/if}
+  </section>
+
+  {#if typeof settings === 'object'}
+    {@const digest = settings.digest}
+    <section class="kit-notify-prefs__group" aria-labelledby="{id}-digest">
+      <svelte:element this={Heading} id="{id}-digest" class="kit-notify-prefs__title">{ui.t('kit.notifications.digest_title')}</svelte:element>
+      <label class="kit-notify-prefs__toggle">
+        <span class="kit-notify-prefs__toggle-text"><strong>{ui.t('kit.notifications.digest_enabled')}</strong><span class="kit-notify-prefs__hint">{ui.t('kit.notifications.digest_enabled_text')}</span></span>
+        <input type="checkbox" role="switch" class="kit-notify-prefs__switch" checked={digest.enabled} onchange={(event) => setDigest({ enabled: event.currentTarget.checked })} />
+      </label>
+      <div class="kit-notify-prefs__when">
+        <Select label={ui.t('kit.notifications.digest_hour')} options={hourOptions} value={String(digest.hour)} hint={zoneText} onchange={(value) => setDigest({ hour: Number(value) })} />
+        <Select label={ui.t('kit.notifications.digest_weekday')} options={weekdayOptions} value={String(digest.weekday)} onchange={(value) => setDigest({ weekday: Number(value) })} />
+      </div>
+    </section>
+  {/if}
+
+  <Feedback error={errorText || undefined} status={pending > 0 ? ui.t('kit.notifications.saving') : status || undefined} />
+</div>
+
+<style>
+  .kit-notify-prefs {
+    display: flex;
+    flex-direction: column;
+    gap: var(--kit-space-5);
+    font-family: var(--kit-font-family);
+    font-size: var(--kit-font-size);
+    line-height: var(--kit-line-height);
+    color: var(--kit-color-text);
+  }
+  .kit-notify-prefs__group {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--kit-space-3);
+  }
+  .kit-notify-prefs__title {
+    margin: 0;
+    font-size: var(--kit-font-size-title);
+    font-weight: var(--kit-font-weight-strong);
+    line-height: 1.3;
+  }
+  .kit-notify-prefs__hint {
+    margin: 0;
+    color: var(--kit-color-text-muted);
+    font-size: var(--kit-font-size-small);
+    font-weight: normal;
+  }
+  .kit-notify-prefs__table {
+    align-self: stretch;
+    border-collapse: collapse;
+  }
+  .kit-notify-prefs__table th,
+  .kit-notify-prefs__table td {
+    padding: var(--kit-space-2) var(--kit-space-3);
+    border-block-end: var(--kit-border-width) solid var(--kit-color-border);
+    text-align: start;
+    vertical-align: middle;
+  }
+  .kit-notify-prefs__table thead th {
+    color: var(--kit-color-text-muted);
+    font-size: var(--kit-font-size-small);
+    font-weight: var(--kit-font-weight-strong);
+  }
+  .kit-notify-prefs__type {
+    font-weight: normal;
+    overflow-wrap: anywhere;
+  }
+  .kit-notify-prefs__type > span {
+    display: block;
+  }
+  .kit-notify-prefs__toggle {
+    display: flex;
+    flex-direction: row-reverse;
+    align-items: flex-start;
+    align-self: stretch;
+    justify-content: space-between;
+    gap: var(--kit-space-3);
+    cursor: pointer;
+  }
+  .kit-notify-prefs__toggle-text {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+  }
+  .kit-notify-prefs__switch {
+    flex: none;
+    inline-size: 1.25rem;
+    block-size: 1.25rem;
+    margin: 0.15rem 0 0;
+    accent-color: var(--kit-color-accent);
+  }
+  .kit-notify-prefs__switch:focus-visible {
+    outline: var(--kit-focus-width) solid var(--kit-color-focus);
+    outline-offset: var(--kit-focus-offset);
+  }
+  .kit-notify-prefs__when {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--kit-space-4);
+  }
+  @media (max-width: 30rem) {
+    .kit-notify-prefs__table thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .kit-notify-prefs__table tr {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: var(--kit-space-2);
+      padding-block: var(--kit-space-2);
+      border-block-end: var(--kit-border-width) solid var(--kit-color-border);
+    }
+    .kit-notify-prefs__table th,
+    .kit-notify-prefs__table td {
+      padding: 0;
+      border: 0;
+    }
+    .kit-notify-prefs__type {
+      grid-column: 1 / -1;
+    }
+  }
+</style>

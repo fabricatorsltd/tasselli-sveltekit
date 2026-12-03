@@ -1,0 +1,296 @@
+<script lang="ts">
+  import './theme.css';
+  import { onMount, tick, untrack } from 'svelte';
+  import { getUiContext } from './context.js';
+  import { checkedNotificationLink, notificationErrorKey, type NotificationFeedState, type NotificationItem } from './notifications.js';
+  import Button from './Button.svelte';
+  import Feedback from './Feedback.svelte';
+  import Icon from './Icon.svelte';
+  import LinkButton from './LinkButton.svelte';
+  import type { NotificationInboxProps } from './props.js';
+
+  // The list of the feed: newest first, each item with its tone, title, text, time and read state, a link the browser
+  // checked once more, mark read, mark all read and load more. Server text is rendered as text only. While mounted the
+  // feed reads the list (not only the count) after each notice.
+  let { feed, allowedOrigins = [], formatInstant, headingLevel = 2, onFollow, item: itemSnippet, class: className }: NotificationInboxProps = $props();
+
+  const ui = getUiContext();
+  const id = $props.id();
+  // The feed's state now, then each change (a new `feed` prop subscribes again).
+  let current = $state<NotificationFeedState>(untrack(() => feed.current()));
+  let status = $state('');
+  let failure = $state<{ error: unknown } | undefined>();
+  let origin = $state<string | undefined>();
+  let list = $state<HTMLElement>();
+  let heading = $state<HTMLElement>();
+
+  $effect(() => feed.subscribe((next) => (current = next)));
+
+  onMount(() => {
+    origin = window.location.origin;
+    return feed.showList();
+  });
+
+  const Heading = $derived(`h${headingLevel}` as 'h2');
+  const formatter = $derived(formatInstant ?? ui.formatInstant);
+  // A read that failed says the list could not load; a write that failed says why, or the generic line.
+  const failureOf = (error: unknown, read = false) => {
+    const known = ui.known(error);
+    if (known !== undefined) return known;
+    const key = notificationErrorKey(error);
+    return key ? ui.t(key) : read ? ui.t('kit.notifications.failed') : ui.errorMessage(error);
+  };
+  const readError = $derived(current.error === undefined ? '' : failureOf(current.error, true));
+  const errorText = $derived(failure ? failureOf(failure.error) : readError);
+  const toneNames = $derived<Record<NotificationItem['tone'], string>>({
+    info: ui.t('kit.notice.info'),
+    success: ui.t('kit.notice.success'),
+    warning: ui.t('kit.notice.warning'),
+    error: ui.t('kit.notice.error'),
+  });
+  // Keeps a server title from reordering the text around it in a label.
+  const isolate = (text: string) => `${String.fromCodePoint(0x2068)}${text}${String.fromCodePoint(0x2069)}`;
+
+  const instantText = (instant: string) => {
+    try {
+      const text = formatter?.(instant);
+      if (text) return text;
+    } catch {
+      // The browser's own formatting below.
+    }
+    const at = Date.parse(instant);
+    return Number.isNaN(at) ? instant : new Intl.DateTimeFormat(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(at);
+  };
+
+  const linkOf = (entry: NotificationItem) => (origin === undefined ? null : checkedNotificationLink(entry.link, origin, allowedOrigins));
+
+  // The button goes once the item is read: focus stays on the item instead of falling to the page.
+  async function markRead(entry: NotificationItem) {
+    failure = undefined;
+    status = '';
+    try {
+      await feed.markRead(entry.id);
+      status = ui.t('kit.notifications.marked_read');
+      await tick();
+      list?.querySelector<HTMLElement>(`[data-id="${entry.id}"]`)?.focus();
+    } catch (error) {
+      failure = { error };
+    }
+  }
+
+  async function markAllRead() {
+    if (current.unread === 0 && current.items.every((entry) => entry.read)) return;
+    failure = undefined;
+    status = '';
+    try {
+      await feed.markAllRead();
+      status = ui.t('kit.notifications.marked_all_read');
+      await tick();
+      heading?.focus();
+    } catch (error) {
+      failure = { error };
+    }
+  }
+
+  // Following a link marks the item read without holding the navigation back.
+  function follow(entry: NotificationItem) {
+    if (!entry.read) feed.markRead(entry.id).catch(() => undefined);
+    onFollow?.(entry);
+  }
+
+  async function loadMore() {
+    const before = current.items.length;
+    failure = undefined;
+    await feed.loadMore();
+    await tick();
+    // The button is gone after the last page: focus moves to the first item it brought.
+    if (!current.more) list?.querySelectorAll<HTMLElement>('[data-id]')[before]?.focus();
+  }
+
+  function retry() {
+    failure = undefined;
+    void feed.refresh();
+  }
+</script>
+
+<section class={['kit-inbox', className]} aria-labelledby="{id}-title" aria-busy={current.loading || undefined}>
+  <header class="kit-inbox__header">
+    <svelte:element this={Heading} bind:this={heading} id="{id}-title" class="kit-inbox__title" tabindex="-1">{ui.t('kit.notifications.title')}</svelte:element>
+    {#if current.listed && current.items.length > 0}
+      <Button small aria-disabled={current.unread === 0 && current.items.every((entry) => entry.read)} onclick={markAllRead}>{ui.t('kit.notifications.mark_all_read')}</Button>
+    {/if}
+  </header>
+
+  {#if !current.listed}
+    {#if current.loading}<p class="kit-inbox__muted">{ui.t('kit.notifications.loading')}</p>{/if}
+  {:else if current.items.length === 0}
+    <p class="kit-inbox__muted">{ui.t('kit.notifications.empty')}</p>
+  {:else}
+    <ul class="kit-inbox__list" bind:this={list}>
+      {#each current.items as entry (entry.id)}
+        {@const href = linkOf(entry)}
+        <li class={['kit-inbox__item', !entry.read && 'kit-inbox__item--unread']} data-id={entry.id} tabindex="-1">
+          <Icon name={entry.tone} label={toneNames[entry.tone]} class="kit-inbox__tone kit-inbox__tone--{entry.tone}" />
+          <div class="kit-inbox__body" lang={entry.locale}>
+            {#if itemSnippet}
+              {@render itemSnippet(entry)}
+            {:else}
+              {#if href}
+                <a class="kit-inbox__name" {href} onclick={() => follow(entry)}>{entry.title}</a>
+              {:else}
+                <strong class="kit-inbox__name">{entry.title}</strong>
+              {/if}
+              {#if entry.text}<span class="kit-inbox__text">{entry.text}</span>{/if}
+            {/if}
+          </div>
+          <div class="kit-inbox__side">
+            <span class="kit-inbox__meta">
+              {#if !entry.read}<span class="kit-inbox__unread">{ui.t('kit.notifications.unread')}</span>{/if}
+              <time datetime={entry.createdAt}>{instantText(entry.createdAt)}</time>
+            </span>
+            {#if !entry.read}
+              <Button small aria-label={ui.t('kit.notifications.mark_read_label', { title: isolate(entry.title) })} onclick={() => markRead(entry)}>{ui.t('kit.notifications.mark_read')}</Button>
+            {/if}
+          </div>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+
+  {#if current.more}
+    <div><Button aria-disabled={current.loading} onclick={() => (current.loading ? undefined : loadMore())}>{ui.t('kit.notifications.load_more')}</Button></div>
+  {/if}
+
+  <Feedback error={errorText || undefined} status={status || (current.loading && current.listed ? ui.t('kit.notifications.loading') : undefined)} />
+  {#if errorText && !failure}<div><LinkButton onclick={retry}>{ui.t('kit.notifications.retry')}</LinkButton></div>{/if}
+</section>
+
+<style>
+  .kit-inbox {
+    display: flex;
+    flex-direction: column;
+    gap: var(--kit-space-3);
+    font-family: var(--kit-font-family);
+    font-size: var(--kit-font-size);
+    line-height: var(--kit-line-height);
+    color: var(--kit-color-text);
+  }
+  .kit-inbox__header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--kit-space-2) var(--kit-space-4);
+  }
+  .kit-inbox__title {
+    margin: 0;
+    font-size: var(--kit-font-size-title);
+    font-weight: var(--kit-font-weight-strong);
+    line-height: 1.3;
+  }
+  .kit-inbox__title:focus {
+    outline: none;
+  }
+  .kit-inbox__title:focus-visible {
+    outline: var(--kit-focus-width) solid var(--kit-color-focus);
+    outline-offset: var(--kit-focus-offset);
+  }
+  .kit-inbox__muted {
+    margin: 0;
+    color: var(--kit-color-text-muted);
+  }
+  .kit-inbox__list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .kit-inbox__item {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--kit-space-3);
+    padding: var(--kit-space-3) 0;
+    border-block-end: var(--kit-border-width) solid var(--kit-color-border);
+  }
+  .kit-inbox__item:focus {
+    outline: none;
+  }
+  .kit-inbox__item:focus-visible {
+    outline: var(--kit-focus-width) solid var(--kit-color-focus);
+    outline-offset: var(--kit-focus-offset);
+  }
+  .kit-inbox__item--unread {
+    border-inline-start: 3px solid var(--kit-color-accent);
+    padding-inline-start: var(--kit-space-2);
+  }
+  .kit-inbox :global(.kit-inbox__tone) {
+    margin-block-start: 0.2rem;
+  }
+  .kit-inbox :global(.kit-inbox__tone--info) {
+    color: var(--kit-color-info);
+  }
+  .kit-inbox :global(.kit-inbox__tone--success) {
+    color: var(--kit-color-success);
+  }
+  .kit-inbox :global(.kit-inbox__tone--warning) {
+    color: var(--kit-color-warning);
+  }
+  .kit-inbox :global(.kit-inbox__tone--error) {
+    color: var(--kit-color-error);
+  }
+  .kit-inbox__body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .kit-inbox__name {
+    font-weight: var(--kit-font-weight-strong);
+  }
+  a.kit-inbox__name {
+    color: var(--kit-color-accent);
+  }
+  a.kit-inbox__name:focus-visible {
+    outline: var(--kit-focus-width) solid var(--kit-color-focus);
+    outline-offset: var(--kit-focus-offset);
+    border-radius: var(--kit-radius-small);
+  }
+  .kit-inbox__text {
+    color: var(--kit-color-text);
+  }
+  .kit-inbox__side {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: var(--kit-space-2);
+  }
+  .kit-inbox__meta {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--kit-space-2);
+    color: var(--kit-color-text-muted);
+    font-size: var(--kit-font-size-small);
+  }
+  .kit-inbox__unread {
+    color: var(--kit-color-accent);
+    font-weight: var(--kit-font-weight-strong);
+  }
+  @media (max-width: 30rem) {
+    .kit-inbox__item {
+      flex-wrap: wrap;
+    }
+    .kit-inbox__side {
+      flex-basis: 100%;
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+    }
+  }
+  @media (forced-colors: active) {
+    .kit-inbox__item--unread {
+      border-inline-start-color: Highlight;
+    }
+  }
+</style>

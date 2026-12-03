@@ -4,6 +4,7 @@ import type { Toaster } from './toast.js';
 import type { InstantFormatter, QrRenderer, StepUpRequest, UiConfig } from './context.js';
 import type { CeremonyAuthState, CeremonyClient } from './ceremony.js';
 import type { EmailCodeFormat } from './email-code.js';
+import type { NotificationClient, NotificationFeed, NotificationItem, NotificationScopeChoice, NotificationTypePreference } from './notifications.js';
 
 export interface UiProviderProps extends UiConfig {
   children: Snippet;
@@ -495,5 +496,60 @@ export interface EmailConfirmationCodeProps {
   header?: Snippet<[EmailConfirmationCodeContext]>;
   /** Content below, for example a way back once confirmed. */
   footer?: Snippet<[EmailConfirmationCodeContext]>;
+  class?: string;
+}
+
+export interface NotificationInboxProps {
+  /** The feed of `createNotificationFeed`, started by the page or by a bell. The inbox shows its list while mounted. */
+  feed: NotificationFeed;
+  /** Origins (bare https) a link may name besides this page's origin, as in the BFF's `links.allowedOrigins`. Default none. */
+  allowedOrigins?: readonly string[];
+  /** Formats `createdAt`. Default: the provider's `formatInstant`, else the browser's `Intl` in the document language. */
+  formatInstant?: InstantFormatter;
+  /** The level of the inbox heading, 2 to 6. Default 2. */
+  headingLevel?: 2 | 3 | 4 | 5 | 6;
+  /** Called when the person follows a notification's link, after the item was marked read (the bell closes). */
+  onFollow?: (item: NotificationItem) => void;
+  /** Replaces the title and text of one item; the read state, the time and the buttons stay the Kit's. */
+  item?: Snippet<[NotificationItem]>;
+  class?: string;
+}
+
+export interface NotificationBellProps {
+  /** The feed of `createNotificationFeed`. The bell starts it when it mounts and releases it when it goes. */
+  feed: NotificationFeed;
+  /** Origins (bare https) a link may name besides this page's origin. Default none. */
+  allowedOrigins?: readonly string[];
+  /** Formats `createdAt` in the open inbox. Default: the provider's `formatInstant`. */
+  formatInstant?: InstantFormatter;
+  /** The level of the inbox heading in the popover. Default 2. */
+  headingLevel?: 2 | 3 | 4 | 5 | 6;
+  /** Replaces the title and text of one item in the open inbox. */
+  item?: Snippet<[NotificationItem]>;
+  /** Bindable: the popover is open. */
+  open?: boolean;
+  class?: string;
+}
+
+export interface NotificationPreferencesProps {
+  /** The BFF client. Default: the provider's `client` (the presentation client, which accepts the PUT the writes send). */
+  client?: NotificationClient;
+  /** The scope to edit first, sent as `?scope=`. Default none: the product's scope callback picks. */
+  scope?: string;
+  /** Called when the person picks another scope in the selector. */
+  onScopeChange?: (scope: string) => void;
+  /**
+   * The person's directory time zone (an IANA name), which Tasselli uses for the digest hour and weekday. Shown next
+   * to the time. Default `UTC`, what Tasselli uses when the directory has none.
+   */
+  timeZone?: string;
+  /** The name of a type for the person, from the product's catalog. Default: the type key. */
+  typeLabel?: (entry: NotificationTypePreference) => string | undefined;
+  /** The name of a scope in the selector. Default: the label the backend answered. */
+  scopeLabel?: (choice: NotificationScopeChoice) => string | undefined;
+  /** The level of the section headings, 2 to 5. Default 2. */
+  headingLevel?: 2 | 3 | 4 | 5;
+  /** Called after a setting was saved. */
+  onChange?: () => void;
   class?: string;
 }
