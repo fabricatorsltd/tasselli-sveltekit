@@ -95,6 +95,17 @@ breaking minor release carries a migration note.
   0.31: the panel would ask for the password, and 0.31 never raises the session.
 - `StepUpDialog.run(request)` takes the request: one for the `primary` factor offers only the password, with the new
   catalog message `kit.stepup.primary_description` (en and it).
+- Notifications (Tasselli 0.32, through `createNotifications` of the BFF): `NotificationBell`, `NotificationInbox` and
+  `NotificationPreferences`, and `/notifications` with `createNotificationFeed(client, { live, scope, spreadMs })`,
+  which reads the count on start, focus and reconnect, and the list only while one is shown, after a random wait of up
+  to `spreadMs` that turns many notices into one read, and nothing while the page is hidden. Two live sources:
+  `signalrLive(build)` watches the scope on the notification hub through the realtime relay (`Watch` again on
+  `Notifications.Unavailable`, stop on `Notifications.Denied`), and `eventSourceLive(url)` reads the notification
+  stream (`denied` closes it until focus, a failed stream opens again after 2 s doubling up to 60 s). The inbox checks
+  every link again in the browser and renders server text as text. The settings show the scope selector, each type by
+  channel with mandatory types locked and explained, and the digest switch, hour and weekday with the time zone the
+  product passes (`timeZone`, default `UTC`). New catalog keys `kit.notifications.*` (en and it) and the icon name
+  `bell`. See [Show the notification inbox](docs/content/notifications-ui.md).
 
 ## 0.3.3 (2026-12-02)
 

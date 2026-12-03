@@ -9,6 +9,8 @@ a backend cookie or token, or Tasselli's result envelope.
 One-click unsubscribe links in notification mails are not SvelteKit routes: see
 [One-click unsubscribe](#one-click-unsubscribe).
 
+The bell, the inbox and the settings that read these routes: see [Show the notification inbox](notifications-ui.md).
+
 ## Set it up
 
 The transport accepts only the upstream routes `createBff` was given. Add the inbox routes there, then create the

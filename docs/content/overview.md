@@ -15,6 +15,7 @@ options and callbacks.
 - Sessions: [bind, refresh, sign in and out, read the authentication state and step up](session.md).
 - Realtime: [a SignalR hub through the BFF on Node and Workers, with the client helper](realtime.md).
 - Notifications: [the inbox routes through the BFF, and the one-click unsubscribe forwarders on Node and Workers](notifications.md).
+- Notification screens: [the bell, the inbox and the settings, with the feed and its live sources](notifications-ui.md).
 - Ceremonies and `createBff`: [compose the BFF and serve login, step-up and factor management](ceremonies.md).
 - Email confirmation: [confirm a signed-up address by an emailed link, with an explicit step](email-confirmation.md).
 - Email confirmation by code: [a signed-in person confirms an address with a numeric or alphanumeric code (Tasselli 0.30)](email-confirmation-code.md).
