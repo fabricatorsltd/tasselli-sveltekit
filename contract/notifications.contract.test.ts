@@ -1,0 +1,233 @@
+// The notification inbox through the Kit's BFF (createNotifications), against a Tasselli 0.32 host that maps
+// MapTasselliNotifications and seeds one person's inbox (contract/tasselli-host/Notifications.cs). Runs only when
+// scripts/contract.mjs built the host with the notification package (CONTRACT_NOTIFICATIONS).
+import { randomBytes } from 'node:crypto';
+import { afterEach, assert, test } from 'vitest';
+import { createBff } from '@tasselli/sveltekit-bff';
+import { ceremonyTable } from '@tasselli/sveltekit-bff/ceremonies';
+import { defineBffConfig } from '@tasselli/sveltekit-bff/config';
+import { createNotifications, notificationRoutes, type NotificationsOptions } from '@tasselli/sveltekit-bff/notifications';
+import { memoryContextStore, requestEvent } from '@tasselli/sveltekit-bff/testing';
+
+const serves = process.env.CONTRACT_NOTIFICATIONS === '1';
+
+function setting(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is not set; run the contract test with npm run test:contract.`);
+  return value;
+}
+
+const backend = serves ? setting('CONTRACT_BACKEND') : '';
+const publicOrigin = serves ? setting('CONTRACT_PUBLIC_ORIGIN') : '';
+const bffSecret = serves ? setting('CONTRACT_BFF_SECRET') : '';
+const password = serves ? setting('CONTRACT_PASSWORD') : '';
+// The host's person with the seeded inbox, its scopes and the origin its AllowedLinkOrigins names.
+const login = 'inbox@contract.test';
+const scope = 'contract:inbox';
+const otherScope = 'contract/other';
+const helpOrigin = 'https://help.contract.test';
+const contextCookie = '__Host-app-context';
+const stateKey = randomBytes(32).toString('base64url');
+
+const config = defineBffConfig(
+  () => ({ publicOrigin, backendOrigin: 'https://api.contract.test', bffSecret, locales: ['en'], baseLocale: 'en', stateDirectory: '/var/lib/contract', stateKey, singleNode: 'true' }),
+  { sealedContext: true },
+);
+
+let counter = 0;
+const requestId = () => `inbox-${Date.now()}-${String(++counter).padStart(6, '0')}`;
+let exchanged: string[] = [];
+
+afterEach((context) => {
+  if (context.task.result?.state === 'fail') console.error(`upstream exchanges:\n${exchanged.join('\n')}`);
+});
+
+// One browser: the BFF with the inbox routes, its context cookie and synchronizer token. The scope comes from the
+// browser's `scope` query value when the product's list admits it, else the product's default.
+function browser(options: Partial<NotificationsOptions<null>> = {}) {
+  const exchanges: string[] = [];
+  exchanged = exchanges;
+  const bff = createBff<null>({
+    config,
+    store: memoryContextStore(),
+    send: () => ({
+      origin: backend,
+      fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+        const response = await fetch(input, init);
+        const url = new URL(input instanceof Request ? input.url : input);
+        const code = response.status >= 400 ? (/"code":"([^"]+)"/.exec(await response.clone().text())?.[1] ?? '') : '';
+        exchanges.push(`${init?.method ?? 'GET'} ${url.pathname}${url.search} ${response.status} ${code}`.trim());
+        return response;
+      },
+    }),
+    routes: notificationRoutes(),
+    ceremonies: ceremonyTable({ enable: ['/login/password'] }),
+  });
+  const admitted = new Set([scope, otherScope, 'contract:closed', 'tasselli:account']);
+  const notifications = createNotifications(bff, {
+    scope: (event) => {
+      const asked = event.url.searchParams.get('scope');
+      return asked === null ? scope : admitted.has(asked) ? asked : null;
+    },
+    ...options,
+  });
+  let id: string | undefined;
+  let csrf: string | undefined;
+
+  async function send(handler: (event: any) => Response | Promise<Response>, init: { path?: string; method?: string; headers?: Record<string, string>; body?: string; params?: Record<string, string> } = {}) {
+    const event = requestEvent({ url: `${publicOrigin}/api${init.path ?? '/state'}`, method: init.method ?? 'GET', headers: init.headers, body: init.body, cookies: id ? { [contextCookie]: id } : {}, ...(init.params ? { params: init.params } : {}) });
+    const response = await handler(event);
+    const write = event.cookieWrites.filter((item) => item.name === contextCookie).at(-1);
+    if (write?.value) id = write.value;
+    return response;
+  }
+
+  async function signIn() {
+    csrf = (await (await send(bff.getState)).json()).csrf;
+    const response = await send(bff.operation('/login/password'), {
+      method: 'POST',
+      path: '/login/password',
+      headers: { origin: publicOrigin, 'content-type': 'application/json', 'x-app-csrf': csrf!, 'x-app-request-id': requestId() },
+      body: JSON.stringify({ login, password }),
+    });
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    csrf = body.state.csrf;
+  }
+
+  async function read(handler: keyof typeof notifications, path: string) {
+    const response = await send(notifications[handler], { path });
+    return { status: response.status, body: await response.json() };
+  }
+
+  async function write(handler: keyof typeof notifications, path: string, body: unknown, init: { params?: Record<string, string>; csrf?: string | null } = {}) {
+    const token = init.csrf === undefined ? csrf : init.csrf;
+    const response = await send(notifications[handler], {
+      path,
+      method: handler === 'setPreference' || handler === 'setDigest' ? 'PUT' : 'POST',
+      headers: { origin: publicOrigin, 'content-type': 'application/json', ...(token ? { 'x-app-csrf': token } : {}) },
+      body: JSON.stringify(body),
+      ...(init.params ? { params: init.params } : {}),
+    });
+    const text = await response.text();
+    return { status: response.status, body: text ? JSON.parse(text) : null };
+  }
+
+  return { signIn, read, write, exchanges };
+}
+
+// Password sign-ins count against the account's login limit: the cases share one signed-in browser.
+let shared: ReturnType<typeof browser> | undefined;
+async function person() {
+  if (!shared) {
+    shared = browser();
+    await shared.signIn();
+  }
+  exchanged = shared.exchanges;
+  return shared;
+}
+
+test.runIf(serves)('the list pages the seeded inbox newest first with checked fields, and a host-allowed link the Kit does not allow reaches the browser as null', async () => {
+  const b = await person();
+  const first = await b.read('list', '/notifications');
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal(first.body.items.length, 20, 'the host default page');
+  assert.deepEqual(Object.keys(first.body).sort(), ['items', 'nextAfter', 'unread', 'unreadCapped']);
+  assert.deepEqual([first.body.unread, first.body.unreadCapped], [25, false]);
+  assert.match(first.body.nextAfter, /^[A-Za-z0-9_-]+$/);
+  const newest = first.body.items[0];
+  assert.deepEqual(Object.keys(newest).sort(), ['createdAt', 'id', 'link', 'locale', 'read', 'text', 'title', 'tone', 'type']);
+  assert.match(newest.id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  assert.deepEqual([newest.type, newest.title, newest.text, newest.locale, newest.read, newest.link], ['contract.inbox.notice', 'Notice 25', 'Contract notice number 25.', 'en', false, null]);
+  assert.ok(Number.isFinite(Date.parse(newest.createdAt)));
+  assert.deepEqual(first.body.items.slice(1, 3).map((item: { title: string; link: string; tone: string }) => [item.title, item.link, item.tone]), [
+    ['Notice 24', '/inbox/24', 'success'],
+    ['Notice 23', '/inbox/23', 'info'],
+  ]);
+
+  const second = await b.read('list', `/notifications?after=${first.body.nextAfter}&limit=10`);
+  assert.equal(second.status, 200, JSON.stringify(second.body));
+  assert.deepEqual(second.body.items.map((item: { title: string }) => item.title), ['Notice 5', 'Notice 4', 'Notice 3', 'Notice 2', 'Notice 1']);
+  assert.equal(second.body.nextAfter, null);
+
+  // A product that allowlists the origin passes the same link.
+  const allowing = browser({ links: { allowedOrigins: [helpOrigin] } });
+  await allowing.signIn();
+  const page = await allowing.read('list', '/notifications?limit=1');
+  assert.equal(page.body.items[0].link, `${helpOrigin}/articles/25`);
+});
+
+test.runIf(serves)('the unread count, the scope list and a scope the browser asks for, which the product admits', async () => {
+  const b = await person();
+  assert.deepEqual(await b.read('unread', '/notifications/unread'), { status: 200, body: { unread: 25, capped: false } });
+  assert.deepEqual(await b.read('scopes', '/notifications/scopes'), { status: 200, body: { scopes: [{ scope, label: 'Contract inbox' }, { scope: otherScope, label: 'Other' }] } });
+  const other = await b.read('list', `/notifications?scope=${encodeURIComponent(otherScope)}`);
+  assert.equal(other.status, 200, JSON.stringify(other.body));
+  assert.deepEqual(other.body.items.map((item: { type: string; title: string }) => [item.type, item.title]), [['contract.inbox.security', 'Security']]);
+  const closed = await b.read('unread', '/notifications/unread?scope=contract:closed');
+  assert.deepEqual([closed.status, closed.body.code, closed.body.source], [404, 'Notifications.NotFound', 'backend'], 'a scope with no reader');
+  const before = b.exchanges.length;
+  for (const asked of ['tasselli:account', 'contract:unlisted']) {
+    const refused = await b.read('unread', `/notifications/unread?scope=${encodeURIComponent(asked)}`);
+    assert.deepEqual([refused.status, refused.body.code], [404, 'Bff.RouteRejected'], asked);
+  }
+  assert.equal(b.exchanges.length, before, 'a refused scope reaches no host route');
+});
+
+test.runIf(serves)('mark read, an unknown id and read-all change the count at the host; a write without the CSRF token changes nothing', async () => {
+  const b = await person();
+  const page = await b.read('list', '/notifications?limit=1');
+  const id = page.body.items[0].id;
+  const refused = await b.write('read', `/notifications/${id}/read`, {}, { params: { id }, csrf: null });
+  assert.deepEqual([refused.status, refused.body.code], [403, 'Bff.CsrfRejected']);
+  assert.equal((await b.read('unread', '/notifications/unread')).body.unread, 25);
+
+  assert.equal((await b.write('read', `/notifications/${id}/read`, {}, { params: { id } })).status, 204);
+  assert.equal((await b.write('read', `/notifications/${id}/read`, {}, { params: { id } })).status, 204, 'idempotent');
+  assert.equal((await b.read('unread', '/notifications/unread')).body.unread, 24);
+  assert.equal((await b.read('list', '/notifications?limit=1')).body.items[0].read, true);
+  const unknown = '00000000-0000-4000-8000-000000000000';
+  const missing = await b.write('read', `/notifications/${unknown}/read`, {}, { params: { id: unknown } });
+  assert.deepEqual([missing.status, missing.body.code], [404, 'Notifications.NotFound']);
+
+  assert.equal((await b.write('readAll', '/notifications/read-all', {})).status, 204);
+  assert.deepEqual((await b.read('unread', '/notifications/unread')).body, { unread: 0, capped: false });
+  assert.equal((await b.read('unread', `/notifications/unread?scope=${encodeURIComponent(otherScope)}`)).body.unread, 1, 'read-all is per scope');
+});
+
+test.runIf(serves)('preferences: a type setting and the digest are stored at the host; a mandatory type and a setting its channel refuses are refused there', async () => {
+  const b = await person();
+  const before = await b.read('preferences', '/notifications/preferences');
+  assert.equal(before.status, 200, JSON.stringify(before.body));
+  assert.deepEqual(before.body.digest, { enabled: true, hour: 8, weekday: 1 });
+  const notice = before.body.types.find((type: { type: string }) => type.type === 'contract.inbox.notice');
+  assert.deepEqual(notice, { type: 'contract.inbox.notice', category: 'contract', mandatory: false, channels: { inApp: 'on', mail: 'immediate' } });
+  const security = before.body.types.find((type: { type: string }) => type.type === 'contract.inbox.security');
+  assert.deepEqual(security, { type: 'contract.inbox.security', category: null, mandatory: true, channels: { inApp: 'on', mail: 'off' } });
+
+  const type = { type: 'contract.inbox.notice' };
+  assert.equal((await b.write('setPreference', '/notifications/preferences/contract.inbox.notice', { channel: 'mail', setting: 'weekly' }, { params: type })).status, 204);
+  assert.equal((await b.write('setDigest', '/notifications/preferences/digest', { enabled: false, hour: 18, weekday: 5 })).status, 204);
+  const after = await b.read('preferences', '/notifications/preferences');
+  assert.deepEqual(after.body.digest, { enabled: false, hour: 18, weekday: 5 });
+  assert.equal(after.body.types.find((item: { type: string }) => item.type === 'contract.inbox.notice').channels.mail, 'weekly');
+
+  const mandatory = await b.write('setPreference', '/notifications/preferences/contract.inbox.security', { channel: 'inApp', setting: 'off' }, { params: { type: 'contract.inbox.security' } });
+  assert.deepEqual([mandatory.status, mandatory.body.code], [409, 'Notifications.Mandatory']);
+  const wrong = await b.write('setPreference', '/notifications/preferences/contract.inbox.notice', { channel: 'inApp', setting: 'daily' }, { params: type });
+  assert.deepEqual([wrong.status, wrong.body.code], [400, 'Notifications.InvalidSetting']);
+  const unknown = await b.write('setPreference', '/notifications/preferences/contract.inbox.unknown', { channel: 'mail', setting: 'off' }, { params: { type: 'contract.inbox.unknown' } });
+  assert.deepEqual([unknown.status, unknown.body.code], [404, 'Notifications.NotFound']);
+});
+
+test.runIf(serves)('a browser without a session gets 401 from the BFF and reaches no inbox route', async () => {
+  const b = browser();
+  const answer = await b.read('unread', '/notifications/unread');
+  assert.deepEqual([answer.status, answer.body.code], [401, 'Bff.SignInRequired']);
+  assert.ok(b.exchanges.every((line) => !line.includes('/notifications')), b.exchanges.join('\n'));
+});
+
+// NT 9.6 and 12: the one-click unsubscribe from a received mail, through startNodeServer and the unsubscribe Worker on
+// built servers, needs Tasselli's MapTasselliNotificationUnsubscribe (N6), which is not built yet. The forwarders are
+// covered by the unit tests and the fixture smoke tests against stand-in backends until then.
+test.skip('one-click unsubscribe from a received mail through the built forwarders (pending: Tasselli N6 is not built)', () => undefined);

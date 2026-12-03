@@ -22,6 +22,9 @@ using Tasselli.Infrastructure.Security;
 using Tasselli.Detection.AspNetCore;
 using Tasselli.Kernel.AspNetCore;
 using Microsoft.EntityFrameworkCore;
+#if TASSELLI_NOTIFICATIONS
+using Tasselli.Infrastructure.Notifications;
+#endif
 
 string Setting(string name) =>
     Environment.GetEnvironmentVariable(name) is { Length: > 0 } value
@@ -40,6 +43,7 @@ var factorSubject = new AuthenticationSubject(ContractDefaults.Authority, Contra
 var passkeySubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.PasskeyUserId);
 var raiseSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.RaiseUserId);
 var keepSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.KeepUserId);
+var inboxSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.InboxUserId);
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
@@ -63,6 +67,7 @@ services.AddSingleton<IAuthenticationAccountResolver>(
         [ContractDefaults.PasskeyLogin] = passkeySubject,
         [ContractDefaults.RaiseLogin] = raiseSubject,
         [ContractDefaults.KeepLogin] = keepSubject,
+        [ContractDefaults.InboxLogin] = inboxSubject,
     })
 );
 services.AddSingleton<ContractProfiles>();
@@ -105,6 +110,9 @@ services.AddAuthentication(InteractiveSessionDefaults.Scheme);
 services.AddAuthorization();
 #if TASSELLI_REALTIME
 ContractRealtime.AddServices(services);
+#endif
+#if TASSELLI_NOTIFICATIONS
+ContractNotifications.AddServices(services);
 #endif
 // The user agent a login sends is recorded, so the session list shows the browser the BFF forwards.
 services.AddTasselliSessionHttp(options =>
@@ -183,6 +191,12 @@ await using (AsyncServiceScope scope = app.Services.CreateAsyncScope())
     await scope
         .ServiceProvider.GetRequiredService<PasswordCredentialService>()
         .SetPasswordAsync(keepSubject, password, "contract:seed", FactorChangeSessionEffect.Preserve);
+    await scope
+        .ServiceProvider.GetRequiredService<PasswordCredentialService>()
+        .SetPasswordAsync(inboxSubject, password, "contract:seed", FactorChangeSessionEffect.Preserve);
+#if TASSELLI_NOTIFICATIONS
+    await ContractNotifications.SeedAsync(scope.ServiceProvider, inboxSubject);
+#endif
 }
 #if TASSELLI_EMAIL_CODES
 ContractEmailCodes.RestrictAfterSeeding(app.Services);
@@ -278,6 +292,9 @@ app.UseAuthentication();
 app.UseTasselliExternalLoginCallbacks();
 #endif
 app.UseAuthorization();
+#if TASSELLI_NOTIFICATIONS
+ContractNotifications.Use(app);
+#endif
 app.MapTasselliSessions();
 app.MapTasselliIdentity();
 app.MapTasselliLogin();
@@ -292,6 +309,9 @@ ContractRealtime.Map(app, new Dictionary<string, AuthenticationSubject>(StringCo
 #endif
 #if TASSELLI_EMAIL_CODES
 ContractEmailCodes.Map(app, subject);
+#endif
+#if TASSELLI_NOTIFICATIONS
+ContractNotifications.Map(app);
 #endif
 
 // Test control: moves this host's clock forward, so an access token lapses or a sign-in grows old without waiting.
@@ -576,6 +596,11 @@ internal static class ContractDefaults
     public static readonly Guid RaiseUserId = Guid.Parse("4b6e8d1c-2f3a-4a5b-9c7d-6e8f0a1b2c3d");
     public const string KeepLogin = "keep@contract.test";
     public static readonly Guid KeepUserId = Guid.Parse("8d1f3a5c-7e9b-4c2d-a4f6-1b3d5e7f9a0c");
+
+    // A person whose inbox holds the seeded notifications (Tasselli 0.32 and later), read and changed only by the
+    // notification cases.
+    public const string InboxLogin = "inbox@contract.test";
+    public static readonly Guid InboxUserId = Guid.Parse("2c4e6a8b-1d3f-4b5c-9e7a-0b2d4f6a8c1e");
 }
 
 internal sealed record ClockShift(int AdvanceSeconds);
@@ -818,6 +843,9 @@ internal sealed class ContractContext(DbContextOptions<ContractContext> options)
         modelBuilder.ApplyConfiguration(new ActionLimitConfiguration());
         modelBuilder.ApplyConfiguration(new LoginContinuationConfiguration());
         modelBuilder.ApplyConfiguration(new OneTimeIntentConfiguration());
+#if TASSELLI_NOTIFICATIONS
+        modelBuilder.ApplyTasselliNotifications();
+#endif
     }
 }
 

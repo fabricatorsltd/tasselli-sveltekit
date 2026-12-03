@@ -33,6 +33,16 @@
   <ItemGroup Condition="'$(TasselliRealtime)' == 'true'">
     <PackageReference Include="Tasselli.Realtime.SignalR" Version="$(TasselliVersion)" />
   </ItemGroup>
+  <!-- The notification inbox needs Tasselli.Notifications.AspNetCore (0.32 builds that ship it); others leave it out. -->
+  <PropertyGroup Condition="'$(TasselliNotifications)' == 'true'">
+    <DefineConstants>$(DefineConstants);TASSELLI_NOTIFICATIONS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TasselliNotifications)' != 'true'">
+    <Compile Remove="Notifications.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TasselliNotifications)' == 'true'">
+    <PackageReference Include="Tasselli.Notifications.AspNetCore" Version="$(TasselliVersion)" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Tasselli.Authentication.AspNetCore" Version="$(TasselliVersion)" />
     <PackageReference Include="Tasselli.Authentication.EntityFrameworkCore" Version="$(TasselliVersion)" />
