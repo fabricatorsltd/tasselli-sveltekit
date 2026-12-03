@@ -191,6 +191,8 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
   let viewers = 0;
   // Every scope change starts a new generation: an answer of an older one is dropped.
   let generation = 0;
+  // Every write moves at its start and its end: a read sent before the latest move answers stale and is read again.
+  let writes = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   // A read the hidden page skipped: it runs when the page is shown again.
   let stale = false;
@@ -216,9 +218,11 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
 
   async function readCount() {
     const at = generation;
+    const wrote = writes;
     try {
       const answer = await client.get<{ unread: number; capped: boolean }>(`${apiBase}/notifications/unread${query()}`);
       if (at !== generation) return;
+      if (wrote !== writes) return void readCount();
       set({ unread: answer.unread, capped: answer.capped, counted: true, error: undefined });
     } catch (error) {
       if (at === generation) set({ error });
@@ -228,10 +232,12 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
   // The first page again: new items go on top; after a load more, the older pages stay below it.
   async function readList() {
     const at = generation;
+    const wrote = writes;
     set({ loading: true });
     try {
       const answer = await client.get<NotificationPage>(`${apiBase}/notifications${query({ limit: String(pageSize) })}`);
       if (at !== generation) return;
+      if (wrote !== writes) return void readList();
       const fresh = new Set(answer.items.map((item) => item.id));
       const oldest = Date.parse(answer.items.at(-1)?.createdAt ?? '');
       const keep = deep && answer.nextAfter !== null && Number.isFinite(oldest);
@@ -343,10 +349,13 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
       const before = state.items.find((item) => item.id === id);
       if (before?.read) return;
       if (before) set({ items: state.items.map((item) => (item.id === id ? { ...item, read: true } : item)), unread: Math.max(0, state.unread - 1) });
+      writes += 1;
       try {
         await client.operation(`/notifications/${encodeURIComponent(id)}/read${query()}`, {});
+        writes += 1;
         if (!before && at === generation) void readCount();
       } catch (error) {
+        writes += 1;
         if (at === generation) {
           // Not read after all: the item shows unread again and the count comes from the BFF, not from arithmetic.
           if (before) set({ items: state.items.map((item) => (item.id === id ? { ...item, read: false } : item)) });
@@ -357,7 +366,12 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
     },
     async markAllRead() {
       const at = generation;
-      await client.operation(`/notifications/read-all${query()}`, {});
+      writes += 1;
+      try {
+        await client.operation(`/notifications/read-all${query()}`, {});
+      } finally {
+        writes += 1;
+      }
       if (at !== generation) return;
       set({ items: state.items.map((item) => (item.read ? item : { ...item, read: true })), unread: 0, capped: false });
     },
