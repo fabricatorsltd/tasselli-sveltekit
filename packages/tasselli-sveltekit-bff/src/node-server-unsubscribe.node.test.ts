@@ -101,7 +101,9 @@ interface Running {
 }
 
 function start(env: Record<string, string> = {}): Promise<Running> {
-  const child = spawn(process.execPath, [script], { env: { ...process.env, FAKE_BACKEND: backendOrigin, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const [major, minor] = process.versions.node.split('.').map(Number) as [number, number];
+  const strip = major === 22 && minor < 18 ? ['--experimental-strip-types'] : [];
+  const child = spawn(process.execPath, [...strip, script], { env: { ...process.env, FAKE_BACKEND: backendOrigin, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
   child.stdout!.on('data', (chunk) => (output += chunk));
   child.stderr!.on('data', (chunk) => (output += chunk));
