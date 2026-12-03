@@ -523,7 +523,8 @@ test('GET calls of one browser run side by side; changes to different fields mer
     call('a', (context) => void (context.product.theme = 'dark')),
     call('b', (context) => void context.product.mine.push({ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 'b' })),
   ]);
-  assert.deepEqual(order.slice(0, 2), ['a-start', 'b-start'], 'the second opened while the first was running');
+  // Either may open first; both opened before either ended.
+  assert.sameMembers(order.slice(0, 2), ['a-start', 'b-start'], 'the second opened while the first was running');
   assert.deepEqual(await layer.withContext(requestEvent({ cookies }), async (context) => context.product), { mine: [{ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 'b' }], theme: 'dark' });
   assert.strictEqual(store.records.get(id)!.version, 3, 'each change stored once');
 });
@@ -533,14 +534,20 @@ test('GET calls that change one field to different values: the later write answe
   const id = await storedBrowser(layer);
   const cookies = { '__Host-app-context': id };
   const both = gate();
+  // Both open before either stores; b changes its copy only once a stored, so a is the earlier write whichever
+  // call the store read answered first.
+  const firstStored = gate();
   let started = 0;
-  const call = (theme: string) =>
+  const call = (theme: string, after?: Promise<void>) =>
     layer.withContext(requestEvent({ cookies }), async (context) => {
       if (++started === 2) both.open();
       await both.opened;
+      await after;
       context.product.theme = theme;
     });
-  const results = await Promise.allSettled([call('a'), call('b')]);
+  const first = call('a');
+  void first.then(firstStored.open, firstStored.open);
+  const results = await Promise.allSettled([first, call('b', firstStored.opened)]);
   assert.deepEqual(results.map((result) => result.status), ['fulfilled', 'rejected']);
   const error = (results[1] as PromiseRejectedResult).reason as AppError;
   assert.deepEqual([error.code, error.status], ['Bff.ContextConflict', 409]);
@@ -563,25 +570,31 @@ test('concurrent backend cookie updates merge per cookie; a cookie both changed 
   });
   const cookies = { '__Host-app-context': id };
   const both = gate();
+  // Both open before either stores; the second changes its copy only once the first stored, so the first's cookies
+  // are the stored ones whichever call the store read answered first.
+  const firstStored = gate();
   let started = 0;
-  const call = (change: (jar: KitContext<Drafts>['cookies']) => void) =>
+  const call = (change: (jar: KitContext<Drafts>['cookies']) => void, after?: Promise<void>) =>
     layer.withContext(requestEvent({ cookies }), async (context) => {
       if (++started === 2) both.open();
       await both.opened;
+      await after;
       change(context.cookies);
     });
+  const first = call((jar) => {
+    jar.access = { value: 'a2', expiresAt: Date.now() + 120_000 };
+    jar.first = { value: 'f' };
+    delete jar.gone;
+  });
+  void first.then(firstStored.open, firstStored.open);
   await Promise.all([
-    call((jar) => {
-      jar.access = { value: 'a2', expiresAt: Date.now() + 120_000 };
-      jar.first = { value: 'f' };
-      delete jar.gone;
-    }),
+    first,
     call((jar) => {
       // Answered from the credentials of before the first call's change: the stored cookie wins.
       delete jar.access;
       jar.second = { value: 's' };
       jar.kept = { value: 'k2' };
-    }),
+    }, firstStored.opened),
   ]);
   const jar = await layer.withContext(requestEvent({ cookies }), async (context) => Object.fromEntries(Object.entries(context.cookies).map(([name, cookie]) => [name, cookie.value])));
   assert.deepEqual(jar, { access: 'a2', kept: 'k2', first: 'f', second: 's' });
@@ -592,18 +605,22 @@ test('a checkpoint of a GET call claims: when another call stored the same chang
   const id = await storedBrowser(layer, (context) => void (context.stepUp = { token: 'proof', expiresAt: Date.now() + 60_000 }));
   const cookies = { '__Host-app-context': id };
   const both = gate();
+  // Both open with the unspent proof; the second spends its copy only once the first's checkpoint stored.
+  const firstClaimed = gate();
   let started = 0;
-  const spend = () =>
+  const spend = (after?: Promise<void>) =>
     layer.withContext(requestEvent({ cookies }), async (context) => {
       if (++started === 2) both.open();
       await both.opened;
+      await after;
       if (context.stepUp?.used) throw new AppError('Bff.StepUpRequired', 409);
       context.stepUp!.used = true;
       const event = requestEvent({ cookies });
       await layer.checkpoint(event, context);
+      if (!after) firstClaimed.open();
       return 'sent';
     });
-  const results = await Promise.allSettled([spend(), spend()]);
+  const results = await Promise.allSettled([spend(), spend(firstClaimed.opened)]);
   assert.deepEqual(results.map((result) => (result.status === 'fulfilled' ? result.value : (result.reason as AppError).code)), ['sent', 'Bff.ContextConflict']);
 });
 
