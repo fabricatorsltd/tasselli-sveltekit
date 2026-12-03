@@ -336,7 +336,9 @@ export function createNotifications<Product, State = unknown>(bff: Bff<Product, 
   function route(method: 'GET' | 'POST' | 'PUT', what: string, action: (event: RequestEvent, context: KitContext<Product>) => Promise<Response>): RequestHandler {
     return async (event) => {
       try {
-        if (event.request.method !== method) rejected();
+        // SvelteKit hands a HEAD to the GET export and drops the body.
+        const asked = event.request.method;
+        if (asked !== method && !(method === 'GET' && asked === 'HEAD')) rejected();
         return await layer.withContext(event, async (context) => {
           if (method !== 'GET') session.admitWrite(event, context);
           signedIn(event, context);

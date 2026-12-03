@@ -128,6 +128,15 @@ test('the unread count, the scope list and the preferences are re-shaped and che
   assert.deepEqual(read.body.digest, { enabled: true, hour: 8, weekday: 1 });
 });
 
+test('a HEAD on a read route runs as its GET; a HEAD on a write route is refused', async () => {
+  const { bff, notifications, fake } = setup({ 'GET /notifications/unread?scope=company%3A42': [tasselliSuccessResponse({ unread: 1, capped: false })] });
+  const who = await browser(bff);
+  const head = (path: string) => requestEvent({ url: `https://app.example/api${path}`, method: 'HEAD', cookies: { '__Host-app-context': who.id } });
+  assert.strictEqual((await notifications.unread(head('/notifications/unread') as never)).status, 200);
+  assert.strictEqual((await notifications.readAll(head('/notifications/read-all') as never)).status, 404);
+  assert.strictEqual(fake.calls.length, 1);
+});
+
 test('a backend answer outside the shapes answers 502 with nothing of the body', async () => {
   const bad: unknown[] = [
     { items: [sample({ id: id.toUpperCase() })], unread: 0, unreadCapped: false, nextAfter: null },
