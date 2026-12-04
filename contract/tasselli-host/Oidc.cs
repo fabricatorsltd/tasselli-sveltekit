@@ -226,9 +226,16 @@ internal sealed class ContractSecrets : IOidcClientSecretSource
 internal sealed class ContractLinks(AuthenticationSubject subject) : ILoginProviderLinks
 {
     public Task<ImmutableArray<string>> ListLinkedProvidersAsync(AuthenticationSubject value, CancellationToken cancellationToken) =>
+#if TASSELLI_PROVIDER_REAUTH
+        value == ContractProviderReauthentication.Person ? Task.FromResult<ImmutableArray<string>>(["stub"]) :
+#endif
         Task.FromResult<ImmutableArray<string>>(value == subject ? ["stub", "stub-ms", "stub-apple"] : []);
 
     public Task<AccountResolution?> ResolveAsync(OidcExternalIdentity identity, CancellationToken cancellationToken) =>
+#if TASSELLI_PROVIDER_REAUTH
+        identity.ProviderId == "stub" && identity.Subject == ContractDefaults.ProviderOnlyExternalSubject
+            ? Task.FromResult<AccountResolution?>(new(ContractProviderReauthentication.Person, AccountResolutionStatus.Active)) :
+#endif
         Task.FromResult<AccountResolution?>(
             // A runtime provider's id is Tasselli's LinkProviderId (external. and a hash of its namespace).
             (identity.ProviderId is "stub" or "stub-ms" or "stub-apple" || identity.ProviderId.StartsWith("external.", StringComparison.Ordinal))
@@ -236,6 +243,17 @@ internal sealed class ContractLinks(AuthenticationSubject subject) : ILoginProvi
                 ? new(subject, AccountResolutionStatus.Active)
                 : null
         );
+#if TASSELLI_PROVIDER_REAUTH
+
+    // The stored link Tasselli 0.33's provider reauthentication asks the provider to answer: the stub provider only.
+    public Task<LoginProviderLink?> FindLinkAsync(AuthenticationSubject value, string providerId, CancellationToken cancellationToken) =>
+        Task.FromResult<LoginProviderLink?>(
+            providerId != "stub" ? null
+            : value == subject ? new(StubIdentityProvider.Issuer, StubIdentityProvider.ExternalSubject)
+            : value == ContractProviderReauthentication.Person ? new(StubIdentityProvider.Issuer, ContractDefaults.ProviderOnlyExternalSubject)
+            : null
+        );
+#endif
 }
 
 // Product stand-ins for the purposes Tasselli finishes during the callback: what a product records for a link and a

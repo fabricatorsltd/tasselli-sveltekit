@@ -1,11 +1,11 @@
-// The Kit's BFF, composed with createBff as a product composes it, against a running Tasselli 0.32, 0.30 or 0.29 host
+// The Kit's BFF, composed with createBff as a product composes it, against a running Tasselli 0.33, 0.32, 0.30 or 0.29 host
 // (contract/tasselli-host). Started by `npm run test:contract`, which sets the CONTRACT_* variables.
 import { createHash, createHmac, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, assert, test, vi } from 'vitest';
 import { createBff } from '@tasselli/sveltekit-bff';
-import { ceremonyTable, emailConfirmation, emailConfirmationOperation, field, oidcBegin, oidcResume, passkeyIdentifierLogin, tasselliCeremonies } from '@tasselli/sveltekit-bff/ceremonies';
+import { ceremonyTable, emailConfirmation, emailConfirmationOperation, field, oidcBegin, oidcResume, passkeyIdentifierLogin, providerReauthentication, tasselliCeremonies } from '@tasselli/sveltekit-bff/ceremonies';
 import { defineBffConfig } from '@tasselli/sveltekit-bff/config';
 import { tasselliLinkToken } from '@tasselli/sveltekit-bff/links';
 import { defineProductContext, type IdentityEventInfo, type KitContext } from '@tasselli/sveltekit-bff/context';
@@ -126,6 +126,8 @@ function browser(options: { contextSameSite?: 'lax' | 'none'; origin?: string; r
         '/oidc/stub-apple/begin': oidcBegin({ provider: 'stub-apple', path: '/contract/oidc/apple/begin' }),
         '/oidc/stub/link': oidcBegin({ provider: 'stub', path: '/contract/oidc/link/begin', access: 'session', purpose: 'link', returnPath: '/settings/security' }),
         '/oidc/stub/reauth': oidcBegin({ provider: 'stub', path: '/contract/oidc/reauth/begin', access: 'session', purpose: 'reauthenticate', returnPath: '/settings/security' }),
+        // Tasselli's own provider reauthentication (0.33 and later), on the same callback as the stub's other flows.
+        ...providerReauthentication({ provider: 'stub', returnPath: '/settings/security' }),
         '/oidc/runtime-query/begin': oidcBegin({ provider: 'runtime-query', path: '/contract/external/runtime-query/begin', callbackPath: externalCallback }),
         '/oidc/runtime-post/begin': oidcBegin({ provider: 'runtime-post', path: '/contract/external/runtime-post/begin', callbackPath: externalCallback }),
         '/oidc/runtime-query/link': oidcBegin({ provider: 'runtime-query', path: '/contract/external/runtime-query/link', access: 'session', purpose: 'link', returnPath: '/settings/security', callbackPath: externalCallback }),
@@ -1986,6 +1988,93 @@ test('revoking an unknown id or another person\'s session by id ends nothing', a
 // Tasselli 0.30 runtime external login on its fixed callback (the host's runtime providers, answered by the synthetic
 // identity provider): begin, navigate, callback through oidcCallback() and the Tasselli login finish.
 const runtimeLogin = listsSessions;
+
+// Tasselli's own provider reauthentication routes (AddTasselliIdentityOidcReauthentication, 0.33 and later).
+const reauthenticatesProviders = major > 0 || minor >= 33;
+const providerOnlyId = '1d3f5b7a-9c2e-4a6b-8f1d-7a9c2e4b6d8f';
+
+test.runIf(reauthenticatesProviders)('a provider-only person proves the first factor at the provider, the Kit holds the proof, and the authenticator enrollment raises the session, against the real host', async () => {
+  const b = browser();
+  await b.state();
+  const nextProviderOnly = async () => assert.equal((await fetch(`${backend}/contract/test/idp/next-provider-only`, { method: 'POST' })).status, 204);
+  await nextProviderOnly();
+  const login = await providerCallback(b, 'stub');
+  await b.send(b.bff.oidcCallback('stub'), { url: login.url.href });
+  const signedIn = await b.op('/login/oidc/complete');
+  assert.equal(signedIn.body.state.identity.userId, providerOnlyId, JSON.stringify(signedIn.body));
+  const identity = signedIn.body.state.identity;
+  assert.deepEqual([identity.session.assurance, identity.factors.password, identity.reauthentication], ['primary', false, { password: false, providers: ['stub'] }]);
+
+  await nextProviderOnly();
+  const flow = await providerCallback(b, 'stub', '/reauthentication/external/stub/begin');
+  const sent = b.exchanges.find((line) => line.startsWith('POST /auth/identity/reauthentication/external/stub/begin'));
+  assert.equal(sent, 'POST /auth/identity/reauthentication/external/stub/begin 200');
+  const back = await b.send(b.bff.oidcCallback('stub'), { url: flow.url.href });
+  assert.equal(back.headers.get('location'), '/settings/security');
+  assert.ok((await b.context()).cookies[`${prefix}reauthentication`], 'the handoff stays server-side');
+  assert.notInclude(b.writes, `${prefix}reauthentication`, 'and never reaches the browser');
+  const returned = await b.state();
+  assert.deepEqual(returned.oidc, { provider: 'stub', purpose: 'reauthenticate', outcome: 'completed' }, b.exchanges.join('\n'));
+  assert.notProperty(returned, 'flowError');
+
+  const complete = await b.op('/reauthentication/external/complete');
+  assert.equal(complete.status, 200, JSON.stringify(complete.body));
+  assert.notProperty(complete.body, 'value');
+  const held = await b.context();
+  assert.isString(held.stepUp?.token, 'the Kit holds the Primary proof');
+  assert.notInclude(JSON.stringify(complete.body), held.stepUp!.token as string);
+  assert.notProperty(held.cookies, `${prefix}reauthentication`, 'Tasselli deleted the spent handoff');
+  const replay = await b.op('/reauthentication/external/complete');
+  assert.deepEqual([replay.status, replay.body.code], [409, 'Bff.FlowExpired']);
+  assert.equal(b.exchanges.filter((line) => line.startsWith('POST /auth/identity/reauthentication/external/complete')).length, 1, 'the replay reached no backend');
+
+  const begun = await b.op('/factors/totp/enrollment', { name: 'Phone' });
+  assert.equal(begun.status, 200, JSON.stringify(begun.body));
+  assert.include(b.exchanges, 'POST /auth/identity/factors/totp/enrollment 200 (proof)');
+  const enrolled = await b.op('/factors/totp/enrollment/complete', { code: totp(begun.body.value.sharedSecret as string, await hostNow()) });
+  assert.equal(enrolled.status, 200, JSON.stringify(enrolled.body));
+  assert.isFalse(enrolled.body.value.signInAgainForMfa, 'no new sign-in for MFA');
+  const raised = (await b.state()).identity;
+  assert.deepEqual([raised.session.id, raised.session.assurance], [identity.session.id, 'multiFactor']);
+  assert.equal((await b.op('/session/sign-out')).status, 200);
+});
+
+test.runIf(reauthenticatesProviders)('a provider answer for another person is refused by the real host at the callback: rejected, no flowError, and the proof write sends nothing', async () => {
+  const b = browser();
+  await b.state();
+  const login = await providerCallback(b, 'stub');
+  await b.send(b.bff.oidcCallback('stub'), { url: login.url.href });
+  assert.equal((await b.op('/login/oidc/complete')).body.state.status, 'authenticated');
+  assert.equal((await fetch(`${backend}/contract/test/idp/next-unlinked`, { method: 'POST' })).status, 204);
+  const flow = await providerCallback(b, 'stub', '/reauthentication/external/stub/begin');
+  await b.send(b.bff.oidcCallback('stub'), { url: flow.url.href });
+  const failed = await b.state();
+  assert.equal(failed.oidc?.outcome, 'rejected', b.exchanges.join('\n'));
+  assert.equal(failed.oidc?.purpose, 'reauthenticate');
+  assert.ok(failed.oidc?.code);
+  assert.notProperty(failed, 'flowError');
+  assert.equal(failed.status, 'authenticated', 'the session is untouched');
+  const complete = await b.op('/reauthentication/external/complete');
+  assert.deepEqual([complete.status, complete.body.code], [409, 'Bff.FlowExpired']);
+  assert.notInclude(b.exchanges.join('\n'), '/reauthentication/external/complete');
+  assert.isUndefined((await b.context()).stepUp);
+});
+
+test.runIf(!reauthenticatesProviders)('a host before Tasselli 0.33 answers the provider reauthentication begin with its 404 and the Kit holds no flow', async () => {
+  const b = browser();
+  await b.state();
+  const login = await providerCallback(b, 'stub');
+  await b.send(b.bff.oidcCallback('stub'), { url: login.url.href });
+  const signedIn = await b.op('/login/oidc/complete');
+  assert.equal(signedIn.body.state.status, 'authenticated');
+  assert.include(signedIn.body.state.identity.reauthentication.providers, 'stub', 'the state lists the linked provider on a host without the route');
+  const begin = await b.op('/reauthentication/external/stub/begin');
+  assert.equal(begin.status, 404, JSON.stringify(begin.body));
+  assert.isUndefined((await b.context()).pending);
+  const complete = await b.op('/reauthentication/external/complete');
+  assert.deepEqual([complete.status, complete.body.code], [409, 'Bff.FlowExpired']);
+  assert.notInclude(b.exchanges.join('\n'), '/reauthentication/external/complete');
+});
 
 async function runtimeFlow(b: ReturnType<typeof browser>, provider: 'runtime-query' | 'runtime-post', operation = `/oidc/${provider}/begin`) {
   const begin = await b.op(operation);

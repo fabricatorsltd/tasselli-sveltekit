@@ -4,7 +4,7 @@
 // password reset for a second seeded person, a third seeded person for the session-scoped cancel, a fourth for
 // second-factor logins, a fifth for passkey sign-ins, the honeypot middleware for the hits the BFF forwards, from 0.30
 // the email confirmation and runtime external login stand-ins and, from 0.32, the realtime test hub and the
-// notification inbox, hub and unsubscribe route. Every mail is synthetic and kept in memory. It listens on plain HTTP
+// notification inbox, hub and unsubscribe route and, from 0.33, Tasselli's provider reauthentication for a provider-only person. Every mail is synthetic and kept in memory. It listens on plain HTTP
 // on the loopback address and stands in for a TLS-terminating proxy itself, because Tasselli's browser routes require
 // HTTPS. Never deploy it: the clock route moves its time for everyone.
 using System.Collections.Immutable;
@@ -156,6 +156,9 @@ OidcProvider provider = ContractOidc.Provider(publicOrigin);
 OidcProvider microsoftProvider = ContractOidc.MicrosoftProvider(publicOrigin);
 OidcProvider appleProvider = ContractOidc.AppleProvider(publicOrigin);
 ContractOidc.AddServices(services, [provider, microsoftProvider, appleProvider], idp, subject);
+#if TASSELLI_PROVIDER_REAUTH
+ContractProviderReauthentication.AddServices(services, provider);
+#endif
 #if TASSELLI_RUNTIME_LOGIN
 ContractRuntimeLogin.AddServices(services, publicOrigin, idp);
 #endif
@@ -532,6 +535,14 @@ app.MapPost("/contract/test/idp/next-unlinked", () =>
     idp.NextSubject("external-person-unlinked");
     return Results.NoContent();
 });
+#if TASSELLI_PROVIDER_REAUTH
+// Test control: the next sign-in at the stub provider names the provider-only person.
+app.MapPost("/contract/test/idp/next-provider-only", () =>
+{
+    idp.NextSubject(ContractDefaults.ProviderOnlyExternalSubject);
+    return Results.NoContent();
+});
+#endif
 app.MapGet("/contract/test/oidc-records", (ContractOidcRecords records) => Results.Ok(new { links = records.Links, reauthentications = records.Reauthentications }));
 
 static async Task BeginAsync(HttpContext http, OidcLoginBridge bridge, OidcProvider provider)
@@ -631,6 +642,10 @@ internal static class ContractDefaults
     // setting is switched off from the mail's link, so the other cases keep theirs.
     public const string MailLogin = "mail@contract.test";
     public static readonly Guid MailUserId = Guid.Parse("9f2b4d6e-3a5c-4e7b-8d1f-5b7d9e1a3c4f");
+
+    // A person who signs in only through the stub provider, with no password (Tasselli 0.33 provider reauthentication).
+    public const string ProviderOnlyExternalSubject = "external-person-provider-only";
+    public static readonly Guid ProviderOnlyUserId = Guid.Parse("1d3f5b7a-9c2e-4a6b-8f1d-7a9c2e4b6d8f");
 }
 
 internal sealed record ClockShift(int AdvanceSeconds);

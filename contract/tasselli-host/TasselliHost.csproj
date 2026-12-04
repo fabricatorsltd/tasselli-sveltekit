@@ -43,6 +43,13 @@
   <ItemGroup Condition="'$(TasselliNotifications)' == 'true'">
     <PackageReference Include="Tasselli.Notifications.AspNetCore" Version="$(TasselliVersion)" />
   </ItemGroup>
+  <!-- Tasselli's provider reauthentication (AddTasselliIdentityOidcReauthentication) exists from 0.33; older builds leave it out. -->
+  <PropertyGroup Condition="'$(TasselliProviderReauthentication)' == 'true'">
+    <DefineConstants>$(DefineConstants);TASSELLI_PROVIDER_REAUTH</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TasselliProviderReauthentication)' != 'true'">
+    <Compile Remove="ProviderReauthentication.cs" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Tasselli.Authentication.AspNetCore" Version="$(TasselliVersion)" />
     <PackageReference Include="Tasselli.Authentication.EntityFrameworkCore" Version="$(TasselliVersion)" />
