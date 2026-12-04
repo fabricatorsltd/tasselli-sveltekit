@@ -3,7 +3,7 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
-## Unreleased
+## 0.4.2 (2026-12-04)
 
 Additive: the provider reauthentication of Tasselli 0.33, which requires Tasselli 0.33.0. Nothing changes for a product
 that does not add it, and the Kit keeps working against 0.32, 0.30 and 0.29 hosts, where the flow is not offered.

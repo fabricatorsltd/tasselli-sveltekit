@@ -12,14 +12,14 @@
     "test:browser": "playwright test"
   },
   "dependencies": {
-    "@tasselli/sveltekit-bff": "0.4.1",
-    "@tasselli/sveltekit-presentation": "0.4.1",
-    "@tasselli/sveltekit-seo": "0.4.1",
-    "@tasselli/sveltekit-ui": "0.4.1"
+    "@tasselli/sveltekit-bff": "0.4.2",
+    "@tasselli/sveltekit-presentation": "0.4.2",
+    "@tasselli/sveltekit-seo": "0.4.2",
+    "@tasselli/sveltekit-ui": "0.4.2"
   },
   "devDependencies": {
     "@microsoft/signalr": "10.0.11",
     "@sveltejs/adapter-node": "6.0.2",
-    "@tasselli/sveltekit-tools": "0.4.1"
+    "@tasselli/sveltekit-tools": "0.4.2"
   }
 }
