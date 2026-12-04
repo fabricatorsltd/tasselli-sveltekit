@@ -161,16 +161,17 @@
       "./unsubscribe-worker": "workers-only"
     },
     "tasselli": {
-      "trace": ">=0.29.0 <0.33.0",
-      "presentation": ">=0.22.0 <0.33.0",
-      "session": ">=0.29.0 <0.33.0",
-      "stepUp": ">=0.29.0 <0.33.0",
-      "emailConfirmation": ">=0.30.0 <0.33.0",
-      "detection": ">=0.29.0 <0.33.0",
-      "sessionList": ">=0.30.0 <0.33.0",
-      "runtimeLogin": ">=0.30.0 <0.33.0",
-      "realtime": ">=0.32.0 <0.33.0",
-      "notifications": ">=0.32.0 <0.33.0"
+      "trace": ">=0.29.0 <0.34.0",
+      "presentation": ">=0.22.0 <0.34.0",
+      "session": ">=0.29.0 <0.34.0",
+      "stepUp": ">=0.29.0 <0.34.0",
+      "emailConfirmation": ">=0.30.0 <0.34.0",
+      "detection": ">=0.29.0 <0.34.0",
+      "sessionList": ">=0.30.0 <0.34.0",
+      "runtimeLogin": ">=0.30.0 <0.34.0",
+      "realtime": ">=0.32.0 <0.34.0",
+      "notifications": ">=0.32.0 <0.34.0",
+      "providerReauthentication": ">=0.33.0 <0.34.0"
     }
   },
   "scripts": {

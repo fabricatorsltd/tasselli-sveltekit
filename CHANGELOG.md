@@ -10,6 +10,9 @@ that does not add it, and the Kit keeps working against 0.32, 0.30 and 0.29 host
 
 ### @tasselli/sveltekit-bff
 
+- `fabricators.tasselli` (BFF, presentation): every range ends before 0.34.0, with 0.33.x the verified line; the lower
+  bounds stay. The new providerReauthentication `>=0.33.0 <0.34.0` names `AddTasselliIdentityOidcReauthentication`.
+  CI runs the contract test against 0.33.0 too.
 - `providerReauthentication({ provider, returnPath, callbackPath? })` of `/ceremonies` makes the begin of Tasselli
   0.33's `AddTasselliIdentityOidcReauthentication` for one provider, served as `/reauthentication/external/<id>/begin`:
   it sends `{ returnPath }` and hands the browser the navigate path. Its callback goes through `oidcCallback` as any

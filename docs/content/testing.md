@@ -171,8 +171,8 @@ Packages from `TASSELLI_FEED` are restored into the host's `obj/` folder, never 
 generated config with the token is deleted after the restore.
 
 `TASSELLI_VERSION` picks the Tasselli release the host references: 0.32.0 by default, and 0.30.0 and 0.29.1 for the
-older lines the Kit still supports, where the 0.32 cases are skipped; CI runs all three. 0.33.0 runs the provider
-reauthentication cases as well (below). `TASSELLI_SOURCE` names a
+older lines the Kit still supports, where the 0.32 cases are skipped. 0.33.0 runs the provider reauthentication cases
+as well (below). CI runs all four. `TASSELLI_SOURCE` names a
 local tasselli-dotnet checkout instead: the script exports `TASSELLI_SOURCE_REV` (`HEAD` by default) with
 `git archive`, packs it with `dotnet pack` as `0.32.0-local.<commit>` (`TASSELLI_SOURCE_VERSION` changes the
 `0.32.0`) into the folder `TASSELLI_FEED`, and restores the host from there. The checkout itself is never built in.
