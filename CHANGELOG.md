@@ -3,6 +3,40 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## Unreleased
+
+Additive: the provider reauthentication of Tasselli 0.33, which requires Tasselli 0.33.0. Nothing changes for a product
+that does not add it, and the Kit keeps working against 0.32, 0.30 and 0.29 hosts, where the flow is not offered.
+
+### @tasselli/sveltekit-bff
+
+- `providerReauthentication({ provider, returnPath, callbackPath? })` of `/ceremonies` makes the begin of Tasselli
+  0.33's `AddTasselliIdentityOidcReauthentication` for one provider, served as `/reauthentication/external/<id>/begin`:
+  it sends `{ returnPath }` and hands the browser the navigate path. Its callback goes through `oidcCallback` as any
+  flow's, reports `oidc: { purpose: 'reauthenticate', outcome }` once and never a `flowError`, and keeps the flow 5
+  minutes under the binding it came back to. The new default operation `/reauthentication/external/complete` spends
+  that flow before the send and holds the Primary step-up proof with `elevation.holdProof`, so it never reaches the
+  browser and the next step-up write, an enrollment begin included, sends it once; without the flow it answers 409
+  `Bff.FlowExpired` (409 `Bff.BindingChanged` under another binding) and sends nothing. A provider-only person's
+  factor enrollment then raises the session to MultiFactor instead of answering `signInAgainForMfa`. The native
+  completion stays out of the BFF, which holds browser sessions only. The new entry member `handoff` marks both.
+- `sealedContext` keeps Tasselli's `<prefix>reauthentication` handoff cookie with the session cookies, server-side.
+
+### @tasselli/sveltekit-ui
+
+- `StepUpDialog` takes `reauthenticationProviders` (with `providerLabel`, `providerPath` and `navigate`): a provider in
+  that list and in the state's `reauthentication.providers` is offered, for a `primary` request too. Choosing it begins
+  at the BFF, keeps a return marker in this tab's `sessionStorage` and leaves the page; back on the flow's return page
+  the dialog has the BFF hold the proof and calls `onVerified`. Without the list nothing changes: the state lists linked
+  providers on older hosts too, where the route answers 404.
+- `SecurityPanel` with `primaryProof` and the same `reauthenticationProviders` asks a provider-only person for a
+  provider verification before an enrollment and, back from the provider, begins the authenticator app or passkey the
+  person asked for under its proof.
+- `/stepup` exports `stepUpProviders`, `providerVerificationPath`, `beginProviderVerification`, `hasProviderReturn`,
+  `takeProviderReturn` and `completeProviderVerification`; `StepUpRequest` has an optional `resume`. New `kit` keys,
+  English and Italian: `kit.stepup.primary_provider_description`, `kit.stepup.method_provider`,
+  `kit.stepup.provider_hint`.
+
 ## 0.4.1 (2026-12-03)
 
 ### @tasselli/sveltekit-bff

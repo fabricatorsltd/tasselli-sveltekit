@@ -153,7 +153,9 @@ when another process changes the session.
   login, password reset and change, step-up, factor enrollment and removal, recovery codes and the session functions as
   BFF operations that answer `{ state, value }`. Each operation admits the browser write, keeps a receipt of it and adds
   what only the BFF holds (backend request ids, the login continuation, challenge ids, step-up proofs), which never
-  reaches the browser.
+  reaches the browser. From 0.4.2, `providerReauthentication({ provider, returnPath })` and the
+  `/reauthentication/external/complete` operation serve Tasselli 0.33's provider reauthentication, its proof held the
+  same way.
 - `/links` (no imports, safe in a universal load): `linkPageHeaders` for the page an emailed link opens
   (`Referrer-Policy: no-referrer`, `Cache-Control: private, no-store`, `X-Robots-Tag: noindex`), `buildLink(settings,
   path, token)` for the absolute link a mail carries (token in the fragment), and `tasselliLinkToken` for the token's

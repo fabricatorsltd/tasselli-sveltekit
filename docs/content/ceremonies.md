@@ -74,6 +74,10 @@ export const POST = bff.oidcCallback('apple');
 // src/routes/auth/external/callback/+server.ts: the fixed callback of runtime providers (oidcBegin callbackPath)
 export const GET = bff.oidcCallback();
 export const POST = bff.oidcCallback();
+// src/routes/api/reauthentication/external/[provider]/begin/+server.ts: Tasselli 0.33 provider reauthentication
+export const POST: RequestHandler = (event) => bff.operation(`/reauthentication/external/${event.params.provider}/begin`)(event);
+// src/routes/api/reauthentication/external/complete/+server.ts
+export const POST = bff.operation('/reauthentication/external/complete');
 ```
 
 `operation(path)` throws `TypeError` for a path the table does not hold.
@@ -206,6 +210,7 @@ The Kit's own components and presentation client read the default shape, so an o
 | `/password-policy` | GET `password-policy` | | read |
 | `/password/change` | POST `password` | `currentPassword`, `newPassword` | value `{ restrictionLifted, otherSessionsRevoked }` |
 | `/reauthentication/password` | POST `reauthentication/password` | `password` | the proof is held |
+| `/reauthentication/external/complete` | POST `reauthentication/external/complete` (Tasselli 0.33) | none | the proof is held; needs the flow of a [provider reauthentication](#tasselli-provider-reauthentication) back from its provider, else 409 `Bff.FlowExpired` and nothing is sent |
 | `/step-up/totp`, `/step-up/passkey` | POST `step-up/{totp,passkey}` | none | start |
 | `/step-up/totp/complete`, `/step-up/passkey/complete` | POST `.../complete` | `code`; `credential` | the proof is held |
 | `/factors` | GET `factors` | | read |
@@ -270,8 +275,9 @@ challenge before the state read and the receipt, so a refused challenge makes no
 receipt still answers from it. Without a session credential the state is known locally, so a policy still answers its
 401 `Bff.SignInRequired` first. A step-up completion under a strategy with `binding()` also needs its challenge held
 under the current binding: one started under another binding of the same session, held without one, or with no
-binding to match answers 409 `Bff.ChallengeExpired` and is never sent. Step-up completions and password
-reauthentication hand the proof to `elevation.holdProof`: it never reaches the browser. Writes marked with a proof go
+binding to match answers 409 `Bff.ChallengeExpired` and is never sent. Step-up completions, password
+reauthentication and a provider reauthentication's completion hand the proof to `elevation.holdProof`: it never
+reaches the browser. Writes marked with a proof go
 through `elevation.stepUpWrite` with `fresh: true`, so a held proof travels once in the step-up header (Tasselli
 accepts no elevation window for enrollment, removal, recovery codes or revocation). An enrollment sends it at begin
 only; its completion sends none.
@@ -350,6 +356,7 @@ malformed one throws `TypeError`.
 | `requestId` | `step` or `once`, for login steps |
 | `continuation`, `holds`, `uses`, `consume` | the pending continuation; keep, send or spend a challenge |
 | `alternatives` | on a completion: the challenges of its step's other methods; a live one under the current binding answers 400 `Bff.ChallengeMethodMismatch` and stays held ([challenges and proofs](#challenges-and-proofs)) |
+| `handoff` | Tasselli 0.33's provider reauthentication: on the begin `providerReauthentication` makes, and on the proof write `/reauthentication/external/complete` that redeems it ([provider reauthentication](#tasselli-provider-reauthentication)); refused on any other entry |
 | `within`, `holdsContinuation`, `usesContinuation` | a start whose answer nests the challenge, keeps a product continuation with it, and the completion that sends it ([passkey sign-in for a named person](#passkey-sign-in-for-a-named-person)) |
 | `factor` | the second-factor method of a step with `continuation`, required there: `totp`, `recovery` or `passkey`, checked against the pending login before anything is sent ([login steps](#login-steps)) |
 | `stepUp` | `proof` or `begin` (an enrollment whose completion sends none) |
@@ -573,6 +580,55 @@ The contract suite runs both flows against Tasselli 0.32, 0.30 and 0.29 hosts wi
 provider and a single-tenant Microsoft-profile provider (a tenant Guid, so Tasselli's multi-tenant issuer rules do not
 apply). Real provider registrations are not part of the Kit's tests.
 
+### Tasselli provider reauthentication
+
+Tasselli 0.33's `AddTasselliIdentityOidcReauthentication` serves the flow itself, so a person who signs in only through
+a provider (no password) can prove the first factor again there and get the Primary step-up proof that
+`/reauthentication/password` gives a password user: sent with a factor enrollment, it raises the session to
+MultiFactor instead of answering `signInAgainForMfa`. It requires Tasselli 0.33.0. `providerReauthentication` makes the
+begin of one provider, keyed by its operation path; the completion is in the default table:
+
+```ts
+import { ceremonyTable, providerReauthentication } from '@tasselli/sveltekit-bff/ceremonies';
+
+ceremonyTable({
+  entries: {
+    ...providerReauthentication({ provider: 'google', returnPath: '/settings/security' }),
+    ...providerReauthentication({ provider: 'microsoft', returnPath: '/settings/security' }),
+  },
+});
+```
+
+1. **Begin.** `/reauthentication/external/<id>/begin` is a signed-in `oidc-begin` entry (purpose `reauthenticate`) for
+   Tasselli's `POST /auth/identity/reauthentication/external/<id>/begin`. It sends `{ returnPath }` with the session's
+   CSRF token from the public origin; `returnPath` is required, a local path checked by `returnTarget`, and must be the
+   page that carries on (the security settings, where `SecurityPanel` resumes an enrollment). The answer
+   `{ authorizationUrl }` is checked against the provider's hosts and kept, the browser gets `value: { navigate }`,
+   and the bridge cookies go with the flow, as for any begin. A host before 0.33 answers 404, which reaches the
+   browser as it is, and nothing is kept. The provider must be configured and registered, as for `oidcBegin`.
+2. **Callback.** `oidcCallback(<id>)` forwards it as any flow's. Tasselli checks the expected issuer and subject and a
+   fresh `auth_time`, and sets its handoff cookie (`<prefix>reauthentication`, kept by `sealedContext`, never sent to
+   the browser). The flow then stays for 5 minutes, Tasselli's handoff lifetime, under the binding it came back to,
+   and the return page reads `oidc: { provider, purpose: 'reauthenticate', outcome: 'completed' }` once. A refusal
+   (403 `Authentication.ReauthenticationRejected`, for example another person at the provider) reads `rejected` with
+   that code and never sets `flowError`. A callback once the flow came back reaches no backend.
+3. **Complete.** `/reauthentication/external/complete` (no body) spends the flow before the send and posts `{}` with
+   the handoff cookie; Tasselli deletes the cookie and answers `{ proof, assurance, expiresAt }`, which the Kit holds
+   (`elevation.holdProof`, for `proofLifetimeMs`, 60 seconds by default) and sends once in the step-up header with the
+   next step-up write, an enrollment begin included. Without a flow back from its provider (never begun, refused,
+   lapsed, spent) it answers 409 `Bff.FlowExpired`, under another binding 409 `Bff.BindingChanged`, and nothing is
+   sent. A Tasselli refusal passes as it is (400 `Authentication.InvalidProof`, 401 `Authentication.StepUpRequired`).
+
+The native completion (`/reauthentication/external/<id>/native/complete`) is not a BFF operation: the BFF holds
+browser sessions only, and Tasselli serves that route to native sessions alone. The state lists linked providers in
+`reauthentication.providers` on older hosts too (for a product's own `reauthenticate` flow), so whether to offer the
+flow is the product's choice, made with the list it gives the UI (`reauthenticationProviders` of `StepUpDialog` and
+`SecurityPanel`), not read from the state alone.
+
+The contract suite runs it against a Tasselli 0.33 host for a provider-only person: begin, the stub provider, callback,
+completion, then an authenticator enrollment that raises the session; a provider answer for another person is
+rejected; on 0.32, 0.30 and 0.29 the begin answers the host's 404.
+
 ### Product bridges: prepare, begin, resume, registration
 
 A product whose OIDC routes take a server-issued continuation (a prepare route that answers `{ continuation }`, a
@@ -642,8 +698,8 @@ continuation is refused as an unknown field; another browser has no flow.
 | `Bff.RequestConflict`, 409 | A request id reused with another path or body |
 | `Bff.OutcomeUnknown`, 409 | A retry of a write whose outcome is unknown |
 | `Bff.OneTimeResponseAlreadyDelivered`, 409 | A retry of a one-time answer |
-| `Bff.BindingChanged`, 409 | A replay under another backend binding; a bridge continuation used under another binding |
-| `Bff.FlowExpired`, 409 | A second factor or an OIDC callback without its flow; a bridge entry without a returned flow |
+| `Bff.BindingChanged`, 409 | A replay under another backend binding; a bridge continuation used under another binding; a provider reauthentication completed under another binding than its callback's |
+| `Bff.FlowExpired`, 409 | A second factor or an OIDC callback without its flow; a bridge entry without a returned flow; a provider reauthentication completion without its flow back from the provider |
 | `Bff.ChallengeExpired`, 409 | A completion without its held challenge, or a step-up completion whose challenge is held under another binding |
 | `Bff.ChallengeMethodMismatch`, 400 | A completion with `alternatives` while the challenge of another method of its step is live under the current binding |
 | `Bff.MethodNotOffered`, 400 | A second-factor step whose `factor` the pending login does not offer (a stable code; map it where a product used its own) |

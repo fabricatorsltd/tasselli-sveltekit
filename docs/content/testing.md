@@ -171,7 +171,8 @@ Packages from `TASSELLI_FEED` are restored into the host's `obj/` folder, never 
 generated config with the token is deleted after the restore.
 
 `TASSELLI_VERSION` picks the Tasselli release the host references: 0.32.0 by default, and 0.30.0 and 0.29.1 for the
-older lines the Kit still supports, where the 0.32 cases are skipped; CI runs all three. `TASSELLI_SOURCE` names a
+older lines the Kit still supports, where the 0.32 cases are skipped; CI runs all three. 0.33.0 runs the provider
+reauthentication cases as well (below). `TASSELLI_SOURCE` names a
 local tasselli-dotnet checkout instead: the script exports `TASSELLI_SOURCE_REV` (`HEAD` by default) with
 `git archive`, packs it with `dotnet pack` as `0.32.0-local.<commit>` (`TASSELLI_SOURCE_VERSION` changes the
 `0.32.0`) into the folder `TASSELLI_FEED`, and restores the host from there. The checkout itself is never built in.
@@ -227,6 +228,15 @@ sign-out through the BFF ends the stream as denied, and
 a staff invalidation on the host ends it at once with a retry, after which the reconnect is denied. The same stream
 runs once more on Workers: `contract/stream-worker.mjs`, bundled from the Kit's sources and run in workerd
 (Miniflare), opens the host's hub with an `Upgrade` fetch through the send port.
+
+From 0.33 (`TASSELLI_VERSION=0.33.0`) the script builds the host with `TasselliProviderReauthentication=true`, which
+registers `AddTasselliIdentityOidcReauthentication` for the stub provider (`contract/tasselli-host/ProviderReauthentication.cs`,
+compiled only then) beside the product's own reauthentication stand-in, and links a provider-only person (no password)
+to the stub provider. That person signs in through the provider, begins with `providerReauthentication`, signs in at
+the provider again, comes back through the callback, completes (the Kit holds the proof, a replay sends nothing) and
+enrolls an authenticator app, which raises the session to MultiFactor without a new sign-in; a provider answer for
+another person is rejected at the callback with no `flowError`. Before 0.33 the begin answers the host's 404 while the
+state still lists the linked provider.
 
 The tests read the version as `CONTRACT_TASSELLI_VERSION`. From 0.30 they list the sessions of two browsers of one
 person, revoke the other browser's session by id (and, past the revocation age, ask for a step-up, succeed with one

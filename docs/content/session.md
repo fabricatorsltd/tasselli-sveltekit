@@ -397,8 +397,10 @@ product policy: restrictions, recovery sessions and setup are the product's deci
 Keeps the Tasselli cookies in the sealed context; the browser never sees them, and no browser cookie reaches the
 backend. Default `cookiePrefix` is `__Host-tasselli-`.
 
-- Accepted: `access`, `refresh`, `client`, `context`, `continuation` under the prefix, always; and the `cookies` set,
-  exact names or patterns anchored with `^` and `$`. The default set, `tasselliBridgeCookies`, holds
+- Accepted: `access`, `refresh`, `client`, `context`, `continuation` and `reauthentication` (Tasselli 0.33's provider
+  reauthentication handoff, set by the callback and deleted by the completion; 0.4.2) under the prefix, always; and the
+  `cookies` set, exact names or patterns anchored with `^` and `$`. A product strategy of its own keeps the
+  `reauthentication` cookie itself for that flow. The default set, `tasselliBridgeCookies`, holds
   `__Host-tasselli.oidc.*` and `__Host-tasselli.external.*` whatever the prefix, since Tasselli writes those bridge
   cookies under fixed names, and `.AspNetCore.Correlation.*` and `.AspNetCore.OpenIdConnect.Nonce.*`. A product
   without external sign-in passes `cookies: []`. Any other Set-Cookie is ignored, and so are `__proto__`,
