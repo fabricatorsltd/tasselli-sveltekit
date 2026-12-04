@@ -94,7 +94,9 @@ back/forward cache restores unlocks them). The provider returns the browser to t
 dialog with `reauthenticationProviders` that finds a live marker without `resume` for the signed-in session reads the
 state, removes the marker, calls `/reauthentication/external/complete` and then `onVerified`: the BFF holds the proof
 for `proofLifetimeMs` (60 seconds by default), so the person runs the action again within it. A refusal opens the
-dialog on the failure. Without such a marker the dialog reads nothing on mount. A marker with `resume` belongs to the
+dialog on the failure; so does a provider refusal the state reports once (`oidc` with purpose `reauthenticate` and
+outcome `rejected`), with its own code and no completion. Without such a marker the dialog reads nothing on mount. A
+`navigate` that throws unlocks the controls, takes the marker back and shows the failure. A marker with `resume` belongs to the
 asker that named it (`SecurityPanel`), one of another session or past its expiry is removed.
 
 Accessibility: the dialog is a `Dialog` (labelled, described by the failure line, focus moves in and back), focus
@@ -450,7 +452,15 @@ the provider's proof (`/reauthentication/external/complete`) and begins the enro
 person typed: an authenticator app shows its key, and a passkey runs its ceremony, keeping the options for the
 person's press when the browser wants one (the page loaded without it). The completion then raises the session as
 after a password. A refused completion (the provider refused, the flow lapsed after 5 minutes) shows the failure on the
-name step and begins nothing.
+name step and begins nothing; a provider refusal reported by the state (read by the server for `initialState` or by
+the panel's first read) shows its own code, `kit.error.reauthentication_rejected` for
+`Authentication.ReauthenticationRejected`, and calls no completion.
+
+Give the panel and the mounted `StepUpDialog` the same `reauthenticationProviders`. A request with `resume` that the
+handler cannot serve (a dialog without that list facing a person with no password) is answered `undefined` without
+opening, and the panel then begins the enrollment as without a proof, as 0.4.1 did (`kit.security.sign_in_again`
+after it): a half-configured pair never blocks an enrollment, it only loses the raise. A product handler of its own
+does the same: answer `undefined` to a `resume` request it cannot serve, `false` when the person closed it.
 
 When the BFF does refuse with 409 `Bff.StepUpRequired`, the panel (for an enrollment begin) or the confirmation (for the
 rest) calls the provider's step-up handler (a mounted [`StepUpDialog`](#stepupdialog)) and runs the write again once when
@@ -651,6 +661,7 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.stepup.provider_hint` | You will continue at {provider} and come back here. | `StepUpDialog` |
 | `kit.stepup.different_method` | Use another method | `StepUpDialog` |
 | `kit.error.account_not_linked` | No account is linked to this sign-in yet. | `Authentication.AccountNotLinked` |
+| `kit.error.reauthentication_rejected` | The provider did not confirm it was you. Try again. | `Authentication.ReauthenticationRejected` |
 | `kit.auth.method_recovery` | Recovery code | `AuthFlow`, `StepUpDialog`, `SecurityPanel` |
 | `kit.auth.code_recovery` | Recovery code | `AuthFlow`, `StepUpDialog`, `SecurityPanel` |
 | `kit.auth.login` | Username or email | `AuthFlow` |

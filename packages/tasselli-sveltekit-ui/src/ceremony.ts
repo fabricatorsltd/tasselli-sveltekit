@@ -27,7 +27,19 @@ export type CeremonyAuthState = (
   flowError?: string; flow?: string;
   /** The backend binding of a signed-in state, opaque: a page names it with its session to scope `/cancel`. */
   binding?: string;
+  /** How the last OIDC flow ended, in the one state read after its callback (the BFF's `oidc`). */
+  oidc?: { provider: string; purpose?: string; outcome: 'completed' | 'rejected'; code?: string };
 };
+
+/**
+ * The refusal of a provider reauthentication, from a state's one-time OIDC outcome: an error with the callback's code
+ * (`Authentication.ReauthenticationRejected` when it names none), or undefined when the state reports none.
+ */
+export function reauthenticationRefusal(state: CeremonyAuthState | undefined): { code: string } | undefined {
+  const outcome = state?.oidc;
+  if (outcome?.purpose !== 'reauthenticate' || outcome.outcome !== 'rejected') return undefined;
+  return { code: outcome.code ?? 'Authentication.ReauthenticationRejected' };
+}
 
 export interface CeremonyAnswer<V = unknown> {
   state: CeremonyAuthState | null;
@@ -57,6 +69,7 @@ const codeMessages: Readonly<Record<string, KitMessageKey>> = {
   'Authentication.AttemptsExceeded': 'kit.error.too_many_attempts',
   'Authentication.AccountBlocked': 'kit.error.account_blocked',
   'Authentication.AccountNotLinked': 'kit.error.account_not_linked',
+  'Authentication.ReauthenticationRejected': 'kit.error.reauthentication_rejected',
   'Authentication.FactorAlreadyExists': 'kit.error.factor_exists',
   'Authentication.PasswordPolicy': 'kit.error.password_policy',
   'Authentication.PasswordWriteRefused': 'kit.error.password_write_refused',

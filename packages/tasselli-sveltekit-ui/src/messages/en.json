@@ -55,6 +55,7 @@
   "kit.stepup.provider_hint": "You will continue at {provider} and come back here.",
   "kit.stepup.different_method": "Use another method",
   "kit.error.account_not_linked": "No account is linked to this sign-in yet.",
+  "kit.error.reauthentication_rejected": "The provider did not confirm it was you. Try again.",
   "kit.auth.method_recovery": "Recovery code",
   "kit.auth.code_recovery": "Recovery code",
   "kit.auth.login": "Username or email",

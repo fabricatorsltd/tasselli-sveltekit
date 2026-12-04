@@ -27,7 +27,9 @@ export interface StepUpRequest {
   /**
    * What the asker resumes after a verification at a provider (Tasselli 0.33), which takes the browser away: a
    * `StepUpDialog` keeps it with its return marker (`ProviderReturn` of `/stepup`), and the asker reads it back once
-   * the page loads again. `SecurityPanel` names the enrollment and its name.
+   * the page loads again. `SecurityPanel` names the enrollment and its name. A handler with no way to prove the
+   * first factor answers such a request `undefined` without asking, and the asker goes on as without a proof;
+   * `false` still means the person closed it.
    */
   readonly resume?: Readonly<Record<string, string>>;
 }

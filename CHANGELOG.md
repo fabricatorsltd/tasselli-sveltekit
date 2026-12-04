@@ -17,7 +17,7 @@ that does not add it, and the Kit keeps working against 0.32, 0.30 and 0.29 host
   0.33's `AddTasselliIdentityOidcReauthentication` for one provider, served as `/reauthentication/external/<id>/begin`:
   it sends `{ returnPath }` and hands the browser the navigate path. Its callback goes through `oidcCallback` as any
   flow's, reports `oidc: { purpose: 'reauthenticate', outcome }` once and never a `flowError`, and keeps the flow 5
-  minutes under the binding it came back to. The new default operation `/reauthentication/external/complete` spends
+  minutes under the binding it began under. The new default operation `/reauthentication/external/complete` spends
   that flow before the send and holds the Primary step-up proof with `elevation.holdProof`, so it never reaches the
   browser and the next step-up write, an enrollment begin included, sends it once; without the flow it answers 409
   `Bff.FlowExpired` (409 `Bff.BindingChanged` under another binding) and sends nothing. A provider-only person's
@@ -34,11 +34,13 @@ that does not add it, and the Kit keeps working against 0.32, 0.30 and 0.29 host
   providers on older hosts too, where the route answers 404.
 - `SecurityPanel` with `primaryProof` and the same `reauthenticationProviders` asks a provider-only person for a
   provider verification before an enrollment and, back from the provider, begins the authenticator app or passkey the
-  person asked for under its proof.
+  person asked for under its proof. A provider refusal the state reports once shows its own code and begins nothing.
+  With the list on the panel but not on the dialog, the dialog answers the request `undefined` without opening and the
+  enrollment begins as in 0.4.1, so a half-configured pair never blocks it.
 - `/stepup` exports `stepUpProviders`, `providerVerificationPath`, `beginProviderVerification`, `hasProviderReturn`,
   `takeProviderReturn` and `completeProviderVerification`; `StepUpRequest` has an optional `resume`. New `kit` keys,
   English and Italian: `kit.stepup.primary_provider_description`, `kit.stepup.method_provider`,
-  `kit.stepup.provider_hint`.
+  `kit.stepup.provider_hint`, `kit.error.reauthentication_rejected` (for `Authentication.ReauthenticationRejected`).
 
 ## 0.4.1 (2026-12-03)
 

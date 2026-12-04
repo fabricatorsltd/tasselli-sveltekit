@@ -2,7 +2,7 @@
   import './theme.css';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { getUiContext } from './context.js';
-  import { ceremonyErrorMessage, isExpiredFlow, traceOf, type CeremonyAuthState } from './ceremony.js';
+  import { ceremonyErrorMessage, isExpiredFlow, reauthenticationRefusal, traceOf, type CeremonyAuthState } from './ceremony.js';
   import { isPasskeyFailure, passkeyFailureKey, supportsPasskeys } from './passkeys.js';
   import { tabbables } from './focus.js';
   import { beginProviderVerification, beginTotp, completeProviderVerification, completeTotp, hasProviderReturn, providerVerificationPath, stepUpMethods, stepUpProviders, takeProviderReturn, verifyWithPasskey, verifyWithPassword } from './stepup.js';
@@ -80,24 +80,43 @@
 
   /** Opens the dialog and answers whether the person verified. Requests take turns: each proof is used once. */
   export function run(request: { factor?: 'primary'; resume?: StepUpRequest['resume'] } = {}): Promise<boolean> {
-    const next = queue.then(
-      () =>
-        new Promise<boolean>((resolve) => {
-          // A dialog that is gone cannot verify anyone: the requests still in line answer false at once.
-          if (destroyed) return resolve(false);
-          waiting = resolve;
-          primary = request.factor === 'primary';
-          resume = request.resume;
-          open = true;
-        }),
-    );
+    return ask(request).then((answer) => answer === true);
+  }
+
+  // The handler behind `run`. A primary request with `resume` (an asker that can go on without a proof) that no method
+  // here can serve answers undefined without opening, so the asker goes on as it would without a dialog.
+  function ask(request: { factor?: 'primary'; resume?: StepUpRequest['resume'] }): Promise<boolean | undefined> {
+    const next = queue.then(async () => {
+      // A dialog that is gone cannot verify anyone: the requests still in line answer false at once.
+      if (destroyed) return false;
+      if (request.factor === 'primary' && request.resume && !(await servesPrimary())) return undefined;
+      return new Promise<boolean>((resolve) => {
+        if (destroyed) return resolve(false);
+        waiting = resolve;
+        primary = request.factor === 'primary';
+        resume = request.resume;
+        open = true;
+      });
+    });
     queue = next;
     return next;
   }
 
+  // Whether the first factor can be proven here: a password, or a provider this dialog serves. A state that cannot be
+  // read opens the dialog, which shows why.
+  async function servesPrimary(): Promise<boolean> {
+    if (!api) return true;
+    try {
+      const state = await api.state();
+      return stepUpMethods(state, { passkeys: false }).includes('password') || stepUpProviders(state, reauthenticationProviders).length > 0;
+    } catch {
+      return true;
+    }
+  }
+
   onMount(() => {
     void returned();
-    return register ? ui.registerStepUp((request) => run(request)) : undefined;
+    return register ? ui.registerStepUp((request) => ask(request)) : undefined;
   });
 
   // Back from a provider verification this dialog began for a plain request (an asker that resumes reads its own
@@ -112,6 +131,13 @@
       return;
     }
     if (destroyed || !takeProviderReturn(state.status === 'authenticated' ? state.identity.session.id : undefined, 'plain')) return;
+    // The provider refused (or the person cancelled there): its own code, and no completion that could only say expired.
+    const refused = reauthenticationRefusal(state);
+    if (refused) {
+      carried = { error: refused };
+      open = true;
+      return;
+    }
     try {
       await completeProviderVerification(api);
       onVerified?.();
@@ -212,9 +238,16 @@
       } else if (pickedProvider !== undefined) {
         if (session === undefined) throw new TypeError('A provider verification needs a signed-in session.');
         const target = await beginProviderVerification(api, pickedProvider, { session, path: providerPath(pickedProvider), ...(resume ? { resume } : {}) });
-        // The page is about to leave: the controls stay locked, so the person cannot start it twice.
+        // The page is about to leave: the controls stay locked, so the person cannot start it twice. A navigation that
+        // throws leaves nothing locked and no marker behind.
         leaving = true;
-        navigate(target);
+        try {
+          navigate(target);
+        } catch (error) {
+          leaving = false;
+          takeProviderReturn(session, resume ? 'resume' : 'plain');
+          throw error;
+        }
       } else {
         await beginTotp(api);
         phase = 'code';

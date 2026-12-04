@@ -295,6 +295,40 @@ describe('StepUpDialog', () => {
       expect(sessionStorage.getItem('kit.reauthentication')).toBeNull();
     });
 
+    it('a navigation that throws unlocks the controls, shows the failure and takes the marker back', async () => {
+      const navigate = vi.fn(() => {
+        throw new Error('refused by the product');
+      });
+      const client = fakeClient({ '/reauthentication/external/google/begin': { state: null, value: { navigate: '/api/oidc/navigate' } } }, providerOnly);
+      render(StepUpHost, { props: { config: { client }, open: true, dialog: { reauthenticationProviders: ['google'], providerLabel: () => 'Google', navigate } } });
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('button', { name: 'Continue with Google' }));
+      await waitFor(() => expect(alert().textContent).not.toBe(''));
+      expect(navigate).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole('button', { name: 'Cancel' }).getAttribute('aria-disabled')).not.toBe('true');
+      expect(screen.getByRole('button', { name: 'Continue with Google' }).getAttribute('aria-disabled')).not.toBe('true');
+      expect(sessionStorage.getItem('kit.reauthentication')).toBeNull();
+      await user.click(screen.getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    });
+
+    it('back with a provider refusal the state reports, shows its code and calls no completion', async () => {
+      sessionStorage.setItem('kit.reauthentication', JSON.stringify({ provider: 'google', session: 's1', expiresAt: Date.now() + 60_000 }));
+      const onVerified = vi.fn();
+      const client = fakeClient({}, { ...providerOnly, oidc: { provider: 'google', purpose: 'reauthenticate', outcome: 'rejected', code: 'Authentication.ReauthenticationRejected' } });
+      render(StepUpHost, { props: { config: { client }, dialog: { reauthenticationProviders: ['google'], onVerified } } });
+      await waitFor(() => expect(alert().textContent).toContain('The provider did not confirm it was you.'));
+      expect(client.calls).toEqual([]);
+      expect(onVerified).not.toHaveBeenCalled();
+    });
+
+    it('a primary request with resume that no method here can serve answers at once without opening', async () => {
+      const client = fakeClient({}, providerOnly);
+      const { component } = render(StepUpHost, { props: { config: { client } } });
+      expect(await component.run({ factor: 'primary', resume: { enrollment: 'totp', name: 'Phone' } })).toBe(false);
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
     it('back on a page for a plain request, has the BFF hold the proof and reports the verification', async () => {
       sessionStorage.setItem('kit.reauthentication', JSON.stringify({ provider: 'google', session: 's1', expiresAt: Date.now() + 60_000 }));
       const onVerified = vi.fn();

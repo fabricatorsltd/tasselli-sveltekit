@@ -1,8 +1,8 @@
 <script lang="ts">
   import './theme.css';
-  import { onDestroy, onMount, tick } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { getUiContext } from './context.js';
-  import { ceremonyErrorMessage, traceOf, type CeremonyAnswer, type CeremonyAuthState } from './ceremony.js';
+  import { ceremonyErrorMessage, reauthenticationRefusal, traceOf, type CeremonyAnswer, type CeremonyAuthState } from './ceremony.js';
   import { runAction } from './confirm.js';
   import { createPasskey, createPasskeyEnrollment, isPasskeyFailure, passkeyFailureKey, supportsPasskeys } from './passkeys.js';
   import { completeProviderVerification, hasProviderReturn, stepUpProviders, takeProviderReturn, type ProviderReturn } from './stepup.js';
@@ -122,6 +122,8 @@
     if (!api) return;
     try {
       read = await api.state();
+      // The OIDC outcome comes once: kept for the resume, whichever read carried it.
+      refusal = reauthenticationRefusal(read) ?? refusal;
     } catch {
       // The state the page was given stays; the factor list below reports its own failure.
     }
@@ -191,11 +193,19 @@
     if (!identity.reauthentication.password && stepUpProviders(current, reauthenticationProviders).length === 0) return 'skipped';
     // Only a panel that serves providers names what it resumes: the request stays as before for every other.
     const request = reauthenticationProviders.length ? { error: undefined, factor: 'primary' as const, resume } : { error: undefined, factor: 'primary' as const };
-    return (await handler(request)) === true && !destroyed ? 'proven' : 'closed';
+    const answer = await handler(request);
+    if (destroyed) return 'closed';
+    if (answer === true) return 'proven';
+    // A handler with no way to prove the first factor answers a request with `resume` undefined, without asking (a
+    // StepUpDialog without these providers): the enrollment begins as without a proof, never blocked.
+    return answer === undefined && request.resume !== undefined ? 'skipped' : 'closed';
   }
 
   // Back from the provider a primary proof went to (Tasselli 0.33): the BFF holds the provider's proof, and the
   // enrollment the person asked for begins under it at once, as after a password. A failure stays on the name step.
+  // A provider refusal the state reported once (the server's read in `initialState`, or the panel's first read).
+  let refusal = reauthenticationRefusal(untrack(() => initialState));
+
   async function resumeEnrolment() {
     if (!primaryProof || reauthenticationProviders.length === 0 || destroyed || !identity || !hasProviderReturn('resume')) return;
     const back: ProviderReturn | undefined = takeProviderReturn(identity.session.id, 'resume');
@@ -205,6 +215,13 @@
     name = label;
     own(current);
     enrolment = { kind, phase: 'name' };
+    // The provider refused, or the person cancelled there: its code, no completion and nothing begun.
+    const refused = refusal;
+    refusal = undefined;
+    if (refused) {
+      failure = { error: refused };
+      return;
+    }
     if (kind === 'totp') {
       let begun = false;
       const ok = await act(async () => {

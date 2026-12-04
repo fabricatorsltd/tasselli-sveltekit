@@ -55,6 +55,7 @@
   "kit.stepup.provider_hint": "Continuerai su {provider} e tornerai qui.",
   "kit.stepup.different_method": "Usa un altro metodo",
   "kit.error.account_not_linked": "Nessun account è ancora collegato a questo accesso.",
+  "kit.error.reauthentication_rejected": "Il provider non ha confermato la tua identità. Riprova.",
   "kit.auth.method_recovery": "Codice di recupero",
   "kit.auth.code_recovery": "Codice di recupero",
   "kit.auth.login": "Nome utente o email",

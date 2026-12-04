@@ -608,7 +608,7 @@ ceremonyTable({
    browser as it is, and nothing is kept. The provider must be configured and registered, as for `oidcBegin`.
 2. **Callback.** `oidcCallback(<id>)` forwards it as any flow's. Tasselli checks the expected issuer and subject and a
    fresh `auth_time`, and sets its handoff cookie (`<prefix>reauthentication`, kept by `sealedContext`, never sent to
-   the browser). The flow then stays for 5 minutes, Tasselli's handoff lifetime, under the binding it came back to,
+   the browser). The flow then stays for 5 minutes, Tasselli's handoff lifetime, under the binding it began under,
    and the return page reads `oidc: { provider, purpose: 'reauthenticate', outcome: 'completed' }` once. A refusal
    (403 `Authentication.ReauthenticationRejected`, for example another person at the provider) reads `rejected` with
    that code and never sets `flowError`. A callback once the flow came back reaches no backend.

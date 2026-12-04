@@ -635,6 +635,40 @@ describe('SecurityPanel: a provider proves the first factor (Tasselli 0.33)', ()
     expect(sessionStorage.getItem('kit.reauthentication')).toBeNull();
   });
 
+  it('back with a provider refusal the server read, shows its code on the name step and calls no completion', async () => {
+    back({ enrollment: 'totp', name: 'Phone' });
+    const refused = { ...providerOnly, oidc: { provider: 'google', purpose: 'reauthenticate', outcome: 'rejected' as const, code: 'Authentication.ReauthenticationRejected' } };
+    const client = fakeClient({}, providerOnly, { '/api/factors': { state: null, value: [] } });
+    render(SecurityHost, { props: { config: { client }, panel: { primaryProof: true, reauthenticationProviders: ['google'], initialState: refused } } });
+    await waitFor(() => expect(alertText()).toContain('The provider did not confirm it was you.'));
+    expect(client.calls).toEqual([]);
+    expect(screen.getByLabelText('Name')).toBeTruthy();
+  });
+
+  it('back with a provider refusal its own first read reports, shows its code and calls no completion', async () => {
+    back({ enrollment: 'passkey', name: 'Laptop' });
+    const { client } = mount({
+      state: { ...providerOnly, oidc: { provider: 'google', purpose: 'reauthenticate', outcome: 'rejected', code: 'Authentication.ExternalRejected' } },
+      panel: { primaryProof: true, reauthenticationProviders: ['google'] },
+    });
+    await waitFor(() => expect(alertText()).not.toBe(''));
+    expect(client.calls).toEqual([]);
+  });
+
+  it('with the providers on the panel but not on the dialog, a provider-only person still enrolls, as in 0.4.1', async () => {
+    const { client, user } = mount({
+      state: providerOnly,
+      handlers: { '/factors/totp/enrollment': totpBegin },
+      panel: { primaryProof: true, reauthenticationProviders: ['google'] },
+      dialog: true,
+    });
+    await user.click(await screen.findByRole('button', { name: 'Add an authenticator app' }));
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await screen.findByLabelText('Authenticator code');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(client.count('/factors/totp/enrollment')).toBe(1);
+  });
+
   it('without the providers named, a provider-only person begins as before, with no question', async () => {
     const stepUp = vi.fn(async () => true);
     const { client, user } = mount({ state: providerOnly, handlers: { '/factors/totp/enrollment': totpBegin }, config: { stepUp }, panel: { primaryProof: true } });
