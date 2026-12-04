@@ -1553,8 +1553,8 @@ test('a provider reauthentication the backend refuses at the callback reports re
 test('a provider reauthentication handoff lapses after 5 minutes and belongs to the binding it came back to', async () => {
   const { op, send, ceremonies, withContext, calls } = setup(
     {
-      'POST /auth/identity/reauthentication/external/google/begin': [reauthBegin(), reauthBegin()],
-      'GET /auth/oidc/callback/google': [reauthBack(), reauthBack()],
+      'POST /auth/identity/reauthentication/external/google/begin': [reauthBegin(), reauthBegin(), reauthBegin()],
+      'GET /auth/oidc/callback/google': [reauthBack(), reauthBack(), reauthBack()],
     },
     { table: reauthTable() },
   );
@@ -1574,6 +1574,13 @@ test('a provider reauthentication handoff lapses after 5 minutes and belongs to 
   const moved = await op('/reauthentication/external/complete');
   assert.deepEqual([moved.body.code, moved.status], ['Bff.BindingChanged', 409]);
   assert.isUndefined(await withContext((context) => context.pending), 'the flow ends with it');
+
+  // The binding is the begin's: one changed before the callback is refused as well.
+  await op(providerReauthenticationOperation('google'));
+  await withContext((context) => void (context.bindingId = 'a-third-binding'));
+  await reauthCallback(send, ceremonies);
+  const early = await op('/reauthentication/external/complete');
+  assert.deepEqual([early.body.code, early.status], ['Bff.BindingChanged', 409]);
   assert.notInclude(calls(), 'POST /auth/identity/reauthentication/external/complete');
 });
 

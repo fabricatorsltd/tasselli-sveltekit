@@ -175,7 +175,7 @@ export interface CeremonyEntry {
   /**
    * Tasselli 0.33's provider reauthentication (`providerReauthentication`). On its signed-in `oidc-begin` entry the
    * begin sends `{ returnPath }`, the flow's return page, and a callback that comes back keeps the flow for 5 minutes
-   * under the binding it came back to, while Tasselli holds the handoff in its reauthentication cookie. On the
+   * under the binding it began under, while Tasselli holds the handoff in its reauthentication cookie. On the
    * signed-in proof write that completes it (`/reauthentication/external/complete`), the write spends that flow before
    * the send: without one, after its lifetime or once spent it answers 409 `Bff.FlowExpired`, under another binding
    * 409 `Bff.BindingChanged`, and sends nothing.
@@ -1487,7 +1487,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   }
 
   // The proof write of a provider reauthentication: the flow that came back from its provider, under the binding it
-  // came back to, spent before the send. Tasselli's handoff is single use too; this keeps a write without its flow
+  // began under, spent before the send. Tasselli's handoff is single use too; this keeps a write without its flow
   // (expired, spent, never begun) from reaching the backend.
   async function spendHandoff(event: RequestEvent, context: KitContext<Product>) {
     const pending = context.pending;
@@ -1640,7 +1640,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       cookies: flowCookies,
       callbackNonce,
       purpose: value.purpose ?? 'login',
-      ...(value.handoff ? { handoff: true } : {}),
+      ...(value.handoff ? { handoff: true, binding: (await bindingDigest(event, context)) ?? null } : {}),
       ...(value.access === 'anonymous' && (value.purpose ?? 'login') === 'login' ? { cancelNonce: randomToken() } : {}),
       ...(value.returnPath ? { returnPath: value.returnPath } : {}),
       ...(continuation === undefined ? {} : { continuation, phase: 'provider', binding: (await bindingDigest(event, context)) ?? null }),
@@ -2154,11 +2154,10 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           context.oidcOutcome!.next = 'resume';
         } else if (pending.handoff === true) {
           // A provider reauthentication came back: Tasselli holds the handoff in its reauthentication cookie, and the
-          // flow stays only for the proof write that redeems it, under the binding it came back to.
+          // flow stays only for the proof write that redeems it, under the binding it began under.
           pending.cookies = [];
           pending.phase = 'returned';
           delete pending.navigation;
-          pending.binding = (await bindingDigest(event, context)) ?? null;
           pending.expiresAt = Date.now() + handoffLifetimeMs;
           settle('completed');
         } else {
