@@ -46,6 +46,12 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '10.0.x'
+      # nuget.org counts every restore as a download, and the contract steps restore several Tasselli hosts.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-contract-${{ runner.os }}-${{ hashFiles('contract/tasselli-host/*.csproj', '.github/workflows/full-verify.yml') }}
+          restore-keys: nuget-contract-${{ runner.os }}-
       - run: npm ci
       - name: Text rules
         run: npm run lint:text
