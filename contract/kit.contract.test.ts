@@ -874,8 +874,8 @@ for (const sameSite of ['lax', 'none'] as const) {
 }
 
 // Begins a flow and has the synthetic provider sign the person in: the callback URL the provider would send back.
-async function providerCallback(b: ReturnType<typeof browser>, provider: 'stub' | 'stub-ms', operation = `/oidc/${provider}/begin`) {
-  const begin = await b.op(operation);
+async function providerCallback(b: ReturnType<typeof browser>, provider: 'stub' | 'stub-ms', operation = `/oidc/${provider}/begin`, body?: Record<string, unknown>) {
+  const begin = body === undefined ? await b.op(operation) : await b.op(operation, body);
   assert.equal(begin.status, 200, JSON.stringify(begin.body));
   const navigate = await b.send(b.bff.navigate, { url: `${publicOrigin}/api/oidc/navigate` });
   const authorization = new URL(navigate.headers.get('location')!);
@@ -1836,7 +1836,7 @@ test('a product bridge link resumes with the status and null proof the product w
 
 // The session list and revoke by id (Tasselli 0.30 and later; a 0.29 host has no list route).
 const tasselliVersion = process.env.CONTRACT_TASSELLI_VERSION ?? '0.32.0';
-const [major = 0, minor = 0] = tasselliVersion.split(/[.-]/).map(Number);
+const [major = 0, minor = 0, patch = 0] = tasselliVersion.split(/[.-]/).map(Number);
 const listsSessions = major > 0 || minor >= 30;
 
 async function listSessions(b: ReturnType<typeof browser>) {
@@ -1992,6 +1992,36 @@ const runtimeLogin = listsSessions;
 // Tasselli's own provider reauthentication routes (AddTasselliIdentityOidcReauthentication, 0.33 and later).
 const reauthenticatesProviders = major > 0 || minor >= 33;
 const providerOnlyId = '1d3f5b7a-9c2e-4a6b-8f1d-7a9c2e4b6d8f';
+
+// Tasselli 0.33.1 takes a reauthentication return page with a query; 0.33.0 refuses it and the Kit sends the path alone.
+const returnsWithQuery = major > 0 || minor > 33 || (minor === 33 && patch >= 1);
+
+test.runIf(reauthenticatesProviders)('a provider reauthentication comes back to the page that asked, query included, and the state says the proof is held', async () => {
+  const b = browser();
+  await b.state();
+  const nextProviderOnly = async () => assert.equal((await fetch(`${backend}/contract/test/idp/next-provider-only`, { method: 'POST' })).status, 204);
+  await nextProviderOnly();
+  const login = await providerCallback(b, 'stub');
+  await b.send(b.bff.oidcCallback('stub'), { url: login.url.href });
+  assert.equal((await b.op('/login/oidc/complete')).body.state.status, 'authenticated');
+  assert.notProperty(await b.state(), 'stepUpProof');
+
+  const page = '/settings/security/devices?tab=authenticator&from=%2Bmenu';
+  const refused = await b.op('/reauthentication/external/stub/begin', { returnPath: '/settings?next=%2F%2Fevil.example' });
+  assert.deepEqual([refused.status, refused.body.code], [400, 'Bff.InvalidInput']);
+  await nextProviderOnly();
+  const flow = await providerCallback(b, 'stub', '/reauthentication/external/stub/begin', { returnPath: page });
+  const begins = b.exchanges.filter((line) => line.startsWith('POST /auth/identity/reauthentication/external/stub/begin'));
+  assert.deepEqual(begins, returnsWithQuery ? ['POST /auth/identity/reauthentication/external/stub/begin 200'] : ['POST /auth/identity/reauthentication/external/stub/begin 400 Authentication.InvalidInput', 'POST /auth/identity/reauthentication/external/stub/begin 200']);
+  const back = await b.send(b.bff.oidcCallback('stub'), { url: flow.url.href });
+  assert.equal(back.headers.get('location'), page);
+  const complete = await b.op('/reauthentication/external/complete');
+  assert.equal(complete.status, 200, JSON.stringify(complete.body));
+  const held = await b.context();
+  const shown = await b.state();
+  assert.deepEqual(shown.stepUpProof, { expiresAt: new Date(held.stepUp!.expiresAt as number).toISOString() });
+  assert.equal((await b.op('/session/sign-out')).status, 200);
+});
 
 test.runIf(reauthenticatesProviders)('a provider-only person proves the first factor at the provider, the Kit holds the proof, and the authenticator enrollment raises the session, against the real host', async () => {
   const b = browser();
