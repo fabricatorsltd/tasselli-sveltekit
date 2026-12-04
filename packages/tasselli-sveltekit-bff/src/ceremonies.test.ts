@@ -1,5 +1,5 @@
 import { assert, test } from 'vitest';
-import { ceremonyTable, createCeremonies, emailConfirmation, emailConfirmationCode, emailConfirmationCodeOperations, emailConfirmationForm, emailConfirmationOperation, field, linkPageHeaders, normalizeEmailCode, passkeyIdentifierLogin, tasselliCeremonies, oidcBegin, oidcResume, type CeremonyEntry, type CeremonyTable } from './ceremonies.ts';
+import { ceremonyTable, createCeremonies, emailConfirmation, emailConfirmationCode, emailConfirmationCodeOperations, emailConfirmationForm, emailConfirmationOperation, field, linkPageHeaders, normalizeEmailCode, passkeyIdentifierLogin, providerReauthentication, providerReauthenticationOperation, tasselliCeremonies, oidcBegin, oidcResume, type CeremonyEntry, type CeremonyTable } from './ceremonies.ts';
 import { defineBffConfig } from './config.ts';
 import { AppError } from './internal/app-error.ts';
 import { sealFlow, unsealFlow } from './internal/crypto.ts';
@@ -1133,7 +1133,7 @@ test('the table is restricted, extended and checked at construction', () => {
   assert.isTrue(full.routes.some((route) => route.method === 'POST' && route.path.test('/auth/oidc/callback/google') && route.redirect));
   assert.isTrue(full.routes.some((route) => route.method === 'DELETE' && route.path.test('/auth/identity/factors/f-1') && route.bodyless));
   assert.isFalse(full.routes.some((route) => route.path.test('/auth/identity/factors/a/b')));
-  assert.strictEqual(Object.keys(tasselliCeremonies).length, 32);
+  assert.strictEqual(Object.keys(tasselliCeremonies).length, 33);
 
   const bad: [string, () => unknown][] = [
     ['unknown Tasselli ceremony', () => ceremonyTable({ enable: ['/nope'] })],
@@ -1473,6 +1473,142 @@ test('a refused or forged OIDC callback keeps the flow, and a rejected form_post
   await callback();
   assert.isUndefined((await state()).flowError, 'the real callback clears it');
   assert.isUndefined(await withContext((context) => context.pending));
+});
+
+// Tasselli 0.33's provider reauthentication: Tasselli's begin, the provider's callback, then the proof write.
+const reauthTable = () => ceremonyTable({ entries: { ...providerReauthentication({ provider: 'google', returnPath: '/settings/security' }) } });
+const handoffCookie = () => tasselliCookie(`${prefix}reauthentication`, 'sealed-handoff', { maxAge: 300 });
+const reauthBegin = () => withCookies({ authorizationUrl: authorizeUrl }, [tasselliCookie('.AspNetCore.Correlation.r1', 'c', { sameSite: 'None' })]);
+const reauthBack = () => new Response(null, { status: 302, headers: { location: '/settings/security', 'set-cookie': handoffCookie() } });
+const providerProof = () => withCookies({ proof: 'provider-proof-1', assurance: 'primary', expiresAt: in5() }, [tasselliCookieDeletion(`${prefix}reauthentication`)]);
+const reauthCallback = (send: (handler: any, init: any) => Promise<Response>, ceremonies: { oidcCallback(provider?: string): any }) =>
+  send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google?code=c&state=s' });
+
+test('a provider reauthentication sends its return page, comes back, and its proof is held and never reaches the browser', async () => {
+  const { op, send, ceremonies, state, withContext, requests, calls } = setup(
+    {
+      'POST /auth/identity/reauthentication/external/google/begin': [reauthBegin()],
+      'GET /auth/oidc/callback/google': [reauthBack()],
+      'POST /auth/identity/reauthentication/external/complete': [providerProof()],
+      'POST /auth/identity/factors/totp/enrollment': [tasselliSuccessResponse({ challengeId: 'ch-t', sharedSecret: 'S', provisioningUri: 'otpauth://totp/x', expiresAt: in5() })],
+      'GET /auth/identity/state': [stateAnswer(), stateAnswer(), stateAnswer()],
+    },
+    { table: reauthTable() },
+  );
+  await withContext(signedIn);
+  const begin = await op(providerReauthenticationOperation('google'));
+  assert.deepEqual(begin.body, { state: null, value: { navigate: '/api/oidc/navigate' } });
+  assert.deepEqual(await json(requests[0]!), { returnPath: '/settings/security' });
+  assert.strictEqual(requests[0]!.headers.get('x-session-csrf'), 'csrf-1');
+  assert.strictEqual((await send(ceremonies.navigate, {})).headers.get('location'), authorizeUrl);
+  const back = await reauthCallback(send, ceremonies);
+  assert.deepEqual([back.status, back.headers.get('location')], [303, '/settings/security']);
+  assert.deepEqual(await withContext((context) => [context.cookies[`${prefix}reauthentication`]?.value, context.cookies['.AspNetCore.Correlation.r1']]), ['sealed-handoff', undefined], 'the begin cookies leave with the provider leg');
+  const shown = await state();
+  assert.deepEqual(shown.oidc, { provider: 'google', purpose: 'reauthenticate', outcome: 'completed' });
+  assert.notProperty(shown, 'flowError');
+  await reauthCallback(send, ceremonies);
+  assert.strictEqual(calls().filter((call) => call === 'GET /auth/oidc/callback/google').length, 1, 'a replayed callback reaches no backend');
+
+  const complete = await op('/reauthentication/external/complete');
+  assert.strictEqual(complete.status, 200);
+  assert.notInclude(JSON.stringify(complete.body), 'provider-proof-1');
+  assert.notProperty(complete.body, 'value');
+  const sent = requests.find((request) => request.url.endsWith('/reauthentication/external/complete'))!;
+  assert.include(sent.headers.get('cookie')!, `${prefix}reauthentication=sealed-handoff`);
+  assert.deepEqual(await json(sent), {});
+  assert.deepEqual(await withContext((context) => [context.stepUp?.token, context.cookies[`${prefix}reauthentication`], context.pending]), ['provider-proof-1', undefined, undefined]);
+  for (const answer of [complete, begin]) assert.notInclude(answer.response.headers.get('set-cookie') ?? '', 'reauthentication');
+
+  const replay = await op('/reauthentication/external/complete');
+  assert.deepEqual([replay.body.code, replay.status], ['Bff.FlowExpired', 409]);
+  const enrol = await op('/factors/totp/enrollment', { name: 'Phone' });
+  assert.strictEqual(enrol.status, 200);
+  assert.strictEqual(requests.at(-1)!.headers.get('x-tasselli-step-up'), 'provider-proof-1', 'the enrollment begin carries the provider proof');
+  assert.strictEqual(calls().filter((call) => call.endsWith('/reauthentication/external/complete')).length, 1, 'the replay sent nothing');
+});
+
+test('a provider reauthentication the backend refuses at the callback reports rejected, never a flowError, and its proof write sends nothing', async () => {
+  const { op, send, ceremonies, state, withContext, calls } = setup(
+    {
+      'POST /auth/identity/reauthentication/external/google/begin': [reauthBegin()],
+      'GET /auth/oidc/callback/google': [tasselliErrorResponse('Authentication.ReauthenticationRejected', { status: 403 })],
+      'GET /auth/identity/state': [stateAnswer()],
+    },
+    { table: reauthTable() },
+  );
+  await withContext(signedIn);
+  await op(providerReauthenticationOperation('google'));
+  const back = await reauthCallback(send, ceremonies);
+  assert.strictEqual(back.headers.get('location'), '/settings/security');
+  const shown = await state();
+  assert.deepEqual(shown.oidc, { provider: 'google', purpose: 'reauthenticate', outcome: 'rejected', code: 'Authentication.ReauthenticationRejected' });
+  assert.notProperty(shown, 'flowError');
+  const complete = await op('/reauthentication/external/complete');
+  assert.deepEqual([complete.body.code, complete.status], ['Bff.FlowExpired', 409]);
+  assert.isUndefined(await withContext((context) => context.stepUp));
+  assert.notInclude(calls(), 'POST /auth/identity/reauthentication/external/complete');
+});
+
+test('a provider reauthentication handoff lapses after 5 minutes and belongs to the binding it came back to', async () => {
+  const { op, send, ceremonies, withContext, calls } = setup(
+    {
+      'POST /auth/identity/reauthentication/external/google/begin': [reauthBegin(), reauthBegin()],
+      'GET /auth/oidc/callback/google': [reauthBack(), reauthBack()],
+    },
+    { table: reauthTable() },
+  );
+  await withContext(signedIn);
+  await op(providerReauthenticationOperation('google'));
+  await reauthCallback(send, ceremonies);
+  const lifetime = await withContext((context) => context.pending!.expiresAt - Date.now());
+  assert.isAbove(lifetime, 4 * 60_000);
+  assert.isAtMost(lifetime, 5 * 60_000);
+  await withContext((context) => void (context.pending!.expiresAt = Date.now() - 1));
+  const lapsed = await op('/reauthentication/external/complete');
+  assert.deepEqual([lapsed.body.code, lapsed.status], ['Bff.FlowExpired', 409]);
+
+  await op(providerReauthenticationOperation('google'));
+  await reauthCallback(send, ceremonies);
+  await withContext((context) => void (context.bindingId = 'another-binding'));
+  const moved = await op('/reauthentication/external/complete');
+  assert.deepEqual([moved.body.code, moved.status], ['Bff.BindingChanged', 409]);
+  assert.isUndefined(await withContext((context) => context.pending), 'the flow ends with it');
+  assert.notInclude(calls(), 'POST /auth/identity/reauthentication/external/complete');
+});
+
+test('a host before Tasselli 0.33 answers the begin with its 404 and holds no flow; the proof write sends nothing', async () => {
+  const { op, withContext, calls } = setup(
+    { 'POST /auth/identity/reauthentication/external/google/begin': [new Response(null, { status: 404 })] },
+    { table: reauthTable() },
+  );
+  await withContext(signedIn);
+  const begin = await op(providerReauthenticationOperation('google'));
+  assert.strictEqual(begin.status, 404);
+  assert.isUndefined(await withContext((context) => context.pending));
+  const complete = await op('/reauthentication/external/complete');
+  assert.deepEqual([complete.body.code, complete.status], ['Bff.FlowExpired', 409]);
+  assert.deepEqual(calls(), ['POST /auth/identity/reauthentication/external/google/begin']);
+});
+
+test('a provider reauthentication entry is checked at construction', () => {
+  const entries = providerReauthentication({ provider: 'google', returnPath: '/settings/security' });
+  assert.deepEqual(Object.keys(entries), ['/reauthentication/external/google/begin']);
+  assert.strictEqual(entries['/reauthentication/external/google/begin']!.path, '/auth/identity/reauthentication/external/google/begin');
+  assert.isTrue(tasselliCeremonies['/reauthentication/external/complete']!.handoff);
+  const complete = tasselliCeremonies['/reauthentication/external/complete']!;
+  const begin = entries['/reauthentication/external/google/begin']!;
+  const bad: CeremonyEntry[] = [
+    { ...complete, proof: false },
+    { ...complete, access: 'anonymous' },
+    { kind: 'write', access: 'session', method: 'POST', path: '/x', fields: {}, handoff: true },
+    { ...begin, purpose: 'link' },
+    { ...begin, stepUp: 'proof' },
+    { ...begin, prepare: { path: '/prepare' } },
+  ];
+  for (const value of bad) assert.throws(() => ceremonyTable({ enable: [], entries: { '/x': value } }), /handoff/);
+  assert.throws(() => ceremonyTable({ enable: [], entries: providerReauthentication({ provider: 'Not An Id', returnPath: '/settings/security' }) }), TypeError);
+  assert.throws(() => ceremonyTable({ enable: [], entries: providerReauthentication({ provider: 'google', returnPath: 'https://evil.example/' }) }), /returnPath/);
 });
 
 test('a realistic attestation fits the credential limit; a larger body does not', async () => {

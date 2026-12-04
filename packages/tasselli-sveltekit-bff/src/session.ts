@@ -110,8 +110,9 @@ export interface SealedContextOptions {
   /** The Tasselli `CookiePrefix`. Defaults to `__Host-tasselli-`. */
   cookiePrefix?: string;
   /**
-   * The cookies kept besides the five session cookies (access, refresh, client, context, continuation under the
-   * prefix, always kept): exact names, or anchored patterns (`^...$`). Defaults to `tasselliBridgeCookies`. Every kept
+   * The cookies kept besides the session cookies (access, refresh, client, context, continuation and, from Tasselli
+   * 0.33, the provider reauthentication handoff `reauthentication`, under the prefix, always kept): exact names, or
+   * anchored patterns (`^...$`). Defaults to `tasselliBridgeCookies`. Every kept
    * cookie must meet the transport contract or the answer is refused (502); any other Set-Cookie is ignored.
    */
   cookies?: readonly (string | RegExp)[];
@@ -198,7 +199,7 @@ function parseSetCookie(line: string, now: number, allowed: (name: string) => bo
 
 /**
  * Keeps the Tasselli session cookies in the sealed context: the browser never sees them. Accepts access, refresh,
- * client, context and continuation, and the `cookies` set (by default the OIDC and runtime bridge cookies
+ * client, context, continuation and reauthentication (Tasselli 0.33's provider reauthentication handoff), and the `cookies` set (by default the OIDC and runtime bridge cookies
  * `__Host-tasselli.oidc.*`, `__Host-tasselli.external.*` and the ASP.NET Core correlation and nonce cookies); any
  * other Set-Cookie is ignored.
  * Owns the `/auth/session/browser/*` routes and the authentication state route. Needs the context store settings
@@ -211,7 +212,7 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
   for (const [key, path] of Object.entries(paths)) {
     if (typeof path !== 'string' || !pathPattern.test(path) || path.includes('//')) throw new TypeError(`Session path ${key} must be an absolute path.`);
   }
-  const names = { access: `${prefix}access`, refresh: `${prefix}refresh`, client: `${prefix}client`, context: `${prefix}context`, continuation: `${prefix}continuation` };
+  const names = { access: `${prefix}access`, refresh: `${prefix}refresh`, client: `${prefix}client`, context: `${prefix}context`, continuation: `${prefix}continuation`, reauthentication: `${prefix}reauthentication` };
   const fixed = new Set<string>(Object.values(names));
   const patterns: RegExp[] = [];
   for (const entry of options.cookies ?? tasselliBridgeCookies) {
@@ -290,7 +291,7 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
       }
       return { bindingChanged };
     },
-    // Every accepted cookie but the five session cookies: the configured set, or the Tasselli bridge default.
+    // Every accepted cookie but the session cookies: the configured set, or the Tasselli bridge default.
     isBridgeCookie: (name: string) => allowed(name) && !Object.values(names).includes(name),
     bindingRejected(error: AppError) {
       return error.status === 403 && error.code === 'Authentication.ClientRejected';

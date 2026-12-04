@@ -173,6 +173,15 @@ export interface CeremonyEntry {
    */
   readonly prepare?: { readonly path: string; readonly member?: string; readonly field?: string };
   /**
+   * Tasselli 0.33's provider reauthentication (`providerReauthentication`). On its signed-in `oidc-begin` entry the
+   * begin sends `{ returnPath }`, the flow's return page, and a callback that comes back keeps the flow for 5 minutes
+   * under the binding it came back to, while Tasselli holds the handoff in its reauthentication cookie. On the
+   * signed-in proof write that completes it (`/reauthentication/external/complete`), the write spends that flow before
+   * the send: without one, after its lifetime or once spent it answers 409 `Bff.FlowExpired`, under another binding
+   * 409 `Bff.BindingChanged`, and sends nothing.
+   */
+  readonly handoff?: boolean;
+  /**
    * Adds the continuation of the bridge flow that returned from its provider under this body field (`oidc-resume`,
    * and the login steps or writes that follow it, such as an external registration and its completion). Without such a
    * flow, after its lifetime, or under another browser binding, the operation answers 409 `Bff.FlowExpired` or
@@ -415,6 +424,8 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
     answer: ['restrictionLifted', 'otherSessionsRevoked'],
   }),
   '/reauthentication/password': entry({ kind: 'write', access: 'session', method: 'POST', path: `${identity}/reauthentication/password`, fields: { password: secret }, proof: true }),
+  // Tasselli 0.33: the proof of a provider reauthentication back from its provider (`providerReauthentication`).
+  '/reauthentication/external/complete': entry({ kind: 'write', access: 'session', method: 'POST', path: `${identity}/reauthentication/external/complete`, fields: {}, proof: true, handoff: true }),
   '/step-up/totp': entry({ kind: 'start', access: 'session', method: 'POST', path: `${identity}/step-up/totp`, fields: {}, holds: 'step-up-totp', answer: ['expiresAt'] }),
   '/step-up/totp/complete': entry({ kind: 'write', access: 'session', method: 'POST', path: `${identity}/step-up/totp/complete`, fields: { code }, uses: 'step-up-totp', proof: true }),
   '/step-up/passkey': entry({
@@ -728,6 +739,35 @@ export function oidcBegin(options: {
   });
 }
 
+/** The operation path of a provider's reauthentication begin, as `providerReauthentication` serves it. */
+export const providerReauthenticationOperation = (provider: string) => `/reauthentication/external/${provider}/begin`;
+
+/**
+ * The begin of Tasselli 0.33's provider reauthentication for `provider` (`AddTasselliIdentityOidcReauthentication`),
+ * keyed by its operation path (`/reauthentication/external/<provider>/begin`): a signed-in `oidc-begin` entry for
+ * Tasselli's own `/auth/identity/reauthentication/external/<provider>/begin`, which sends `{ returnPath }` and answers
+ * the authorization URL. `returnPath` is the page the flow comes back to, where the page that asked (the security
+ * settings) carries on. Its callback is the provider's as for any flow; once it came back,
+ * `/reauthentication/external/complete` turns Tasselli's handoff into a Primary step-up proof the Kit holds. A host
+ * before 0.33 has no such route: add the entry only for a 0.33 host.
+ */
+export function providerReauthentication(options: { provider: string; returnPath: string; callbackPath?: string }): Readonly<Record<string, CeremonyEntry>> {
+  return Object.freeze({
+    [providerReauthenticationOperation(options.provider)]: entry({
+      kind: 'oidc-begin',
+      access: 'session',
+      method: 'POST',
+      path: `${identity}/reauthentication/external/${options.provider}/begin`,
+      fields: {},
+      provider: options.provider,
+      purpose: 'reauthenticate',
+      handoff: true,
+      returnPath: options.returnPath,
+      ...(options.callbackPath === undefined ? {} : { callbackPath: options.callbackPath }),
+    }),
+  });
+}
+
 /**
  * An entry for the product route that resumes a bridge flow after its provider, sending the held continuation under
  * `field` (default `token`) and a backend request id under `requestId` (kept across a lost answer, as a login step's).
@@ -941,6 +981,11 @@ function checkEntry(key: string, value: CeremonyEntry) {
   }
   if (value.purpose !== undefined && (value.kind !== 'oidc-begin' || !['login', 'link', 'reauthenticate'].includes(value.purpose) || (value.purpose !== 'login' && value.access !== 'session'))) {
     fail('purpose belongs to an oidc-begin entry; link and reauthenticate need a session');
+  }
+  if (value.handoff !== undefined) {
+    const begin = value.kind === 'oidc-begin' && value.purpose === 'reauthenticate' && !value.prepare && !value.stepUp;
+    const complete = value.kind === 'write' && value.method === 'POST' && value.proof === true && !value.uses && !value.retry;
+    if (value.handoff !== true || value.access !== 'session' || (!begin && !complete)) fail('handoff belongs to a signed-in reauthenticate oidc-begin entry without prepare or step-up, or to the proof write that completes it');
   }
   if (value.returnPath !== undefined && (value.kind !== 'oidc-begin' || typeof value.returnPath !== 'string' || !/^\/(?:[A-Za-z0-9._~-]+\/?)*$/.test(value.returnPath) || value.returnPath.includes('//'))) {
     fail('returnPath belongs to an oidc-begin entry and is a local path');
@@ -1295,6 +1340,8 @@ function logUnexpected(event: RequestEvent, what: string, error: unknown) {
 const flowCookiePattern = /^[A-Za-z0-9_-]{40,512}$/;
 const browserIdPattern = /^[A-Za-z0-9_-]{43}$/;
 const flowLifetimeMs = 5 * 60_000;
+// Tasselli keeps a provider reauthentication's handoff 5 minutes.
+const handoffLifetimeMs = 5 * 60_000;
 const flowCookieOptions = { path: '/', secure: true, httpOnly: true, sameSite: 'none' } as const;
 
 export function createCeremonies<Product, State = unknown>(options: CeremoniesOptions<Product, State>): Ceremonies {
@@ -1439,6 +1486,17 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return pending.continuation;
   }
 
+  // The proof write of a provider reauthentication: the flow that came back from its provider, under the binding it
+  // came back to, spent before the send. Tasselli's handoff is single use too; this keeps a write without its flow
+  // (expired, spent, never begun) from reaching the backend.
+  async function spendHandoff(event: RequestEvent, context: KitContext<Product>) {
+    const pending = context.pending;
+    if (pending?.kind !== 'oidc' || pending.handoff !== true || pending.phase !== 'returned' || pending.expiresAt <= Date.now()) throw new AppError('Bff.FlowExpired', 409);
+    const same = pending.binding === ((await bindingDigest(event, context)) ?? null);
+    endFlow(context);
+    if (!same) throw new AppError('Bff.BindingChanged', 409);
+  }
+
   // A resume answer: a sign-in or second factor through the session; otherwise only the product's status reaches the
   // browser, and a proof is held server-side.
   async function resumed(event: RequestEvent, context: KitContext<Product>, answer: unknown, value: CeremonyEntry): Promise<unknown> {
@@ -1554,7 +1612,10 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       if (typeof held !== 'string' || !continuationPattern.test(held)) invalid();
       continuation = held;
     }
-    const result = await call(event, context, continuation === undefined ? value : { ...value, stepUp: undefined }, value.path, continuation === undefined ? {} : { [value.prepare!.field ?? 'token']: continuation });
+    // A provider reauthentication names its return page: Tasselli's callback redirects there (the Kit sends the browser
+    // to the flow's page all the same).
+    const sent = continuation !== undefined ? { [value.prepare!.field ?? 'token']: continuation } : value.handoff ? { returnPath: value.returnPath ?? returnPath } : {};
+    const result = await call(event, context, continuation === undefined ? value : { ...value, stepUp: undefined }, value.path, sent);
     const bridge = session.strategy.isBridgeCookie ?? ((name: string) => tasselliBridgeCookies.some((pattern) => pattern.test(name)));
     const flowCookies = Object.keys(context.cookies).filter((name) => !before.has(name) && bridge(name));
     let url: unknown;
@@ -1579,6 +1640,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       cookies: flowCookies,
       callbackNonce,
       purpose: value.purpose ?? 'login',
+      ...(value.handoff ? { handoff: true } : {}),
       ...(value.access === 'anonymous' && (value.purpose ?? 'login') === 'login' ? { cancelNonce: randomToken() } : {}),
       ...(value.returnPath ? { returnPath: value.returnPath } : {}),
       ...(continuation === undefined ? {} : { continuation, phase: 'provider', binding: (await bindingDigest(event, context)) ?? null }),
@@ -1678,6 +1740,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     if (value.input) body = adapted(value.input, body);
     if (value.continuation) body.continuation = continuationOf(context);
     if (value.flowContinuation) body[value.flowContinuation] = await flowContinuationOf(event, context, value);
+    if (value.handoff) await spendHandoff(event, context);
     const spendFirst = value.consume && value.requestId !== 'step';
     if (value.uses) {
       body.challengeId = await challengeOf(event, context, value.uses, value);
@@ -1691,7 +1754,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     else if (value.requestId === 'step') body.requestId = stepRequestId(context, step, digest, value.continuation ? context.pending?.cancelNonce : undefined);
     if (value.kind === 'login') delete context.flowError;
     // Stored before the send: a held request id or a spent challenge must survive a crash during the call.
-    if (value.requestId || spendFirst) await layer.checkpoint(event, context);
+    if (value.requestId || spendFirst || value.handoff) await layer.checkpoint(event, context);
     // A login step may sign in: the context's next id gets its store ready during the backend call.
     if (value.kind === 'login') contextLocks.get(layer)?.prepareRotation(context as KitContext<unknown>);
 
@@ -2089,6 +2152,15 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           pending.expiresAt = Date.now() + continuationLifetime;
           settle('completed');
           context.oidcOutcome!.next = 'resume';
+        } else if (pending.handoff === true) {
+          // A provider reauthentication came back: Tasselli holds the handoff in its reauthentication cookie, and the
+          // flow stays only for the proof write that redeems it, under the binding it came back to.
+          pending.cookies = [];
+          pending.phase = 'returned';
+          delete pending.navigation;
+          pending.binding = (await bindingDigest(event, context)) ?? null;
+          pending.expiresAt = Date.now() + handoffLifetimeMs;
+          settle('completed');
         } else {
           delete context.pending;
           settle('completed');

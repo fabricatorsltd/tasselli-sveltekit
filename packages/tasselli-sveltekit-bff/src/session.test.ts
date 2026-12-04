@@ -223,6 +223,31 @@ test('more than 40 backend cookies is a contract violation', async () => {
   });
 });
 
+test('the provider reauthentication handoff of Tasselli 0.33 is kept under the prefix, sent back, deleted, and is no bridge cookie', async () => {
+  const handoff = tasselliCookie(`${prefix}reauthentication`, 'sealed-handoff', { maxAge: 300 });
+  const { session, run, requests, events } = setup({
+    'POST /orders': [tasselliSessionResponse({}, { cookies: [handoff] }), tasselliSessionResponse({}, { cookies: [tasselliCookieDeletion(`${prefix}reauthentication`)] })],
+    'GET /orders': [tasselliSessionResponse({})],
+  });
+  await run(async (context, event) => {
+    signedInJar(context);
+    await session.upstream(event, context, '/orders', { method: 'POST', body: {} });
+    assert.strictEqual(context.cookies[`${prefix}reauthentication`]?.value, 'sealed-handoff');
+    assert.isFalse(session.strategy.isBridgeCookie!(`${prefix}reauthentication`), 'set by the callback, not by a begin');
+    await session.upstream(event, context, '/orders', { method: 'POST', body: {} });
+    assert.notProperty(context.cookies, `${prefix}reauthentication`, 'the completion deletes it');
+    await session.upstream(event, context, '/orders');
+  });
+  assert.include(requests[1]!.headers.get('cookie')!, `${prefix}reauthentication=sealed-handoff`);
+  assert.notInclude(requests[2]!.headers.get('cookie')!, 'reauthentication');
+  assert.deepEqual(events.flatMap((event) => event.cookieWrites.map((write) => write.name)).filter((name) => name !== '__Host-app-context'), [], 'never a browser cookie');
+  const acme = sealedContext({ cookiePrefix: '__Host-acme-' });
+  assert.isFalse(acme.isBridgeCookie!('__Host-acme-reauthentication'));
+  const jar = { cookies: {} } as unknown as KitContext<unknown>;
+  acme.acceptResponse(requestEvent(), jar, new Headers([['set-cookie', tasselliCookie('__Host-acme-reauthentication', 'h')], ['set-cookie', tasselliCookie(`${prefix}reauthentication`, 'other')]]), '/x');
+  assert.deepEqual(Object.keys(jar.cookies), ['__Host-acme-reauthentication'], 'under the configured prefix only');
+});
+
 test('the cookie prefix and the session paths are configurable', async () => {
   const strategy = sealedContext({ cookiePrefix: '__Host-acme-', paths: { context: '/session/context' } });
   assert.strictEqual(strategy.paths.context, '/session/context');
