@@ -3,7 +3,7 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
-## Unreleased
+## 0.4.3 (2026-12-04)
 
 Fixes for the provider reauthentication of 0.4.2. Nothing changes for a product that does not use it, and every host
 from 0.29.1 keeps working; a query in the return page and Google's bare issuer need Tasselli 0.33.1 at the backend,

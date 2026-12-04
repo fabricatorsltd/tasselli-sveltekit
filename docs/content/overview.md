@@ -36,7 +36,7 @@ options and callbacks.
 
 ## Release and scope
 
-This documentation describes the **0.4.2** release. The table lists the available package subpaths. Version markers identify additions since 0.1.0.
+This documentation describes the **0.4.3** release. The table lists the available package subpaths. Version markers identify additions since 0.1.0.
 
 | Package | Subpaths in this release |
 | --- | --- |

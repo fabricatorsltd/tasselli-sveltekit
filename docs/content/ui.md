@@ -8,7 +8,7 @@ ceremony screens (step-up, sign-in, security and accessibility panels) have [the
 `ConfirmDialog` has the hook the step-up dialog plugs into.
 
 ```sh
-npm install --save-exact @tasselli/sveltekit-ui@0.4.2
+npm install --save-exact @tasselli/sveltekit-ui@0.4.3
 ```
 
 Peer dependencies: `svelte` ^5.57.3, and optionally `@tasselli/sveltekit-presentation` (only the accessibility
