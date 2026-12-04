@@ -606,8 +606,8 @@ ceremonyTable({
    may name its own page in the begin body, `{ returnPath }`, so a step-up comes back to the page that asked for it,
    query included (`StepUpDialog` sends its page). The Kit checks it (`isReturnPath`: a local path of at most 512
    characters with an optional query of RFC 3986 query characters; no `//` anywhere, no `\`, no `#`, no control
-   character, no percent-encoding of `/`, `\`, `%` or a control character) and with the product's `returnTarget`,
-   answers 400 `Bff.InvalidInput` and sends nothing otherwise, keeps it in the server-held flow and sends it to
+   character, no percent-encoding of `/`, `\`, `%` or a control character), answers 400 `Bff.InvalidInput` and sends
+   nothing otherwise; a page the product's `returnTarget` refuses falls back to the entry's `returnPath`. It keeps it in the server-held flow and sends it to
    Tasselli, which checks it again and binds it in its own context; the redirect after the callback goes to the page
    kept at the begin, never to one read from the callback. Tasselli 0.33.0 refuses a query (400
    `Authentication.InvalidInput`): the Kit then sends the begin once more with the path alone, which 0.33.0 checks, and

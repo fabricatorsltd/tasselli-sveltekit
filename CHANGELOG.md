@@ -12,12 +12,13 @@ and 0.33.0 is handled as described below.
 ### @tasselli/sveltekit-bff
 
 - `providerReauthentication`'s begin takes an optional `{ returnPath }` in its body, so a step-up comes back to the page
-  that asked for it, query included. The Kit checks it (`isReturnPath`, new, and the product's `returnTarget`) and
-  answers 400 `Bff.InvalidInput` without a backend call otherwise: a local path of at most 512 characters, no `//`, no
-  `\`, no `#`, no control character, only RFC 3986 query characters, and no percent-encoding of `/`, `\`, `%` or a
-  control character. It is held in the server-side flow, sent to Tasselli, which checks it again, and used for the
-  redirect after the callback. Tasselli 0.33.0 refuses a query: the Kit sends the begin once more with the path
-  alone, and the browser still comes back to the whole page. The entry's own `returnPath` may carry a query.
+  that asked for it, query included. The Kit checks it (`isReturnPath`, new) and answers 400 `Bff.InvalidInput` without
+  a backend call otherwise: a local path of at most 512 characters, no `//`, no `\`, no `#`, no control character, only
+  RFC 3986 query characters, and no percent-encoding of `/`, `\`, `%` or a control character. A page the product's
+  `returnTarget` refuses falls back to the entry's page, as in 0.4.2. It is held in the server-side flow, sent to
+  Tasselli, which checks it again, and used for the redirect after the callback. Tasselli 0.33.0 refuses a query: the
+  Kit sends the begin once more with the path alone, and the browser still comes back to the whole page. The entry's own
+  `returnPath` may carry a query.
 - The state carries `stepUpProof: { expiresAt }` while the Kit holds an unused step-up proof under the current
   binding, on every Tasselli version.
 

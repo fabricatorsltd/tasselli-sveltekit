@@ -1679,12 +1679,16 @@ test('a provider reauthentication refuses a return page that could leave the sit
   assert.isUndefined(await withContext((context) => context.pending));
 });
 
-test('the product returnTarget judges each requested return page', async () => {
-  const { op, withContext, calls } = setup({}, { table: reauthTable(), returnTarget: (view) => (view.startsWith('/settings') || view === '/login/oidc' ? view : undefined) });
+test('a requested return page the product returnTarget refuses falls back to the entry page, as before 0.4.3', async () => {
+  const { op, withContext, requests } = setup(
+    { 'POST /auth/identity/reauthentication/external/google/begin': [reauthBegin()] },
+    { table: reauthTable(), returnTarget: (view) => (view.startsWith('/settings') || view === '/login/oidc' ? view : undefined) },
+  );
   await withContext(signedIn);
   const begin = await op(providerReauthenticationOperation('google'), { returnPath: '/admin?x=1' });
-  assert.deepEqual([begin.status, begin.body.code], [400, 'Bff.InvalidInput']);
-  assert.deepEqual(calls(), []);
+  assert.strictEqual(begin.status, 200);
+  assert.deepEqual(await Promise.all(requests.map(json)), [{ returnPath: '/settings/security' }]);
+  assert.strictEqual(await withContext((context) => context.pending?.returnPath), '/settings/security');
 });
 
 test('a host before Tasselli 0.33.1 that refuses the query gets the path alone, and the browser still comes back to the whole page', async () => {

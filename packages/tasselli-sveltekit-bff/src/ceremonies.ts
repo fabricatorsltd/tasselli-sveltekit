@@ -760,7 +760,8 @@ export const providerReauthenticationOperation = (provider: string) => `/reauthe
  * Tasselli's own `/auth/identity/reauthentication/external/<provider>/begin`, which sends `{ returnPath }` and answers
  * the authorization URL. `returnPath` is the page the flow comes back to, where the page that asked (the security
  * settings) carries on. The browser may name its own page instead in the begin body (`{ returnPath }`, the page that
- * asked for the step-up, query included): checked by `isReturnPath` and the product's `returnTarget`, kept in the
+ * asked for the step-up, query included): checked by `isReturnPath` (400 `Bff.InvalidInput` otherwise; a page the
+ * product's `returnTarget` refuses falls back to `returnPath`), kept in the
  * server-held flow, sent to Tasselli and used for the redirect after the callback. A host before 0.33.1 refuses a
  * query (400 `Authentication.InvalidInput`): the begin is then sent once more with the path alone, which such a host
  * checks, and the browser still comes back to the whole page. Its callback is the provider's as for any flow; once it came back,
@@ -1621,8 +1622,10 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     if (!options.config(event).providers.includes(provider)) throw new AppError('Bff.ProviderUnavailable', 409);
     // The page the browser asked to come back to (a provider reauthentication): checked here before anything ends or
     // is sent, then held in the server-side flow; never read back from the browser or the callback.
-    const requested = value.handoff ? fields.returnPath : undefined;
-    if (requested !== undefined && (!isReturnPath(requested) || (options.returnTarget && options.returnTarget(requested) === undefined))) badInput();
+    // A page the product's returnTarget refuses is not an error: the flow returns to the entry's page, as before 0.4.3.
+    const asked = value.handoff ? fields.returnPath : undefined;
+    if (asked !== undefined && !isReturnPath(asked)) badInput();
+    const requested = asked !== undefined && (!options.returnTarget || options.returnTarget(asked) !== undefined) ? asked : undefined;
     // A new flow ends the one in progress, its correlation, nonce and intent cookies included: two flows never share
     // the jar, so a callback of the old one finds neither its flow nor its cookies.
     dropFlowCookies(context);
