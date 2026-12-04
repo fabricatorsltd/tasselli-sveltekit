@@ -13,7 +13,7 @@ export interface StepUpOptions {
 /**
  * The verifications the person can run now, from the authentication state: a password when the state lists password
  * reauthentication, an authenticator code or a passkey when step-up allows it and the person has enrolled one. A
- * recovery code and a provider are not offered: the Kit's BFF has no step-up route for them.
+ * recovery code is not offered: the Kit's BFF has no step-up route for it. A provider is `stepUpProviders`.
  */
 export function stepUpMethods(state: CeremonyAuthState | undefined, { passkeys }: StepUpOptions): StepUpMethod[] {
   if (state?.status !== 'authenticated') return [];
@@ -47,4 +47,115 @@ export async function verifyWithPasskey(client: CeremonyClient, call: { signal?:
   const { value } = await client.operation<{ publicKey: unknown }>('/step-up/passkey');
   const credential = await getPasskey(value?.publicKey, { signal: call.signal });
   await client.operation('/step-up/passkey/complete', { credential });
+}
+
+/**
+ * The providers the person can verify with now (Tasselli 0.33): those the product serves through the BFF's
+ * `providerReauthentication` (`offered`) that the state lists for provider reauthentication. The state lists linked
+ * providers on older hosts too, which have no such route, so only the product's own list opens the option.
+ */
+export function stepUpProviders(state: CeremonyAuthState | undefined, offered: readonly string[]): string[] {
+  if (state?.status !== 'authenticated' || offered.length === 0) return [];
+  const listed = state.identity.reauthentication.providers;
+  return offered.filter((provider, index) => listed.includes(provider) && offered.indexOf(provider) === index);
+}
+
+/** The BFF operation that begins a provider verification, as `providerReauthentication` serves it. */
+export const providerVerificationPath = (provider: string) => `/reauthentication/external/${provider}/begin`;
+
+/**
+ * What a page left for itself before a provider verification took the browser away: the provider, the session that
+ * began it, what the asker resumes (`StepUpRequest.resume`) and until when (Tasselli keeps the handoff 5 minutes). Kept
+ * in this tab's `sessionStorage`; it grants nothing, the BFF holds the flow.
+ */
+export interface ProviderReturn {
+  provider: string;
+  session: string;
+  resume?: Readonly<Record<string, string>>;
+  expiresAt: number;
+}
+
+const returnKey = 'kit.reauthentication';
+const returnLifetimeMs = 5 * 60_000;
+
+function storage(): Storage | undefined {
+  try {
+    return typeof sessionStorage === 'undefined' ? undefined : sessionStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+// A path that stays on this origin once the browser resolves it: `//host` and `/\host` leave it.
+function sameSitePath(target: unknown): target is string {
+  if (typeof target !== 'string' || !target.startsWith('/') || target.includes('\\')) return false;
+  try {
+    return new URL(target, location.origin).origin === location.origin;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Begins a provider verification: the BFF begin (`path`, by default `providerVerificationPath(provider)`), then the
+ * return marker for `session`. Answers the path of this site to open (the BFF's navigate route); the caller opens it,
+ * and the page leaves.
+ */
+export async function beginProviderVerification(
+  client: CeremonyClient,
+  provider: string,
+  options: { session: string; path?: string; resume?: Readonly<Record<string, string>> },
+): Promise<string> {
+  const { value } = await client.operation<{ navigate?: unknown }>(options.path ?? providerVerificationPath(provider));
+  const target = value?.navigate;
+  if (!sameSitePath(target)) throw new TypeError('The provider address is not a path of this site.');
+  const back: ProviderReturn = { provider, session: options.session, ...(options.resume ? { resume: { ...options.resume } } : {}), expiresAt: Date.now() + returnLifetimeMs };
+  try {
+    storage()?.setItem(returnKey, JSON.stringify(back));
+  } catch {
+    // Without storage the page cannot resume by itself: the person runs the action again.
+  }
+  return target;
+}
+
+/** Whether this tab holds a live return marker of the kind asked for, without reading or removing it: a page reads its state only then. */
+export function hasProviderReturn(kind: 'resume' | 'plain'): boolean {
+  try {
+    const raw = storage()?.getItem(returnKey);
+    const back = raw ? (JSON.parse(raw) as Partial<ProviderReturn>) : undefined;
+    return typeof back?.expiresAt === 'number' && back.expiresAt > Date.now() && (typeof back.resume === 'object' && back.resume !== null) === (kind === 'resume');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Takes this tab's return marker when it belongs to `session`, is still alive and is of the kind asked for (`resume`:
+ * one an asker left something to resume in; `plain`: one without), and removes it. Any other marker stays for its
+ * own reader, unless it is expired or names another session, which removes it.
+ */
+export function takeProviderReturn(session: string | undefined, kind: 'resume' | 'plain'): ProviderReturn | undefined {
+  const store = storage();
+  let back: Partial<ProviderReturn> | undefined;
+  try {
+    const raw = store?.getItem(returnKey);
+    back = raw ? (JSON.parse(raw) as Partial<ProviderReturn>) : undefined;
+  } catch {
+    back = undefined;
+  }
+  if (!back) return undefined;
+  const valid = typeof back.provider === 'string' && typeof back.session === 'string' && typeof back.expiresAt === 'number' && back.expiresAt > Date.now();
+  if (!valid || back.session !== session) {
+    store?.removeItem(returnKey);
+    return undefined;
+  }
+  const resumes = typeof back.resume === 'object' && back.resume !== null;
+  if (resumes !== (kind === 'resume')) return undefined;
+  store?.removeItem(returnKey);
+  return back as ProviderReturn;
+}
+
+/** Turns the provider's answer into a step-up proof the BFF holds, once the browser came back from the provider. */
+export async function completeProviderVerification(client: CeremonyClient): Promise<void> {
+  await client.operation('/reauthentication/external/complete');
 }

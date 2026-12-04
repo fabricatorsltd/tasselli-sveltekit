@@ -19,7 +19,7 @@ subpath. The ceremony screens call the operations of `@tasselli/sveltekit-bff` (
   error-message callback, the step-up handler, the BFF client, the QR renderer and the toaster to everything below it.
 - `/context`, `/messages` (and `/messages/en.json` and `/messages/it.json`, the English and Italian `kit` catalogs; `/messages/it` exports the Italian one as `kitMessagesIt`), `/toast` (`createToaster`), `/confirm`
   (the shift skip rule and `runAction`), `/focus`, `/ceremony` (the client type and failure text), `/passkeys` (WebAuthn
-  codecs), `/stepup` (the step-up operations), `/preferences` (`AccessibilityEditor`), `/link` (`captureLinkToken`, `takeLinkToken`),
+  codecs), `/stepup` (the step-up operations, and from 0.4.2 the provider verification of Tasselli 0.33), `/preferences` (`AccessibilityEditor`), `/link` (`captureLinkToken`, `takeLinkToken`),
   `/notifications` (`createNotificationFeed`, `signalrLive`, `eventSourceLive`),
   `/theme.css`.
 

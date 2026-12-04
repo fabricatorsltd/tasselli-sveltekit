@@ -2,31 +2,55 @@
   import './theme.css';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { getUiContext } from './context.js';
-  import { ceremonyErrorMessage, isExpiredFlow, traceOf } from './ceremony.js';
+  import { ceremonyErrorMessage, isExpiredFlow, traceOf, type CeremonyAuthState } from './ceremony.js';
   import { isPasskeyFailure, passkeyFailureKey, supportsPasskeys } from './passkeys.js';
   import { tabbables } from './focus.js';
-  import { beginTotp, completeTotp, stepUpMethods, verifyWithPasskey, verifyWithPassword, type StepUpMethod } from './stepup.js';
+  import { beginProviderVerification, beginTotp, completeProviderVerification, completeTotp, hasProviderReturn, providerVerificationPath, stepUpMethods, stepUpProviders, takeProviderReturn, verifyWithPasskey, verifyWithPassword } from './stepup.js';
   import Button from './Button.svelte';
   import Choice from './Choice.svelte';
   import Dialog from './Dialog.svelte';
   import Feedback from './Feedback.svelte';
   import Field from './Field.svelte';
+  import type { StepUpRequest } from './context.js';
   import type { StepUpDialogProps } from './props.js';
 
   // The verification a write asks for: a password, a passkey or an authenticator code, as the authentication state
-  // allows. The BFF holds the proof; this dialog only learns that the verification worked. Mounted inside a
-  // `UiProvider` it registers as the provider's step-up handler, so a ConfirmDialog refused for a step-up opens it.
-  let { client, open = $bindable(false), title, description, register = true, onVerified, onCancel, passwordSuffix, class: className }: StepUpDialogProps = $props();
+  // allows, or a provider the product serves (Tasselli 0.33), which takes the browser away and back. The BFF holds the
+  // proof; this dialog only learns that the verification worked. Mounted inside a `UiProvider` it registers as the
+  // provider's step-up handler, so a ConfirmDialog refused for a step-up opens it.
+  let {
+    client,
+    open = $bindable(false),
+    title,
+    description,
+    register = true,
+    reauthenticationProviders = [],
+    providerLabel = (provider: string) => provider,
+    providerPath = providerVerificationPath,
+    navigate = (url: string) => window.location.assign(url),
+    onVerified,
+    onCancel,
+    passwordSuffix,
+    class: className,
+  }: StepUpDialogProps = $props();
 
   const ui = getUiContext();
   const id = $props.id();
   const api = $derived(client ?? ui.client);
 
   let phase = $state<'loading' | 'choose' | 'code'>('loading');
-  let methods = $state<StepUpMethod[]>([]);
+  // `password`, `passkey`, `totp`, or `provider:<id>` for a provider verification.
+  let methods = $state<string[]>([]);
   let method = $state('');
-  // The request being answered asks for the first factor: only the password is offered.
+  // The request being answered asks for the first factor: only the password and the providers are offered.
   let primary = $state(false);
+  // What the request's asker resumes after a provider verification, and the session the state named.
+  let resume: StepUpRequest['resume'];
+  let session: string | undefined;
+  // A provider verification took the page away: the controls stay locked until it leaves.
+  let leaving = $state(false);
+  // The failure of a provider verification finished after the page came back, shown once the dialog opens.
+  let carried: { error: unknown } | undefined;
   let password = $state('');
   // The password shows as text: only a product's `passwordSuffix` turns it on.
   let visible = $state(false);
@@ -42,8 +66,10 @@
   let destroyed = false;
 
   const errorText = $derived(failure ? (isPasskeyFailure(failure.error) ? ui.t(passkeyFailureKey(failure.error)) : ceremonyErrorMessage(ui, failure.error)) : '');
-  const statusText = $derived(phase === 'loading' ? ui.t('kit.stepup.loading') : pending ? ui.t('kit.confirm.working') : '');
-  const labels = $derived<Record<StepUpMethod, string>>({ password: ui.t('kit.auth.method_password'), passkey: ui.t('kit.auth.method_passkey'), totp: ui.t('kit.auth.method_totp') });
+  const statusText = $derived(phase === 'loading' ? ui.t('kit.stepup.loading') : pending || leaving ? ui.t('kit.confirm.working') : '');
+  const labels = $derived<Record<string, string>>({ password: ui.t('kit.auth.method_password'), passkey: ui.t('kit.auth.method_passkey'), totp: ui.t('kit.auth.method_totp') });
+  const labelOf = (value: string) => (value.startsWith('provider:') ? ui.t('kit.stepup.method_provider', { provider: providerLabel(value.slice(9)) }) : (labels[value] ?? value));
+  const pickedProvider = $derived(method.startsWith('provider:') ? method.slice(9) : undefined);
 
   export function show() {
     open = true;
@@ -53,7 +79,7 @@
   }
 
   /** Opens the dialog and answers whether the person verified. Requests take turns: each proof is used once. */
-  export function run(request: { factor?: 'primary' } = {}): Promise<boolean> {
+  export function run(request: { factor?: 'primary'; resume?: StepUpRequest['resume'] } = {}): Promise<boolean> {
     const next = queue.then(
       () =>
         new Promise<boolean>((resolve) => {
@@ -61,6 +87,7 @@
           if (destroyed) return resolve(false);
           waiting = resolve;
           primary = request.factor === 'primary';
+          resume = request.resume;
           open = true;
         }),
     );
@@ -68,7 +95,32 @@
     return next;
   }
 
-  onMount(() => (register ? ui.registerStepUp((request) => run(request)) : undefined));
+  onMount(() => {
+    void returned();
+    return register ? ui.registerStepUp((request) => run(request)) : undefined;
+  });
+
+  // Back from a provider verification this dialog began for a plain request (an asker that resumes reads its own
+  // marker): the BFF turns the provider's answer into a held proof, and the person runs the action again while it
+  // lives. A failure opens the dialog on it. Without a marker of its own the state is not even read.
+  async function returned() {
+    if (reauthenticationProviders.length === 0 || !api || !hasProviderReturn('plain')) return;
+    let state: CeremonyAuthState;
+    try {
+      state = await api.state();
+    } catch {
+      return;
+    }
+    if (destroyed || !takeProviderReturn(state.status === 'authenticated' ? state.identity.session.id : undefined, 'plain')) return;
+    try {
+      await completeProviderVerification(api);
+      onVerified?.();
+    } catch (error) {
+      if (destroyed) return;
+      carried = { error };
+      open = true;
+    }
+  }
 
   // Unmounted while a request waits (the page changed, the product removed it): the caller hears "not verified", so a
   // ConfirmDialog behind it stops working and shows the step-up message instead of waiting for ever.
@@ -96,11 +148,17 @@
       if (!api) throw new TypeError('StepUpDialog needs a client: pass `client` or give the UiProvider one.');
       const state = await api.state();
       if (mine !== generation) return;
-      methods = stepUpMethods(state, { passkeys: supportsPasskeys() }).filter((value) => !primary || value === 'password');
+      session = state.status === 'authenticated' ? state.identity.session.id : undefined;
+      const providers = stepUpProviders(state, reauthenticationProviders).map((provider) => `provider:${provider}`);
+      methods = [...stepUpMethods(state, { passkeys: supportsPasskeys() }).filter((value) => !primary || value === 'password'), ...providers];
       method = methods[0] ?? '';
     } catch (error) {
       if (mine !== generation) return;
       failure = { error };
+    }
+    if (carried) {
+      failure = carried;
+      carried = undefined;
     }
     phase = 'choose';
   }
@@ -130,7 +188,7 @@
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (pending || phase === 'loading' || !api || !method) return;
+    if (pending || leaving || phase === 'loading' || !api || !method) return;
     // An empty field is the person's to fill in: say so beside it, send nothing.
     if ((phase === 'code' && code.trim() === '') || (phase === 'choose' && method === 'password' && password === '')) {
       missing = true;
@@ -151,6 +209,12 @@
       } else if (method === 'passkey') {
         await verifyWithPasskey(api);
         finish();
+      } else if (pickedProvider !== undefined) {
+        if (session === undefined) throw new TypeError('A provider verification needs a signed-in session.');
+        const target = await beginProviderVerification(api, pickedProvider, { session, path: providerPath(pickedProvider), ...(resume ? { resume } : {}) });
+        // The page is about to leave: the controls stay locked, so the person cannot start it twice.
+        leaving = true;
+        navigate(target);
       } else {
         await beginTotp(api);
         phase = 'code';
@@ -175,6 +239,7 @@
     const ok = verified;
     verified = false;
     primary = false;
+    resume = undefined;
     password = '';
     visible = false;
     code = '';
@@ -185,9 +250,12 @@
   }
 </script>
 
+<!-- A page restored from the back/forward cache comes back with its controls locked: the leave did not happen. -->
+<svelte:window onpageshow={(event) => event.persisted && (leaving = false)} />
+
 {#snippet passwordReveal()}{@render passwordSuffix?.({ name: 'password', visible, toggle: () => (visible = !visible), setVisible: (value: boolean) => (visible = value) })}{/snippet}
 
-<Dialog bind:open title={title ?? ui.t('kit.stepup.title')} description={primary ? ui.t('kit.stepup.primary_description') : (description ?? ui.t('kit.stepup.description'))} describedby="{id}-error" dismissible={!pending} closeButton={!pending} onclose={closed} class={className}>
+<Dialog bind:open title={title ?? ui.t('kit.stepup.title')} description={primary ? ui.t(methods.some((value) => value.startsWith('provider:')) ? 'kit.stepup.primary_provider_description' : 'kit.stepup.primary_description') : (description ?? ui.t('kit.stepup.description'))} describedby="{id}-error" dismissible={!pending && !leaving} closeButton={!pending && !leaving} onclose={closed} class={className}>
   <div bind:this={body}>
     <form id="{id}-form" class="kit-stepup" onsubmit={submit}>
       {#if phase === 'code'}
@@ -198,7 +266,7 @@
           {#if !failure}<p class="kit-stepup__none">{ui.t('kit.stepup.no_methods')}</p>{/if}
         {:else}
           {#if methods.length > 1}
-            <Choice legend={ui.t('kit.stepup.method_legend')} options={methods.map((value) => ({ value, label: labels[value] }))} bind:value={method} locked={pending} />
+            <Choice legend={ui.t('kit.stepup.method_legend')} options={methods.map((value) => ({ value, label: labelOf(value) }))} bind:value={method} locked={pending || leaving} />
           {/if}
           {#if method === 'password'}
             <Field label={ui.t('kit.auth.password')} name="{id}-password" type={passwordSuffix && visible ? 'text' : 'password'} bind:value={password} autocomplete="current-password" error={missing ? ui.t('kit.error.required') : undefined} oninput={() => (missing = false)} suffix={passwordSuffix ? passwordReveal : undefined} data-kit-initial />
@@ -206,6 +274,8 @@
             <p class="kit-stepup__hint">{ui.t('kit.stepup.passkey_hint')}</p>
           {:else if method === 'totp'}
             <p class="kit-stepup__hint">{ui.t('kit.stepup.totp_hint')}</p>
+          {:else if pickedProvider !== undefined}
+            <p class="kit-stepup__hint">{ui.t('kit.stepup.provider_hint', { provider: providerLabel(pickedProvider) })}</p>
           {/if}
         {/if}
       {/if}
@@ -213,8 +283,8 @@
     <Feedback id="{id}-error" error={errorText} code={failure ? traceOf(failure.error) : undefined} status={statusText} />
   </div>
   {#snippet footer()}
-    <Button aria-disabled={pending} onclick={() => !pending && (open = false)}>{ui.t('kit.confirm.cancel')}</Button>
-    <Button type="submit" form="{id}-form" tone="primary" aria-disabled={pending || phase === 'loading' || methods.length === 0}>{ui.t('kit.auth.verify')}</Button>
+    <Button aria-disabled={pending || leaving} onclick={() => !pending && !leaving && (open = false)}>{ui.t('kit.confirm.cancel')}</Button>
+    <Button type="submit" form="{id}-form" tone="primary" aria-disabled={pending || leaving || phase === 'loading' || methods.length === 0}>{pickedProvider !== undefined && phase === 'choose' ? ui.t('kit.auth.provider_button', { provider: providerLabel(pickedProvider) }) : ui.t('kit.auth.verify')}</Button>
   {/snippet}
 </Dialog>
 

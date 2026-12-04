@@ -24,6 +24,12 @@ export interface StepUpRequest {
    * as it was.
    */
   readonly factor?: 'primary';
+  /**
+   * What the asker resumes after a verification at a provider (Tasselli 0.33), which takes the browser away: a
+   * `StepUpDialog` keeps it with its return marker (`ProviderReturn` of `/stepup`), and the asker reads it back once
+   * the page loads again. `SecurityPanel` names the enrollment and its name.
+   */
+  readonly resume?: Readonly<Record<string, string>>;
 }
 
 /**

@@ -150,7 +150,20 @@ export interface StepUpDialogProps {
   description?: string;
   /** Register as the enclosing `UiProvider`'s step-up handler, so a `ConfirmDialog` refused for a step-up opens it. Default true. */
   register?: boolean;
-  /** Called once the person verified, before the dialog closes. */
+  /**
+   * Tasselli 0.33: the providers whose reauthentication the BFF serves (`providerReauthentication`). The dialog offers
+   * those the state lists in `reauthentication.providers`, for a primary request too: the BFF begins, the browser goes
+   * to the provider and comes back to the entry's return page, where a mounted dialog (or the asker, for a request
+   * with `resume`) has the BFF hold the proof. A pending `run()` ends with the page. Default none.
+   */
+  reauthenticationProviders?: readonly string[];
+  /** The visible name of a provider. Default: the id. */
+  providerLabel?: (provider: string) => string;
+  /** The ceremony operation that begins a provider's reauthentication. Default `/reauthentication/external/<id>/begin`. */
+  providerPath?: (provider: string) => string;
+  /** Opens the provider's address. Default `location.assign`. */
+  navigate?: (url: string) => void;
+  /** Called once the person verified, before the dialog closes; and after a provider verification came back and the BFF holds its proof. */
   onVerified?: () => void;
   /** Called when the dialog closed without a verification. */
   onCancel?: () => void;
@@ -162,9 +175,9 @@ export interface StepUpDialogProps {
 export interface StepUpDialogApi {
   /**
    * Opens the dialog and answers `true` once the person verified, `false` when it closed without one. Concurrent calls
-   * take turns. A request for the `primary` factor offers the password only.
+   * take turns. A request for the `primary` factor offers the password and the providers only.
    */
-  run(request?: Pick<StepUpRequest, 'factor'>): Promise<boolean>;
+  run(request?: Pick<StepUpRequest, 'factor' | 'resume'>): Promise<boolean>;
   show(): void;
   close(): void;
 }
@@ -397,6 +410,12 @@ export interface SecurityPanelProps {
    * not sign in again. Closing the dialog starts no enrollment. A 0.31 host ignores the proof. Default false.
    */
   primaryProof?: boolean;
+  /**
+   * Tasselli 0.33, with `primaryProof`: the providers whose reauthentication the BFF serves (`providerReauthentication`),
+   * as given to `StepUpDialog`. A person the state lists no password for but one of these providers is asked too, and
+   * proves the first factor there; the enrollment resumes when the page comes back. Default none.
+   */
+  reauthenticationProviders?: readonly string[];
   /** Formats the instants of the session list. Default: the provider's `formatInstant`, else the browser's `Intl`. */
   formatInstant?: InstantFormatter;
   /** The level of the section headings, 2 to 5. Default 2. */

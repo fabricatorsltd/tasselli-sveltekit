@@ -1,7 +1,7 @@
 // Runs in Node and in workerd: the step-up method rules and the operations they call.
 import { assert, test } from 'vitest';
 import { anonymous, authenticated, fakeClient } from '../test/fixtures.ts';
-import { beginTotp, completeTotp, stepUpMethods, verifyWithPassword } from './stepup.ts';
+import { beginTotp, completeProviderVerification, completeTotp, providerVerificationPath, stepUpMethods, stepUpProviders, verifyWithPassword } from './stepup.ts';
 
 test('a password is offered when the state lists password reauthentication', () => {
   assert.deepEqual(stepUpMethods(authenticated(), { passkeys: true }), ['password']);
@@ -20,7 +20,7 @@ test('a passkey also needs a browser that can run it', () => {
   assert.deepEqual(stepUpMethods(state, { passkeys: false }), ['password', 'totp']);
 });
 
-test('recovery codes and providers are not offered, and nothing is offered without a session', () => {
+test('recovery codes and providers are not step-up methods, and nothing is offered without a session', () => {
   const state = authenticated({ stepUp: { assurance: 'strong', methods: ['recovery'] }, reauthentication: { password: false, providers: ['google'] } });
   assert.deepEqual(stepUpMethods(state, { passkeys: true }), []);
   assert.deepEqual(stepUpMethods(anonymous(), { passkeys: true }), []);
@@ -41,4 +41,19 @@ test('the operations send the BFF paths and bodies', async () => {
       ['/step-up/totp/complete', { code: '123456' }],
     ],
   );
+});
+
+test('a provider is offered only when the product names it and the state lists it (Tasselli 0.33)', () => {
+  const state = authenticated({ reauthentication: { password: false, providers: ['google', 'apple'] } });
+  assert.deepEqual(stepUpProviders(state, []), [], 'the state alone lists linked providers on older hosts too');
+  assert.deepEqual(stepUpProviders(state, ['microsoft', 'google', 'google']), ['google']);
+  assert.deepEqual(stepUpProviders(anonymous(), ['google']), []);
+  assert.deepEqual(stepUpProviders(undefined, ['google']), []);
+  assert.strictEqual(providerVerificationPath('google'), '/reauthentication/external/google/begin');
+});
+
+test('the provider completion sends the BFF path with no body', async () => {
+  const fake = fakeClient({ '/reauthentication/external/complete': { state: null } });
+  await completeProviderVerification(fake);
+  assert.deepEqual(fake.calls.map((call) => [call.path, call.body]), [['/reauthentication/external/complete', {}]]);
 });

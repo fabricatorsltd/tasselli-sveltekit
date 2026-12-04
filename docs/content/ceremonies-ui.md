@@ -41,9 +41,12 @@ The verification a write asks for. It reads the authentication state and offers 
 | Password | `reauthentication.password` is true | `/reauthentication/password` |
 | Passkey | `stepUp.methods` has `passkey`, the person has a passkey, and the browser supports WebAuthn | `/step-up/passkey`, `/step-up/passkey/complete` |
 | Authenticator code | `stepUp.methods` has `totp` and the person has an authenticator | `/step-up/totp`, `/step-up/totp/complete` |
+| Provider (Tasselli 0.33, 0.4.2) | the provider is in `reauthenticationProviders` and in `reauthentication.providers` | `/reauthentication/external/<id>/begin`, the provider, `/reauthentication/external/complete` |
 
-A recovery code and a provider are not offered: the Kit's BFF has no step-up route for them (a product adds an `oidcBegin`
-entry and its own screen). The BFF holds the proof server-side: the dialog never sees it and only learns that the
+A recovery code is not offered: the Kit's BFF has no step-up route for it. A provider is offered only when the product
+names it in `reauthenticationProviders`: the state lists linked providers on hosts before 0.33 too (for a product's own
+`oidcBegin` reauthentication), where Tasselli has no such route, so the state alone would offer a button that answers
+404. The BFF holds the proof server-side: the dialog never sees it and only learns that the
 verification worked. With no usable method it says so and offers Cancel; a state that cannot be read shows the
 failure, never an empty dialog.
 
@@ -65,15 +68,34 @@ message.
 | `open` | `false` | Bindable. Opening reads the state again. |
 | `title`, `description` | catalog | Replace `kit.stepup.title` and `kit.stepup.description`. |
 | `register` | `true` | Register as the provider's step-up handler. |
-| `onVerified()`, `onCancel()` | none | After a verification (before it closes); when it closed without one. |
+| `onVerified()`, `onCancel()` | none | After a verification (before it closes); when it closed without one. `onVerified` also runs on the page a provider verification came back to, once the BFF holds its proof: a product whose `onVerified` runs an action again runs it there. |
+| `reauthenticationProviders` | none | Tasselli 0.33: the providers whose reauthentication the BFF serves (`providerReauthentication` of `/ceremonies`). Give `SecurityPanel` the same list. 0.4.2. |
+| `providerLabel(id)`, `providerPath(id)`, `navigate(url)` | the id; `/reauthentication/external/<id>/begin`; `location.assign` | The visible name of a provider, the operation that begins its reauthentication, and how the browser leaves for it. 0.4.2. |
 | `passwordSuffix(control)` | none | Snippet after the password input, for example a show/hide button. `control` is a `PasswordSuffixControl`: `{ name, visible, toggle(), setVisible(visible) }`, `name` being `password`. The input is `type="text"` while `visible`, and hidden again as each attempt starts (so it is a password field when the request leaves, and stays hidden while the answer is awaited) and each time the dialog opens or closes. Without it the field is unchanged. 0.3.2. |
 | `class` | none | On the dialog. |
 
 Methods: `run(request?)` opens the dialog and answers `true` after a verification, `false` after it closed without one;
 `show()` and `close()`. A request with `factor: 'primary'` (the provider handler passes the `StepUpRequest` on, so a
 `SecurityPanel` with `primaryProof` sends one) offers only the password, described by `kit.stepup.primary_description`
-instead of the `description`; the next request offers every method again (0.4.0). The plain-TypeScript parts are `stepUpMethods(state, { passkeys })`, `verifyWithPassword`,
-`beginTotp`, `completeTotp` and `verifyWithPasskey` from `/stepup`, for a product that builds its own screen.
+instead of the `description`, and the providers, a provider proof being of the first factor too (with a provider
+offered the description is `kit.stepup.primary_provider_description`); the next request offers every method again
+(0.4.0). The plain-TypeScript parts are `stepUpMethods(state, { passkeys })`, `verifyWithPassword`,
+`beginTotp`, `completeTotp` and `verifyWithPasskey` from `/stepup`, for a product that builds its own screen, and for
+a provider `stepUpProviders(state, offered)`, `providerVerificationPath(id)`, `beginProviderVerification(client, id,
+{ session, path?, resume? })`, `hasProviderReturn(kind)`, `takeProviderReturn(session, kind)` and
+`completeProviderVerification(client)` (0.4.2).
+
+**A provider verification (Tasselli 0.33, 0.4.2).** Choosing a provider (`kit.stepup.method_provider`, with the hint
+`kit.stepup.provider_hint` and the button `kit.auth.provider_button`) sends the BFF begin, keeps a return marker in this
+tab's `sessionStorage` (`kit.reauthentication`: the provider, the session, the request's `resume` and an expiry 5
+minutes out; it grants nothing, the BFF holds the flow) and opens the BFF's navigate path; a path off this site is not
+followed. The page leaves, so a pending `run()` ends with it, and the controls stay locked until it does (a page the
+back/forward cache restores unlocks them). The provider returns the browser to the entry's `returnPath`. There a
+dialog with `reauthenticationProviders` that finds a live marker without `resume` for the signed-in session reads the
+state, removes the marker, calls `/reauthentication/external/complete` and then `onVerified`: the BFF holds the proof
+for `proofLifetimeMs` (60 seconds by default), so the person runs the action again within it. A refusal opens the
+dialog on the failure. Without such a marker the dialog reads nothing on mount. A marker with `resume` belongs to the
+asker that named it (`SecurityPanel`), one of another session or past its expiry is removed.
 
 Accessibility: the dialog is a `Dialog` (labelled, described by the failure line, focus moves in and back), focus
 follows the step (the first control, then the code field), the failure (`alert`) and progress (`status`) regions stay
@@ -406,7 +428,8 @@ Add calls the provider's step-up handler with `{ factor: 'primary' }` before the
 only the password. The BFF holds the proof and sends it once in the step-up header (`X-Tasselli-Step-Up`) with the begin,
 through the `stepUp: 'begin'` entry; Tasselli records it on the challenge, and the completion raises the session.
 Closing the dialog starts no enrollment. Without a handler, on a session already above Primary, or for a person with
-no password reauthentication (an email link or provider only), the panel begins as before. When the begin itself
+no password reauthentication (an email link or provider only), the panel begins as before, unless it serves a
+provider (below). When the begin itself
 asks for a step-up (an old sign-in), the dialog offers the password first, so that proof raises the session too unless
 the person picks another method. The completion answer replaces every access and refresh cookie of the session;
 the BFF keeps the new ones and, as after a refresh, treats the resealed client cookie as the same binding, so the CSRF
@@ -416,6 +439,18 @@ which shows MultiFactor. The raise is best effort: past Tasselli's `StepUpMaximu
 the password and the completion, or on a restricted or impersonated session, the factor is still added and the panel
 shows `kit.security.sign_in_again` as before. A 0.31 host takes the proof at the begin and raises nothing, so the
 person is asked for a password with no gain: leave `primaryProof` off there.
+
+**A provider-only person (Tasselli 0.33, 0.4.2).** With `primaryProof` and `reauthenticationProviders` (the same list
+the `StepUpDialog` has), a Primary session whose state lists no password reauthentication but one of those providers
+is asked too: Add calls the handler with `{ factor: 'primary', resume: { enrollment, name } }` (without the list the
+request stays `{ factor: 'primary' }`), and the dialog offers the provider. The browser goes to the provider and back
+to the `returnPath` of the BFF's `providerReauthentication` entry, which must be the page of the panel. There the
+panel, finding a live marker with `resume` for its session after its first state read, removes it, has the BFF hold
+the provider's proof (`/reauthentication/external/complete`) and begins the enrollment it names with the name the
+person typed: an authenticator app shows its key, and a passkey runs its ceremony, keeping the options for the
+person's press when the browser wants one (the page loaded without it). The completion then raises the session as
+after a password. A refused completion (the provider refused, the flow lapsed after 5 minutes) shows the failure on the
+name step and begins nothing.
 
 When the BFF does refuse with 409 `Bff.StepUpRequired`, the panel (for an enrollment begin) or the confirmation (for the
 rest) calls the provider's step-up handler (a mounted [`StepUpDialog`](#stepupdialog)) and runs the write again once when
@@ -471,6 +506,7 @@ its dialog has closed (the panel is inert while a modal is open).
 | `onChanged(state)` | none | A factor was added or removed, or codes were replaced; the state after it. |
 | `sessions` | `true` | Show the sessions section. |
 | `primaryProof` | `false` | Tasselli 0.32 and later: ask for the password before an enrollment begins on a Primary session, so the completion raises the session to MultiFactor (see above) (0.4.0). |
+| `reauthenticationProviders` | none | Tasselli 0.33, with `primaryProof`: the providers whose reauthentication the BFF serves, as given to `StepUpDialog`; a provider-only person proves the first factor there and the enrollment resumes on return (see above) (0.4.2). |
 | `formatInstant` | the provider's | Formats the instants of the session list. |
 | `headingLevel` | `2` | Level of the section headings (2 to 5). |
 | `recoveryCodesFilename` | `recovery-codes.txt` (also for `''`) | Name of the text file the new recovery codes download as (0.4.0). |
@@ -605,11 +641,14 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.stepup.title` | Verify your identity | `StepUpDialog` |
 | `kit.stepup.description` | This action needs a recent verification. | `StepUpDialog` |
 | `kit.stepup.primary_description` | Enter your password so this session also counts the method you are adding, without signing in again. | `StepUpDialog` (a `primary` request) |
+| `kit.stepup.primary_provider_description` | Verify again so this session also counts the method you are adding, without signing in again. | `StepUpDialog` (a `primary` request with a provider offered) |
 | `kit.stepup.method_legend` | Verification method | `StepUpDialog` |
 | `kit.stepup.loading` | Checking how you can verify | `StepUpDialog` |
 | `kit.stepup.no_methods` | No verification method is available for this account. | `StepUpDialog` |
 | `kit.stepup.totp_hint` | Enter the code from your authenticator app. | `StepUpDialog` |
 | `kit.stepup.passkey_hint` | Use your passkey when the browser asks. | `StepUpDialog` |
+| `kit.stepup.method_provider` | {provider} | `StepUpDialog` (the choice of a provider) |
+| `kit.stepup.provider_hint` | You will continue at {provider} and come back here. | `StepUpDialog` |
 | `kit.stepup.different_method` | Use another method | `StepUpDialog` |
 | `kit.error.account_not_linked` | No account is linked to this sign-in yet. | `Authentication.AccountNotLinked` |
 | `kit.auth.method_recovery` | Recovery code | `AuthFlow`, `StepUpDialog`, `SecurityPanel` |
@@ -635,7 +674,7 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.auth.no_second_factor` | None of the second steps this account asks for can be used in this browser. | `AuthFlow` |
 | `kit.auth.other_ways` | Other ways to sign in | `AuthFlow` |
 | `kit.auth.passkey_login` | Sign in with a passkey | `AuthFlow` |
-| `kit.auth.provider_button` | Continue with {provider} | `AuthFlow` |
+| `kit.auth.provider_button` | Continue with {provider} | `AuthFlow`, `StepUpDialog` (a provider chosen) |
 | `kit.auth.forgot_password` | Forgot your password? | `AuthFlow` |
 | `kit.auth.email_link_option` | Email me a sign-in link | `AuthFlow` |
 | `kit.auth.email_link_text` | We email a link to the address on your account. | `AuthFlow` |

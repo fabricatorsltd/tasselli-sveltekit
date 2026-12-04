@@ -4,12 +4,12 @@
   import SecurityPanel from '../src/SecurityPanel.svelte';
   import StepUpDialog from '../src/StepUpDialog.svelte';
   import type { UiConfig } from '../src/context.js';
-  import type { SecurityPanelProps } from '../src/props.js';
+  import type { SecurityPanelProps, StepUpDialogProps } from '../src/props.js';
 
-  let { config = {}, panel = {}, dialog = false }: { config?: UiConfig; panel?: Partial<SecurityPanelProps>; dialog?: boolean } = $props();
+  let { config = {}, panel = {}, dialog = false }: { config?: UiConfig; panel?: Partial<SecurityPanelProps>; dialog?: boolean | StepUpDialogProps } = $props();
 </script>
 
 <UiProvider {...config}>
-  {#if dialog}<StepUpDialog />{/if}
+  {#if dialog}<StepUpDialog {...dialog === true ? {} : dialog} />{/if}
   <SecurityPanel {...panel} />
 </UiProvider>

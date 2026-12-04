@@ -28,7 +28,7 @@ interface Setup {
   factors?: unknown;
   config?: Record<string, unknown>;
   panel?: Partial<SecurityPanelProps>;
-  dialog?: boolean;
+  dialog?: boolean | Record<string, unknown>;
 }
 
 function mount({ state = plain, handlers = {}, factors = [], config = {}, panel = {}, dialog = false }: Setup = {}) {
@@ -556,6 +556,93 @@ describe('SecurityPanel: passkey', () => {
     await begin(user);
     await waitFor(() => expect(alertText()).toBe('The passkey request was cancelled or timed out.'));
     expect(screen.getByLabelText('Name')).toBeTruthy();
+  });
+});
+
+describe('SecurityPanel: a provider proves the first factor (Tasselli 0.33)', () => {
+  const providerOnly = authenticated({ factors: { password: false, totp: false, passkeys: 0, recoveryCodes: false }, reauthentication: { password: false, providers: ['google'] } });
+  const totpBegin = { state: null, value: { sharedSecret: 'JBSWY3DPEHPK3PXP', provisioningUri: 'otpauth://totp/App:ada?secret=JBSWY3DPEHPK3PXP', expiresAt: new Date(Date.now() + 600_000).toISOString() } };
+  const back = (resume: Record<string, string>, session = 's1') => sessionStorage.setItem('kit.reauthentication', JSON.stringify({ provider: 'google', session, resume, expiresAt: Date.now() + 60_000 }));
+  afterEach(() => sessionStorage.clear());
+
+  it('asks the dialog, which sends a provider-only person to the provider with the enrollment to resume; nothing begins here', async () => {
+    const navigate = vi.fn();
+    const { client, user } = mount({
+      state: providerOnly,
+      handlers: { '/reauthentication/external/google/begin': { state: null, value: { navigate: '/api/oidc/navigate' } } },
+      panel: { primaryProof: true, reauthenticationProviders: ['google'] },
+      dialog: { reauthenticationProviders: ['google'], providerLabel: () => 'Google', navigate },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Add an authenticator app' }));
+    await user.clear(screen.getByLabelText('Name'));
+    await user.type(screen.getByLabelText('Name'), 'Phone');
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.click(await within(await screen.findByRole('dialog')).findByRole('button', { name: 'Continue with Google' }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/api/oidc/navigate'));
+    expect(JSON.parse(sessionStorage.getItem('kit.reauthentication')!)).toMatchObject({ provider: 'google', session: 's1', resume: { enrollment: 'totp', name: 'Phone' } });
+    expect(client.count('/factors/totp/enrollment')).toBe(0);
+  });
+
+  it('back from the provider, has the BFF hold the proof and begins the authenticator app under it at once', async () => {
+    back({ enrollment: 'totp', name: 'Phone' });
+    const order: string[] = [];
+    const { client } = mount({
+      state: providerOnly,
+      handlers: { '/reauthentication/external/complete': () => (order.push('complete'), Promise.resolve({ state: null })), '/factors/totp/enrollment': () => (order.push('begin'), Promise.resolve(totpBegin)) },
+      panel: { primaryProof: true, reauthenticationProviders: ['google'] },
+    });
+    await screen.findByLabelText('Authenticator code');
+    expect(order).toEqual(['complete', 'begin']);
+    expect(client.calls.find((call) => call.path === '/factors/totp/enrollment')?.body).toEqual({ name: 'Phone' });
+    expect(sessionStorage.getItem('kit.reauthentication')).toBeNull();
+  });
+
+  it('back from the provider, begins the passkey and, when the browser wants a press, keeps the options for it', async () => {
+    back({ enrollment: 'passkey', name: 'Laptop' });
+    let creates = 0;
+    const create = vi.fn(async () => (++creates === 1 ? Promise.reject(new DOMException('needs a press', 'NotAllowedError')) : { toJSON: () => ({ id: 'new-cred' }) }));
+    stubPasskeys(create);
+    const { client, user } = mount({
+      state: providerOnly,
+      handlers: {
+        '/reauthentication/external/complete': { state: null },
+        '/factors/passkeys/enrollment': { state: null, value: { publicKey: { challenge: 'AQ', user: { id: 'AQ' }, timeout: 30_000 }, expiresAt: new Date(Date.now() + 300_000).toISOString() } },
+        '/factors/passkeys/enrollment/complete': { state: null, value: { signInAgainForMfa: false } },
+      },
+      panel: { primaryProof: true, reauthenticationProviders: ['google'] },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Create the passkey' }));
+    await waitFor(() => expect(client.count('/factors/passkeys/enrollment/complete')).toBe(1));
+    expect(client.calls.at(-1)?.body).toMatchObject({ name: 'Laptop' });
+    expect(client.count('/factors/passkeys/enrollment')).toBe(1);
+  });
+
+  it('a refused completion begins nothing and says why; a marker of another session is dropped', async () => {
+    back({ enrollment: 'totp', name: 'Phone' });
+    const { client } = mount({
+      state: providerOnly,
+      handlers: { '/reauthentication/external/complete': () => Promise.reject(failure('Bff.FlowExpired', { status: 409 })) },
+      panel: { primaryProof: true, reauthenticationProviders: ['google'] },
+    });
+    await waitFor(() => expect(alertText()).toContain('expired'));
+    expect(client.count('/factors/totp/enrollment')).toBe(0);
+
+    back({ enrollment: 'totp', name: 'Phone' }, 'another-session');
+    const other = fakeClient({}, providerOnly, { '/api/factors': { state: null, value: [] } });
+    render(SecurityHost, { props: { config: { client: other }, panel: { primaryProof: true, reauthenticationProviders: ['google'] } } });
+    await waitFor(() => expect(other.reads).toContain('/api/sessions'));
+    expect(other.calls).toEqual([]);
+    expect(sessionStorage.getItem('kit.reauthentication')).toBeNull();
+  });
+
+  it('without the providers named, a provider-only person begins as before, with no question', async () => {
+    const stepUp = vi.fn(async () => true);
+    const { client, user } = mount({ state: providerOnly, handlers: { '/factors/totp/enrollment': totpBegin }, config: { stepUp }, panel: { primaryProof: true } });
+    await user.click(await screen.findByRole('button', { name: 'Add an authenticator app' }));
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await screen.findByLabelText('Authenticator code');
+    expect(stepUp).not.toHaveBeenCalled();
+    expect(client.count('/factors/totp/enrollment')).toBe(1);
   });
 });
 

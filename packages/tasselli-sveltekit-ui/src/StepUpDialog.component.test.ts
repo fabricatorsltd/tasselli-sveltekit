@@ -245,6 +245,84 @@ describe('StepUpDialog', () => {
     expect(await second).toBe(false);
   });
 
+  describe('a provider (Tasselli 0.33)', () => {
+    const providerOnly = authenticated({ factors: { password: false, totp: false, passkeys: 0, recoveryCodes: false }, reauthentication: { password: false, providers: ['google'] } });
+    afterEach(() => sessionStorage.clear());
+
+    it('reads no state on mount without a return marker of its own', async () => {
+      const client = fakeClient({}, providerOnly);
+      const state = vi.spyOn(client, 'state');
+      render(StepUpHost, { props: { config: { client }, dialog: { reauthenticationProviders: ['google'] } } });
+      await new Promise((done) => setTimeout(done, 20));
+      expect(state).not.toHaveBeenCalled();
+    });
+
+    it('is not offered unless the product names it, even when the state lists it', async () => {
+      const client = fakeClient({}, providerOnly);
+      render(StepUpHost, { props: { config: { client }, open: true } });
+      expect(await screen.findByText('No verification method is available for this account.')).toBeTruthy();
+    });
+
+    it('is offered for a primary request, begins at the BFF, keeps the return marker with what the asker resumes, and leaves the page', async () => {
+      const navigate = vi.fn();
+      const client = fakeClient({ '/reauthentication/external/google/begin': { state: null, value: { navigate: '/api/oidc/navigate' } } }, providerOnly);
+      const { component } = render(StepUpHost, { props: { config: { client }, dialog: { reauthenticationProviders: ['google', 'microsoft'], providerLabel: (id: string) => (id === 'google' ? 'Google' : id), navigate } } });
+      const asked = component.run({ factor: 'primary', resume: { enrollment: 'totp', name: 'Phone' } });
+      expect(await within(await screen.findByRole('dialog')).findByText('You will continue at Google and come back here.')).toBeTruthy();
+      expect(dialog().textContent).toContain('Verify again so this session also counts the method you are adding');
+      expect(screen.queryByRole('radio')).toBeNull();
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Continue with Google' }));
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith('/api/oidc/navigate'));
+      expect(client.calls).toEqual([{ path: '/reauthentication/external/google/begin', body: {}, method: 'POST' }]);
+      const marker = JSON.parse(sessionStorage.getItem('kit.reauthentication')!);
+      expect(marker).toMatchObject({ provider: 'google', session: 's1', resume: { enrollment: 'totp', name: 'Phone' } });
+      expect(screen.getByRole('button', { name: 'Cancel' }).getAttribute('aria-disabled')).toBe('true');
+      let settled = false;
+      void asked.then(() => (settled = true));
+      await Promise.resolve();
+      expect(settled, 'the page leaves with the request').toBe(false);
+    });
+
+    it('sits beside the password as a choice, and an address off this site is not followed', async () => {
+      const navigate = vi.fn();
+      const client = fakeClient({ '/reauthentication/external/google/begin': { state: null, value: { navigate: '//evil.example/x' } } }, authenticated({ reauthentication: { password: true, providers: ['google'] } }));
+      render(StepUpHost, { props: { config: { client }, open: true, dialog: { reauthenticationProviders: ['google'], navigate } } });
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('radio', { name: 'google' }));
+      await user.click(screen.getByRole('button', { name: 'Continue with google' }));
+      await waitFor(() => expect(alert().textContent).not.toBe(''));
+      expect(navigate).not.toHaveBeenCalled();
+      expect(sessionStorage.getItem('kit.reauthentication')).toBeNull();
+    });
+
+    it('back on a page for a plain request, has the BFF hold the proof and reports the verification', async () => {
+      sessionStorage.setItem('kit.reauthentication', JSON.stringify({ provider: 'google', session: 's1', expiresAt: Date.now() + 60_000 }));
+      const onVerified = vi.fn();
+      const client = fakeClient({ '/reauthentication/external/complete': ok }, providerOnly);
+      render(StepUpHost, { props: { config: { client }, dialog: { reauthenticationProviders: ['google'], onVerified } } });
+      await waitFor(() => expect(onVerified).toHaveBeenCalledTimes(1));
+      expect(client.calls).toEqual([{ path: '/reauthentication/external/complete', body: {}, method: 'POST' }]);
+      expect(sessionStorage.getItem('kit.reauthentication')).toBeNull();
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('back with a refused provider answer, opens on the failure; a marker of another session or with a resume is not its own', async () => {
+      sessionStorage.setItem('kit.reauthentication', JSON.stringify({ provider: 'google', session: 's1', expiresAt: Date.now() + 60_000 }));
+      const client = fakeClient({ '/reauthentication/external/complete': () => Promise.reject(failure('Bff.FlowExpired', { status: 409 })) }, providerOnly);
+      render(StepUpHost, { props: { config: { client }, dialog: { reauthenticationProviders: ['google'] } } });
+      await waitFor(() => expect(alert().textContent).toContain('expired'));
+
+      for (const marker of [{ provider: 'google', session: 'other', expiresAt: Date.now() + 60_000 }, { provider: 'google', session: 's1', resume: { enrollment: 'totp', name: 'x' }, expiresAt: Date.now() + 60_000 }]) {
+        sessionStorage.setItem('kit.reauthentication', JSON.stringify(marker));
+        const other = fakeClient({}, providerOnly);
+        render(StepUpHost, { props: { config: { client: other }, dialog: { reauthenticationProviders: ['google'] } } });
+        await new Promise((done) => setTimeout(done, 20));
+        expect(other.calls).toEqual([]);
+      }
+      expect(sessionStorage.getItem('kit.reauthentication'), 'the resume marker stays for its asker').not.toBeNull();
+    });
+  });
+
   it('serves concurrent requests one after the other', async () => {
     const client = fakeClient({ '/reauthentication/password': ok }, password);
     const { component } = render(StepUpHost, { props: { config: { client } } });

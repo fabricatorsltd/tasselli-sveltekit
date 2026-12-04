@@ -10,7 +10,7 @@
   let { config = {}, dialog = {}, confirm, open = $bindable(false) }: { config?: UiConfig; dialog?: StepUpDialogProps; confirm?: ConfirmDialogProps; open?: boolean } = $props();
   let api = $state<StepUpDialogApi>();
 
-  export function run(request?: { factor?: 'primary' }): Promise<boolean> {
+  export function run(request?: { factor?: 'primary'; resume?: Record<string, string> }): Promise<boolean> {
     return api!.run(request);
   }
 </script>

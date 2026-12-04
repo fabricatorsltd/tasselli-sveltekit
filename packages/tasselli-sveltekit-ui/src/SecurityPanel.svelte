@@ -5,6 +5,7 @@
   import { ceremonyErrorMessage, traceOf, type CeremonyAnswer, type CeremonyAuthState } from './ceremony.js';
   import { runAction } from './confirm.js';
   import { createPasskey, createPasskeyEnrollment, isPasskeyFailure, passkeyFailureKey, supportsPasskeys } from './passkeys.js';
+  import { completeProviderVerification, hasProviderReturn, stepUpProviders, takeProviderReturn, type ProviderReturn } from './stepup.js';
   import Button from './Button.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import CopyValue from './CopyValue.svelte';
@@ -19,7 +20,7 @@
   // When the BFF refuses one with 409 `Bff.StepUpRequired`, the provider's step-up handler (a mounted `StepUpDialog`)
   // verifies the person and the write runs again once. Secrets the BFF delivers once (the authenticator key, the
   // recovery codes) live in this component only until the person is done with them.
-  let { client, initialState, qr, onSignedOut, onChanged, sessions = true, primaryProof = false, formatInstant, headingLevel = 2, recoveryCodesFilename, appName, account, empty, factorRow, actions, extra, class: className }: SecurityPanelProps = $props();
+  let { client, initialState, qr, onSignedOut, onChanged, sessions = true, primaryProof = false, reauthenticationProviders = [], formatInstant, headingLevel = 2, recoveryCodesFilename, appName, account, empty, factorRow, actions, extra, class: className }: SecurityPanelProps = $props();
 
   const ui = getUiContext();
   const id = $props.id();
@@ -73,7 +74,10 @@
 
   onMount(() => {
     passkeysOk = supportsPasskeys();
-    void reload().then(loadSessions);
+    void reload().then(async () => {
+      await resumeEnrolment();
+      await loadSessions();
+    });
   });
 
   // Set once the panel is gone: nothing it began sends anything after its own teardown cancel.
@@ -177,12 +181,46 @@
   }
 
   // With `primaryProof`, an enrollment on a Primary session begins under a fresh password proof, which the BFF sends with
-  // the begin: Tasselli 0.32 then raises the session to MultiFactor at the completion. `closed`: the person closed the
-  // dialog and nothing begins. `skipped`: no handler or no password to prove, and the enrollment runs as before.
-  async function provePrimary(): Promise<'skipped' | 'proven' | 'closed'> {
+  // the begin: Tasselli 0.32 then raises the session to MultiFactor at the completion. From Tasselli 0.33 a provider the
+  // product serves proves it too; the browser goes there and back, and `resumeEnrolment` carries on. `closed`: the
+  // person closed the dialog and nothing begins. `skipped`: no handler or nothing to prove with, and the enrollment
+  // runs as before.
+  async function provePrimary(resume: { enrollment: 'totp' | 'passkey'; name: string }): Promise<'skipped' | 'proven' | 'closed'> {
     const handler = ui.stepUp;
-    if (!primaryProof || !handler || identity?.session.assurance !== 'primary' || !identity.reauthentication.password) return 'skipped';
-    return (await handler({ error: undefined, factor: 'primary' })) === true && !destroyed ? 'proven' : 'closed';
+    if (!primaryProof || !handler || identity?.session.assurance !== 'primary') return 'skipped';
+    if (!identity.reauthentication.password && stepUpProviders(current, reauthenticationProviders).length === 0) return 'skipped';
+    // Only a panel that serves providers names what it resumes: the request stays as before for every other.
+    const request = reauthenticationProviders.length ? { error: undefined, factor: 'primary' as const, resume } : { error: undefined, factor: 'primary' as const };
+    return (await handler(request)) === true && !destroyed ? 'proven' : 'closed';
+  }
+
+  // Back from the provider a primary proof went to (Tasselli 0.33): the BFF holds the provider's proof, and the
+  // enrollment the person asked for begins under it at once, as after a password. A failure stays on the name step.
+  async function resumeEnrolment() {
+    if (!primaryProof || reauthenticationProviders.length === 0 || destroyed || !identity || !hasProviderReturn('resume')) return;
+    const back: ProviderReturn | undefined = takeProviderReturn(identity.session.id, 'resume');
+    const kind = back?.resume?.enrollment;
+    if (kind !== 'totp' && kind !== 'passkey') return;
+    const label = back!.resume!.name || ui.t(kind === 'totp' ? 'kit.security.default_totp_name' : 'kit.security.default_passkey_name');
+    name = label;
+    own(current);
+    enrolment = { kind, phase: 'name' };
+    if (kind === 'totp') {
+      let begun = false;
+      const ok = await act(async () => {
+        await completeProviderVerification(api!);
+        begun = true;
+        await openTotp(label);
+      });
+      if (ok && begun) void focusAfter(() => panel?.querySelector<HTMLElement>('[data-kit-initial]') ?? undefined);
+      return;
+    }
+    passkeyLabel = label;
+    // The page loaded without the person's press: the browser may want one, which the ready step asks for.
+    await runPasskey(async () => {
+      await completeProviderVerification(api!);
+      return true;
+    });
   }
 
   async function act(work: () => Promise<void>): Promise<boolean> {
@@ -234,26 +272,31 @@
     own(current);
     let begun = false;
     const ok = await act(async () => {
-      if ((await provePrimary()) === 'closed') return;
+      if ((await provePrimary({ enrollment: 'totp', name: label })) === 'closed') return;
       begun = true;
-      const {
-        value: { value },
-      } = await guarded(() => api!.operation<{ sharedSecret?: string; provisioningUri?: string; expiresAt?: string }>('/factors/totp/enrollment', { name: label }));
-      if (typeof value?.sharedSecret !== 'string' || typeof value.provisioningUri !== 'string') throw new TypeError('The enrollment answer has no secret.');
-      let image: string | undefined;
-      if (render) {
-        try {
-          const drawn = await render(value.provisioningUri);
-          // An image source and nothing else: a data URL of an image type.
-          if (/^data:image\/(?:png|gif|jpeg|webp|svg\+xml)[;,]/.test(drawn)) image = drawn;
-        } catch {
-          // The secret and the address below are enough.
-        }
-      }
-      const expiresAt = value.expiresAt ? Date.parse(value.expiresAt) : Number.NaN;
-      enrolment = { kind: 'totp', phase: 'code', secret: value.sharedSecret, address: value.provisioningUri, image, expiresAt: Number.isNaN(expiresAt) ? undefined : expiresAt };
+      await openTotp(label);
     });
     if (ok && begun) void focusAfter(() => panel?.querySelector<HTMLElement>('[data-kit-initial]') ?? undefined);
+  }
+
+  // The authenticator begin (with its step-up, rerun once by `guarded`) and the key it delivers once.
+  async function openTotp(label: string) {
+    const {
+      value: { value },
+    } = await guarded(() => api!.operation<{ sharedSecret?: string; provisioningUri?: string; expiresAt?: string }>('/factors/totp/enrollment', { name: label }));
+    if (typeof value?.sharedSecret !== 'string' || typeof value.provisioningUri !== 'string') throw new TypeError('The enrollment answer has no secret.');
+    let image: string | undefined;
+    if (render) {
+      try {
+        const drawn = await render(value.provisioningUri);
+        // An image source and nothing else: a data URL of an image type.
+        if (/^data:image\/(?:png|gif|jpeg|webp|svg\+xml)[;,]/.test(drawn)) image = drawn;
+      } catch {
+        // The secret and the address below are enough.
+      }
+    }
+    const expiresAt = value.expiresAt ? Date.parse(value.expiresAt) : Number.NaN;
+    enrolment = { kind: 'totp', phase: 'code', secret: value.sharedSecret, address: value.provisioningUri, image, expiresAt: Number.isNaN(expiresAt) ? undefined : expiresAt };
   }
 
   async function completeTotp(event: SubmitEvent) {
@@ -383,14 +426,22 @@
     event.preventDefault();
     passkeyLabel = name.trim() || ui.t('kit.security.default_passkey_name');
     own(current);
+    await runPasskey(async () => {
+      const proof = await provePrimary({ enrollment: 'passkey', name: passkeyLabel });
+      return proof === 'closed' ? 'closed' : proof === 'proven';
+    });
+  }
+
+  // `prove` runs first: `closed` begins nothing; `true` when a dialog or a page load spent the press the browser
+  // wants for the passkey, as a step-up at the begin does.
+  async function runPasskey(prove: () => Promise<boolean | 'closed'>) {
     let ok = false;
     await act(async () => {
       lastError = undefined;
       lastSteppedUp = false;
-      const proof = await provePrimary();
+      const proof = await prove();
       if (proof === 'closed') return;
-      // The dialog spends the press the browser wants for the passkey, as a step-up at the begin does.
-      lastSteppedUp = proof === 'proven';
+      lastSteppedUp = proof;
       ok = await enrollment.run();
       if (ok) return;
       // After a verification the browser may want the person's own press: keep the options for it.
