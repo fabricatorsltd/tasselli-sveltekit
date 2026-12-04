@@ -76,7 +76,7 @@ const settings = {
 const withoutProviders = defineBffConfig(() => settings, { sealedContext: true });
 const googleTable = () => ceremonyTable({ entries: { '/oidc/google/begin': oidcBegin({ provider: 'google', path: '/auth/oidc/google/begin' }) } });
 
-function setup(routes: Record<string, Handler[]>, options: { contextSameSite?: 'lax' | 'none'; table?: CeremonyTable; config?: typeof config; stateCheck?: (identity: { userId: string; product: unknown }) => boolean; stateProduct?: (value: unknown) => unknown; store?: ReturnType<typeof memoryContextStore>; routes?: RouteMatcher[]; shapeState?: () => { body: unknown }; registry?: typeof providers; strategy?: ReturnType<typeof sealedContext> } = {}) {
+function setup(routes: Record<string, Handler[]>, options: { contextSameSite?: 'lax' | 'none'; table?: CeremonyTable; config?: typeof config; stateCheck?: (identity: { userId: string; product: unknown }) => boolean; stateProduct?: (value: unknown) => unknown; store?: ReturnType<typeof memoryContextStore>; routes?: RouteMatcher[]; shapeState?: () => { body: unknown }; registry?: typeof providers; strategy?: ReturnType<typeof sealedContext>; returnTarget?: (view: string) => string | undefined } = {}) {
   const table = options.table ?? googleTable();
   const config = options.config ?? withGoogle;
   const store = options.store ?? memoryContextStore();
@@ -89,7 +89,7 @@ function setup(routes: Record<string, Handler[]>, options: { contextSameSite?: '
   });
   const session = createSession({ layer, ...(options.strategy ? { session: options.strategy } : {}), transport: { config, send: fake.send, routes: [...(options.routes ?? []), ...table.routes] }, ...(options.stateCheck ? { stateCheck: options.stateCheck } : {}), ...(options.stateProduct ? { stateProduct: options.stateProduct } : {}) });
   const elevation = createElevation({ session });
-  const ceremonies = createCeremonies({ config, session, elevation, table, providers: options.registry ?? providers, oidc: { returnPath: '/login/oidc' }, ...(options.shapeState ? { shapeState: options.shapeState } : {}) });
+  const ceremonies = createCeremonies({ config, session, elevation, table, providers: options.registry ?? providers, oidc: { returnPath: '/login/oidc' }, ...(options.returnTarget ? { returnTarget: options.returnTarget } : {}), ...(options.shapeState ? { shapeState: options.shapeState } : {}) });
   let id: string | undefined;
   let idSameSite: unknown = 'lax';
   let csrf: string | undefined;
@@ -1616,6 +1616,139 @@ test('a provider reauthentication entry is checked at construction', () => {
   for (const value of bad) assert.throws(() => ceremonyTable({ enable: [], entries: { '/x': value } }), /handoff/);
   assert.throws(() => ceremonyTable({ enable: [], entries: providerReauthentication({ provider: 'Not An Id', returnPath: '/settings/security' }) }), TypeError);
   assert.throws(() => ceremonyTable({ enable: [], entries: providerReauthentication({ provider: 'google', returnPath: 'https://evil.example/' }) }), /returnPath/);
+});
+
+test('a provider reauthentication returns to the page the browser names, query included, held server-side', async () => {
+  const page = '/orders/42/edit?tab=billing&from=%2Bhome';
+  const { op, send, ceremonies, withContext, requests } = setup(
+    {
+      'POST /auth/identity/reauthentication/external/google/begin': [reauthBegin()],
+      'GET /auth/oidc/callback/google': [new Response(null, { status: 302, headers: { location: page, 'set-cookie': handoffCookie() } })],
+      'POST /auth/identity/reauthentication/external/complete': [providerProof()],
+      'GET /auth/identity/state': [stateAnswer(), stateAnswer(), stateAnswer()],
+    },
+    { table: reauthTable() },
+  );
+  await withContext(signedIn);
+  const begin = await op(providerReauthenticationOperation('google'), { returnPath: page });
+  assert.strictEqual(begin.status, 200);
+  assert.deepEqual(await json(requests[0]!), { returnPath: page }, 'Tasselli checks and binds the same page');
+  assert.strictEqual(await withContext((context) => context.pending?.returnPath), page);
+  await send(ceremonies.navigate, {});
+  const back = await reauthCallback(send, ceremonies);
+  assert.deepEqual([back.status, back.headers.get('location')], [303, page]);
+  const complete = await op('/reauthentication/external/complete');
+  assert.strictEqual(complete.status, 200);
+});
+
+test('a provider reauthentication refuses a return page that could leave the site and sends nothing', async () => {
+  const refused = [
+    'https://evil.example/',
+    '//evil.example/',
+    '/\\evil.example/',
+    '/a\\b',
+    '/settings?next=//evil.example',
+    '/settings?next=%2F%2Fevil.example',
+    '/settings?next=%2f',
+    '/settings?next=%5C',
+    '/settings?next=%5c',
+    '/settings?next=%25',
+    '/settings?next=%0d%0aSet-Cookie:x',
+    '/settings?next=%7F',
+    '/settings?next=%',
+    '/settings?next=%zz',
+    '/%2F/evil.example',
+    '/settings#x',
+    '/settings?next=<b>',
+    '/settings?next=a b',
+    '/settings?next=caf\u00e9',
+    '/settings?next=\u0000',
+    'javascript:alert(1)',
+    'settings',
+    `/settings?next=${'a'.repeat(512)}`,
+  ];
+  const { op, withContext, calls } = setup({}, { table: reauthTable() });
+  await withContext(signedIn);
+  for (const returnPath of refused) {
+    const begin = await op(providerReauthenticationOperation('google'), { returnPath });
+    assert.deepEqual([begin.status, begin.body.code], [400, 'Bff.InvalidInput'], returnPath);
+  }
+  const typed = await op(providerReauthenticationOperation('google'), { returnPath: 42 });
+  assert.strictEqual(typed.status, 400);
+  assert.deepEqual(calls(), []);
+  assert.isUndefined(await withContext((context) => context.pending));
+});
+
+test('the product returnTarget judges each requested return page', async () => {
+  const { op, withContext, calls } = setup({}, { table: reauthTable(), returnTarget: (view) => (view.startsWith('/settings') || view === '/login/oidc' ? view : undefined) });
+  await withContext(signedIn);
+  const begin = await op(providerReauthenticationOperation('google'), { returnPath: '/admin?x=1' });
+  assert.deepEqual([begin.status, begin.body.code], [400, 'Bff.InvalidInput']);
+  assert.deepEqual(calls(), []);
+});
+
+test('a host before Tasselli 0.33.1 that refuses the query gets the path alone, and the browser still comes back to the whole page', async () => {
+  const page = '/orders/42?tab=billing';
+  const { op, send, ceremonies, withContext, requests } = setup(
+    {
+      'POST /auth/identity/reauthentication/external/google/begin': [tasselliErrorResponse('Authentication.InvalidInput', { status: 400 }), reauthBegin()],
+      'GET /auth/oidc/callback/google': [new Response(null, { status: 302, headers: { location: '/orders/42', 'set-cookie': handoffCookie() } })],
+    },
+    { table: reauthTable() },
+  );
+  await withContext(signedIn);
+  const begin = await op(providerReauthenticationOperation('google'), { returnPath: page });
+  assert.strictEqual(begin.status, 200);
+  assert.deepEqual(await Promise.all(requests.map(json)), [{ returnPath: page }, { returnPath: '/orders/42' }]);
+  await send(ceremonies.navigate, {});
+  const back = await reauthCallback(send, ceremonies);
+  assert.strictEqual(back.headers.get('location'), page);
+});
+
+test('a refused return page without a query is not sent again', async () => {
+  const { op, calls, withContext } = setup(
+    { 'POST /auth/identity/reauthentication/external/google/begin': [tasselliErrorResponse('Authentication.InvalidInput', { status: 400 })] },
+    { table: reauthTable() },
+  );
+  await withContext(signedIn);
+  const begin = await op(providerReauthenticationOperation('google'), { returnPath: '/settings/other' });
+  assert.deepEqual([begin.status, begin.body.code], [400, 'Authentication.InvalidInput']);
+  assert.strictEqual(calls().length, 1);
+});
+
+test('the state says until when the held step-up proof may be sent, and only while it is unused and under its binding', async () => {
+  const { op, send, ceremonies, state, withContext } = setup(
+    {
+      'POST /auth/identity/reauthentication/external/google/begin': [reauthBegin()],
+      'GET /auth/oidc/callback/google': [reauthBack()],
+      'POST /auth/identity/reauthentication/external/complete': [providerProof()],
+      'GET /auth/identity/state': Array.from({ length: 8 }, () => stateAnswer()),
+    },
+    { table: reauthTable() },
+  );
+  await withContext(signedIn);
+  assert.notProperty(await state(), 'stepUpProof');
+  await op(providerReauthenticationOperation('google'));
+  await send(ceremonies.navigate, {});
+  await reauthCallback(send, ceremonies);
+  await op('/reauthentication/external/complete');
+  const held = await withContext((context) => ({ ...context.stepUp! }));
+  assert.deepEqual((await state()).stepUpProof, { expiresAt: new Date(held.expiresAt).toISOString() });
+  const hold = (change: Partial<typeof held>) => withContext((context) => void (context.stepUp = { ...held, ...change }));
+  await hold({ used: true });
+  assert.notProperty(await state(), 'stepUpProof', 'a spent proof');
+  await hold({ expiresAt: Date.now() - 1 });
+  assert.notProperty(await state(), 'stepUpProof', 'an expired proof');
+  await hold({ binding: 'another-binding' });
+  assert.notProperty(await state(), 'stepUpProof', 'a proof of another binding');
+  await hold({});
+  assert.property(await state(), 'stepUpProof');
+});
+
+test('a provider reauthentication entry may name a return page with a query', () => {
+  assert.doesNotThrow(() => ceremonyTable({ enable: [], entries: providerReauthentication({ provider: 'google', returnPath: '/settings?tab=security' }) }));
+  assert.throws(() => ceremonyTable({ enable: [], entries: providerReauthentication({ provider: 'google', returnPath: '/settings?next=//evil.example' }) }), /returnPath/);
+  assert.throws(() => ceremonyTable({ enable: [], entries: { '/x': oidcBegin({ provider: 'google', path: '/auth/oidc/google/begin', returnPath: '/login?x=1' }) } }), /returnPath/);
 });
 
 test('a realistic attestation fits the credential limit; a larger body does not', async () => {

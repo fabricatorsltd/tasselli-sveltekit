@@ -316,6 +316,18 @@ const sessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 
 const entry = (value: CeremonyEntry): CeremonyEntry => Object.freeze({ ...value, fields: Object.freeze({ ...value.fields }) });
 
+// A provider reauthentication's return page: a local path, at most 512 characters, with an optional query of RFC 3986
+// query characters. No `//` anywhere, no backslash, no fragment, no control character, and no percent-encoding of a
+// slash, a backslash, a percent sign or a control character. Tasselli 0.33.1 checks the same rule again.
+const returnPathPattern = /^\/(?:[A-Za-z0-9._~-]+\/?)*(?:\?(?:[A-Za-z0-9._~!$&'()*+,;=:@/?-]|%[0-9A-Fa-f]{2})*)?$/;
+const refusedEncoding = /%(?:[01][0-9A-Fa-f]|7[Ff]|2[Ff]|5[Cc]|25)/;
+const returnPathMax = 512;
+
+/** Whether `value` is a page a provider reauthentication may return to: see `providerReauthentication`. */
+export function isReturnPath(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= returnPathMax && returnPathPattern.test(value) && !value.includes('//') && !refusedEncoding.test(value);
+}
+
 /** The Tasselli 0.29 identity routes (`/auth/identity/*`, state excluded) and the session functions, by operation path. */
 export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Object.freeze({
   '/login/password': entry({
@@ -747,7 +759,11 @@ export const providerReauthenticationOperation = (provider: string) => `/reauthe
  * keyed by its operation path (`/reauthentication/external/<provider>/begin`): a signed-in `oidc-begin` entry for
  * Tasselli's own `/auth/identity/reauthentication/external/<provider>/begin`, which sends `{ returnPath }` and answers
  * the authorization URL. `returnPath` is the page the flow comes back to, where the page that asked (the security
- * settings) carries on. Its callback is the provider's as for any flow; once it came back,
+ * settings) carries on. The browser may name its own page instead in the begin body (`{ returnPath }`, the page that
+ * asked for the step-up, query included): checked by `isReturnPath` and the product's `returnTarget`, kept in the
+ * server-held flow, sent to Tasselli and used for the redirect after the callback. A host before 0.33.1 refuses a
+ * query (400 `Authentication.InvalidInput`): the begin is then sent once more with the path alone, which such a host
+ * checks, and the browser still comes back to the whole page. Its callback is the provider's as for any flow; once it came back,
  * `/reauthentication/external/complete` turns Tasselli's handoff into a Primary step-up proof the Kit holds. A host
  * before 0.33 has no such route: add the entry only for a 0.33 host.
  */
@@ -758,7 +774,7 @@ export function providerReauthentication(options: { provider: string; returnPath
       access: 'session',
       method: 'POST',
       path: `${identity}/reauthentication/external/${options.provider}/begin`,
-      fields: {},
+      fields: { returnPath: field.text(returnPathMax, { optional: true }) },
       provider: options.provider,
       purpose: 'reauthenticate',
       handoff: true,
@@ -987,7 +1003,7 @@ function checkEntry(key: string, value: CeremonyEntry) {
     const complete = value.kind === 'write' && value.method === 'POST' && value.proof === true && !value.uses && !value.retry;
     if (value.handoff !== true || value.access !== 'session' || (!begin && !complete)) fail('handoff belongs to a signed-in reauthenticate oidc-begin entry without prepare or step-up, or to the proof write that completes it');
   }
-  if (value.returnPath !== undefined && (value.kind !== 'oidc-begin' || typeof value.returnPath !== 'string' || !/^\/(?:[A-Za-z0-9._~-]+\/?)*$/.test(value.returnPath) || value.returnPath.includes('//'))) {
+  if (value.returnPath !== undefined && (value.kind !== 'oidc-begin' || typeof value.returnPath !== 'string' || !(value.handoff ? isReturnPath(value.returnPath) : /^\/(?:[A-Za-z0-9._~-]+\/?)*$/.test(value.returnPath) && !value.returnPath.includes('//')))) {
     fail('returnPath belongs to an oidc-begin entry and is a local path');
   }
   if (value.refusal !== undefined && (value.kind !== 'write' || value.proof || typeof value.refusal !== 'string' || !codePattern.test(value.refusal))) fail('refusal belongs to a write and is a code');
@@ -1091,7 +1107,19 @@ export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable
  * A signed-in state also names its backend binding with `binding`, an opaque value that changes whenever the binding
  * does (a sign-in, a new client binding); a page names it with its session to scope a `cancel`.
  */
-export type CeremonyState<State = unknown> = SessionState<State> & { csrf: string; flowError?: string; oidc?: OidcOutcome; binding?: string; flow?: string };
+export type CeremonyState<State = unknown> = SessionState<State> & {
+  csrf: string;
+  flowError?: string;
+  oidc?: OidcOutcome;
+  binding?: string;
+  flow?: string;
+  /**
+   * Set while the BFF holds an unused step-up proof for this signed-in binding (a password, a provider, an
+   * authenticator code or a passkey verified it): until when it may still be sent. The next step-up write or primary
+   * proof uses it, so a page that asks for a verification before its write need not ask again until then.
+   */
+  stepUpProof?: { expiresAt: string };
+};
 
 /** The JSON answer of an operation. */
 export interface CeremonyAnswer<State = unknown> {
@@ -1420,7 +1448,9 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     const state = await session.readState(event, context);
     const binding = state.status === 'authenticated' ? await bindingToken(event, context) : undefined;
     const flow = state.status === 'anonymous' || state.status === 'second-factor-required' ? await flowToken(event, context) : undefined;
-    return { ...state, csrf: await layer.csrfToken(event, context), ...(flow ? { flow } : {}), ...(context.flowError ? { flowError: context.flowError } : {}), ...(binding ? { binding } : {}) };
+    const held = context.stepUp;
+    const proof = state.status === 'authenticated' && held && !held.used && held.expiresAt > Date.now() && (held.binding ?? null) === (session.strategy.binding?.(event, context) ?? null) ? { expiresAt: new Date(held.expiresAt).toISOString() } : undefined;
+    return { ...state, csrf: await layer.csrfToken(event, context), ...(flow ? { flow } : {}), ...(context.flowError ? { flowError: context.flowError } : {}), ...(binding ? { binding } : {}), ...(proof ? { stepUpProof: proof } : {}) };
   }
 
   // The binding a signed-in page sees: keyed by the context's salt and kept apart from the receipts' binding digest,
@@ -1586,9 +1616,13 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return value.envelope === false ? result.data : envelopeValue(result.data);
   };
 
-  async function oidcStart(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry): Promise<unknown> {
+  async function oidcStart(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, fields: Record<string, unknown> = {}): Promise<unknown> {
     const provider = value.provider!;
     if (!options.config(event).providers.includes(provider)) throw new AppError('Bff.ProviderUnavailable', 409);
+    // The page the browser asked to come back to (a provider reauthentication): checked here before anything ends or
+    // is sent, then held in the server-side flow; never read back from the browser or the callback.
+    const requested = value.handoff ? fields.returnPath : undefined;
+    if (requested !== undefined && (!isReturnPath(requested) || (options.returnTarget && options.returnTarget(requested) === undefined))) badInput();
     // A new flow ends the one in progress, its correlation, nonce and intent cookies included: two flows never share
     // the jar, so a callback of the old one finds neither its flow nor its cookies.
     dropFlowCookies(context);
@@ -1614,8 +1648,18 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     }
     // A provider reauthentication names its return page: Tasselli's callback redirects there (the Kit sends the browser
     // to the flow's page all the same).
-    const sent = continuation !== undefined ? { [value.prepare!.field ?? 'token']: continuation } : value.handoff ? { returnPath: value.returnPath ?? returnPath } : {};
-    const result = await call(event, context, continuation === undefined ? value : { ...value, stepUp: undefined }, value.path, sent);
+    const back = requested ?? value.returnPath ?? returnPath;
+    const sent = continuation !== undefined ? { [value.prepare!.field ?? 'token']: continuation } : value.handoff ? { returnPath: back } : {};
+    const begin = continuation === undefined ? value : { ...value, stepUp: undefined };
+    let result: UpstreamResult;
+    try {
+      result = await call(event, context, begin, value.path, sent);
+    } catch (error) {
+      // Tasselli before 0.33.1 refuses a query before it does anything else: the path alone goes once more.
+      const query = value.handoff ? back.indexOf('?') : -1;
+      if (query < 0 || !(error instanceof AppError) || error.source !== 'backend' || error.status !== 400 || error.code !== 'Authentication.InvalidInput') throw error;
+      result = await call(event, context, begin, value.path, { returnPath: back.slice(0, query) || '/' });
+    }
     const bridge = session.strategy.isBridgeCookie ?? ((name: string) => tasselliBridgeCookies.some((pattern) => pattern.test(name)));
     const flowCookies = Object.keys(context.cookies).filter((name) => !before.has(name) && bridge(name));
     let url: unknown;
@@ -1642,7 +1686,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       purpose: value.purpose ?? 'login',
       ...(value.handoff ? { handoff: true, binding: (await bindingDigest(event, context)) ?? null } : {}),
       ...(value.access === 'anonymous' && (value.purpose ?? 'login') === 'login' ? { cancelNonce: randomToken() } : {}),
-      ...(value.returnPath ? { returnPath: value.returnPath } : {}),
+      ...(requested !== undefined ? { returnPath: requested } : value.returnPath ? { returnPath: value.returnPath } : {}),
       ...(continuation === undefined ? {} : { continuation, phase: 'provider', binding: (await bindingDigest(event, context)) ?? null }),
       expiresAt: Date.now() + flowLifetimeMs,
     };
@@ -1725,7 +1769,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     if (value.kind === 'revoke-all') return void (await elevation.revokeAll(event, context));
     if (value.kind === 'revoke-others') return void (await elevation.revokeOthers(event, context));
     if (value.kind === 'revoke-session') return void (await elevation.revokeSession(event, context, fields.sessionId as string));
-    if (value.kind === 'oidc-begin') return oidcStart(event, context, value);
+    if (value.kind === 'oidc-begin') return oidcStart(event, context, value, fields);
 
     const params = parameters(value.path);
     const path = value.path.replace(/\{([A-Za-z0-9]+)\}/g, (_, name: string) => {
@@ -2038,10 +2082,13 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     });
 
   const redirect = (location: string) => new Response(null, { status: 303, headers: { location, 'cache-control': 'private, no-store' } });
-  // The flow's own return page, kept from its entry; only a local path set by the product's table.
+  // The flow's own return page, kept at its begin: a local path set by the product's table, or the page a provider
+  // reauthentication's browser asked for, checked at the begin and checked again here.
   const flowReturn = (pending: KitContext<Product>['pending']) => {
     const wanted = pending?.kind === 'oidc' ? pending.returnPath : undefined;
-    return typeof wanted === 'string' && Object.values(table.entries).some((value) => value.returnPath === wanted) ? wanted : returnPath;
+    if (typeof wanted !== 'string') return returnPath;
+    if (Object.values(table.entries).some((value) => value.returnPath === wanted)) return wanted;
+    return pending!.handoff === true && isReturnPath(wanted) ? wanted : returnPath;
   };
 
   const navigate: RequestHandler = async (event) => {
