@@ -5,7 +5,7 @@
   import { ceremonyErrorMessage, isExpiredFlow, reauthenticationRefusal, traceOf, type CeremonyAuthState } from './ceremony.js';
   import { isPasskeyFailure, passkeyFailureKey, supportsPasskeys } from './passkeys.js';
   import { tabbables } from './focus.js';
-  import { beginProviderVerification, beginTotp, completeProviderVerification, completeTotp, hasProviderReturn, providerVerificationPath, stepUpMethods, stepUpProviders, takeProviderReturn, verifyWithPasskey, verifyWithPassword } from './stepup.js';
+  import { beginProviderVerification, beginTotp, completeProviderVerification, completeTotp, currentReturnPath, hasProviderReturn, holdsFreshProof, providerVerificationPath, stepUpMethods, stepUpProviders, takeProviderReturn, verifyWithPasskey, verifyWithPassword } from './stepup.js';
   import Button from './Button.svelte';
   import Choice from './Choice.svelte';
   import Dialog from './Dialog.svelte';
@@ -89,6 +89,8 @@
     const next = queue.then(async () => {
       // A dialog that is gone cannot verify anyone: the requests still in line answer false at once.
       if (destroyed) return false;
+      // A proof the BFF still holds serves this request: no dialog, and no second trip to a provider.
+      if (await provenAlready(request)) return true;
       if (request.factor === 'primary' && request.resume && !(await servesPrimary())) return undefined;
       return new Promise<boolean>((resolve) => {
         if (destroyed) return resolve(false);
@@ -100,6 +102,17 @@
     });
     queue = next;
     return next;
+  }
+
+  // Whether the BFF holds a fresh proof that serves the request (Kit 0.4.3 states say so). A state that cannot be read
+  // says no, and the dialog opens as before.
+  async function provenAlready(request: { factor?: 'primary' }): Promise<boolean> {
+    if (!api) return false;
+    try {
+      return holdsFreshProof(await api.state(), request);
+    } catch {
+      return false;
+    }
   }
 
   // Whether the first factor can be proven here: a password, or a provider this dialog serves. A state that cannot be
@@ -237,7 +250,10 @@
         finish();
       } else if (pickedProvider !== undefined) {
         if (session === undefined) throw new TypeError('A provider verification needs a signed-in session.');
-        const target = await beginProviderVerification(api, pickedProvider, { session, path: providerPath(pickedProvider), ...(resume ? { resume } : {}) });
+        // The Kit's own begin comes back to this page, query included; a product's own begin keeps its return page.
+        const path = providerPath(pickedProvider);
+        const here = path === providerVerificationPath(pickedProvider) ? currentReturnPath() : undefined;
+        const target = await beginProviderVerification(api, pickedProvider, { session, path, ...(resume ? { resume } : {}), ...(here ? { returnPath: here } : {}) });
         // The page is about to leave: the controls stay locked, so the person cannot start it twice. A navigation that
         // throws leaves nothing locked and no marker behind.
         leaving = true;

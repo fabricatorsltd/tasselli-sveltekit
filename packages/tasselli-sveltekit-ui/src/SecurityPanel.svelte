@@ -622,6 +622,9 @@
 
 <svelte:document onvisibilitychange={onVisible} />
 
+<!-- One feedback line: inside the enrollment the person is working on (a provider's refusal included), else at the end. -->
+{#snippet feedback()}<Feedback id="{id}-error" error={errorText} code={failure ? traceOf(failure.error) : undefined} status={status || (pending ? ui.t('kit.confirm.working') : '')} />{/snippet}
+
 <div class={['kit-security', className]} bind:this={panel} aria-busy={pending}>
   {#if identity?.mfa.setupRequired}
     <p class="kit-security__notice" role="note">{ui.t('kit.security.setup_required')}</p>
@@ -729,6 +732,7 @@
           </div>
         </form>
       {/if}
+      {@render feedback()}
     </section>
   {:else if enrolment?.kind === 'passkey'}
     <section class="kit-security__section kit-security__enrol" aria-labelledby="{id}-passkey">
@@ -749,6 +753,7 @@
           <Button aria-disabled={pending} onclick={() => !pending && cancelEnrolment()}>{ui.t('kit.security.cancel')}</Button>
         </div>
       {/if}
+      {@render feedback()}
     </section>
   {/if}
 
@@ -866,7 +871,7 @@
     </section>
   {/if}
 
-  <Feedback id="{id}-error" error={errorText} code={failure ? traceOf(failure.error) : undefined} status={status || (pending ? ui.t('kit.confirm.working') : '')} />
+  {#if !enrolment}{@render feedback()}{/if}
   {#if extra}{@render extra()}{/if}
 </div>
 

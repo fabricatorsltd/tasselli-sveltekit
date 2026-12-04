@@ -29,6 +29,8 @@ export type CeremonyAuthState = (
   binding?: string;
   /** How the last OIDC flow ended, in the one state read after its callback (the BFF's `oidc`). */
   oidc?: { provider: string; purpose?: string; outcome: 'completed' | 'rejected'; code?: string };
+  /** Until when the BFF's held step-up proof may still be sent (Kit 0.4.3); absent when it holds none. */
+  stepUpProof?: { expiresAt: string };
 };
 
 /**

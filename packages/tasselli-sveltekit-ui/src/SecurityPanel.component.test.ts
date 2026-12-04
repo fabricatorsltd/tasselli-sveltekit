@@ -16,8 +16,10 @@ const withFactors = (overrides: Parameters<typeof authenticated>[0] = {}) =>
   authenticated({ factors: { password: true, totp: true, passkeys: 1, recoveryCodes: false }, ...overrides });
 const plain = authenticated();
 
-const alertText = () => [...document.querySelectorAll('.kit-security > .kit-feedback .kit-feedback__error')].map((element) => element.textContent).join('');
-const statusText = () => [...document.querySelectorAll('.kit-security > .kit-feedback .kit-feedback__status')].map((element) => element.textContent).join('');
+// The panel's feedback line: inside the open enrollment, else at the end of the panel.
+const panelFeedback = '.kit-security > .kit-feedback, .kit-security__enrol > .kit-feedback';
+const alertText = () => [...document.querySelectorAll(`:is(${panelFeedback}) .kit-feedback__error`)].map((element) => element.textContent).join('');
+const statusText = () => [...document.querySelectorAll(`:is(${panelFeedback}) .kit-feedback__status`)].map((element) => element.textContent).join('');
 const cancels = (client: FakeClient) => client.calls.filter((call) => call.path === '/cancel').map((call) => call.body);
 const section = (name: string) => screen.getByRole('region', { name });
 const factorReads = (client: FakeClient) => client.reads.filter((path) => path.endsWith('/factors'));
@@ -302,10 +304,10 @@ describe('SecurityPanel: authenticator app', () => {
     const { user } = mount({ handlers: { '/factors/totp/enrollment': enrollment, '/factors/totp/enrollment/complete': () => Promise.reject(failure('Authentication.InvalidProof')) } });
     await begin(user);
     const field = await screen.findByLabelText('Authenticator code');
-    expect(field.getAttribute('aria-describedby')).not.toContain(document.querySelector('.kit-security > .kit-feedback .kit-feedback__error')!.id);
+    expect(field.getAttribute('aria-describedby')).not.toContain(document.querySelector(`:is(${panelFeedback}) .kit-feedback__error`)!.id);
     await user.type(field, '000000{Enter}');
     await waitFor(() => expect(alertText()).toContain('That code was not accepted'));
-    const line = document.querySelector('.kit-security > .kit-feedback .kit-feedback__error')!;
+    const line = document.querySelector(`:is(${panelFeedback}) .kit-feedback__error`)!;
     expect(field.getAttribute('aria-describedby')?.split(' ')).toContain(line.id);
     await user.type(field, '1');
     expect(field.getAttribute('aria-describedby')?.split(' ')).not.toContain(line.id);
@@ -643,6 +645,10 @@ describe('SecurityPanel: a provider proves the first factor (Tasselli 0.33)', ()
     await waitFor(() => expect(alertText()).toContain('The provider did not confirm it was you.'));
     expect(client.calls).toEqual([]);
     expect(screen.getByLabelText('Name')).toBeTruthy();
+    // Beside the form it refused, inside the enrollment, not after the sessions at the end of the panel.
+    const error = document.querySelector('.kit-feedback__error')!;
+    expect(error.closest('.kit-security__enrol')?.contains(screen.getByLabelText('Name'))).toBe(true);
+    expect(document.querySelector('.kit-security > .kit-feedback')).toBeNull();
   });
 
   it('back with a provider refusal its own first read reports, shows its code and calls no completion', async () => {

@@ -223,7 +223,7 @@ describe('StepUpDialog', () => {
     expect(await first).toBe(true);
     const second = component.run();
     await screen.findByLabelText(/^Password/);
-    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
     expect(await second).toBe(false);
   });
 
@@ -273,7 +273,7 @@ describe('StepUpDialog', () => {
       expect(screen.queryByRole('radio')).toBeNull();
       await userEvent.setup().click(screen.getByRole('button', { name: 'Continue with Google' }));
       await waitFor(() => expect(navigate).toHaveBeenCalledWith('/api/oidc/navigate'));
-      expect(client.calls).toEqual([{ path: '/reauthentication/external/google/begin', body: {}, method: 'POST' }]);
+      expect(client.calls).toEqual([{ path: '/reauthentication/external/google/begin', body: { returnPath: '/' }, method: 'POST' }]);
       const marker = JSON.parse(sessionStorage.getItem('kit.reauthentication')!);
       expect(marker).toMatchObject({ provider: 'google', session: 's1', resume: { enrollment: 'totp', name: 'Phone' } });
       expect(screen.getByRole('button', { name: 'Cancel' }).getAttribute('aria-disabled')).toBe('true');
@@ -281,6 +281,52 @@ describe('StepUpDialog', () => {
       void asked.then(() => (settled = true));
       await Promise.resolve();
       expect(settled, 'the page leaves with the request').toBe(false);
+    });
+
+    it('comes back to this page, query included, through the Kit begin, and to its own page through a product begin', async () => {
+      history.pushState(null, '', '/orders/42?tab=billing&step=2');
+      try {
+        const navigate = vi.fn();
+        const answer = { state: null, value: { navigate: '/api/oidc/navigate' } };
+        const client = fakeClient({ '/reauthentication/external/google/begin': answer, '/product/google/begin': answer }, providerOnly);
+        const first = render(StepUpHost, { props: { config: { client }, open: true, dialog: { reauthenticationProviders: ['google'], navigate } } });
+        await userEvent.setup().click(await screen.findByRole('button', { name: 'Continue with google' }));
+        await waitFor(() => expect(navigate).toHaveBeenCalled());
+        expect(client.calls.at(-1)).toEqual({ path: '/reauthentication/external/google/begin', body: { returnPath: '/orders/42?tab=billing&step=2' }, method: 'POST' });
+        first.unmount();
+        sessionStorage.clear();
+        render(StepUpHost, { props: { config: { client }, open: true, dialog: { reauthenticationProviders: ['google'], navigate, providerPath: (id: string) => `/product/${id}/begin` } } });
+        await userEvent.setup().click(await screen.findByRole('button', { name: 'Continue with google' }));
+        await waitFor(() => expect(client.calls.at(-1)?.path).toBe('/product/google/begin'));
+        expect(client.calls.at(-1)!.body).toEqual({});
+      } finally {
+        history.pushState(null, '', '/');
+      }
+    });
+
+    it('answers a request at once while the BFF holds a fresh proof, and asks again once it is nearly spent', async () => {
+      const fresh = { ...providerOnly, stepUpProof: { expiresAt: new Date(Date.now() + 50_000).toISOString() } };
+      const client = fakeClient({}, fresh);
+      const { component } = render(StepUpHost, { props: { config: { client }, dialog: { reauthenticationProviders: ['google'] } } });
+      expect(await component.run({ factor: 'primary', resume: { enrollment: 'totp', name: 'Phone' } })).toBe(true);
+      expect(await component.run()).toBe(true);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(client.calls).toEqual([]);
+      client.setState({ ...providerOnly, stepUpProof: { expiresAt: new Date(Date.now() + 2_000).toISOString() } });
+      const late = component.run();
+      expect(await screen.findByRole('dialog')).toBeTruthy();
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(await late).toBe(false);
+    });
+
+    it('opens for a step-up that asks for more than the first factor even with a fresh proof held', async () => {
+      const strongAsk = authenticated({ stepUp: { assurance: 'multiFactor', methods: ['totp'] }, factors: { password: true, totp: true, passkeys: 0, recoveryCodes: false } });
+      const client = fakeClient({}, { ...strongAsk, stepUpProof: { expiresAt: new Date(Date.now() + 50_000).toISOString() } });
+      const { component } = render(StepUpHost, { props: { config: { client } } });
+      const asked = component.run();
+      expect(await screen.findByRole('dialog')).toBeTruthy();
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(await asked).toBe(false);
     });
 
     it('sits beside the password as a choice, and an address off this site is not followed', async () => {

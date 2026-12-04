@@ -60,6 +60,33 @@ export function stepUpProviders(state: CeremonyAuthState | undefined, offered: r
   return offered.filter((provider, index) => listed.includes(provider) && offered.indexOf(provider) === index);
 }
 
+// A proof that has less than this left may lapse before the write that uses it arrives.
+const proofMarginMs = 5_000;
+
+/**
+ * Whether the BFF already holds a step-up proof that serves `request` (Kit 0.4.3): unused, under this binding, with a
+ * few seconds left. Any proof proves the first factor; for any other request it serves only when step-up asks for
+ * Primary. A state from an older BFF says nothing, and the answer is false.
+ */
+export function holdsFreshProof(state: CeremonyAuthState | undefined, request: { factor?: 'primary' } = {}): boolean {
+  if (state?.status !== 'authenticated' || typeof state.stepUpProof?.expiresAt !== 'string') return false;
+  const until = Date.parse(state.stepUpProof.expiresAt);
+  if (!Number.isFinite(until) || until - Date.now() < proofMarginMs) return false;
+  return request.factor === 'primary' || state.identity.stepUp.assurance === 'primary';
+}
+
+// The page a provider verification comes back to: this one, query included, when it is a plain local path the BFF
+// takes (the BFF and Tasselli check it again).
+const returnPathPattern = /^\/(?:[A-Za-z0-9._~-]+\/?)*(?:\?(?:[A-Za-z0-9._~!$&'()*+,;=:@/?-]|%[0-9A-Fa-f]{2})*)?$/;
+const refusedEncoding = /%(?:[01][0-9A-Fa-f]|7[Ff]|2[Ff]|5[Cc]|25)/;
+
+/** This page as a provider verification's return path, or undefined when the BFF would refuse it. */
+export function currentReturnPath(): string | undefined {
+  if (typeof location === 'undefined') return undefined;
+  const here = `${location.pathname}${location.search}`;
+  return here.length <= 512 && returnPathPattern.test(here) && !here.includes('//') && !refusedEncoding.test(here) ? here : undefined;
+}
+
 /** The BFF operation that begins a provider verification, as `providerReauthentication` serves it. */
 export const providerVerificationPath = (provider: string) => `/reauthentication/external/${provider}/begin`;
 
@@ -98,15 +125,17 @@ function sameSitePath(target: unknown): target is string {
 
 /**
  * Begins a provider verification: the BFF begin (`path`, by default `providerVerificationPath(provider)`), then the
- * return marker for `session`. Answers the path of this site to open (the BFF's navigate route); the caller opens it,
+ * return marker for `session`. `returnPath` (Kit 0.4.3, for example `currentReturnPath()`) names the page to come back
+ * to instead of the entry's own; only a `providerReauthentication` entry of Kit 0.4.3 takes it. Answers the path of this site to open (the BFF's navigate route); the caller opens it,
  * and the page leaves.
  */
 export async function beginProviderVerification(
   client: CeremonyClient,
   provider: string,
-  options: { session: string; path?: string; resume?: Readonly<Record<string, string>> },
+  options: { session: string; path?: string; resume?: Readonly<Record<string, string>>; returnPath?: string },
 ): Promise<string> {
-  const { value } = await client.operation<{ navigate?: unknown }>(options.path ?? providerVerificationPath(provider));
+  const path = options.path ?? providerVerificationPath(provider);
+  const { value } = await client.operation<{ navigate?: unknown }>(path, ...(options.returnPath === undefined ? [] : [{ returnPath: options.returnPath }]));
   const target = value?.navigate;
   if (!sameSitePath(target)) throw new TypeError('The provider address is not a path of this site.');
   const back: ProviderReturn = { provider, session: options.session, ...(options.resume ? { resume: { ...options.resume } } : {}), expiresAt: Date.now() + returnLifetimeMs };
