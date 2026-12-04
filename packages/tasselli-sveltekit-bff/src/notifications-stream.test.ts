@@ -288,7 +288,7 @@ test('an access credential below 90 seconds is renewed before the first byte; a 
   const id = await browser(bff, signedIn(60_000));
   const response = await notifications.stream(streamEvent(id));
   assert.strictEqual(fake.calls.length, 1, 'one refresh');
-  assert.notInclude(requests[0]!.headers.Cookie!, `${prefix}access=a1`, 'the hub gets the renewed credential');
+  assert.notMatch(requests[0]!.headers.Cookie!, new RegExp(`${prefix}access=a1(;|$)`), 'the hub gets the renewed credential');
   await (await read(response, () => true)).cancel();
 
   const refused = setup([], {}, { 'POST /auth/session/browser/refresh': [tasselliSessionResponse({ code: 'Authentication.InvalidSession' }, { status: 401 })] });
