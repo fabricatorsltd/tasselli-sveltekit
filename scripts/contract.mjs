@@ -157,9 +157,11 @@ async function suite(mode) {
     env: { ...env, ...settings, ASPNETCORE_URLS: 'http://127.0.0.1:0' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  // The host may still write its files while it shuts down: the folder goes once it exited, retried if a write races.
+  const remove = () => rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   const stop = () => {
     if (server.exitCode === null) server.kill('SIGTERM');
-    rmSync(work, { recursive: true, force: true });
+    remove();
   };
   process.on('exit', stop);
 
@@ -197,9 +199,9 @@ async function suite(mode) {
   await new Promise((done) => {
     if (server.exitCode !== null || server.signalCode !== null) return done();
     server.once('exit', done);
-    stop();
+    server.kill('SIGTERM');
   });
-  rmSync(work, { recursive: true, force: true });
+  remove();
   process.removeListener('exit', stop);
   return passed;
 }
