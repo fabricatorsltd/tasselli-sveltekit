@@ -3,6 +3,39 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## Unreleased
+
+Fixes for the provider reauthentication of 0.4.2. Nothing changes for a product that does not use it, and every host
+from 0.29.1 keeps working; a query in the return page and Google's bare issuer need Tasselli 0.33.1 at the backend,
+and 0.33.0 is handled as described below.
+
+### @tasselli/sveltekit-bff
+
+- `providerReauthentication`'s begin takes an optional `{ returnPath }` in its body, so a step-up comes back to the page
+  that asked for it, query included. The Kit checks it (`isReturnPath`, new, and the product's `returnTarget`) and
+  answers 400 `Bff.InvalidInput` without a backend call otherwise: a local path of at most 512 characters, no `//`, no
+  `\`, no `#`, no control character, only RFC 3986 query characters, and no percent-encoding of `/`, `\`, `%` or a
+  control character. It is held in the server-side flow, sent to Tasselli, which checks it again, and used for the
+  redirect after the callback. Tasselli 0.33.0 refuses a query: the Kit sends the begin once more with the path
+  alone, and the browser still comes back to the whole page. The entry's own `returnPath` may carry a query.
+- The state carries `stepUpProof: { expiresAt }` while the Kit holds an unused step-up proof under the current
+  binding, on every Tasselli version.
+
+### @tasselli/sveltekit-ui
+
+- `StepUpDialog` begins a provider verification with this page as its return page (`currentReturnPath()`, new in
+  `/stepup`), so "come back here" holds; a product `providerPath` keeps the entry's page. A request answers `true`
+  without opening while the state says the BFF holds a proof that serves it (`holdsFreshProof`, new): a page that
+  asks for a step-up before its write no longer goes back to the provider after it came back.
+  `beginProviderVerification` takes `returnPath`.
+- `SecurityPanel` shows its feedback line, a provider refusal included, inside the open enrollment beside its form,
+  instead of at the end of the panel below the sessions.
+
+### Documentation
+
+- The provider reauthentication pages say that Tasselli requires `auth_time` and how to add it as an optional claim in
+  Microsoft Entra ID, and how Google's two issuer spellings are handled.
+
 ## 0.4.2 (2026-12-04)
 
 Additive: the provider reauthentication of Tasselli 0.33, which requires Tasselli 0.33.0. Nothing changes for a product

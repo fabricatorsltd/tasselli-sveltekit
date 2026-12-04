@@ -602,7 +602,16 @@ ceremonyTable({
 1. **Begin.** `/reauthentication/external/<id>/begin` is a signed-in `oidc-begin` entry (purpose `reauthenticate`) for
    Tasselli's `POST /auth/identity/reauthentication/external/<id>/begin`. It sends `{ returnPath }` with the session's
    CSRF token from the public origin; `returnPath` is required, a local path checked by `returnTarget`, and must be the
-   page that carries on (the security settings, where `SecurityPanel` resumes an enrollment). The answer
+   page that carries on (the security settings, where `SecurityPanel` resumes an enrollment). From 0.4.3 the browser
+   may name its own page in the begin body, `{ returnPath }`, so a step-up comes back to the page that asked for it,
+   query included (`StepUpDialog` sends its page). The Kit checks it (`isReturnPath`: a local path of at most 512
+   characters with an optional query of RFC 3986 query characters; no `//` anywhere, no `\`, no `#`, no control
+   character, no percent-encoding of `/`, `\`, `%` or a control character) and with the product's `returnTarget`,
+   answers 400 `Bff.InvalidInput` and sends nothing otherwise, keeps it in the server-held flow and sends it to
+   Tasselli, which checks it again and binds it in its own context; the redirect after the callback goes to the page
+   kept at the begin, never to one read from the callback. Tasselli 0.33.0 refuses a query (400
+   `Authentication.InvalidInput`): the Kit then sends the begin once more with the path alone, which 0.33.0 checks, and
+   the browser still comes back to the whole page. The entry's own `returnPath` may carry a query too. The answer
    `{ authorizationUrl }` is checked against the provider's hosts and kept, the browser gets `value: { navigate }`,
    and the bridge cookies go with the flow, as for any begin. A host before 0.33 answers 404, which reaches the
    browser as it is, and nothing is kept. The provider must be configured and registered, as for `oidcBegin`.
@@ -611,13 +620,23 @@ ceremonyTable({
    the browser). The flow then stays for 5 minutes, Tasselli's handoff lifetime, under the binding it began under,
    and the return page reads `oidc: { provider, purpose: 'reauthenticate', outcome: 'completed' }` once. A refusal
    (403 `Authentication.ReauthenticationRejected`, for example another person at the provider) reads `rejected` with
-   that code and never sets `flowError`. A callback once the flow came back reaches no backend.
+   that code and never sets `flowError`. A callback once the flow came back reaches no backend. Tasselli requires
+   `auth_time` in the provider's ID token and never weakens it: without it every callback is refused (the Kit reads
+   `rejected`, and Tasselli 0.33.1 logs a warning that names the provider and the missing claim). Microsoft Entra ID
+   sends `auth_time` only as an optional claim: in the Microsoft Entra admin center open Entra ID, App registrations,
+   the application, Token configuration, Add optional claim, token type ID, claim `auth_time`, Add (in the manifest,
+   `"optionalClaims": { "idToken": [{ "name": "auth_time", "essential": false }] }`). Google signs with
+   `https://accounts.google.com` or the bare `accounts.google.com`; Tasselli 0.33.1 takes both for the Google profile
+   and for a link stored with either, and 0.33.0 refuses the bare one.
 3. **Complete.** `/reauthentication/external/complete` (no body) spends the flow before the send and posts `{}` with
    the handoff cookie; Tasselli deletes the cookie and answers `{ proof, assurance, expiresAt }`, which the Kit holds
    (`elevation.holdProof`, for `proofLifetimeMs`, 60 seconds by default) and sends once in the step-up header with the
    next step-up write, an enrollment begin included. Without a flow back from its provider (never begun, refused,
    lapsed, spent) it answers 409 `Bff.FlowExpired`, under another binding 409 `Bff.BindingChanged`, and nothing is
    sent. A Tasselli refusal passes as it is (400 `Authentication.InvalidProof`, 401 `Authentication.StepUpRequired`).
+   While the Kit holds such a proof, unused and under the binding it was held under, the state carries
+   `stepUpProof: { expiresAt }` (0.4.3, any Tasselli version), so a page that asks for a step-up before its write
+   knows it need not go back to the provider; `StepUpDialog` answers such a request at once.
 
 The native completion (`/reauthentication/external/<id>/native/complete`) is not a BFF operation: the BFF holds
 browser sessions only, and Tasselli serves that route to native sessions alone. The state lists linked providers in

@@ -90,12 +90,19 @@ a provider `stepUpProviders(state, offered)`, `providerVerificationPath(id)`, `b
 tab's `sessionStorage` (`kit.reauthentication`: the provider, the session, the request's `resume` and an expiry 5
 minutes out; it grants nothing, the BFF holds the flow) and opens the BFF's navigate path; a path off this site is not
 followed. The page leaves, so a pending `run()` ends with it, and the controls stay locked until it does (a page the
-back/forward cache restores unlocks them). The provider returns the browser to the entry's `returnPath`. There a
+back/forward cache restores unlocks them). From 0.4.3 the begin names this page (`currentReturnPath()`: path and
+query, when the BFF would take it) and the provider returns the browser here; with a `providerPath` of the product's
+own, or a page the BFF would refuse, it returns to the entry's `returnPath` as before. There a
 dialog with `reauthenticationProviders` that finds a live marker without `resume` for the signed-in session reads the
 state, removes the marker, calls `/reauthentication/external/complete` and then `onVerified`: the BFF holds the proof
 for `proofLifetimeMs` (60 seconds by default), so the person runs the action again within it. A refusal opens the
 dialog on the failure; so does a provider refusal the state reports once (`oidc` with purpose `reauthenticate` and
-outcome `rejected`), with its own code and no completion. Without such a marker the dialog reads nothing on mount. A
+outcome `rejected`), with its own code and no completion. A request (`run()`, or a `ConfirmDialog` refused for a
+step-up) answers `true` at once without opening while the state's `stepUpProof` says the BFF holds a proof with more
+than 5 seconds left that serves it: any proof for a `primary` request, and for any other only when the state's
+`stepUp.assurance` is `primary` (`holdsFreshProof`, 0.4.3). The page that came back from a provider and asks again
+before its write therefore does not go back to the provider. A state from an older BFF has no `stepUpProof`, and the
+dialog opens as before. Without such a marker the dialog reads nothing on mount. A
 `navigate` that throws unlocks the controls, takes the marker back and shows the failure. A marker with `resume` belongs to the
 asker that named it (`SecurityPanel`), one of another session or past its expiry is removed.
 
@@ -454,7 +461,9 @@ person's press when the browser wants one (the page loaded without it). The comp
 after a password. A refused completion (the provider refused, the flow lapsed after 5 minutes) shows the failure on the
 name step and begins nothing; a provider refusal reported by the state (read by the server for `initialState` or by
 the panel's first read) shows its own code, `kit.error.reauthentication_rejected` for
-`Authentication.ReauthenticationRejected`, and calls no completion.
+`Authentication.ReauthenticationRejected`, and calls no completion. While an enrollment is open, the panel's feedback line (failures,
+this refusal included, and the working status) sits at the end of that enrollment, beside its form; otherwise at the
+end of the panel (0.4.3).
 
 Give the panel and the mounted `StepUpDialog` the same `reauthenticationProviders`. A request with `resume` that the
 handler cannot serve (a dialog without that list facing a person with no password) is answered `undefined` without
