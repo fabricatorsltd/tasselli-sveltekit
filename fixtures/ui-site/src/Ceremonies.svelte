@@ -34,6 +34,9 @@
     {:else if scene === 'auth-identifier'}
       <AuthFlow passkeyByLogin onSignedIn={() => (result = 'signed-in')} />
       <output data-testid="result">{result}</output>
+    {:else if scene === 'auth-autofill'}
+      <AuthFlow passkeyAutofill onSignedIn={() => (result = 'signed-in')} />
+      <output data-testid="result">{result}</output>
     {:else if scene === 'confirm-email'}
       <EmailConfirmation onConfirmed={() => (result = 'confirmed')} />
       <output data-testid="result">{result}</output>

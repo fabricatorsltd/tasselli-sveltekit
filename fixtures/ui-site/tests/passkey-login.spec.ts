@@ -17,11 +17,12 @@ interface Synthetic {
   publicKey: KeyObject;
 }
 
-async function authenticator(target: Page, credentials: Array<{ resident: boolean }>): Promise<Synthetic[]> {
+// `present` is whether the person touches the authenticator at once; `touch()` does it later.
+async function authenticator(target: Page, credentials: Array<{ resident: boolean }>, present = true): Promise<Synthetic[] & { touch(): Promise<void> }> {
   const cdp = await target.context().newCDPSession(target);
   await cdp.send('WebAuthn.enable');
   const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
-    options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+    options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: present },
   });
   const made: Synthetic[] = [];
   for (const [index, { resident }] of credentials.entries()) {
@@ -40,7 +41,9 @@ async function authenticator(target: Page, credentials: Array<{ resident: boolea
     });
     made.push({ id: b64(id), resident, publicKey: createPublicKey(publicKey.export({ format: 'pem', type: 'spki' })) });
   }
-  return made;
+  return Object.assign(made, {
+    touch: async () => void (await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: true })),
+  });
 }
 
 // A product-like BFF: discoverable options from `/login/passkey`, and from `/login/passkey/identifier` options whose
@@ -89,6 +92,11 @@ function signInBff(target: Page, credentials: Synthetic[]) {
     'GET /state': () => ({ body: signedIn ? authenticated() : anonymous() }),
     'POST /login/passkey': () => ({ body: options('/login/passkey') }),
     'POST /login/passkey/complete': complete('/login/passkey'),
+    'POST /login/password': (body: { password?: string }) => {
+      if (body.password !== 'right') return { status: 401, body: { code: 'Authentication.InvalidCredentials', source: 'backend' } };
+      signedIn = true;
+      return { body: { state: authenticated(), value: { status: 'signedIn' } } };
+    },
     'POST /login/passkey/identifier': (body: { login?: string }) => ({ body: options('/login/passkey/identifier', body.login === 'ada' ? credentials : []) }),
     'POST /login/passkey/identifier/complete': complete('/login/passkey/identifier'),
   });
@@ -145,4 +153,61 @@ test('an empty allow-list for an unknown login offers no non-resident passkey, a
   await target.getByRole('button', { name: 'Sign in with a passkey' }).click();
   await expect(target.getByText('The passkey request was cancelled or timed out.')).toBeVisible({ timeout: 15_000 });
   expect(count(seen, '/login/passkey/identifier/complete')).toBe(0);
+});
+
+// The browser's autofill list is not part of the page, so a spec cannot open it: the virtual authenticator picks for
+// the person as soon as it may.
+test('a passkey offered in the autofill of the login field signs in with no button pressed', async ({ page: target }) => {
+  const [credential] = await authenticator(target, [{ resident: true }]);
+  const { seen: pending, verified } = signInBff(target, [credential!]);
+  const seen = await pending;
+  await target.goto(page('auth-autofill'));
+  await expect(target.getByTestId('result')).toHaveText('signed-in');
+  expect(verified).toEqual([{ path: '/login/passkey', credential: credential!.id }]);
+  expect(count(seen, '/login/passkey')).toBe(1);
+});
+
+test('the passkey button works while the autofill waits', async ({ page: target }) => {
+  const key = await authenticator(target, [{ resident: true }], false);
+  const { seen: pending, verified } = signInBff(target, key);
+  const seen = await pending;
+  await target.goto(page('auth-autofill'));
+  await expect(target.getByLabel('Username or email')).toHaveAttribute('autocomplete', 'username webauthn');
+  await expect.poll(() => count(seen, '/login/passkey')).toBe(1);
+  await target.waitForTimeout(500);
+
+  await target.getByRole('button', { name: 'Sign in with a passkey' }).click();
+  await expect.poll(() => count(seen, '/login/passkey')).toBe(2);
+  await key.touch();
+  await expect(target.getByTestId('result')).toHaveText('signed-in');
+  expect(verified).toEqual([{ path: '/login/passkey', credential: key[0]!.id }]);
+});
+
+test('a wrong password offers the passkeys again, and the right one signs in over the waiting request', async ({ page: target }) => {
+  const key = await authenticator(target, [{ resident: true }], false);
+  const { seen: pending, verified } = signInBff(target, key);
+  const seen = await pending;
+  await target.goto(page('auth-autofill'));
+  await expect.poll(() => count(seen, '/login/passkey')).toBe(1);
+
+  await target.getByLabel('Username or email').fill('ada');
+  await target.getByLabel('Password', { exact: true }).fill('wrong');
+  await target.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect.poll(() => count(seen, '/login/passkey')).toBe(2);
+
+  await target.getByLabel('Password', { exact: true }).fill('right');
+  await target.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(target.getByTestId('result')).toHaveText('signed-in');
+  expect(verified).toEqual([]);
+});
+
+test('no passkey request starts on load without passkeyAutofill', async ({ page: target }) => {
+  const [credential] = await authenticator(target, [{ resident: true }]);
+  const { seen: pending } = signInBff(target, [credential!]);
+  const seen = await pending;
+  await target.goto(page('auth-identifier'));
+  await expect.poll(() => count(seen, '/state')).toBe(1);
+  await target.waitForTimeout(500);
+  expect(count(seen, '/login/passkey')).toBe(0);
+  await expect(target.getByTestId('result')).toHaveText('none');
 });
