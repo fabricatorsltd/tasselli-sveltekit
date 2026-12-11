@@ -1133,7 +1133,7 @@ test('the table is restricted, extended and checked at construction', () => {
   assert.isTrue(full.routes.some((route) => route.method === 'POST' && route.path.test('/auth/oidc/callback/google') && route.redirect));
   assert.isTrue(full.routes.some((route) => route.method === 'DELETE' && route.path.test('/auth/identity/factors/f-1') && route.bodyless));
   assert.isFalse(full.routes.some((route) => route.path.test('/auth/identity/factors/a/b')));
-  assert.strictEqual(Object.keys(tasselliCeremonies).length, 33);
+  assert.strictEqual(Object.keys(tasselliCeremonies).length, 34);
 
   const bad: [string, () => unknown][] = [
     ['unknown Tasselli ceremony', () => ceremonyTable({ enable: ['/nope'] })],
@@ -1281,6 +1281,21 @@ test('a login provider is removed with a held proof in the header', async () => 
   });
   assert.strictEqual((await op('/login-providers/remove', { providerId: 'google' }, { method: 'DELETE' })).status, 200);
   assert.strictEqual(requests[0]!.headers.get('x-tasselli-step-up'), 'proof-lp');
+});
+
+test('renaming a factor sends its name in a PATCH, without the held proof', async () => {
+  const { op, withContext, requests, calls } = setup({ 'PATCH /auth/identity/factors/f-1': [new Response(null, { status: 204 })] });
+  await withContext((context) => {
+    signedIn(context);
+    context.stepUp = { token: 'proof-rn', expiresAt: Date.now() + 60_000, binding: (context.bindingId ??= 'binding-t') };
+  });
+  assert.strictEqual((await op('/factors/rename', { factorId: 'f-1', name: 'x'.repeat(81) })).body.code, 'Bff.InvalidInput');
+  assert.deepEqual(calls(), []);
+  assert.strictEqual((await op('/factors/rename', { factorId: 'f-1', name: 'Work phone' })).status, 200);
+  const sent = requests.find((request) => request.method === 'PATCH')!;
+  assert.isNull(sent.headers.get('x-tasselli-step-up'));
+  assert.deepEqual(await sent.clone().json(), { name: 'Work phone' });
+  assert.strictEqual(await withContext((context) => context.stepUp?.token), 'proof-rn');
 });
 
 test('a DELETE operation goes through the same admission', async () => {

@@ -384,9 +384,10 @@ app or a passkey, removing a factor, replacing the recovery codes, and ending se
 | Part | Reads or calls |
 | --- | --- |
 | Summary | `identity.factors` of the state: password, authenticator, passkey count, recovery codes. `mfa.setupRequired` and `degradedRecovery` show a note. |
-| List | `GET <apiBase>/factors`: `[{ id, name, method, createdAt }]`. A failure says so and offers to try again. |
+| List | `GET <apiBase>/factors`: `[{ id, name, method, createdAt, lastUsedAt }]` (`lastUsedAt` from Tasselli 0.34, shown when set). A failure says so and offers to try again. |
 | Authenticator app | `/factors/totp/enrollment` (`{ name }`; one-time `{ sharedSecret, provisioningUri, expiresAt }`), `/factors/totp/enrollment/complete` (`{ code }`). Offered when `mfa.allowedFactors` has `totp` and none is set up (Tasselli keeps one). |
 | Passkey | `/factors/passkeys/enrollment` (`{ publicKey, expiresAt }`), `/factors/passkeys/enrollment/complete` (`{ credential, name }`). Offered when allowed and the browser supports WebAuthn; otherwise a line says passkeys are not available here. |
+| Rename | `/factors/rename` (`{ factorId, name }`), offered with `renameFactors` (Tasselli 0.34). A valid session is enough. |
 | Remove | `DELETE`-method `/factors/remove` (`{ factorId }`), behind a confirmation. |
 | Recovery codes | `/factors/recovery-codes` (one-time `{ codes }`), behind a confirmation that warns when codes exist. Needs an authenticator or a passkey. Shown one per line, with a copy button and a download as a text file (0.4.0). |
 | Sessions | `GET <apiBase>/sessions` (Tasselli 0.30): the live sessions, this device first and marked, a staff session marked as support access without naming anyone; each row shows the device name (or `Web browser` or `App`), when it signed in and was last active, and the user agent, all as text, shortened to 60 and 90 characters. The device name is the client's own text and may read like a mark
@@ -523,17 +524,18 @@ its dialog has closed (the panel is inert while a modal is open).
 | `initialState` | none | The state the server read; the panel reads the current one and the list when it mounts. |
 | `qr` | the provider's | The QR renderer. |
 | `onSignedOut()` | none | Every session, this one included, was ended. |
-| `onChanged(state)` | none | A factor was added or removed, or codes were replaced; the state after it. |
+| `onChanged(state)` | none | A factor was added, renamed or removed, or codes were replaced; the state after it. |
 | `sessions` | `true` | Show the sessions section. |
 | `primaryProof` | `false` | Tasselli 0.32 and later: ask for the password before an enrollment begins on a Primary session, so the completion raises the session to MultiFactor (see above) (0.4.0). |
 | `reauthenticationProviders` | none | Tasselli 0.33, with `primaryProof`: the providers whose reauthentication the BFF serves, as given to `StepUpDialog`; a provider-only person proves the first factor there and the enrollment resumes on return (see above) (0.4.2). |
+| `renameFactors` | `false` | Tasselli 0.34: offer to rename a method. The product serves `/factors/rename` with its own `+server.ts`, as [each operation](ceremonies.md). |
 | `formatInstant` | the provider's | Formats the instants of the session list. |
 | `headingLevel` | `2` | Level of the section headings (2 to 5). |
 | `recoveryCodesFilename` | `recovery-codes.txt` (also for `''`) | Name of the text file the new recovery codes download as (0.4.0). |
 | `appName` | none | The product's name, on the first line of the recovery codes file (`kit.security.codes_file_app`); without it the line is `kit.security.codes_title` (0.4.0). |
 | `account` | none | The account as the person knows it (an email address, a user name), on the recovery codes file; without it the file has no account line (0.4.0). |
 | `empty` | none | Snippet that replaces the line shown when the list has no method. |
-| `factorRow(context)` | none | Snippet that replaces the name and details of one method: `{ factor, label, method, added }`. The remove button and its confirmation stay the Kit's. |
+| `factorRow(context)` | none | Snippet that replaces the name and details of one method: `{ factor, label, method, added, used }` (`used` is undefined when the host does not say when it was last used). The rename and remove buttons stay the Kit's. |
 | `actions(context)` | none | Snippet that replaces the buttons that start adding a method: `{ addTotp, addPasskey, busy }`; a start is `undefined` when that method cannot be added now, and does nothing while `busy`. |
 | `extra` | none | Snippet after the last section. |
 
@@ -741,6 +743,11 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.security.retry` | Try again | `SecurityPanel` |
 | `kit.security.none` | You have no second sign-in method yet. | `SecurityPanel` |
 | `kit.security.factor_meta` | {method}, added {date} | `SecurityPanel` |
+| `kit.security.factor_meta_used` | {method}, added {date}, last used {used} | `SecurityPanel` |
+| `kit.security.rename` | Rename | `SecurityPanel` |
+| `kit.security.rename_label` | Rename {name} | `SecurityPanel` |
+| `kit.security.rename_save` | Save | `SecurityPanel` |
+| `kit.security.renamed` | The method was renamed. | `SecurityPanel` |
 | `kit.security.remove` | Remove | `SecurityPanel` |
 | `kit.security.remove_label` | Remove {name} | `SecurityPanel` |
 | `kit.security.remove_title` | Remove {name}? | `SecurityPanel` |

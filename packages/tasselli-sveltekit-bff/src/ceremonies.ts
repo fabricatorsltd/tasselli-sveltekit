@@ -506,6 +506,13 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
     fields: { factorId: field.text(512, { pattern: segment }) },
     stepUp: 'proof',
   }),
+  '/factors/rename': entry({
+    kind: 'write',
+    access: 'session',
+    method: 'PATCH',
+    path: `${identity}/factors/{factorId}`,
+    fields: { factorId: field.text(512, { pattern: segment }), name: field.text(80) },
+  }),
   '/factors/recovery-codes': entry({
     kind: 'write',
     access: 'session',

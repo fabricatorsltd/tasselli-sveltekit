@@ -718,6 +718,56 @@ describe('SecurityPanel: removing a method', () => {
   });
 });
 
+describe('SecurityPanel: renaming a method', () => {
+  it('offers it only when the product asks', async () => {
+    mount({ state: withFactors(), factors: factorList });
+    await screen.findByText('Phone');
+    expect(screen.queryByRole('button', { name: 'Rename Phone' })).toBeNull();
+  });
+
+  it('sends the new name, reads the list again and says so', async () => {
+    const { client, user } = mount({ state: withFactors(), factors: factorList, handlers: { '/factors/rename': { state: null } }, panel: { renameFactors: true } });
+    await user.click(await screen.findByRole('button', { name: 'Rename Phone' }));
+    const field = screen.getByLabelText(/^Name/) as HTMLInputElement;
+    expect(field.value).toBe('Phone');
+    expect(document.activeElement).toBe(field);
+    await user.clear(field);
+    await user.keyboard('{Enter}');
+    expect(screen.getByText('Fill in this field.')).toBeTruthy();
+    expect(client.calls).toEqual([]);
+    await user.type(field, '  Work phone {Enter}');
+    await waitFor(() => expect(statusText()).toBe('The method was renamed.'));
+    expect(client.calls).toEqual([{ path: '/factors/rename', body: { factorId: 'f-1', name: 'Work phone' }, method: 'POST' }]);
+    expect(factorReads(client)).toHaveLength(2);
+    expect(screen.queryByLabelText(/^Name/)).toBeNull();
+  });
+
+  it('keeps the form and what was typed when the BFF refuses, and Cancel closes it', async () => {
+    const { user } = mount({ state: withFactors(), factors: factorList, handlers: { '/factors/rename': () => Promise.reject(refusal404) }, panel: { renameFactors: true } });
+    await user.click(await screen.findByRole('button', { name: 'Rename Phone' }));
+    await user.type(screen.getByLabelText(/^Name/), ' 2{Enter}');
+    await waitFor(() => expect(screen.getAllByRole('alert').some((element) => element.textContent !== '')).toBe(true));
+    expect((screen.getByLabelText(/^Name/) as HTMLInputElement).value).toBe('Phone 2');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByLabelText(/^Name/)).toBeNull();
+  });
+  const refusal404 = Object.assign(new Error('Bff.RequestRejected'), { code: 'Bff.RequestRejected', status: 404 });
+
+  it('isolates a name that could reorder the sentence around it', async () => {
+    const { user } = mount({ state: withFactors(), factors: [{ ...factorList[0], name: '\u202eenohp' }], panel: { renameFactors: true } });
+    expect(await screen.findByRole('button', { name: 'Rename \u2068\u202eenohp\u2069' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Remove \u2068\u202eenohp\u2069' }));
+    expect(within(screen.getByRole('alertdialog')).getByText('Remove \u2068\u202eenohp\u2069?')).toBeTruthy();
+  });
+
+  it('shows when a method was last used, where the host says it', async () => {
+    const list = [{ ...factorList[0], lastUsedAt: '2026-04-05T10:00:00Z' }, { ...factorList[1], lastUsedAt: null }];
+    mount({ state: withFactors(), factors: list });
+    expect(await screen.findByText(/last used .*2026/)).toBeTruthy();
+    expect(screen.getAllByText(/last used/)).toHaveLength(1);
+  });
+});
+
 describe('SecurityPanel: recovery codes', () => {
   it('needs a second factor first', async () => {
     mount();

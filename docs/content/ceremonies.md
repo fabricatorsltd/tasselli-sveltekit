@@ -218,6 +218,7 @@ The Kit's own components and presentation client read the default shape, so an o
 | `/factors/totp/enrollment/complete` | POST `.../complete` | `code` | value `{ signInAgainForMfa }` |
 | `/factors/passkeys/enrollment` | POST `factors/passkeys/enrollment` | none | proof at begin |
 | `/factors/passkeys/enrollment/complete` | POST `.../complete` | `credential`, `name` | value `{ signInAgainForMfa }` |
+| `/factors/rename` | PATCH `factors/{factorId}` (Tasselli 0.34) | `factorId`, `name` | no proof |
 | `/factors/remove` | DELETE `factors/{factorId}` | `factorId` | proof per request |
 | `/factors/recovery-codes` | POST `factors/recovery-codes` | none | proof per request; one-time value `{ codes }` |
 | `/login-providers/remove` | DELETE `login-providers/{providerId}` | `providerId` | proof per request |

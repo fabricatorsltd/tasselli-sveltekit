@@ -352,6 +352,8 @@ export interface SecurityFactor {
   name: string | null;
   method: string;
   createdAt: string;
+  /** When it last completed a sign-in or a step-up (Tasselli 0.34); null when never, or not since that version. */
+  lastUsedAt?: string | null;
 }
 
 /**
@@ -379,6 +381,8 @@ export interface SecurityFactorContext {
   method: string;
   /** When it was added, formatted in the browser. */
   added: string;
+  /** When it was last used, formatted in the browser; undefined when the host does not say (Tasselli 0.34). */
+  used?: string;
 }
 
 /** What the `actions` snippet of `SecurityPanel` is given: the ways to add a method the person can use now. */
@@ -400,7 +404,7 @@ export interface SecurityPanelProps {
   qr?: QrRenderer;
   /** Called after the person ended every session, this one included: the product leaves the signed-in area. */
   onSignedOut?: () => void;
-  /** Called with the fresh state after a factor was added or removed, or the recovery codes were replaced. */
+  /** Called with the fresh state after a factor was added, renamed or removed, or the recovery codes were replaced. */
   onChanged?: (state: CeremonyAuthState | undefined) => void;
   /**
    * Show the sessions section: the live sessions from `GET <apiBase>/sessions` (Tasselli 0.30), each with its own sign
@@ -421,6 +425,8 @@ export interface SecurityPanelProps {
    * proves the first factor there; the enrollment resumes when the page comes back. Default none.
    */
   reauthenticationProviders?: readonly string[];
+  /** Offer to rename a method of the list, through `/factors/rename` (Tasselli 0.34), which the product serves like the other operations. Default false. */
+  renameFactors?: boolean;
   /** Formats the instants of the session list. Default: the provider's `formatInstant`, else the browser's `Intl`. */
   formatInstant?: InstantFormatter;
   /** The level of the section headings, 2 to 5. Default 2. */

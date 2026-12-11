@@ -20,7 +20,7 @@
   // When the BFF refuses one with 409 `Bff.StepUpRequired`, the provider's step-up handler (a mounted `StepUpDialog`)
   // verifies the person and the write runs again once. Secrets the BFF delivers once (the authenticator key, the
   // recovery codes) live in this component only until the person is done with them.
-  let { client, initialState, qr, onSignedOut, onChanged, sessions = true, primaryProof = false, reauthenticationProviders = [], formatInstant, headingLevel = 2, recoveryCodesFilename, appName, account, empty, factorRow, actions, extra, class: className }: SecurityPanelProps = $props();
+  let { client, initialState, qr, onSignedOut, onChanged, sessions = true, primaryProof = false, reauthenticationProviders = [], renameFactors = false, formatInstant, headingLevel = 2, recoveryCodesFilename, appName, account, empty, factorRow, actions, extra, class: className }: SecurityPanelProps = $props();
 
   const ui = getUiContext();
   const id = $props.id();
@@ -53,6 +53,8 @@
     | { kind: 'passkey'; phase: 'ready' }
     | undefined
   >();
+  // The method being renamed, its new name and whether that was left empty.
+  let renaming = $state<{ id: string; name: string; missing: boolean } | undefined>();
   let codes = $state<string[] | undefined>();
   // When the codes arrived, for the header of their file.
   let codesAt = '';
@@ -532,6 +534,34 @@
     await changed();
   }
 
+  function startRename(factor: SecurityFactor) {
+    failure = undefined;
+    status = '';
+    renaming = { id: factor.id, name: factor.name ?? '', missing: false };
+    void focusAfter(() => panel?.querySelector<HTMLElement>('[data-kit-rename]') ?? undefined);
+  }
+
+  function endRename() {
+    renaming = undefined;
+    failure = undefined;
+    void focusAfter(() => listHeading);
+  }
+
+  async function renameFactor(event: SubmitEvent) {
+    event.preventDefault();
+    if (!renaming || pending) return;
+    const { id: factorId } = renaming;
+    const name = renaming.name.trim();
+    if (name === '') {
+      renaming.missing = true;
+      return;
+    }
+    if (!(await act(async () => void (await guarded(() => api!.operation('/factors/rename', { factorId, name })))))) return;
+    endRename();
+    await changed();
+    say(ui.t('kit.security.renamed'));
+  }
+
   async function generateCodes(): Promise<string[]> {
     const { value } = await api!.operation<{ codes?: unknown }>('/factors/recovery-codes');
     if (!Array.isArray(value?.codes) || !value.codes.every((item) => typeof item === 'string')) throw new TypeError('The recovery codes answer has no codes.');
@@ -602,10 +632,12 @@
     const chars = Array.from(value);
     return chars.length > max ? `${chars.slice(0, max - 3).join('')}...` : value;
   };
-  // A device name may carry bidi format characters (Tasselli refuses only control characters): inside a sentence (a
+  // A device or method name may carry bidi format characters (Tasselli refuses only control characters): inside a sentence (a
   // dialog title, an accessible name) it sits between FIRST STRONG ISOLATE and POP DIRECTORY ISOLATE, as `<bdi>` does
   // in the row, so it cannot reorder the words around it.
   const isolate = (text: string) => `${String.fromCodePoint(0x2068)}${text}${String.fromCodePoint(0x2069)}`;
+  // A method's name is isolated only where its characters could reorder the sentence, so other names stay as they are.
+  const isolateName = (name: string) => (/\p{Bidi_Control}|[\u0590-\u08ff\ufb1d-\ufefc]/u.test(name) ? isolate(name) : name);
   const sessionName = (entry: SecuritySession) =>
     clip(entry.loginInformation?.deviceName ?? ui.t(entry.profile === 'browser' ? 'kit.security.session_browser' : 'kit.security.session_app'), 60);
   const instantText = (instant: string) => {
@@ -661,17 +693,29 @@
           {@const label = factorName(factor)}
           {@const method = methodNames[factor.method] ?? factor.method}
           {@const added = dateText(factor.createdAt)}
+          {@const used = factor.lastUsedAt ? dateText(factor.lastUsedAt) : undefined}
           <li class="kit-security__factor">
             <div>
               {#if factorRow}
-                {@render factorRow({ factor, label, method, added })}
+                {@render factorRow({ factor, label, method, added, used })}
               {:else}
-                <strong>{label}</strong>
-                <span class="kit-security__meta">{ui.t('kit.security.factor_meta', { method, date: added })}</span>
+                <strong dir="auto">{label}</strong>
+                <span class="kit-security__meta">{used ? ui.t('kit.security.factor_meta_used', { method, date: added, used }) : ui.t('kit.security.factor_meta', { method, date: added })}</span>
               {/if}
             </div>
+            {#if renameFactors && renaming?.id === factor.id}
+              <form class="kit-security__form" onsubmit={renameFactor}>
+                <Field label={ui.t('kit.security.method_name')} name="{id}-rename" bind:value={renaming.name} maxlength={80} error={renaming.missing ? ui.t('kit.error.required') : undefined} oninput={() => renaming && (renaming.missing = false)} data-kit-rename />
+                <div class="kit-security__actions">
+                  <Button type="submit" tone="primary" aria-disabled={pending}>{ui.t('kit.security.rename_save')}</Button>
+                  <Button aria-disabled={pending} onclick={() => !pending && endRename()}>{ui.t('kit.security.cancel')}</Button>
+                </div>
+              </form>
+            {:else if renameFactors}
+              <Button small aria-disabled={busy} aria-label={ui.t('kit.security.rename_label', { name: isolateName(label) })} onclick={() => !busy && startRename(factor)}>{ui.t('kit.security.rename')}</Button>
+            {/if}
             <ConfirmDialog
-              title={ui.t('kit.security.remove_title', { name: label })}
+              title={ui.t('kit.security.remove_title', { name: isolateName(label) })}
               description={ui.t('kit.security.remove_text')}
               confirmLabel={ui.t('kit.security.remove')}
               tone="danger"
@@ -681,7 +725,7 @@
               returnFocus={() => listHeading}
             >
               {#snippet trigger(props)}
-                <Button small {...props} aria-label={ui.t('kit.security.remove_label', { name: label })}>{ui.t('kit.security.remove')}</Button>
+                <Button small {...props} aria-label={ui.t('kit.security.remove_label', { name: isolateName(label) })}>{ui.t('kit.security.remove')}</Button>
               {/snippet}
             </ConfirmDialog>
           </li>

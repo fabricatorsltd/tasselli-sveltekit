@@ -3,6 +3,18 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## Unreleased
+
+### @tasselli/sveltekit-ui
+
+- `SecurityPanel` takes `renameFactors` and shows when a method was last used, with Tasselli 0.34. A product that turns
+  it on serves `/factors/rename` too.
+- `SecurityPanel` isolates a method's name in its sentences, so bidirectional characters in it cannot reorder the text.
+
+### @tasselli/sveltekit-bff
+
+- `/factors/rename` renames a sign-in method, with Tasselli 0.34.
+
 ## 0.4.5 (2026-12-11)
 
 ### @tasselli/sveltekit-ui
