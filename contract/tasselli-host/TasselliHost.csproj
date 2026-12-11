@@ -58,5 +58,7 @@
     <PackageReference Include="Tasselli.Infrastructure" Version="$(TasselliVersion)" />
     <PackageReference Include="Tasselli.Kernel.AspNetCore" Version="$(TasselliVersion)" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />
+    <!-- Patched transitive dependency of the released Tasselli packages (CVE-2026-128145). -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
 </Project>
