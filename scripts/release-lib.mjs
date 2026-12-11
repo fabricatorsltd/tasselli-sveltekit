@@ -3,6 +3,7 @@
 import { mkdir, readdir, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, parse, relative, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 export const registry = 'https://registry.npmjs.org/';
 export const repositoryUrl = 'git+https://github.com/fabricatorsltd/tasselli-sveltekit.git';
@@ -36,6 +37,20 @@ function below(version, other) {
   const [a, b] = [version, other].map((text) => text.split('-')[0].split('.').map(Number));
   for (let index = 0; index < 3; index++) if (a[index] !== b[index]) return a[index] < b[index];
   return false;
+}
+
+// Runs `publish`, which resolves to npm's exit status and stderr. npm records the provenance in the public Sigstore
+// log before it uploads the package, and that log sometimes answers 500: nothing is published then, so only that
+// failure is tried again, after each of the delays (seconds).
+export async function publishWithRetry(publish, { delays = [30, 60, 120, 240], wait = (seconds) => sleep(seconds * 1000), log = console.log } = {}) {
+  for (let attempt = 0; ; attempt++) {
+    const { status, stderr } = await publish();
+    if (status === 0) return;
+    const transient = /\bcode TLOG_CREATE_ENTRY_ERROR\b/.test(stderr) && /\(5\d\d\)/.test(stderr);
+    if (!transient || attempt === delays.length) throw new Error(`npm publish failed (exit ${status}) after ${attempt + 1} attempt(s)`);
+    log(`the Sigstore transparency log failed; trying again in ${delays[attempt]} s`);
+    await wait(delays[attempt]);
+  }
 }
 
 // Returns the version a release tag names, or throws when the tag is not `v<semver>`.

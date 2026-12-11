@@ -6,12 +6,13 @@
 // 11.5.1 or later.
 //
 //   node scripts/release-publish.mjs --tag v<version> --dir <artifact directory> [--dry-run]
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { readFile, readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { checkManifests, distTag, publishOrder, registry, registryState, tagVersion } from './release-lib.mjs';
+import { checkManifests, distTag, publishOrder, publishWithRetry, registry, registryState, tagVersion } from './release-lib.mjs';
 
 const atLeast = (actual, minimum) => {
   const [a, b] = [actual, minimum].map((text) => text.split('-')[0].split('.').map(Number));
@@ -61,8 +62,21 @@ for (const { manifest, path, integrity } of order) {
     continue;
   }
   const dryRun = values['dry-run'] ? ['--dry-run'] : [];
-  execFileSync('npm', ['publish', path, ...dryRun, '--tag', tag, '--access', 'public', '--registry', registry], { stdio: 'inherit' });
+  const args = ['publish', path, ...dryRun, '--tag', tag, '--access', 'public', '--registry', registry];
+  await publishWithRetry(() => npm(args)).catch((error) => fail(`${manifest.name}@${version}: ${error.message}`));
   console.log(`${manifest.name}@${version}: ${dryRun.length ? 'dry run passed' : 'published'}`);
+}
+
+// Runs npm with its output shown, and returns its exit status and stderr.
+async function npm(args) {
+  const child = spawn('npm', args, { stdio: ['inherit', 'inherit', 'pipe'] });
+  let stderr = '';
+  child.stderr.setEncoding('utf8').on('data', (text) => {
+    stderr += text;
+    process.stderr.write(text);
+  });
+  const [status] = await once(child, 'close');
+  return { status, stderr };
 }
 
 function fail(message) {

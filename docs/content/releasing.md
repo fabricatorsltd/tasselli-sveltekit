@@ -50,7 +50,10 @@ A push of the tag `v<version>`, or a manual run on that tag, starts three jobs:
    release finishes it; one with other bytes stops the run. A set of tarballs other than the five packages is refused
    before anything is published.
 
-npm generates provenance for eligible trusted publishes from a public repository.
+npm generates provenance for eligible trusted publishes from a public repository. It records it in the public Sigstore
+log before the upload, and that log sometimes answers 500 (`TLOG_CREATE_ENTRY_ERROR`). The publish script then tries
+again, up to four times with growing waits, and stops on any other error. If it still fails, rerun the failed
+job: a rerun waits for a reviewer again.
 
 What npm shows comes from each package: its `README.md` is the package page, so it links only to pages anyone can open,
 and `homepage` names https://tassel.li/. `repository` identifies the GitHub repository used by the trusted publisher,

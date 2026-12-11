@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { delimiter, join, parse, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { checkManifests, expectedPackages, prepareOutput } from './release-lib.mjs';
+import { checkManifests, expectedPackages, prepareOutput, publishWithRetry } from './release-lib.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const manifests = await Promise.all(
@@ -108,6 +108,38 @@ describe('release-publish', () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('npm 10.9.2 is older than 11.5.1');
     expect(result.stdout).not.toContain('publishing');
+  });
+});
+
+describe('publishWithRetry', () => {
+  const tlog = { status: 1, stderr: 'npm error code TLOG_CREATE_ENTRY_ERROR\nnpm error error creating tlog entry - (500) unexpected result from transparency log\n' };
+  // Answers each result in turn, the last one for good, and records the waits.
+  const run = async (...results) => {
+    const waits = [];
+    let calls = 0;
+    const publish = async () => results[Math.min(calls++, results.length - 1)];
+    const error = await publishWithRetry(publish, { wait: async (seconds) => void waits.push(seconds), log: () => {} }).catch((failure) => failure);
+    return { calls, waits, error };
+  };
+
+  it('tries again when the Sigstore log answers 500', async () => {
+    expect(await run(tlog, tlog, { status: 0, stderr: '' })).toEqual({ calls: 3, waits: [30, 60], error: undefined });
+  });
+
+  it('gives up after the last delay', async () => {
+    const { calls, waits, error } = await run(tlog);
+    expect({ calls, waits }).toEqual({ calls: 5, waits: [30, 60, 120, 240] });
+    expect(error.message).toContain('after 5 attempt(s)');
+  });
+
+  it.each([
+    { status: 1, stderr: 'npm error code E403\nnpm error 403 Forbidden\n' },
+    { status: 1, stderr: 'npm error code TLOG_CREATE_ENTRY_ERROR\nnpm error error creating tlog entry - (400) bad request\n' },
+    { status: null, stderr: '' },
+  ])('does not try again on another failure: $stderr', async (failure) => {
+    const { calls, error } = await run(failure);
+    expect(calls).toBe(1);
+    expect(error).toBeInstanceOf(Error);
   });
 });
 
