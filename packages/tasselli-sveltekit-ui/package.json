@@ -1,6 +1,6 @@
 {
   "name": "@tasselli/sveltekit-ui",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "description": "Customizable Svelte 5 primitives and ceremony screens for SvelteKit products on Tasselli: dialog, confirmation, field, table, toast, select, notice, step-up, sign-in, email confirmation by link or code, password link, security and accessibility panels, and the notification bell, inbox and settings.",
   "license": "MPL-2.0",
   "homepage": "https://tassel.li/",
@@ -226,7 +226,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json"
   },
   "peerDependencies": {
-    "@tasselli/sveltekit-presentation": "0.4.4",
+    "@tasselli/sveltekit-presentation": "0.4.5",
     "svelte": "^5.57.3"
   },
   "peerDependenciesMeta": {

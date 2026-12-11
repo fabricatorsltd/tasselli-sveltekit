@@ -8,7 +8,7 @@ ceremony screens (step-up, sign-in, security and accessibility panels) have [the
 `ConfirmDialog` has the hook the step-up dialog plugs into.
 
 ```sh
-npm install --save-exact @tasselli/sveltekit-ui@0.4.4
+npm install --save-exact @tasselli/sveltekit-ui@0.4.5
 ```
 
 Peer dependencies: `svelte` ^5.57.3, and optionally `@tasselli/sveltekit-presentation` (only the accessibility
@@ -466,7 +466,7 @@ reports first). `passkeyFailureKey` maps both to `kit.passkey.cancelled`, so the
 `runPasskeyCeremony(call, timeoutMs, signal)` is the same guard for another WebAuthn call. `verifyWithPasskey(client,
 { signal })` passes the signal through.
 
-`getPasskey(options, { conditional: true, signal })` shows no prompt: the browser offers the passkeys in the autofill of
+From 0.4.5, `getPasskey(options, { conditional: true, signal })` shows no prompt: the browser offers the passkeys in the autofill of
 a field with `autocomplete="username webauthn"`, and the call waits, without a time limit unless `timeoutMs` sets one.
 Ask `supportsPasskeyAutofill()` first, and abort it before another passkey request or another way of signing in.
 

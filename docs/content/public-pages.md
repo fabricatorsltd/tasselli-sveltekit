@@ -7,7 +7,7 @@ private. Package: `@tasselli/sveltekit-seo`; the policy itself is in [indexing](
 tests in [SEO checks](seo-checks.md).
 
 ```sh
-npm install --save-exact @tasselli/sveltekit-seo@0.4.4 @tasselli/sveltekit-bff@0.4.4
+npm install --save-exact @tasselli/sveltekit-seo@0.4.5 @tasselli/sveltekit-bff@0.4.5
 npm install --save-exact web-vitals   # only with the field metrics reporter
 ```
 
