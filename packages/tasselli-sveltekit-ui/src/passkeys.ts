@@ -8,6 +8,16 @@ export function supportsPasskeys(): boolean {
   return typeof window !== 'undefined' && window.isSecureContext === true && typeof window.PublicKeyCredential === 'function' && !!navigator.credentials;
 }
 
+/** True in a browser that can offer passkeys in a field's autofill (`getPasskey` with `conditional`). */
+export async function supportsPasskeyAutofill(): Promise<boolean> {
+  if (!supportsPasskeys()) return false;
+  try {
+    return (await window.PublicKeyCredential.isConditionalMediationAvailable?.()) === true;
+  } catch {
+    return false;
+  }
+}
+
 type Json = Record<string, unknown>;
 
 function object(value: unknown, what: string): Json {
@@ -104,11 +114,23 @@ export interface PasskeyCallOptions {
   timeoutMs?: number;
 }
 
+/** A `getPasskey` call. */
+export interface GetPasskeyOptions extends PasskeyCallOptions {
+  /**
+   * Conditional mediation: no prompt, the browser offers the passkeys in the autofill of a field with
+   * `autocomplete="username webauthn"`, and the call waits for the person to pick one. It needs
+   * `supportsPasskeyAutofill()` and discoverable options, and has no time limit unless `timeoutMs` sets one. A browser
+   * runs one passkey request at a time: abort this one with `signal` before another, or when the person signs in
+   * another way.
+   */
+  conditional?: boolean;
+}
+
 const interrupted = (name: 'TimeoutError' | 'AbortError') => new DOMException('The passkey request was interrupted.', name);
 
 /**
  * Runs a WebAuthn call with an abort signal that fires on the time limit (`TimeoutError`) or on the caller's signal
- * (`AbortError`). The promise settles then even when the browser never answers the abort, as a password manager that
+ * (`AbortError`); an infinite limit never fires. The promise settles then even when the browser never answers the abort, as a password manager that
  * hides its prompt can leave it; the timer and the listener are always released.
  */
 export function runPasskeyCeremony<T>(call: (signal: AbortSignal) => Promise<T>, timeoutMs: number, external?: AbortSignal): Promise<T> {
@@ -119,7 +141,7 @@ export function runPasskeyCeremony<T>(call: (signal: AbortSignal) => Promise<T>,
       controller.abort(interrupted(name));
       reject(interrupted(name));
     };
-    const timer = setTimeout(() => stop('TimeoutError'), timeoutMs);
+    const timer = Number.isFinite(timeoutMs) ? setTimeout(() => stop('TimeoutError'), timeoutMs) : undefined;
     const onAbort = () => stop('AbortError');
     if (external?.aborted) onAbort();
     else external?.addEventListener('abort', onAbort, { once: true });
@@ -139,10 +161,13 @@ export function runPasskeyCeremony<T>(call: (signal: AbortSignal) => Promise<T>,
 }
 
 /** Asks the browser for a passkey assertion for the request options the BFF sent; ends on `signal` or the time limit. */
-export async function getPasskey(options: unknown, call: PasskeyCallOptions = {}): Promise<Json> {
+export async function getPasskey(options: unknown, call: GetPasskeyOptions = {}): Promise<Json> {
   assertSupported();
   const publicKey = decodeRequestOptions(options);
-  return serializeCredential(await runPasskeyCeremony((signal) => navigator.credentials.get({ publicKey, signal }), call.timeoutMs ?? passkeyTimeoutMs(options), call.signal));
+  const { conditional, timeoutMs = conditional ? Infinity : passkeyTimeoutMs(options) } = call;
+  return serializeCredential(
+    await runPasskeyCeremony((signal) => navigator.credentials.get({ publicKey, signal, ...(conditional ? { mediation: 'conditional' as const } : {}) }), timeoutMs, call.signal),
+  );
 }
 
 /** Asks the browser to create a passkey from the creation options the BFF sent; ends on `signal` or the time limit. */

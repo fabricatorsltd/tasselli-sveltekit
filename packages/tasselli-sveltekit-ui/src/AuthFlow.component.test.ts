@@ -313,6 +313,161 @@ describe('AuthFlow: the second factor', () => {
   });
 });
 
+describe('AuthFlow: passkeys in autofill', () => {
+  const begun = (expiresAt = 'x') => ({ state: null, value: { publicKey: { challenge: 'AQ' }, expiresAt } });
+  type Request = { mediation?: string; signal: AbortSignal };
+  // A browser that offers passkeys in autofill: every request waits until `pick` answers the latest one.
+  function stubAutofill(available = true) {
+    const requests: Request[] = [];
+    let answer: (credential: unknown) => void = () => {};
+    stubPasskeys(((input: Request) => {
+      requests.push(input);
+      return new Promise((resolve) => (answer = resolve));
+    }) as never);
+    (window.PublicKeyCredential as unknown as Record<string, unknown>).isConditionalMediationAvailable = async () => available;
+    return { requests, pick: () => answer({ toJSON: () => ({ id: 'cred' }) }) };
+  }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+  afterEach(() => vi.useRealTimers());
+
+  it('is off by default', async () => {
+    const browser = stubAutofill();
+    const client = fakeClient({ '/login/passkey': begun() });
+    mount(client);
+    await settle();
+    expect(client.calls).toEqual([]);
+    expect(browser.requests).toEqual([]);
+    expect(screen.getByLabelText('Username or email').getAttribute('autocomplete')).toBe('username');
+  });
+
+  it('begins nothing where the browser cannot do it', async () => {
+    stubAutofill(false);
+    const client = fakeClient({ '/login/passkey': begun() });
+    mount(client, { passkeyAutofill: true });
+    await settle();
+    expect(client.calls).toEqual([]);
+  });
+
+  it('signs in with the passkey the person picks, with the form usable until then', async () => {
+    const browser = stubAutofill();
+    const client = fakeClient({ '/login/passkey': begun(), '/login/passkey/complete': signedIn });
+    const onSignedIn = vi.fn();
+    mount(client, { passkeyAutofill: true, onSignedIn });
+    await waitFor(() => expect(browser.requests).toHaveLength(1));
+    expect(browser.requests[0]!.mediation).toBe('conditional');
+    expect(screen.getByLabelText('Username or email').getAttribute('autocomplete')).toBe('username webauthn');
+    expect(screen.getByRole('button', { name: 'Sign in' }).getAttribute('aria-disabled')).not.toBe('true');
+    browser.pick();
+    await waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1));
+    expect(client.calls.map((call) => call.path)).toEqual(['/login/passkey', '/login/passkey/complete']);
+    await settle();
+    expect(client.count('/login/passkey')).toBe(1);
+  });
+
+  it('ends the request when the password is sent, and starts again after a refusal', async () => {
+    const browser = stubAutofill();
+    const client = fakeClient({ '/login/passkey': begun(), '/login/password': () => Promise.reject(failure('Authentication.InvalidCredentials')) });
+    const user = mount(client, { passkeyAutofill: true });
+    await waitFor(() => expect(browser.requests).toHaveLength(1));
+    await user.type(screen.getByLabelText('Username or email'), 'ada');
+    await user.type(screen.getByLabelText('Password'), 'wrong{Enter}');
+    await waitFor(() => expect(browser.requests).toHaveLength(2));
+    expect(browser.requests[0]!.signal.aborted).toBe(true);
+    expect(browser.requests[1]!.signal.aborted).toBe(false);
+    expect(alertText()).not.toBe('');
+  });
+
+  it('ends the request before the passkey button asks for one', async () => {
+    const browser = stubAutofill();
+    const client = fakeClient({ '/login/passkey': begun(), '/login/passkey/complete': signedIn });
+    const user = mount(client, { passkeyAutofill: true });
+    await waitFor(() => expect(browser.requests).toHaveLength(1));
+    await user.click(screen.getByRole('button', { name: 'Sign in with a passkey' }));
+    await waitFor(() => expect(browser.requests).toHaveLength(2));
+    expect(browser.requests[0]!.signal.aborted).toBe(true);
+    expect(browser.requests[1]!.mediation).toBeUndefined();
+    browser.pick();
+    await waitFor(() => expect(client.count('/login/passkey/complete')).toBe(1));
+  });
+
+  it('ends the request on another screen and starts again on the way back', async () => {
+    const browser = stubAutofill();
+    const user = mount(fakeClient({ '/login/passkey': begun() }), { passkeyAutofill: true });
+    await waitFor(() => expect(browser.requests).toHaveLength(1));
+    await user.click(screen.getByRole('button', { name: 'Forgot your password?' }));
+    await waitFor(() => expect(browser.requests[0]!.signal.aborted).toBe(true));
+    await settle();
+    expect(browser.requests).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Back to sign in' }));
+    await waitFor(() => expect(browser.requests).toHaveLength(2));
+  });
+
+  it('stays silent and does not insist when the begin or the browser fails', async () => {
+    stubPasskeys(async () => Promise.reject(new DOMException('no', 'NotAllowedError')));
+    (window.PublicKeyCredential as unknown as Record<string, unknown>).isConditionalMediationAvailable = async () => true;
+    const client = fakeClient({ '/login/passkey': begun() });
+    mount(client, { passkeyAutofill: true });
+    await waitFor(() => expect(client.count('/login/passkey')).toBe(1));
+    await settle();
+    expect(client.count('/login/passkey')).toBe(1);
+    expect(alertText()).toBe('');
+  });
+
+  it('repeats a begin whose earlier send, under the same request id, got no answer', async () => {
+    const browser = stubAutofill();
+    const unknown = () => Promise.reject(failure('Bff.OutcomeUnknown', { status: 409 }));
+    const client = fakeClient({ '/login/passkey': (_body: unknown, attempt: number) => (attempt === 1 ? Promise.reject(failure('Bff.NetworkFailure', { status: 503 })) : attempt === 2 ? unknown() : Promise.resolve(begun())), '/login/passkey/complete': signedIn });
+    const user = mount(client, { passkeyAutofill: true });
+    await waitFor(() => expect(client.count('/login/passkey')).toBe(1));
+    await user.click(screen.getByRole('button', { name: 'Sign in with a passkey' }));
+    await waitFor(() => expect(browser.requests).toHaveLength(1));
+    expect(alertText()).toBe('');
+    browser.pick();
+    await waitFor(() => expect(client.count('/login/passkey/complete')).toBe(1));
+  });
+
+  it('starts again when the page comes back from the back/forward cache', async () => {
+    const browser = stubAutofill();
+    mount(fakeClient({ '/login/passkey': begun() }), { passkeyAutofill: true });
+    await waitFor(() => expect(browser.requests).toHaveLength(1));
+    window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+    await waitFor(() => expect(browser.requests).toHaveLength(2));
+    expect(browser.requests[0]!.signal.aborted).toBe(true);
+  });
+
+  it('begins nothing in a background tab until it is shown', async () => {
+    const browser = stubAutofill();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    const client = fakeClient({ '/login/passkey': begun() });
+    mount(client, { passkeyAutofill: true });
+    await settle();
+    expect(client.calls).toEqual([]);
+    visibility.mockRestore();
+    document.dispatchEvent(new Event('visibilitychange'));
+    await waitFor(() => expect(browser.requests).toHaveLength(1));
+  });
+
+  it('begins again when the challenge expires, in a visible page only', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const browser = stubAutofill();
+    const client = fakeClient({ '/login/passkey': () => Promise.resolve(begun(new Date(Date.now() + 120_000).toISOString())) });
+    mount(client, { passkeyAutofill: true });
+    await waitFor(() => expect(browser.requests).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(110_000);
+    expect(browser.requests).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await waitFor(() => expect(browser.requests).toHaveLength(2));
+    expect(browser.requests[0]!.signal.aborted).toBe(true);
+
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await vi.advanceTimersByTimeAsync(400_000);
+    expect(browser.requests).toHaveLength(2);
+    visibility.mockRestore();
+    document.dispatchEvent(new Event('visibilitychange'));
+    await waitFor(() => expect(browser.requests).toHaveLength(3));
+  });
+});
+
 describe('AuthFlow: passkey login', () => {
   it('shows the button only where WebAuthn works', () => {
     mount(fakeClient());

@@ -449,7 +449,7 @@ Types are exported from each component's module:
 | `/confirm` | Workers-safe | `activation`, `isSkipKey`, `phraseMatches`, `runAction`, `isStepUpRequired` |
 | `/focus` | Workers-safe | `tabbables`, `wrapTab`, `restoreFocus` |
 | `/ceremony` | Workers-safe | `CeremonyClient`, `CeremonyAuthState`, `ceremonyErrorMessage`, `isExpiredFlow`; see [the ceremony screens](ceremonies-ui.md) |
-| `/passkeys` | Workers-safe | `supportsPasskeys`, `getPasskey`, `createPasskey`, the option and credential codecs, `passkeyFailureKey`, `runPasskeyCeremony`, `passkeyTimeoutMs`, `isActivationFailure`, `createPasskeyEnrollment`; see [passkey ceremonies](#passkey-ceremonies) |
+| `/passkeys` | Workers-safe | `supportsPasskeys`, `supportsPasskeyAutofill`, `getPasskey`, `createPasskey`, the option and credential codecs, `passkeyFailureKey`, `runPasskeyCeremony`, `passkeyTimeoutMs`, `isActivationFailure`, `createPasskeyEnrollment`; see [passkey ceremonies](#passkey-ceremonies) |
 | `/stepup` | Workers-safe | `stepUpMethods`, `verifyWithPassword`, `beginTotp`, `completeTotp`, `verifyWithPasskey` |
 | `/link` | Workers-safe | `captureLinkToken`, `takeLinkToken`; see [confirm an email address](email-confirmation.md) |
 | `/preferences` | Workers-safe | `AccessibilityEditor`: the account, device and conflict logic behind `AccessibilityPanel` |
@@ -465,6 +465,10 @@ to `passkeyTimeoutMs(options)` (the options' `timeout`, else 2 minutes, plus 5 s
 reports first). `passkeyFailureKey` maps both to `kit.passkey.cancelled`, so the screen gives its controls back.
 `runPasskeyCeremony(call, timeoutMs, signal)` is the same guard for another WebAuthn call. `verifyWithPasskey(client,
 { signal })` passes the signal through.
+
+`getPasskey(options, { conditional: true, signal })` shows no prompt: the browser offers the passkeys in the autofill of
+a field with `autocomplete="username webauthn"`, and the call waits, without a time limit unless `timeoutMs` sets one.
+Ask `supportsPasskeyAutofill()` first, and abort it before another passkey request or another way of signing in.
 
 `createPasskeyEnrollment({ begin, complete, create?, hint?, fail?, now? })` is the enrollment controller:
 

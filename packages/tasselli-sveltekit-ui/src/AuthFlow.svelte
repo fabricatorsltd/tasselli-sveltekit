@@ -1,9 +1,9 @@
 <script lang="ts">
   import './theme.css';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { getUiContext } from './context.js';
   import { ceremonyErrorMessage, errorCode, isExpiredFlow, traceOf, type CeremonyAnswer, type CeremonyAuthState } from './ceremony.js';
-  import { getPasskey, isPasskeyFailure, passkeyFailureKey, supportsPasskeys } from './passkeys.js';
+  import { getPasskey, isPasskeyFailure, passkeyFailureKey, supportsPasskeyAutofill, supportsPasskeys } from './passkeys.js';
   import Button from './Button.svelte';
   import Choice from './Choice.svelte';
   import Feedback from './Feedback.svelte';
@@ -24,6 +24,7 @@
     providerPath = (provider: string) => `/oidc/${provider}/begin`,
     passkeys = true,
     passkeyByLogin = false,
+    passkeyAutofill = false,
     emailLink = true,
     passwordReset = true,
     headingLevel = 1,
@@ -45,6 +46,10 @@
   const current = $derived(read ?? initialState);
   let mounted = $state(false);
   let passkeysOk = $state(false);
+  // The browser offers passkeys in autofill, and the state read is over: the passkey request of the login field may start.
+  let autofillReady = $state(false);
+  // Counts the returns from the back/forward cache, which can end a waiting passkey request without a word.
+  let restored = $state(0);
   let pending = $state(false);
   let failure = $state<{ error: unknown } | undefined>();
   let status = $state('');
@@ -83,6 +88,7 @@
     'reset-complete': ui.t('kit.auth.title_reset_complete'),
     'oidc-return': ui.t('kit.auth.title_oidc_return'),
   });
+  const autofilling = $derived(passkeyAutofill && passkeys && autofillReady && api !== undefined && screen === 'login' && !signedIn && !locked);
   const title = $derived(titles[screen]);
   const labels = $derived<Record<string, string>>({ totp: ui.t('kit.auth.method_totp'), passkey: ui.t('kit.auth.method_passkey'), recovery: ui.t('kit.auth.method_recovery') });
   const errorText = $derived.by(() => {
@@ -107,6 +113,7 @@
         // The login still works; the failure of a step will say what is wrong.
       }
       if (mode === 'oidc-return') await finishProvider();
+      autofillReady = await supportsPasskeyAutofill();
     })();
   });
 
@@ -178,9 +185,87 @@
     if (answer.state?.status === 'authenticated') onSignedIn?.(answer.state);
   }
 
+  // The passkeys in the login field's autofill: one waiting request, ended by any step the person takes (it locks the
+  // screen) and started again when the step fails.
+  let autofill: AbortController | undefined;
+  $effect(() => {
+    void restored;
+    if (!autofilling) return;
+    const controller = new AbortController();
+    autofill = controller;
+    untrack(() => void offerPasskeys(controller.signal));
+    return () => controller.abort();
+  });
+
+  // The button and the autofill send the same begin, so the client gives them one request id: after one of them got no
+  // answer, the BFF answers the next `Bff.OutcomeUnknown` once. A begin is safe to repeat, with the new id that brings.
+  async function beginPasskey(path: string, body: unknown, signal?: AbortSignal) {
+    const send = async () => (await api!.operation<{ publicKey: unknown; expiresAt?: string }>(path, body, { signal })).value;
+    try {
+      return await send();
+    } catch (error) {
+      if (errorCode(error) !== 'Bff.OutcomeUnknown') throw error;
+      return await send();
+    }
+  }
+
+  // A failure is silent and ends the offer: nothing was asked of the person, and the passkey button still works.
+  async function offerPasskeys(signal: AbortSignal) {
+    try {
+      while (!signal.aborted) {
+        // The browser holds one challenge for all its tabs: a tab in the background does not take it.
+        await shown(signal);
+        if (signal.aborted) return;
+        const value = await beginPasskey('/login/passkey', {}, signal);
+        const credential = await pickedPasskey(value, signal);
+        if (signal.aborted) return;
+        if (credential) return await run(async () => applied(await api!.operation('/login/passkey/complete', { credential })));
+      }
+    } catch {
+      // Aborted, or not available.
+    }
+  }
+
+  // The passkey the person picks, or undefined once the challenge is about to expire.
+  async function pickedPasskey(begun: { publicKey: unknown; expiresAt?: string } | undefined, signal: AbortSignal) {
+    const left = Date.parse(begun?.expiresAt ?? '') - Date.now() - 5_000;
+    const renew = new AbortController();
+    // At least half a minute, so a wrong device clock cannot turn the renewal into a stream of requests.
+    const timer = Number.isNaN(left) ? undefined : setTimeout(() => renew.abort(), Math.min(Math.max(left, 30_000), 600_000));
+    const stop = () => renew.abort();
+    signal.addEventListener('abort', stop, { once: true });
+    if (signal.aborted) stop();
+    try {
+      return await getPasskey(begun?.publicKey, { conditional: true, signal: renew.signal });
+    } catch (error) {
+      if (!renew.signal.aborted) throw error;
+      return undefined;
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
+    }
+  }
+
+  // Waits until the page is visible: a tab left in the background does not keep renewing its challenge.
+  function shown(signal: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+      const check = () => {
+        if (document.visibilityState !== 'visible' && !signal.aborted) return;
+        document.removeEventListener('visibilitychange', check);
+        signal.removeEventListener('abort', check);
+        resolve();
+      };
+      document.addEventListener('visibilitychange', check);
+      signal.addEventListener('abort', check);
+      check();
+    });
+  }
+
   async function run(work: () => Promise<void>, { checkFlow = false, fields = [] as readonly string[] } = {}) {
     if (pending || !api) return;
     pending = true;
+    // Now, not when the effect notices: the browser refuses a second passkey request while one waits.
+    autofill?.abort();
     failure = undefined;
     blamed = [];
     status = '';
@@ -236,7 +321,7 @@
     const path = named ? '/login/passkey/identifier' : '/login/passkey';
     await run(
       async () => {
-        const { value } = await api!.operation<{ publicKey: unknown }>(path, named ? { login: named } : {});
+        const value = await beginPasskey(path, named ? { login: named } : {});
         const credential = await getPasskey(value?.publicKey);
         applied(await api!.operation(`${path}/complete`, { credential }));
       },
@@ -393,7 +478,7 @@
 {#snippet newPasswordReveal()}{@render passwordSuffix?.(reveal('newPassword'))}{/snippet}
 
 <!-- A page restored from the back/forward cache comes back with its controls locked: the leave did not happen. -->
-<svelte:window onpageshow={(event) => event.persisted && (leaving = false)} />
+<svelte:window onpageshow={(event) => event.persisted && ((leaving = false), (restored += 1))} />
 
 <div class={['kit-auth', className]} aria-busy={pending}>
   {#if header}{@render header(context)}{/if}
@@ -434,7 +519,7 @@
     {/if}
   {:else if screen === 'login'}
     <form class="kit-auth__form" onsubmit={signIn}>
-      <Field label={ui.t('kit.auth.login')} name="{id}-login" bind:value={login} autocomplete="username" maxlength={254} error={required('login')} aria-describedby={cause('login')} oninput={() => edited('login')} />
+      <Field label={ui.t('kit.auth.login')} name="{id}-login" bind:value={login} autocomplete={passkeyAutofill ? 'username webauthn' : 'username'} maxlength={254} error={required('login')} aria-describedby={cause('login')} oninput={() => edited('login')} />
       <Field label={ui.t('kit.auth.password')} name="{id}-password" type={passwordType('password')} bind:value={password} autocomplete="current-password" error={required('password')} aria-describedby={cause('password')} oninput={() => edited('password')} suffix={passwordSuffix ? passwordReveal : undefined} />
       <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.auth.submit_login')}</Button>
     </form>

@@ -3,6 +3,15 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## Unreleased
+
+### @tasselli/sveltekit-ui
+
+- `AuthFlow` takes `passkeyAutofill`, off by default: the browser offers the person's passkeys in the autofill of the
+  login field. Each sign-in page that loads then begins a passkey login on the backend.
+- `getPasskey` takes `conditional` for a product's own sign-in screen, and `supportsPasskeyAutofill()` says whether the
+  browser can do it.
+
 ## 0.4.4 (2026-12-11)
 
 ### @tasselli/sveltekit-bff

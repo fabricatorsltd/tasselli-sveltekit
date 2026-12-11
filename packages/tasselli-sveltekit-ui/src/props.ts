@@ -237,6 +237,11 @@ export interface AuthFlowProps {
    * signs in; with the field empty it signs in with a discoverable passkey as before. Default false.
    */
   passkeyByLogin?: boolean;
+  /**
+   * Offer the person's passkeys in the autofill of the login field, where the browser can. Every sign-in page that
+   * loads then begins a passkey login on the backend, and again when its challenge expires. Default false.
+   */
+  passkeyAutofill?: boolean;
   /** Offer the email link. Default true. */
   emailLink?: boolean;
   /** Offer the password reset. Default true. */

@@ -1,6 +1,6 @@
 // Runs in Node and in workerd: the WebAuthn codecs and the failure mapping, with a stand-in for the browser.
 import { afterEach, assert, test } from 'vitest';
-import { createPasskey, createPasskeyEnrollment, decodeCreationOptions, decodeRequestOptions, fromBase64Url, getPasskey, passkeyFailureKey, passkeyTimeoutMs, runPasskeyCeremony, serializeCredential, supportsPasskeys, toBase64Url } from './passkeys.ts';
+import { createPasskey, createPasskeyEnrollment, decodeCreationOptions, decodeRequestOptions, fromBase64Url, getPasskey, passkeyFailureKey, passkeyTimeoutMs, runPasskeyCeremony, serializeCredential, supportsPasskeyAutofill, supportsPasskeys, toBase64Url } from './passkeys.ts';
 
 const globals = globalThis as Record<string, unknown>;
 const saved = { window: globals.window, navigator: globals.navigator, PublicKeyCredential: globals.PublicKeyCredential };
@@ -48,6 +48,35 @@ test('support needs a window, a secure context and WebAuthn', () => {
   assert.isTrue(supportsPasskeys());
   stage({ secure: false });
   assert.isFalse(supportsPasskeys());
+});
+
+test('autofill support needs passkey support and the browser to say so', async () => {
+  assert.isFalse(await supportsPasskeyAutofill());
+  stage();
+  assert.isFalse(await supportsPasskeyAutofill());
+  const key = (globals.window as { PublicKeyCredential: Record<string, unknown> }).PublicKeyCredential;
+  key.isConditionalMediationAvailable = async () => true;
+  assert.isTrue(await supportsPasskeyAutofill());
+  key.isConditionalMediationAvailable = () => Promise.reject(new Error('no'));
+  assert.isFalse(await supportsPasskeyAutofill());
+});
+
+test('a conditional request sets the mediation, has no time limit of its own and ends on the signal', async () => {
+  const seen = stage({ native: true, credential: { toJSON: () => ({ id: 'a' }) } });
+  await getPasskey({ challenge: 'x', timeout: 1 }, { conditional: true });
+  assert.equal((seen[0] as { mediation?: string }).mediation, 'conditional');
+  await getPasskey({ challenge: 'x' });
+  assert.notProperty(seen[1], 'mediation');
+
+  navigator.credentials.get = () => new Promise(() => {});
+  const controller = new AbortController();
+  const waiting = getPasskey({ challenge: 'x' }, { conditional: true, signal: controller.signal }).catch((error) => error.name);
+  controller.abort();
+  assert.equal(await waiting, 'AbortError');
+  assert.equal(await getPasskey({ challenge: 'x' }, { conditional: true, timeoutMs: 5 }).catch((error) => error.name), 'TimeoutError');
+  // The promise of an infinite limit is still pending after any timer set for it would have fired.
+  const pending = runPasskeyCeremony(() => new Promise(() => {}), Infinity);
+  assert.equal(await Promise.race([pending.catch(() => 'ended'), new Promise((resolve) => setTimeout(() => resolve('pending'), 20))]), 'pending');
 });
 
 test('without the browser codecs the options are decoded by hand', () => {

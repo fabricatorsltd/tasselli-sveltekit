@@ -54,7 +54,7 @@ export interface CeremonyAnswer<V = unknown> {
  */
 export interface CeremonyClient {
   state(): Promise<CeremonyAuthState>;
-  operation<V = unknown>(path: string, body?: unknown, options?: { method?: 'POST' | 'DELETE' }): Promise<CeremonyAnswer<V>>;
+  operation<V = unknown>(path: string, body?: unknown, options?: { method?: 'POST' | 'DELETE'; signal?: AbortSignal }): Promise<CeremonyAnswer<V>>;
   /** A JSON read; `path` is the full path, `apiBase` included. */
   get<T>(path: string, init?: { signal?: AbortSignal }): Promise<T>;
 }
