@@ -1,6 +1,6 @@
 {
   "name": "@tasselli/sveltekit-tools",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "description": "Build-time tools for SvelteKit products on Tasselli: message catalog checks, the catalog text guard and SEO checks.",
   "license": "MPL-2.0",
   "homepage": "https://tassel.li/",

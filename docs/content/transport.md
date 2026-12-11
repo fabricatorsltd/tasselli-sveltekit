@@ -38,7 +38,7 @@ A route matcher is `{ method, path, query?, idempotent?, bodyless?, redirect?, c
 or `createTransport` throws. Without `query`, a request with a query string is rejected. Methods are `GET`, `POST`,
 `PUT`, `PATCH` and `DELETE`.
 
-`timeoutMs` on a route replaces the transport's for that route, from 1 ms to 10 minutes, for a slow call such as an
+From 0.4.4, `timeoutMs` on a route replaces the transport's for that route, from 1 ms to 10 minutes, for a slow call such as an
 import:
 
 ```ts

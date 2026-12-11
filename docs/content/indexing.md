@@ -7,7 +7,7 @@ head metadata, structured data, a sitemap and `llms.txt` ([public pages](public-
 built app ([SEO checks](seo-checks.md)). The package is isomorphic, Workers-safe and depends on no other Kit package.
 
 ```sh
-npm install --save-exact @tasselli/sveltekit-seo@0.4.3
+npm install --save-exact @tasselli/sveltekit-seo@0.4.4
 ```
 
 ## Declare the policy: `/policy`

@@ -1,6 +1,6 @@
 {
   "name": "@tasselli/sveltekit-bff",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "description": "Runtime-neutral server core for SvelteKit BFF products on Tasselli.",
   "license": "MPL-2.0",
   "homepage": "https://tassel.li/",
@@ -179,8 +179,8 @@
     "check": "svelte-check --tsconfig ./tsconfig.json"
   },
   "dependencies": {
-    "@tasselli/sveltekit-presentation": "0.4.3",
-    "@tasselli/sveltekit-seo": "0.4.3"
+    "@tasselli/sveltekit-presentation": "0.4.4",
+    "@tasselli/sveltekit-seo": "0.4.4"
   },
   "peerDependencies": {
     "@sveltejs/kit": "^3.2.0",
