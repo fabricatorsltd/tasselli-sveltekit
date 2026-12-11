@@ -3,6 +3,13 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## 0.4.4 (unreleased)
+
+### @tasselli/sveltekit-bff
+
+- A route matcher takes `timeoutMs`, which replaces the transport's for that route: a slow call such as an import gets
+  its own limit, up to 10 minutes, and every other route keeps 30 seconds.
+
 ## 0.4.3 (2026-12-04)
 
 Fixes for the provider reauthentication of 0.4.2. Nothing changes for a product that does not use it, and every host

@@ -34,9 +34,19 @@ export const transport = createTransport({
 | `presentation(event, settings)` | the chosen language and the resolved zone | What to send as `x-locale` and `x-timezone` |
 | `timeoutMs` | 30000 | After it, 503 `Bff.BackendUnavailable` |
 
-A route matcher is `{ method, path, query?, idempotent?, bodyless?, redirect?, conditional?, errorUserId? }`. `path` and `query` must be anchored (`^...$`),
+A route matcher is `{ method, path, query?, idempotent?, bodyless?, redirect?, conditional?, errorUserId?, timeoutMs? }`. `path` and `query` must be anchored (`^...$`),
 or `createTransport` throws. Without `query`, a request with a query string is rejected. Methods are `GET`, `POST`,
 `PUT`, `PATCH` and `DELETE`.
+
+`timeoutMs` on a route replaces the transport's for that route, from 1 ms to 10 minutes, for a slow call such as an
+import:
+
+```ts
+{ method: 'POST', path: /^\/directory\/import$/, timeoutMs: 5 * 60_000 },
+```
+
+The runtime and any proxy in front keep their own limits: Node's `fetch` gives up after five minutes without an
+answer. The backend may finish a write after the BFF answered 503, so make a slow write safe to repeat.
 
 ## Reach the backend through a binding
 

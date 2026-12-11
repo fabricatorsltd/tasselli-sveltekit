@@ -337,6 +337,23 @@ test('malformed answers fail closed with 502; an unreachable backend answers 503
   assert.strictEqual((await rejected(stalled.transport.upstream(stalled.event, '/orders/0123abcd'))).code, 'Bff.BackendUnavailable', 'a body that stalls after the headers');
 });
 
+test('a route timeout replaces the transport one for that route only', async () => {
+  const limited = (timeoutMs: number): TransportOptions['routes'] => [{ method: 'POST', path: /^\/import$/, timeoutMs }, ...routes];
+  const late = () => new Promise<Response>((resolve) => setTimeout(() => resolve(new Response(null, { status: 204 })), 100));
+  const longer = setup(late, { routes: limited(10_000), timeoutMs: 20 });
+  assert.strictEqual((await longer.transport.upstream(longer.event, '/import', { method: 'POST' })).status, 204);
+  assert.strictEqual((await rejected(longer.transport.upstream(longer.event, '/orders/0123abcd'))).code, 'Bff.BackendUnavailable', 'another route keeps the transport timeout');
+  const shorter = setup(late, { routes: limited(20) });
+  assert.strictEqual((await rejected(shorter.transport.upstream(shorter.event, '/import', { method: 'POST' }))).code, 'Bff.BackendUnavailable');
+  assert.strictEqual((await shorter.transport.upstream(shorter.event, '/orders/0123abcd')).status, 204, 'another route keeps the default');
+});
+
+test('a route timeout outside 1 ms to 10 minutes throws at creation', () => {
+  const create = (timeoutMs: number) => createTransport({ config, routes: [{ method: 'POST', path: /^\/import$/, timeoutMs }] });
+  for (const timeoutMs of [1, 600_000]) assert.doesNotThrow(() => create(timeoutMs));
+  for (const timeoutMs of [0, -1, 1.5, 600_001, Number.NaN, Number.POSITIVE_INFINITY]) assert.throws(() => create(timeoutMs), TypeError, 'timeoutMs');
+});
+
 test('errorResponse answers the JSON envelope with the visible trace id', async () => {
   const event = requestEvent({ locals: { trace: { ...trace, backendTraceId: '0af7651916cd43dd8448eb211c80319c' } } });
   const response = errorResponse(new AppError('Integrations.RateLimited', 429, { source: 'backend', retryAfterSeconds: 7, params: { limit: 2 } }), event);

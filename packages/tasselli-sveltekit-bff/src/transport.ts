@@ -41,6 +41,11 @@ export interface RouteMatcher {
    * any other value or route drops it.
    */
   errorUserId?: boolean;
+  /**
+   * Milliseconds before a call to this route is abandoned, in place of the transport's `timeoutMs`: for the one slow
+   * route, such as an import. An integer from 1 to 600000 (10 minutes).
+   */
+  timeoutMs?: number;
 }
 
 export interface TransportHeaderNames {
@@ -216,6 +221,9 @@ function errorParams(value: unknown): Record<string, string | number> | undefine
   return entries.length ? (Object.fromEntries(entries) as Record<string, string | number>) : undefined;
 }
 
+// Long enough for an import, too short to stand for no timeout.
+const maxRouteTimeoutMs = 600_000;
+
 /** Builds the transport for the product's routes. Invalid route matchers throw at creation. */
 export function createTransport(options: TransportOptions): Transport {
   const names: TransportHeaderNames = { ...tasselliHeaders, ...options.headers };
@@ -230,6 +238,9 @@ export function createTransport(options: TransportOptions): Transport {
     }
     if (route.query && (!route.query.source.startsWith('^') || !route.query.source.endsWith('$') || route.query.global || route.query.sticky)) {
       throw new TypeError(`Route query ${route.query} must be anchored with ^ and $ and have no g or y flag.`);
+    }
+    if (route.timeoutMs !== undefined && (!Number.isInteger(route.timeoutMs) || route.timeoutMs < 1 || route.timeoutMs > maxRouteTimeoutMs)) {
+      throw new TypeError(`The timeoutMs of route ${route.method} ${route.path} must be an integer from 1 to ${maxRouteTimeoutMs}.`);
     }
   }
   const passed = new Set((options.responseHeaders ?? defaultResponseHeaders).map((name) => name.toLowerCase()));
@@ -302,7 +313,7 @@ export function createTransport(options: TransportOptions): Transport {
     let target: Upstream;
     let response: Response;
     let dispatched = false;
-    const signal = AbortSignal.timeout(timeoutMs);
+    const signal = AbortSignal.timeout(route.timeoutMs ?? timeoutMs);
     // Raced with the timeout too, so a send port that ignores the signal cannot hold the request or its body.
     const aborted = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
     aborted.catch(() => undefined);
