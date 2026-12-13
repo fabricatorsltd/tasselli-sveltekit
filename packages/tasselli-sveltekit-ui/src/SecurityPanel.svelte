@@ -4,6 +4,7 @@
   import { getUiContext } from './context.js';
   import { ceremonyErrorMessage, reauthenticationRefusal, traceOf, type CeremonyAnswer, type CeremonyAuthState } from './ceremony.js';
   import { runAction } from './confirm.js';
+  import { isolate } from './isolate.js';
   import { createPasskey, createPasskeyEnrollment, isPasskeyFailure, passkeyFailureKey, supportsPasskeys } from './passkeys.js';
   import { completeProviderVerification, hasProviderReturn, stepUpProviders, takeProviderReturn, type ProviderReturn } from './stepup.js';
   import Button from './Button.svelte';
@@ -633,11 +634,7 @@
     return chars.length > max ? `${chars.slice(0, max - 3).join('')}...` : value;
   };
   // A device or method name may carry bidi format characters (Tasselli refuses only control characters): inside a sentence (a
-  // dialog title, an accessible name) it sits between FIRST STRONG ISOLATE and POP DIRECTORY ISOLATE, as `<bdi>` does
-  // in the row, so it cannot reorder the words around it.
-  const isolate = (text: string) => `${String.fromCodePoint(0x2068)}${text}${String.fromCodePoint(0x2069)}`;
-  // A method's name is isolated only where its characters could reorder the sentence, so other names stay as they are.
-  const isolateName = (name: string) => (/\p{Bidi_Control}|[\u0590-\u08ff\ufb1d-\ufefc]/u.test(name) ? isolate(name) : name);
+  // dialog title, an accessible name) it goes through `isolate`, as `<bdi>` does in the row, so it cannot reorder the words around it.
   const sessionName = (entry: SecuritySession) =>
     clip(entry.loginInformation?.deviceName ?? ui.t(entry.profile === 'browser' ? 'kit.security.session_browser' : 'kit.security.session_app'), 60);
   const instantText = (instant: string) => {
@@ -677,7 +674,7 @@
         <div><dt>{ui.t('kit.security.summary_codes')}</dt><dd>{identity.factors.recoveryCodes ? ui.t('kit.security.on') : ui.t('kit.security.off')}</dd></div>
       </dl>
       {#if identity.access}
-        <p class="kit-security__text kit-security__network">{identity.access.zone ? ui.t('kit.security.network_recognized', { name: isolateName(identity.access.zone.displayName) }) : ui.t('kit.security.network_outside')}</p>
+        <p class="kit-security__text kit-security__network">{identity.access.zone ? ui.t('kit.security.network_recognized', { name: isolate(identity.access.zone.displayName) }) : ui.t('kit.security.network_outside')}</p>
       {/if}
     {/if}
 
@@ -715,10 +712,10 @@
                 </div>
               </form>
             {:else if renameFactors}
-              <Button small aria-disabled={busy} aria-label={ui.t('kit.security.rename_label', { name: isolateName(label) })} onclick={() => !busy && startRename(factor)}>{ui.t('kit.security.rename')}</Button>
+              <Button small aria-disabled={busy} aria-label={ui.t('kit.security.rename_label', { name: isolate(label) })} onclick={() => !busy && startRename(factor)}>{ui.t('kit.security.rename')}</Button>
             {/if}
             <ConfirmDialog
-              title={ui.t('kit.security.remove_title', { name: isolateName(label) })}
+              title={ui.t('kit.security.remove_title', { name: isolate(label) })}
               description={ui.t('kit.security.remove_text')}
               confirmLabel={ui.t('kit.security.remove')}
               tone="danger"
@@ -728,7 +725,7 @@
               returnFocus={() => listHeading}
             >
               {#snippet trigger(props)}
-                <Button small {...props} aria-label={ui.t('kit.security.remove_label', { name: isolateName(label) })}>{ui.t('kit.security.remove')}</Button>
+                <Button small {...props} aria-label={ui.t('kit.security.remove_label', { name: isolate(label) })}>{ui.t('kit.security.remove')}</Button>
               {/snippet}
             </ConfirmDialog>
           </li>

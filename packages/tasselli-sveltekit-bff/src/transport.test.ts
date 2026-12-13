@@ -667,3 +667,71 @@ test('through a binding, a Location naming the backend is removed and any other 
   const named = createTransport({ config: bindingConfig('https://api.internal'), routes: redirecting, bindings: () => binding });
   assert.isNull((await named.upstream(event, '/orders/0123abcd')).headers.get('location'));
 });
+
+const ticket = `${'T'.repeat(22)}.${'s'.repeat(43)}`;
+const confirmable: RouteMatcher[] = [
+  { method: 'DELETE', path: /^\/projects\/[0-9a-f]{8}$/, confirmable: true, bodyless: true },
+  { method: 'POST', path: /^\/orders$/ },
+];
+
+test('a confirmable route carries the operation key, the expected guard and the action ticket in their own headers', async () => {
+  const { transport, event, calls } = setup([tasselliSuccessResponse({}), tasselliSuccessResponse({})], { routes: confirmable });
+  await transport.upstream(event, '/projects/0123abcd', { method: 'DELETE', idempotencyKey: 'k'.repeat(24), requireIdempotent: true, actionExpected: true });
+  assert.strictEqual(calls[0]!.headers.get('idempotency-key'), 'k'.repeat(24), 'the key goes without idempotent: true');
+  assert.strictEqual(calls[0]!.headers.get('x-tasselli-action-expected'), '1');
+  assert.isNull(calls[0]!.headers.get('x-tasselli-action-ticket'));
+  await transport.upstream(event, '/projects/0123abcd', { method: 'DELETE', idempotencyKey: 'k'.repeat(24), actionTicket: ticket });
+  assert.strictEqual(calls[1]!.headers.get('x-tasselli-action-ticket'), ticket);
+  assert.isNull(calls[1]!.headers.get('x-tasselli-action-expected'));
+});
+
+test('the expected guard and the action ticket never reach a route that is not confirmable', async () => {
+  const { transport, event, calls } = setup([tasselliSuccessResponse({})], { routes: confirmable });
+  for (const extra of [{ actionExpected: true }, { actionTicket: ticket }]) {
+    const error = await rejected(transport.upstream(event, '/orders', { method: 'POST', body: {}, ...extra }));
+    assert.deepEqual([error.code, error.status], ['Bff.InvalidConfiguration', 503]);
+  }
+  assert.lengthOf(calls, 0, 'nothing is sent');
+});
+
+test('a malformed action ticket is refused before it is sent', async () => {
+  const { transport, event, calls } = setup([tasselliSuccessResponse({})], { routes: confirmable });
+  for (const bad of ['', 'abc', `${'T'.repeat(22)}.${'s'.repeat(42)}`, `${ticket}\r\nx: y`]) {
+    const error = await rejected(transport.upstream(event, '/projects/0123abcd', { method: 'DELETE', actionTicket: bad }));
+    assert.strictEqual(error.code, 'Bff.InvalidConfiguration');
+  }
+  assert.lengthOf(calls, 0);
+});
+
+test('a product cannot set the action ticket or the expected guard in extraHeaders', async () => {
+  for (const name of ['X-Tasselli-Action-Ticket', 'x-tasselli-action-expected']) {
+    const { transport, event } = setup([tasselliSuccessResponse({})], { routes: confirmable, extraHeaders: () => ({ [name]: '1' }) });
+    let failure: unknown;
+    try {
+      await transport.upstream(event, '/projects/0123abcd', { method: 'DELETE' });
+    } catch (error) {
+      failure = error;
+    }
+    assert.instanceOf(failure, TypeError, name);
+  }
+});
+
+test('an error that carries a held challenge answers it as the challenge member, and no other error does', async () => {
+  const challenge = {
+    originalRequestId: 'r'.repeat(24),
+    action: 'project.delete',
+    reason: 'required' as const,
+    resource: { kind: 'project', displayName: 'Billing API' },
+    count: 1,
+    phrase: { text: 'Billing API', caseSensitive: false },
+    assurance: null,
+    methods: ['totp'],
+    attemptsLeft: 5,
+    expiresAt: '2026-12-04T10:05:00+00:00',
+  };
+  const answer = errorResponse(new AppError('Bff.ActionConfirmationRequired', 403, { challenge }), { locals: { trace: { ...trace } } });
+  assert.strictEqual(answer.status, 403);
+  assert.deepEqual(((await answer.json()) as { challenge: unknown }).challenge, challenge);
+  const plain = errorResponse(new AppError('Bff.InvalidInput', 400), { locals: { trace: { ...trace } } });
+  assert.notProperty(await plain.json(), 'challenge');
+});

@@ -1,5 +1,5 @@
 import { assert, test } from 'vitest';
-import { ceremonyTable, field, oidcBegin } from './ceremonies.ts';
+import { actionConfirmation, ceremonyTable, field, oidcBegin } from './ceremonies.ts';
 import { defineBffConfig } from './config.ts';
 import { createBff } from './index.ts';
 import { google } from './providers.ts';
@@ -106,4 +106,15 @@ test('createBff passes contextCookie to the context layer: Lax by default, None 
   assert.strictEqual(await sameSiteOf({}), 'lax');
   assert.strictEqual(await sameSiteOf({ contextCookie: { sameSite: 'none' } }), 'none');
   assert.throws(() => createBff({ config, store: memoryContextStore(), contextCookie: { sameSite: 'strict' as never } }), TypeError);
+});
+
+test('createBff refuses a confirm ceremony whose path a product route claims first without confirmable, and takes the header name of a confirmable call', () => {
+  const ceremonies = ceremonyTable({
+    enable: [],
+    entries: { ...actionConfirmation(), '/notes/drop': { kind: 'write', access: 'session', method: 'DELETE', path: '/notes/{id}', fields: { id: field.text(10, { pattern: /^[a-z]+$/ }) }, confirm: true } },
+  });
+  assert.throws(() => createBff({ config, store: memoryContextStore(), routes: [{ method: 'DELETE', path: /^\/notes\/[a-z]+$/ }], ceremonies }), /confirmable: true/);
+  createBff({ config, store: memoryContextStore(), routes: [{ method: 'DELETE', path: /^\/notes\/[a-z]+$/, confirmable: true }], ceremonies });
+  createBff({ config, store: memoryContextStore(), ceremonies, clientHeaders: { actionExpected: 'X-Shop-Confirmable' } });
+  assert.throws(() => createBff({ config, store: memoryContextStore(), ceremonies, clientHeaders: { actionExpected: 'bad header' } }), TypeError);
 });

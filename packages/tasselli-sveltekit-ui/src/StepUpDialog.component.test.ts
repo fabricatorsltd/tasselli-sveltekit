@@ -139,6 +139,42 @@ describe('StepUpDialog', () => {
     expect(client.calls[1]).toEqual({ path: '/step-up/totp/complete', body: { code: '123456' }, method: 'POST' });
   });
 
+  it('offers only the methods a request names, the first factor counting as `primary`', async () => {
+    const client = fakeClient({}, strong);
+    const { component } = render(StepUpHost, { props: { config: { client } } });
+    const user = userEvent.setup();
+    const onlyCode = component.run({ methods: ['totp'] });
+    await screen.findByText('Enter the code from your authenticator app.');
+    expect(screen.queryByRole('group', { name: 'Verification method' })).toBeNull();
+    expect(screen.queryByLabelText(/^Password/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await onlyCode).toBe(false);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const primary = component.run({ methods: ['primary'] });
+    expect(await screen.findByLabelText(/^Password/)).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Verification method' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await primary).toBe(false);
+  });
+
+  it('says there is no method when a request names methods the account has none of', async () => {
+    const client = fakeClient({}, password);
+    const { component } = render(StepUpHost, { props: { config: { client } } });
+    const asked = component.run({ methods: ['totp'] });
+    expect(await screen.findByText('No verification method is available for this account.')).toBeTruthy();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await asked).toBe(false);
+  });
+
+  it('opens for a request that names its methods even with a fresh proof held, since the host judges the proof', async () => {
+    const client = fakeClient({}, { ...password, stepUpProof: { expiresAt: new Date(Date.now() + 50_000).toISOString() } });
+    const { component } = render(StepUpHost, { props: { config: { client } } });
+    const asked = component.run({ methods: ['primary'] });
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await asked).toBe(false);
+  });
+
   it('keeps the code step after a wrong code and returns to the choice after an expired one', async () => {
     let attempt = 0;
     const client = fakeClient(

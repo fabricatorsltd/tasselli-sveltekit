@@ -41,7 +41,7 @@ export const bff = createBff({
 | `stepUp: { strategy, proofLifetimeMs, replayElevation }`, `returnTarget` | `createElevation` | `elevation()`, 60 seconds, replay off |
 | `providers` | a provider registry (an array or a `providerRegistry`) | none |
 | `ceremonies`, `oidc`, `receipts` | `createCeremonies` (`ceremonies` is the table) | every Tasselli ceremony |
-| `clientHeaders: { csrf, requestId }` | `admitWrite` and the operations | `X-App-CSRF`, `X-App-Request-ID` |
+| `clientHeaders: { csrf, requestId, actionExpected }` | `admitWrite` and the operations | `X-App-CSRF`, `X-App-Request-ID`, `X-App-Action-Expected` |
 
 It returns `config`, `layer`, `session`, `transport`, `elevation`, `ceremonies` and `providers`, plus the handlers
 `operation`, `getState`, `navigate`, `oidcCallback` and `cancel`. The ceremony routes are added to the transport for
@@ -441,6 +441,58 @@ Tasselli 0.29 answers a one-time intent token whose unused base64url bits are se
 400 (its parser throws). `tasselliLinkToken` accepts only the canonical spelling, so the reset completion, the email
 login completion and any entry that uses it refuse such a token before the backend sees it.
 
+## Confirm a product write
+
+Tasselli 0.34's action confirmation (`RequireTasselliActionConfirmation`, RFC 0001) answers a product write that has no
+usable ticket with a 403 challenge and no effect. The person confirms it (types the resource's name, proves a recent
+authentication), the host issues a one-use ticket, and the same write sent again with the ticket takes effect. The Kit
+runs the BFF half: it holds the challenge, verifies it, keeps the ticket and attaches it once. A table with a `confirm`
+entry needs the verification entry too:
+
+```ts
+import { actionConfirmation, ceremonyTable, field } from '@tasselli/sveltekit-bff/ceremonies';
+
+const ceremonies = ceremonyTable({
+  entries: {
+    ...actionConfirmation(),
+    '/projects/delete': {
+      kind: 'write', access: 'session', method: 'DELETE', path: '/projects/{id}',
+      fields: { id: field.text(36, { pattern: /^[0-9a-f-]{36}$/ }) },
+      confirm: true,
+    },
+  },
+});
+```
+
+`confirm: true` marks a signed-in `write`. It excludes `stepUp`, `proof`, `retry`, `oneTime`, `uses`, `endsSession` and
+`refusal`, so no step-up header and no held proof is ever sent with a confirmable write, and the table refuses the
+entry otherwise. The table sets `confirmable: true` on its [route](transport.md); a product route listed first for the
+same path without it makes `createBff` throw. The table also serves `<operation>/resume` for it (`/projects/delete/resume`
+here, mounted like any operation), and `actionConfirmation()` serves `/action-confirmations/verify`. A host before 0.34
+answers 404 to the verification, and the capability gate below keeps a confirmable write from going out first.
+
+| Step | What the BFF does |
+| --- | --- |
+| First call | The browser asks for it with `X-App-Action-Expected: 1` (`client.operation(path, body, { confirmable: true })`). The BFF reads the checked state: without `features.actionConfirmation` it answers 409 `Bff.ActionConfirmationUnavailable` and sends nothing. Otherwise it mints a random operation key, sends the write with `Idempotency-Key` and `X-Tasselli-Action-Expected: 1`, and no ticket. A call that does not ask for it (the write a page sends after its own classic confirmation) goes without the guard and proceeds as usual on a host that does not challenge. |
+| The challenge | A validated 403 `Authentication.ActionConfirmationRequired` is held under the browser's binding: the request id, the method, the digest and the checked fields of the body (at most 8 KiB, else 413 `Bff.InputTooLarge`), the key and the challenge id. At most 4 are held per binding, the oldest dropped, and a held write lapses with its challenge (or its ticket). The BFF answers 403 `Bff.ActionConfirmationRequired` with `challenge`: every member of the host's challenge except its id, and `originalRequestId`. A malformed challenge is 502 `Bff.InvalidBackendResponse` and holds nothing. The answer leaves no receipt, so the repeat is sent upstream, not replayed. |
+| `/action-confirmations/verify` | `{ originalRequestId, phrase? }`: the request id names the held challenge, and the BFF adds its id. `phrase` goes only when the challenge asks for one, and the BFF sends the member as `null` otherwise (Tasselli 0.34 reads it as required): a missing or an extra one is 400 `Bff.InvalidInput` before any call. A held step-up proof goes in the step-up header, and an unmet assurance is 409 `Bff.StepUpRequired`. A mismatch answers 400 `Authentication.ActionPhraseMismatch` with `params.attemptsLeft`; a mismatch, a cooldown (429 `Authentication.ActionConfirmationLimit`) or an expired challenge leave a held proof unspent. The ticket is held like a proof: never in an answer, a receipt or a log. An unknown, expired or other-binding request id is 409 `Bff.ChallengeExpired` or `Bff.BindingChanged`. |
+| Resume | The browser repeats the write under the same request id and body. The BFF checks the operation, the method, the body digest and the binding (`Bff.RequestConflict` or `Bff.BindingChanged` otherwise, nothing sent), takes the ticket out of the context, stores that, and sends the write with the ticket and the key of the first send. The ticket goes at most once: it is never repeated after a refresh, a CSRF recovery or a binding change (then 409 `Bff.ChallengeExpired`, and the person confirms again), and the BFF never resends a write by itself. A ticket that lapsed locally is not sent: the write goes without one and the host challenges again. |
+| After the send | Success ends the held write. A fresh challenge (`changed`, `stale`, `expired`) replaces it and is shown; the third in a row on a resume that carried a ticket is 409 `Bff.ConfirmationLoop`, and ends the held write. `Authentication.ActionAlreadyCompleted` counts as committed: 409 `Bff.ActionAlreadyCompleted`, with no member of the host's, and the held write ends. Any other refusal after a ticket went out ends it too. A lost answer stays 409 `Bff.OutcomeUnknown` for the same request id. |
+| `<operation>/resume` | `{ originalRequestId }`: sends the held write again from the held body, with its ticket when it has one, else without (the host answers a fresh challenge for the same request id and key). For a page that a provider verification took away and brought back with no state. |
+
+The BFF checks the host's guard with the capability, not by trusting the page: `features.actionConfirmation` is true
+only when the host registered action confirmation and its guard middleware is in the pipeline. A confirmable first call
+that reaches an endpoint with no action is refused by the host (400 `Authentication.ActionConfirmationNotConfigured`),
+before the handler runs.
+
+The held write is personal data, in the context store (a Durable Object record holds 128 KiB, hence the 8 KiB body
+limit). A sign-out, an expiry and a change of binding drop it; `cancel` does not touch it.
+
+The contract test runs the whole round trip against a Tasselli 0.34 host: the challenge, a wrong and a right phrase, the
+ticket and key of the first send, an acknowledgement with a body, a changed state and the loop, an expired ticket with a
+stale authentication proven again, the guard on a write with no action, a resume from the held body, and the host's
+`AlreadyCompleted` for a ticket put back by hand after a lost answer.
+
 ## OIDC
 
 The begin route is the product's (`OidcLoginBridge.BeginAsync`), so the product adds one `oidcBegin` entry per
@@ -722,11 +774,15 @@ continuation is refused as an unknown field; another browser has no flow.
 | `Bff.OneTimeResponseAlreadyDelivered`, 409 | A retry of a one-time answer |
 | `Bff.BindingChanged`, 409 | A replay under another backend binding; a bridge continuation used under another binding; a provider reauthentication completed under another binding than its callback's |
 | `Bff.FlowExpired`, 409 | A second factor or an OIDC callback without its flow; a bridge entry without a returned flow; a provider reauthentication completion without its flow back from the provider |
-| `Bff.ChallengeExpired`, 409 | A completion without its held challenge, or a step-up completion whose challenge is held under another binding |
+| `Bff.ChallengeExpired`, 409 | A completion without its held challenge, or a step-up completion whose challenge is held under another binding; a verification or a resume with no held write; a confirmable write whose ticket the session could not send again |
+| `Bff.ActionConfirmationUnavailable`, 409 | A confirmable first call while the state does not say the host can challenge; nothing was sent |
+| `Bff.ActionConfirmationRequired`, 403 | A confirmable write was challenged; `challenge` carries what the person confirms (never the challenge id) |
+| `Bff.ActionAlreadyCompleted`, 409 | The host says this ticket and request already took effect: a success, with no value |
+| `Bff.ConfirmationLoop`, 409 | A third fresh challenge in a row on a write sent again with its ticket |
 | `Bff.ChallengeMethodMismatch`, 400 | A completion with `alternatives` while the challenge of another method of its step is live under the current binding |
 | `Bff.MethodNotOffered`, 400 | A second-factor step whose `factor` the pending login does not offer (a stable code; map it where a product used its own) |
 | `Bff.ProviderUnavailable`, 409 | An OIDC begin for a provider the configuration does not enable |
 | `Bff.PasswordTooLong`, 422 | A `field.password()` over its size; `params.field` names it |
-| `Bff.InputTooLarge`, 413 | A body over 65536 bytes (32 KB for a callback) |
+| `Bff.InputTooLarge`, 413 | A body over 65536 bytes (32 KB for a callback), or a confirmable write whose checked body is over 8192 bytes |
 | `Bff.JsonRequired`, 415 | A write that is not `application/json` |
 | `Bff.OidcCallbackRejected`, 502 | The callback answer was not a redirect to a local path (kept as `flowError`) |

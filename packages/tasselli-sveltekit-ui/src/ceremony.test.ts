@@ -49,3 +49,17 @@ test('code and trace id are read structurally', () => {
   assert.equal(traceOf({ traceId: 'abc' }), 'abc');
   assert.isUndefined(traceOf({ traceId: '' }));
 });
+
+test('the codes of an action confirmation have the Kit\'s words, and a mismatch says how many tries are left', () => {
+  assert.equal(ceremonyErrorMessage(ui(), { code: 'Bff.ActionConfirmationUnavailable' }), t('kit.error.action_unavailable'));
+  assert.equal(ceremonyErrorMessage(ui(), { code: 'Bff.ConfirmationLoop' }), t('kit.error.confirmation_loop'));
+  // The host's own refusals: a first call to a write with no action, a recovery session, a store that is down.
+  assert.equal(ceremonyErrorMessage(ui(), { code: 'Authentication.ActionConfirmationNotConfigured' }), t('kit.error.action_unavailable'));
+  assert.equal(ceremonyErrorMessage(ui(), { code: 'Authentication.ActionConfirmationUnavailable' }), t('kit.error.action_unavailable'));
+  assert.equal(ceremonyErrorMessage(ui(), { code: 'Authentication.ActionChallengeExpired' }), t('kit.error.flow_expired'));
+  assert.equal(ceremonyErrorMessage(ui(), { code: 'Authentication.ActionConfirmationLimit' }), t('kit.error.too_many_attempts'));
+  assert.equal(ceremonyErrorMessage(ui(), { code: 'Authentication.ActionPhraseMismatch' }), t('kit.error.phrase_mismatch'));
+  assert.equal(ceremonyErrorMessage(ui(), { code: 'Authentication.ActionPhraseMismatch', params: { attemptsLeft: 3 } }), 'That does not match. 3 attempts left.');
+  assert.equal(ceremonyErrorMessage(ui(), { code: 'Authentication.ActionPhraseMismatch', params: { attemptsLeft: 'x' } }), t('kit.error.phrase_mismatch'));
+  assert.equal(ceremonyErrorMessage(ui(() => 'Product words'), { code: 'Authentication.ActionPhraseMismatch', params: { attemptsLeft: 3 } }), 'Product words');
+});

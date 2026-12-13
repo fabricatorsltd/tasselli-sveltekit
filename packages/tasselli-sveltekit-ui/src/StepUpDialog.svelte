@@ -47,6 +47,8 @@
   // What the request's asker resumes after a provider verification, and the session the state named.
   let resume: StepUpRequest['resume'];
   let session: string | undefined;
+  // The methods the request accepts (an action confirmation names those that meet its assurance); none: all.
+  let limit: StepUpRequest['methods'];
   // A provider verification took the page away: the controls stay locked until it leaves.
   let leaving = $state(false);
   // The failure of a provider verification finished after the page came back, shown once the dialog opens.
@@ -79,24 +81,26 @@
   }
 
   /** Opens the dialog and answers whether the person verified. Requests take turns: each proof is used once. */
-  export function run(request: { factor?: 'primary'; resume?: StepUpRequest['resume'] } = {}): Promise<boolean> {
+  export function run(request: Pick<StepUpRequest, 'factor' | 'resume' | 'methods'> = {}): Promise<boolean> {
     return ask(request).then((answer) => answer === true);
   }
 
   // The handler behind `run`. A primary request with `resume` (an asker that can go on without a proof) that no method
   // here can serve answers undefined without opening, so the asker goes on as it would without a dialog.
-  function ask(request: { factor?: 'primary'; resume?: StepUpRequest['resume'] }): Promise<boolean | undefined> {
+  function ask(request: Pick<StepUpRequest, 'factor' | 'resume' | 'methods'>): Promise<boolean | undefined> {
     const next = queue.then(async () => {
       // A dialog that is gone cannot verify anyone: the requests still in line answer false at once.
       if (destroyed) return false;
-      // A proof the BFF still holds serves this request: no dialog, and no second trip to a provider.
-      if (await provenAlready(request)) return true;
+      // A proof the BFF still holds serves this request: no dialog, and no second trip to a provider. A request that names
+      // its methods knows the assurance it needs, which a held proof is not judged against here: the host decides.
+      if (!request.methods?.length && (await provenAlready(request))) return true;
       if (request.factor === 'primary' && request.resume && !(await servesPrimary())) return undefined;
       return new Promise<boolean>((resolve) => {
         if (destroyed) return resolve(false);
         waiting = resolve;
         primary = request.factor === 'primary';
         resume = request.resume;
+        limit = request.methods?.length ? request.methods : undefined;
         open = true;
       });
     });
@@ -189,7 +193,9 @@
       if (mine !== generation) return;
       session = state.status === 'authenticated' ? state.identity.session.id : undefined;
       const providers = stepUpProviders(state, reauthenticationProviders).map((provider) => `provider:${provider}`);
-      methods = [...stepUpMethods(state, { passkeys: supportsPasskeys() }).filter((value) => !primary || value === 'password'), ...providers];
+      // Both kinds of the first factor are `primary` to a request that names its methods.
+      const allowed = (value: string) => !limit || limit.includes(value === 'password' || value.startsWith('provider:') ? 'primary' : (value as 'totp' | 'passkey'));
+      methods = [...stepUpMethods(state, { passkeys: supportsPasskeys() }).filter((value) => !primary || value === 'password'), ...providers].filter(allowed);
       method = methods[0] ?? '';
     } catch (error) {
       if (mine !== generation) return;
@@ -289,6 +295,7 @@
     verified = false;
     primary = false;
     resume = undefined;
+    limit = undefined;
     password = '';
     visible = false;
     code = '';

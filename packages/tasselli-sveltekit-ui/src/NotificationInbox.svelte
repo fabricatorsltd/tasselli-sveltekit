@@ -3,6 +3,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { getUiContext } from './context.js';
   import { checkedNotificationLink, notificationErrorKey, type NotificationFeedState, type NotificationItem } from './notifications.js';
+  import { isolate } from './isolate.js';
   import Button from './Button.svelte';
   import Feedback from './Feedback.svelte';
   import Icon from './Icon.svelte';
@@ -55,7 +56,6 @@
     error: ui.t('kit.notice.error'),
   });
   // Keeps a server title from reordering the text around it in a label.
-  const isolate = (text: string) => `${String.fromCodePoint(0x2068)}${text}${String.fromCodePoint(0x2069)}`;
 
   const instantText = (instant: string) => {
     try {

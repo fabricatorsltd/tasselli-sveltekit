@@ -1,5 +1,7 @@
 import type { Snippet } from 'svelte';
 import { isStepUpRequired, type StepUpHandler } from './context.js';
+import type { ActionChallenge, CeremonyAuthState } from './ceremony.js';
+import type { KitMessageKey } from './messages.js';
 
 export { isStepUpRequired, stepUpRequiredCode } from './context.js';
 
@@ -28,11 +30,24 @@ export interface ConfirmTriggerProps {
   onkeyup: (event: KeyboardEvent) => void;
 }
 
+/**
+ * What `action` is called with in confirmable mode: `confirmable: true` asks the BFF for the first send of a confirmable
+ * write. Pass it to the operation (`client.operation(path, body, { confirmable })`, or spread the whole call). A classic
+ * call, with no capability or without `confirmable`, passes no argument.
+ */
+export interface ActionCall {
+  confirmable?: true;
+}
+
 export interface ConfirmDialogBase {
   title: string;
   description?: string;
-  /** The action the person confirms. A rejection keeps the dialog open (or opens it) and shows the error. */
-  action: () => unknown | Promise<unknown>;
+  /**
+   * The action the person confirms. A rejection keeps the dialog open (or opens it) and shows the error. In confirmable
+   * mode it is called with an `ActionCall` when the dialog opens and again after each verification; classically it is
+   * called with no argument.
+   */
+  action: (call?: ActionCall) => unknown | Promise<unknown>;
   /** Text of the default trigger button. Omit it and `trigger` to open the dialog only with `show()` or `open`. */
   label?: string;
   confirmLabel?: string;
@@ -64,6 +79,26 @@ export interface ConfirmDialogBase {
   class?: string;
   /** Class of the dialog. */
   dialogClass?: string;
+  /**
+   * Tasselli 0.34 action confirmation (Kit 0.5): opening the dialog runs `action` at once, since a write without a ticket
+   * has no effect, and the dialog shows only what the host's challenge says (the resource, the phrase to type, the
+   * step-up methods that meet the assurance). There is no generic "Are you sure?" step. Confirm verifies the challenge
+   * (`verify`) and runs `action` again, which the BFF sends with the ticket. The write is a `confirm` entry of the
+   * BFF's table, and `action` passes its call on to the operation. Without the host's capability (an older host, or one
+   * that did not set up the guard) the dialog keeps the classic flow: a confirmation, then `action`; `typed` applies
+   * there only, and `shiftSkip` never skips a confirmable dialog.
+   */
+  confirmable?: boolean;
+  /**
+   * The BFF operation that sends the held write again (`<operation>/resume`, served for a `confirm` entry), for a
+   * verification at a provider that takes the page away: the page comes back without its state, and the dialog resumes
+   * from what the BFF holds. Without it a provider verification only holds the proof, and the person confirms again.
+   */
+  resume?: string;
+  /** Tells apart the dialogs of one `resume` operation on a page (a row id), so each takes back only its own return. */
+  resumeKey?: string;
+  /** The BFF operation that verifies a challenge. Default `/action-confirmations/verify`. */
+  verify?: string;
 }
 
 /**
@@ -82,6 +117,9 @@ export type ConfirmDialogProps = ConfirmDialogBase &
         shiftSkip?: never;
       }
   );
+
+/** The BFF operation that verifies an action confirmation, as the Kit's `actionConfirmation()` entry serves it. */
+export const actionConfirmationVerifyPath = '/action-confirmations/verify';
 
 export type ActivationSource = 'pointer' | 'keyboard';
 
@@ -155,3 +193,55 @@ export async function runAction(action: () => unknown | Promise<unknown>, { isSt
     }
   }
 }
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** The challenge a confirmable write was refused with (403 `Bff.ActionConfirmationRequired`), read structurally. */
+export function challengeOf(error: unknown): ActionChallenge | undefined {
+  if (!isObject(error) || error.code !== 'Bff.ActionConfirmationRequired' || !isObject(error.challenge)) return undefined;
+  return error.challenge as unknown as ActionChallenge;
+}
+
+/** Whether the BFF says the write was already committed (409 `Bff.ActionAlreadyCompleted`): a success, with no value. */
+export function isAlreadyCompleted(error: unknown): boolean {
+  return isObject(error) && error.code === 'Bff.ActionAlreadyCompleted';
+}
+
+/** Whether the host's state says it can challenge a confirmable write (Tasselli 0.34 `features`). */
+export function confirmsActions(state: CeremonyAuthState | undefined): boolean {
+  return state?.status === 'authenticated' && state.identity.features?.actionConfirmation === true;
+}
+
+/** What a confirmable send came to. */
+export type ConfirmableOutcome =
+  | { status: 'done'; value: unknown }
+  /** The host had already committed this write: a success the page refreshes its data for. */
+  | { status: 'completed' }
+  | { status: 'challenge'; challenge: ActionChallenge }
+  | { status: 'failed'; error: unknown };
+
+/** Runs one send of a confirmable write and sorts its answer: done, already completed, a challenge or a failure. */
+export async function sendConfirmable(send: () => unknown | Promise<unknown>): Promise<ConfirmableOutcome> {
+  try {
+    return { status: 'done', value: await send() };
+  } catch (error) {
+    if (isAlreadyCompleted(error)) return { status: 'completed' };
+    const challenge = challengeOf(error);
+    return challenge ? { status: 'challenge', challenge } : { status: 'failed', error };
+  }
+}
+
+/** The step-up request of a challenge: limited to the methods that meet its assurance, with what a provider return resumes. */
+export function stepUpFor(challenge: ActionChallenge, resume: { operation: string; key?: string | undefined } | undefined): { methods?: ActionChallenge['methods']; resume?: Readonly<Record<string, string>> } {
+  return {
+    ...(challenge.assurance && challenge.methods.length ? { methods: challenge.methods } : {}),
+    ...(resume ? { resume: { kind: 'action', operation: resume.operation, originalRequestId: challenge.originalRequestId, ...(resume.key === undefined ? {} : { key: resume.key }) } } : {}),
+  };
+}
+
+/** The catalog key that says why a fresh challenge came, for each reason after the first (`required` needs no words). */
+export const challengeNoticeKeys: Readonly<Record<Exclude<ActionChallenge['reason'], 'required'>, KitMessageKey>> = {
+  expired: 'kit.confirm.action_notice_expired',
+  changed: 'kit.confirm.action_notice_changed',
+  stale: 'kit.confirm.action_notice_stale',
+};

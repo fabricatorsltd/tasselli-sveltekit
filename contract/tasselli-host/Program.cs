@@ -625,6 +625,10 @@ app.MapPost(
     .RequireAuthorization();
 app.MapPost("/contract/notes/plain", (HttpContext http) => notes.Write(http, null)).RequireAuthorization();
 
+#if TASSELLI_ACTION_CONFIRMATION
+ContractActionConfirmation.Map(app);
+#endif
+
 app.Run();
 
 internal static class ContractDefaults

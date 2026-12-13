@@ -363,6 +363,12 @@ export interface AuthenticationState<P = unknown> {
    * null. No network or rule detail is ever present.
    */
   access?: { zone: { id: string; displayName: string } | null; reason: string | null };
+  /**
+   * What this host can do beyond the base contract (Tasselli 0.34): `actionConfirmation` is true only when the host
+   * registered action confirmation and its guard middleware, so a confirmable write may be sent before the person
+   * confirms. Absent on an older host, or one without it. Any other member is dropped.
+   */
+  features?: { actionConfirmation: boolean };
   /** The product slot, after the product validator. */
   product: P | null;
 }
@@ -470,6 +476,7 @@ function parseState(value: unknown): Omit<AuthenticationState, 'product'> & { pr
     // Tasselli writes no actor outside an impersonation session; a null one is not its answer.
     ...(state.actor === undefined ? {} : { actor: { userId: guid(object(state.actor).userId) } }),
     ...(state.access === undefined ? {} : { access: parseAccess(state.access) }),
+    ...(state.features === undefined ? {} : { features: parseFeatures(state.features) }),
     product: state.product ?? null,
   };
 }
@@ -480,6 +487,13 @@ function parseAccess(value: unknown): NonNullable<AuthenticationState['access']>
   const access = object(value);
   const zone = access.zone == null ? null : object(access.zone);
   return { zone: zone ? { id: text(zone.id, 64), displayName: text(zone.displayName, 80) } : null, reason: access.reason == null ? null : name(access.reason) };
+}
+
+// The features member of Tasselli 0.34: the host's capability flags. Only the ones the Kit reads are kept; a flag it
+// reads must be a boolean.
+function parseFeatures(value: unknown): NonNullable<AuthenticationState['features']> {
+  const features = object(value);
+  return { actionConfirmation: features.actionConfirmation === undefined ? false : flag(features.actionConfirmation) };
 }
 
 /** What a session's login recorded: client-supplied text, to be shown as text and never as markup. */
@@ -636,7 +650,9 @@ export interface SessionRequestOptions extends UpstreamOptions {
   /**
    * A one-time proof this call spends. It is sent at most once: never on a CSRF or binding recovery, never after a
    * refresh of a lapsed session, never across a binding change. Those cases answer 409 `Bff.StepUpRequired` (the
-   * person verifies again); a lost answer reaches the caller as it is. `headers` given here are treated the same way.
+   * person verifies again); a lost answer reaches the caller as it is. `headers` given here are treated the same way,
+   * and so is an `actionTicket` (a confirmable write's ticket): pass the binding it was held under as
+   * `proof: { value, binding }` without a header, and the ticket goes out through `actionTicket`.
    */
   proof?: OneTimeProof;
 }
@@ -801,7 +817,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
 
   const stepUpRequired = () => new AppError('Bff.StepUpRequired', 409);
   // A call that carries one-time material: sent once, never repeated by a recovery.
-  const spendsProof = (request: SessionRequestOptions) => request.proof !== undefined || [...new Headers(request.headers).keys()].length > 0;
+  const spendsProof = (request: SessionRequestOptions) => request.proof !== undefined || request.actionTicket !== undefined || [...new Headers(request.headers).keys()].length > 0;
 
   async function upstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: SessionRequestOptions & ElevationRetry & ElevationReplayGuard & ElevationRecovery = {}, retried = false): Promise<UpstreamResult<T>> {
     // A staged checkpoint is stored before anything reaches the backend.
@@ -823,6 +839,8 @@ export function createSession<Product = null, State = unknown>(options: SessionO
         delete context.stepUp;
         // A held email challenge belongs to the binding it was requested under.
         delete context.emailConfirmation;
+        // A held confirmable write belongs to the binding it was held under.
+        delete context.actionChallenges;
         try {
           options.onBindingChange?.(event, context, { path, bound: strategy.inspect(event, context).bound });
         } catch (error) {

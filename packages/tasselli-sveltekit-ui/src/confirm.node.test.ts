@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { activation, isSkipKey, isStepUpRequired, phraseMatches, runAction, type ActivationInput } from './confirm.js';
+import { activation, challengeNoticeKeys, challengeOf, confirmsActions, isAlreadyCompleted, isSkipKey, isStepUpRequired, phraseMatches, runAction, sendConfirmable, stepUpFor, type ActivationInput } from './confirm.js';
+import { kitMessages } from './messages.js';
+import type { ActionChallenge, CeremonyAuthState } from './ceremony.js';
 
 const base: ActivationInput = { shiftSkip: true, typed: false, requiresStepUp: false, shiftKey: true, source: 'pointer' };
 
@@ -131,5 +133,64 @@ describe('runAction', () => {
   it('catches a synchronous throw', async () => {
     const boom = new Error('sync');
     expect(await runAction(() => { throw boom; })).toEqual({ status: 'failed', error: boom, stepUp: false });
+  });
+});
+
+const held: ActionChallenge = {
+  originalRequestId: 'r'.repeat(24),
+  action: 'project.delete',
+  reason: 'required',
+  resource: { kind: 'project', displayName: 'Billing API' },
+  count: 1,
+  phrase: null,
+  assurance: { level: 'multiFactor', maximumAgeSeconds: 300 },
+  methods: ['totp'],
+  attemptsLeft: 5,
+  expiresAt: '2026-12-04T10:05:00.000Z',
+};
+const coded = (code: string, extra: Record<string, unknown> = {}) => Object.assign(new Error(code), { code, ...extra });
+
+describe('action confirmation helpers', () => {
+  it('reads a challenge only from the BFF\'s own code, and an already completed write from its code', () => {
+    expect(challengeOf(coded('Bff.ActionConfirmationRequired', { challenge: held }))).toBe(held);
+    expect(challengeOf(coded('Bff.ActionConfirmationRequired'))).toBeUndefined();
+    expect(challengeOf(coded('Bff.ActionConfirmationRequired', { challenge: 'x' }))).toBeUndefined();
+    expect(challengeOf(coded('Orders.Locked', { challenge: held }))).toBeUndefined();
+    expect(challengeOf('Bff.ActionConfirmationRequired')).toBeUndefined();
+    expect(isAlreadyCompleted(coded('Bff.ActionAlreadyCompleted'))).toBe(true);
+    expect(isAlreadyCompleted(coded('Authentication.ActionAlreadyCompleted'))).toBe(false);
+  });
+
+  it('sorts a send into done, completed, a challenge or a failure', async () => {
+    expect(await sendConfirmable(async () => 'v')).toEqual({ status: 'done', value: 'v' });
+    expect(await sendConfirmable(() => Promise.reject(coded('Bff.ActionAlreadyCompleted')))).toEqual({ status: 'completed' });
+    expect(await sendConfirmable(() => Promise.reject(coded('Bff.ActionConfirmationRequired', { challenge: held })))).toEqual({ status: 'challenge', challenge: held });
+    const refusal = coded('Bff.ConfirmationLoop');
+    expect(await sendConfirmable(() => Promise.reject(refusal))).toEqual({ status: 'failed', error: refusal });
+    // A challenge code with no challenge is a failure to show, not something to confirm.
+    const bare = coded('Bff.ActionConfirmationRequired');
+    expect(await sendConfirmable(() => Promise.reject(bare))).toEqual({ status: 'failed', error: bare });
+  });
+
+  it('reads the capability from the state\'s features, and only an authenticated state has them', () => {
+    const state = (features?: { actionConfirmation: boolean }) => ({ status: 'authenticated', csrf: 'c', identity: { features } }) as unknown as CeremonyAuthState;
+    expect(confirmsActions(state({ actionConfirmation: true }))).toBe(true);
+    expect(confirmsActions(state({ actionConfirmation: false }))).toBe(false);
+    expect(confirmsActions(state())).toBe(false);
+    expect(confirmsActions({ status: 'anonymous', csrf: 'c' })).toBe(false);
+    expect(confirmsActions(undefined)).toBe(false);
+  });
+
+  it('limits a step-up request to the challenge\'s methods only when it asks for an assurance, and names what it resumes', () => {
+    expect(stepUpFor(held, undefined)).toEqual({ methods: ['totp'] });
+    expect(stepUpFor({ ...held, assurance: null }, undefined)).toEqual({});
+    expect(stepUpFor({ ...held, methods: [] }, undefined)).toEqual({});
+    expect(stepUpFor(held, { operation: '/projects/delete/resume' })).toEqual({ methods: ['totp'], resume: { kind: 'action', operation: '/projects/delete/resume', originalRequestId: held.originalRequestId } });
+    expect(stepUpFor(held, { operation: '/projects/delete/resume', key: 'row-1' }).resume).toEqual({ kind: 'action', operation: '/projects/delete/resume', originalRequestId: held.originalRequestId, key: 'row-1' });
+  });
+
+  it('has a notice for every reason after the first, in the catalog', () => {
+    expect(Object.keys(challengeNoticeKeys).sort()).toEqual(['changed', 'expired', 'stale']);
+    for (const key of Object.values(challengeNoticeKeys)) expect(kitMessages[key]).toBeTruthy();
   });
 });

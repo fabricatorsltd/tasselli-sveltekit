@@ -1240,6 +1240,37 @@ test('a malformed access member is refused as a redacted 502', () => {
   }
 });
 
+test('the features member of Tasselli 0.34 parses its action confirmation flag and stays absent without one', () => {
+  assert.notProperty(parseAuthenticationState(capturedState), 'features');
+  assert.deepEqual(parseAuthenticationState(withState((state) => (state.features = { actionConfirmation: true }))).features, { actionConfirmation: true });
+  assert.deepEqual(parseAuthenticationState(withState((state) => (state.features = { actionConfirmation: false }))).features, { actionConfirmation: false });
+  // A flag the Kit does not read is dropped; a member that is absent reads as off.
+  const other = parseAuthenticationState(withState((state) => (state.features = { actionConfirmation: true, somethingNew: true })));
+  assert.deepEqual(other.features, { actionConfirmation: true });
+  assert.deepEqual(parseAuthenticationState(withState((state) => (state.features = {}))).features, { actionConfirmation: false });
+});
+
+test('a malformed features member is refused as a redacted 502', () => {
+  const refused: [string, unknown][] = [
+    ['null features', withState((state) => (state.features = null))],
+    ['features as text', withState((state) => (state.features = 'actionConfirmation'))],
+    ['features as a list', withState((state) => (state.features = []))],
+    ['the flag as text', withState((state) => (state.features = { actionConfirmation: 'true' }))],
+    ['the flag as a number', withState((state) => (state.features = { actionConfirmation: 1 }))],
+    ['a null flag', withState((state) => (state.features = { actionConfirmation: null }))],
+  ];
+  for (const [label, value] of refused) {
+    let error: unknown;
+    try {
+      parseAuthenticationState(value);
+    } catch (caught) {
+      error = caught;
+    }
+    assert.instanceOf(error, AppError, label);
+    assert.deepEqual([(error as AppError).code, (error as AppError).status, (error as AppError).params], ['Bff.InvalidBackendResponse', 502, undefined], label);
+  }
+});
+
 test('a v1, malformed or non-canonical state is refused as a redacted 502', () => {
   const refused: [string, unknown][] = [
     ['version 1', withState((state) => (state.version = 1))],

@@ -1,7 +1,11 @@
 <script lang="ts">
   import './theme.css';
-  import { getUiContext } from './context.js';
-  import { activation, isSkipKey, phraseMatches, runAction, type ConfirmDialogProps, type ConfirmTriggerProps, type ActivationSource } from './confirm.js';
+  import { onMount, tick, untrack } from 'svelte';
+  import { getUiContext, type StepUpHandler } from './context.js';
+  import { actionConfirmationVerifyPath, activation, challengeNoticeKeys, confirmsActions, isSkipKey, phraseMatches, runAction, sendConfirmable, stepUpFor, type ConfirmableOutcome, type ConfirmDialogProps, type ConfirmTriggerProps, type ActivationSource } from './confirm.js';
+  import { ceremonyErrorMessage, errorCode, reauthenticationRefusal, type ActionChallenge } from './ceremony.js';
+  import { isolate } from './isolate.js';
+  import { completeProviderVerification, hasProviderReturn, takeProviderReturn } from './stepup.js';
   import Button from './Button.svelte';
   import Dialog from './Dialog.svelte';
   import Field from './Field.svelte';
@@ -10,6 +14,11 @@
   // Shift+Enter or Shift+Space on the trigger run the action at once, unless the action needs a step-up or the
   // person must type a phrase. A failure is never silent: a step-up refusal goes to the step-up handler, anything
   // else (and a refusal nobody handled) opens the dialog with the message.
+  //
+  // With `confirmable` (Tasselli 0.34 action confirmation) opening the dialog runs the action: the host answers a write
+  // without a ticket with a challenge and no effect, and the dialog shows what the challenge says. Confirm verifies it
+  // and runs the action again, which the BFF sends with the ticket. Without the host's capability the dialog is the
+  // classic one.
   let {
     title,
     description,
@@ -33,6 +42,10 @@
     dialogClass,
     shiftSkip,
     typed,
+    confirmable = false,
+    resume,
+    resumeKey,
+    verify = actionConfirmationVerifyPath,
   }: ConfirmDialogProps = $props();
 
   const ui = getUiContext();
@@ -46,12 +59,31 @@
   // Enter or Space pressed on the trigger and not released yet: the dialog it opens ignores the click it may still cause.
   let heldKey: string | undefined;
 
-  // A typed confirmation is never skipped, whatever a JavaScript caller passes.
-  const skipping = $derived(shiftSkip === true && !typed);
+  // The confirmable flow: `asking` while the capability is read and the action runs, `challenge` while the host's
+  // challenge waits for the person, `failed` when nothing can be confirmed, `classic` as for any other dialog.
+  let mode = $state<'classic' | 'asking' | 'challenge' | 'failed'>('classic');
+  let challenge = $state<ActionChallenge | undefined>();
+  let notice = $state('');
+  // Set once the page came back from a provider verification: it has no body of its own to send, so the BFF's held write
+  // is sent again by `resume`, under the request id of the first send.
+  let resumedFrom: string | undefined;
+  let asked = false;
+  let destroyed = false;
+  let body = $state<HTMLElement>();
+
+  // A typed confirmation is never skipped, whatever a JavaScript caller passes; neither is a confirmable one.
+  const skipping = $derived(shiftSkip === true && !typed && !confirmable);
   const hintShown = $derived(skipping && !requiresStepUp);
   const hintText = $derived(hint ?? ui.t('kit.confirm.shift_skip'));
-  const typedOk = $derived(!typed || phraseMatches(typed, phrase));
-  const errorText = $derived(failure ? ui.errorMessage(failure.error) : '');
+  const typedOk = $derived(mode === 'challenge' ? !challenge?.phrase || phraseMatches({ phrase: challenge.phrase.text, caseSensitive: challenge.phrase.caseSensitive }, phrase) : !typed || phraseMatches(typed, phrase));
+  const errorText = $derived(failure ? ceremonyErrorMessage(ui, failure.error) : '');
+  // The resource's name comes from the host and may carry bidi controls: it is isolated, and a blank one is left out.
+  const targetText = $derived.by(() => {
+    if (!challenge) return '';
+    const name = challenge.resource.displayName.trim() === '' ? undefined : isolate(challenge.resource.displayName);
+    if (name === undefined) return challenge.count > 1 ? ui.t('kit.confirm.action_target_count', { count: challenge.count }) : '';
+    return challenge.count > 1 ? ui.t('kit.confirm.action_target_more', { name, count: challenge.count - 1 }) : ui.t('kit.confirm.action_target', { name });
+  });
 
   export function show() {
     begin();
@@ -75,7 +107,8 @@
     if (pending) return;
     pending = true;
     failure = undefined;
-    const outcome = await runAction(action, { isStepUp, stepUp: stepUp ?? ui.stepUp });
+    // A classic call passes no argument: it is the write the page sends after its own confirmation.
+    const outcome = await runAction(() => action(), { isStepUp, stepUp: stepUp ?? ui.stepUp });
     pending = false;
     if (outcome.status === 'done') {
       open = false;
@@ -89,6 +122,161 @@
       failure = { error: outcome.error };
       open = true;
     }
+  }
+
+  // What a confirmable send came to, for the open dialog.
+  function settle(outcome: ConfirmableOutcome, reason?: string) {
+    if (destroyed) return;
+    pending = false;
+    if (outcome.status === 'done' || outcome.status === 'completed') {
+      open = false;
+      onDone?.(outcome.status === 'done' ? outcome.value : undefined);
+      return;
+    }
+    if (outcome.status === 'challenge') {
+      challenge = outcome.challenge;
+      mode = 'challenge';
+      const shown = outcome.challenge.reason;
+      notice = shown === 'required' ? (reason ?? '') : ui.t(challengeNoticeKeys[shown]);
+      failure = undefined;
+      phrase = '';
+      void focusChallenge();
+      return;
+    }
+    mode = 'failed';
+    failure = { error: outcome.error };
+    onError?.(outcome.error);
+    // Confirm is gone, and it may have held focus: Cancel is what is left.
+    void tick().then(() => body?.closest('dialog')?.querySelector<HTMLElement>('[data-kit-cancel]')?.focus());
+  }
+
+  async function focusChallenge() {
+    await tick();
+    const target = body?.querySelector<HTMLElement>('[data-kit-initial]') ?? body?.closest('dialog')?.querySelector<HTMLElement>('[data-kit-confirm]');
+    target?.focus();
+  }
+
+  const call = () => (resumedFrom !== undefined && resume !== undefined ? ui.client!.operation(resume, { originalRequestId: resumedFrom }) : action({ confirmable: true }));
+
+  // Opened in confirmable mode: the capability is read from the checked state, then the action runs for its challenge.
+  async function ask(reason?: string) {
+    pending = true;
+    failure = undefined;
+    challenge = undefined;
+    notice = '';
+    mode = 'asking';
+    if (resumedFrom === undefined) {
+      let can = false;
+      try {
+        can = confirmsActions(await ui.client?.state());
+      } catch (error) {
+        if (destroyed) return;
+        pending = false;
+        mode = 'classic';
+        failure = { error };
+        return;
+      }
+      if (destroyed) return;
+      if (!can) {
+        // An older host, or one without the guard: the classic dialog, so no write goes out before a confirmation.
+        pending = false;
+        mode = 'classic';
+        return;
+      }
+    }
+    settle(await sendConfirmable(call), reason);
+  }
+
+  // Confirm in a challenge: verify it (a step-up refusal goes to the handler, limited to the methods that meet the
+  // assurance), then send the write again for its ticket.
+  async function confirmChallenge() {
+    const current = challenge;
+    if (pending || !current || !ui.client) return;
+    pending = true;
+    failure = undefined;
+    const handler: StepUpHandler | undefined = stepUp ?? ui.stepUp;
+    const wrapped = handler && ((request: Parameters<StepUpHandler>[0]) => handler({ ...request, ...stepUpFor(current, resume === undefined ? undefined : { operation: resume, key: resumeKey }) }));
+    const client = ui.client;
+    const verified = await runAction(() => client.operation(verify, { originalRequestId: current.originalRequestId, ...(current.phrase ? { phrase } : {}) }), { isStepUp, stepUp: wrapped });
+    if (destroyed) return;
+    if (verified.status === 'failed') {
+      const code = errorCode(verified.error);
+      // The challenge ended (expired, locked, another binding): the person starts over with a fresh one.
+      if (code === 'Authentication.ActionChallengeExpired' || code === 'Bff.ChallengeExpired') {
+        resumedFrom = undefined;
+        await ask(ui.t('kit.confirm.action_notice_expired'));
+        return;
+      }
+      pending = false;
+      failure = { error: verified.stepUp ? Object.assign(new Error('step-up'), { code: 'Bff.StepUpRequired' }) : verified.error };
+      if (code === 'Authentication.ActionPhraseMismatch') {
+        const left = (verified.error as { params?: Record<string, unknown> }).params?.attemptsLeft;
+        if (typeof left === 'number') challenge = { ...current, attemptsLeft: left };
+      }
+      return;
+    }
+    settle(await sendConfirmable(call));
+  }
+
+  // Opening a confirmable dialog (by a press, `show()` or the bound `open`) asks the action for its challenge once;
+  // closing puts the dialog back to its classic state.
+  $effect(() => {
+    if (!open) {
+      asked = false;
+      untrack(() => {
+        mode = 'classic';
+        challenge = undefined;
+        notice = '';
+        resumedFrom = undefined;
+      });
+      return;
+    }
+    if (!confirmable || asked) return;
+    asked = true;
+    untrack(() => void ask());
+  });
+
+  // Back from a provider verification this dialog began (`resume`): the BFF turns the provider's answer into a held proof,
+  // and the held write is sent again for a fresh challenge, which the person confirms with that proof in hand.
+  onMount(() => {
+    void returned();
+    return () => {
+      destroyed = true;
+    };
+  });
+
+  async function returned() {
+    const client = ui.client;
+    if (!confirmable || resume === undefined || !client) return;
+    const mine = (back: Readonly<Record<string, string>>) => back.kind === 'action' && back.operation === resume && back.key === resumeKey;
+    if (!hasProviderReturn('resume', mine)) return;
+    let state;
+    try {
+      state = await client.state();
+    } catch {
+      return;
+    }
+    if (destroyed) return;
+    const back = takeProviderReturn(state.status === 'authenticated' ? state.identity.session.id : undefined, 'resume', mine);
+    if (!back?.resume) return;
+    asked = true;
+    resumedFrom = back.resume.originalRequestId;
+    mode = 'asking';
+    pending = true;
+    open = true;
+    // The provider refused (or the person cancelled there): its own code, and nothing to resume.
+    const refused = reauthenticationRefusal(state);
+    if (refused) {
+      settle({ status: 'failed', error: refused });
+      return;
+    }
+    try {
+      await completeProviderVerification(client);
+    } catch (error) {
+      settle({ status: 'failed', error });
+      return;
+    }
+    settle(await sendConfirmable(call));
   }
 
   const triggerProps = $derived<ConfirmTriggerProps>({
@@ -161,6 +349,28 @@
   });
 
   const initial = $derived(typed ? undefined : tone === 'danger' ? '[data-kit-cancel]' : '[data-kit-confirm]');
+  const typedField = $derived(mode === 'challenge' ? (challenge?.phrase ? { label: ui.t('kit.confirm.typed_label', { phrase: isolate(challenge.phrase.text) }) } : undefined) : typed ? { label: typed.label ?? ui.t('kit.confirm.typed_label', { phrase: typed.phrase }) } : undefined);
+  // The error is described first, as before; in a confirmable challenge the target and a fresh-challenge notice follow, so a
+  // screen reader announces what the action affects and why it asks again when the dialog speaks.
+  const describedby = $derived([`${id}-error`, ...(mode === 'challenge' && challenge ? [targetText ? `${id}-target` : undefined, notice ? `${id}-notice` : undefined] : [])].filter(Boolean).join(' '));
+  const statusText = $derived(pending ? (mode === 'asking' ? ui.t('kit.confirm.action_checking') : ui.t('kit.confirm.working')) : '');
+
+  function confirmPressed(event: MouseEvent) {
+    // Confirm takes a press that started in the dialog, not the click of a key still held from the trigger.
+    if (event.detail === 0 && heldKey !== undefined) return;
+    if (!typedOk || pending) return;
+    if (mode === 'challenge') void confirmChallenge();
+    else void execute(true);
+  }
+
+  function enter(event: KeyboardEvent) {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    if (typedOk && !event.repeat && !pending) {
+      if (mode === 'challenge') void confirmChallenge();
+      else void execute(true);
+    }
+  }
 </script>
 
 <!-- The wrapper only resets the hint's Escape dismissal when the pointer or focus leaves; it is not a control. -->
@@ -183,39 +393,24 @@
   onblur={() => (heldKey = undefined)}
 />
 
-<Dialog bind:open {title} {description} describedby="{id}-error" role="alertdialog" dismissible={!pending} closeButton={!pending} initialFocus={initial} {returnFocus} class={dialogClass}>
-  {#if typed}
-    <Field
-      label={typed.label ?? ui.t('kit.confirm.typed_label', { phrase: typed.phrase })}
-      name="{id}-typed"
-      bind:value={phrase}
-      autocomplete="off"
-      autocapitalize="off"
-      spellcheck={false}
-      data-kit-initial
-      onkeydown={(event) => {
-        if (event.key === 'Enter') {
-          event.preventDefault();
-          if (typedOk && !event.repeat) void execute(true);
-        }
-      }}
-    />
-  {/if}
-  {#if children}{@render children()}{/if}
+<Dialog bind:open {title} {description} {describedby} role="alertdialog" dismissible={!pending} closeButton={!pending} initialFocus={initial} {returnFocus} class={dialogClass}>
+  <div bind:this={body}>
+    {#if mode === 'challenge' && challenge}
+      {#if targetText}<p id="{id}-target" class="kit-confirm__target">{targetText}</p>{/if}
+      {#if notice}<p id="{id}-notice" class="kit-confirm__notice">{notice}</p>{/if}
+    {/if}
+    {#if typedField}
+      <Field label={typedField.label} name="{id}-typed" bind:value={phrase} autocomplete="off" autocapitalize="off" spellcheck={false} data-kit-initial onkeydown={enter} />
+    {/if}
+    {#if children}{@render children()}{/if}
+  </div>
   <p id="{id}-error" class="kit-confirm__error" role="alert">{errorText}</p>
-  <p class="kit-confirm__status" role="status">{pending ? ui.t('kit.confirm.working') : ''}</p>
+  <p class="kit-confirm__status" role="status">{statusText}</p>
   {#snippet footer()}
     <Button data-kit-cancel aria-disabled={pending} onclick={() => !pending && (open = false)}>{cancelLabel ?? ui.t('kit.confirm.cancel')}</Button>
-    <Button
-      data-kit-confirm
-      tone={tone === 'danger' ? 'danger' : 'primary'}
-      aria-disabled={pending || !typedOk}
-      onclick={(event: MouseEvent) => {
-        // Confirm takes a press that started in the dialog, not the click of a key still held from the trigger.
-        if (event.detail === 0 && heldKey !== undefined) return;
-        if (typedOk) void execute(true);
-      }}
-    >{confirmLabel ?? ui.t('kit.confirm.confirm')}</Button>
+    {#if mode !== 'failed'}
+      <Button data-kit-confirm tone={tone === 'danger' ? 'danger' : 'primary'} aria-disabled={pending || !typedOk || mode === 'asking'} onclick={confirmPressed}>{confirmLabel ?? ui.t('kit.confirm.confirm')}</Button>
+    {/if}
   {/snippet}
 </Dialog>
 
@@ -258,6 +453,15 @@
       visibility: visible;
       opacity: 1;
     }
+  }
+  .kit-confirm__target {
+    margin: 0 0 var(--kit-space-3);
+    font-weight: var(--kit-font-weight-strong);
+    overflow-wrap: anywhere;
+  }
+  .kit-confirm__notice {
+    margin: 0 0 var(--kit-space-3);
+    color: var(--kit-color-text-muted);
   }
   .kit-confirm__error {
     margin: var(--kit-space-3) 0 0;

@@ -35,6 +35,21 @@ describe('ConfirmDialog types', () => {
     expect([on, off, onComponent]).toHaveLength(3);
   });
 
+  it('accept confirmable with a typed confirmation or shiftSkip, and the resume props', () => {
+    const typed: ConfirmDialogProps = { ...base, confirmable: true, typed: { phrase: 'Acme' }, resume: '/x/resume', resumeKey: 'row-1', verify: '/verify' };
+    const skip: ConfirmDialogProps = { ...base, confirmable: true, shiftSkip: true };
+    const onComponent: ComponentConfirmProps = { ...base, confirmable: true, resume: '/x/resume' };
+    expect([typed, skip, onComponent]).toHaveLength(3);
+  });
+
+  it('hand the action a call it may pass on, and accept one that ignores it', () => {
+    const passes: ConfirmDialogProps = { ...base, confirmable: true, action: (call) => call?.confirmable };
+    const ignores: ConfirmDialogProps = { ...base, confirmable: true, action: async () => {} };
+    // @ts-expect-error a call is not a number
+    const wrong: ConfirmDialogProps = { ...base, action: (call: number) => call };
+    expect([passes, ignores, wrong]).toHaveLength(3);
+  });
+
   it('require a title and an action', () => {
     // @ts-expect-error no action
     const noAction: ConfirmDialogProps = { title: 'x' };

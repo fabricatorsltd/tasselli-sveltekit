@@ -1,6 +1,28 @@
 /** Where an error was decided: the BFF itself, or the backend answer it forwards. */
 export type ErrorSource = 'bff' | 'backend';
 
+/**
+ * What the browser learns of a held action confirmation challenge (Tasselli 0.34): every member of the host's challenge
+ * except its id, and the request id the write was first sent with, which names the held challenge for the verification
+ * and the resume. Display text comes from the host after authorization; the Kit shows it as text, never as markup.
+ */
+export interface ActionChallengeView {
+  originalRequestId: string;
+  action: string;
+  /** `required` (no usable ticket), `expired` (the ticket is spent or lapsed), `changed` (the state moved) or `stale` (the authentication is too old). */
+  reason: 'required' | 'expired' | 'changed' | 'stale';
+  resource: { kind: string; displayName: string };
+  count: number;
+  /** The phrase the person must type, or null when the action asks for none. */
+  phrase: { text: string; caseSensitive: boolean } | null;
+  /** The authentication the verification demands, or null when the session's own suffices. */
+  assurance: { level: string; maximumAgeSeconds: number } | null;
+  /** The step-up methods that meet it for this account: `primary`, `totp`, `passkey`. */
+  methods: string[];
+  attemptsLeft: number;
+  expiresAt: string;
+}
+
 export interface AppErrorDetails {
   source?: ErrorSource;
   /** Seconds the browser should wait before retrying, capped at 300. */
@@ -11,6 +33,8 @@ export interface AppErrorDetails {
   params?: Readonly<Record<string, string | number>>;
   /** The person a bulk operation stopped at: a canonical lowercase Guid, from a route that declares it. */
   userId?: string;
+  /** The held challenge a 403 `Bff.ActionConfirmationRequired` carries. */
+  challenge?: Readonly<ActionChallengeView>;
 }
 
 /** An error with a stable code (`Area.Reason`) and an HTTP status, answered to the browser as a JSON envelope. */
@@ -22,6 +46,7 @@ export class AppError extends Error {
   readonly retryAt: number | undefined;
   readonly params: Readonly<Record<string, string | number>> | undefined;
   readonly userId: string | undefined;
+  readonly challenge: Readonly<ActionChallengeView> | undefined;
 
   constructor(code: string, status = 400, details: AppErrorDetails = {}) {
     super(code);
@@ -33,5 +58,6 @@ export class AppError extends Error {
     this.retryAt = details.retryAt;
     this.params = details.params;
     this.userId = details.userId;
+    this.challenge = details.challenge;
   }
 }

@@ -93,6 +93,13 @@ Italian page, or copy the file into the product's catalog as its `it` locale:
 | `kit.confirm.shift_skip` | Hold Shift to skip this confirmation. | `ConfirmDialog` hint with `shiftSkip` |
 | `kit.confirm.typed_label` | Type {phrase} to confirm | `ConfirmDialog` typed confirmation |
 | `kit.confirm.step_up_required` | Verify your identity to continue. | default text of a step-up refusal |
+| `kit.confirm.action_checking` | Preparing the confirmation | `ConfirmDialog` with `confirmable` (announced while the first run waits) |
+| `kit.confirm.action_target` | Affects: {name} | `ConfirmDialog` with `confirmable`: the resource the host names |
+| `kit.confirm.action_target_more` | Affects: {name} and {count} more | the same, for a batch (`count` is the number of other targets) |
+| `kit.confirm.action_target_count` | Affects {count} items | the same, for a batch whose first target has no display name |
+| `kit.confirm.action_notice_expired` | The earlier confirmation is no longer valid. Confirm again. | a fresh challenge with the reason `expired` |
+| `kit.confirm.action_notice_changed` | This changed while you were confirming. Check it and confirm again. | a fresh challenge with the reason `changed` |
+| `kit.confirm.action_notice_stale` | Your sign-in is too old for this action. Confirm again and verify your identity. | a fresh challenge with the reason `stale` |
 | `kit.error.generic` | Something went wrong. Try again. | default text of any other failure |
 | `kit.table.empty` | Nothing to show. | `DataTable` |
 | `kit.table.loading` | Loading | `DataTable` |
@@ -252,7 +259,7 @@ Wraps the trigger and the action it confirms. A plain press opens a dialog with 
 | Prop | Default | Purpose |
 | --- | --- | --- |
 | `title`, `description` | title required | As in `Dialog` (the dialog is an `alertdialog`). |
-| `action` | required | `() => unknown \| Promise<unknown>`. A rejection keeps the dialog open (or opens it) and shows the error. |
+| `action` | required | `(call?: ActionCall) => unknown \| Promise<unknown>`. A rejection keeps the dialog open (or opens it) and shows the error. It gets no argument, except in a confirmable dialog. |
 | `label` | none | Text of the default trigger button. Without `label` and `trigger` no trigger is rendered: open it with `open` or `show()`. |
 | `trigger` | default button | A snippet that receives the props to spread onto your own element: `{#snippet trigger(props)}<MyButton {...props}>Delete</MyButton>{/snippet}`. The element must forward the handlers (`onclick`, `onkeydown`, `onkeyup`, `onpointerdown`, `onblur`) and `aria-*`: spread all of them. |
 | `confirmLabel`, `cancelLabel` | catalog | Button texts. |
@@ -262,6 +269,9 @@ Wraps the trigger and the action it confirms. A plain press opens a dialog with 
 | `requiresStepUp` | `false` | The action needs a step-up: Shift never skips the dialog. |
 | `stepUp` | the provider's | The step-up handler for this action. |
 | `isStepUp` | `isStepUpRequired` | Which failures are step-up refusals. |
+| `confirmable` | `false` | Tasselli 0.34 action confirmation: opening the dialog runs `action` and shows the host's challenge; see [Confirm through the host](#confirm-through-the-host). |
+| `resume`, `resumeKey` | none | With `confirmable`: the BFF operation that sends the held write again (`<operation>/resume`), and what tells the dialogs of one operation on a page apart (a row id). |
+| `verify` | `/action-confirmations/verify` | With `confirmable`: the BFF operation that verifies a challenge. |
 | `onDone(value)`, `onError(error)` | none | `onError` takes a failure that is not a step-up refusal; without it the dialog shows the message. |
 | `hint` | catalog `kit.confirm.shift_skip` | The hint under the trigger with `shiftSkip`. |
 | `open` | `false` | Bindable, to open it from elsewhere (a menu item). |
@@ -297,6 +307,49 @@ show it: a touch-only device has no Shift to hold. The hint wraps within 16rem (
 
 (a JavaScript caller that passes both gets the dialog). `activation()` and `isSkipKey()` from `/confirm` hold the
 rule, so a product that builds its own trigger can reuse it.
+
+### Confirm through the host
+
+With Tasselli 0.34's action confirmation (Kit 0.5) the host, not the page, says what is being confirmed: it answers a
+write without a ticket with a challenge and no effect (`RequireTasselliActionConfirmation`), and the BFF holds that
+challenge. `confirmable` makes the dialog work from it:
+
+```svelte
+<ConfirmDialog
+  confirmable
+  resume="/projects/delete/resume"
+  title="Delete this project?"
+  label="Delete"
+  tone="danger"
+  action={(call) => client.operation('/projects/delete', { id }, { method: 'DELETE', ...call })}
+  onDone={refresh}
+/>
+```
+
+`action` passes its `call` on to the operation: `{ confirmable: true }` asks the BFF for the first send of a confirmable
+write, which the BFF refuses with 409 `Bff.ActionConfirmationUnavailable`, before any upstream call, unless the host
+says it can challenge. The table entry is a `confirm` entry; see [the ceremonies](ceremonies.md#confirm-a-product-write).
+
+| Step | What happens |
+| --- | --- |
+| The dialog opens | The state is read. If `identity.features.actionConfirmation` is not true (an older host, or one without the guard), the dialog is the classic one: a confirmation, then `action()` with no argument, and `typed` applies. Otherwise `action({ confirmable: true })` runs at once. There is no generic "Are you sure?" step: a write without a ticket has no effect, and a script that sends it gets the challenge and nothing is deleted. |
+| The challenge arrives | The dialog shows only the host's data: the resource's display name (`kit.confirm.action_target`, or `_more` for a batch), the phrase field (`Type {phrase} to confirm`, replacing any `typed` prop, and `phraseMatches` keeps Confirm inert until it matches) and the reason after a fresh challenge. A challenge with no phrase needs one press of Confirm. |
+| Confirm | `verify` runs with `{ originalRequestId, phrase }`. When the host's assurance is not met the BFF answers `Bff.StepUpRequired` and the step-up handler runs, limited to the `methods` the challenge names (`primary` for a password or a provider, `totp`, `passkey`). |
+| After the verification | `action({ confirmable: true })` runs again. The page repeats the same operation, so the client reuses the request id and the BFF sends the held ticket once. The dialog closes and calls `onDone(value)`. |
+| A fresh challenge | The write changed, the authentication is too old or the ticket lapsed: the dialog shows the new challenge with `kit.confirm.action_notice_changed`, `_stale` or `_expired`. After two in a row the BFF answers 409 `Bff.ConfirmationLoop`, and the dialog stops with `kit.error.confirmation_loop`. |
+| The host already did it | `Bff.ActionAlreadyCompleted` is a success: the dialog closes and calls `onDone()` with no value, so the page refreshes its data. |
+| A mistyped phrase | `kit.error.phrase_mismatch_left` with the attempts left; the field keeps what was typed. |
+| A challenge that ended | `Authentication.ActionChallengeExpired` (or `Bff.ChallengeExpired`): the dialog asks the action for a fresh challenge once and says so. |
+
+A verification at a provider takes the page away (`StepUpDialog` with `reauthenticationProviders`). With `resume` set the
+dialog leaves a return marker (`StepUpRequest.resume`: `{ kind: 'action', operation, originalRequestId, key? }`), and the
+page that mounts it again takes the marker back, completes the provider proof, sends the held write again through the
+`resume` operation (the BFF uses the body it held, so the page needs none) and shows the fresh challenge; the person types
+the phrase again and the write goes through the same operation. Without `resume` a provider verification only holds the
+proof, and the person confirms again. Give each dialog of a list its own `resumeKey`.
+
+`shiftSkip` never skips a confirmable dialog. `sendConfirmable`, `challengeOf`, `confirmsActions` and `stepUpFor` from
+`/confirm` hold the rules, for a product that builds its own dialog.
 
 ### Failures and the step-up hook
 

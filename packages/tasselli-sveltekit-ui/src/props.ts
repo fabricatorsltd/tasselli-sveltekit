@@ -177,7 +177,7 @@ export interface StepUpDialogApi {
    * Opens the dialog and answers `true` once the person verified, `false` when it closed without one. Concurrent calls
    * take turns. A request for the `primary` factor offers the password and the providers only.
    */
-  run(request?: Pick<StepUpRequest, 'factor' | 'resume'>): Promise<boolean>;
+  run(request?: Pick<StepUpRequest, 'factor' | 'resume' | 'methods'>): Promise<boolean>;
   show(): void;
   close(): void;
 }

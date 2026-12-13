@@ -243,8 +243,17 @@ From 0.34 (`TASSELLI_VERSION=0.34.0`) the script builds the host with `TasselliA
 shared secret (`ClientAddressSource.BffAuthenticated`), the loopback peers the test connects from (`AllowPrivateRanges`)
 and one host zone over 203.0.113.0/24, the address the Kit's test events carry (`contract/tasselli-host/Access.cs`,
 compiled only then), with no rule, block or country list, so every point allows. A zone cannot overlap the BFF peers,
-so the loopback addresses are no zone. The second registers `AddTasselliActionConfirmation` and its store
-(`contract/tasselli-host/ActionConfirmation.cs`).
+so the loopback addresses are no zone. The second registers `AddTasselliActionConfirmation` (a 30 second ticket, the
+shortest the options allow) and its store, and maps three confirmable project routes over an in-memory list the tests
+seed (`contract/tasselli-host/ActionConfirmation.cs`): a delete behind a typed name and a 30 second authentication, a
+rename behind an acknowledgement and a body, and an archive that declares no action. `contract/action-confirmation.contract.test.ts`
+runs the Kit's confirmable table against them: the challenge and its members, a wrong and a right phrase, the ticket and
+the key of the first send, a repeat under the same request id, a rename's receipt, a state that changed under the ticket
+and the loop it ends in, an expired ticket with an authentication gone stale and proven again (the host's clock moves 35
+seconds, inside the minute an access credential lasts), the guard's refusal of a write with no action, a resume from the
+held body, and a ticket put back by hand after a lost answer, which the host answers as already completed. Against a
+host before 0.34 the file runs one case instead: a confirmable write on the notes stand-in is refused with 409
+`Bff.ActionConfirmationUnavailable` before anything reaches the host, and the same write after a classic confirmation goes through.
 
 The tests read the version as `CONTRACT_TASSELLI_VERSION`. From 0.30 they list the sessions of two browsers of one
 person, revoke the other browser's session by id (and, past the revocation age, ask for a step-up, succeed with one

@@ -137,6 +137,14 @@ await client.operation('/factors/remove', { factorId }, { method: 'DELETE' });
   request). A cancelled call rejects with `AbortError` and keeps its request id, so the logical receipt is not lost:
   sending the same call again is answered from the BFF's receipt (or `Bff.OutcomeUnknown` for a write the backend
   cannot replay). A signal already aborted sends nothing.
+- `operation(path, body, { confirmable: true })` is the first send of a [confirmable write](ceremonies.md#confirm-a-product-write)
+  (Tasselli 0.34 action confirmation): it adds `X-App-Action-Expected: 1` (`headers.actionExpected`), which the BFF
+  refuses with 409 `Bff.ActionConfirmationUnavailable` unless the state's `identity.features.actionConfirmation` is true.
+  A 403 `Bff.ActionConfirmationRequired` keeps the request id (the BFF holds the write under it), so the same call sent
+  again after the verification is the resume; it throws an `AppRequestError` whose `challenge` is the validated
+  `ActionChallenge` (`originalRequestId`, `action`, `reason`, `resource`, `count`, `phrase`, `assurance`, `methods`,
+  `attemptsLeft`, `expiresAt`; never the host's challenge id), or undefined when the member is not the BFF's shape.
+  The verification itself is an ordinary operation: `operation('/action-confirmations/verify', { originalRequestId, phrase })`.
 - Ownership: the client remembers the person of the last state it saw (`owner()`, the `identity.userId`, or null). When
   another call sees a different person while an operation runs (an account switch in this tab), that operation's
   answer is discarded with `AppRequestError` `Bff.StaleResponse` and its request id ends; the stale answer changes
@@ -148,5 +156,5 @@ await client.operation('/factors/remove', { factorId }, { method: 'DELETE' });
   `rate-limited` (wait for `retryAt`), `password-write-refused` (409 `Authentication.PasswordWriteRefused`, nothing
   written), `conflict` (any other 409, its code unchanged) or `refused`.
 
-Options: `apiBase`, `headers: { csrf, requestId }`, `requestIdLifetimeMs` and `fetch`. Turning codes into messages is
+Options: `apiBase`, `headers: { csrf, requestId, actionExpected }`, `requestIdLifetimeMs` and `fetch`. Turning codes into messages is
 product copy: map `error.code` to catalog messages.

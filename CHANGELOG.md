@@ -6,7 +6,8 @@ breaking minor release carries a migration note.
 ## Unreleased
 
 The Kit for Tasselli .NET 0.34.0: the friction half of conditional access (network zones, blocks and country lists
-that add a second factor, a step-up or a refusal), and the 0.34 rename and last use of a sign-in method.
+that add a second factor, a step-up or a refusal), the 0.34 rename and last use of a sign-in method, and action
+confirmation (RFC 0001): a product write the host guards is confirmed by the person before it takes effect.
 
 ### Breaking changes
 
@@ -27,6 +28,18 @@ that add a second factor, a step-up or a refusal), and the 0.34 rename and last 
 - `SecurityPanel` shows "Recognized network: <name>" or "Outside your organization's networks" from the state's
   `access` member, and nothing when it is absent, with Tasselli 0.34. `accessReasonMessage` of `/ceremony` words the
   reason a tenant's entry is refused (`kit.access.reason_*`, English and Italian). `CeremonyIdentity` has the member.
+- `ConfirmDialog` takes `confirmable`, with Tasselli 0.34's action confirmation: opening the dialog runs `action`
+  (called with `{ confirmable: true }`, which it passes to `client.operation`), the host's challenge decides what the
+  dialog shows (the resource, the phrase to type) and Confirm verifies it, then runs `action` again. Without the host's
+  capability (`identity.features.actionConfirmation`) the dialog keeps the classic flow, and `typed` applies there only.
+  `resume`, `resumeKey` and `verify` carry a provider verification across the page leaving; see
+  [the dialog](docs/content/ui.md#confirm-through-the-host). `Bff.ActionAlreadyCompleted` closes it as a success with
+  no value.
+- A `StepUpRequest` can name the `methods` it accepts (`primary`, `totp`, `passkey`), and `StepUpDialog` offers only
+  those, opening even when the BFF holds a proof. `takeProviderReturn` and `hasProviderReturn` take an `accepts` filter,
+  so an asker takes back only its own return marker.
+- `kit.confirm.action_*`, `kit.error.action_unavailable`, `kit.error.confirmation_loop` and
+  `kit.error.phrase_mismatch*` have English and Italian words; a phrase mismatch shows the attempts left.
 
 ### @tasselli/sveltekit-bff
 
@@ -51,12 +64,39 @@ that add a second factor, a step-up or a refusal), and the 0.34 rename and last 
 - A step-up proof that the access policy did not read (403 `Authentication.AccessDenied` or 503
   `Authentication.AccessPolicyUnavailable` at the elevation or the write) stays held and unspent for the next attempt,
   and the answer reaches the caller as it is instead of settling through a state read.
+- `confirm: true` on a signed-in `write` entry of the ceremony table marks a product write that Tasselli 0.34's action
+  confirmation guards, and `actionConfirmation()` adds the verification at `/action-confirmations/verify` (a table with
+  a `confirm` entry needs it). The BFF holds the host's challenge under the browser's binding, answers 403
+  `Bff.ActionConfirmationRequired` with it (never the challenge's id), keeps the ticket the verification earns out of
+  every answer and receipt, and sends it once with the operation key of the first send when the browser repeats the
+  write under the same request id. It never sends a write again by itself. A digest, method or binding that differs
+  refuses the repeat; a third fresh challenge in a row is 409 `Bff.ConfirmationLoop`; `Authentication.ActionAlreadyCompleted`
+  is 409 `Bff.ActionAlreadyCompleted`. Each `confirm` entry also serves `<operation>/resume`. See
+  [the ceremonies](docs/content/ceremonies.md#confirm-a-product-write).
+- A confirmable first call (`X-App-Action-Expected: 1`, `clientHeaders.actionExpected`) is refused with 409
+  `Bff.ActionConfirmationUnavailable` and nothing sent unless the checked state says the host can challenge: the state
+  has `identity.features: { actionConfirmation }`, validated like the other members.
+- Route matchers take `confirmable`, which lets the operation key travel without `idempotent`; the BFF sends
+  `X-Tasselli-Action-Expected` and the ticket only to such a route, and `extraHeaders` cannot set them. `AppError` and
+  `errorResponse` carry a `challenge` member for the one error that has it.
+- A held step-up proof stays unspent when the verification refuses a phrase (`ActionPhraseMismatch`), a cooldown, a
+  challenge that is gone or a bad input, which Tasselli answers before it reads the proof.
+- `StepUpWriteOptions` takes `unspentOn` and `onError`; the context has `actionChallenges`, dropped with the person.
+
+### @tasselli/sveltekit-presentation
+
+- `operation(path, body, { confirmable: true })` asks the BFF for the first send of a confirmable write
+  (`headers.actionExpected`), and a 403 `Bff.ActionConfirmationRequired` keeps the request id, so the same call sent
+  again after the verification is the resume. The `AppRequestError` it throws has the validated `challenge`.
+  `AuthIdentity` has `features`.
 
 ### Repository
 
 - The contract test runs against Tasselli 0.32.0, 0.33.0 and 0.34.0 in CI (the 0.30.0 and 0.29.1 jobs left with the
   support for them), and its host registers conditional access (a zone over the test address, the address from the
-  BFF) and action confirmation from 0.34.
+  BFF) and action confirmation from 0.34, and the 0.34 run covers the action confirmation round trip against the
+  host's confirmable project routes: the challenge, the verification, the ticket sent once, a changed state, an expired
+  ticket with a stale authentication, the guard and a resume from the held body.
 
 ## 0.4.5 (2026-12-11)
 

@@ -16,6 +16,8 @@ export interface CeremonyIdentity {
   reauthentication: { password: boolean; providers: readonly string[] };
   /** What the access policy says about this request (Tasselli 0.34); absent without it. */
   access?: { zone: { id: string; displayName: string } | null; reason: string | null };
+  /** What the host can do (Tasselli 0.34); `actionConfirmation` says a confirmable write may be sent before the person confirms. */
+  features?: { actionConfirmation: boolean };
 }
 
 /** The BFF state (`<apiBase>/state`). The presentation client's `AuthState` satisfies it. */
@@ -84,6 +86,23 @@ export function errorCode(error: unknown): string | undefined {
   return typeof code === 'string' ? code : undefined;
 }
 
+/**
+ * The challenge a confirmable write was answered with (`error.challenge` of a 403 `Bff.ActionConfirmationRequired`),
+ * as the presentation client's `ActionChallenge` types it. The texts come from the host: show them as text.
+ */
+export interface ActionChallenge {
+  originalRequestId: string;
+  action: string;
+  reason: 'required' | 'expired' | 'changed' | 'stale';
+  resource: { kind: string; displayName: string };
+  count: number;
+  phrase: { text: string; caseSensitive: boolean } | null;
+  assurance: { level: string; maximumAgeSeconds: number } | null;
+  methods: readonly ('primary' | 'totp' | 'passkey')[];
+  attemptsLeft: number;
+  expiresAt: string;
+}
+
 const codeMessages: Readonly<Record<string, KitMessageKey>> = {
   'Authentication.InvalidCredentials': 'kit.error.invalid_credentials',
   'Authentication.InvalidProof': 'kit.error.invalid_proof',
@@ -106,6 +125,13 @@ const codeMessages: Readonly<Record<string, KitMessageKey>> = {
   'Bff.OutcomeUnknown': 'kit.error.outcome_unknown',
   'Bff.ResponseInterrupted': 'kit.error.outcome_unknown',
   'Bff.OneTimeResponseAlreadyDelivered': 'kit.error.one_time_delivered',
+  'Bff.ActionConfirmationUnavailable': 'kit.error.action_unavailable',
+  'Authentication.ActionConfirmationNotConfigured': 'kit.error.action_unavailable',
+  'Authentication.ActionConfirmationUnavailable': 'kit.error.action_unavailable',
+  'Bff.ConfirmationLoop': 'kit.error.confirmation_loop',
+  'Authentication.ActionChallengeExpired': 'kit.error.flow_expired',
+  'Authentication.ActionConfirmationLimit': 'kit.error.too_many_attempts',
+  'Authentication.ActionPhraseMismatch': 'kit.error.phrase_mismatch',
 };
 
 /** The codes after which the step that failed is over and the person starts it again. */
@@ -122,6 +148,9 @@ export function ceremonyErrorMessage(ui: Pick<UiContext, 't' | 'known' | 'errorM
   const known = ui.known(error);
   if (known !== undefined) return known;
   const code = errorCode(error);
+  // A typed phrase that does not match says how many tries are left, when the BFF names them.
+  const left = code === 'Authentication.ActionPhraseMismatch' ? (error as { params?: Record<string, unknown> }).params?.attemptsLeft : undefined;
+  if (typeof left === 'number') return ui.t('kit.error.phrase_mismatch_left', { count: left });
   const key = code === undefined ? undefined : codeMessages[code];
   return key ? ui.t(key) : ui.errorMessage(error);
 }

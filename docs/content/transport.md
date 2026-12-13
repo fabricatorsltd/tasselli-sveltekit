@@ -28,13 +28,13 @@ export const transport = createTransport({
 | `send` | the configured backend: global `fetch` against `BACKEND_ORIGIN`, or the binding `BACKEND_BINDING` names | The send port: `(event) => ({ origin, fetch })`; a custom one replaces the configured backend |
 | `bindings(event)` | none | Returns the platform bindings, where the default send port finds the binding `BACKEND_BINDING` names; on Workers `() => env` |
 | `idempotency.header` | `Idempotency-Key` | The header an idempotent route receives |
-| `headers` | Tasselli names | Rename `bffSecret`, `clientIp`, `traceSecret`, `traceparent`, `locale`, `timeZone` |
+| `headers` | Tasselli names | Rename `bffSecret`, `clientIp`, `traceSecret`, `traceparent`, `locale`, `timeZone`, `actionExpected`, `actionTicket` |
 | `responseHeaders` | `content-type`, `retry-after`, `content-disposition`, `location`, `server-timing` | Upstream headers passed to the browser; `set-cookie` throws `TypeError` at creation, since backend session cookies never reach the browser |
 | `extraHeaders(event, request)` | none | Product headers (a team or mode header); they cannot replace a Kit header |
 | `presentation(event, settings)` | the chosen language and the resolved zone | What to send as `x-locale` and `x-timezone` |
 | `timeoutMs` | 30000 | After it, 503 `Bff.BackendUnavailable` |
 
-A route matcher is `{ method, path, query?, idempotent?, bodyless?, redirect?, conditional?, errorUserId?, timeoutMs? }`. `path` and `query` must be anchored (`^...$`),
+A route matcher is `{ method, path, query?, idempotent?, confirmable?, bodyless?, redirect?, conditional?, errorUserId?, timeoutMs? }`. `path` and `query` must be anchored (`^...$`),
 or `createTransport` throws. Without `query`, a request with a query string is rejected. Methods are `GET`, `POST`,
 `PUT`, `PATCH` and `DELETE`.
 
@@ -142,7 +142,8 @@ locale and app version, so a catalog of one language or release is never revalid
 preconditions (`If-Match`) are not offered.
 
 A GET with a body throws `TypeError` before anything is sent. A JSON `body` is serialized; `rawBody` is sent as is with `contentType`. An
-`idempotencyKey` (16 to 128 characters of `A-Z a-z 0-9 _ -`) is sent only to routes marked `idempotent`.
+`idempotencyKey` (16 to 128 characters of `A-Z a-z 0-9 _ -`) is sent only to routes marked `idempotent` or `confirmable`.
+`confirmable` is Tasselli 0.34's [confirmable product write](ceremonies.md#confirm-a-product-write): the `ceremonyTable` sets it on the route of a `confirm` entry, and only such a route may carry `actionExpected: true` (`X-Tasselli-Action-Expected: 1`, the host's guard for a first call that has no ticket yet) and `actionTicket` (`X-Tasselli-Action-Ticket`, one verified ticket of 22 characters, a dot and 43). On any other route either one fails the call with 503 `Bff.InvalidConfiguration` and sends nothing, and neither header can be set by `extraHeaders` or a strategy.
 
 Every request carries these headers, plus the headers of Kit strategies (cookies, CSRF, step-up proof) and of
 `extraHeaders`:
@@ -157,7 +158,8 @@ Every request carries these headers, plus the headers of Kit strategies (cookies
 | `x-locale` | the language the person chose, when there is one; without it the backend applies its default, which must then be one of the BFF's locales (or a region of one), or every answer fails as `Bff.InvalidBackendResponse` |
 | `x-timezone` | the zone resolved for the request |
 | `Content-Type` | for a body, or any write to a route not marked `bodyless` |
-| `Idempotency-Key` | on idempotent routes, when given |
+| `Idempotency-Key` | on idempotent and confirmable routes, when given |
+| `X-Tasselli-Action-Expected`, `X-Tasselli-Action-Ticket` | on a confirmable route, when the call asks for the guard or carries a ticket |
 | `User-Agent` | only with `forwardUserAgent: true`: the browser's, as `forwardedUserAgent` cleans it |
 
 Nothing is copied from the browser request, apart from its `User-Agent` on a call that asks for it.

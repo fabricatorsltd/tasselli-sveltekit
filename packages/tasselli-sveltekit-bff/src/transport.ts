@@ -6,7 +6,7 @@ import { onAmbiguousElevation, retryUndispatchedElevation, type ElevationRecover
 import { defaultSend, safePath } from './internal/target.ts';
 import { childTraceparent, isTraceId, traceFromRequest, visibleTraceId, type Trace, type TraceLocals } from './trace.ts';
 
-export { AppError, type AppErrorDetails, type ErrorSource } from './internal/app-error.ts';
+export { AppError, type ActionChallengeView, type AppErrorDetails, type ErrorSource } from './internal/app-error.ts';
 export type { Dispatch, NotDispatched, Send, Upstream } from './internal/send.ts';
 
 // The runtime-neutral transport core. Every backend request is built from scratch: browser headers, cookies and
@@ -23,6 +23,12 @@ export interface RouteMatcher {
   query?: RegExp;
   /** The route honors the idempotency header; a key passed for any other route is not sent. */
   idempotent?: boolean;
+  /**
+   * The route is a confirmable product write (Tasselli 0.34 action confirmation, a ceremony entry with `confirm`): the
+   * operation key travels in the idempotency header without `idempotent`, and the Kit may add the expected-action guard
+   * and the one-time action ticket (`actionExpected`, `actionTicket`). Neither is ever sent to any other route.
+   */
+  confirmable?: boolean;
   /** The route takes no body, so no Content-Type is sent when none is given. */
   bodyless?: boolean;
   /**
@@ -55,6 +61,10 @@ export interface TransportHeaderNames {
   traceparent: string;
   locale: string;
   timeZone: string;
+  /** The guard header of a confirmable first call (`actionExpected`); Tasselli's `X-Tasselli-Action-Expected`. */
+  actionExpected: string;
+  /** The header of a verified action ticket; Tasselli's `TicketHeader`, `X-Tasselli-Action-Ticket` by default. */
+  actionTicket: string;
 }
 
 /** Tasselli header names. */
@@ -65,6 +75,8 @@ export const tasselliHeaders: Readonly<TransportHeaderNames> = Object.freeze({
   traceparent: 'traceparent',
   locale: 'x-locale',
   timeZone: 'x-timezone',
+  actionExpected: 'X-Tasselli-Action-Expected',
+  actionTicket: 'X-Tasselli-Action-Ticket',
 });
 
 /** Upstream response headers passed to the browser by default; everything else is dropped. */
@@ -86,6 +98,18 @@ export interface UpstreamOptions {
    * `Bff.InvalidConfiguration` and sends nothing, instead of dropping the key.
    */
   requireIdempotent?: boolean;
+  /**
+   * Asks the host to refuse the call with 400 `Authentication.ActionConfirmationNotConfigured` when the endpoint
+   * declares no action (`X-Tasselli-Action-Expected: 1`), so a first call that has no ticket yet fails closed. Only on a
+   * `confirmable` route: elsewhere the call fails with 503 `Bff.InvalidConfiguration` and sends nothing.
+   */
+  actionExpected?: boolean;
+  /**
+   * A verified action ticket the call spends, in Tasselli's ticket header. Only on a `confirmable` route, and only in the
+   * ticket's own form; a session call that carries one never repeats it (see `SessionRequestOptions.proof`). The ticket
+   * is sensitive: it is never logged and never reaches the browser.
+   */
+  actionTicket?: string;
   /**
    * One entity tag the caller holds for this representation (`"..."` or `W/"..."`, at most 200 characters), sent as
    * `If-None-Match`. Only on a `conditional` GET route: elsewhere the call fails with 503 `Bff.InvalidConfiguration`
@@ -188,6 +212,8 @@ const codePattern = /^[A-Za-z][A-Za-z0-9]*\.[A-Za-z][A-Za-z0-9]*$/;
 const localePattern = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,4}$/;
 const zonePattern = /^[A-Za-z0-9_+\-/]{1,64}$/;
 const idempotencyKeyPattern = /^[A-Za-z0-9_-]{16,128}$/;
+// An action ticket: the 22-character selector (the challenge id), a dot and the 43-character secret.
+const actionTicketPattern = /^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/;
 // One entity tag, strong or weak, of visible ASCII without a quote inside (RFC 9110 entity-tag), at most 200 characters.
 const canonicalGuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const entityTag = /^(?:W\/)?"[\x21\x23-\x7e]{1,200}"$/;
@@ -286,10 +312,16 @@ export function createTransport(options: TransportOptions): Transport {
     const hasBody = request.body !== undefined || request.rawBody !== undefined;
     if (hasBody && method === 'GET') throw new TypeError('A GET request cannot carry a body.');
     if (hasBody || (method !== 'GET' && !route.bodyless)) headers.set('Content-Type', request.contentType ?? 'application/json');
-    if (request.idempotencyKey !== undefined && request.requireIdempotent && !route.idempotent) throw new AppError('Bff.InvalidConfiguration', 503);
-    if (request.idempotencyKey !== undefined && route.idempotent) {
+    if (request.idempotencyKey !== undefined && request.requireIdempotent && !route.idempotent && !route.confirmable) throw new AppError('Bff.InvalidConfiguration', 503);
+    if ((request.actionExpected !== undefined || request.actionTicket !== undefined) && !route.confirmable) throw new AppError('Bff.InvalidConfiguration', 503);
+    if (request.idempotencyKey !== undefined && (route.idempotent || route.confirmable)) {
       if (!idempotencyKeyPattern.test(request.idempotencyKey)) throw new AppError('Bff.InvalidRequest', 400);
       headers.set(idempotencyHeader, request.idempotencyKey);
+    }
+    if (request.actionExpected === true) headers.set(names.actionExpected, '1');
+    if (request.actionTicket !== undefined) {
+      if (typeof request.actionTicket !== 'string' || !actionTicketPattern.test(request.actionTicket)) throw new AppError('Bff.InvalidConfiguration', 503);
+      headers.set(names.actionTicket, request.actionTicket);
     }
     if (request.ifNoneMatch !== undefined) {
       if (!route.conditional || method !== 'GET') throw new AppError('Bff.InvalidConfiguration', 503);
@@ -448,7 +480,7 @@ export function createTransport(options: TransportOptions): Transport {
 
 /**
  * The JSON answer for an error: `{ code, source, status, traceId }`, plus `retryAfterSeconds` (capped at 300),
- * `retryAt` (the exact deadline, ms since the epoch), `params` and `userId` when set, with Retry-After. Unknown errors answer 500 `Bff.Unexpected` without detail.
+ * `retryAt` (the exact deadline, ms since the epoch), `params`, `userId` and `challenge` (a held action confirmation challenge) when set, with Retry-After. Unknown errors answer 500 `Bff.Unexpected` without detail.
  */
 export function errorResponse(error: unknown, event: Pick<RequestEvent, 'locals'>): Response {
   const known = error instanceof AppError ? error : new AppError('Bff.Unexpected', 500);
@@ -458,6 +490,7 @@ export function errorResponse(error: unknown, event: Pick<RequestEvent, 'locals'
   if (known.retryAt !== undefined) body.retryAt = known.retryAt;
   if (known.params) body.params = known.params;
   if (known.userId !== undefined && canonicalGuid.test(known.userId)) body.userId = known.userId;
+  if (known.challenge !== undefined) body.challenge = known.challenge;
   const headers = new Headers({ 'content-type': 'application/json', 'cache-control': 'private, no-store' });
   if (known.retryAfterSeconds !== undefined) headers.set('retry-after', String(known.retryAfterSeconds));
   return new Response(JSON.stringify(body), { status: known.status, headers });

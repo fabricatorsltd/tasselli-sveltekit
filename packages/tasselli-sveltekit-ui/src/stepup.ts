@@ -147,12 +147,16 @@ export async function beginProviderVerification(
   return target;
 }
 
-/** Whether this tab holds a live return marker of the kind asked for, without reading or removing it: a page reads its state only then. */
-export function hasProviderReturn(kind: 'resume' | 'plain'): boolean {
+/**
+ * Whether this tab holds a live return marker of the kind asked for, without reading or removing it: a page reads its
+ * state only then. `accepts` (for a `resume` marker) narrows it to the markers the asker owns.
+ */
+export function hasProviderReturn(kind: 'resume' | 'plain', accepts?: (resume: Readonly<Record<string, string>>) => boolean): boolean {
   try {
     const raw = storage()?.getItem(returnKey);
     const back = raw ? (JSON.parse(raw) as Partial<ProviderReturn>) : undefined;
-    return typeof back?.expiresAt === 'number' && back.expiresAt > Date.now() && (typeof back.resume === 'object' && back.resume !== null) === (kind === 'resume');
+    const resumes = typeof back?.resume === 'object' && back.resume !== null;
+    return typeof back?.expiresAt === 'number' && back.expiresAt > Date.now() && resumes === (kind === 'resume') && (!accepts || !resumes || accepts(back.resume!));
   } catch {
     return false;
   }
@@ -160,10 +164,10 @@ export function hasProviderReturn(kind: 'resume' | 'plain'): boolean {
 
 /**
  * Takes this tab's return marker when it belongs to `session`, is still alive and is of the kind asked for (`resume`:
- * one an asker left something to resume in; `plain`: one without), and removes it. Any other marker stays for its
- * own reader, unless it is expired or names another session, which removes it.
+ * one an asker left something to resume in, narrowed by `accepts` to the asker's own; `plain`: one without), and removes
+ * it. Any other marker stays for its own reader, unless it is expired or names another session, which removes it.
  */
-export function takeProviderReturn(session: string | undefined, kind: 'resume' | 'plain'): ProviderReturn | undefined {
+export function takeProviderReturn(session: string | undefined, kind: 'resume' | 'plain', accepts?: (resume: Readonly<Record<string, string>>) => boolean): ProviderReturn | undefined {
   const store = storage();
   let back: Partial<ProviderReturn> | undefined;
   try {
@@ -180,6 +184,8 @@ export function takeProviderReturn(session: string | undefined, kind: 'resume' |
   }
   const resumes = typeof back.resume === 'object' && back.resume !== null;
   if (resumes !== (kind === 'resume')) return undefined;
+  // A marker some other asker left stays for it.
+  if (accepts && resumes && !accepts(back.resume!)) return undefined;
   store?.removeItem(returnKey);
   return back as ProviderReturn;
 }

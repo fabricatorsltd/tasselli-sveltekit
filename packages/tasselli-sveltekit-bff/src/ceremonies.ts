@@ -1,14 +1,14 @@
 import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
-import type { ContextLayer, KitContext } from './context.ts';
+import type { ContextLayer, HeldAction, KitContext } from './context.ts';
 import type { Elevation } from './elevation.ts';
-import { AppError } from './internal/app-error.ts';
+import { AppError, type ActionChallengeView } from './internal/app-error.ts';
 import { constantTimeEqual, hmacSha256, randomToken, sealFlow, unsealFlow } from './internal/crypto.ts';
 import { contextLocks } from './internal/context-lock.ts';
 import { flowAccess } from './internal/flow-context.ts';
 import type { BffConfig } from './internal/settings.ts';
 import { linkPageHeaders, tasselliLinkToken } from './links.ts';
 import type { ProviderRegistry } from './providers.ts';
-import { envelopeValue, parseSessionList, tasselliBridgeCookies, tasselliSessionPaths, type AuthenticationState, type SecondFactorMethod, type SecondFactorPending, type Session, type SessionState } from './session.ts';
+import { envelopeValue, parseSessionList, tasselliBridgeCookies, tasselliSessionPaths, type AuthenticationState, type SecondFactorMethod, type SecondFactorPending, type Session, type SessionRequestOptions, type SessionState } from './session.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 import { errorResponse, type HttpMethod, type RouteMatcher, type UpstreamOptions, type UpstreamResult } from './transport.ts';
 
@@ -262,6 +262,23 @@ export interface CeremonyEntry {
   readonly emailChallenge?: 'request' | 'code';
   /** The seconds a `request` step waits before the next request (resend) is sent; 60 by default. */
   readonly resendAfterSeconds?: number;
+  /**
+   * A signed-in product write that Tasselli 0.34's action confirmation guards (`RequireTasselliActionConfirmation`): the
+   * host answers it without a usable ticket with a 403 challenge, which the Kit holds (the original request id, the body
+   * digest and the checked fields, the operation key; at most 4 per binding) and answers as 403
+   * `Bff.ActionConfirmationRequired` with the challenge's members except its id. After the person verified it with the
+   * `actionConfirmation()` entry, the browser repeats the write under the same request id and body: the Kit then checks
+   * the digest and sends the ticket and the operation key once, and never sends the write again by itself. The table
+   * also serves `<operation>/resume` for it, which sends the held body again (after a provider verification took the
+   * page away). A confirmable first call (the browser asks with `confirmable`) needs the host's `features` flag: without
+   * it the answer is 409 `Bff.ActionConfirmationUnavailable` and nothing is sent. Excludes `stepUp`, `proof`, `retry`,
+   * `oneTime`, `uses` and `endsSession`: no step-up header and no held proof goes with a confirmable write.
+   */
+  readonly confirm?: true;
+  /** The verification of an action confirmation (`actionConfirmation()`); not for a product entry. */
+  readonly confirmVerify?: true;
+  /** A derived entry: `<operation>/resume` of the `confirm` entry it names. Built by `ceremonyTable`; not for a product entry. */
+  readonly resumes?: string;
 }
 
 /** What a shaper receives: the default answer, whether it is a replay from a receipt, and the browser's request id (writes). */
@@ -541,7 +558,7 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
 
 /** The operation path the `EmailConfirmation` component of the UI package calls by default. */
 /** The context fields the ceremonies own: a factor enrollment under way and the receipts of answered writes. */
-export const ceremonyContextFields = Object.freeze(['enrollment', 'receipts', 'oidcOutcome', 'emailConfirmation'] as const);
+export const ceremonyContextFields = Object.freeze(['enrollment', 'receipts', 'oidcOutcome', 'emailConfirmation', 'actionChallenges'] as const);
 
 export const emailConfirmationOperation = '/email-confirmation/complete';
 
@@ -792,6 +809,41 @@ export function providerReauthentication(options: { provider: string; returnPath
   });
 }
 
+/** The operation path of the verification of an action confirmation, as `actionConfirmation` serves it. */
+export const actionConfirmationOperations = Object.freeze({ verify: '/action-confirmations/verify' } as const);
+
+/** The suffix of the operation a `confirm` entry also serves: the held write sent again. */
+export const actionResumeSuffix = '/resume';
+
+// The refusals of the verification route that come before it reads a step-up proof (the challenge is looked up, the
+// cooldown and the phrase are checked first): the held proof stays good for the next attempt.
+const verifyUnspent: ReadonlySet<string> = new Set(['Authentication.ActionPhraseMismatch', 'Authentication.ActionConfirmationLimit', 'Authentication.ActionChallengeExpired', 'Authentication.InvalidInput']);
+
+/**
+ * The entry of Tasselli 0.34's verification route (`AddTasselliActionConfirmation`, `POST /action-confirmations/verify`),
+ * keyed by `actionConfirmationOperations.verify`. The browser sends `{ originalRequestId, phrase }`: the request id its
+ * confirmable write was first sent with names the held challenge, whose id the Kit adds, and `phrase` is sent only when
+ * the challenge asks for one (the Kit refuses a missing or an extra one before any call). The host's ticket is held by
+ * the Kit, like a step-up proof, and never reaches the browser, a receipt or a log. A held step-up proof goes in the
+ * step-up header; an assurance the host finds unmet answers 409 `Bff.StepUpRequired`, as any step-up write. A table
+ * with a `confirm` entry needs this entry. A host before 0.34 answers 404.
+ */
+export function actionConfirmation(options: { restrictions?: readonly CeremonyRestriction[]; allow?: CeremonyEntry['allow'] } = {}): Readonly<Record<string, CeremonyEntry>> {
+  return Object.freeze({
+    [actionConfirmationOperations.verify]: entry({
+      kind: 'write',
+      access: 'session',
+      method: 'POST',
+      path: `${identity}/action-confirmations/verify`,
+      fields: { originalRequestId: field.text(64, { pattern: requestIdPattern }), phrase: field.text(256, { optional: true }) },
+      stepUp: 'proof',
+      confirmVerify: true,
+      ...(options.restrictions ? { restrictions: Object.freeze([...options.restrictions]) } : {}),
+      ...(options.allow ? { allow: options.allow } : {}),
+    }),
+  });
+}
+
 /**
  * An entry for the product route that resumes a bridge flow after its provider, sending the held continuation under
  * `field` (default `token`) and a backend request id under `requestId` (kept across a lost answer, as a login step's).
@@ -949,9 +1001,12 @@ function checkEntry(key: string, value: CeremonyEntry) {
     if (!valid) fail(`field ${name} has an invalid rule`);
   }
   const params = parameters(value.path);
-  for (const name of params) {
-    const rule = value.fields[name];
-    if (!rule || rule.type !== 'text' || !rule.pattern || rule.optional) fail(`path parameter ${name} needs a required text field with a pattern`);
+  // A derived resume entry names the path of its confirm entry, whose fields the held body supplies.
+  if (!value.resumes) {
+    for (const name of params) {
+      const rule = value.fields[name];
+      if (!rule || rule.type !== 'text' || !rule.pattern || rule.optional) fail(`path parameter ${name} needs a required text field with a pattern`);
+    }
   }
   if (value.method === 'DELETE' && Object.keys(value.fields).some((name) => !params.includes(name))) fail('a DELETE sends no body, so every field is a path parameter');
   if (value.requestId !== undefined && ((value.kind !== 'login' && value.kind !== 'oidc-resume') || !['step', 'once'].includes(value.requestId))) fail('requestId belongs to a login step');
@@ -1026,6 +1081,23 @@ function checkEntry(key: string, value: CeremonyEntry) {
   if (value.retry !== undefined && (value.retry !== 'idempotent' || value.kind !== 'write' || value.oneTime || value.proof || value.stepUp || value.uses || value.method === 'DELETE')) {
     fail('retry belongs to a write with a body, no one-time answer, proof, step-up or challenge');
   }
+  if (value.confirm !== undefined) {
+    if (value.confirm !== true || value.kind !== 'write' || value.access !== 'session' || value.stepUp || value.proof || value.retry || value.oneTime || value.uses || value.endsSession || value.refusal || value.emailChallenge || value.handoff || value.confirmVerify || value.resumes) {
+      fail('confirm belongs to a signed-in product write and excludes stepUp, proof, retry, oneTime, uses, endsSession and refusal');
+    }
+  }
+  const sole = (name: string, ...optional: string[]) => Object.keys(value.fields).every((field) => field === name || optional.includes(field)) && value.fields[name]?.type === 'text' && value.fields[name].optional !== true;
+  if (value.confirmVerify !== undefined) {
+    if (value.confirmVerify !== true || value.kind !== 'write' || value.access !== 'session' || value.method !== 'POST' || value.stepUp !== 'proof' || !sole('originalRequestId', 'phrase') || value.fields.phrase?.type !== 'text' || value.fields.phrase.optional !== true) {
+      fail('confirmVerify belongs to the verification entry: a signed-in POST write with stepUp proof and the fields originalRequestId and phrase');
+    }
+    if (value.proof || value.retry || value.oneTime || value.uses || value.input || value.output || value.answer !== undefined || value.refusal || value.endsSession || value.confirm || value.resumes) fail('the verification entry has no answer, adapter or other behavior');
+  }
+  if (value.resumes !== undefined) {
+    if (typeof value.resumes !== 'string' || value.kind !== 'write' || value.access !== 'session' || value.method !== 'POST' || !sole('originalRequestId') || value.confirm || value.confirmVerify || value.stepUp || value.uses) {
+      fail('resumes belongs to the derived resume entry of a confirm entry');
+    }
+  }
   if (value.emailChallenge !== undefined) {
     const own = value.emailChallenge === 'request' ? Object.keys(value.fields).length === 0 : value.emailChallenge === 'code' && Object.keys(value.fields).join() === 'code' && value.fields.code?.type === 'text';
     if (!own || value.kind !== 'write' || value.access !== 'session' || value.method !== 'POST' || value.retry || value.uses || value.proof || value.oneTime || value.stepUp || value.input || value.output || value.refusal || value.endsSession) {
@@ -1053,7 +1125,30 @@ export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable
     if (entries[alias]) throw new TypeError(`Alias ${alias} is already an operation.`);
     entries[alias] = found;
   }
+  // A confirm entry also serves its held write sent again, for a page that lost its state to a provider verification.
+  for (const [key, value] of Object.entries(entries)) {
+    if (!value.confirm) continue;
+    const resume = `${key}${actionResumeSuffix}`;
+    if (entries[resume]) throw new TypeError(`Ceremony ${key}: ${resume} is already an operation.`);
+    entries[resume] = entry({
+      kind: 'write',
+      access: 'session',
+      method: 'POST',
+      path: value.path,
+      fields: { originalRequestId: field.text(64, { pattern: requestIdPattern }) },
+      resumes: key,
+      ...(value.restrictions ? { restrictions: value.restrictions } : {}),
+      ...(value.allow ? { allow: value.allow } : {}),
+      ...(value.answer === undefined ? {} : { answer: value.answer }),
+      ...(value.envelope === undefined ? {} : { envelope: value.envelope }),
+      ...(value.output ? { output: value.output } : {}),
+      ...(value.shape ? { shape: value.shape } : {}),
+      ...(value.errorUserId ? { errorUserId: true } : {}),
+    });
+  }
   for (const [key, value] of Object.entries(entries)) checkEntry(key, value);
+  const confirming = Object.entries(entries).find(([, value]) => value.confirm);
+  if (confirming && !Object.values(entries).some((value) => value.confirmVerify)) throw new TypeError(`Ceremony ${confirming[0]}: a confirm entry needs the verification entry; add actionConfirmation() to the table.`);
   const held = new Set(Object.values(entries).map((value) => value.holds));
   for (const [key, value] of Object.entries(entries)) {
     for (const name of value.alternatives ?? []) if (!held.has(name)) throw new TypeError(`Ceremony ${key}: no start holds the alternative ${name}.`);
@@ -1083,11 +1178,12 @@ export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable
   const routes = new Map<string, RouteMatcher>();
   const add = (route: RouteMatcher) => routes.set(`${route.method} ${route.path.source}`, route);
   for (const value of Object.values(entries)) {
-    if (sessionFunctions.has(value.kind)) continue;
+    if (sessionFunctions.has(value.kind) || value.resumes) continue;
     add({
       method: value.method,
       path: routeOf(value.path),
       ...(value.method === 'DELETE' ? { bodyless: true } : {}),
+      ...(value.confirm ? { confirmable: true } : {}),
       ...(value.kind === 'oidc-begin' ? { redirect: true } : {}),
       ...(value.retry === 'idempotent' ? { idempotent: true } : {}),
       ...(value.errorUserId ? { errorUserId: true } : {}),
@@ -1160,8 +1256,11 @@ export interface CeremoniesOptions<Product, State = unknown> {
   };
   /** Receipt lifetime (10 minutes) and count (32). */
   receipts?: { lifetimeMs?: number; max?: number };
-  /** `requestId` defaults to `X-App-Request-ID`; the CSRF header is the session's `clientHeaders.csrf`. */
-  clientHeaders?: { requestId?: string };
+  /**
+   * `requestId` defaults to `X-App-Request-ID`; the CSRF header is the session's `clientHeaders.csrf`. `actionExpected`
+   * (default `X-App-Action-Expected`) is the header with which the browser asks for a confirmable first call: `1`.
+   */
+  clientHeaders?: { requestId?: string; actionExpected?: string };
   /**
    * The product's shape of the `getState` answer, under the rules of an entry's `shape`; an `unavailable` state keeps
    * the Kit's shape. The Kit's own UI reads the default.
@@ -1202,6 +1301,17 @@ interface Receipt {
 const bodyLimit = 65_536;
 const callbackLimit = 32_768;
 const requestIdPattern = /^[A-Za-z0-9_-]{20,64}$/;
+// The id of a host challenge and the ticket built on it: the selector, a dot and the secret.
+const challengeIdPattern = /^[A-Za-z0-9_-]{22}$/;
+const ticketPattern = /^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/;
+// The held body of a confirmable write stays small: a context record is one value of a store (128 KiB in a Durable
+// Object), and four held writes share it with the rest.
+const heldBodyMax = 8192;
+const heldPerBinding = 4;
+// A fresh challenge on a resume (`changed`, `stale`, `expired`) is shown this many times in a row, then 409 `Bff.ConfirmationLoop`.
+const loopLimit = 2;
+const challengeReasons = new Set(['required', 'expired', 'changed', 'stale']);
+const challengeMethods = new Set(['primary', 'totp', 'passkey']);
 const headerName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const localPath = /^\/(?:[A-Za-z0-9._~-]+\/?)*$/;
 const instantPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -1380,6 +1490,45 @@ const flowLifetimeMs = 5 * 60_000;
 const handoffLifetimeMs = 5 * 60_000;
 const flowCookieOptions = { path: '/', secure: true, httpOnly: true, sameSite: 'none' } as const;
 
+const shown = (value: unknown, max: number, empty = false): string => {
+  if (typeof value !== 'string' || value.length > max || (!empty && value === '') || /[\u0000-\u001f\u007f]/.test(value)) invalid();
+  return value as string;
+};
+
+/**
+ * The challenge of a 403 `Authentication.ActionConfirmationRequired` answer, member by member: anything else, a member of
+ * the wrong type or an overlong text is the host's fault (502 `Bff.InvalidBackendResponse`, no detail). The challenge id
+ * comes back apart: it stays in the Kit.
+ */
+function parseChallenge(data: unknown): { challengeId: string; view: Omit<ActionChallengeView, 'originalRequestId'> } {
+  const error = isObject(data) && data.isSuccess === false && isObject(data.error) ? data.error : undefined;
+  if (!error || error.code !== 'Authentication.ActionConfirmationRequired' || typeof error.challengeId !== 'string' || !challengeIdPattern.test(error.challengeId)) invalid();
+  const reason = error.reason;
+  if (typeof reason !== 'string' || !challengeReasons.has(reason)) invalid();
+  const resource = isObject(error.resource) ? error.resource : invalid();
+  const phrase = error.phrase === null || error.phrase === undefined ? null : isObject(error.phrase) ? error.phrase : invalid();
+  const assurance = error.assurance === null || error.assurance === undefined ? null : isObject(error.assurance) ? error.assurance : invalid();
+  const methods = error.methods;
+  if (!Array.isArray(methods) || methods.length > 3 || methods.some((method) => typeof method !== 'string' || !challengeMethods.has(method)) || new Set(methods).size !== methods.length) invalid();
+  const number = (value: unknown, max: number) => (Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= max ? (value as number) : invalid());
+  if (phrase && typeof phrase.caseSensitive !== 'boolean') invalid();
+  const maximumAgeSeconds = assurance ? number(assurance.maximumAgeSeconds, 31_536_000) : 0;
+  return {
+    challengeId: error.challengeId,
+    view: {
+      action: shown(error.action, 128),
+      reason: reason as ActionChallengeView['reason'],
+      resource: { kind: shown(resource.kind, 64), displayName: shown(resource.displayName, 200, true) },
+      count: number(error.count, 1_000_000),
+      phrase: phrase ? { text: shown(phrase.text, 256), caseSensitive: phrase.caseSensitive as boolean } : null,
+      assurance: assurance ? { level: shown(assurance.level, 32), maximumAgeSeconds } : null,
+      methods: methods as string[],
+      attemptsLeft: number(error.attemptsLeft, 1000),
+      expiresAt: new Date(instantOf(error.expiresAt)).toISOString(),
+    },
+  };
+}
+
 export function createCeremonies<Product, State = unknown>(options: CeremoniesOptions<Product, State>): Ceremonies {
   const { session, elevation } = options;
   const layer = session.layer;
@@ -1394,6 +1543,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   if (!Number.isSafeInteger(receiptMax) || receiptMax < 1) throw new TypeError('receipts.max must be a positive integer.');
   const requestIdHeader = options.clientHeaders?.requestId ?? 'X-App-Request-ID';
   if (!headerName.test(requestIdHeader)) throw new TypeError(`"${requestIdHeader}" is not a valid header name.`);
+  const actionExpectedHeader = options.clientHeaders?.actionExpected ?? 'X-App-Action-Expected';
+  if (!headerName.test(actionExpectedHeader) || actionExpectedHeader.toLowerCase() === requestIdHeader.toLowerCase()) throw new TypeError(`"${actionExpectedHeader}" is not a valid header name for the confirmable-call header.`);
 
   const oidcProviders = Object.values(table.entries).filter((value) => value.kind === 'oidc-begin').map((value) => value.provider!);
   const navigatePath = options.oidc?.navigatePath ?? '/api/oidc/navigate';
@@ -1604,7 +1755,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     throw new AppError('Bff.ChallengeMethodMismatch', 400);
   }
 
-  async function call(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, path: string, body: unknown, onError?: UpstreamOptions['onError'], idempotencyKey?: string): Promise<UpstreamResult> {
+  async function call(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, path: string, body: unknown, onError?: UpstreamOptions['onError'], idempotencyKey?: string, extra: Pick<SessionRequestOptions, 'actionExpected' | 'actionTicket' | 'proof'> = {}): Promise<UpstreamResult> {
     const method = value.method as HttpMethod;
     const sent = method === 'DELETE' || method === 'GET' ? undefined : body;
     // A step that may sign in sends the browser's user agent, so the session records the person's device.
@@ -1614,9 +1765,9 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       await session.ensureBinding(event, context);
       return session.upstream(event, context, path, { method, body: sent, onError, ...(signsIn ? { forwardUserAgent: true } : {}), ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}) });
     }
-    if (value.stepUp) return elevation.stepUpWrite(event, context, path, sent, { method: method as Exclude<HttpMethod, 'GET'>, fresh: true, ...(value.keepInvalidProof === true ? { keepInvalidProof: true } : {}) });
+    if (value.stepUp) return elevation.stepUpWrite(event, context, path, sent, { method: method as Exclude<HttpMethod, 'GET'>, fresh: true, ...(value.keepInvalidProof === true ? { keepInvalidProof: true } : {}), ...(value.confirmVerify ? { unspentOn: verifyUnspent, ...(onError ? { onError } : {}) } : {}) });
     if (method === 'GET') return session.call(event, context, path);
-    return session.authenticatedUpstream(event, context, path, { method, body: sent, onError, ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}) });
+    return session.authenticatedUpstream(event, context, path, { method, body: sent, onError, ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}), ...extra });
   }
 
   const answerOf = (value: CeremonyEntry, result: UpstreamResult): unknown => {
@@ -1773,13 +1924,163 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return result.status === 204 ? undefined : projected(value, answerOf(value, result));
   }
 
-  async function execute(event: RequestEvent, context: KitContext<Product>, key: string, value: CeremonyEntry, fields: Record<string, unknown>, digest: string, idempotencyKey?: string): Promise<unknown> {
+  // -------------------------------------------------------------------------------------------------------------------
+  // Action confirmation (Tasselli 0.34): the challenge a confirmable write is answered with, held under the request id
+  // the browser sent it with, and the ticket the verification earns.
+
+  const bindingOfRequest = (event: RequestEvent, context: KitContext<Product>) => session.strategy.binding?.(event, context) ?? null;
+
+  const heldOf = (context: KitContext<Product>, requestId: string): HeldAction | undefined => context.actionChallenges?.find((held) => held.requestId === requestId && held.expiresAt > Date.now());
+
+  function dropHeld(context: KitContext<Product>, requestId: string) {
+    if (!context.actionChallenges) return;
+    context.actionChallenges = context.actionChallenges.filter((held) => held.requestId !== requestId);
+    if (!context.actionChallenges.length) delete context.actionChallenges;
+  }
+
+  // At most `heldPerBinding` per binding: a new one drops the oldest of its binding.
+  function holdAction(context: KitContext<Product>, held: HeldAction) {
+    const now = Date.now();
+    const kept = (context.actionChallenges ?? []).filter((item) => item.expiresAt > now && item.requestId !== held.requestId);
+    const same = kept.filter((item) => item.binding === held.binding);
+    const dropped = new Set(same.slice(0, Math.max(0, same.length - (heldPerBinding - 1))));
+    context.actionChallenges = [...kept.filter((item) => !dropped.has(item)), held];
+  }
+
+  // The held write of a request id, under the binding it was held under: another binding ends it.
+  function heldUnder(event: RequestEvent, context: KitContext<Product>, requestId: string): HeldAction | undefined {
+    const held = heldOf(context, requestId);
+    if (held && held.binding !== bindingOfRequest(event, context)) {
+      dropHeld(context, requestId);
+      throw new AppError('Bff.BindingChanged', 409);
+    }
+    return held;
+  }
+
+  // Whether the host says it can challenge (the `features` flag of the checked state). A state that cannot be read, or
+  // names no person, refuses the call as `requirePerson` would.
+  async function confirmsActions(event: RequestEvent, context: KitContext<Product>): Promise<boolean> {
+    const state = await session.readState(event, context);
+    if (state.status === 'unavailable') throw new AppError(state.error.code, state.error.status);
+    if (state.status !== 'authenticated') throw new AppError('Bff.SignInRequired', 401);
+    return (state.identity as AuthenticationState<unknown>).features?.actionConfirmation === true;
+  }
+
+  interface ConfirmedSend {
+    key: string;
+    ticket: string | undefined;
+    held: HeldAction | undefined;
+    extra: Pick<SessionRequestOptions, 'actionExpected' | 'actionTicket' | 'proof'>;
+  }
+
+  // Everything a confirmable write settles before its send: the held write of its request id (the same operation,
+  // method, body and binding), the capability for a first call that asks for the guard, the operation key and the
+  // ticket, which leaves the context before the send so it goes out at most once.
+  async function beginConfirmed(event: RequestEvent, context: KitContext<Product>, key: string, fields: Record<string, unknown>, digest: string, requestId: string, asked: boolean, resumed: boolean): Promise<ConfirmedSend> {
+    const held = heldUnder(event, context, requestId);
+    if (held) {
+      if (held.operation !== key || (!resumed && held.method !== event.request.method) || held.digest !== digest) throw new AppError('Bff.RequestConflict', 409);
+    } else {
+      if (encoder.encode(JSON.stringify(fields)).byteLength > heldBodyMax) throw new AppError('Bff.InputTooLarge', 413);
+      if (asked && !(await confirmsActions(event, context))) throw new AppError('Bff.ActionConfirmationUnavailable', 409);
+    }
+    const binding = bindingOfRequest(event, context);
+    let ticket: string | undefined;
+    if (held?.ticket) {
+      // Out of the context before the send, and stored with it: a spent or lapsed ticket is never offered again.
+      if (held.ticket.expiresAt > Date.now()) ticket = held.ticket.value;
+      delete held.ticket;
+    }
+    return {
+      key: held?.key ?? randomToken(),
+      ticket,
+      held,
+      extra: ticket !== undefined ? { actionTicket: ticket, proof: { value: ticket, binding } } : asked ? { actionExpected: true } : {},
+    };
+  }
+
+  // What a confirmable write's refusal means: a challenge is held and answered, a ticket the host found already used
+  // counts as committed, and any other refusal after a ticket went out ends the held write.
+  function settleConfirmed(event: RequestEvent, context: KitContext<Product>, key: string, fields: Record<string, unknown>, digest: string, requestId: string, sent: ConfirmedSend, error: unknown, raw: { data: unknown; status: number } | undefined): never {
+    if (!(error instanceof AppError)) throw error;
+    const hostCode = error.source === 'backend' ? error.code : undefined;
+    if (hostCode === 'Authentication.ActionConfirmationRequired' && error.status === 403) {
+      const { challengeId, view } = parseChallenge(raw?.data);
+      // A resume that carried a ticket and was answered with a challenge again: how many times in a row.
+      const loops = sent.ticket !== undefined && view.reason !== 'required' ? (sent.held?.loops ?? 0) + 1 : 0;
+      if (loops > loopLimit) {
+        dropHeld(context, requestId);
+        throw new AppError('Bff.ConfirmationLoop', 409);
+      }
+      holdAction(context, {
+        requestId,
+        operation: key,
+        method: sent.held?.method ?? event.request.method,
+        digest,
+        body: JSON.stringify(fields),
+        key: sent.key,
+        challengeId,
+        phrase: view.phrase !== null,
+        binding: bindingOfRequest(event, context),
+        expiresAt: Math.min(Date.parse(view.expiresAt), Date.now() + 15 * 60_000),
+        loops,
+      });
+      throw new AppError('Bff.ActionConfirmationRequired', 403, { challenge: { originalRequestId: requestId, ...view } });
+    }
+    if (hostCode === 'Authentication.ActionAlreadyCompleted' && error.status === 409) {
+      dropHeld(context, requestId);
+      throw new AppError('Bff.ActionAlreadyCompleted', 409);
+    }
+    // A recovery the session refused to repeat with a one-time ticket: the ticket is gone, and the person confirms again.
+    if (sent.ticket !== undefined) {
+      dropHeld(context, requestId);
+      if (error.source === 'bff' && error.code === 'Bff.StepUpRequired') throw new AppError('Bff.ChallengeExpired', 409);
+    }
+    throw error;
+  }
+
+  // The verification: the held challenge, the phrase it asks for and the step-up proof the assurance needs; the ticket
+  // the host answers is held and never leaves the Kit.
+  async function verifyConfirmation(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, fields: Record<string, unknown>): Promise<undefined> {
+    const held = heldUnder(event, context, fields.originalRequestId as string);
+    if (!held) throw new AppError('Bff.ChallengeExpired', 409);
+    const phrase = fields.phrase;
+    if (held.phrase ? typeof phrase !== 'string' || phrase.trim() === '' : phrase !== undefined) badInput();
+    let attemptsLeft: number | undefined;
+    const onError = (data: unknown) => {
+      const error = isObject(data) && isObject(data.error) ? data.error : undefined;
+      attemptsLeft = Number.isSafeInteger(error?.attemptsLeft) && (error!.attemptsLeft as number) >= 0 && (error!.attemptsLeft as number) <= 1000 ? (error!.attemptsLeft as number) : undefined;
+    };
+    let result: UpstreamResult;
+    try {
+      // Tasselli 0.34 reads `phrase` as a required member of the body (null when the challenge asks for none): leaving it out
+      // answers 400 `Authentication.InvalidInput`, which the host's guide says an acknowledgement should do.
+      result = await call(event, context, value, value.path, { challengeId: held.challengeId, phrase: held.phrase ? phrase : null }, onError);
+    } catch (error) {
+      if (error instanceof AppError && error.source === 'backend') {
+        // Unknown, expired, verified or locked: the host says one thing, and the held challenge is of no use.
+        if (error.code === 'Authentication.ActionChallengeExpired') dropHeld(context, held.requestId);
+        if (error.code === 'Authentication.ActionPhraseMismatch') throw new AppError(error.code, error.status, { source: 'backend', ...(attemptsLeft === undefined ? {} : { params: { attemptsLeft } }) });
+      }
+      throw error;
+    }
+    const answer = answerOf(value, result);
+    // The ticket is the challenge id, a dot and a secret: one of another challenge is the host's fault.
+    if (!isObject(answer) || typeof answer.ticket !== 'string' || !ticketPattern.test(answer.ticket) || !answer.ticket.startsWith(`${held.challengeId}.`)) invalid();
+    const expiresAt = Math.min(instantOf(answer.expiresAt), Date.now() + 15 * 60_000);
+    held.ticket = { value: answer.ticket, expiresAt };
+    held.expiresAt = Math.max(held.expiresAt, expiresAt);
+    return undefined;
+  }
+
+  async function execute(event: RequestEvent, context: KitContext<Product>, key: string, value: CeremonyEntry, fields: Record<string, unknown>, digest: string, idempotencyKey?: string, confirmation?: { requestId: string; asked: boolean; resumed: boolean }): Promise<unknown> {
     if (value.kind === 'sign-out') return void (await session.signOut(event, context));
     if (value.kind === 'refresh') return void (await (session.renew ?? session.refresh)(event, context));
     if (value.kind === 'revoke-all') return void (await elevation.revokeAll(event, context));
     if (value.kind === 'revoke-others') return void (await elevation.revokeOthers(event, context));
     if (value.kind === 'revoke-session') return void (await elevation.revokeSession(event, context, fields.sessionId as string));
     if (value.kind === 'oidc-begin') return oidcStart(event, context, value, fields);
+    if (value.confirmVerify) return verifyConfirmation(event, context, value, fields);
 
     const params = parameters(value.path);
     const path = value.path.replace(/\{([A-Za-z0-9]+)\}/g, (_, name: string) => {
@@ -1807,8 +2108,10 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     if (value.requestId === 'once') body.requestId = randomToken();
     else if (value.requestId === 'step') body.requestId = stepRequestId(context, step, digest, value.continuation ? context.pending?.cancelNonce : undefined);
     if (value.kind === 'login') delete context.flowError;
+    // A confirmable write settles its held challenge, key and ticket first; the ticket is out of the context from here.
+    const confirmed = value.confirm && confirmation ? await beginConfirmed(event, context, key, fields, digest, confirmation.requestId, confirmation.asked, confirmation.resumed) : undefined;
     // Stored before the send: a held request id or a spent challenge must survive a crash during the call.
-    if (value.requestId || spendFirst || value.handoff) await layer.checkpoint(event, context);
+    if (value.requestId || spendFirst || value.handoff || confirmed) await layer.checkpoint(event, context);
     // A login step may sign in: the context's next id gets its store ready during the backend call.
     if (value.kind === 'login') contextLocks.get(layer)?.prepareRotation(context as KitContext<unknown>);
 
@@ -1823,10 +2126,13 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           : undefined;
     };
 
+    let raw: { data: unknown; status: number } | undefined;
+    const keepRaw = (data: unknown, status: number) => void (raw = { data, status });
     let result: UpstreamResult;
     try {
-      result = await call(event, context, value, path, body, value.kind === 'login' ? onError : undefined, idempotencyKey);
+      result = await call(event, context, value, path, body, value.kind === 'login' ? onError : confirmed ? keepRaw : undefined, confirmed?.key ?? idempotencyKey, confirmed?.extra);
     } catch (error) {
+      if (confirmed) settleConfirmed(event, context, key, fields, digest, confirmation!.requestId, confirmed, error, raw);
       // A refusal ends the step; a lost answer, a 5xx or a request still in flight keep its request id and challenge.
       const refused = error instanceof AppError && error.status >= 400 && error.status < 500 && error.code !== 'Authentication.Conflict';
       if (refused && value.consume && context.enrollment?.kind === value.uses) delete context.enrollment;
@@ -1852,6 +2158,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       }
       throw error;
     }
+    // Committed: nothing of the held write is kept.
+    if (confirmed) dropHeld(context, confirmation!.requestId);
     const answer = answerOf(value, result);
     if (value.uses && context.enrollment?.kind === value.uses) delete context.enrollment;
 
@@ -2016,7 +2324,20 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         }
         let answer: unknown;
         try {
-          answer = await execute(event, context, key, value, fields, digest, idempotencyKey);
+          // The held write of a resume: its operation, its checked fields and its digest, as the first send had them.
+          let target: { key: string; value: CeremonyEntry; fields: Record<string, unknown>; digest: string; confirmation?: { requestId: string; asked: boolean; resumed: boolean } } = {
+            key,
+            value,
+            fields,
+            digest,
+            ...(value.confirm ? { confirmation: { requestId: id, asked: event.request.headers.get(actionExpectedHeader) === '1', resumed: false } } : {}),
+          };
+          if (value.resumes) {
+            const held = heldUnder(event, context, fields.originalRequestId as string);
+            if (!held || held.operation !== value.resumes) throw new AppError('Bff.ChallengeExpired', 409);
+            target = { key: held.operation, value: table.entries[held.operation]!, fields: JSON.parse(held.body) as Record<string, unknown>, digest: held.digest, confirmation: { requestId: held.requestId, asked: true, resumed: true } };
+          }
+          answer = await execute(event, context, target.key, target.value, target.fields, target.digest, idempotencyKey, target.confirmation);
         } catch (error) {
           if (error instanceof AppError && error.status < 500) context.receipts = (context.receipts ?? []).filter((item) => item.id !== id);
           throw error;

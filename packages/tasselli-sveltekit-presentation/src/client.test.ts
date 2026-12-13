@@ -324,3 +324,110 @@ test('prepareRealtime posts with the kept token, reads it again once after a CSR
   assert.strictEqual((await rejected(client.prepareRealtime())).code, 'Bff.InvalidResponse');
   assert.deepEqual([(await rejected(client.prepareRealtime())).status], [401]);
 });
+
+const challengeBody = (members: Record<string, unknown> = {}) => ({
+  code: 'Bff.ActionConfirmationRequired',
+  source: 'bff',
+  status: 403,
+  challenge: {
+    originalRequestId: 'r'.repeat(24),
+    action: 'project.delete',
+    reason: 'required',
+    resource: { kind: 'project', displayName: 'Billing API' },
+    count: 1,
+    phrase: { text: 'Billing API', caseSensitive: false },
+    assurance: { level: 'multiFactor', maximumAgeSeconds: 300 },
+    methods: ['totp', 'passkey'],
+    attemptsLeft: 5,
+    expiresAt: '2026-12-04T10:05:00.000Z',
+    ...members,
+  },
+});
+
+test('a confirmable operation asks for the guard, and the request id lives through its challenge', async () => {
+  const { calls, fetch } = recorder([
+    Response.json({ status: 'anonymous', csrf: 'tok' }),
+    Response.json(challengeBody(), { status: 403 }),
+    Response.json({ state: null, value: { done: true } }),
+    Response.json({ state: null }),
+  ]);
+  const client = createClient({ fetch });
+  const challenged = await rejected(client.operation('/projects/delete', { id: 'p1' }, { method: 'DELETE', confirmable: true }));
+  assert.deepEqual([challenged.code, challenged.status, challenged.outcomeUnknown], ['Bff.ActionConfirmationRequired', 403, false]);
+  assert.deepEqual<unknown>(challenged.challenge, challengeBody().challenge);
+  // The same call after the verification is the resume: the same id, and it need not ask again.
+  assert.deepEqual((await client.operation('/projects/delete', { id: 'p1' }, { method: 'DELETE', confirmable: true })).value, { done: true });
+  const headers = calls.slice(1).map((call) => new Headers(call.init.headers));
+  assert.strictEqual(headers[0]!.get('x-app-action-expected'), '1');
+  assert.strictEqual(headers[0]!.get('x-app-request-id'), headers[1]!.get('x-app-request-id'), 'the id of the challenged write');
+  // A call that does not ask sends no guard, and a finished write starts a new id.
+  await client.operation('/projects/delete', { id: 'p1' }, { method: 'DELETE' });
+  const last = new Headers(calls.at(-1)!.init.headers);
+  assert.isNull(last.get('x-app-action-expected'));
+  assert.notStrictEqual(last.get('x-app-request-id'), headers[1]!.get('x-app-request-id'));
+});
+
+test('the request id of a challenged write lives until the challenge expires, past the usual five minutes', async () => {
+  // Date.now is swapped by hand: the workers shim has no vi.
+  const realNow = Date.now;
+  let now = Date.parse('2026-12-04T10:00:00.000Z');
+  Date.now = () => now;
+  try {
+    for (const [expiresAt, same] of [['2026-12-04T10:20:00.000Z', true], ['2026-12-04T10:03:00.000Z', false]] as const) {
+      const { calls, fetch } = recorder([
+        Response.json({ status: 'anonymous', csrf: 'tok' }),
+        Response.json(challengeBody({ expiresAt }), { status: 403 }),
+        Response.json({ state: null, value: { done: true } }),
+      ]);
+      const client = createClient({ fetch });
+      await rejected(client.operation('/projects/delete', { id: 'p1' }, { method: 'DELETE', confirmable: true }));
+      now = Date.parse('2026-12-04T10:06:00.000Z');
+      await client.operation('/projects/delete', { id: 'p1' }, { method: 'DELETE', confirmable: true });
+      const [first, second] = calls.slice(1).map((call) => new Headers(call.init.headers).get('x-app-request-id'));
+      assert.strictEqual(first === second, same, expiresAt);
+      now = Date.parse('2026-12-04T10:00:00.000Z');
+    }
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('the guard header name is an option, and any other refusal still ends the request id', async () => {
+  const { calls, fetch } = recorder([
+    Response.json({ status: 'anonymous', csrf: 'tok' }),
+    Response.json({ code: 'Bff.ActionConfirmationUnavailable', source: 'bff' }, { status: 409 }),
+    Response.json({}),
+  ]);
+  const client = createClient({ fetch, headers: { actionExpected: 'X-Shop-Confirmable' } });
+  const refused = await rejected(client.operation('/projects/delete', { id: 'p1' }, { method: 'DELETE', confirmable: true }));
+  assert.deepEqual([refused.code, refused.status, refused.challenge], ['Bff.ActionConfirmationUnavailable', 409, undefined]);
+  await client.operation('/projects/delete', { id: 'p1' }, { method: 'DELETE' });
+  const [first, second] = calls.slice(1).map((call) => new Headers(call.init.headers));
+  assert.strictEqual(first!.get('x-shop-confirmable'), '1');
+  assert.notStrictEqual(first!.get('x-app-request-id'), second!.get('x-app-request-id'));
+});
+
+test('a challenge member that is not the BFF\'s shape reads as no challenge', async () => {
+  const bad: Record<string, unknown>[] = [
+    { reason: 'other' },
+    { originalRequestId: '' },
+    { resource: 'project' },
+    { methods: ['sms'] },
+    { phrase: { text: 'x' } },
+    { assurance: { level: 'multiFactor' } },
+    { count: -1 },
+    { attemptsLeft: 'five' },
+    { expiresAt: 5 },
+  ];
+  for (const members of bad) {
+    const error = await requestError(Response.json(challengeBody(members), { status: 403 }));
+    assert.strictEqual(error.code, 'Bff.ActionConfirmationRequired', JSON.stringify(members));
+    assert.isUndefined(error.challenge, JSON.stringify(members));
+  }
+  const elsewhere = await requestError(Response.json({ ...challengeBody(), code: 'Orders.Locked' }, { status: 403 }));
+  assert.isUndefined(elsewhere.challenge, 'only the challenge code carries one');
+  const without = await requestError(Response.json({ code: 'Bff.ActionConfirmationRequired' }, { status: 403 }));
+  assert.isUndefined(without.challenge);
+  const open = await requestError(Response.json(challengeBody({ phrase: null, assurance: null, methods: [] }), { status: 403 }));
+  assert.deepEqual([open.challenge?.phrase, open.challenge?.assurance, open.challenge?.methods], [null, null, []]);
+});

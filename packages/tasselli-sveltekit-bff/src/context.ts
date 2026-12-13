@@ -65,6 +65,39 @@ export interface BackendCookie {
   path?: string;
 }
 
+/**
+ * A confirmable write waiting for its confirmation (Tasselli 0.34 action confirmation), kept under the request id the
+ * browser first sent it with. It holds the host's challenge id, the digest and the checked fields of the browser body (so
+ * a resume after a provider redirect needs no body from the page), the operation key the first send minted and, once the
+ * person verified, the ticket. Personal data: it lives at most as long as the challenge, or the ticket when that outlasts
+ * it, and goes with the person. Never sent to the browser, a receipt or a log.
+ */
+export interface HeldAction {
+  /** The request id of the first send, the name the browser resumes it under. */
+  requestId: string;
+  /** The ceremony operation (`/projects/delete`) and the browser method it was sent with. */
+  operation: string;
+  method: string;
+  /** The digest of the raw browser body, keyed by the context's salt, the same as a receipt's. */
+  digest: string;
+  /** The checked browser fields as JSON, at most 8 KiB. */
+  body: string;
+  /** The operation key (idempotency header) minted at the first send; the ticket is bound to it. */
+  key: string;
+  /** The host's challenge id: sent to the verification, never to the browser. */
+  challengeId: string;
+  /** Whether the challenge asks for a typed phrase. */
+  phrase: boolean;
+  /** The backend binding it was held under (null without one). */
+  binding: string | null;
+  /** When the held record lapses: the challenge's expiry, or the ticket's when that is later. */
+  expiresAt: number;
+  /** The verified ticket, spent by one send, and until when it is good. */
+  ticket?: { value: string; expiresAt: number };
+  /** How many fresh challenges in a row a resume with a ticket was answered with (`changed`, `stale`, `expired`). */
+  loops: number;
+}
+
 /** Fields the Kit keeps per browser. Strategies and ceremonies use them; product code reads `product`. */
 export interface KitContext<Product = unknown> {
   schema: 1;
@@ -107,6 +140,8 @@ export interface KitContext<Product = unknown> {
    * held state comes back with the next accepted state of the same subject.
    */
   heldProduct?: Product;
+  /** The confirmable writes waiting for their confirmation: at most 4 per backend binding, the oldest dropped. */
+  actionChallenges?: HeldAction[];
   /** How the last OIDC callback ended, until the return page reads it (at most 5 minutes). */
   oidcOutcome?: { provider: string; purpose?: string; outcome: string; code?: string; next?: string; expiresAt: number; cancelNonce?: string };
   /**
@@ -126,7 +161,7 @@ export const kitContextFields = Object.freeze(['schema', 'expiresAt', 'requestSa
  * window, proof freshness, a held proof, an OIDC outcome and an email confirmation in progress). The session functions drop them whenever that person may change or is no
  * longer known: expiry, sign-out, sign-in and a refused state.
  */
-export const identityContextFields = Object.freeze(['enrollment', 'preferredLocale', 'stepUp', 'elevatedUntil', 'freshProof', 'oidcOutcome', 'emailConfirmation'] as const);
+export const identityContextFields = Object.freeze(['enrollment', 'preferredLocale', 'stepUp', 'elevatedUntil', 'freshProof', 'oidcOutcome', 'emailConfirmation', 'actionChallenges'] as const);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Product state
@@ -513,6 +548,10 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
       delete context.authReturnExpiresAt;
     }
     if (context.receipts) context.receipts = context.receipts.filter((receipt) => receipt.expiresAt > now);
+    if (context.actionChallenges) {
+      context.actionChallenges = context.actionChallenges.filter((held) => held.expiresAt > now);
+      if (!context.actionChallenges.length) delete context.actionChallenges;
+    }
     for (const [name, cookie] of Object.entries(context.cookies)) if (cookie.expiresAt !== undefined && cookie.expiresAt <= now) delete context.cookies[name];
   }
 

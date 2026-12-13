@@ -130,7 +130,7 @@ describe('SecurityPanel: the product draws parts', () => {
     }));
     mount({ state: withFactors(), factors: factorList, panel: { factorRow: row as never } });
     await waitFor(() => expect(screen.getAllByTestId('row').map((element) => element.textContent)).toEqual(['f-1|Phone|Authenticator app', 'f-2|Passkey|Passkey']));
-    expect(screen.getByRole('button', { name: 'Remove Phone' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Remove \u2068Phone\u2069' })).toBeTruthy();
   });
 
   it('draws the add actions with what can be added now', async () => {
@@ -692,8 +692,8 @@ describe('SecurityPanel: removing a method', () => {
     const client = fakeClient({ '/factors/remove': { state: null } }, withFactors(), { '/api/factors': { state: null, value: factorList } });
     render(SecurityHost, { props: { config: { client }, dialog: true } });
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: 'Remove Phone' }));
-    const dialog = screen.getByRole('alertdialog', { name: 'Remove Phone?' });
+    await user.click(await screen.findByRole('button', { name: 'Remove \u2068Phone\u2069' }));
+    const dialog = screen.getByRole('alertdialog', { name: 'Remove \u2068Phone\u2069?' });
     client.setState(authenticated({ factors: { password: true, totp: false, passkeys: 1, recoveryCodes: false } }));
     await user.click(within(dialog).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
@@ -711,7 +711,7 @@ describe('SecurityPanel: removing a method', () => {
     );
     render(SecurityHost, { props: { config: { client }, dialog: true } });
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: 'Remove Phone' }));
+    await user.click(await screen.findByRole('button', { name: 'Remove \u2068Phone\u2069' }));
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove' }));
     await user.type(await screen.findByLabelText(/^Password/), 'pw{Enter}');
     await waitFor(() => expect(client.count('/factors/remove')).toBe(2));
@@ -723,12 +723,12 @@ describe('SecurityPanel: renaming a method', () => {
   it('offers it only when the product asks', async () => {
     mount({ state: withFactors(), factors: factorList });
     await screen.findByText('Phone');
-    expect(screen.queryByRole('button', { name: 'Rename Phone' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Rename \u2068Phone\u2069' })).toBeNull();
   });
 
   it('sends the new name, reads the list again and says so', async () => {
     const { client, user } = mount({ state: withFactors(), factors: factorList, handlers: { '/factors/rename': { state: null } }, panel: { renameFactors: true } });
-    await user.click(await screen.findByRole('button', { name: 'Rename Phone' }));
+    await user.click(await screen.findByRole('button', { name: 'Rename \u2068Phone\u2069' }));
     const field = screen.getByLabelText(/^Name/) as HTMLInputElement;
     expect(field.value).toBe('Phone');
     expect(document.activeElement).toBe(field);
@@ -745,7 +745,7 @@ describe('SecurityPanel: renaming a method', () => {
 
   it('keeps the form and what was typed when the BFF refuses, and Cancel closes it', async () => {
     const { user } = mount({ state: withFactors(), factors: factorList, handlers: { '/factors/rename': () => Promise.reject(refusal404) }, panel: { renameFactors: true } });
-    await user.click(await screen.findByRole('button', { name: 'Rename Phone' }));
+    await user.click(await screen.findByRole('button', { name: 'Rename \u2068Phone\u2069' }));
     await user.type(screen.getByLabelText(/^Name/), ' 2{Enter}');
     await waitFor(() => expect(screen.getAllByRole('alert').some((element) => element.textContent !== '')).toBe(true));
     expect((screen.getByLabelText(/^Name/) as HTMLInputElement).value).toBe('Phone 2');
@@ -1091,7 +1091,7 @@ describe('SecurityPanel: the network the request comes from', () => {
 
   it('names the recognized network', async () => {
     mount({ state: withAccess({ zone: { id: 'office', displayName: 'Main office' }, reason: null }) });
-    await waitFor(() => expect(network()?.textContent).toBe('Recognized network: Main office'));
+    await waitFor(() => expect(network()?.textContent).toBe('Recognized network: \u2068Main office\u2069'));
   });
 
   it('says when the address is outside every network', async () => {
@@ -1107,7 +1107,7 @@ describe('SecurityPanel: the network the request comes from', () => {
 
   it('words the line in Italian', async () => {
     mount({ state: withAccess({ zone: { id: 'office', displayName: 'Sede' }, reason: null }), config: { messages: kitMessagesIt } });
-    await waitFor(() => expect(network()?.textContent).toBe('Rete riconosciuta: Sede'));
+    await waitFor(() => expect(network()?.textContent).toBe('Rete riconosciuta: \u2068Sede\u2069'));
     expect(kitMessagesIt['kit.security.network_outside']).toBe('Fuori dalle reti della tua organizzazione');
   });
 

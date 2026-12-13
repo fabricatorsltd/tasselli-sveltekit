@@ -78,6 +78,14 @@ export interface StepUpWriteOptions {
   keepInvalidProof?: boolean;
   /** Keeps a definitive backend 400 InvalidProof from the elevation exchange, after dropping the proof and local window. */
   keepInvalidElevationProof?: boolean;
+  /**
+   * Backend refusal codes the route answers before it reads the proof (the verification of an action confirmation
+   * checks the challenge, the cooldown and the phrase first): such a refusal leaves the held proof unspent for the next
+   * attempt, as an access refusal does.
+   */
+  unspentOn?: ReadonlySet<string>;
+  /** Called with the parsed body of the write's failure answer, before the error is thrown (see `UpstreamOptions.onError`). */
+  onError?: (data: unknown, status: number) => void;
 }
 
 export interface Elevation<Product> {
@@ -274,6 +282,7 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
         method: write.method ?? 'POST',
         body: input,
         idempotencyKey: write.idempotencyKey,
+        ...(write.onError ? { onError: write.onError } : {}),
         ...(proof !== undefined && strategy.header ? { proof: { value: proof, header: strategy.header, binding: live?.binding ?? null } } : {}),
         ...(lapseResent && { [singleElevationWrite]: true }),
       };
@@ -286,7 +295,7 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
       }
       return response;
     } catch (error) {
-      if (live && accessRefusal(error) && context.stepUp === live) {
+      if (live && (accessRefusal(error) || (error instanceof AppError && error.source === 'backend' && write.unspentOn?.has(error.code) === true)) && context.stepUp === live) {
         live.used = false;
         await checkpoint(event, context);
       }

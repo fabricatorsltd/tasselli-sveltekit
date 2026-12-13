@@ -32,6 +32,12 @@ export interface StepUpRequest {
    * `false` still means the person closed it.
    */
   readonly resume?: Readonly<Record<string, string>>;
+  /**
+   * The step-up methods the request accepts (Tasselli 0.34 action confirmation names the ones that meet an action's
+   * assurance for this account): `primary` (the password or a provider), `totp` and `passkey`. A `StepUpDialog` offers
+   * only these. Absent or empty: every method the state allows.
+   */
+  readonly methods?: readonly ('primary' | 'totp' | 'passkey')[];
 }
 
 /**

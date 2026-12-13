@@ -20,12 +20,14 @@ export class AppRequestError extends Error {
   readonly params: Readonly<Record<string, string | number>> | undefined;
   /** The person a bulk operation stopped at (a canonical lowercase Guid), when the BFF route names one. */
   readonly userId: string | undefined;
+  /** The held challenge of a 403 `Bff.ActionConfirmationRequired` (Tasselli 0.34 action confirmation), else undefined. */
+  readonly challenge: ActionChallenge | undefined;
 
   constructor(
     code: string,
     source: ErrorSource,
     status: number,
-    details: { outcomeUnknown?: boolean; retryAfterSeconds?: number; retryAt?: number; traceId?: string; params?: Readonly<Record<string, string | number>>; userId?: string } = {},
+    details: { outcomeUnknown?: boolean; retryAfterSeconds?: number; retryAt?: number; traceId?: string; params?: Readonly<Record<string, string | number>>; userId?: string; challenge?: ActionChallenge } = {},
   ) {
     super(code);
     this.name = 'AppRequestError';
@@ -38,7 +40,31 @@ export class AppRequestError extends Error {
     this.traceId = details.traceId;
     this.params = details.params;
     this.userId = details.userId;
+    this.challenge = details.challenge;
   }
+}
+
+/**
+ * What the BFF tells the browser of the challenge a confirmable write was answered with (Tasselli 0.34): every member of
+ * the host's challenge except its id, and `originalRequestId`, the request id the write was first sent with, which names
+ * the held challenge for `/action-confirmations/verify` and for the write's resume. The texts come from the host after
+ * authorization: show them as text, never as markup.
+ */
+export interface ActionChallenge {
+  originalRequestId: string;
+  action: string;
+  /** `required` (no usable ticket), `expired` (the ticket lapsed or is unknown), `changed` (the state moved) or `stale` (the authentication is too old). */
+  reason: 'required' | 'expired' | 'changed' | 'stale';
+  resource: { kind: string; displayName: string };
+  count: number;
+  /** What the person must type, or null when the action asks for no phrase. */
+  phrase: { text: string; caseSensitive: boolean } | null;
+  /** The authentication the verification demands, or null when the session's own suffices. */
+  assurance: { level: string; maximumAgeSeconds: number } | null;
+  /** The step-up methods that meet it for this account: `primary` (password or provider), `totp`, `passkey`. */
+  methods: Array<'primary' | 'totp' | 'passkey'>;
+  attemptsLeft: number;
+  expiresAt: string;
 }
 
 /** A 32-hex trace id, or undefined. */
@@ -76,6 +102,46 @@ export function errorReference(error: unknown): string | undefined {
 
 const codePattern = /^[A-Za-z][A-Za-z0-9]*\.[A-Za-z][A-Za-z0-9]*$/;
 
+// The challenge member of a 403 `Bff.ActionConfirmationRequired`, rebuilt from its checked members; anything else is
+// not the BFF's answer and reads as no challenge.
+function challengeOf(value: unknown): ActionChallenge | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  const text = (item: unknown, max: number, empty = false) => (typeof item === 'string' && item.length <= max && (empty || item !== '') ? item : undefined);
+  const count = (item: unknown) => (Number.isSafeInteger(item) && (item as number) >= 0 ? (item as number) : undefined);
+  const object = (item: unknown) => (item && typeof item === 'object' && !Array.isArray(item) ? (item as Record<string, unknown>) : undefined);
+  const originalRequestId = text(raw.originalRequestId, 64);
+  const action = text(raw.action, 128);
+  const reason = raw.reason === 'required' || raw.reason === 'expired' || raw.reason === 'changed' || raw.reason === 'stale' ? raw.reason : undefined;
+  const resource = object(raw.resource);
+  const kind = text(resource?.kind, 64);
+  const displayName = text(resource?.displayName, 200, true);
+  const phrase = raw.phrase === null ? null : object(raw.phrase);
+  const assurance = raw.assurance === null ? null : object(raw.assurance);
+  const methods = Array.isArray(raw.methods) && raw.methods.length <= 3 && raw.methods.every((method) => method === 'primary' || method === 'totp' || method === 'passkey') ? (raw.methods as ActionChallenge['methods']) : undefined;
+  const total = count(raw.count);
+  const attemptsLeft = count(raw.attemptsLeft);
+  const expiresAt = text(raw.expiresAt, 64);
+  if (!originalRequestId || !action || !reason || !kind || displayName === undefined || phrase === undefined || assurance === undefined || !methods || total === undefined || attemptsLeft === undefined || !expiresAt) return undefined;
+  const phraseText = phrase === null ? null : text(phrase.text, 256);
+  if (phrase !== null && (phraseText === undefined || typeof phrase.caseSensitive !== 'boolean')) return undefined;
+  const level = assurance === null ? null : text(assurance.level, 32);
+  const age = assurance === null ? null : count(assurance.maximumAgeSeconds);
+  if (assurance !== null && (level === undefined || age === undefined)) return undefined;
+  return {
+    originalRequestId,
+    action,
+    reason,
+    resource: { kind, displayName },
+    count: total,
+    phrase: phrase === null ? null : { text: phraseText!, caseSensitive: phrase.caseSensitive as boolean },
+    assurance: assurance === null ? null : { level: level!, maximumAgeSeconds: age! },
+    methods,
+    attemptsLeft,
+    expiresAt,
+  };
+}
+
 function params(value: unknown): Record<string, string | number> | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const entries = Object.entries(value as Record<string, unknown>)
@@ -86,7 +152,7 @@ function params(value: unknown): Record<string, string | number> | undefined {
 
 /** The typed error of a non-2xx answer. Error bodies are optional and never shown verbatim. */
 export async function requestError(response: Response): Promise<AppRequestError> {
-  let body: { code?: unknown; source?: unknown; traceId?: unknown; params?: unknown; retryAfterSeconds?: unknown; retryAt?: unknown; userId?: unknown } = {};
+  let body: { code?: unknown; source?: unknown; traceId?: unknown; params?: unknown; retryAfterSeconds?: unknown; retryAt?: unknown; userId?: unknown; challenge?: unknown } = {};
   try {
     const parsed: unknown = await response.json();
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) body = parsed as typeof body;
@@ -98,6 +164,7 @@ export async function requestError(response: Response): Promise<AppRequestError>
   const code = typeof body.code === 'string' && codePattern.test(body.code) ? body.code : 'Bff.RequestRejected';
   // The BFF's exact deadline: a time within the next 24 hours, else the capped wait.
   const retryAt = typeof body.retryAt === 'number' && Number.isSafeInteger(body.retryAt) && body.retryAt > Date.now() && body.retryAt <= Date.now() + 86_400_000 ? body.retryAt : undefined;
+  const challenge = code === 'Bff.ActionConfirmationRequired' ? challengeOf(body.challenge) : undefined;
   return new AppRequestError(
     code,
     body.source === 'backend' ? 'backend' : 'bff',
@@ -108,6 +175,7 @@ export async function requestError(response: Response): Promise<AppRequestError>
       ...(retryAt === undefined ? {} : { retryAt }),
       traceId: traceCode(body.traceId) ?? traceCode(response.headers.get('x-trace-id')),
       params: params(body.params),
+      ...(challenge ? { challenge } : {}),
       ...(typeof body.userId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(body.userId) ? { userId: body.userId } : {}),
     },
   );
@@ -141,6 +209,8 @@ export interface AuthIdentity<P = unknown> {
   actor?: { userId: string };
   /** What the access policy says about this request (Tasselli 0.34); absent without it. */
   access?: { zone: { id: string; displayName: string } | null; reason: string | null };
+  /** What this host can do (Tasselli 0.34): `actionConfirmation` is true when a confirmable write may be sent before the person confirms. */
+  features?: { actionConfirmation: boolean };
   product: P | null;
 }
 
@@ -188,6 +258,14 @@ export interface OperationOptions {
    * ran it, sending the same call again (same method, path and body) is answered from its receipt.
    */
   signal?: AbortSignal;
+  /**
+   * The call is the first send of a confirmable write (a `confirm` entry of the BFF's table, Tasselli 0.34 action
+   * confirmation): the BFF then refuses it with 409 `Bff.ActionConfirmationUnavailable`, before any upstream call, unless
+   * the host says it can challenge. A `<ConfirmDialog confirmable>` passes it to its action; leave it out for a write
+   * sent after a classic confirmation. A challenge (403 `Bff.ActionConfirmationRequired`) keeps the request id, so the
+   * same call repeated after the verification is the resume.
+   */
+  confirmable?: boolean;
 }
 
 /** The answer of a BFF operation: the state after it (null after a ceremony start) and the value for the browser. */
@@ -203,8 +281,8 @@ export interface OperationAnswer<V = unknown, P = unknown> {
 export interface ClientOptions {
   /** The BFF API base. Defaults to `/api`; the state endpoint is `<apiBase>/state`. */
   apiBase?: string;
-  /** Header names between browser and BFF. Default `X-App-CSRF` and `X-App-Request-ID`. */
-  headers?: { csrf?: string; requestId?: string };
+  /** Header names between browser and BFF. Default `X-App-CSRF`, `X-App-Request-ID` and `X-App-Action-Expected`. */
+  headers?: { csrf?: string; requestId?: string; actionExpected?: string };
   /** How long the same write keeps its request id while it is retried. Defaults to 5 minutes. */
   requestIdLifetimeMs?: number;
   /** The fetch to use. Defaults to the global fetch, read on every call. */
@@ -273,6 +351,7 @@ export function createClient(options: ClientOptions = {}): Client {
   const apiBase = options.apiBase ?? '/api';
   const csrfHeader = options.headers?.csrf ?? 'X-App-CSRF';
   const requestIdHeader = options.headers?.requestId ?? 'X-App-Request-ID';
+  const actionExpectedHeader = options.headers?.actionExpected ?? 'X-App-Action-Expected';
   const lifetime = options.requestIdLifetimeMs ?? 5 * 60_000;
   const call = (input: string, init: RequestInit) => (options.fetch ?? globalThis.fetch)(input, init); // kit-allow-global-fetch: browser calls to the BFF
   const pending = new Map<string, { id: string; expiresAt: number }>();
@@ -359,7 +438,7 @@ export function createClient(options: ClientOptions = {}): Client {
           method,
           credentials: 'same-origin',
           cache: 'no-store',
-          headers: { Accept: 'application/json', 'Content-Type': 'application/json', [csrfHeader]: token, [requestIdHeader]: held.id },
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json', [csrfHeader]: token, [requestIdHeader]: held.id, ...(request.confirmable ? { [actionExpectedHeader]: '1' } : {}) },
           body: serialized,
           signal,
         });
@@ -381,8 +460,15 @@ export function createClient(options: ClientOptions = {}): Client {
           continue;
         }
         // A 5xx keeps the id: the BFF holds an unknown receipt and answers the retry from it (a login step runs again
-        // with its held step id; any other write answers OutcomeUnknown once). A 4xx, OutcomeUnknown included, ends it.
-        if (response.status < 500) pending.delete(key);
+        // with its held step id; any other write answers OutcomeUnknown once). A 4xx, OutcomeUnknown included, ends it,
+        // except a challenge: the BFF holds the write under this id, and the same call after the verification is its resume.
+        if (response.status < 500 && error.code !== 'Bff.ActionConfirmationRequired') pending.delete(key);
+        // The held write waits for the person for as long as the challenge lives, which may outlast the request id's own
+        // lifetime: a verification completed after it still resumes this write instead of starting a new challenge.
+        if (error.code === 'Bff.ActionConfirmationRequired' && error.challenge) {
+          const until = Date.parse(error.challenge.expiresAt);
+          if (Number.isFinite(until) && until > held.expiresAt) held.expiresAt = until;
+        }
         throw error;
       }
       let answer: OperationAnswer<V, P>;

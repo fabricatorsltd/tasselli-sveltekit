@@ -265,8 +265,8 @@ processes serving one browser at once read the stored id and send it too; the sl
 
 ### Calls that spend a proof
 
-A call spends a proof when it carries `options.proof` (`{ value, header, binding }`, what `/elevation` passes) or any
-`options.headers`. Such a call is sent once:
+A call spends a proof when it carries `options.proof` (`{ value, header, binding }`, what `/elevation` passes), an
+`options.actionTicket` (a confirmable write's ticket, with `proof: { value, binding }` and no header) or any `options.headers`. Such a call is sent once:
 
 | Case | Answer |
 | --- | --- |
@@ -370,8 +370,8 @@ write.
 
 `identity` carries `userId`, `authority`, `session` (`id`, `assurance`, `authenticatedAt`, `absoluteExpiresAt`,
 `restriction`, `elevation`), `degradedRecovery`, `factors`, `mfa`, `password` (when reported), `loginMethods`,
-`stepUp`, `reauthentication`, `actor` (in an impersonation), `access` (Tasselli 0.34, with `AddTasselliAccess`) and
-`product`. Enumerations are the camelCase names the
+`stepUp`, `reauthentication`, `actor` (in an impersonation), `access` (Tasselli 0.34, with `AddTasselliAccess`),
+`features` (Tasselli 0.34, with `AddTasselliActionConfirmation`) and `product`. Enumerations are the camelCase names the
 state uses; tenants are not part of the Kit state.
 
 `access` is `{ zone, reason }`: `zone` is `{ id, displayName }` (at most 64 and 80 characters) for the host zone the request's
@@ -380,7 +380,12 @@ the state was read for a tenant whose entry the policy refuses (`outsideZone`, `
 No network or rule detail is ever present, and the member is absent when the backend does not register the policy. A
 `null` member, a zone without its id or name, or a reason that is not a name is malformed.
 
-The state is Tasselli 0.29's `AuthenticationStateV2`, with the `access` member of 0.34, and nothing else. `userId`, `session.id` and `actor.userId` must
+`features` is `{ actionConfirmation }`: true only when the host registered action confirmation and put its guard
+middleware in the pipeline, so a [confirmable write](ceremonies.md#confirm-a-product-write) may be sent before the person
+confirms. Only that flag is read, and it must be a boolean (an absent one reads as false); the member is absent on a host
+without the feature, and any other member of it is dropped. A `features` that is not an object is malformed.
+
+The state is Tasselli 0.29's `AuthenticationStateV2`, with the `access` and `features` members of 0.34, and nothing else. `userId`, `session.id` and `actor.userId` must
 be the lowercase "D" text of a Guid, as System.Text.Json writes them; `password` and `actor` are absent when Tasselli
 has none (it never writes them as `null`), so a `null` actor or password is malformed. A version 1 answer (whose
 `userId` was free text), any other spelling of a Guid, a malformed member, a product `stateProduct` refuses or a

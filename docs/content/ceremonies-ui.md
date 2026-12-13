@@ -79,7 +79,7 @@ Methods: `run(request?)` opens the dialog and answers `true` after a verificatio
 `SecurityPanel` with `primaryProof` sends one) offers only the password, described by `kit.stepup.primary_description`
 instead of the `description`, and the providers, a provider proof being of the first factor too (with a provider
 offered the description is `kit.stepup.primary_provider_description`); the next request offers every method again
-(0.4.0). The plain-TypeScript parts are `stepUpMethods(state, { passkeys })`, `verifyWithPassword`,
+(0.4.0). A request with `methods` (Kit 0.5; a `ConfirmDialog` with `confirmable` sends the methods that meet the host's assurance for this account: `primary` for the password and the providers, `totp`, `passkey`) offers only those, and opens even when the BFF holds a proof, since the host judges the proof against the assurance it asks for. The plain-TypeScript parts are `stepUpMethods(state, { passkeys })`, `verifyWithPassword`,
 `beginTotp`, `completeTotp` and `verifyWithPasskey` from `/stepup`, for a product that builds its own screen, and for
 a provider `stepUpProviders(state, offered)`, `providerVerificationPath(id)`, `beginProviderVerification(client, id,
 { session, path?, resume? })`, `hasProviderReturn(kind)`, `takeProviderReturn(session, kind)` and
@@ -645,13 +645,13 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | --- | --- | --- |
 | `kit.error.invalid_credentials` | The sign-in details are not right. Check them and try again. | `Authentication.InvalidCredentials` |
 | `kit.error.invalid_proof` | That code was not accepted. It may be wrong, expired or already used. | `Authentication.InvalidProof` |
-| `kit.error.too_many_attempts` | Too many attempts. Wait a moment and try again. | `Authentication.AttemptsExceeded` |
+| `kit.error.too_many_attempts` | Too many attempts. Wait a moment and try again. | `Authentication.AttemptsExceeded`, `Authentication.ActionConfirmationLimit` |
 | `kit.error.account_blocked` | This account cannot be used right now. Contact support. | `Authentication.AccountBlocked` |
 | `kit.error.factor_exists` | This method is already set up. | `Authentication.FactorAlreadyExists` |
 | `kit.error.password_policy` | This password does not meet the rules. Choose another one. | `Authentication.PasswordPolicy` |
 | `kit.error.password_write_refused` | The password could not be saved. Nothing was changed. | `Authentication.PasswordWriteRefused` |
 | `kit.error.password_too_long` | This password is too long. Choose a shorter one. | `Bff.PasswordTooLong` |
-| `kit.error.flow_expired` | This step expired. Start again. | `Bff.FlowExpired`, `Bff.ChallengeExpired`, `Bff.LoginExpired` |
+| `kit.error.flow_expired` | This step expired. Start again. | `Bff.FlowExpired`, `Bff.ChallengeExpired`, `Bff.LoginExpired`, `Authentication.ActionChallengeExpired` |
 | `kit.error.network` | The server could not be reached. Check the connection and try again. | `Bff.NetworkFailure` |
 | `kit.error.outcome_unknown` | The result is not known. Reload the page to see where things stand. | `Bff.OutcomeUnknown`, `Bff.ResponseInterrupted` |
 | `kit.error.one_time_delivered` | This was already shown once and cannot be shown again. Start again. | `Bff.OneTimeResponseAlreadyDelivered` |
@@ -659,6 +659,10 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.error.access_unavailable` | Access could not be checked right now. Try again in a moment. | `Authentication.AccessPolicyUnavailable` (Tasselli 0.34), a 503 worth trying again |
 | `kit.error.mfa_setup_required` | A second factor is required here and this account has none. Set one up, or contact your administrator. | `Authentication.MfaSetupRequired` (Tasselli 0.34) |
 | `kit.error.mfa_login_required` | A second factor is required here. Sign in again and use it. | `Authentication.MfaLoginRequired` (Tasselli 0.34) |
+| `kit.error.action_unavailable` | This action cannot be confirmed right now. Try again later or contact support. | `Bff.ActionConfirmationUnavailable` (Kit 0.5): the host does not say it can challenge a confirmable write; also the host's own `Authentication.ActionConfirmationNotConfigured` (a first call to a write that declares no action) and `Authentication.ActionConfirmationUnavailable` (a Recovery session, or a store that is down) |
+| `kit.error.confirmation_loop` | This kept changing, so it was not confirmed. Reload the page and try again. | `Bff.ConfirmationLoop` (Kit 0.5): a third fresh challenge in a row |
+| `kit.error.phrase_mismatch` | That does not match. Type it exactly as shown. | `Authentication.ActionPhraseMismatch` without the attempts left |
+| `kit.error.phrase_mismatch_left` | That does not match. {count} attempts left. | `Authentication.ActionPhraseMismatch` with `params.attemptsLeft` |
 | `kit.error.required` | Fill in this field. | an empty required field |
 | `kit.access.reason_outside_zone` | Your organization allows this only from its own networks. Connect from one of them and try again. | `access.reason` `outsideZone` (Tasselli 0.34) |
 | `kit.access.reason_unknown_address` | Your network address could not be checked, so access is not allowed. Try again later or contact your administrator. | `access.reason` `unknownAddress` (Tasselli 0.34) |

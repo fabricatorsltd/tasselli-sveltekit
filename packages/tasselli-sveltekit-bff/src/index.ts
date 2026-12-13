@@ -36,8 +36,8 @@ export interface BffOptions<Product, State = unknown> extends Omit<TransportOpti
   stateView?: SessionOptions<Product, State>['stateView'];
   preferredLocale?: SessionOptions<Product, State>['preferredLocale'];
   onBindingChange?: SessionOptions<Product, State>['onBindingChange'];
-  /** Headers between the browser and the BFF. Default `X-App-CSRF` and `X-App-Request-ID`. */
-  clientHeaders?: { csrf?: string; requestId?: string };
+  /** Headers between the browser and the BFF. Default `X-App-CSRF`, `X-App-Request-ID` and `X-App-Action-Expected`. */
+  clientHeaders?: { csrf?: string; requestId?: string; actionExpected?: string };
   /** `strategy` defaults to `elevation()`; `proofLifetimeMs` to 60 seconds. */
   stepUp?: Pick<ElevationOptions<Product>, 'strategy' | 'proofLifetimeMs' | 'replayElevation'>;
   /** Validates where a login or a step-up returns to. */
@@ -92,6 +92,13 @@ export function createBff<Product = null, State = unknown>(options: BffOptions<P
   // The transport takes the first matching route: a product route listed for the path of an idempotent ceremony would
   // drop its key, and a retry would run the write a second time.
   const allRoutes = [...(routes ?? []), ...ceremonyRoutes.routes];
+  // Likewise a confirmable write: its key and its guard and ticket headers go only to a route marked `confirmable`.
+  for (const [key, entry] of Object.entries(ceremonyRoutes.entries)) {
+    if (!entry.confirm) continue;
+    const sample = entry.path.replace(/\{[A-Za-z0-9]+\}/g, 'x');
+    const first = allRoutes.find((route) => route.method === entry.method && route.path.test(sample));
+    if (!first?.confirmable) throw new TypeError(`Ceremony ${key}: a product route for ${entry.method} ${entry.path} is listed first without confirmable: true.`);
+  }
   for (const [key, entry] of Object.entries(ceremonyRoutes.entries)) {
     if (entry.retry !== 'idempotent') continue;
     const sample = entry.path.replace(/\{[A-Za-z0-9]+\}/g, 'x');
@@ -123,7 +130,7 @@ export function createBff<Product = null, State = unknown>(options: BffOptions<P
     oidc,
     receipts,
     ...(shapeState ? { shapeState } : {}),
-    clientHeaders: { requestId: clientHeaders?.requestId },
+    clientHeaders: { requestId: clientHeaders?.requestId, actionExpected: clientHeaders?.actionExpected },
   });
   const bff: Bff<Product, State> = {
     config,
