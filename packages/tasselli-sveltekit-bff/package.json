@@ -161,17 +161,21 @@
       "./unsubscribe-worker": "workers-only"
     },
     "tasselli": {
-      "trace": ">=0.29.0 <0.34.0",
-      "presentation": ">=0.22.0 <0.34.0",
-      "session": ">=0.29.0 <0.34.0",
-      "stepUp": ">=0.29.0 <0.34.0",
-      "emailConfirmation": ">=0.30.0 <0.34.0",
-      "detection": ">=0.29.0 <0.34.0",
-      "sessionList": ">=0.30.0 <0.34.0",
-      "runtimeLogin": ">=0.30.0 <0.34.0",
-      "realtime": ">=0.32.0 <0.34.0",
-      "notifications": ">=0.32.0 <0.34.0",
-      "providerReauthentication": ">=0.33.0 <0.34.0"
+      "trace": ">=0.32.0 <0.35.0",
+      "presentation": ">=0.32.0 <0.35.0",
+      "session": ">=0.32.0 <0.35.0",
+      "stepUp": ">=0.32.0 <0.35.0",
+      "emailConfirmation": ">=0.32.0 <0.35.0",
+      "detection": ">=0.32.0 <0.35.0",
+      "sessionList": ">=0.32.0 <0.35.0",
+      "runtimeLogin": ">=0.32.0 <0.35.0",
+      "realtime": ">=0.32.0 <0.35.0",
+      "notifications": ">=0.32.0 <0.35.0",
+      "providerReauthentication": ">=0.33.0 <0.35.0",
+      "factorRename": ">=0.34.0 <0.35.0",
+      "access": ">=0.34.0 <0.35.0",
+      "actionConfirmation": ">=0.34.0 <0.35.0",
+      "rememberedFactor": ">=0.34.0 <0.35.0"
     }
   },
   "scripts": {

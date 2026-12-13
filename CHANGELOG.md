@@ -5,6 +5,17 @@ breaking minor release carries a migration note.
 
 ## Unreleased
 
+The Kit for Tasselli .NET 0.34.0: the friction half of conditional access (network zones, blocks and country lists
+that add a second factor, a step-up or a refusal), and the 0.34 rename and last use of a sign-in method.
+
+### Breaking changes
+
+- All packages: Tasselli before 0.32.0 is no longer supported. Every `fabricators.tasselli` range now starts at 0.32.0
+  or later (the realtime and notifications ranges keep 0.32.0, the provider reauthentication range 0.33.0) and ends
+  before 0.35.0, with 0.34.x the verified line. **Migration:** upgrade the backend to Tasselli 0.32.0 or later before
+  the Kit; a product on Tasselli 0.29 to 0.31 stays on Kit 0.4.x, which keeps 0.29.1 and later. Nothing else in the
+  Kit's API changes.
+
 ### @tasselli/sveltekit-ui
 
 - `SecurityPanel` takes `renameFactors` and shows when a method was last used, with Tasselli 0.34. A product that turns
@@ -14,6 +25,8 @@ breaking minor release carries a migration note.
 ### @tasselli/sveltekit-bff
 
 - `/factors/rename` renames a sign-in method, with Tasselli 0.34.
+- `fabricators.tasselli` adds `access`, `actionConfirmation`, `rememberedFactor` and `factorRename`, each
+  `>=0.34.0 <0.35.0`.
 
 ## 0.4.5 (2026-12-11)
 

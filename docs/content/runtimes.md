@@ -48,23 +48,27 @@ other Node modules. A Worker that relays a [realtime hub](realtime.md#cloudflare
 ## Versions of Tasselli
 
 Each package declares the Tasselli range each concern speaks under `fabricators.tasselli`. Every range ends before
-0.34.0, the first minor release the Kit has not been checked against: 0.33.x is the verified line. The lower bound is
-the oldest release the [contract test](testing.md#the-kits-contract-test) passes for that concern, run against 0.33.0,
-0.32.0, 0.30.0 and 0.29.1 in CI.
+0.35.0, the first minor release the Kit has not been checked against: 0.34.x is the verified line. The lower bound is
+the oldest release the [contract test](testing.md#the-kits-contract-test) passes for that concern, run against 0.32.0,
+0.33.0 and 0.34.0 in CI. The Kit no longer supports Tasselli before 0.32.0 (0.4.x keeps 0.29.1 and later).
 
 | Concern | Range | What it speaks |
 | --- | --- | --- |
-| presentation | `>=0.22.0 <0.34.0` | `x-locale`, `x-timezone`, `x-resolved-*` |
-| trace | `>=0.29.0 <0.34.0` | `traceparent`, `X-Tasselli-TraceId`, `X-Tasselli-Trace-Secret` |
-| session | `>=0.29.0 <0.34.0` | `/auth/session/browser/*` with revoke by id, the authentication state, login values, the `__Host-tasselli-` context and continuation cookies |
-| stepUp | `>=0.29.0 <0.34.0` | `X-Tasselli-Step-Up` and the elevation window; a revocation past the sign-in age takes one proof from 0.30, while 0.29 redeems none there and waits for a new sign-in |
-| detection | `>=0.29.0 <0.34.0` | `UseTasselliHoneypots` behind `UseBffClientIp`, for `/honeypot` |
-| emailConfirmation | `>=0.30.0 <0.34.0` | `MapTasselliEmailConfirmation`, for the email confirmation by code |
-| sessionList | `>=0.30.0 <0.34.0` | `GET /auth/session/browser/sessions`; a 0.29 host answers 404 and `SecurityPanel` shows no list |
-| runtimeLogin | `>=0.30.0 <0.34.0` | Tasselli's runtime external login on the fixed callback `/auth/external/callback`, served by `oidcCallback()` |
-| realtime | `>=0.32.0 <0.34.0` | `MapTasselliRealtime` hubs through `/realtime` and `/node-server`, with the immediate close of a revoked session's connections; an older backend keeps the access lifetime as the bound |
-| notifications | `>=0.32.0 <0.34.0` | `MapTasselliNotifications` for `/notifications`; and `MapTasselliNotificationUnsubscribe` for the one-click unsubscribe forwarders |
-| providerReauthentication | `>=0.33.0 <0.34.0` | `AddTasselliIdentityOidcReauthentication`, for `providerReauthentication()` and `/reauthentication/external/complete`; an older backend answers 404 and the flow is not offered |
+| presentation | `>=0.32.0 <0.35.0` | `x-locale`, `x-timezone`, `x-resolved-*` |
+| trace | `>=0.32.0 <0.35.0` | `traceparent`, `X-Tasselli-TraceId`, `X-Tasselli-Trace-Secret` |
+| session | `>=0.32.0 <0.35.0` | `/auth/session/browser/*` with revoke by id, the authentication state, login values, the `__Host-tasselli-` context and continuation cookies |
+| stepUp | `>=0.32.0 <0.35.0` | `X-Tasselli-Step-Up` and the elevation window; a revocation past the sign-in age takes one proof |
+| detection | `>=0.32.0 <0.35.0` | `UseTasselliHoneypots` behind `UseBffClientIp`, for `/honeypot` |
+| emailConfirmation | `>=0.32.0 <0.35.0` | `MapTasselliEmailConfirmation`, for the email confirmation by code |
+| sessionList | `>=0.32.0 <0.35.0` | `GET /auth/session/browser/sessions` |
+| runtimeLogin | `>=0.32.0 <0.35.0` | Tasselli's runtime external login on the fixed callback `/auth/external/callback`, served by `oidcCallback()` |
+| realtime | `>=0.32.0 <0.35.0` | `MapTasselliRealtime` hubs through `/realtime` and `/node-server`, with the immediate close of a revoked session's connections |
+| notifications | `>=0.32.0 <0.35.0` | `MapTasselliNotifications` for `/notifications`; and `MapTasselliNotificationUnsubscribe` for the one-click unsubscribe forwarders |
+| providerReauthentication | `>=0.33.0 <0.35.0` | `AddTasselliIdentityOidcReauthentication`, for `providerReauthentication()` and `/reauthentication/external/complete`; an older backend answers 404 and the flow is not offered |
+| factorRename | `>=0.34.0 <0.35.0` | `PATCH factors/{factorId}`, for `/factors/rename`, and the last use of a method in the factor list |
+| access | `>=0.34.0 <0.35.0` | `AddTasselliAccess`: the `access` member of the authentication state, and the codes `Authentication.AccessDenied`, `Authentication.AccessPolicyUnavailable`, `Authentication.MfaSetupRequired` and `Authentication.MfaLoginRequired` |
+| actionConfirmation | `>=0.34.0 <0.35.0` | `AddTasselliActionConfirmation` and `POST /action-confirmations/verify` |
+| rememberedFactor | `>=0.34.0 <0.35.0` | The remembered second factor of the conditional access policy |
 
 Releases before 0.29.0 use the old header and cookie names, which the Kit no longer speaks. The `/testing` fixtures
 describe the Tasselli 0.29.0 wire, which 0.30 keeps.
