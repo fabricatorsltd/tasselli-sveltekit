@@ -53,6 +53,10 @@ confirmation (RFC 0001): a product write the host guards is confirmed by the per
   Kit's words for the codes `ceremonyErrorMessage` knows, the access refusals included, before the step-up and generic
   texts: both read one table, which `kitErrorMessage` of `/context` exposes. `Bff.SessionExpired` and
   `Bff.SignInRequired` have words (`kit.error.session_expired`, `kit.error.sign_in_required`) in English and Italian.
+- `AuthFlow` says why the last session ended when its first state reports a refused refresh: "A second factor is required
+  here" when the access policy asked for one (`sessionErrorCode`), else "Your session ended", until the person acts.
+  `sessionEndMessage` of `/ceremony` answers the text, and `ceremonyErrorMessage` words a `Bff.SessionExpired` with that
+  `params.reason` the same way.
 
 ### @tasselli/sveltekit-bff
 
@@ -108,6 +112,11 @@ confirmation (RFC 0001): a product write the host guards is confirmed by the per
   surrogate, percent-encoded again; a repeated or malformed one answers 400 `Bff.InvalidInput` and reaches no backend,
   and no other member of the query is sent. `session.readState` takes `{ tenantId }` (`StateReadOptions`), and a
   tenant's read shares its answer only with reads of the same tenant.
+- A refresh that Tasselli's access policy refuses with 401 `Authentication.MfaLoginRequired` (a rule asks for a second
+  factor the session lacks) says so instead of reading as a plain expiry: the state read that met it answers
+  `sessionErrorCode: 'Authentication.MfaLoginRequired'` beside `sessionError: 'expired-or-revoked'`, the 401
+  `Bff.SessionExpired` carries `params: { reason }`, and `onUnauthorized` gets a third argument, `{ code }` (`SessionEnd`).
+  Every other refusal keeps the plain expiry.
 - With the Paraglide middleware, `event.request.signal` in a route aborts again when the client disconnects: the copy
   of the request the middleware passes on followed the original signal through a weak reference only, and after a
   garbage collection it stopped aborting. The route now gets the original request's signal on that copy.
@@ -124,6 +133,7 @@ confirmation (RFC 0001): a product write the host guards is confirmed by the per
   later than `requestIdLifetimeMs`, so a verification that takes longer still resumes the held write.
 - `state({ tenantId })` reads `<apiBase>/state?tenantId=` for `access.reason` (`StateOptions`); an id the host would
   not accept rejects with a `TypeError` before anything is sent.
+- `AuthState`'s `anonymous` member has `sessionErrorCode`.
 
 ### Repository
 

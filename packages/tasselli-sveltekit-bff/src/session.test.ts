@@ -387,6 +387,44 @@ test('a revoked refresh ends the session: credentials dropped, sessionExpired, o
   assert.deepEqual(calls(), ['POST /orders', 'POST /auth/session/browser/refresh']);
 });
 
+test('a refresh the access policy refuses for a missing second factor names the cause to the page and to onUnauthorized', async () => {
+  const ends: unknown[] = [];
+  const mfa = () => tasselliSessionErrorResponse('Authentication.MfaLoginRequired');
+  const lapsed = () => tasselliErrorResponse('Authentication.InvalidSession', { status: 401 });
+  const { session, run } = setup(
+    {
+      'POST /orders': [lapsed()],
+      'GET /auth/identity/state': [lapsed()],
+      'POST /auth/session/browser/refresh': [mfa(), mfa()],
+    },
+    { onUnauthorized: (_event, _context, end) => void ends.push(end) },
+  );
+  await run(async (context, event) => {
+    signedInJar(context);
+    const error = await rejected(session.authenticatedUpstream(event, context, '/orders', { method: 'POST', body: {} }));
+    assert.deepEqual([error.code, error.status, error.params], ['Bff.SessionExpired', 401, { reason: 'Authentication.MfaLoginRequired' }]);
+  });
+  await run(async (context, event) => {
+    signedInJar(context);
+    assert.deepEqual(await session.readState(event, context), { status: 'anonymous', sessionError: 'expired-or-revoked', sessionErrorCode: 'Authentication.MfaLoginRequired' });
+  });
+  assert.deepEqual(ends, [{ code: 'Authentication.MfaLoginRequired' }, { code: 'Authentication.MfaLoginRequired' }]);
+});
+
+test('a refresh refused for any other cause keeps the plain expiry, with no code', async () => {
+  const ends: unknown[] = [];
+  const { session, run } = setup(
+    { 'POST /orders': [tasselliSessionErrorResponse('Authentication.InvalidSession')], 'POST /auth/session/browser/refresh': [tasselliSessionErrorResponse('Authentication.InvalidSession')] },
+    { onUnauthorized: (_event, _context, end) => void ends.push(end) },
+  );
+  await run(async (context, event) => {
+    signedInJar(context);
+    const error = await rejected(session.authenticatedUpstream(event, context, '/orders', { method: 'POST', body: {} }));
+    assert.deepEqual([error.code, error.params], ['Bff.SessionExpired', undefined]);
+  });
+  assert.deepEqual(ends, [{}]);
+});
+
 test('two concurrent requests of one browser refresh once', async () => {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));

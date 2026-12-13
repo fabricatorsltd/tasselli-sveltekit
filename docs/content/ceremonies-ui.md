@@ -182,7 +182,7 @@ History API call; the call keeps `history.state`, so the router's data stays int
 | --- | --- | --- |
 | `client` | the provider's | The BFF client. |
 | `mode` | `login` | Bindable. The component changes it when the person follows a link inside the flow. |
-| `initialState` | none | The state the server read. The component reads the current one when it mounts and keeps it afterwards. |
+| `initialState` | none | The state the server read. The component reads the current one when it mounts and keeps it afterwards. A state with `sessionError` (a refused refresh, the first read after it) shows `sessionEndMessage` of `/ceremony` until the person acts: `kit.error.mfa_login_required` when the access policy asked for a second factor (`sessionErrorCode`), else `kit.error.session_expired`. |
 | `token` | `''` | Bindable. The code of an emailed link. |
 | `providers`, `providerLabel` | none, the id | The providers to offer. |
 | `providerPath(provider)` | `/oidc/<id>/begin` | The ceremony operation that begins a provider's login: the product's `oidcBegin` entry. |

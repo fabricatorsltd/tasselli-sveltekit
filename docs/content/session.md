@@ -37,7 +37,7 @@ its own routes. The configuration needs the store settings (`sealedContext: true
 | `transport` | required | `createTransport` options; the strategy routes are added |
 | `session` | `sealedContext()` | The session strategy |
 | `csrf` | `tasselliSession()` | The CSRF strategy (from `/csrf`) |
-| `onUnauthorized(event, context)` | none | Called when a refresh fails and the session ended, before the Kit answers 401. It can run for an end that is never stored (another process wrote the context first and the request fails with 409 `Bff.ContextConflict`), so keep it free of outside effects |
+| `onUnauthorized(event, context, end)` | none | Called when a refresh fails and the session ended, before the Kit answers 401. `end.code` is `Authentication.MfaLoginRequired` when Tasselli's access policy refused the refresh for a missing second factor, and absent otherwise. It can run for an end that is never stored (another process wrote the context first and the request fails with 409 `Bff.ContextConflict`), so keep it free of outside effects |
 | `stateProduct(value)` | the value as it is | Checks the `product` member of the authentication state; `undefined` rejects the answer (502) |
 | `stateCheck(identity)` | none | Checks the whole validated snapshot, the checked product included (for example `identity.product?.profileId === identity.userId`); anything but `true`, or a throw, rejects the answer (502) |
 | `stateView(identity)` | none | The product's view of the checked snapshot (factors and providers to offer, whether a security reset is due), sent to the browser as `view` of the authenticated state; keep it to JSON values; a throw rejects the answer (502) |
@@ -241,7 +241,7 @@ export const PUT: RequestHandler = (event) =>
 | `upstream(event, context, path, options)` | The transport call with the backend session (cookies) and, on writes, the CSRF token. A CSRF rejection or an unusable binding (403 `ClientRejected`) binds again and retries once, unless the call spends a proof |
 | `ensureBinding(event, context)` | Binds the browser (`GET /auth/session/browser/context`) when it holds no binding or its token is older than 25 minutes |
 | `refresh(event, context)` | Renews the access cookie. The request id is stored before the send, so a retry after a crash or a lost answer reuses it |
-| `renew(event, context)` | `refresh`, and a refusal ends the session as an expiry does and answers 401 `Bff.SessionExpired`; without a refresh credential 401 `Bff.SignInRequired`. The `refresh` ceremony calls it |
+| `renew(event, context)` | `refresh`, and a refusal ends the session as an expiry does and answers 401 `Bff.SessionExpired` (with `params.reason` set to the access policy's code, below); without a refresh credential 401 `Bff.SignInRequired`. The `refresh` ceremony calls it |
 | `authenticatedUpstream(event, context, path, options)` | Refreshes first when the access cookie is missing or expires within 30 seconds, and once after a lapsed session (401 `InvalidSession` or `Unauthorized`), then repeats the call unless it spends a proof |
 | `call(event, context, path, { query })` | A bound GET that refreshes a lapsed session once, unless a second factor or a legacy login (`loginRetry`) is pending |
 | `readState(event, context, { tenantId? })` | The authentication state (below); never throws for backend failures. `tenantId` sends `?tenantId=` to the state route, so `access.reason` names the access policy's refusal of that tenant's entry (Tasselli 0.34); an id that is not 1 to 128 characters, is blank, or holds a control character or a lone surrogate throws 400 `Bff.InvalidInput` before anything is sent. A tenant's read shares an answer only with reads of the same tenant |
@@ -251,7 +251,11 @@ A refresh that the backend refuses (400, 401, or 409 `RefreshSuperseded`) ends t
 context cookies are dropped, together with `refreshRetry` and the `identityContextFields`; the product's
 `sessionExpired` hook runs, then `onUnauthorized`, and the call answers 401 `Bff.SessionExpired`. That includes a Tasselli
 0.34 access policy that revokes the session at refresh (401 `Authentication.InvalidSession`, or 401
-`Authentication.MfaLoginRequired` when a rule asks for a second factor the session lacks): the person signs in again. A 503
+`Authentication.MfaLoginRequired` when a rule asks for a second factor the session lacks): the person signs in again. The
+second one is told apart: the 401 carries `params: { reason: 'Authentication.MfaLoginRequired' }`, the state read that met
+it answers `sessionErrorCode` with that code, and `onUnauthorized` gets it as `end.code`, so the page can say "sign in
+again with your second factor" instead of a plain expiry. A Deny or a source block answers `InvalidSession`, which looks
+like any expiry. A 503
 `Authentication.AccessPolicyUnavailable` is not a refusal: nothing rotated, so the credentials stay and the same request id
 is sent on the next try. A refresh holds the
 browser's lock ([Parallel calls of one browser](#parallel-calls-of-one-browser)), so calls that both find an expired
@@ -364,7 +368,7 @@ write.
 | Status | Members | When |
 | --- | --- | --- |
 | `authenticated` | `identity`, `view` (with `stateView`) | The state read succeeded and every check passed |
-| `anonymous` | `sessionError: 'expired-or-revoked'` when a refresh was refused | No session |
+| `anonymous` | `sessionError: 'expired-or-revoked'` when a refresh was refused, and `sessionErrorCode: 'Authentication.MfaLoginRequired'` when the access policy refused it for a missing second factor | No session |
 | `second-factor-required` | `methods`, `expiresAt` | No session and a login waits for its second factor |
 | `unavailable` | `error: { code, status, retryAt? }` | Any other failure; `retryAt` (ms) on a 429 with Retry-After |
 

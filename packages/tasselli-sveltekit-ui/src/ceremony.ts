@@ -30,7 +30,13 @@ export interface CeremonyIdentity {
 /** The BFF state (`<apiBase>/state`). The presentation client's `AuthState` satisfies it. */
 export type CeremonyAuthState = (
   | { status: 'authenticated'; identity: CeremonyIdentity }
-  | { status: 'anonymous'; sessionError?: string }
+  | {
+      status: 'anonymous';
+      /** The session ended because its refresh was refused (`expired-or-revoked`). */
+      sessionError?: string;
+      /** Why, when the access policy refused it (`Authentication.MfaLoginRequired`); `sessionEndMessage` words it. */
+      sessionErrorCode?: string;
+    }
   | { status: 'second-factor-required'; methods: readonly string[]; expiresAt: number; rememberFactorOffered?: true; rememberFactorScope?: 'zone' | 'anyNetwork' }
   | { status: 'unavailable'; error: { code: string; status: number; retryAt?: number } }
 ) & {
@@ -69,6 +75,16 @@ const accessReasonMessages: Readonly<Record<string, KitMessageKey>> = {
 export function accessReasonMessage(ui: Pick<UiContext, 't'>, reason: string | null | undefined): string | undefined {
   const key = reason != null && Object.hasOwn(accessReasonMessages, reason) ? accessReasonMessages[reason] : undefined;
   return key ? ui.t(key) : undefined;
+}
+
+/**
+ * The Kit's words for a session that ended because its refresh was refused (a state with `sessionError`): the access
+ * policy's cause when the state names one (`kit.error.mfa_login_required`), else `kit.error.session_expired`. Undefined
+ * for any other state. `AuthFlow` shows it until the person acts.
+ */
+export function sessionEndMessage(ui: Pick<UiContext, 't'>, state: CeremonyAuthState | undefined): string | undefined {
+  if (state?.status !== 'anonymous' || !state.sessionError) return undefined;
+  return kitErrorMessage(ui.t, { code: 'Bff.SessionExpired', ...(state.sessionErrorCode ? { params: { reason: state.sessionErrorCode } } : {}) });
 }
 
 export interface CeremonyAnswer<V = unknown> {

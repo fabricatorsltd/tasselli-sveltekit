@@ -227,7 +227,13 @@ export interface AuthIdentity<P = unknown> {
  */
 export type AuthState<P = unknown, View = unknown> = (
   | { status: 'authenticated'; identity: AuthIdentity<P>; view?: View }
-  | { status: 'anonymous'; sessionError?: 'expired-or-revoked' }
+  | {
+      status: 'anonymous';
+      /** The session ended because its refresh was refused. */
+      sessionError?: 'expired-or-revoked';
+      /** Why, when Tasselli's access policy refused it: `Authentication.MfaLoginRequired` (sign in again with a second factor). */
+      sessionErrorCode?: string;
+    }
   | { status: 'second-factor-required'; methods: SecondFactorMethod[]; expiresAt: number; rememberFactorOffered?: true; rememberFactorScope?: 'zone' | 'anyNetwork' }
   | { status: 'unavailable'; error: { code: string; status: number; retryAt?: number } }
 ) & {

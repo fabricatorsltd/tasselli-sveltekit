@@ -119,7 +119,7 @@ await client.operation('/factors/remove', { factorId }, { method: 'DELETE' });
 ```
 
 - `AuthState<P>` is the state the BFF's [`/ceremonies`](ceremonies.md#the-state) answer: `status` (`authenticated`
-  with `identity`, `anonymous` with `sessionError?`, `second-factor-required` with `methods` and `expiresAt`,
+  with `identity`, `anonymous` with `sessionError?` and `sessionErrorCode?`, `second-factor-required` with `methods` and `expiresAt`,
   `unavailable` with `error`), `csrf` and `flowError?`. `P` types `identity.product`. `OperationAnswer<V, P>` is
   `{ state: AuthState<P> | null, value?: V }`. The package does not import the BFF; a type test there keeps the two
   in step.

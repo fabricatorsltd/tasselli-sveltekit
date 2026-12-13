@@ -2,7 +2,7 @@
   import './theme.css';
   import { onMount, tick, untrack } from 'svelte';
   import { getUiContext } from './context.js';
-  import { ceremonyErrorMessage, errorCode, isExpiredFlow, traceOf, type CeremonyAnswer, type CeremonyAuthState } from './ceremony.js';
+  import { ceremonyErrorMessage, errorCode, isExpiredFlow, sessionEndMessage, traceOf, type CeremonyAnswer, type CeremonyAuthState } from './ceremony.js';
   import { getPasskey, isPasskeyFailure, passkeyFailureKey, supportsPasskeyAutofill, supportsPasskeys } from './passkeys.js';
   import Button from './Button.svelte';
   import Choice from './Choice.svelte';
@@ -67,6 +67,9 @@
   // The person ticked "remember this device" on the second-factor screen.
   let remember = $state(false);
   let expired = $state(false);
+  // Why the last session ended (a refused refresh), from the first state that said so: the read after it no longer does,
+  // since the credentials are gone. Shown until the person acts.
+  let ended = $state(sessionEndMessage(ui, untrack(() => initialState)));
   let sent = $state(false);
   // A reset the backend refused to write (409 PasswordWriteRefused): the link is spent, the form does not come back.
   let spent = $state(false);
@@ -106,6 +109,7 @@
     if (spent) return ui.t('kit.auth.reset_refused');
     if (failure) return isPasskeyFailure(failure.error) ? ui.t(passkeyFailureKey(failure.error)) : ceremonyErrorMessage(ui, failure.error);
     if (expired) return ui.t('kit.auth.expired');
+    if (ended) return ended;
     if (current?.status === 'unavailable') return ui.t('kit.auth.unavailable');
     if (current?.flowError) return ui.known({ code: current.flowError }) ?? ui.t('kit.auth.provider_failed');
     return '';
@@ -120,6 +124,7 @@
       // The server's state may be older than the page: read the current one, quietly (a failure keeps what was given).
       try {
         read = (await api?.state()) ?? read;
+        ended ??= sessionEndMessage(ui, read);
       } catch {
         // The login still works; the failure of a step will say what is wrong.
       }
@@ -173,6 +178,7 @@
   function go(next: AuthFlowMode) {
     mode = next;
     failure = undefined;
+    ended = undefined;
     blamed = [];
     status = '';
     missing = {};
@@ -278,6 +284,7 @@
     // Now, not when the effect notices: the browser refuses a second passkey request while one waits.
     autofill?.abort();
     failure = undefined;
+    ended = undefined;
     blamed = [];
     status = '';
     try {

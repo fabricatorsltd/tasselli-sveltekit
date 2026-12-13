@@ -501,7 +501,7 @@ Types are exported from each component's module:
 | `/toast` | Workers-safe | `createToaster`, `PausableTimer`, `defaultToastDuration` |
 | `/confirm` | Workers-safe | `activation`, `isSkipKey`, `phraseMatches`, `runAction`, `isStepUpRequired` |
 | `/focus` | Workers-safe | `tabbables`, `wrapTab`, `restoreFocus` |
-| `/ceremony` | Workers-safe | `CeremonyClient`, `CeremonyAuthState`, `ceremonyErrorMessage`, `isExpiredFlow`; see [the ceremony screens](ceremonies-ui.md) |
+| `/ceremony` | Workers-safe | `CeremonyClient`, `CeremonyAuthState`, `ceremonyErrorMessage`, `isExpiredFlow`, `accessReasonMessage`, `sessionEndMessage`; see [the ceremony screens](ceremonies-ui.md) |
 | `/passkeys` | Workers-safe | `supportsPasskeys`, `supportsPasskeyAutofill`, `getPasskey`, `createPasskey`, the option and credential codecs, `passkeyFailureKey`, `runPasskeyCeremony`, `passkeyTimeoutMs`, `isActivationFailure`, `createPasskeyEnrollment`; see [passkey ceremonies](#passkey-ceremonies) |
 | `/stepup` | Workers-safe | `stepUpMethods`, `verifyWithPassword`, `beginTotp`, `completeTotp`, `verifyWithPasskey` |
 | `/link` | Workers-safe | `captureLinkToken`, `takeLinkToken`; see [confirm an email address](email-confirmation.md) |

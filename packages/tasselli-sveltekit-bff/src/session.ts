@@ -434,9 +434,22 @@ export type SessionState<P = unknown> =
       /** The product's view of the checked snapshot (`stateView`), when the session has one; sent to the browser. */
       view?: unknown;
     }
-  | { status: 'anonymous'; sessionError?: 'expired-or-revoked' }
+  | {
+      status: 'anonymous';
+      sessionError?: 'expired-or-revoked';
+      /**
+       * Why the refresh was refused, when Tasselli's access policy says so: `Authentication.MfaLoginRequired` (Tasselli
+       * 0.34, a rule asks for a second factor the session lacks; sign in again with one). Absent for any other end.
+       */
+      sessionErrorCode?: string;
+    }
   | { status: 'second-factor-required'; methods: SecondFactorMethod[]; expiresAt: number; rememberFactorOffered?: true; rememberFactorScope?: RememberFactorScope }
   | { status: 'unavailable'; error: { code: string; status: number; retryAt?: number } };
+
+/** What `onUnauthorized` learns of the end: the access policy's code when it refused the refresh (`sessionErrorCode`). */
+export interface SessionEnd {
+  code?: string;
+}
 
 export type LoginOutcome =
   | { status: 'signedIn'; userId?: string }
@@ -672,9 +685,10 @@ export interface SessionOptions<Product, State = unknown> {
   /**
    * Called when a refresh fails and the session ended, before the Kit answers 401; the product may record it. It can
    * run for an end that is never stored: when another process wrote the context first (a superseded refresh raced
-   * across processes), the request then fails with 409 `Bff.ContextConflict`, so keep it free of outside effects.
+   * across processes), the request then fails with 409 `Bff.ContextConflict`, so keep it free of outside effects. `end.code`
+   * names the access policy's refusal (`Authentication.MfaLoginRequired`, Tasselli 0.34) when the refresh was refused for it.
    */
-  onUnauthorized?: (event: RequestEvent, context: KitContext<Product>) => void | Promise<void>;
+  onUnauthorized?: (event: RequestEvent, context: KitContext<Product>, end: SessionEnd) => void | Promise<void>;
   /** Checks the `product` member of the authentication state; undefined rejects the answer (502). */
   stateProduct?: (value: unknown) => State | undefined;
   /**
@@ -756,7 +770,8 @@ export interface Session<Product, State = unknown> {
   refresh(event: RequestEvent, context: KitContext<Product>): Promise<void>;
   /**
    * `refresh`, and a refusal (400, 401, RefreshSuperseded) ends the session as an expiry does (`sessionExpired`,
-   * `onUnauthorized`) and answers 401 `Bff.SessionExpired`. Without a refresh credential: 401 `Bff.SignInRequired`.
+   * `onUnauthorized`) and answers 401 `Bff.SessionExpired`, with `params.reason` when the access policy refused it
+   * (`Authentication.MfaLoginRequired`). Without a refresh credential: 401 `Bff.SignInRequired`.
    */
   renew?(event: RequestEvent, context: KitContext<Product>): Promise<void>;
   /**
@@ -836,6 +851,15 @@ export const sessionLapsed = (error: unknown): error is AppError => error instan
 // A refused refresh ends the session; a superseded one means another request already spent this refresh token.
 const refreshRefused = (error: unknown): error is AppError =>
   error instanceof AppError && (error.status === 400 || error.status === 401 || error.code === 'Authentication.RefreshSuperseded');
+// The refusals of a refresh that say why the access policy ended the session (Tasselli 0.34). A Deny or a source block
+// answers `Authentication.InvalidSession`, which tells nothing apart from an expiry.
+const policyEndCodes = new Set(['Authentication.MfaLoginRequired']);
+const policyEnd = (error: unknown): string | undefined =>
+  error instanceof AppError && error.source === 'backend' && policyEndCodes.has(error.code) ? error.code : undefined;
+// The ended session as the state and the 401 say it.
+const expiredState = (code: string | undefined): Extract<SessionState, { status: 'anonymous' }> =>
+  ({ status: 'anonymous', sessionError: 'expired-or-revoked', ...(code ? { sessionErrorCode: code } : {}) });
+const sessionExpiredError = (code: string | undefined) => new AppError('Bff.SessionExpired', 401, code ? { params: { reason: code } } : {});
 
 export function createSession<Product = null, State = unknown>(options: SessionOptions<Product, State>): Session<Product, State> {
   const { layer } = options;
@@ -1030,12 +1054,12 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     });
   }
 
-  async function sessionExpired(event: RequestEvent, context: KitContext<Product>) {
+  async function sessionExpired(event: RequestEvent, context: KitContext<Product>, code?: string) {
     strategy.forget(event, context, 'credentials');
     delete context.refreshRetry;
     clearIdentity(context);
     emit(event, context, 'sessionExpired');
-    await options.onUnauthorized?.(event, context);
+    await options.onUnauthorized?.(event, context, code ? { code } : {});
   }
 
   async function renew(event: RequestEvent, context: KitContext<Product>) {
@@ -1044,8 +1068,9 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       grant = await refresh(event, context);
     } catch (error) {
       if (!refreshRefused(error)) throw error;
-      await sessionExpired(event, context);
-      throw new AppError('Bff.SessionExpired', 401);
+      const code = policyEnd(error);
+      await sessionExpired(event, context, code);
+      throw sessionExpiredError(code);
     }
     // Another call of this browser ended the session while this one waited (a refused refresh, a sign-out); that call
     // ran the hooks, this one only answers.
@@ -1316,11 +1341,12 @@ export function createSession<Product = null, State = unknown>(options: SessionO
         if (strategy.inspect(event, context).refreshable && !context.loginRetry && context.pending?.kind !== 'second-factor') {
           try {
             // Another call ended the session while this one waited: the hooks ran there.
-            if ((await refresh(event, context)) === undefined && !strategy.inspect(event, context).refreshable) return { status: 'anonymous', sessionError: 'expired-or-revoked' };
+            if ((await refresh(event, context)) === undefined && !strategy.inspect(event, context).refreshable) return expiredState(undefined);
           } catch (refreshError) {
             if (!refreshRefused(refreshError)) throw refreshError;
-            await sessionExpired(event, context);
-            return { status: 'anonymous', sessionError: 'expired-or-revoked' };
+            const code = policyEnd(refreshError);
+            await sessionExpired(event, context, code);
+            return expiredState(code);
           }
           try {
             value = await read();

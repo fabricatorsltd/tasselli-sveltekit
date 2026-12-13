@@ -28,6 +28,32 @@ afterEach(() => {
   Reflect.deleteProperty(navigator, 'credentials');
 });
 
+describe('AuthFlow: an ended session', () => {
+  it('says the access policy asked for a second factor, though the read after it is plainly anonymous, until the person acts', async () => {
+    const client = fakeClient({ '/login/password': signedIn }, anonymous());
+    const user = mount(client, { initialState: anonymous({ sessionError: 'expired-or-revoked', sessionErrorCode: 'Authentication.MfaLoginRequired' }) });
+    expect(alertText()).toContain('A second factor is required here. Sign in again and use it.');
+    await waitFor(() => expect(client.calls).toEqual([]));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(alertText()).toContain('A second factor is required here. Sign in again and use it.');
+    await user.type(screen.getByLabelText('Username or email'), 'ada');
+    await user.type(screen.getByLabelText('Password'), 'correct horse{Enter}');
+    await waitFor(() => expect(client.count('/login/password')).toBe(1));
+    expect(alertText()).not.toContain('second factor');
+  });
+
+  it('says the session ended when its own read reports a refused refresh with no cause', async () => {
+    mount(fakeClient({}, anonymous({ sessionError: 'expired-or-revoked' })));
+    await waitFor(() => expect(alertText()).toContain('Your session ended. Sign in again.'));
+  });
+
+  it('says nothing for a plain anonymous state', async () => {
+    mount(fakeClient());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryAllByRole('alert').map((element) => element.textContent).join('')).toBe('');
+  });
+});
+
 describe('AuthFlow: password login', () => {
   it('shows the sign-in screen with labelled fields and does not take focus on load', () => {
     mount(fakeClient());
