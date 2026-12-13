@@ -15,6 +15,8 @@ confirmation (RFC 0001): a product write the host guards is confirmed by the per
   or later (the realtime and notifications ranges keep 0.32.0, the provider reauthentication range 0.33.0) and ends
   before 0.35.0, with 0.34.x the verified line. **Migration:** upgrade the backend to Tasselli 0.32.0 or later before
   the Kit; a product on Tasselli 0.29 to 0.31 stays on Kit 0.4.x, which keeps 0.29.1 and later.
+- `@tasselli/sveltekit-ui`: `kit.stepup.different_method` is gone from the catalog, since `StepUpDialog` no longer has a
+  separate code screen to leave. **Migration:** remove the key from the product's `kit` catalog or `messages` table.
 - `@tasselli/sveltekit-bff`: `extraHeaders` cannot set `X-Original-For`: a Tasselli 0.34 access policy reads it as a
   forwarded address and refuses every request that carries one, so a hook that names it now fails with a `TypeError` at
   startup. **Migration:** remove the header from the hook.
@@ -47,6 +49,9 @@ confirmation (RFC 0001): a product write the host guards is confirmed by the per
 - A `StepUpRequest` can name the `methods` it accepts (`primary`, `totp`, `passkey`), and `StepUpDialog` offers only
   those, opening even when the BFF holds a proof. `takeProviderReturn` and `hasProviderReturn` take an `accepts` filter,
   so an asker takes back only its own return marker.
+- `StepUpDialog` shows the authenticator code field together with its instruction: the challenge begins as soon as the
+  authenticator is the method on screen, and the first Verify sends the code, where it used to take a Verify to begin and
+  a second one to send. A failed begin is shown and the next Verify begins again, as it does after an expired challenge.
 - `kit.confirm.action_*`, `kit.error.action_unavailable`, `kit.error.confirmation_loop` and
   `kit.error.phrase_mismatch*` have English and Italian words; a phrase mismatch shows the attempts left.
 - The UI context's `errorMessage` (what `Notice` and every component that reads `ui.errorMessage` show) answers the

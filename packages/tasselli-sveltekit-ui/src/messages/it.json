@@ -74,7 +74,6 @@
   "kit.stepup.passkey_hint": "Usa la tua passkey quando il browser te lo chiede.",
   "kit.stepup.method_provider": "{provider}",
   "kit.stepup.provider_hint": "Continuerai su {provider} e tornerai qui.",
-  "kit.stepup.different_method": "Usa un altro metodo",
   "kit.error.account_not_linked": "Nessun account è ancora collegato a questo accesso.",
   "kit.error.reauthentication_rejected": "Il provider non ha confermato la tua identità. Riprova.",
   "kit.auth.method_recovery": "Codice di recupero",

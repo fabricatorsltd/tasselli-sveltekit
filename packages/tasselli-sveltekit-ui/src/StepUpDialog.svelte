@@ -38,7 +38,7 @@
   const id = $props.id();
   const api = $derived(client ?? ui.client);
 
-  let phase = $state<'loading' | 'choose' | 'code'>('loading');
+  let phase = $state<'loading' | 'choose'>('loading');
   // `password`, `passkey`, `totp`, or `provider:<id>` for a provider verification.
   let methods = $state<string[]>([]);
   let method = $state('');
@@ -57,6 +57,9 @@
   // The password shows as text: only a product's `passwordSuffix` turns it on.
   let visible = $state(false);
   let code = $state('');
+  // The authenticator challenge, begun as soon as the authenticator is the method on screen, so the field shows with its
+  // instruction and the first Verify sends the code. Dropped when the dialog closes or the challenge expired.
+  let totpStart: Promise<void> | undefined;
   let pending = $state(false);
   let failure = $state<{ error: unknown } | undefined>();
   let missing = $state(false);
@@ -175,8 +178,25 @@
     settle?.(false);
   });
 
+  // Begins the authenticator challenge once; a failure is shown and lets the next Verify begin it again.
+  function startTotp(): Promise<void> {
+    if (totpStart) return totpStart;
+    const mine = generation;
+    const started = beginTotp(api!).catch((error: unknown) => {
+      if (mine === generation && totpStart === started) {
+        totpStart = undefined;
+        if (!pending) failure = { error };
+      }
+      throw error;
+    });
+    started.catch(() => {});
+    totpStart = started;
+    return started;
+  }
+
   async function begin() {
     const mine = ++generation;
+    totpStart = undefined;
     verified = false;
     failure = undefined;
     password = '';
@@ -208,13 +228,18 @@
     phase = 'choose';
   }
 
+  // The authenticator is the method on screen: its challenge begins now, not on the first Verify.
+  $effect(() => {
+    if (open && phase === 'choose' && method === 'totp' && api) untrack(() => void startTotp());
+  });
+
   // Opening starts over; the effect does not track what `begin` reads.
   $effect(() => {
     if (open) untrack(() => void begin());
     else generation++;
   });
 
-  // Focus follows the step: from the loading text to the first control, and from the choice to the code field.
+  // Focus follows the step: from the loading text to the first control.
   $effect(() => {
     if (phase === 'loading' || !open) return;
     void tick().then(() => {
@@ -235,7 +260,7 @@
     event.preventDefault();
     if (pending || leaving || phase === 'loading' || !api || !method) return;
     // An empty field is the person's to fill in: say so beside it, send nothing.
-    if ((phase === 'code' && code.trim() === '') || (phase === 'choose' && method === 'password' && password === '')) {
+    if ((method === 'totp' && code.trim() === '') || (method === 'password' && password === '')) {
       missing = true;
       return;
     }
@@ -245,7 +270,8 @@
     pending = true;
     failure = undefined;
     try {
-      if (phase === 'code') {
+      if (method === 'totp') {
+        await startTotp();
         await completeTotp(api, code);
         finish();
       } else if (method === 'password') {
@@ -270,9 +296,6 @@
           takeProviderReturn(session, resume ? 'resume' : 'plain');
           throw error;
         }
-      } else {
-        await beginTotp(api);
-        phase = 'code';
       }
     } catch (error) {
       failure = { error };
@@ -280,9 +303,9 @@
         password = '';
         visible = false;
       }
-      // A step that expired is over: the person chooses again.
-      if (phase === 'code' && isExpiredFlow(error)) {
-        phase = 'choose';
+      // A challenge that expired is over: the next Verify begins a new one for the next code.
+      if (method === 'totp' && isExpiredFlow(error)) {
+        totpStart = undefined;
         code = '';
       }
     } finally {
@@ -299,6 +322,7 @@
     password = '';
     visible = false;
     code = '';
+    totpStart = undefined;
     const settle = waiting;
     waiting = undefined;
     if (!ok) onCancel?.();
@@ -314,10 +338,7 @@
 <Dialog bind:open title={title ?? ui.t('kit.stepup.title')} description={primary ? ui.t(methods.some((value) => value.startsWith('provider:')) ? 'kit.stepup.primary_provider_description' : 'kit.stepup.primary_description') : (description ?? ui.t('kit.stepup.description'))} describedby="{id}-error" dismissible={!pending && !leaving} closeButton={!pending && !leaving} onclose={closed} class={className}>
   <div bind:this={body}>
     <form id="{id}-form" class="kit-stepup" onsubmit={submit}>
-      {#if phase === 'code'}
-        <Field label={ui.t('kit.auth.code_totp')} name="{id}-code" bind:value={code} autocomplete="one-time-code" inputmode="numeric" maxlength={16} error={missing ? ui.t('kit.error.required') : undefined} oninput={() => (missing = false)} data-kit-initial />
-        <Button small class="kit-stepup__other" onclick={() => ((phase = 'choose'), (code = ''), (failure = undefined), (missing = false))}>{ui.t('kit.stepup.different_method')}</Button>
-      {:else if phase === 'choose'}
+      {#if phase === 'choose'}
         {#if methods.length === 0}
           {#if !failure}<p class="kit-stepup__none">{ui.t('kit.stepup.no_methods')}</p>{/if}
         {:else}
@@ -330,6 +351,7 @@
             <p class="kit-stepup__hint">{ui.t('kit.stepup.passkey_hint')}</p>
           {:else if method === 'totp'}
             <p class="kit-stepup__hint">{ui.t('kit.stepup.totp_hint')}</p>
+            <Field label={ui.t('kit.auth.code_totp')} name="{id}-code" bind:value={code} autocomplete="one-time-code" inputmode="numeric" maxlength={16} error={missing ? ui.t('kit.error.required') : undefined} oninput={() => (missing = false)} data-kit-initial />
           {:else if pickedProvider !== undefined}
             <p class="kit-stepup__hint">{ui.t('kit.stepup.provider_hint', { provider: providerLabel(pickedProvider) })}</p>
           {/if}
@@ -340,7 +362,7 @@
   </div>
   {#snippet footer()}
     <Button aria-disabled={pending || leaving} onclick={() => !pending && !leaving && (open = false)}>{ui.t('kit.confirm.cancel')}</Button>
-    <Button type="submit" form="{id}-form" tone="primary" aria-disabled={pending || leaving || phase === 'loading' || methods.length === 0}>{pickedProvider !== undefined && phase === 'choose' ? ui.t('kit.auth.provider_button', { provider: providerLabel(pickedProvider) }) : ui.t('kit.auth.verify')}</Button>
+    <Button type="submit" form="{id}-form" tone="primary" aria-disabled={pending || leaving || phase === 'loading' || methods.length === 0}>{pickedProvider !== undefined ? ui.t('kit.auth.provider_button', { provider: providerLabel(pickedProvider) }) : ui.t('kit.auth.verify')}</Button>
   {/snippet}
 </Dialog>
 

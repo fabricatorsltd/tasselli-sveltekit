@@ -122,21 +122,54 @@ describe('StepUpDialog', () => {
     await waitFor(() => expect(alert().textContent).toBe('Product says no.'));
   });
 
-  it('lets the person choose among methods and runs the authenticator code in two steps', async () => {
+  it('lets the person choose among methods and sends the authenticator code with the first Verify', async () => {
     const client = fakeClient({ '/step-up/totp': ok, '/step-up/totp/complete': ok }, strong);
     render(StepUpHost, { props: { config: { client }, open: true } });
     const user = userEvent.setup();
     const group = await screen.findByRole('group', { name: 'Verification method' });
     // jsdom has no WebAuthn, so the passkey is not offered here.
     expect(within(group).getAllByRole('radio').map((radio) => radio.closest('label')?.textContent?.trim())).toEqual(['Password', 'Authenticator app']);
+    expect(client.calls).toEqual([]);
     await user.click(within(group).getByRole('radio', { name: 'Authenticator app' }));
-    await user.click(screen.getByRole('button', { name: 'Verify' }));
+    // The challenge begins as the method is chosen, and the field shows with its instruction under the choice.
     const code = await screen.findByLabelText('Authenticator code');
-    await waitFor(() => expect(document.activeElement).toBe(code));
-    expect(client.calls.map((call) => call.path)).toEqual(['/step-up/totp']);
-    await user.type(code, '123456{Enter}');
+    expect(screen.getByText('Enter the code from your authenticator app.')).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'Authenticator app' })).toBeTruthy();
+    await waitFor(() => expect(client.calls.map((call) => call.path)).toEqual(['/step-up/totp']));
+    await user.type(code, '123456');
+    await user.click(screen.getByRole('button', { name: 'Verify' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(client.calls.map((call) => call.path)).toEqual(['/step-up/totp', '/step-up/totp/complete']);
     expect(client.calls[1]).toEqual({ path: '/step-up/totp/complete', body: { code: '123456' }, method: 'POST' });
+  });
+
+  it('shows the code field with the instruction for an authenticator-only account and verifies on the first press', async () => {
+    const totpOnly = authenticated({ stepUp: { assurance: 'multiFactor', methods: ['totp'] }, reauthentication: { password: false, providers: [] }, factors: { password: false, totp: true, passkeys: 0, recoveryCodes: false } });
+    const client = fakeClient({ '/step-up/totp': ok, '/step-up/totp/complete': ok }, totpOnly);
+    const onVerified = vi.fn();
+    render(StepUpHost, { props: { config: { client }, open: true, dialog: { onVerified } } });
+    const user = userEvent.setup();
+    const code = await screen.findByLabelText('Authenticator code');
+    expect(screen.getByText('Enter the code from your authenticator app.')).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Verification method' })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(code));
+    await waitFor(() => expect(client.calls.map((call) => call.path)).toEqual(['/step-up/totp']));
+    await user.type(code, '654321{Enter}');
+    await waitFor(() => expect(onVerified).toHaveBeenCalledTimes(1));
+    expect(client.calls.map((call) => call.path)).toEqual(['/step-up/totp', '/step-up/totp/complete']);
+  });
+
+  it('shows a failed challenge begin and begins it again on Verify', async () => {
+    const totpOnly = authenticated({ stepUp: { assurance: 'multiFactor', methods: ['totp'] }, reauthentication: { password: false, providers: [] }, factors: { password: false, totp: true, passkeys: 0, recoveryCodes: false } });
+    let begins = 0;
+    const client = fakeClient({ '/step-up/totp': () => (++begins === 1 ? Promise.reject(failure('Bff.NetworkFailure', { status: 0 })) : ok), '/step-up/totp/complete': ok }, totpOnly);
+    const onVerified = vi.fn();
+    render(StepUpHost, { props: { config: { client }, open: true, dialog: { onVerified } } });
+    const user = userEvent.setup();
+    await waitFor(() => expect(alert().textContent).toContain('The server could not be reached'));
+    await user.type(screen.getByLabelText('Authenticator code'), '654321{Enter}');
+    await waitFor(() => expect(onVerified).toHaveBeenCalledTimes(1));
+    expect(client.calls.map((call) => call.path)).toEqual(['/step-up/totp', '/step-up/totp', '/step-up/totp/complete']);
   });
 
   it('offers only the methods a request names, the first factor counting as `primary`', async () => {
@@ -175,26 +208,29 @@ describe('StepUpDialog', () => {
     expect(await asked).toBe(false);
   });
 
-  it('keeps the code step after a wrong code and returns to the choice after an expired one', async () => {
+  it('keeps the code after a wrong code, and begins a new challenge for the next code after an expired one', async () => {
     let attempt = 0;
     const client = fakeClient(
       {
         '/step-up/totp': ok,
-        '/step-up/totp/complete': () => Promise.reject(failure(++attempt === 1 ? 'Authentication.InvalidProof' : 'Bff.ChallengeExpired')),
+        '/step-up/totp/complete': () => (++attempt === 3 ? ok : Promise.reject(failure(attempt === 1 ? 'Authentication.InvalidProof' : 'Bff.ChallengeExpired'))),
       },
       strong,
     );
-    render(StepUpHost, { props: { config: { client }, open: true } });
+    const onVerified = vi.fn();
+    render(StepUpHost, { props: { config: { client }, open: true, dialog: { onVerified } } });
     const user = userEvent.setup();
     await user.click(await screen.findByRole('radio', { name: 'Authenticator app' }));
-    await user.click(screen.getByRole('button', { name: 'Verify' }));
     await user.type(await screen.findByLabelText('Authenticator code'), '111111{Enter}');
     await waitFor(() => expect(alert().textContent).toContain('That code was not accepted'));
-    expect(screen.getByLabelText('Authenticator code')).toBeTruthy();
-    await user.type(screen.getByLabelText('Authenticator code'), '{Enter}');
+    expect((screen.getByLabelText('Authenticator code') as HTMLInputElement).value).toBe('111111');
+    await user.click(screen.getByRole('button', { name: 'Verify' }));
     await waitFor(() => expect(alert().textContent).toContain('This step expired'));
-    expect(screen.queryByLabelText('Authenticator code')).toBeNull();
-    expect(screen.getByRole('radio', { name: 'Authenticator app' })).toBeTruthy();
+    expect((screen.getByLabelText('Authenticator code') as HTMLInputElement).value).toBe('');
+    expect(client.calls.map((call) => call.path)).toEqual(['/step-up/totp', '/step-up/totp/complete', '/step-up/totp/complete']);
+    await user.type(screen.getByLabelText('Authenticator code'), '222222{Enter}');
+    await waitFor(() => expect(onVerified).toHaveBeenCalledTimes(1));
+    expect(client.calls.map((call) => call.path)).toEqual(['/step-up/totp', '/step-up/totp/complete', '/step-up/totp/complete', '/step-up/totp', '/step-up/totp/complete']);
   });
 
   it('runs a passkey ceremony through the browser', async () => {

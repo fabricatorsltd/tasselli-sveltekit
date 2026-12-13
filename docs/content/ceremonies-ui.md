@@ -40,7 +40,7 @@ The verification a write asks for. It reads the authentication state and offers 
 | --- | --- | --- |
 | Password | `reauthentication.password` is true | `/reauthentication/password` |
 | Passkey | `stepUp.methods` has `passkey`, the person has a passkey, and the browser supports WebAuthn | `/step-up/passkey`, `/step-up/passkey/complete` |
-| Authenticator code | `stepUp.methods` has `totp` and the person has an authenticator | `/step-up/totp`, `/step-up/totp/complete` |
+| Authenticator code | `stepUp.methods` has `totp` and the person has an authenticator | `/step-up/totp` as soon as the method is on screen (the dialog opens on it or the person picks it), so the code field shows with its instruction; the first Verify sends `/step-up/totp/complete`. A challenge that expired is begun again by the next Verify. |
 | Provider (Tasselli 0.33, 0.4.2) | the provider is in `reauthenticationProviders` and in `reauthentication.providers` | `/reauthentication/external/<id>/begin`, the provider, `/reauthentication/external/complete` |
 
 A recovery code is not offered: the Kit's BFF has no step-up route for it. A provider is offered only when the product
@@ -701,7 +701,6 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.stepup.passkey_hint` | Use your passkey when the browser asks. | `StepUpDialog` |
 | `kit.stepup.method_provider` | {provider} | `StepUpDialog` (the choice of a provider) |
 | `kit.stepup.provider_hint` | You will continue at {provider} and come back here. | `StepUpDialog` |
-| `kit.stepup.different_method` | Use another method | `StepUpDialog` |
 | `kit.error.account_not_linked` | No account is linked to this sign-in yet. | `Authentication.AccountNotLinked` |
 | `kit.error.reauthentication_rejected` | The provider did not confirm it was you. Try again. | `Authentication.ReauthenticationRejected` |
 | `kit.auth.method_recovery` | Recovery code | `AuthFlow`, `StepUpDialog`, `SecurityPanel` |
