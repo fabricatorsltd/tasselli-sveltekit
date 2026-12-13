@@ -3,7 +3,7 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
-## Unreleased
+## 0.5.0 (2026-12-14)
 
 The Kit for Tasselli .NET 0.34.0: the friction half of conditional access (network zones, blocks and country lists
 that add a second factor, a step-up or a refusal), the 0.34 rename and last use of a sign-in method, and action
