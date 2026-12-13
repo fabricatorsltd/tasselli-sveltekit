@@ -2066,3 +2066,17 @@ test('the internal identity listeners see every event with the id the browser op
   assert.deepEqual(seen, ['signOut opened rotated'], 'the sign-out rotated the context first; the listener still gets the presented id');
   assert.match(logged[0] ?? '', /Identity listener failed: Error$/, 'a throwing listener is logged and the sign-out goes on');
 });
+
+test('the access member reads the remembered factor and the relaxations of Tasselli 0.34, and refuses anything else', () => {
+  const read = (access: unknown) => parseAuthenticationState(tasselliAuthenticationState({ access })).access;
+  const base = { zone: null, reason: null };
+  const end = new Date(Date.now() + 86_400_000).toISOString();
+  assert.deepEqual(read({ ...base, rememberedFactor: { active: true, expiresAt: end, scope: 'anyNetwork' }, relaxations: ['rememberedFactor'] }), { ...base, rememberedFactor: { active: true, expiresAt: end, scope: 'anyNetwork' }, relaxations: ['rememberedFactor'] });
+  assert.deepEqual(read({ ...base, rememberedFactor: { active: false }, relaxations: [] }), { ...base, rememberedFactor: { active: false, expiresAt: null, scope: null }, relaxations: [] });
+  // A session admitted by a grant the host can no longer find: active, with no end and no scope.
+  assert.deepEqual(read({ ...base, rememberedFactor: { active: true, expiresAt: null } })!.rememberedFactor, { active: true, expiresAt: null, scope: null });
+  assert.deepEqual(read(base), base);
+  for (const bad of [{ rememberedFactor: { active: 'yes' } }, { rememberedFactor: { active: true, scope: 'everywhere' } }, { rememberedFactor: { active: true, expiresAt: 'soon' } }, { rememberedFactor: [] }, { relaxations: 'rememberedFactor' }, { relaxations: [1] }]) {
+    assert.throws(() => read({ ...base, ...bad }), AppError, undefined, JSON.stringify(bad));
+  }
+});

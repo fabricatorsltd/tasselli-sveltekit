@@ -65,6 +65,8 @@ export interface TransportHeaderNames {
   actionExpected: string;
   /** The header of a verified action ticket; Tasselli's `TicketHeader`, `X-Tasselli-Action-Ticket` by default. */
   actionTicket: string;
+  /** The header that carries the device's remembered factor (Tasselli 0.34), `X-Tasselli-Remembered-Factor` by default. */
+  rememberedFactor: string;
 }
 
 /** Tasselli header names. */
@@ -77,6 +79,7 @@ export const tasselliHeaders: Readonly<TransportHeaderNames> = Object.freeze({
   timeZone: 'x-timezone',
   actionExpected: 'X-Tasselli-Action-Expected',
   actionTicket: 'X-Tasselli-Action-Ticket',
+  rememberedFactor: 'X-Tasselli-Remembered-Factor',
 });
 
 /** Upstream response headers passed to the browser by default; everything else is dropped. */
@@ -110,6 +113,12 @@ export interface UpstreamOptions {
    * is sensitive: it is never logged and never reaches the browser.
    */
   actionTicket?: string;
+  /**
+   * The device's remembered factor (Tasselli 0.34), in the host's header: 43 URL-safe characters, anything else answers 503
+   * `Bff.InvalidConfiguration` and sends nothing. The session functions set it from the Kit's own cookie; it is never
+   * logged and never reaches the browser.
+   */
+  rememberedFactor?: string;
   /**
    * One entity tag the caller holds for this representation (`"..."` or `W/"..."`, at most 200 characters), sent as
    * `If-None-Match`. Only on a `conditional` GET route: elsewhere the call fails with 503 `Bff.InvalidConfiguration`
@@ -214,6 +223,8 @@ const zonePattern = /^[A-Za-z0-9_+\-/]{1,64}$/;
 const idempotencyKeyPattern = /^[A-Za-z0-9_-]{16,128}$/;
 // An action ticket: the 22-character selector (the challenge id), a dot and the 43-character secret.
 const actionTicketPattern = /^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/;
+// A remembered factor secret: 32 random bytes as unpadded base64url.
+const rememberedFactorPattern = /^[A-Za-z0-9_-]{43}$/;
 // One entity tag, strong or weak, of visible ASCII without a quote inside (RFC 9110 entity-tag), at most 200 characters.
 const canonicalGuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const entityTag = /^(?:W\/)?"[\x21\x23-\x7e]{1,200}"$/;
@@ -322,6 +333,10 @@ export function createTransport(options: TransportOptions): Transport {
     if (request.actionTicket !== undefined) {
       if (typeof request.actionTicket !== 'string' || !actionTicketPattern.test(request.actionTicket)) throw new AppError('Bff.InvalidConfiguration', 503);
       headers.set(names.actionTicket, request.actionTicket);
+    }
+    if (request.rememberedFactor !== undefined) {
+      if (typeof request.rememberedFactor !== 'string' || !rememberedFactorPattern.test(request.rememberedFactor)) throw new AppError('Bff.InvalidConfiguration', 503);
+      headers.set(names.rememberedFactor, request.rememberedFactor);
     }
     if (request.ifNoneMatch !== undefined) {
       if (!route.conditional || method !== 'GET') throw new AppError('Bff.InvalidConfiguration', 503);

@@ -57,6 +57,10 @@
   <ItemGroup Condition="'$(TasselliAccess)' != 'true'">
     <Compile Remove="Access.cs" />
   </ItemGroup>
+  <!-- The remembered factor of the access policy (RememberedFactorOptions) exists from 0.34; older builds leave it out. -->
+  <PropertyGroup Condition="'$(TasselliRememberedFactor)' == 'true'">
+    <DefineConstants>$(DefineConstants);TASSELLI_REMEMBERED_FACTOR</DefineConstants>
+  </PropertyGroup>
   <!-- Action confirmation (AddTasselliActionConfirmation) exists from 0.34; older builds leave it out. -->
   <PropertyGroup Condition="'$(TasselliActionConfirmation)' == 'true'">
     <DefineConstants>$(DefineConstants);TASSELLI_ACTION_CONFIRMATION</DefineConstants>

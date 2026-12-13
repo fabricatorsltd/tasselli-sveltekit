@@ -190,6 +190,7 @@ History API call; the call keeps `history.state`, so the router's data stays int
 | `passkeyByLogin` | `false` | With the login field filled, the passkey button runs `/login/passkey/identifier` with `{ login }` and then its `/complete`: options listing that person's passkeys (the BFF's `passkeyIdentifierLogin`), so a passkey the browser cannot offer by itself signs in. With the field empty it stays discoverable. |
 | `passkeyAutofill` | `false` | From 0.4.5. Offers the person's passkeys in the autofill of the login field (conditional mediation), where the browser can. The request ends when the person signs in another way. Every visible sign-in page begins a passkey login (`/login/passkey`), which stores a challenge, when it loads, after a step that failed (a wrong password) and when the challenge expires: limit anonymous requests before you turn it on. These begins count toward Tasselli's `PasskeyLoginNetworkLimit` (30 a minute per client network), which the passkey button needs too: raise it for people who share a network address. One browser holds one challenge, so with two sign-in tabs the pick in the older one is refused once as expired. |
 | `headingLevel` | `1` | The level of the heading. |
+| `rememberDays` | none | Days the host remembers a device, for "for N days" in the remember checkbox; a whole number of 2 or more. |
 | `navigate(url)` | `location.assign` | Opens the provider's address. Only a path of this site is followed: it starts with `/`, holds no backslash, and resolves to the page's own origin (`//host` and `/\host` do not). |
 | `onSignedIn(state)` | none | Called once the state is `authenticated`; the product navigates. |
 | `onAccountNotLinked(params)` | none | Called with `{ registration, registrationExpiresAt }` of `Authentication.AccountNotLinked`. The handle is a credential for the sign-up route: pass it in navigation state, not in the URL (a URL reaches logs and referrers). |
@@ -207,6 +208,11 @@ Behavior worth knowing:
   with the field. After a failed second step the component reads the state again: a continuation
   the BFF dropped (a repeated step, `Bff.FlowExpired`) returns the person to the login with the reason, instead of a
   screen that can no longer work.
+- With Tasselli 0.34 and `RememberedFactor`, a pending second step the host offers to remember shows one checkbox under
+  the code (not for a recovery code): "Trust this browser" for scope `anyNetwork`, "Remember this device on this network"
+  for scope `zone`. The host's answer carries the offer and the scope, not the lifetime: the product passes it as
+  `rememberDays` (a whole number of days of 2 or more) to have "for N days" added, else the label names no duration. A
+  ticked box adds `rememberFactor: true` to the TOTP or passkey completion.
 - The pending second step lapses at the state's `expiresAt` (epoch milliseconds): the screen says so and offers to start
   again, which calls `/cancel`. The time it shows (`kit.auth.valid_until`) is formatted in the browser, after mount.
 - A new screen takes focus on its heading; the first screen never does (a page does not take focus on load). The `alert`
@@ -385,6 +391,7 @@ app or a passkey, removing a factor, replacing the recovery codes, and ending se
 | --- | --- |
 | Summary | `identity.factors` of the state: password, authenticator, passkey count, recovery codes. `mfa.setupRequired` and `degradedRecovery` show a note. |
 | Network | `identity.access` of the state (Tasselli 0.34, `AddTasselliAccess`): one line under the summary, `kit.security.network_recognized` with the zone's display name when `access.zone` is set, `kit.security.network_outside` when it is `null`. Nothing when the state has no `access` member. The name is shown as text, isolated when it carries bidirectional characters. |
+| Remembered devices | `identity.access.rememberedFactor` of the state (Tasselli 0.34, `RememberedFactor`); no section without it. Says whether this device is remembered, until when and where (`scope`). "Forget this device" (`/remembered-factors/forget`, only while `active`, no step-up) and "Forget all devices" (`/remembered-factors/forget-all`, with a step-up) each behind a confirmation. The state in the answer replaces the panel's. |
 | List | `GET <apiBase>/factors`: `[{ id, name, method, createdAt, lastUsedAt }]` (`lastUsedAt` from Tasselli 0.34, shown when set). A failure says so and offers to try again. |
 | Authenticator app | `/factors/totp/enrollment` (`{ name }`; one-time `{ sharedSecret, provisioningUri, expiresAt }`), `/factors/totp/enrollment/complete` (`{ code }`). Offered when `mfa.allowedFactors` has `totp` and none is set up (Tasselli keeps one). |
 | Passkey | `/factors/passkeys/enrollment` (`{ publicKey, expiresAt }`), `/factors/passkeys/enrollment/complete` (`{ credential, name }`). Offered when allowed and the browser supports WebAuthn; otherwise a line says passkeys are not available here. |
@@ -711,6 +718,10 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.auth.second_factor_legend` | Second step | `AuthFlow` |
 | `kit.auth.use_passkey` | Use a passkey | `AuthFlow` |
 | `kit.auth.valid_until` | Valid until {time} | `AuthFlow` |
+| `kit.auth.remember_any` | Trust this browser | `AuthFlow` (Tasselli 0.34) |
+| `kit.auth.remember_any_days` | Trust this browser for {days} days | `AuthFlow` (Tasselli 0.34) |
+| `kit.auth.remember_zone` | Remember this device on this network | `AuthFlow` (Tasselli 0.34) |
+| `kit.auth.remember_zone_days` | Remember this device on this network for {days} days | `AuthFlow` (Tasselli 0.34) |
 | `kit.auth.cancel` | Cancel sign-in | `AuthFlow` |
 | `kit.auth.start_over` | Start again | `AuthFlow` |
 | `kit.auth.no_second_factor` | None of the second steps this account asks for can be used in this browser. | `AuthFlow` |
@@ -758,6 +769,22 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.security.degraded_recovery` | You signed in with a recovery code. Add a method and new recovery codes. | `SecurityPanel` |
 | `kit.security.network_recognized` | Recognized network: {name} | `SecurityPanel` (Tasselli 0.34) |
 | `kit.security.network_outside` | Outside your organization's networks | `SecurityPanel` (Tasselli 0.34) |
+| `kit.security.remembered_title` | Remembered devices | `SecurityPanel` (Tasselli 0.34) |
+| `kit.security.remembered_text` | A remembered device skips the second factor when you sign in with your password. | `SecurityPanel` (Tasselli 0.34) |
+| `kit.security.remembered_here` | This device is remembered until {date}. | `SecurityPanel` (Tasselli 0.34) |
+| `kit.security.remembered_here_open` | This device is remembered. | `SecurityPanel` (Tasselli 0.34) |
+| `kit.security.remembered_not_here` | This device is not remembered. | `SecurityPanel` (Tasselli 0.34) |
+| `kit.security.remembered_zone` | It counts on your organization's networks only. | `SecurityPanel` (Tasselli 0.34) |
+| `kit.security.remembered_any` | It counts on any network. | `SecurityPanel` (Tasselli 0.34) |
+| `kit.security.forget_device` | Forget this device | `SecurityPanel` (Tasselli 0.34) |
+| `kit.security.forget_device_title` | Forget this device? | `SecurityPanel` (Tasselli 0.34) |
+| `kit.security.forget_device_text` | You will be asked for a second factor the next time you sign in here. | `SecurityPanel` (Tasselli 0.34) |
+| `kit.security.forget_device_done` | This device is forgotten. | `SecurityPanel` (Tasselli 0.34) |
+| `kit.security.forget_all` | Forget all devices | `SecurityPanel` (Tasselli 0.34) |
+| `kit.security.forget_all_title` | Forget all devices? | `SecurityPanel` (Tasselli 0.34) |
+| `kit.security.forget_all_text` | Every device you remembered will ask for a second factor at its next sign-in. Your sessions stay. | `SecurityPanel` (Tasselli 0.34) |
+| `kit.security.forget_all_done` | All devices are forgotten. | `SecurityPanel` (Tasselli 0.34) |
+| `kit.security.forget_confirm` | Forget | `SecurityPanel` (Tasselli 0.34) |
 | `kit.security.sign_in_again` | Sign in again to use your new method when you sign in. | `SecurityPanel` |
 | `kit.security.loading` | Loading your methods | `SecurityPanel` |
 | `kit.security.load_failed` | Your methods could not be loaded. | `SecurityPanel` |

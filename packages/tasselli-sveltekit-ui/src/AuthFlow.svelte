@@ -28,6 +28,7 @@
     emailLink = true,
     passwordReset = true,
     headingLevel = 1,
+    rememberDays,
     navigate = (url: string) => window.location.assign(url),
     onSignedIn,
     onAccountNotLinked,
@@ -63,6 +64,8 @@
   // Which password fields show their value as text: only a product's `passwordSuffix` turns one on.
   let visible = $state<Record<string, boolean>>({});
   let picked = $state('');
+  // The person ticked "remember this device" on the second-factor screen.
+  let remember = $state(false);
   let expired = $state(false);
   let sent = $state(false);
   // A reset the backend refused to write (409 PasswordWriteRefused): the link is spent, the form does not come back.
@@ -77,6 +80,14 @@
   const screen = $derived<AuthFlowMode | 'second-factor'>(secondFactor ? 'second-factor' : mode);
   const methods = $derived((secondFactor?.methods ?? []).filter((method) => method === 'totp' || method === 'recovery' || (method === 'passkey' && passkeysOk)));
   const factor = $derived(methods.includes(picked) ? picked : (methods[0] ?? ''));
+  // The host offers to remember the device after a TOTP or a passkey (never a recovery code), and says where it counts.
+  const rememberScope = $derived(secondFactor?.rememberFactorOffered === true ? secondFactor.rememberFactorScope : undefined);
+  const rememberLabel = $derived.by(() => {
+    if (!rememberScope) return '';
+    const days = rememberDays !== undefined && Number.isInteger(rememberDays) && rememberDays >= 2 ? rememberDays : undefined;
+    if (rememberScope === 'anyNetwork') return days ? ui.t('kit.auth.remember_any_days', { days }) : ui.t('kit.auth.remember_any');
+    return days ? ui.t('kit.auth.remember_zone_days', { days }) : ui.t('kit.auth.remember_zone');
+  });
   const signedIn = $derived(current?.status === 'authenticated');
   const locked = $derived(pending || leaving || current?.status === 'unavailable');
   const titles = $derived<Record<AuthFlowMode | 'second-factor', string>>({
@@ -338,7 +349,7 @@
     await run(
       async () => {
         try {
-          applied(await api!.operation(path, { code }));
+          applied(await api!.operation(path, factor === 'totp' && remember && rememberScope ? { code, rememberFactor: true } : { code }));
         } finally {
           code = '';
         }
@@ -352,7 +363,7 @@
       async () => {
         const { value } = await api!.operation<{ publicKey: unknown }>('/login/second-factor/passkey');
         const credential = await getPasskey(value?.publicKey);
-        applied(await api!.operation('/login/second-factor/passkey/complete', { credential }));
+        applied(await api!.operation('/login/second-factor/passkey/complete', remember && rememberScope ? { credential, rememberFactor: true } : { credential }));
       },
       { checkFlow: true },
     );
@@ -367,6 +378,7 @@
         else read = { status: 'anonymous', csrf: shown.csrf };
       }
       expired = false;
+      remember = false;
       go('login');
     });
   }
@@ -512,6 +524,12 @@
             oninput={() => edited('code')}
           />
         {/if}
+        {#if rememberScope && factor !== 'recovery'}
+          <label class="kit-auth__remember">
+            <input type="checkbox" checked={remember} aria-disabled={locked || undefined} onchange={(event) => (locked ? (event.currentTarget.checked = remember) : (remember = event.currentTarget.checked))} />
+            <span>{rememberLabel}</span>
+          </label>
+        {/if}
         <Button type="submit" tone="primary" aria-disabled={locked}>{factor === 'passkey' ? ui.t('kit.auth.use_passkey') : ui.t('kit.auth.verify')}</Button>
         {#if clock}<p class="kit-auth__note">{ui.t('kit.auth.valid_until', { time: clock })}</p>{/if}
         <LinkButton aria-disabled={pending} onclick={() => !pending && startOver()}>{ui.t('kit.auth.cancel')}</LinkButton>
@@ -655,6 +673,11 @@
     flex-wrap: wrap;
     gap: var(--kit-space-2) var(--kit-space-4);
     margin-block-start: var(--kit-space-4);
+  }
+  .kit-auth__remember {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--kit-space-2);
   }
   .kit-auth__text,
   .kit-auth__note {

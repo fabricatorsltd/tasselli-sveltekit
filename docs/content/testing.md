@@ -83,7 +83,8 @@ envelopes (the fixtures above).
 | `tasselliCookie(name, value, init)`, `tasselliCookieDeletion(name)` | a Set-Cookie line as the ASP.NET Core host writes it, `path=/; secure; samesite=lax; httponly` unless told otherwise; `secure: false`, `httpOnly: false` or `domain` write one that breaks the contract |
 | `tasselliGrantCookies({ access, refresh, client })` | the cookies of a grant: access (5 minutes), refresh (14 days) and the client binding, which Tasselli writes with every grant (`client: null` leaves it out), each with `expires` as the host writes them |
 | `tasselliSessionContext()`, `tasselliSessionGrant()`, `tasselliSessionInfo()` | `{ csrfToken, requestId }`, `{ session, csrfToken }`, the session Info (numeric enums) |
-| `tasselliLoginSignedIn()`, `tasselliLoginSecondFactor()` | the two login values |
+| `tasselliLoginSignedIn()`, `tasselliLoginSecondFactor()` | the two login values; the second takes `rememberFactorScope` for a host that offers to remember the device (Tasselli 0.34) |
+| `tasselliRememberedFactorCookie()` | the Set-Cookie line a 0.34 login answer writes when it issued a remembered factor |
 | `tasselliAuthenticationState(overrides)` | the authentication state, version 2; `session` overrides merge into the default session; `userId` is `tasselliTestUserId` |
 | `tasselliTestUserId` | `'0f8fad5b-d9cb-469f-a165-70867728950e'`, the subject of the fixtures (state and session info), a lowercase "D" Guid as Tasselli 0.29 writes it |
 
@@ -254,6 +255,19 @@ seconds, inside the minute an access credential lasts), the guard's refusal of a
 held body, and a ticket put back by hand after a lost answer, which the host answers as already completed. Against a
 host before 0.34 the file runs one case instead: a confirmable write on the notes stand-in is refused with 409
 `Bff.ActionConfirmationUnavailable` before anything reaches the host, and the same write after a classic confirmation goes through.
+
+With `TasselliRememberedFactor=true` (also set from 0.34) the access registration adds `RememberedFactor`: a zone-bound grant
+inside the 203.0.113.0/24 zone, and, with `AnyNetwork` and its acknowledgement, a grant honored on any address; the person
+`remember@contract.test` is the cases' own. `contract/remembered-factor.contract.test.ts` runs the Kit's default table
+against it: a login inside the zone offers `zone`, the grant moves from the host's `__Host-tasselli-rf` cookie into the
+Kit's sealed `__Host-app-context-rf` cookie (and appears in no answer, state, context or cookie value the page can read), a
+later password login presents it and skips the second factor, also after a sign-out, a zone grant is refused outside the
+zone, where the host offers `anyNetwork` and its grant signs in from any address, "forget this device" revokes only its own
+grant, and "forget all" needs a step-up and ends every grant. Against a host before 0.34 one case checks that nothing is
+offered.
+
+`CONTRACT_ACCESS=off` runs a 0.34 host without conditional access, action confirmation and the remembered factor (the host's MSBuild
+flags stay unset), and the same contract tests then run as for a host before 0.34: the Kit behaves as it did against 0.33.
 
 The tests read the version as `CONTRACT_TASSELLI_VERSION`. From 0.30 they list the sessions of two browsers of one
 person, revoke the other browser's session by id (and, past the revocation age, ask for a step-up, succeed with one

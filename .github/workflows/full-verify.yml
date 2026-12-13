@@ -102,3 +102,8 @@ jobs:
         run: npm run test:contract
         env:
           TASSELLI_VERSION: 0.34.0
+      - name: Contract test against Tasselli 0.34.0 with access, action confirmation and the remembered factor off
+        run: npm run test:contract
+        env:
+          TASSELLI_VERSION: 0.34.0
+          CONTRACT_ACCESS: off

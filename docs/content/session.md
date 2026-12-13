@@ -428,6 +428,9 @@ backend. Default `cookiePrefix` is `__Host-tasselli-`.
   or `HttpOnly`, with `Domain`, a `__Host-` cookie with a path other than `/`, an unreadable expiry or value, or more
   than 40 cookies answers 502 `Bff.InvalidBackendResponse` and leaves the held cookies unchanged.
 - A cookie is sent only to paths under its `Path`.
+- The remembered factor's cookie (`<cookiePrefix>rf`, Tasselli 0.34) is never accepted, whatever `cookies` says: a login
+  answer's is read by `takeRememberedFactor` (43 URL-safe characters and a `Max-Age`, else 502) and the ceremonies move it
+  into the Kit's own cookie; see [the remembered factor](ceremonies.md#the-remembered-factor).
 - A changed client binding drops the CSRF token and a held step-up proof. Tasselli writes the client cookie anew
   with every grant; only a login rotates the binding in it, so the client cookie of a refresh answer changes nothing.
   The strategy tracks the binding as a random `bindingId`, renewed only on a real change, and `binding()` returns it.

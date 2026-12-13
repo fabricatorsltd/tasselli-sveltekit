@@ -6,6 +6,7 @@ import { contextLocks } from './internal/context-lock.ts';
 import { identityListeners, type IdentityListener } from './internal/identity-listeners.ts';
 import { checkElevationReplay, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry } from './internal/send.ts';
 import { randomToken } from './internal/crypto.ts';
+import { dropRememberedFactor, holdRememberedFactor, readRememberedFactor, rememberedSecretPattern } from './internal/remembered.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 import { createTransport, type RouteMatcher, type Transport, type TransportOptions, type UpstreamOptions, type UpstreamResult } from './transport.ts';
 
@@ -101,6 +102,12 @@ export interface SessionStrategy {
    * The ceremonies tie such cookies to the flow that set them. Without it, `tasselliBridgeCookies` decides.
    */
   isBridgeCookie?(name: string): boolean;
+  /**
+   * The remembered factor a login answer issued (Tasselli 0.34), read from its Set-Cookie: the secret and when it lapses,
+   * or undefined when the answer issued none. A cookie that breaks the contract throws 502 `Bff.InvalidBackendResponse`.
+   * The strategy never keeps it in the jar; the ceremonies move it into the browser's own cookie, and only from a login.
+   */
+  takeRememberedFactor?(headers: Headers): { secret: string; expiresAt: number } | undefined;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -227,7 +234,10 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
   }
   // A pattern must match the whole name: `^a|b$` is anchored in its text, not in what it matches.
   const whole = (pattern: RegExp, name: string) => pattern.exec(name)?.[0] === name;
-  const allowed = (name: string) => !reservedNames.has(name) && (fixed.has(name) || patterns.some((pattern) => whole(pattern, name)));
+  // The remembered factor's cookie is read from a login answer alone and never held in the jar, which every upstream call
+  // would send back as a Cookie: a configured cookie name or pattern cannot admit it.
+  const rememberedName = `${prefix}rf`;
+  const allowed = (name: string) => !reservedNames.has(name) && name !== rememberedName && (fixed.has(name) || patterns.some((pattern) => whole(pattern, name)));
   const exact = (path: string) => new RegExp(`^${escape(path)}$`);
   const routes: RouteMatcher[] = [
     { method: 'GET', path: exact(paths.context) },
@@ -291,6 +301,18 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
       }
       return { bindingChanged };
     },
+    takeRememberedFactor(headers: Headers) {
+      const now = Date.now();
+      let taken: { secret: string; expiresAt: number } | undefined;
+      for (const line of headers.getSetCookie()) {
+        const parsed = parseSetCookie(line, now, (name) => name === rememberedName);
+        if (!parsed?.cookie) continue;
+        // Issued with a Max-Age and a secret of 43 URL-safe characters, nothing else.
+        if (parsed.cookie.expiresAt === undefined || !rememberedSecretPattern.test(parsed.cookie.value)) invalid();
+        taken = { secret: parsed.cookie.value, expiresAt: parsed.cookie.expiresAt };
+      }
+      return taken;
+    },
     // Every accepted cookie but the session cookies: the configured set, or the Tasselli bridge default.
     isBridgeCookie: (name: string) => allowed(name) && !Object.values(names).includes(name),
     bindingRejected(error: AppError) {
@@ -321,6 +343,9 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
 
 export type SecondFactorMethod = 'totp' | 'passkey' | 'recovery';
 
+/** Where a remembered factor counts: `zone` only inside the host's listed networks, `anyNetwork` on every address. */
+export type RememberFactorScope = 'zone' | 'anyNetwork';
+
 /** `context.pending` while a login waits for its second factor. */
 export interface SecondFactorPending {
   kind: 'second-factor';
@@ -328,6 +353,8 @@ export interface SecondFactorPending {
   continuation: string;
   methods: SecondFactorMethod[];
   expiresAt: number;
+  /** The host offers to remember this device after a TOTP or passkey (Tasselli 0.34), and where the memory counts. */
+  rememberFactorScope?: RememberFactorScope;
   [member: string]: unknown;
 }
 
@@ -362,7 +389,18 @@ export interface AuthenticationState<P = unknown> {
    * session's entry to the tenant the state was read for (`outsideZone`, `unknownAddress`, `rule` or `country`), else
    * null. No network or rule detail is ever present.
    */
-  access?: { zone: { id: string; displayName: string } | null; reason: string | null };
+  access?: {
+    zone: { id: string; displayName: string } | null;
+    reason: string | null;
+    /**
+     * The remembered factor (Tasselli 0.34, only with `RememberedFactor`): `active` is true when this session was admitted by
+     * one, or this browser presents a grant of the person that is still good; `expiresAt` is the grant's end (null when the
+     * host cannot name it) and `scope` where it counts (null when inactive or unknown).
+     */
+    rememberedFactor?: { active: boolean; expiresAt: string | null; scope: RememberFactorScope | null };
+    /** The relaxations a login from this address would get now (`rememberedFactor`); an empty list when none applies here. */
+    relaxations?: string[];
+  };
   /**
    * What this host can do beyond the base contract (Tasselli 0.34): `actionConfirmation` is true only when the host
    * registered action confirmation and its guard middleware, so a confirmable write may be sent before the person
@@ -381,10 +419,12 @@ export type SessionState<P = unknown> =
       view?: unknown;
     }
   | { status: 'anonymous'; sessionError?: 'expired-or-revoked' }
-  | { status: 'second-factor-required'; methods: SecondFactorMethod[]; expiresAt: number }
+  | { status: 'second-factor-required'; methods: SecondFactorMethod[]; expiresAt: number; rememberFactorOffered?: true; rememberFactorScope?: RememberFactorScope }
   | { status: 'unavailable'; error: { code: string; status: number; retryAt?: number } };
 
-export type LoginOutcome = { status: 'signedIn'; userId?: string } | { status: 'secondFactorRequired'; methods: SecondFactorMethod[]; expiresAt: number };
+export type LoginOutcome =
+  | { status: 'signedIn'; userId?: string }
+  | { status: 'secondFactorRequired'; methods: SecondFactorMethod[]; expiresAt: number; rememberFactorOffered?: true; rememberFactorScope?: RememberFactorScope };
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const instantPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -486,7 +526,26 @@ function parseState(value: unknown): Omit<AuthenticationState, 'product'> & { pr
 function parseAccess(value: unknown): NonNullable<AuthenticationState['access']> {
   const access = object(value);
   const zone = access.zone == null ? null : object(access.zone);
-  return { zone: zone ? { id: text(zone.id, 64), displayName: text(zone.displayName, 80) } : null, reason: access.reason == null ? null : name(access.reason) };
+  return {
+    zone: zone ? { id: text(zone.id, 64), displayName: text(zone.displayName, 80) } : null,
+    reason: access.reason == null ? null : name(access.reason),
+    ...(access.rememberedFactor == null ? {} : { rememberedFactor: parseRememberedFactor(access.rememberedFactor) }),
+    ...(access.relaxations == null ? {} : { relaxations: list(access.relaxations, name, 8) }),
+  };
+}
+
+const rememberScopes: readonly string[] = ['zone', 'anyNetwork'];
+
+function scope(value: unknown): RememberFactorScope {
+  if (typeof value !== 'string' || !rememberScopes.includes(value)) invalid();
+  return value as RememberFactorScope;
+}
+
+// The remembered factor member of the state (Tasselli 0.34). A session admitted by a grant the host can no longer find
+// answers active with no end and no scope, so both may be absent or null, whatever `active` says.
+function parseRememberedFactor(value: unknown): NonNullable<NonNullable<AuthenticationState['access']>['rememberedFactor']> {
+  const remembered = object(value);
+  return { active: flag(remembered.active), expiresAt: nullableInstant(remembered.expiresAt), scope: remembered.scope == null ? null : scope(remembered.scope) };
 }
 
 // The features member of Tasselli 0.34: the host's capability flags. Only the ones the Kit reads are kept; a flag it
@@ -655,6 +714,11 @@ export interface SessionRequestOptions extends UpstreamOptions {
    * `proof: { value, binding }` without a header, and the ticket goes out through `actionTicket`.
    */
   proof?: OneTimeProof;
+  /**
+   * Presents the device's remembered factor (Tasselli 0.34) in the host's header, read from the Kit's own cookie: a primary
+   * login step and the forget route. The state read always presents it. Not one-time material, so a recovery repeats it.
+   */
+  presentRememberedFactor?: boolean;
 }
 
 export interface Session<Product, State = unknown> {
@@ -727,6 +791,10 @@ export interface Session<Product, State = unknown> {
   /** Forgets the session after the backend ended it (sign-out, revoke-all, a finished security reset) and rotates the context. */
   endSession(event: RequestEvent, context: KitContext<Product>, reason: SignOutReason): void;
 }
+
+// What a pending login tells the page about remembering this device: the offer and where it would count, or nothing.
+const rememberOffer = (pending: SecondFactorPending): { rememberFactorOffered?: true; rememberFactorScope?: RememberFactorScope } =>
+  rememberScopes.includes(pending.rememberFactorScope as string) ? { rememberFactorOffered: true, rememberFactorScope: pending.rememberFactorScope } : {};
 
 const clientTokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const secondFactorMethods: readonly SecondFactorMethod[] = ['totp', 'passkey', 'recovery'];
@@ -819,12 +887,22 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   // A call that carries one-time material: sent once, never repeated by a recovery.
   const spendsProof = (request: SessionRequestOptions) => request.proof !== undefined || request.actionTicket !== undefined || [...new Headers(request.headers).keys()].length > 0;
 
+  // How long after such a refusal the next primary logins leave the remembered factor out. Kept in the factor's own
+  // cookie, so it survives the sign-out, the rotation and the expiry the refusal causes.
+  const skipRememberedMs = 30 * 60_000;
+  async function skipRememberedFactor(event: RequestEvent) {
+    const store = options.transport.config(event).store;
+    const held = await readRememberedFactor(event, store);
+    if (store && held) await holdRememberedFactor(event, store, { ...held, skipUntil: Math.min(held.expiresAt, Date.now() + skipRememberedMs) });
+  }
+
   async function upstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: SessionRequestOptions & ElevationRetry & ElevationReplayGuard & ElevationRecovery = {}, retried = false): Promise<UpstreamResult<T>> {
     // A staged checkpoint is stored before anything reaches the backend.
     await lock?.flush(event, context as KitContext<unknown>);
     const write = (request.method ?? 'GET') !== 'GET';
     const headers = new Headers(request.headers);
     for (const [name, value] of new Headers(strategy.requestHeaders(event, context, path))) headers.set(name, value);
+    const remembered = request.presentRememberedFactor === true || path === paths.state ? (await readRememberedFactor(event, options.transport.config(event).store))?.secret : undefined;
     if (write) for (const [name, value] of new Headers(csrf.writeHeaders(context))) headers.set(name, value);
     request[checkElevationReplay]?.();
     const proof = request.proof;
@@ -857,15 +935,18 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     const issuesCredentials = path === paths.refresh || path === paths.login;
     if (write && !issuesCredentials) wrote(event);
     try {
-      const { proof: _proof, [retryUndispatchedElevation]: retry, [checkElevationReplay]: _checkReplay, [singleElevationWrite]: _singleWrite, ...sent } = request;
+      const { proof: _proof, presentRememberedFactor: _present, [retryUndispatchedElevation]: retry, [checkElevationReplay]: _checkReplay, [singleElevationWrite]: _singleWrite, ...sent } = request;
       const binding = proof?.binding;
       const retryElevation = retry && path === paths.elevate && request.method === 'POST' && typeof binding === 'string'
         ? () => strategy.binding?.(event, context) === binding && retry()
         : undefined;
-      const prepared = { ...sent, headers, onResponse, [retryUndispatchedElevation]: retryElevation };
+      const prepared = { ...sent, headers, onResponse, ...(remembered === undefined ? {} : { rememberedFactor: remembered }), [retryUndispatchedElevation]: retryElevation };
       return await transport.upstream<T>(event, path, prepared);
     } catch (error) {
       if (write && issuesCredentials) wrote(event);
+      // A refusal that asks for a second factor the session lacks: the remembered factor this browser holds may be what
+      // admitted it, so the next primary login does not present it (it would be admitted the same way again).
+      if (error instanceof AppError && error.source === 'backend' && error.code === 'Authentication.MfaLoginRequired') await skipRememberedFactor(event);
       if (!write || retried || request[singleElevationWrite] || !(error instanceof AppError) || !(csrf.rejected(error) || strategy.bindingRejected(error))) throw error;
       csrf.forget(context);
       await ensureBinding(event, context);
@@ -1074,18 +1155,21 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       ) {
         invalid();
       }
+      // Offered only with its scope; a scope without the offer, or an offer that is not `true`, is not the host's answer.
+      if ((login.rememberFactorOffered !== undefined && login.rememberFactorOffered !== true) || (login.rememberFactorOffered === true && !rememberScopes.includes(login.rememberFactorScope as string))) invalid();
       const pending: SecondFactorPending = {
         kind: 'second-factor',
         cancelNonce: randomToken(),
         continuation: login.continuation,
         methods: [...(methods as SecondFactorMethod[])],
         expiresAt: Math.min(expiresAt, Date.now() + 5 * 60_000),
+        ...(login.rememberFactorOffered === true ? { rememberFactorScope: login.rememberFactorScope as RememberFactorScope } : {}),
       };
       delete context.loginRetry;
       delete context.loginStep;
       endPending(context);
       context.pending = pending;
-      return { status: 'secondFactorRequired', methods: pending.methods, expiresAt: pending.expiresAt };
+      return { status: 'secondFactorRequired', methods: pending.methods, expiresAt: pending.expiresAt, ...rememberOffer(pending) };
     }
     if (login.status === undefined && typeof login.userId === 'string' && guidPattern.test(login.userId) && typeof login.proof === 'string' && login.proof) {
       endPending(context);
@@ -1181,7 +1265,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     noSession(event, context);
     const pending = context.pending;
     if (pending?.kind === 'second-factor') {
-      return { status: 'second-factor-required', methods: [...(pending as SecondFactorPending).methods], expiresAt: pending.expiresAt };
+      return { status: 'second-factor-required', methods: [...(pending as SecondFactorPending).methods], expiresAt: pending.expiresAt, ...rememberOffer(pending as SecondFactorPending) };
     }
     return { status: 'anonymous' };
   }
@@ -1274,6 +1358,8 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     clearIdentity(context);
     for (const field of ['pending', 'loginRetry', 'loginStep', 'refreshRetry', 'receipts', 'authReturn', 'authReturnExpiresAt'] as const) delete context[field];
     layer.rotateContext(event, context);
+    // Revoke-all ends every remembered factor of the person at the host too: this browser's copy is dead.
+    if (reason === 'revokeAll') dropRememberedFactor(event, options.transport.config(event).store);
     if (closed) lock?.end(context as KitContext<unknown>);
     emit(event, context, reason);
   }
@@ -1303,7 +1389,8 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   }
 
   async function revokeOthers(event: RequestEvent, context: KitContext<Product>) {
-    await authenticatedUpstream(event, context, paths.revokeOthers, { method: 'POST' });
+    // The host keeps the grant this device presents and revokes the others.
+    await authenticatedUpstream(event, context, paths.revokeOthers, { method: 'POST', presentRememberedFactor: true });
   }
 
   async function listSessions(event: RequestEvent, context: KitContext<Product>): Promise<SessionList> {

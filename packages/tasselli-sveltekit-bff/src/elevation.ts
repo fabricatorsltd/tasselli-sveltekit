@@ -86,6 +86,8 @@ export interface StepUpWriteOptions {
   unspentOn?: ReadonlySet<string>;
   /** Called with the parsed body of the write's failure answer, before the error is thrown (see `UpstreamOptions.onError`). */
   onError?: (data: unknown, status: number) => void;
+  /** Presents the device's remembered factor with the write (see `SessionRequestOptions.presentRememberedFactor`). */
+  presentRememberedFactor?: boolean;
 }
 
 export interface Elevation<Product> {
@@ -283,6 +285,7 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
         body: input,
         idempotencyKey: write.idempotencyKey,
         ...(write.onError ? { onError: write.onError } : {}),
+        ...(write.presentRememberedFactor ? { presentRememberedFactor: true } : {}),
         ...(proof !== undefined && strategy.header ? { proof: { value: proof, header: strategy.header, binding: live?.binding ?? null } } : {}),
         ...(lapseResent && { [singleElevationWrite]: true }),
       };
@@ -326,7 +329,7 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
   }
 
   async function revokeOthers(event: RequestEvent, context: KitContext<Product>, write: Pick<StepUpWriteOptions, 'returnView'> = {}) {
-    await stepUpWrite(event, context, session.strategy.paths.revokeOthers, undefined, { ...write, fresh: true });
+    await stepUpWrite(event, context, session.strategy.paths.revokeOthers, undefined, { ...write, fresh: true, presentRememberedFactor: true });
   }
 
   async function revokeSession(event: RequestEvent, context: KitContext<Product>, sessionId: string, write: Pick<StepUpWriteOptions, 'returnView'> = {}) {

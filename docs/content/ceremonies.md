@@ -197,8 +197,8 @@ The Kit's own components and presentation client read the default shape, so an o
 
 | Operation | Upstream | Browser fields | Notes |
 | --- | --- | --- | --- |
-| `/login/password` | POST `login/browser/password` | `login`, `password`, `persistent?`, `context?`, `loginInformation?` | login step |
-| `/login/second-factor/totp`, `/recovery` | POST `login/browser/second-factor/{totp,recovery}` | `code`, `loginInformation?` | adds the continuation |
+| `/login/password` | POST `login/browser/password` | `login`, `password`, `persistent?`, `context?`, `loginInformation?` | login step; presents the device's remembered factor (Tasselli 0.34) |
+| `/login/second-factor/totp`, `/recovery` | POST `login/browser/second-factor/{totp,recovery}` | `code`, `loginInformation?`; the TOTP step also `rememberFactor?` | adds the continuation; a ticked `rememberFactor` goes to the host only when the login offered it |
 | `/login/second-factor/passkey` | POST `login/browser/second-factor/passkey` | none | start; value `{ publicKey, expiresAt }` |
 | `/login/second-factor/passkey/complete` | POST `.../passkey/complete` | `credential`, `loginInformation?` | single-use challenge |
 | `/login/passkey` | POST `passkey-login/browser/begin` | none | start; value `{ publicKey, expiresAt }` |
@@ -222,9 +222,39 @@ The Kit's own components and presentation client read the default shape, so an o
 | `/factors/remove` | DELETE `factors/{factorId}` | `factorId` | proof per request |
 | `/factors/recovery-codes` | POST `factors/recovery-codes` | none | proof per request; one-time value `{ codes }` |
 | `/login-providers/remove` | DELETE `login-providers/{providerId}` | `providerId` | proof per request |
+| `/remembered-factors/forget` | DELETE `remembered-factors` (Tasselli 0.34, `RememberedFactor`) | none | no proof; presents the factor this device holds, revokes only that grant, drops the Kit's cookie; value `{ revoked }` |
+| `/remembered-factors/forget-all` | DELETE `remembered-factors/all` (Tasselli 0.34, `RememberedFactor`) | none | proof per request; revokes every grant of the person and drops the Kit's cookie; value `{ revoked }` |
 | `/session/sign-out`, `/session/revoke-all`, `/session/revoke-others` | the session functions | none | revocation sends a held proof in the header |
 | `/session/revoke` | `revokeSession` of `/elevation` | `sessionId` (a lowercase Guid) | another session: POST `/auth/session/browser/revoke/{sessionId}` with a held proof in the header; this session: signs out through `logout` |
 | `/sessions` | GET `/auth/session/browser/sessions` (Tasselli 0.30) | | read; value `{ sessions }` checked by `parseSessionList`; a 0.29 host answers 404 `Backend.RequestFailed` |
+
+### The remembered factor
+
+With Tasselli 0.34 and `RememberedFactor` the host can skip the second factor on a device the person chose to remember:
+inside the networks the host lists (`scope: 'zone'`) or on any network (`scope: 'anyNetwork'`). The Kit keeps the device's
+secret in a cookie of its own, `<contextCookie>-rf` (`__Host-app-context-rf` by default): `HttpOnly`, `Secure`,
+`SameSite=Strict`, sealed with AES-256-GCM under a subkey of `stateKey`, with the `Max-Age` the host gave. It is not in the
+context, so a sign-out, an expiry or a context rotation leaves it, and it is never in a JSON answer, a receipt, the state
+or a script of the page. Only the answer of a login step (`kind: 'login'`) can set it; the host's own `rf` cookie is never
+kept in the jar and never sent back as a Cookie.
+
+- A login step that asks a second factor answers `rememberFactorOffered: true` and `rememberFactorScope` when the host
+  would remember the device; the pending login keeps them, so the state (`second-factor-required`) says it after a reload.
+  The TOTP and passkey steps take `rememberFactor`, sent to the host only when it is `true` and the login offered it.
+  Not a recovery code.
+- The primary login steps (`/login/password`, `/login/email-link/complete`, `/login/oidc/complete`) and the state read send
+  the held secret as `X-Tasselli-Remembered-Factor`. A passkey login is already multi-factor and sends none. When the host
+  refused a request with 401 `Authentication.MfaLoginRequired` (a remembered session its tenant does not accept), the next
+  primary logins within 30 minutes send `useRememberedFactor: false` and no header, so the person is asked for a second
+  factor instead of being admitted the same way again; the first login the host answers ends that.
+- `/remembered-factors/forget` revokes only the grant this device presents and needs no proof. `/remembered-factors/forget-all`
+  revokes every grant of the person and needs a proof per request. Both drop the cookie after the host's success.
+- `identity.access.rememberedFactor` (`{ active, expiresAt, scope }`) and `identity.access.relaxations` (`['rememberedFactor']`
+  when a login from this address would be relaxed, else `[]`) come from the state; a member of the wrong type is 502
+  `Bff.InvalidBackendResponse`. `active` with no `expiresAt` and no `scope` is a session whose grant the host can no longer
+  find.
+- `SameSite=Strict` means a page reached by a link from another site reads its first state without the cookie; the next
+  request from the page carries it.
 
 Upstream paths are under `/auth/identity/`. `credential` is the WebAuthn response object; `context` and
 `loginInformation` are JSON objects of at most 4 KB and reach the backend only when the browser sends them.

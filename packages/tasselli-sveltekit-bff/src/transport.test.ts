@@ -735,3 +735,23 @@ test('an error that carries a held challenge answers it as the challenge member,
   const plain = errorResponse(new AppError('Bff.InvalidInput', 400), { locals: { trace: { ...trace } } });
   assert.notProperty(await plain.json(), 'challenge');
 });
+
+test('a remembered factor goes in its own header when it has the secret shape, and a product cannot set that header', async () => {
+  const secret = 'S'.repeat(43);
+  const { transport, event, calls } = setup([tasselliSuccessResponse({})], { routes: confirmable });
+  await transport.upstream(event, '/orders', { method: 'POST', body: {}, rememberedFactor: secret });
+  assert.strictEqual(calls[0]!.headers.get('x-tasselli-remembered-factor'), secret);
+  for (const bad of ['', 'abc', `${'S'.repeat(42)}!`, `${secret}\r\nx: y`]) {
+    const error = await rejected(transport.upstream(event, '/orders', { method: 'POST', body: {}, rememberedFactor: bad }));
+    assert.strictEqual(error.code, 'Bff.InvalidConfiguration', bad);
+  }
+  assert.lengthOf(calls, 1, 'a malformed one is never sent');
+  const spoof = setup([tasselliSuccessResponse({})], { routes: confirmable, extraHeaders: () => ({ 'X-Tasselli-Remembered-Factor': secret }) });
+  let failure: unknown;
+  try {
+    await spoof.transport.upstream(spoof.event, '/orders', { method: 'POST', body: {} });
+  } catch (error) {
+    failure = error;
+  }
+  assert.instanceOf(failure, TypeError);
+});

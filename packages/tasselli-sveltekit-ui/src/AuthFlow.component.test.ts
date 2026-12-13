@@ -913,3 +913,97 @@ describe('AuthFlow: password suffix', () => {
     expect([...field.closest('.kit-field__control')!.children]).toEqual([field]);
   });
 });
+
+describe('AuthFlow: remembering the device (Tasselli 0.34)', () => {
+  const offered = (scope: 'zone' | 'anyNetwork', methods = ['totp', 'recovery']) => ({ ...secondFactor(methods), rememberFactorOffered: true as const, rememberFactorScope: scope });
+  const login = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.type(screen.getByLabelText('Username or email'), 'ada');
+    await user.type(screen.getByLabelText('Password'), 'pw{Enter}');
+  };
+  const checkbox = () => screen.queryByRole('checkbox');
+
+  it('shows no checkbox when the host offers nothing', async () => {
+    const client = fakeClient({ '/login/password': { state: secondFactor(['totp']) } });
+    await login(mount(client));
+    await screen.findByLabelText('Authenticator code');
+    expect(checkbox()).toBeNull();
+  });
+
+  it.each([
+    ['anyNetwork', undefined, 'Trust this browser'],
+    ['zone', undefined, 'Remember this device on this network'],
+    ['anyNetwork', 7, 'Trust this browser for 7 days'],
+    ['zone', 7, 'Remember this device on this network for 7 days'],
+    ['zone', 1, 'Remember this device on this network'],
+  ] as const)('words the %s offer with %s days as "%s"', async (scope, days, label) => {
+    const client = fakeClient({ '/login/password': { state: offered(scope, ['totp']) } });
+    await login(mount(client, days === undefined ? {} : { rememberDays: days }));
+    expect((await screen.findByRole('checkbox', { name: label })).hasAttribute('checked')).toBe(false);
+  });
+
+  it('puts the checkbox before the submit button in the DOM, so Tab reaches it first', async () => {
+    const client = fakeClient({ '/login/password': { state: offered('zone', ['totp']) } });
+    await login(mount(client));
+    const box = await screen.findByRole('checkbox');
+    const submit = screen.getByRole('button', { name: 'Verify' });
+    expect(box.compareDocumentPosition(submit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const user = userEvent.setup();
+    screen.getByLabelText('Authenticator code').focus();
+    await user.tab();
+    expect(document.activeElement).toBe(box);
+    await user.tab();
+    expect(document.activeElement).toBe(submit);
+  });
+
+  it('sends the flag with the code only when ticked', async () => {
+    const client = fakeClient({ '/login/password': { state: offered('zone', ['totp']) }, '/login/second-factor/totp': signedIn });
+    const user = mount(client);
+    await login(user);
+    await user.click(await screen.findByRole('checkbox'));
+    await user.type(screen.getByLabelText('Authenticator code'), '123456{Enter}');
+    await waitFor(() => expect(client.count('/login/second-factor/totp')).toBe(1));
+    expect(client.calls.at(-1)!.body).toEqual({ code: '123456', rememberFactor: true });
+  });
+
+  it('leaves the flag out when it is not ticked', async () => {
+    const client = fakeClient({ '/login/password': { state: offered('anyNetwork') }, '/login/second-factor/totp': signedIn });
+    const user = mount(client);
+    await login(user);
+    await user.type(await screen.findByLabelText('Authenticator code'), '123456{Enter}');
+    await waitFor(() => expect(client.count('/login/second-factor/totp')).toBe(1));
+    expect(client.calls.at(-1)!.body).toEqual({ code: '123456' });
+  });
+
+  it('hides the checkbox for a recovery code and never sends the flag with one', async () => {
+    const client = fakeClient({ '/login/password': { state: offered('anyNetwork') }, '/login/second-factor/recovery': signedIn });
+    const user = mount(client);
+    await login(user);
+    await user.click(await screen.findByRole('checkbox'));
+    await user.click(screen.getByRole('radio', { name: 'Recovery code' }));
+    expect(checkbox()).toBeNull();
+    await user.type(screen.getByRole('textbox', { name: 'Recovery code' }), 'abcd-efgh{Enter}');
+    await waitFor(() => expect(client.count('/login/second-factor/recovery')).toBe(1));
+    expect(client.calls.at(-1)!.body).toEqual({ code: 'abcd-efgh' });
+  });
+
+  it('sends the flag with a passkey', async () => {
+    stubPasskeys();
+    const client = fakeClient({
+      '/login/password': { state: offered('zone', ['passkey']) },
+      '/login/second-factor/passkey': { state: null, value: { publicKey: { challenge: 'AQ' }, expiresAt: 'x' } },
+      '/login/second-factor/passkey/complete': signedIn,
+    });
+    const user = mount(client);
+    await login(user);
+    await user.click(await screen.findByRole('checkbox'));
+    await user.click(screen.getByRole('button', { name: 'Use a passkey' }));
+    await waitFor(() => expect(client.count('/login/second-factor/passkey/complete')).toBe(1));
+    expect(client.calls.at(-1)!.body).toEqual({ credential: { id: 'cred', clientExtensionResults: {} }, rememberFactor: true });
+  });
+
+  it('words the offer in Italian', async () => {
+    const { kitMessagesIt } = await import('./messages-it.js');
+    mount(fakeClient(), { initialState: offered('anyNetwork', ['totp']), rememberDays: 7 }, { config: { messages: kitMessagesIt } });
+    expect(await screen.findByRole('checkbox', { name: 'Considera attendibile questo browser per 7 giorni' })).toBeTruthy();
+  });
+});

@@ -9,8 +9,8 @@ import { defineBffConfig } from '@tasselli/sveltekit-bff/config';
 import type { KitContext } from '@tasselli/sveltekit-bff/context';
 import { memoryContextStore, requestEvent } from '@tasselli/sveltekit-bff/testing';
 
-const [major, minor] = (process.env.CONTRACT_TASSELLI_VERSION ?? '0.32.0').split(/[.-]/).map(Number) as [number, number];
-const serves = major > 0 || minor >= 34;
+// The host registers the three features from 0.34; scripts/contract.mjs sets CONTRACT_ACCESS=1 for such a run.
+const serves = process.env.CONTRACT_ACCESS === '1';
 
 function setting(name: string): string {
   const value = process.env[name];

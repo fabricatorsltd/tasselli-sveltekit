@@ -1403,7 +1403,9 @@ test('the /testing session fixtures have the shape of the host\'s answers', asyn
   // The members a 0.34 host adds (the host capabilities and the access policy) are checked on their own below.
   if (hasAccess) {
     assert.deepEqual(stateAnswer.value.features, { actionConfirmation: true });
-    assertSameShape(stateAnswer.value.access, { zone: { id: 'contract-network', displayName: 'Contract network' }, reason: null });
+    // The remembered factor adds its two members, which the remembered factor cases check.
+    const { rememberedFactor: _remembered, relaxations: _relaxations, ...access } = stateAnswer.value.access as Record<string, unknown>;
+    assertSameShape(access, { zone: { id: 'contract-network', displayName: 'Contract network' }, reason: null });
     delete stateAnswer.value.features;
     delete stateAnswer.value.access;
   }
@@ -1847,17 +1849,20 @@ const tasselliVersion = process.env.CONTRACT_TASSELLI_VERSION ?? '0.32.0';
 const [major = 0, minor = 0, patch = 0] = tasselliVersion.split(/[.-]/).map(Number);
 const listsSessions = major > 0 || minor >= 30;
 // Tasselli 0.34: the host registers conditional access (a zone over the test address) and action confirmation.
-const hasAccess = major > 0 || minor >= 34;
+const hasAccess = process.env.CONTRACT_ACCESS === '1';
 
 // Tasselli 0.34's conditional access: the state names the host zone the address the BFF forwarded is inside, and a host
 // without the policy writes no access member.
 test.runIf(hasAccess)('the state carries the access member: the host zone of the forwarded address, none outside every zone', async () => {
   const inside = browser();
   const signedIn = await inside.signIn();
-  assert.deepEqual(signedIn.body.state.identity.access, { zone: { id: 'contract-network', displayName: 'Contract network' }, reason: null });
-  assert.deepEqual((await inside.state()).identity.access, { zone: { id: 'contract-network', displayName: 'Contract network' }, reason: null });
+  // The host registers the remembered factor too: its members are there, and say nothing is remembered yet.
+  const zoneOnly = ({ zone, reason }: { zone: unknown; reason: unknown }) => ({ zone, reason });
+  assert.deepEqual(zoneOnly(signedIn.body.state.identity.access), { zone: { id: 'contract-network', displayName: 'Contract network' }, reason: null });
+  assert.deepEqual(zoneOnly((await inside.state()).identity.access), { zone: { id: 'contract-network', displayName: 'Contract network' }, reason: null });
+  assert.deepEqual([signedIn.body.state.identity.access.rememberedFactor.active, signedIn.body.state.identity.access.relaxations], [false, ['rememberedFactor']]);
   const outside = browser({ clientAddress: '198.51.100.20' });
-  assert.deepEqual((await outside.signIn()).body.state.identity.access, { zone: null, reason: null });
+  assert.deepEqual(zoneOnly((await outside.signIn()).body.state.identity.access), { zone: null, reason: null });
   assert.notInclude(JSON.stringify((await outside.state()).identity.access), '203.0.113', 'no network is ever on the wire');
 });
 

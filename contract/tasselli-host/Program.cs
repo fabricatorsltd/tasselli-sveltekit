@@ -49,6 +49,7 @@ var keepSubject = new AuthenticationSubject(ContractDefaults.Authority, Contract
 var inboxSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.InboxUserId);
 var streamSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.StreamUserId);
 var mailSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.MailUserId);
+var rememberSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.RememberUserId);
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
@@ -75,6 +76,7 @@ services.AddSingleton<IAuthenticationAccountResolver>(
         [ContractDefaults.InboxLogin] = inboxSubject,
         [ContractDefaults.StreamLogin] = streamSubject,
         [ContractDefaults.MailLogin] = mailSubject,
+        [ContractDefaults.RememberLogin] = rememberSubject,
     })
 );
 services.AddSingleton<ContractProfiles>();
@@ -207,6 +209,9 @@ await using (AsyncServiceScope scope = app.Services.CreateAsyncScope())
     await scope
         .ServiceProvider.GetRequiredService<PasswordCredentialService>()
         .SetPasswordAsync(keepSubject, password, "contract:seed", FactorChangeSessionEffect.Preserve);
+    await scope
+        .ServiceProvider.GetRequiredService<PasswordCredentialService>()
+        .SetPasswordAsync(rememberSubject, password, "contract:seed", FactorChangeSessionEffect.Preserve);
     await scope
         .ServiceProvider.GetRequiredService<PasswordCredentialService>()
         .SetPasswordAsync(inboxSubject, password, "contract:seed", FactorChangeSessionEffect.Preserve);
@@ -673,6 +678,11 @@ internal static class ContractDefaults
     public const string MailLogin = "mail@contract.test";
     public static readonly Guid MailUserId = Guid.Parse("9f2b4d6e-3a5c-4e7b-8d1f-5b7d9e1a3c4f");
 
+    // A person of the remembered factor cases only (Tasselli 0.34 with RememberedFactor): it enrolls an authenticator app,
+    // and the grants it earns belong to it, so the other cases keep their sign-ins.
+    public const string RememberLogin = "remember@contract.test";
+    public static readonly Guid RememberUserId = Guid.Parse("5a7c9e1b-3d5f-4a6c-8e0a-2c4e6a8c0e1a");
+
     // A person who signs in only through the stub provider, with no password (Tasselli 0.33 provider reauthentication).
     public const string ProviderOnlyExternalSubject = "external-person-provider-only";
     public static readonly Guid ProviderOnlyUserId = Guid.Parse("1d3f5b7a-9c2e-4a6b-8f1d-7a9c2e4b6d8f");
@@ -920,6 +930,9 @@ internal sealed class ContractContext(DbContextOptions<ContractContext> options)
         modelBuilder.ApplyConfiguration(new OneTimeIntentConfiguration());
 #if TASSELLI_NOTIFICATIONS
         modelBuilder.ApplyTasselliNotifications();
+#endif
+#if TASSELLI_REMEMBERED_FACTOR
+        modelBuilder.ApplyConfiguration(new RememberedFactorConfiguration());
 #endif
 #if TASSELLI_ACCESS
         modelBuilder.ApplyConfiguration(new NetworkZoneConfiguration());

@@ -208,7 +208,14 @@ export interface AuthIdentity<P = unknown> {
   reauthentication: { password: boolean; providers: string[] };
   actor?: { userId: string };
   /** What the access policy says about this request (Tasselli 0.34); absent without it. */
-  access?: { zone: { id: string; displayName: string } | null; reason: string | null };
+  access?: {
+    zone: { id: string; displayName: string } | null;
+    reason: string | null;
+    /** The remembered factor (Tasselli 0.34, only with `RememberedFactor`): `active` when this session or this browser holds one that is good; `expiresAt` its end. */
+    rememberedFactor?: { active: boolean; expiresAt: string | null; scope: 'zone' | 'anyNetwork' | null };
+    /** The relaxations a login from this address would get now; empty when none applies. */
+    relaxations?: string[];
+  };
   /** What this host can do (Tasselli 0.34): `actionConfirmation` is true when a confirmable write may be sent before the person confirms. */
   features?: { actionConfirmation: boolean };
   product: P | null;
@@ -221,7 +228,7 @@ export interface AuthIdentity<P = unknown> {
 export type AuthState<P = unknown, View = unknown> = (
   | { status: 'authenticated'; identity: AuthIdentity<P>; view?: View }
   | { status: 'anonymous'; sessionError?: 'expired-or-revoked' }
-  | { status: 'second-factor-required'; methods: SecondFactorMethod[]; expiresAt: number }
+  | { status: 'second-factor-required'; methods: SecondFactorMethod[]; expiresAt: number; rememberFactorOffered?: true; rememberFactorScope?: 'zone' | 'anyNetwork' }
   | { status: 'unavailable'; error: { code: string; status: number; retryAt?: number } }
 ) & {
   /** The token every write sends in the CSRF header. */

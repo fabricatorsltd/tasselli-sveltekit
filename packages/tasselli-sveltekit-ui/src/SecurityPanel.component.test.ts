@@ -1117,3 +1117,54 @@ describe('SecurityPanel: the network the request comes from', () => {
     expect(network()?.querySelector('b')).toBeNull();
   });
 });
+
+describe('SecurityPanel: remembered devices (Tasselli 0.34)', () => {
+  const remembered = (rememberedFactor: NonNullable<CeremonyIdentity['access']>['rememberedFactor']) => withFactors({ access: { zone: null, reason: null, rememberedFactor } });
+  const region = () => screen.findByRole('region', { name: 'Remembered devices' });
+  const day = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(Date.parse('2026-12-20T10:00:00Z'));
+
+  it('shows nothing when the host has no remembered factor', async () => {
+    mount({ state: withFactors() });
+    await screen.findByRole('region', { name: 'Sign-in methods' });
+    expect(screen.queryByRole('region', { name: 'Remembered devices' })).toBeNull();
+  });
+
+  it('says when this device is remembered, until when and where, and forgets only this one without a step-up', async () => {
+    const after = remembered({ active: false, expiresAt: null, scope: null });
+    const { client, user } = mount({
+      state: remembered({ active: true, expiresAt: '2026-12-20T10:00:00Z', scope: 'zone' }),
+      handlers: { '/remembered-factors/forget': { state: after, value: { revoked: 1 } } },
+    });
+    const panel = await region();
+    expect(panel.querySelector('.kit-security__remembered')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(`This device is remembered until ${day}. It counts on your organization's networks only.`);
+    await user.click(within(panel).getByRole('button', { name: 'Forget this device' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Forget' }));
+    await waitFor(() => expect(statusText()).toBe('This device is forgotten.'));
+    expect(client.calls.map((call) => call.path)).toEqual(['/remembered-factors/forget']);
+    expect((await region()).querySelector('.kit-security__remembered')?.textContent?.trim()).toBe('This device is not remembered.');
+    expect(screen.queryByRole('button', { name: 'Forget this device' })).toBeNull();
+  });
+
+  it('names an any-network grant and one the host cannot date', async () => {
+    mount({ state: remembered({ active: true, expiresAt: null, scope: 'anyNetwork' }) });
+    expect((await region()).querySelector('.kit-security__remembered')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('This device is remembered. It counts on any network.');
+  });
+
+  it('offers to forget all devices also when this one is not remembered, through the step-up', async () => {
+    const { client, user } = mount({ state: remembered({ active: false, expiresAt: null, scope: null }), handlers: { '/remembered-factors/forget-all': { state: null, value: { revoked: 2 } } } });
+    const panel = await region();
+    expect(within(panel).queryByRole('button', { name: 'Forget this device' })).toBeNull();
+    await user.click(within(panel).getByRole('button', { name: 'Forget all devices' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Forget' }));
+    await waitFor(() => expect(statusText()).toBe('All devices are forgotten.'));
+    expect(client.count('/remembered-factors/forget-all')).toBe(1);
+  });
+
+  it('words the section in Italian', async () => {
+    mount({ state: remembered({ active: true, expiresAt: '2026-12-20T10:00:00Z', scope: 'anyNetwork' }), config: { messages: kitMessagesIt } });
+    const panel = await screen.findByRole('region', { name: 'Dispositivi ricordati' });
+    expect(panel.querySelector('.kit-security__remembered')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(`Questo dispositivo è ricordato fino al ${day}. Vale su qualsiasi rete.`);
+    expect(within(panel).getByRole('button', { name: 'Dimentica questo dispositivo' })).toBeTruthy();
+    expect(within(panel).getByRole('button', { name: 'Dimentica tutti i dispositivi' })).toBeTruthy();
+  });
+});

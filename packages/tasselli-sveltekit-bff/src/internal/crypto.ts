@@ -101,41 +101,54 @@ export async function unseal(key: string, browserId: string, sealed: Uint8Array)
   return JSON.parse(decoder.decode(plain));
 }
 
-const flowKeys = new Map<string, Promise<CryptoKey>>();
+const subKeys = new Map<string, Promise<CryptoKey>>();
 const flowLabel = encoder.encode('tasselli-sveltekit oidc flow v1');
+const rememberedLabel = encoder.encode('tasselli-sveltekit remembered factor v1');
 
-// AES-256-GCM under a subkey of the state key, for the OIDC flow cookie: the browser holds only ciphertext, never the
-// context id it names.
-function flowKey(stateKey: string): Promise<CryptoKey> {
-  let pending = flowKeys.get(stateKey);
+// AES-256-GCM under a subkey of the state key per label, for the cookies the browser holds as ciphertext only: the OIDC
+// flow cookie never shows the context id it names, and the remembered factor cookie never shows the secret. A label
+// seals only its own cookie: a value of one does not open as the other.
+function subKey(stateKey: string, label: Uint8Array<ArrayBuffer>, name: string): Promise<CryptoKey> {
+  const id = `${name}:${stateKey}`;
+  let pending = subKeys.get(id);
   if (!pending) {
     pending = (async () => {
-      const derived = new Uint8Array(await crypto.subtle.sign('HMAC', await hmacKey(fromBase64url(stateKey)), flowLabel));
+      const derived = new Uint8Array(await crypto.subtle.sign('HMAC', await hmacKey(fromBase64url(stateKey)), label));
       return crypto.subtle.importKey('raw', derived, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
     })();
-    flowKeys.set(stateKey, pending);
+    subKeys.set(id, pending);
   }
   return pending;
 }
 
-/** Seals `value` for the OIDC flow cookie, as unpadded base64url. */
-export async function sealFlow(stateKey: string, value: unknown): Promise<string> {
+async function sealWith(stateKey: string, label: Uint8Array<ArrayBuffer>, name: string, value: unknown): Promise<string> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const encrypted = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: flowLabel }, await flowKey(stateKey), encoder.encode(JSON.stringify(value))));
+  const encrypted = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: label }, await subKey(stateKey, label, name), encoder.encode(JSON.stringify(value))));
   const out = new Uint8Array(12 + encrypted.length);
   out.set(iv, 0);
   out.set(encrypted, 12);
   return base64url(out);
 }
 
-/** The value of a flow cookie sealed under this state key, or undefined for anything else. */
-export async function unsealFlow(stateKey: string, sealed: string): Promise<unknown> {
+async function unsealWith(stateKey: string, label: Uint8Array<ArrayBuffer>, name: string, sealed: string): Promise<unknown> {
   try {
     const bytes = fromBase64url(sealed);
     if (bytes.length < 28) return undefined;
-    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.slice(0, 12), additionalData: flowLabel }, await flowKey(stateKey), bytes.slice(12));
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.slice(0, 12), additionalData: label }, await subKey(stateKey, label, name), bytes.slice(12));
     return JSON.parse(decoder.decode(plain));
   } catch {
     return undefined;
   }
 }
+
+/** Seals `value` for the OIDC flow cookie, as unpadded base64url. */
+export const sealFlow = (stateKey: string, value: unknown): Promise<string> => sealWith(stateKey, flowLabel, 'flow', value);
+
+/** The value of a flow cookie sealed under this state key, or undefined for anything else. */
+export const unsealFlow = (stateKey: string, sealed: string): Promise<unknown> => unsealWith(stateKey, flowLabel, 'flow', sealed);
+
+/** Seals `value` for the remembered factor cookie, as unpadded base64url. */
+export const sealRemembered = (stateKey: string, value: unknown): Promise<string> => sealWith(stateKey, rememberedLabel, 'remembered', value);
+
+/** The value of a remembered factor cookie sealed under this state key, or undefined for anything else. */
+export const unsealRemembered = (stateKey: string, sealed: string): Promise<unknown> => unsealWith(stateKey, rememberedLabel, 'remembered', sealed);

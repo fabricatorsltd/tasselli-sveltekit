@@ -248,6 +248,12 @@ export interface AuthFlowProps {
   passwordReset?: boolean;
   /** The level of the heading, 1 to 6. Default 1. */
   headingLevel?: 1 | 2 | 3 | 4 | 5 | 6;
+  /**
+   * How many days the host remembers a device (its `RememberedFactor.Lifetime`, a whole number of days of 2 or more), for
+   * the words of the checkbox the host's offer shows after a second-factor screen opens. The host's answer carries the
+   * offer and where it counts, not the lifetime; without this the label names no duration.
+   */
+  rememberDays?: number;
   /** Opens the provider's address. Default `location.assign`. */
   navigate?: (url: string) => void;
   /** Called with the authenticated state once the person is signed in; the product navigates. */

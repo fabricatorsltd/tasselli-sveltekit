@@ -14,14 +14,23 @@ confirmation (RFC 0001): a product write the host guards is confirmed by the per
 - All packages: Tasselli before 0.32.0 is no longer supported. Every `fabricators.tasselli` range now starts at 0.32.0
   or later (the realtime and notifications ranges keep 0.32.0, the provider reauthentication range 0.33.0) and ends
   before 0.35.0, with 0.34.x the verified line. **Migration:** upgrade the backend to Tasselli 0.32.0 or later before
-  the Kit; a product on Tasselli 0.29 to 0.31 stays on Kit 0.4.x, which keeps 0.29.1 and later. Nothing else in the
-  Kit's API changes.
+  the Kit; a product on Tasselli 0.29 to 0.31 stays on Kit 0.4.x, which keeps 0.29.1 and later.
+- `@tasselli/sveltekit-bff`: `extraHeaders` cannot set `X-Original-For`: a Tasselli 0.34 access policy reads it as a
+  forwarded address and refuses every request that carries one, so a hook that names it now fails with a `TypeError` at
+  startup. **Migration:** remove the header from the hook.
 
 ### @tasselli/sveltekit-ui
 
+- `AuthFlow` shows a checkbox on a second-factor screen the host offers to remember (Tasselli 0.34, `RememberedFactor`):
+  "Trust this browser" or "Remember this device on this network", with "for N days" when the product passes `rememberDays`
+  (the host's answer names the scope, not the lifetime). A ticked box sends `rememberFactor` with the TOTP or passkey step.
+- `SecurityPanel` shows a remembered devices section from the state's `access.rememberedFactor`, with "Forget this device"
+  and "Forget all devices" (a step-up), in English and Italian. `CeremonyIdentity` and `AuthIdentity` have the members.
 - `SecurityPanel` takes `renameFactors` and shows when a method was last used, with Tasselli 0.34. A product that turns
   it on serves `/factors/rename` too.
 - `SecurityPanel` isolates a method's name in its sentences, so bidirectional characters in it cannot reorder the text.
+  The confirmation dialog isolates the host's resource name and phrase the same way, leaves out a blank name, and
+  describes itself by the target and the fresh-challenge notice. `AuthFlow` puts the remember checkbox before the submit button.
 - A failure with `Authentication.AccessDenied`, `Authentication.AccessPolicyUnavailable` (a 503 worth trying again),
   `Authentication.MfaSetupRequired` or `Authentication.MfaLoginRequired` (sign in again with a second factor) has Kit
   words in `kit.error.*`, in English and Italian, with Tasselli 0.34.
@@ -43,14 +52,22 @@ confirmation (RFC 0001): a product write the host guards is confirmed by the per
 
 ### @tasselli/sveltekit-bff
 
+- The remembered factor (Tasselli 0.34, `RememberedFactor`): the secret a login answer issues moves into a sealed
+  `HttpOnly`, `Secure`, `SameSite=Strict` cookie of the Kit, `<contextCookie>-rf`, that outlives the session and never
+  reaches the page. The primary logins and the state present it as `X-Tasselli-Remembered-Factor`; the TOTP and passkey
+  steps take `rememberFactor`; the state carries `rememberFactorOffered` and `rememberFactorScope` while a second factor is
+  pending, and `access.rememberedFactor` and `access.relaxations` when the host has the option. A refusal that asked for a
+  second factor makes the next logins send `useRememberedFactor: false`. New ceremonies `/remembered-factors/forget` and
+  `/remembered-factors/forget-all`. `tasselliHeaders` has `rememberedFactor`, `UpstreamOptions` `rememberedFactor`, and
+  `testing` has `tasselliRememberedFactorCookie` and `rememberFactorScope` on `tasselliLoginSecondFactor`.
 - `/factors/rename` renames a sign-in method, with Tasselli 0.34.
+- Signing out the other devices presents this device's remembered factor, so the host keeps its grant and revokes the
+  others; signing out everywhere drops the Kit's remembered factor cookie, since the host revoked every grant.
 - A second-factor step (TOTP, recovery code or passkey) refused with 403 `Authentication.AccessDenied` ends the pending login, as
   `Authentication.AccountBlocked` does: Tasselli 0.34 spent the continuation, so the next attempt starts at the primary step.
   A 503 `Authentication.AccessPolicyUnavailable` spent nothing and keeps the pending second factor.
 - `fabricators.tasselli` adds `access`, `actionConfirmation`, `rememberedFactor` and `factorRename`, each
   `>=0.34.0 <0.35.0`.
-- `extraHeaders` cannot set `X-Original-For`: a Tasselli 0.34 access policy reads it as a forwarded address and
-  refuses every request that carries one.
 - `startNodeServer` logs one warning when the first request from a peer that is not the machine itself arrives while
   `ADDRESS_HEADER` is unset: behind a reverse proxy every client then has the proxy's address, which the access
   policy, the rate limits and the honeypot read.
@@ -88,7 +105,8 @@ confirmation (RFC 0001): a product write the host guards is confirmed by the per
 - `operation(path, body, { confirmable: true })` asks the BFF for the first send of a confirmable write
   (`headers.actionExpected`), and a 403 `Bff.ActionConfirmationRequired` keeps the request id, so the same call sent
   again after the verification is the resume. The `AppRequestError` it throws has the validated `challenge`.
-  `AuthIdentity` has `features`.
+  `AuthIdentity` has `features`. The request id of a challenged write lives until the challenge's `expiresAt` when that is
+  later than `requestIdLifetimeMs`, so a verification that takes longer still resumes the held write.
 
 ### Repository
 
@@ -96,7 +114,8 @@ confirmation (RFC 0001): a product write the host guards is confirmed by the per
   support for them), and its host registers conditional access (a zone over the test address, the address from the
   BFF) and action confirmation from 0.34, and the 0.34 run covers the action confirmation round trip against the
   host's confirmable project routes: the challenge, the verification, the ticket sent once, a changed state, an expired
-  ticket with a stale authentication, the guard and a resume from the held body.
+  ticket with a stale authentication, the guard and a resume from the held body. `CONTRACT_ACCESS=off` runs a 0.34
+  host without those features and the remembered factor, and CI does so too.
 
 ## 0.4.5 (2026-12-11)
 

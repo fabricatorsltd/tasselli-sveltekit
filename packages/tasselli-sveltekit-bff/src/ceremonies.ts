@@ -5,6 +5,7 @@ import { AppError, type ActionChallengeView } from './internal/app-error.ts';
 import { constantTimeEqual, hmacSha256, randomToken, sealFlow, unsealFlow } from './internal/crypto.ts';
 import { contextLocks } from './internal/context-lock.ts';
 import { flowAccess } from './internal/flow-context.ts';
+import { dropRememberedFactor, holdRememberedFactor, readRememberedFactor } from './internal/remembered.ts';
 import type { BffConfig } from './internal/settings.ts';
 import { linkPageHeaders, tasselliLinkToken } from './links.ts';
 import type { ProviderRegistry } from './providers.ts';
@@ -279,6 +280,15 @@ export interface CeremonyEntry {
   readonly confirmVerify?: true;
   /** A derived entry: `<operation>/resume` of the `confirm` entry it names. Built by `ceremonyTable`; not for a product entry. */
   readonly resumes?: string;
+  /**
+   * The device's remembered factor (Tasselli 0.34), held by the Kit in a cookie of its own and never shown to the page.
+   * `login`: a primary login step (no continuation) presents it in the host's header, and sends `useRememberedFactor: false` while
+   * a refusal that asked for a second factor is fresh (so the person is asked for one instead of admitted the same way
+   * again); a login answer that issues a factor is taken into the cookie. `forget`: a signed-in DELETE that presents it, so
+   * the host revokes only the grant this device holds, and drops the cookie after a success. `forgetAll`: a signed-in
+   * DELETE that revokes every grant of the person, and drops the cookie after a success.
+   */
+  readonly rememberedFactor?: 'login' | 'forget' | 'forgetAll';
 }
 
 /** What a shaper receives: the default answer, whether it is a replay from a receipt, and the browser's request id (writes). */
@@ -321,6 +331,7 @@ const identity = '/auth/identity';
 const loginInformation = field.object(4096, { optional: true });
 const loginContext = field.object(4096, { optional: true });
 const persistent = field.flag({ optional: true });
+const rememberFactor = field.flag({ optional: true });
 const credential = field.object(16_384);
 const code = field.text(64);
 const secret = field.text(4096);
@@ -354,13 +365,14 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
     path: `${identity}/login/browser/password`,
     fields: { login: field.text(256), password: secret, persistent, context: loginContext, loginInformation },
     requestId: 'step',
+    rememberedFactor: 'login',
   }),
   '/login/second-factor/totp': entry({
     kind: 'login',
     access: 'anonymous',
     method: 'POST',
     path: `${identity}/login/browser/second-factor/totp`,
-    fields: { code, loginInformation },
+    fields: { code, loginInformation, rememberFactor },
     continuation: true,
     factor: 'totp',
     requestId: 'step',
@@ -391,7 +403,7 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
     access: 'anonymous',
     method: 'POST',
     path: `${identity}/login/browser/second-factor/passkey/complete`,
-    fields: { credential, loginInformation },
+    fields: { credential, loginInformation, rememberFactor },
     continuation: true,
     factor: 'passkey',
     uses: 'second-factor-passkey',
@@ -425,6 +437,7 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
     path: `${identity}/login/browser/email-link/complete`,
     fields: { token: linkToken, persistent, context: loginContext, loginInformation },
     requestId: 'step',
+    rememberedFactor: 'login',
   }),
   '/login/oidc/complete': entry({
     kind: 'login',
@@ -433,6 +446,7 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
     path: `${identity}/login/browser/oidc/complete`,
     fields: { persistent, context: loginContext, loginInformation },
     requestId: 'step',
+    rememberedFactor: 'login',
   }),
   '/password-reset/request': entry({ kind: 'write', access: 'anonymous', method: 'POST', path: `${identity}/password-reset/browser/request`, fields: { login: field.text(256) } }),
   '/password-reset/complete': entry({
@@ -548,6 +562,10 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
     fields: { providerId: field.text(128, { pattern: segment }) },
     stepUp: 'proof',
   }),
+  // Tasselli 0.34 with RememberedFactor; an older host answers 404, which reaches the browser as it is. Forgetting this device
+  // needs no step-up (it presents the grant it revokes); forgetting every device needs a proof per request.
+  '/remembered-factors/forget': entry({ kind: 'write', access: 'session', method: 'DELETE', path: `${identity}/remembered-factors`, fields: {}, rememberedFactor: 'forget', answer: ['revoked'] }),
+  '/remembered-factors/forget-all': entry({ kind: 'write', access: 'session', method: 'DELETE', path: `${identity}/remembered-factors/all`, fields: {}, stepUp: 'proof', rememberedFactor: 'forgetAll', answer: ['revoked'] }),
   '/session/sign-out': entry({ kind: 'sign-out', access: 'anonymous', method: 'POST', path: '', fields: {} }),
   '/session/revoke-all': entry({ kind: 'revoke-all', access: 'session', method: 'POST', path: '', fields: {} }),
   '/session/revoke-others': entry({ kind: 'revoke-others', access: 'session', method: 'POST', path: '', fields: {} }),
@@ -1009,6 +1027,14 @@ function checkEntry(key: string, value: CeremonyEntry) {
     }
   }
   if (value.method === 'DELETE' && Object.keys(value.fields).some((name) => !params.includes(name))) fail('a DELETE sends no body, so every field is a path parameter');
+  if (value.rememberedFactor !== undefined) {
+    const login = value.rememberedFactor === 'login' && value.kind === 'login' && value.access === 'anonymous' && !value.continuation;
+    const forget = (value.rememberedFactor === 'forget' || value.rememberedFactor === 'forgetAll') && value.kind === 'write' && value.access === 'session' && value.method === 'DELETE';
+    if (!login && !forget) fail('rememberedFactor belongs to a primary login step (login) or to a signed-in DELETE write (forget, forgetAll)');
+  }
+  if (value.fields.rememberFactor !== undefined && (value.fields.rememberFactor.type !== 'flag' || !value.continuation || value.factor === 'recovery')) {
+    fail('rememberFactor is a flag of a TOTP or passkey second-factor step');
+  }
   if (value.requestId !== undefined && ((value.kind !== 'login' && value.kind !== 'oidc-resume') || !['step', 'once'].includes(value.requestId))) fail('requestId belongs to a login step');
   if ((value.kind === 'login' || value.kind === 'oidc-resume') && !value.requestId) fail('a login step needs a requestId');
   if (value.prepare !== undefined) {
@@ -1755,7 +1781,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     throw new AppError('Bff.ChallengeMethodMismatch', 400);
   }
 
-  async function call(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, path: string, body: unknown, onError?: UpstreamOptions['onError'], idempotencyKey?: string, extra: Pick<SessionRequestOptions, 'actionExpected' | 'actionTicket' | 'proof'> = {}): Promise<UpstreamResult> {
+  async function call(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, path: string, body: unknown, onError?: UpstreamOptions['onError'], idempotencyKey?: string, extra: Pick<SessionRequestOptions, 'actionExpected' | 'actionTicket' | 'proof' | 'presentRememberedFactor' | 'onResponse'> = {}): Promise<UpstreamResult> {
     const method = value.method as HttpMethod;
     const sent = method === 'DELETE' || method === 'GET' ? undefined : body;
     // A step that may sign in sends the browser's user agent, so the session records the person's device.
@@ -1763,9 +1789,9 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     if (value.access === 'anonymous') {
       if (method === 'GET') return session.upstream(event, context, path);
       await session.ensureBinding(event, context);
-      return session.upstream(event, context, path, { method, body: sent, onError, ...(signsIn ? { forwardUserAgent: true } : {}), ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}) });
+      return session.upstream(event, context, path, { method, body: sent, onError, ...(signsIn ? { forwardUserAgent: true } : {}), ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}), ...(extra.presentRememberedFactor ? { presentRememberedFactor: true } : {}), ...(extra.onResponse ? { onResponse: extra.onResponse } : {}) });
     }
-    if (value.stepUp) return elevation.stepUpWrite(event, context, path, sent, { method: method as Exclude<HttpMethod, 'GET'>, fresh: true, ...(value.keepInvalidProof === true ? { keepInvalidProof: true } : {}), ...(value.confirmVerify ? { unspentOn: verifyUnspent, ...(onError ? { onError } : {}) } : {}) });
+    if (value.stepUp) return elevation.stepUpWrite(event, context, path, sent, { method: method as Exclude<HttpMethod, 'GET'>, fresh: true, ...(value.keepInvalidProof === true ? { keepInvalidProof: true } : {}), ...(value.confirmVerify ? { unspentOn: verifyUnspent, ...(onError ? { onError } : {}) } : {}), ...(extra.presentRememberedFactor ? { presentRememberedFactor: true } : {}) });
     if (method === 'GET') return session.call(event, context, path);
     return session.authenticatedUpstream(event, context, path, { method, body: sent, onError, ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}), ...extra });
   }
@@ -2094,6 +2120,9 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     for (const [name, item] of Object.entries(fields)) if (!params.includes(name)) body[name] = item;
     if (value.input) body = adapted(value.input, body);
     if (value.continuation) body.continuation = continuationOf(context);
+    // Remembering the device is asked of the host only when the person ticked it and this login offered it; anything else
+    // leaves the member out, so a host before 0.34 never reads it.
+    if (body.rememberFactor !== undefined && (body.rememberFactor !== true || (context.pending as SecondFactorPending | undefined)?.rememberFactorScope === undefined)) delete body.rememberFactor;
     if (value.flowContinuation) body[value.flowContinuation] = await flowContinuationOf(event, context, value);
     if (value.handoff) await spendHandoff(event, context);
     const spendFirst = value.consume && value.requestId !== 'step';
@@ -2115,6 +2144,16 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     // A login step may sign in: the context's next id gets its store ready during the backend call.
     if (value.kind === 'login') contextLocks.get(layer)?.prepareRotation(context as KitContext<unknown>);
 
+    // A primary login presents the device's remembered factor, unless a refusal that asked for a second factor is fresh: the
+    // person is then asked for one, as the host's `useRememberedFactor: false` says.
+    const store = options.config(event).store;
+    const held = value.rememberedFactor === 'login' || value.rememberedFactor === 'forget' ? await readRememberedFactor(event, store) : undefined;
+    const skipRemembered = value.rememberedFactor === 'login' && held?.skipUntil !== undefined;
+    if (skipRemembered) body.useRememberedFactor = false;
+    let issued: { secret: string; expiresAt: number } | undefined;
+    const take = value.kind === 'login' ? (headers: Headers) => void (issued = session.strategy.takeRememberedFactor?.(headers) ?? issued) : undefined;
+    const present = held !== undefined && !skipRemembered;
+
     let notLinked: Record<string, string> | undefined;
     const onError = (data: unknown) => {
       const error = isObject(data) && isObject(data.error) ? data.error : undefined;
@@ -2130,7 +2169,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     const keepRaw = (data: unknown, status: number) => void (raw = { data, status });
     let result: UpstreamResult;
     try {
-      result = await call(event, context, value, path, body, value.kind === 'login' ? onError : confirmed ? keepRaw : undefined, confirmed?.key ?? idempotencyKey, confirmed?.extra);
+      result = await call(event, context, value, path, body, value.kind === 'login' ? onError : confirmed ? keepRaw : undefined, confirmed?.key ?? idempotencyKey, { ...confirmed?.extra, ...(present ? { presentRememberedFactor: true } : {}), ...(take ? { onResponse: take } : {}) });
     } catch (error) {
       if (confirmed) settleConfirmed(event, context, key, fields, digest, confirmation!.requestId, confirmed, error, raw);
       // A refusal ends the step; a lost answer, a 5xx or a request still in flight keep its request id and challenge.
@@ -2163,7 +2202,15 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     const answer = answerOf(value, result);
     if (value.uses && context.enrollment?.kind === value.uses) delete context.enrollment;
 
-    if (value.kind === 'login') return session.establishSession(event, context, answer);
+    if (value.kind === 'login') {
+      const outcome = await session.establishSession(event, context, answer);
+      // A grant a second factor issued moves from the host's Set-Cookie into the browser's own cookie; the answer, the
+      // receipt and the page never carry it. A login that answered, signed in or asking for a factor, ends the refusal
+      // that suppressed the remembered factor.
+      if (store && issued && outcome.status === 'signedIn') await holdRememberedFactor(event, store, { secret: issued.secret, expiresAt: issued.expiresAt });
+      else if (store && skipRemembered && held) await holdRememberedFactor(event, store, { secret: held.secret, expiresAt: held.expiresAt });
+      return outcome;
+    }
     if (value.kind === 'oidc-resume') return resumed(event, context, answer, value);
     if (value.kind === 'start') {
       const challenge = value.within === undefined ? answer : isObject(answer) ? answer[value.within] : undefined;
@@ -2185,6 +2232,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       elevation.holdProof(context, { proof: answer.proof, expiresAt: answer.expiresAt }, event);
       return undefined;
     }
+    // Only after the backend's success: the cookie of a device the person forgot goes, and this one holds nothing to present.
+    if (value.rememberedFactor === 'forget' || value.rememberedFactor === 'forgetAll') dropRememberedFactor(event, store);
     // Only after the backend's success: a failed finish leaves the session as it was.
     if (value.endsSession) session.endSession(event, context, value.endsSession);
     // A 204 carries no body: the browser gets no value, whatever the entry lets through.

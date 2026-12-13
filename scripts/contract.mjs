@@ -11,7 +11,10 @@
 // The tests read the version as CONTRACT_TASSELLI_VERSION and run the session list only from 0.30; the notification
 // cases run from 0.32 (CONTRACT_NOTIFICATIONS), unless CONTRACT_SKIP_NOTIFICATIONS=1 leaves them out, and the provider
 // reauthentication cases from 0.33. From 0.34 the host also registers conditional access with a zone over the test address
-// (TasselliAccess) and action confirmation (TasselliActionConfirmation).
+// (TasselliAccess), with the remembered factor in that zone and on any network (TasselliRememberedFactor), and action confirmation
+// (TasselliActionConfirmation). CONTRACT_ACCESS=off leaves all three out of a 0.34 host (the MSBuild flags stay unset) and runs
+// the contract tests as for a host without them, which proves the Kit behaves as 0.4.5 against a 0.34 host that never
+// enabled them; the tests read the choice as CONTRACT_ACCESS (1 or empty).
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -72,8 +75,10 @@ const emailCodes = major > 0 || minor >= 30;
 const realtime = major > 0 || minor >= 32;
 // Tasselli's own provider reauthentication routes (AddTasselliIdentityOidcReauthentication) exist from 0.33.
 const providerReauthentication = major > 0 || minor >= 33;
-// Conditional access and action confirmation (AddTasselliAccess, AddTasselliActionConfirmation) exist from 0.34.
-const access = major > 0 || minor >= 34;
+// Conditional access and action confirmation (AddTasselliAccess, AddTasselliActionConfirmation) exist from 0.34;
+// CONTRACT_ACCESS=off runs a 0.34 host without them.
+if (process.env.CONTRACT_ACCESS && process.env.CONTRACT_ACCESS !== 'off') fail('CONTRACT_ACCESS is off or unset.');
+const access = (major > 0 || minor >= 34) && process.env.CONTRACT_ACCESS !== 'off';
 // The notification inbox needs Tasselli.Notifications.AspNetCore, which every 0.32 build ships. A local feed folder
 // without it at this version fails the run, unless CONTRACT_SKIP_NOTIFICATIONS=1 leaves the notification cases out on
 // purpose (a 0.32 build from before the notification routes); the skip is printed.
@@ -85,7 +90,7 @@ if (realtime && !skipNotifications && localFeed && !existsSync(join(localFeed, n
 }
 const notifications = realtime && !skipNotifications;
 if (realtime && skipNotifications) console.log('contract: CONTRACT_SKIP_NOTIFICATIONS=1: the notification cases are skipped');
-const msbuild = [`-p:TasselliVersion=${tasselliVersion}`, ...(emailCodes ? ['-p:TasselliEmailCodes=true', '-p:TasselliRuntimeLogin=true'] : []), ...(realtime ? ['-p:TasselliRealtime=true'] : []), ...(notifications ? ['-p:TasselliNotifications=true'] : []), ...(providerReauthentication ? ['-p:TasselliProviderReauthentication=true'] : []), ...(access ? ['-p:TasselliAccess=true', '-p:TasselliActionConfirmation=true'] : [])];
+const msbuild = [`-p:TasselliVersion=${tasselliVersion}`, ...(emailCodes ? ['-p:TasselliEmailCodes=true', '-p:TasselliRuntimeLogin=true'] : []), ...(realtime ? ['-p:TasselliRealtime=true'] : []), ...(notifications ? ['-p:TasselliNotifications=true'] : []), ...(providerReauthentication ? ['-p:TasselliProviderReauthentication=true'] : []), ...(access ? ['-p:TasselliAccess=true', '-p:TasselliActionConfirmation=true', '-p:TasselliRememberedFactor=true'] : [])];
 
 let configFile = join(host, 'nuget.config');
 let restoreHint = 'restoring the Tasselli packages from nuget.org failed.';
@@ -136,7 +141,7 @@ run('dotnet', ['build', '--no-restore', '-c', 'Release', '-nologo', '-v', 'quiet
 // expect a host whose clock and login limits no earlier test moved.
 const runs = emailCodes ? [undefined, 'numeric', 'alphanumeric', 'link', 'restricted'] : [undefined];
 for (const mode of runs) {
-  console.log(`contract: Tasselli ${tasselliVersion}${mode ? `, email confirmation mode ${mode}` : ''}${notifications && !mode ? ', with the notification inbox' : ''}`);
+  console.log(`contract: Tasselli ${tasselliVersion}${access || (major === 0 && minor < 34) ? '' : ', access, action confirmation and the remembered factor off'}${mode ? `, email confirmation mode ${mode}` : ''}${notifications && !mode ? ', with the notification inbox' : ''}`);
   if (!(await suite(mode))) {
     process.exitCode = 1;
     break;
@@ -192,7 +197,7 @@ async function suite(mode) {
   const vitest = spawnSync(
     process.execPath,
     [join(root, 'node_modules', 'vitest', 'vitest.mjs'), 'run', '--config', join(root, 'contract', 'vitest.config.ts'), ...only],
-    { cwd: root, env: { ...inherited, ...settings, CONTRACT_BACKEND: backend, CONTRACT_TASSELLI_VERSION: tasselliVersion, CONTRACT_NOTIFICATIONS: notifications ? '1' : '' }, stdio: 'inherit' },
+    { cwd: root, env: { ...inherited, ...settings, CONTRACT_BACKEND: backend, CONTRACT_TASSELLI_VERSION: tasselliVersion, CONTRACT_NOTIFICATIONS: notifications ? '1' : '', CONTRACT_ACCESS: access ? '1' : '' }, stdio: 'inherit' },
   );
   const passed = vitest.status === 0;
   if (!passed) {

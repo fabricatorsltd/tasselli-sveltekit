@@ -416,13 +416,24 @@ export function tasselliLoginSignedIn(init: { session?: Record<string, unknown>;
 }
 
 /** A Tasselli login value waiting for a second factor. */
-export function tasselliLoginSecondFactor(init: { continuation?: string; methods?: string[]; expiresAt?: string } = {}): Record<string, unknown> {
+export function tasselliLoginSecondFactor(init: { continuation?: string; methods?: string[]; expiresAt?: string; rememberFactorScope?: 'zone' | 'anyNetwork' } = {}): Record<string, unknown> {
   return {
     status: 'secondFactorRequired',
     continuation: init.continuation ?? randomValue(),
     methods: init.methods ?? ['totp', 'recovery'],
     expiresAt: init.expiresAt ?? new Date(Date.now() + 5 * 60_000).toISOString(),
+    // Tasselli 0.34 with RememberedFactor offers to remember the device; without the option both members are absent.
+    ...(init.rememberFactorScope ? { rememberFactorOffered: true, rememberFactorScope: init.rememberFactorScope } : {}),
   };
+}
+
+/**
+ * The Set-Cookie line Tasselli 0.34 writes on a login answer that issued a remembered factor: `{prefix}rf`, 43 URL-safe
+ * characters, a Max-Age of the grant's remaining lifetime (7 days by default), Strict. A fresh secret by default.
+ */
+export function tasselliRememberedFactorCookie(init: { prefix?: string; secret?: string; maxAge?: number } = {}): string {
+  const secret = init.secret ?? btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return tasselliCookie(`${init.prefix ?? '__Host-tasselli-'}rf`, secret, { maxAge: init.maxAge ?? 7 * 86_400, sameSite: 'Strict' });
 }
 
 /** The authentication state, version 2 (`GET /auth/identity/state` value), with camelCase string enums. */

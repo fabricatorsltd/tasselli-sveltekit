@@ -586,6 +586,13 @@
     await loadSessions();
   }
 
+  // Forgets the grant this device holds, or every grant of the person (Tasselli 0.34). The BFF drops its own cookie too; the
+  // state that comes back says whether this device is still remembered. Every session stays.
+  async function forget(path: '/remembered-factors/forget' | '/remembered-factors/forget-all') {
+    const answer: CeremonyAnswer = await api!.operation(path);
+    if (answer.state) read = answer.state;
+  }
+
   // Ends one listed session. The BFF signs this browser's own out through logout, with no step-up.
   async function endSession(entry: SecuritySession) {
     const answer: CeremonyAnswer = await api!.operation('/session/revoke', { sessionId: entry.id });
@@ -832,6 +839,45 @@
       <p class="kit-security__text">{ui.t('kit.security.codes_need_factor')}</p>
     {/if}
   </section>
+
+  {#if identity?.access?.rememberedFactor}
+    {@const remembered = identity.access.rememberedFactor}
+    <section class="kit-security__section" aria-labelledby="{id}-remembered">
+      <svelte:element this={Heading} id="{id}-remembered" tabindex="-1" class="kit-security__title">{ui.t('kit.security.remembered_title')}</svelte:element>
+      <p class="kit-security__text">{ui.t('kit.security.remembered_text')}</p>
+      <p class="kit-security__text kit-security__remembered">
+        {#if !remembered.active}
+          {ui.t('kit.security.remembered_not_here')}
+        {:else if remembered.expiresAt && !Number.isNaN(Date.parse(remembered.expiresAt))}
+          {ui.t('kit.security.remembered_here', { date: dateText(remembered.expiresAt) })}
+        {:else}
+          {ui.t('kit.security.remembered_here_open')}
+        {/if}
+        {#if remembered.active && remembered.scope}{remembered.scope === 'anyNetwork' ? ui.t('kit.security.remembered_any') : ui.t('kit.security.remembered_zone')}{/if}
+      </p>
+      <div class="kit-security__actions">
+        {#if remembered.active}
+          <ConfirmDialog
+            title={ui.t('kit.security.forget_device_title')}
+            description={ui.t('kit.security.forget_device_text')}
+            label={ui.t('kit.security.forget_device')}
+            confirmLabel={ui.t('kit.security.forget_confirm')}
+            action={() => forget('/remembered-factors/forget')}
+            onDone={() => saidAfterClose(ui.t('kit.security.forget_device_done'))}
+          />
+        {/if}
+        <ConfirmDialog
+          title={ui.t('kit.security.forget_all_title')}
+          description={ui.t('kit.security.forget_all_text')}
+          label={ui.t('kit.security.forget_all')}
+          confirmLabel={ui.t('kit.security.forget_confirm')}
+          requiresStepUp
+          action={() => forget('/remembered-factors/forget-all')}
+          onDone={() => saidAfterClose(ui.t('kit.security.forget_all_done'))}
+        />
+      </div>
+    </section>
+  {/if}
 
   {#if sessions && identity}
     <section class="kit-security__section" aria-labelledby="{id}-sessions">

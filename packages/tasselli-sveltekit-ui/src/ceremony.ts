@@ -15,7 +15,14 @@ export interface CeremonyIdentity {
   stepUp: { assurance: string; methods: readonly string[] };
   reauthentication: { password: boolean; providers: readonly string[] };
   /** What the access policy says about this request (Tasselli 0.34); absent without it. */
-  access?: { zone: { id: string; displayName: string } | null; reason: string | null };
+  access?: {
+    zone: { id: string; displayName: string } | null;
+    reason: string | null;
+    /** The remembered factor (Tasselli 0.34, only with `RememberedFactor`): `active` when this session or this browser holds one that is good; `expiresAt` its end. */
+    rememberedFactor?: { active: boolean; expiresAt: string | null; scope: 'zone' | 'anyNetwork' | null };
+    /** The relaxations a login from this address would get now; empty when none applies. */
+    relaxations?: readonly string[];
+  };
   /** What the host can do (Tasselli 0.34); `actionConfirmation` says a confirmable write may be sent before the person confirms. */
   features?: { actionConfirmation: boolean };
 }
@@ -24,7 +31,7 @@ export interface CeremonyIdentity {
 export type CeremonyAuthState = (
   | { status: 'authenticated'; identity: CeremonyIdentity }
   | { status: 'anonymous'; sessionError?: string }
-  | { status: 'second-factor-required'; methods: readonly string[]; expiresAt: number }
+  | { status: 'second-factor-required'; methods: readonly string[]; expiresAt: number; rememberFactorOffered?: true; rememberFactorScope?: 'zone' | 'anyNetwork' }
   | { status: 'unavailable'; error: { code: string; status: number; retryAt?: number } }
 ) & {
   csrf: string;
