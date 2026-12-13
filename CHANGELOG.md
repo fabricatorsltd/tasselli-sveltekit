@@ -102,6 +102,9 @@ confirmation (RFC 0001): a product write the host guards is confirmed by the per
 - With the Paraglide middleware, `event.request.signal` in a route aborts again when the client disconnects: the copy
   of the request the middleware passes on followed the original signal through a weak reference only, and after a
   garbage collection it stopped aborting. The route now gets the original request's signal on that copy.
+- A 401 `Authentication.MfaLoginRequired` leaves the remembered factor out of the next primary login for 5 minutes
+  instead of 30, and only when it answers a request other than the refresh and the session login (a tenant's entry that
+  does not accept the remembered factor): a refused refresh no longer asks the next login for a second factor.
 
 ### @tasselli/sveltekit-presentation
 

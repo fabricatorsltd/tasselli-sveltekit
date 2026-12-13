@@ -14,7 +14,7 @@ import type { BffStoreSettings } from './settings.ts';
 export interface HeldRememberedFactor {
   secret: string;
   expiresAt: number;
-  /** A refusal that asked for a second factor ended the last session: the next primary logins say `useRememberedFactor: false` until then. */
+  /** A request refused for a second factor (a tenant's entry): the next primary login says `useRememberedFactor: false` until then. */
   skipUntil?: number;
 }
 

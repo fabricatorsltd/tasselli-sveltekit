@@ -283,8 +283,8 @@ export interface CeremonyEntry {
   /**
    * The device's remembered factor (Tasselli 0.34), held by the Kit in a cookie of its own and never shown to the page.
    * `login`: a primary login step (no continuation) presents it in the host's header, and sends `useRememberedFactor: false` while
-   * a refusal that asked for a second factor is fresh (so the person is asked for one instead of admitted the same way
-   * again); a login answer that issues a factor is taken into the cookie. `forget`: a signed-in DELETE that presents it, so
+   * a request refused for a second factor (a tenant's entry) is fresh (so the person is asked for one instead of admitted the
+   * same way again); a login answer that issues a factor is taken into the cookie. `forget`: a signed-in DELETE that presents it, so
    * the host revokes only the grant this device holds, and drops the cookie after a success. `forgetAll`: a signed-in
    * DELETE that revokes every grant of the person, and drops the cookie after a success.
    */

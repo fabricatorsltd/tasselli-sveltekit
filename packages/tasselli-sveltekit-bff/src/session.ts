@@ -887,9 +887,9 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   // A call that carries one-time material: sent once, never repeated by a recovery.
   const spendsProof = (request: SessionRequestOptions) => request.proof !== undefined || request.actionTicket !== undefined || [...new Headers(request.headers).keys()].length > 0;
 
-  // How long after such a refusal the next primary logins leave the remembered factor out. Kept in the factor's own
-  // cookie, so it survives the sign-out, the rotation and the expiry the refusal causes.
-  const skipRememberedMs = 30 * 60_000;
+  // How long after such a refusal the next primary login leaves the remembered factor out: about one sign-in, as long as a
+  // login step is held. Kept in the factor's own cookie, so it survives a sign-out, a rotation or an expiry on the way.
+  const skipRememberedMs = 5 * 60_000;
   async function skipRememberedFactor(event: RequestEvent) {
     const store = options.transport.config(event).store;
     const held = await readRememberedFactor(event, store);
@@ -944,9 +944,10 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       return await transport.upstream<T>(event, path, prepared);
     } catch (error) {
       if (write && issuesCredentials) wrote(event);
-      // A refusal that asks for a second factor the session lacks: the remembered factor this browser holds may be what
-      // admitted it, so the next primary login does not present it (it would be admitted the same way again).
-      if (error instanceof AppError && error.source === 'backend' && error.code === 'Authentication.MfaLoginRequired') await skipRememberedFactor(event);
+      // A tenant that does not accept the remembered factor asks for a second factor at its entry: the next primary login
+      // does not present it, or it would be admitted the same way again. A refused refresh or session login is a host
+      // decision that a login with a good grant meets, and a grant that no longer holds the host ignores by itself.
+      if (error instanceof AppError && error.source === 'backend' && error.code === 'Authentication.MfaLoginRequired' && path !== paths.refresh && path !== paths.login) await skipRememberedFactor(event);
       if (!write || retried || request[singleElevationWrite] || !(error instanceof AppError) || !(csrf.rejected(error) || strategy.bindingRejected(error))) throw error;
       csrf.forget(context);
       await ensureBinding(event, context);

@@ -245,8 +245,9 @@ kept in the jar and never sent back as a Cookie.
 - The primary login steps (`/login/password`, `/login/email-link/complete`, `/login/oidc/complete`) and the state read send
   the held secret as `X-Tasselli-Remembered-Factor`. A passkey login is already multi-factor and sends none. When the host
   refused a request with 401 `Authentication.MfaLoginRequired` (a remembered session its tenant does not accept), the next
-  primary logins within 30 minutes send `useRememberedFactor: false` and no header, so the person is asked for a second
-  factor instead of being admitted the same way again; the first login the host answers ends that.
+  primary login within 5 minutes sends `useRememberedFactor: false` and no header, so the person is asked for a second
+  factor instead of being admitted the same way again; the first login the host answers ends that. A refused refresh or
+  session login does not: a good grant meets the host's own rules, and the host ignores one that no longer holds.
 - `/remembered-factors/forget` revokes only the grant this device presents and needs no proof. `/remembered-factors/forget-all`
   revokes every grant of the person and needs a proof per request. Both drop the cookie after the host's success.
 - `identity.access.rememberedFactor` (`{ active, expiresAt, scope }`) and `identity.access.relaxations` (`['rememberedFactor']`

@@ -22,7 +22,7 @@ import {
 } from './testing.ts';
 
 // The remembered factor of Tasselli 0.34 as the ceremonies and the session see it: taken from a login answer into the
-// Kit's own sealed cookie, presented on the next primary login and on the state, suppressed after a refusal that asked
+// Kit's own sealed cookie, presented on the next primary login and on the state, suppressed after a tenant entry refused
 // for a second factor, forgotten through the two routes, and never shown to the page.
 
 const stateKey = 'q'.repeat(43);
@@ -343,26 +343,25 @@ test('a lapsed, forged or foreign cookie presents nothing', async () => {
   }
 });
 
-test('a refusal that asked for a second factor suppresses the factor for the next primary login only', async () => {
+test('a request refused for a second factor (a tenant entry) suppresses the factor for the next primary login only, for 5 minutes', async () => {
   const refused = () => tasselliErrorResponse('Authentication.MfaLoginRequired', { status: 401 });
   const { op, jar, requests, withContext, held } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],
-    'POST /auth/session/browser/refresh': [refused()],
+    'PATCH /auth/identity/factors/f-1': [refused()],
     'POST /auth/identity/login/browser/password': [offered(), offered()],
     'GET /auth/identity/state': [stateAnswer()],
   });
   const sealed = await (await import('./internal/crypto.ts')).sealRemembered(stateKey, { s: secret, e: Date.now() + 86_400_000 });
   jar.set(rfName, { value: sealed, options: {} });
-  await withContext((context) => {
-    signedIn(context);
-    context.cookies[`${prefix}access`]!.expiresAt = Date.now() - 1;
-  });
-  // The session lapses: its refresh is refused with MfaLoginRequired.
-  const lapsed = await op('/factors/rename', { factorId: 'f-1', name: 'Phone' }, { method: 'POST' });
-  assert.isAbove(lapsed.status, 399);
+  await withContext(signedIn);
+  // A remembered session that a tenant does not accept is refused at the entry with MfaLoginRequired.
+  const before = Date.now();
+  const entry = await op('/factors/rename', { factorId: 'f-1', name: 'Phone' }, { method: 'POST' });
+  assert.isAbove(entry.status, 399);
   const marked = await held();
   assert.strictEqual(marked!.s, secret, 'the factor stays');
-  assert.isAbove(marked!.k!, Date.now());
+  assert.isAbove(marked!.k!, before);
+  assert.isAtMost(marked!.k!, Date.now() + 5 * 60_000, 'about one sign-in, not half an hour');
   // The login that follows leaves it out, in the body and the header.
   await op('/login/password', password);
   const first = requests.filter((request) => request.url.endsWith('/login/browser/password'))[0]!;
@@ -372,6 +371,27 @@ test('a refusal that asked for a second factor suppresses the factor for the nex
   await op('/login/password', password);
   const second = requests.filter((request) => request.url.endsWith('/login/browser/password'))[1]!;
   assert.deepEqual(['useRememberedFactor' in (await second.clone().json()), second.headers.get(header)], [false, secret]);
+});
+
+test('a refresh refused with MfaLoginRequired leaves the next primary login presenting the factor', async () => {
+  const { op, jar, requests, withContext, held } = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/session/browser/refresh': [tasselliErrorResponse('Authentication.MfaLoginRequired', { status: 401 })],
+    'POST /auth/identity/login/browser/password': [offered()],
+  });
+  const sealed = await (await import('./internal/crypto.ts')).sealRemembered(stateKey, { s: secret, e: Date.now() + 86_400_000 });
+  jar.set(rfName, { value: sealed, options: {} });
+  await withContext((context) => {
+    signedIn(context);
+    context.cookies[`${prefix}access`]!.expiresAt = Date.now() - 1;
+  });
+  // A host rule or a grant that no longer holds: a login with a good grant meets the first, and the host ignores the second.
+  const lapsed = await op('/factors/rename', { factorId: 'f-1', name: 'Phone' }, { method: 'POST' });
+  assert.isAbove(lapsed.status, 399);
+  assert.isUndefined((await held())!.k);
+  await op('/login/password', password);
+  const login = requests.filter((request) => request.url.endsWith('/login/browser/password'))[0]!;
+  assert.deepEqual(['useRememberedFactor' in (await login.clone().json()), login.headers.get(header)], [false, secret]);
 });
 
 test('forgetting this device presents the factor with no proof and drops the cookie; forgetting all sends a held proof and presents none', async () => {
