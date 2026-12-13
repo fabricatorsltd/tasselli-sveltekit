@@ -3,14 +3,15 @@
 // from nuget.org (contract/tasselli-host/nuget.config). TASSELLI_FEED names another source for Tasselli.* instead: a
 // feed URL (a prerelease on GitHub Packages, with TASSELLI_FEED_TOKEN when it needs a credential) or a local folder of
 // .nupkg files. Those are restored into the host's obj/ so they never mix with the global NuGet cache.
-// TASSELLI_VERSION picks the Tasselli.* version the host references (0.32.0 by default; 0.30.0 and 0.29.1 for the older lines). TASSELLI_SOURCE names a local
+// TASSELLI_VERSION picks the Tasselli.* version the host references (0.32.0 by default; 0.33.0 and 0.34.0 for the newer lines). TASSELLI_SOURCE names a local
 // tasselli-dotnet checkout: its commit TASSELLI_SOURCE_REV (HEAD by default) is exported with git archive, packed as
 // <TASSELLI_SOURCE_VERSION, default 0.32.0>-local.<commit> into the folder TASSELLI_FEED, and that version is used. From
 // 0.30 the host also maps the email confirmation routes: after the other contract tests, the email confirmation tests
 // run once per CONTRACT_EMAIL_MODE (numeric, alphanumeric, link and restricted), each against a fresh host.
 // The tests read the version as CONTRACT_TASSELLI_VERSION and run the session list only from 0.30; the notification
 // cases run from 0.32 (CONTRACT_NOTIFICATIONS), unless CONTRACT_SKIP_NOTIFICATIONS=1 leaves them out, and the provider
-// reauthentication cases from 0.33.
+// reauthentication cases from 0.33. From 0.34 the host also registers conditional access with a zone over the test address
+// (TasselliAccess) and action confirmation (TasselliActionConfirmation).
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -71,6 +72,8 @@ const emailCodes = major > 0 || minor >= 30;
 const realtime = major > 0 || minor >= 32;
 // Tasselli's own provider reauthentication routes (AddTasselliIdentityOidcReauthentication) exist from 0.33.
 const providerReauthentication = major > 0 || minor >= 33;
+// Conditional access and action confirmation (AddTasselliAccess, AddTasselliActionConfirmation) exist from 0.34.
+const access = major > 0 || minor >= 34;
 // The notification inbox needs Tasselli.Notifications.AspNetCore, which every 0.32 build ships. A local feed folder
 // without it at this version fails the run, unless CONTRACT_SKIP_NOTIFICATIONS=1 leaves the notification cases out on
 // purpose (a 0.32 build from before the notification routes); the skip is printed.
@@ -82,7 +85,7 @@ if (realtime && !skipNotifications && localFeed && !existsSync(join(localFeed, n
 }
 const notifications = realtime && !skipNotifications;
 if (realtime && skipNotifications) console.log('contract: CONTRACT_SKIP_NOTIFICATIONS=1: the notification cases are skipped');
-const msbuild = [`-p:TasselliVersion=${tasselliVersion}`, ...(emailCodes ? ['-p:TasselliEmailCodes=true', '-p:TasselliRuntimeLogin=true'] : []), ...(realtime ? ['-p:TasselliRealtime=true'] : []), ...(notifications ? ['-p:TasselliNotifications=true'] : []), ...(providerReauthentication ? ['-p:TasselliProviderReauthentication=true'] : [])];
+const msbuild = [`-p:TasselliVersion=${tasselliVersion}`, ...(emailCodes ? ['-p:TasselliEmailCodes=true', '-p:TasselliRuntimeLogin=true'] : []), ...(realtime ? ['-p:TasselliRealtime=true'] : []), ...(notifications ? ['-p:TasselliNotifications=true'] : []), ...(providerReauthentication ? ['-p:TasselliProviderReauthentication=true'] : []), ...(access ? ['-p:TasselliAccess=true', '-p:TasselliActionConfirmation=true'] : [])];
 
 let configFile = join(host, 'nuget.config');
 let restoreHint = 'restoring the Tasselli packages from nuget.org failed.';

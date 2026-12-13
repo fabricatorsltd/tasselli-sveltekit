@@ -249,7 +249,11 @@ export const PUT: RequestHandler = (event) =>
 
 A refresh that the backend refuses (400, 401, or 409 `RefreshSuperseded`) ends the session: the access, refresh and
 context cookies are dropped, together with `refreshRetry` and the `identityContextFields`; the product's
-`sessionExpired` hook runs, then `onUnauthorized`, and the call answers 401 `Bff.SessionExpired`. A refresh holds the
+`sessionExpired` hook runs, then `onUnauthorized`, and the call answers 401 `Bff.SessionExpired`. That includes a Tasselli
+0.34 access policy that revokes the session at refresh (401 `Authentication.InvalidSession`, or 401
+`Authentication.MfaLoginRequired` when a rule asks for a second factor the session lacks): the person signs in again. A 503
+`Authentication.AccessPolicyUnavailable` is not a refusal: nothing rotated, so the credentials stay and the same request id
+is sent on the next try. A refresh holds the
 browser's lock ([Parallel calls of one browser](#parallel-calls-of-one-browser)), so calls that both find an expired
 access cookie refresh once: the others wait, find the renewed cookie and send their call with it. On Workers this holds
 per isolate.
@@ -299,6 +303,9 @@ const outcome = await session.establishSession(event, context, value);
   staff member. Product code that applied the grant without it would keep that state under the old context id.
 - `completeSession(event, context)` exchanges the held proof at `/auth/session/browser/login`; after a failure it
   repeats with the same request id for 60 seconds, then answers 409 `Bff.LoginExpired`.
+  A Tasselli 0.34 access policy that judged the login after the proof was spent (403 `Authentication.AccessDenied`, 403
+  `Authentication.MfaSetupRequired`, 401 `Authentication.MfaLoginRequired`) ends the repeat: the held proof is dropped and
+  the person signs in again, with a second factor for `MfaLoginRequired`. A 503 `Authentication.AccessPolicyUnavailable` repeats like any 5xx.
 - A sign-in drops the previous session's ceremony state (`loginRetry`, `loginStep`, `pending`, `receipts` and the
   `identityContextFields`), moves the context to a new id (and so a new synchronizer token and a new digest salt),
   then runs the product's `signIn` hook with `userId` and `previousUserId`. `authReturn` stays, and `preferredLocale`
@@ -363,10 +370,17 @@ write.
 
 `identity` carries `userId`, `authority`, `session` (`id`, `assurance`, `authenticatedAt`, `absoluteExpiresAt`,
 `restriction`, `elevation`), `degradedRecovery`, `factors`, `mfa`, `password` (when reported), `loginMethods`,
-`stepUp`, `reauthentication`, `actor` (in an impersonation) and `product`. Enumerations are the camelCase names the
+`stepUp`, `reauthentication`, `actor` (in an impersonation), `access` (Tasselli 0.34, with `AddTasselliAccess`) and
+`product`. Enumerations are the camelCase names the
 state uses; tenants are not part of the Kit state.
 
-The state is Tasselli 0.29's `AuthenticationStateV2` and nothing else. `userId`, `session.id` and `actor.userId` must
+`access` is `{ zone, reason }`: `zone` is `{ id, displayName }` (at most 64 and 80 characters) for the host zone the request's
+address is inside, or `null` outside every zone and for an address the policy does not trust; `reason` is `null` unless
+the state was read for a tenant whose entry the policy refuses (`outsideZone`, `unknownAddress`, `rule` or `country`).
+No network or rule detail is ever present, and the member is absent when the backend does not register the policy. A
+`null` member, a zone without its id or name, or a reason that is not a name is malformed.
+
+The state is Tasselli 0.29's `AuthenticationStateV2`, with the `access` member of 0.34, and nothing else. `userId`, `session.id` and `actor.userId` must
 be the lowercase "D" text of a Guid, as System.Text.Json writes them; `password` and `actor` are absent when Tasselli
 has none (it never writes them as `null`), so a `null` actor or password is malformed. A version 1 answer (whose
 `userId` was free text), any other spelling of a Guid, a malformed member, a product `stateProduct` refuses or a
@@ -451,7 +465,9 @@ const result = await steps.stepUpWrite(event, context, '/settings/security', inp
   without a proof, no window answers 409 `Bff.StepUpRequired`, and an unreadable state passes the first failure on.
   An answer the Kit rejects (no `elevatedUntil`) is not retried. `ElevationUnavailable` and 429 send the proof in
   `header` (default `X-Tasselli-Step-Up`) instead: Tasselli refuses both before it reads the proof, so it is still
-  unspent. `fresh` writes and writes after a route refused an open window use the header too. With `header: null`
+  unspent. A Tasselli 0.34 access policy that refuses (403 `Authentication.AccessDenied`) or cannot judge (503
+  `Authentication.AccessPolicyUnavailable`) does so before it reads the proof, so those answers pass through as they are,
+  the held proof stays unspent for the next attempt, and no state read settles them. `fresh` writes and writes after a route refused an open window use the header too. With `header: null`
   those cases answer 503 `Bff.InvalidConfiguration` and send nothing.
 - `proofHeader({ header })`: the proof always goes in `header`; no window.
 

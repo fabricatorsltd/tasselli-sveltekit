@@ -1834,7 +1834,9 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       if (refused && value.kind === 'oidc-resume') endFlow(context);
       if (value.kind === 'login' && error instanceof AppError) {
         if (refused && context.loginStep?.key === step) delete context.loginStep;
-        if (value.continuation && error.code === 'Authentication.AccountBlocked') delete context.pending;
+        // A blocked account, or an access policy that denied the login after the factor was verified, spent the continuation.
+        // A 503 AccessPolicyUnavailable spent nothing and keeps the pending factor.
+        if (value.continuation && (error.code === 'Authentication.AccountBlocked' || error.code === 'Authentication.AccessDenied')) delete context.pending;
         // A repeat outside Tasselli's replay window (30 seconds by default) finds the continuation spent: the login
         // starts over instead of waiting at a second factor that can no longer complete.
         if (value.continuation && repeat && error.code === 'Authentication.InvalidProof') {

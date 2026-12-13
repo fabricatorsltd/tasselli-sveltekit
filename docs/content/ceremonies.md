@@ -259,7 +259,9 @@ Upstream paths are under `/auth/identity/`. `credential` is the WebAuthn respons
   repeat with 400 `InvalidProof`). A second-factor passkey completion keeps its challenge with its step id until a
   success or a refusal, because Tasselli replays continuation and request id before it checks the challenge.
 - A second factor sends the continuation of the pending login (`context.pending`, `kind: 'second-factor'`); without
-  one it answers 409 `Bff.FlowExpired` and sends nothing. 403 `Authentication.AccountBlocked` ends the pending login.
+  one it answers 409 `Bff.FlowExpired` and sends nothing. 403 `Authentication.AccountBlocked` ends the pending login, and so does a 403
+  `Authentication.AccessDenied` (Tasselli 0.34: the access policy denied the login after the factor was verified, which
+  spent the continuation); a 503 `Authentication.AccessPolicyUnavailable` spent nothing and keeps it.
   So does 400 `Authentication.InvalidProof` on a repeated step (the same held step id): Tasselli replays a spent
   continuation only within its retry window (30 seconds by default), so a later repeat finds it spent; the state then
   reads `anonymous` with `flowError: 'Authentication.InvalidProof'` and the login starts over. A first wrong code

@@ -4,8 +4,9 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import SecurityHost from '../test/SecurityHost.svelte';
 import { authenticated, failure, fakeClient, type FakeClient } from '../test/fixtures.js';
-import type { CeremonyAuthState } from './ceremony.js';
+import type { CeremonyAuthState, CeremonyIdentity } from './ceremony.js';
 import type { SecurityPanelProps } from './props.js';
+import { kitMessagesIt } from './messages-it.js';
 
 const refusal = Object.assign(new Error('refused'), { code: 'Bff.StepUpRequired', status: 409 });
 const factorList = [
@@ -1081,5 +1082,38 @@ describe('SecurityPanel: live regions', () => {
     expect(document.querySelector('.kit-feedback__error[role="alert"]')).not.toBeNull();
     expect(document.querySelector('.kit-feedback__status[role="status"]')).not.toBeNull();
     expect(section).toBeTruthy();
+  });
+});
+
+describe('SecurityPanel: the network the request comes from', () => {
+  const network = () => document.querySelector('.kit-security__network');
+  const withAccess = (access: CeremonyIdentity['access']) => withFactors({ access });
+
+  it('names the recognized network', async () => {
+    mount({ state: withAccess({ zone: { id: 'office', displayName: 'Main office' }, reason: null }) });
+    await waitFor(() => expect(network()?.textContent).toBe('Recognized network: Main office'));
+  });
+
+  it('says when the address is outside every network', async () => {
+    mount({ state: withAccess({ zone: null, reason: null }) });
+    await waitFor(() => expect(network()?.textContent).toBe("Outside your organization's networks"));
+  });
+
+  it('shows nothing when the state has no access member', async () => {
+    mount({ state: withFactors() });
+    await screen.findByRole('region', { name: 'Sign-in methods' });
+    expect(network()).toBeNull();
+  });
+
+  it('words the line in Italian', async () => {
+    mount({ state: withAccess({ zone: { id: 'office', displayName: 'Sede' }, reason: null }), config: { messages: kitMessagesIt } });
+    await waitFor(() => expect(network()?.textContent).toBe('Rete riconosciuta: Sede'));
+    expect(kitMessagesIt['kit.security.network_outside']).toBe('Fuori dalle reti della tua organizzazione');
+  });
+
+  it('shows the name as text and isolates one with bidirectional characters', async () => {
+    mount({ state: withAccess({ zone: { id: 'x', displayName: '<b>Sede</b> \u202e' }, reason: null }) });
+    await waitFor(() => expect(network()?.textContent).toBe('Recognized network: \u2068<b>Sede</b> \u202e\u2069'));
+    expect(network()?.querySelector('b')).toBeNull();
   });
 });

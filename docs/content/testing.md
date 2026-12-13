@@ -69,7 +69,7 @@ tasselliErrorResponse('Orders.Locked', {
 
 `tasselliContract` lists the Tasselli header names and the Tasselli version the fixtures describe (0.29.0).
 The fixtures are written from the Tasselli documentation and serializer types, and the Kit's
-[contract test](#the-kits-contract-test) checks the same flows against a running Tasselli host, 0.32.0, 0.30.0 and 0.29.1.
+[contract test](#the-kits-contract-test) checks the same flows against a running Tasselli host, 0.32.0, 0.33.0 and 0.34.0.
 
 ## Tasselli session answers
 
@@ -170,19 +170,19 @@ TASSELLI_FEED=https://nuget.pkg.github.com/fabricatorsltd/index.json TASSELLI_FE
 Packages from `TASSELLI_FEED` are restored into the host's `obj/` folder, never into the global NuGet cache, and the
 generated config with the token is deleted after the restore.
 
-`TASSELLI_VERSION` picks the Tasselli release the host references: 0.32.0 by default, and 0.30.0 and 0.29.1 for the
-older lines the Kit still supports, where the 0.32 cases are skipped. 0.33.0 runs the provider reauthentication cases
-as well (below). CI runs all four. `TASSELLI_SOURCE` names a
+`TASSELLI_VERSION` picks the Tasselli release the host references: 0.32.0 by default, the oldest line the Kit supports.
+0.33.0 runs the provider reauthentication cases as well (below), and 0.34.0 builds the host with conditional access and
+action confirmation registered (below). CI runs all three. `TASSELLI_SOURCE` names a
 local tasselli-dotnet checkout instead: the script exports `TASSELLI_SOURCE_REV` (`HEAD` by default) with
 `git archive`, packs it with `dotnet pack` as `0.32.0-local.<commit>` (`TASSELLI_SOURCE_VERSION` changes the
 `0.32.0`) into the folder `TASSELLI_FEED`, and restores the host from there. The checkout itself is never built in.
 `TASSELLI_VERSION` alone reuses a folder packed before:
 
 ```sh
-TASSELLI_VERSION=0.30.0 npm run test:contract
-TASSELLI_VERSION=0.29.1 npm run test:contract
-TASSELLI_SOURCE=../tasselli-dotnet TASSELLI_SOURCE_REV=<commit> TASSELLI_FEED=/tmp/tasselli-feed npm run test:contract
-TASSELLI_FEED=/tmp/tasselli-feed TASSELLI_VERSION=0.32.0-local.<commit> npm run test:contract
+TASSELLI_VERSION=0.33.0 npm run test:contract
+TASSELLI_VERSION=0.34.0 npm run test:contract
+TASSELLI_SOURCE=../tasselli-dotnet TASSELLI_SOURCE_VERSION=0.34.0 TASSELLI_SOURCE_REV=<commit> TASSELLI_FEED=/tmp/tasselli-feed npm run test:contract
+TASSELLI_FEED=/tmp/tasselli-feed TASSELLI_VERSION=0.34.0-local.<commit> npm run test:contract
 ```
 
 From 0.30 the host also maps `MapTasselliEmailConfirmation` with a synthetic outbox and target
@@ -237,6 +237,14 @@ the provider again, comes back through the callback, completes (the Kit holds th
 enrolls an authenticator app, which raises the session to MultiFactor without a new sign-in; a provider answer for
 another person is rejected at the callback with no `flowError`. Before 0.33 the begin answers the host's 404 while the
 state still lists the linked provider.
+
+From 0.34 (`TASSELLI_VERSION=0.34.0`) the script builds the host with `TasselliAccess=true` and
+`TasselliActionConfirmation=true`. The first registers `AddTasselliAccess` with the address taken from the BFF with the
+shared secret (`ClientAddressSource.BffAuthenticated`), the loopback peers the test connects from (`AllowPrivateRanges`)
+and one host zone over 203.0.113.0/24, the address the Kit's test events carry (`contract/tasselli-host/Access.cs`,
+compiled only then), with no rule, block or country list, so every point allows. A zone cannot overlap the BFF peers,
+so the loopback addresses are no zone. The second registers `AddTasselliActionConfirmation` and its store
+(`contract/tasselli-host/ActionConfirmation.cs`).
 
 The tests read the version as `CONTRACT_TASSELLI_VERSION`. From 0.30 they list the sessions of two browsers of one
 person, revoke the other browser's session by id (and, past the revocation age, ask for a step-up, succeed with one

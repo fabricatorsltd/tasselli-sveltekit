@@ -1,4 +1,4 @@
-// The Kit's BFF, composed with createBff as a product composes it, against a running Tasselli 0.33, 0.32, 0.30 or 0.29 host
+// The Kit's BFF, composed with createBff as a product composes it, against a running Tasselli 0.34, 0.33 or 0.32 host
 // (contract/tasselli-host). Started by `npm run test:contract`, which sets the CONTRACT_* variables.
 import { createHash, createHmac, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -78,7 +78,7 @@ let exchanged: string[] = [];
 const requestId = () => `contract-${Date.now()}-${String(++counter).padStart(6, '0')}`;
 
 // One browser: the BFF with its own store, the context cookie and the synchronizer token it was handed.
-function browser(options: { contextSameSite?: 'lax' | 'none'; origin?: string; replayElevation?: 'same-proof'; product?: ReturnType<typeof defineProductContext<any>>; shapeState?: (reply: any) => { body: unknown }; admit?: (url: string, method: string) => boolean } = {}) {
+function browser(options: { contextSameSite?: 'lax' | 'none'; origin?: string; replayElevation?: 'same-proof'; product?: ReturnType<typeof defineProductContext<any>>; shapeState?: (reply: any) => { body: unknown }; admit?: (url: string, method: string) => boolean; clientAddress?: string } = {}) {
   const store = memoryContextStore();
   const { admit } = options;
   const stepUp = { proofLifetimeMs: 60_000, replayElevation: options.replayElevation };
@@ -191,7 +191,7 @@ function browser(options: { contextSameSite?: 'lax' | 'none'; origin?: string; r
   function event(init: { url?: string; method?: string; headers?: Record<string, string>; body?: string; crossSite?: boolean } = {}) {
     const cookies: Record<string, string> = id && (!init.crossSite || idSameSite === 'none') ? { [contextCookie]: id } : {};
     for (const [name, cookie] of jar) if (!init.crossSite || cookie.sameSite === 'none') cookies[name] = cookie.value;
-    return requestEvent({ url: init.url ?? `${publicOrigin}/api/state`, method: init.method ?? 'GET', headers: init.headers, body: init.body, cookies });
+    return requestEvent({ url: init.url ?? `${publicOrigin}/api/state`, method: init.method ?? 'GET', headers: init.headers, body: init.body, cookies, ...(options.clientAddress ? { clientAddress: options.clientAddress } : {}) });
   }
 
   async function send(handler: (event: any) => Response | Promise<Response>, init: Parameters<typeof event>[0] = {}) {
@@ -1399,7 +1399,15 @@ test('the /testing session fixtures have the shape of the host\'s answers', asyn
   grant.forEach((line, index) => assert.deepEqual(attributes(fixture[index]!), attributes(line), `the attributes of ${line.split('=')[0]}`));
 
   const state = answer('GET', '/auth/identity/state', 200);
-  assertSameShape(JSON.parse(state.text), { isSuccess: true, value: tasselliAuthenticationState(), error: null });
+  const stateAnswer = JSON.parse(state.text) as { value: Record<string, unknown> };
+  // The members a 0.34 host adds (the host capabilities and the access policy) are checked on their own below.
+  if (hasAccess) {
+    assert.deepEqual(stateAnswer.value.features, { actionConfirmation: true });
+    assertSameShape(stateAnswer.value.access, { zone: { id: 'contract-network', displayName: 'Contract network' }, reason: null });
+    delete stateAnswer.value.features;
+    delete stateAnswer.value.access;
+  }
+  assertSameShape(stateAnswer, { isSuccess: true, value: tasselliAuthenticationState(), error: null });
 
   // A flat session error: /elevate with a lapsed access token.
   await advanceHostClock(90);
@@ -1838,6 +1846,27 @@ test('a product bridge link resumes with the status and null proof the product w
 const tasselliVersion = process.env.CONTRACT_TASSELLI_VERSION ?? '0.32.0';
 const [major = 0, minor = 0, patch = 0] = tasselliVersion.split(/[.-]/).map(Number);
 const listsSessions = major > 0 || minor >= 30;
+// Tasselli 0.34: the host registers conditional access (a zone over the test address) and action confirmation.
+const hasAccess = major > 0 || minor >= 34;
+
+// Tasselli 0.34's conditional access: the state names the host zone the address the BFF forwarded is inside, and a host
+// without the policy writes no access member.
+test.runIf(hasAccess)('the state carries the access member: the host zone of the forwarded address, none outside every zone', async () => {
+  const inside = browser();
+  const signedIn = await inside.signIn();
+  assert.deepEqual(signedIn.body.state.identity.access, { zone: { id: 'contract-network', displayName: 'Contract network' }, reason: null });
+  assert.deepEqual((await inside.state()).identity.access, { zone: { id: 'contract-network', displayName: 'Contract network' }, reason: null });
+  const outside = browser({ clientAddress: '198.51.100.20' });
+  assert.deepEqual((await outside.signIn()).body.state.identity.access, { zone: null, reason: null });
+  assert.notInclude(JSON.stringify((await outside.state()).identity.access), '203.0.113', 'no network is ever on the wire');
+});
+
+test.runIf(!hasAccess)('a host without the access policy writes no access member and the state stays as it was', async () => {
+  const b = browser();
+  const signedIn = await b.signIn();
+  assert.notProperty(signedIn.body.state.identity, 'access');
+  assert.notProperty((await b.state()).identity, 'access');
+});
 
 async function listSessions(b: ReturnType<typeof browser>) {
   const response = await b.send(b.bff.operation('/sessions'), { url: `${publicOrigin}/api/sessions` });

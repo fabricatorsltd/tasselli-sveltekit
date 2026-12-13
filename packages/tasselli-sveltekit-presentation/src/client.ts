@@ -139,6 +139,8 @@ export interface AuthIdentity<P = unknown> {
   stepUp: { assurance: string; methods: string[] };
   reauthentication: { password: boolean; providers: string[] };
   actor?: { userId: string };
+  /** What the access policy says about this request (Tasselli 0.34); absent without it. */
+  access?: { zone: { id: string; displayName: string } | null; reason: string | null };
   product: P | null;
 }
 

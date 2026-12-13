@@ -676,6 +676,9 @@
         <div><dt>{ui.t('kit.security.summary_passkeys')}</dt><dd>{identity.factors.passkeys > 0 ? ui.t('kit.security.passkey_count', { count: identity.factors.passkeys }) : ui.t('kit.security.off')}</dd></div>
         <div><dt>{ui.t('kit.security.summary_codes')}</dt><dd>{identity.factors.recoveryCodes ? ui.t('kit.security.on') : ui.t('kit.security.off')}</dd></div>
       </dl>
+      {#if identity.access}
+        <p class="kit-security__text kit-security__network">{identity.access.zone ? ui.t('kit.security.network_recognized', { name: isolateName(identity.access.zone.displayName) }) : ui.t('kit.security.network_outside')}</p>
+      {/if}
     {/if}
 
     {#if !identity}

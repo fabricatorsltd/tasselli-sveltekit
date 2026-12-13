@@ -249,6 +249,31 @@ describe('AuthFlow: the second factor', () => {
     expect(alertText()).toContain('That code was not accepted');
   });
 
+  it('goes back to sign-in with the access refusal when the policy denied the second factor', async () => {
+    const client = fakeClient({ '/login/password': { state: secondFactor(['totp']) }, '/login/second-factor/totp': () => Promise.reject(failure('Authentication.AccessDenied', { status: 403, source: 'backend' })) });
+    const user = mount(client);
+    await login(user);
+    const field = await screen.findByLabelText('Authenticator code');
+    // The BFF spent the login with the refusal: the state read after the failure says anonymous, without a flow error.
+    client.setState(anonymous());
+    await user.type(field, '000000{Enter}');
+    await waitFor(() => expect(heading().textContent).toBe('Sign in'));
+    expect(alertText()).toContain('This is not allowed from where you are or in this situation.');
+  });
+
+  it('goes back to sign-in with the access refusal in Italian', async () => {
+    const { kitMessagesIt } = await import('./messages-it.js');
+    const client = fakeClient({ '/login/password': { state: secondFactor(['totp']) }, '/login/second-factor/totp': () => Promise.reject(failure('Authentication.AccessDenied', { status: 403, source: 'backend' })) });
+    const user = mount(client, {}, { config: { messages: kitMessagesIt } });
+    await user.type(screen.getByLabelText('Nome utente o email'), 'ada');
+    await user.type(screen.getByLabelText('Password'), 'pw{Enter}');
+    const field = await screen.findByLabelText("Codice dell'app di autenticazione");
+    client.setState(anonymous());
+    await user.type(field, '000000{Enter}');
+    await waitFor(() => expect(alertText()).toContain('Da dove ti trovi o in questa situazione non è consentito.'));
+    expect(heading().textContent).toBe('Accedi');
+  });
+
   it('lapses: says so and starts again with a cancel', async () => {
     const client = fakeClient({ '/login/password': { state: { ...secondFactor(['totp'], Date.now() + 40), flow: 'shown-flow' } }, '/cancel': { state: anonymous() } });
     const user = mount(client);

@@ -115,6 +115,36 @@ test('a held proof opens the elevation window and the write goes without a proof
   assert.isNull(requests[1]!.headers.get('x-tasselli-step-up'), 'never also sent in the header');
 });
 
+test('an access refusal at the elevation leaves the held proof unspent: the next write opens the window with it', async () => {
+  for (const [code, status] of [['Authentication.AccessDenied', 403], ['Authentication.AccessPolicyUnavailable', 503]] as const) {
+    const { steps, run, calls } = setup({ [elevatePath]: [tasselliSessionErrorResponse(code, { status }), window()], 'PUT /settings': [ok()] });
+    const refused = await rejected(run(async (context, event) => {
+      signedIn(context, 'proof-1');
+      return steps.stepUpWrite(event, context, '/settings', { a: 1 }, { method: 'PUT' });
+    }));
+    assert.deepEqual([refused.code, refused.status], [code, status]);
+    await run(async (context) => {
+      assert.deepEqual([context.stepUp?.token, context.stepUp?.used], ['proof-1', false], `${code}: the proof is still held and unspent`);
+    });
+    const result = await run((context, event) => steps.stepUpWrite(event, context, '/settings', { a: 1 }, { method: 'PUT' }));
+    assert.deepEqual(result.data, { saved: true });
+    assert.deepEqual(calls(), [elevatePath, elevatePath, 'PUT /settings'], code);
+  }
+});
+
+test('an access refusal of the write itself releases a proof sent in the header', async () => {
+  const { steps, run, calls } = setup({ 'POST /settings': [tasselliSessionErrorResponse('Authentication.AccessDenied', { status: 403 }), ok()], [elevatePath]: [tasselliSessionErrorResponse('Authentication.ElevationUnavailable')] });
+  const refused = await rejected(run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    return steps.stepUpWrite(event, context, '/settings', {});
+  }));
+  assert.deepEqual([refused.code, refused.status], ['Authentication.AccessDenied', 403]);
+  await run(async (context) => {
+    assert.deepEqual([context.stepUp?.token, context.stepUp?.used], ['proof-1', false]);
+  });
+  assert.deepEqual(calls(), [elevatePath, 'POST /settings']);
+});
+
 test('ElevationUnavailable and 429 send the proof in the step-up header instead', async () => {
   for (const refusal of [tasselliSessionErrorResponse('Authentication.ElevationUnavailable'), new Response(null, { status: 429, headers: { 'retry-after': '5' } })]) {
     const { steps, run, calls, requests } = setup({ [elevatePath]: [refusal], 'POST /settings': [ok()] });

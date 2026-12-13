@@ -384,6 +384,7 @@ app or a passkey, removing a factor, replacing the recovery codes, and ending se
 | Part | Reads or calls |
 | --- | --- |
 | Summary | `identity.factors` of the state: password, authenticator, passkey count, recovery codes. `mfa.setupRequired` and `degradedRecovery` show a note. |
+| Network | `identity.access` of the state (Tasselli 0.34, `AddTasselliAccess`): one line under the summary, `kit.security.network_recognized` with the zone's display name when `access.zone` is set, `kit.security.network_outside` when it is `null`. Nothing when the state has no `access` member. The name is shown as text, isolated when it carries bidirectional characters. |
 | List | `GET <apiBase>/factors`: `[{ id, name, method, createdAt, lastUsedAt }]` (`lastUsedAt` from Tasselli 0.34, shown when set). A failure says so and offers to try again. |
 | Authenticator app | `/factors/totp/enrollment` (`{ name }`; one-time `{ sharedSecret, provisioningUri, expiresAt }`), `/factors/totp/enrollment/complete` (`{ code }`). Offered when `mfa.allowedFactors` has `totp` and none is set up (Tasselli keeps one). |
 | Passkey | `/factors/passkeys/enrollment` (`{ publicKey, expiresAt }`), `/factors/passkeys/enrollment/complete` (`{ credential, name }`). Offered when allowed and the browser supports WebAuthn; otherwise a line says passkeys are not available here. |
@@ -394,6 +395,12 @@ app or a passkey, removing a factor, replacing the recovery codes, and ending se
 ("This device"); the real marks are separate badges, and inside the confirmation title and a button's accessible name
 the name is isolated (FIRST STRONG ISOLATE ... POP DIRECTORY ISOLATE) so bidi characters in it cannot reorder the
 sentence. The loading, failure and empty lines sit in a live region mounted with the section. A row's sign out is `/session/revoke` (`{ sessionId }`) behind a confirmation: another session's goes through step-up and the list is read again; this device's needs none and calls `onSignedOut`. A read the host or the session cannot answer (404 or 405, a restricted session, inside an impersonation) shows no list and no failure; any other failure offers to try again. Then `/session/revoke-others` (the list is read again) and `/session/revoke-all` (then `onSignedOut`), each behind a confirmation. |
+
+A product that reads `GET <apiBase>/state?tenantId=` before it lets someone into a tenant gets the policy's refusal as
+`access.reason` (`outsideZone`, `unknownAddress`, `rule` or `country`; Tasselli 0.34). `accessReasonMessage(ui, reason)`
+of `@tasselli/sveltekit-ui/ceremony` answers the `kit.access.reason_*` text for one of them, or `undefined` for no reason
+and for a name it does not know, so the product shows its own words or none. Every other refusal carries a code and no
+reason, and has its words under `kit.error.*`.
 
 While the state has no person (`unavailable`, for example a snapshot the product's `stateCheck` refuses), the panel
 reads no list and offers no action; the BFF refuses those operations as well.
@@ -648,7 +655,15 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.error.network` | The server could not be reached. Check the connection and try again. | `Bff.NetworkFailure` |
 | `kit.error.outcome_unknown` | The result is not known. Reload the page to see where things stand. | `Bff.OutcomeUnknown`, `Bff.ResponseInterrupted` |
 | `kit.error.one_time_delivered` | This was already shown once and cannot be shown again. Start again. | `Bff.OneTimeResponseAlreadyDelivered` |
+| `kit.error.access_denied` | This is not allowed from where you are or in this situation. Contact your administrator if you need access. | `Authentication.AccessDenied` (Tasselli 0.34) |
+| `kit.error.access_unavailable` | Access could not be checked right now. Try again in a moment. | `Authentication.AccessPolicyUnavailable` (Tasselli 0.34), a 503 worth trying again |
+| `kit.error.mfa_setup_required` | A second factor is required here and this account has none. Set one up, or contact your administrator. | `Authentication.MfaSetupRequired` (Tasselli 0.34) |
+| `kit.error.mfa_login_required` | A second factor is required here. Sign in again and use it. | `Authentication.MfaLoginRequired` (Tasselli 0.34) |
 | `kit.error.required` | Fill in this field. | an empty required field |
+| `kit.access.reason_outside_zone` | Your organization allows this only from its own networks. Connect from one of them and try again. | `access.reason` `outsideZone` (Tasselli 0.34) |
+| `kit.access.reason_unknown_address` | Your network address could not be checked, so access is not allowed. Try again later or contact your administrator. | `access.reason` `unknownAddress` (Tasselli 0.34) |
+| `kit.access.reason_rule` | An access rule of this organization does not allow it from here. Contact your administrator if you need access. | `access.reason` `rule` (Tasselli 0.34) |
+| `kit.access.reason_country` | Your organization does not allow access from the country you are in. Contact your administrator if you need access. | `access.reason` `country` (Tasselli 0.34) |
 | `kit.passkey.cancelled` | The passkey request was cancelled or timed out. | `NotAllowedError`, `AbortError` |
 | `kit.passkey.already_registered` | This passkey is already registered. | `InvalidStateError` |
 | `kit.passkey.not_supported` | This device does not support that kind of passkey. | `NotSupportedError` |
@@ -737,6 +752,8 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.security.passkey_count` | {count} registered | `SecurityPanel` |
 | `kit.security.setup_required` | Your account needs a second sign-in method. Add one below. | `SecurityPanel` |
 | `kit.security.degraded_recovery` | You signed in with a recovery code. Add a method and new recovery codes. | `SecurityPanel` |
+| `kit.security.network_recognized` | Recognized network: {name} | `SecurityPanel` (Tasselli 0.34) |
+| `kit.security.network_outside` | Outside your organization's networks | `SecurityPanel` (Tasselli 0.34) |
 | `kit.security.sign_in_again` | Sign in again to use your new method when you sign in. | `SecurityPanel` |
 | `kit.security.loading` | Loading your methods | `SecurityPanel` |
 | `kit.security.load_failed` | Your methods could not be loaded. | `SecurityPanel` |

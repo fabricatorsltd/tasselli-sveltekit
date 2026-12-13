@@ -356,6 +356,13 @@ export interface AuthenticationState<P = unknown> {
   reauthentication: { password: boolean; providers: string[] };
   /** The staff member acting, in an impersonation session. */
   actor?: { userId: string };
+  /**
+   * What the access policy says about this request (Tasselli 0.34, `AddTasselliAccess`); absent without it. `zone` is the
+   * host zone the request address is inside, null outside every zone. `reason` names why the policy refuses this
+   * session's entry to the tenant the state was read for (`outsideZone`, `unknownAddress`, `rule` or `country`), else
+   * null. No network or rule detail is ever present.
+   */
+  access?: { zone: { id: string; displayName: string } | null; reason: string | null };
   /** The product slot, after the product validator. */
   product: P | null;
 }
@@ -462,8 +469,17 @@ function parseState(value: unknown): Omit<AuthenticationState, 'product'> & { pr
     reauthentication: { password: flag(reauthentication.password), providers: list(reauthentication.providers, (item) => text(item, 64), 64) },
     // Tasselli writes no actor outside an impersonation session; a null one is not its answer.
     ...(state.actor === undefined ? {} : { actor: { userId: guid(object(state.actor).userId) } }),
+    ...(state.access === undefined ? {} : { access: parseAccess(state.access) }),
     product: state.product ?? null,
   };
+}
+
+// The access member of Tasselli 0.34: a zone by id and display name (its networks are never on the wire) or null, and a
+// reason or null. Anything else is not Tasselli's answer.
+function parseAccess(value: unknown): NonNullable<AuthenticationState['access']> {
+  const access = object(value);
+  const zone = access.zone == null ? null : object(access.zone);
+  return { zone: zone ? { id: text(zone.id, 64), displayName: text(zone.displayName, 80) } : null, reason: access.reason == null ? null : name(access.reason) };
 }
 
 /** What a session's login recorded: client-supplied text, to be shown as text and never as markup. */
@@ -699,6 +715,9 @@ export interface Session<Product, State = unknown> {
 const clientTokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const secondFactorMethods: readonly SecondFactorMethod[] = ['totp', 'passkey', 'recovery'];
 const lapsedCodes = new Set(['Authentication.InvalidSession', 'Authentication.Unauthorized']);
+// What the session login answers when the access policy refuses a login whose proof it spent: a Deny (403), a factor
+// the person does not have yet (403) and a factor the login did not present (401, sign in again with one).
+const loginRefusals = new Set(['Authentication.AccessDenied', 'Authentication.MfaSetupRequired', 'Authentication.MfaLoginRequired']);
 
 /** A 401 that means the access credential lapsed; StepUpRequired and the other 401 codes are not. */
 export const sessionLapsed = (error: unknown): error is AppError => error instanceof AppError && error.status === 401 && lapsedCodes.has(error.code);
@@ -1001,7 +1020,15 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     await ensureBinding(event, context);
     await layer.checkpoint(event, context);
     lock?.prepareRotation(context as KitContext<unknown>);
-    const result = await upstream(event, context, paths.login, { method: 'POST', body: { userId: retry.userId, proof: retry.proof, requestId: retry.requestId }, forwardUserAgent: true });
+    let result: UpstreamResult;
+    try {
+      result = await upstream(event, context, paths.login, { method: 'POST', body: { userId: retry.userId, proof: retry.proof, requestId: retry.requestId }, forwardUserAgent: true });
+    } catch (error) {
+      // Tasselli 0.34's access policy judged this login after the proof was spent: the person signs in again, so the
+      // held proof is not sent a second time. An unreadable policy (503) keeps it, as any other 5xx does.
+      if (error instanceof AppError && error.source === 'backend' && loginRefusals.has(error.code)) delete context.loginRetry;
+      throw error;
+    }
     csrf.adopt(context, result.data, { required: false });
     return signedIn(event, context, isObject(result.data) ? (grantUser(event, context, result.data) ?? retry.userId) : retry.userId);
   }

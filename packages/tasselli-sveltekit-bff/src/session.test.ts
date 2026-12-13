@@ -754,6 +754,59 @@ test('a legacy proof is exchanged with a checkpointed request id that a retry re
   assert.deepEqual([expired.code, expired.status], ['Bff.LoginExpired', 409]);
 });
 
+test('a login the access policy refuses drops the held proof; an unreadable policy keeps it for a resend', async () => {
+  const userId = '9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a';
+  for (const [code, status, kept] of [
+    ['Authentication.AccessDenied', 403, false],
+    ['Authentication.MfaSetupRequired', 403, false],
+    ['Authentication.MfaLoginRequired', 401, false],
+    ['Authentication.AccessPolicyUnavailable', 503, true],
+  ] as const) {
+    const { session, run, calls } = setup({
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /auth/session/browser/login': [tasselliSessionErrorResponse(code, { status })],
+    });
+    await run(async (context, event) => {
+      const error = await rejected(session.establishSession(event, context, { userId, proof: 'login-proof' }));
+      assert.deepEqual([error.code, error.status, error.source], [code, status, 'backend'], code);
+      assert.strictEqual(context.loginRetry?.proof, kept ? 'login-proof' : undefined, code);
+      assert.isFalse(session.strategy.inspect(event, context).refreshable, 'no session came of it');
+    });
+    assert.deepEqual(calls(), ['GET /auth/session/browser/context', 'POST /auth/session/browser/login'], code);
+  }
+});
+
+test('a refresh refused with MfaLoginRequired ends the session: the person signs in again with a factor', async () => {
+  const { session, run, calls, unauthorized } = setup({
+    'POST /orders': [tasselliSessionErrorResponse('Authentication.InvalidSession')],
+    'POST /auth/session/browser/refresh': [tasselliSessionErrorResponse('Authentication.MfaLoginRequired')],
+  });
+  await run(async (context, event) => {
+    signedInJar(context);
+    const error = await rejected(session.authenticatedUpstream(event, context, '/orders', { method: 'POST', body: {} }));
+    assert.deepEqual([error.code, error.status], ['Bff.SessionExpired', 401]);
+    assert.deepEqual(Object.keys(context.cookies), [`${prefix}client`]);
+    assert.isUndefined(context.refreshRetry);
+  });
+  assert.strictEqual(unauthorized.length, 1);
+  assert.deepEqual(calls(), ['POST /orders', 'POST /auth/session/browser/refresh']);
+});
+
+test('a refresh the access policy cannot judge (503) keeps the credentials and the request id for the next try', async () => {
+  const { session, run, calls } = setup({
+    'POST /orders': [tasselliSessionErrorResponse('Authentication.InvalidSession')],
+    'POST /auth/session/browser/refresh': [tasselliSessionErrorResponse('Authentication.AccessPolicyUnavailable', { status: 503 })],
+  });
+  await run(async (context, event) => {
+    signedInJar(context);
+    const error = await rejected(session.authenticatedUpstream(event, context, '/orders', { method: 'POST', body: {} }));
+    assert.deepEqual([error.code, error.status, error.source], ['Authentication.AccessPolicyUnavailable', 503, 'backend']);
+    assert.strictEqual(context.cookies[`${prefix}refresh`]?.value, 'r1', 'nothing rotated, nothing dropped');
+    assert.isString(context.refreshRetry, 'the same request id goes out again');
+  });
+  assert.deepEqual(calls(), ['POST /orders', 'POST /auth/session/browser/refresh']);
+});
+
 test('signOut logs out upstream, forgets the session and keeps only person-scoped product state', async () => {
   const { session, layer, run, calls, requests } = setup({
     'POST /auth/session/browser/logout': [tasselliSessionResponse(null, { cookies: [tasselliCookieDeletion(`${prefix}access`), tasselliCookieDeletion(`${prefix}refresh`), tasselliCookieDeletion(`${prefix}client`)] })],
@@ -1144,6 +1197,47 @@ test('the captured Tasselli 0.29 state parses with every member kept: subject, s
   assert.isTrue(restricted.password?.changeRequired);
   assert.deepEqual(restricted.mfa, { required: true, setupRequired: true, enforceFrom: '2026-12-01T00:00:00+00:00', allowedFactors: ['passkey'] });
   assert.deepEqual(restricted.actor, { userId: actorId });
+});
+
+test('the access member of Tasselli 0.34 parses with its zone and reason, and stays absent without one', () => {
+  assert.notProperty(parseAuthenticationState(capturedState), 'access');
+  const inside = parseAuthenticationState(withState((state) => (state.access = { zone: { id: 'main-office', displayName: 'Main office' }, reason: null })));
+  assert.deepEqual(inside.access, { zone: { id: 'main-office', displayName: 'Main office' }, reason: null });
+  const outside = parseAuthenticationState(withState((state) => (state.access = { zone: null, reason: 'outsideZone' })));
+  assert.deepEqual(outside.access, { zone: null, reason: 'outsideZone' });
+  // The host omits nothing it writes as null, but a client does not rely on it: a missing zone or reason is null.
+  assert.deepEqual(parseAuthenticationState(withState((state) => (state.access = {}))).access, { zone: null, reason: null });
+  const named = parseAuthenticationState(withState((state) => (state.access = { zone: { id: 'z'.repeat(64), displayName: 'd'.repeat(80) }, reason: 'unknownAddress', networks: ['10.0.0.0/8'] })));
+  assert.notProperty(named.access, 'networks');
+  assert.notProperty(named.access!.zone, 'networks');
+});
+
+test('a malformed access member is refused as a redacted 502', () => {
+  const refused: [string, unknown][] = [
+    ['null access', withState((state) => (state.access = null))],
+    ['access as text', withState((state) => (state.access = 'main-office'))],
+    ['access as a list', withState((state) => (state.access = []))],
+    ['zone as text', withState((state) => (state.access = { zone: 'main-office', reason: null }))],
+    ['zone without an id', withState((state) => (state.access = { zone: { displayName: 'Main office' }, reason: null }))],
+    ['zone with an empty id', withState((state) => (state.access = { zone: { id: '', displayName: 'Main office' }, reason: null }))],
+    ['zone id of 65 characters', withState((state) => (state.access = { zone: { id: 'z'.repeat(65), displayName: 'Main office' }, reason: null }))],
+    ['zone without a name', withState((state) => (state.access = { zone: { id: 'main-office' }, reason: null }))],
+    ['zone name of 81 characters', withState((state) => (state.access = { zone: { id: 'main-office', displayName: 'd'.repeat(81) }, reason: null }))],
+    ['zone name as a number', withState((state) => (state.access = { zone: { id: 'main-office', displayName: 7 }, reason: null }))],
+    ['reason as a number', withState((state) => (state.access = { zone: null, reason: 7 }))],
+    ['reason with spaces', withState((state) => (state.access = { zone: null, reason: 'outside zone' }))],
+    ['empty reason', withState((state) => (state.access = { zone: null, reason: '' }))],
+  ];
+  for (const [label, value] of refused) {
+    let error: unknown;
+    try {
+      parseAuthenticationState(value);
+    } catch (caught) {
+      error = caught;
+    }
+    assert.instanceOf(error, AppError, label);
+    assert.deepEqual([(error as AppError).code, (error as AppError).status, (error as AppError).params], ['Bff.InvalidBackendResponse', 502, undefined], label);
+  }
 });
 
 test('a v1, malformed or non-canonical state is refused as a redacted 502', () => {

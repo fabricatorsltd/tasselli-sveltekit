@@ -114,6 +114,12 @@ export interface Elevation<Product> {
 
 const refusals = new Set(['Authentication.StepUpRequired', 'Authentication.ReauthenticationRequired', 'Authentication.InvalidProof', 'Bff.StepUpRequired']);
 
+// Tasselli 0.34's access policy refuses before it redeems a proof or runs the write: a Deny (403) and an unreadable
+// policy (503) leave the proof unspent, so the held proof stays good for the person's next attempt.
+const accessRefusal = (error: unknown): error is AppError =>
+  error instanceof AppError && error.source === 'backend' &&
+  ((error.status === 403 && error.code === 'Authentication.AccessDenied') || (error.status === 503 && error.code === 'Authentication.AccessPolicyUnavailable'));
+
 export function createElevation<Product>(options: ElevationOptions<Product>): Elevation<Product> {
   const { session } = options;
   const strategy = options.strategy ?? elevation();
@@ -186,6 +192,8 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
       result = await session.authenticatedUpstream<Answer>(event, context, path, request);
     } catch (error) {
       if (lapseResent) return settleReplay(error);
+      // The access policy answered before it read the proof: nothing is spent and no window opened, so nothing to settle.
+      if (accessRefusal(error)) throw error;
       // Only an answer that never arrived or a backend 5xx: the proof may be spent and the window open.
       if (!(error instanceof AppError && (error.code === 'Bff.BackendUnavailable' || (error.source === 'backend' && error.status >= 500)))) throw error;
       const state = await session.readState(event, context);
@@ -278,6 +286,10 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
       }
       return response;
     } catch (error) {
+      if (live && accessRefusal(error) && context.stepUp === live) {
+        live.used = false;
+        await checkpoint(event, context);
+      }
       if (!(error instanceof AppError) || !refusals.has(error.code)) throw error;
       // A route that refused an open window (or one just opened) wants a proof per request: the next one goes in the header.
       if (!fresh && error.code !== 'Bff.StepUpRequired' && error.code !== 'Authentication.InvalidProof' && (elevated || (!live && (context.elevatedUntil ?? 0) > now))) {

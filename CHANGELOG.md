@@ -21,10 +21,19 @@ that add a second factor, a step-up or a refusal), and the 0.34 rename and last 
 - `SecurityPanel` takes `renameFactors` and shows when a method was last used, with Tasselli 0.34. A product that turns
   it on serves `/factors/rename` too.
 - `SecurityPanel` isolates a method's name in its sentences, so bidirectional characters in it cannot reorder the text.
+- A failure with `Authentication.AccessDenied`, `Authentication.AccessPolicyUnavailable` (a 503 worth trying again),
+  `Authentication.MfaSetupRequired` or `Authentication.MfaLoginRequired` (sign in again with a second factor) has Kit
+  words in `kit.error.*`, in English and Italian, with Tasselli 0.34.
+- `SecurityPanel` shows "Recognized network: <name>" or "Outside your organization's networks" from the state's
+  `access` member, and nothing when it is absent, with Tasselli 0.34. `accessReasonMessage` of `/ceremony` words the
+  reason a tenant's entry is refused (`kit.access.reason_*`, English and Italian). `CeremonyIdentity` has the member.
 
 ### @tasselli/sveltekit-bff
 
 - `/factors/rename` renames a sign-in method, with Tasselli 0.34.
+- A second-factor step (TOTP, recovery code or passkey) refused with 403 `Authentication.AccessDenied` ends the pending login, as
+  `Authentication.AccountBlocked` does: Tasselli 0.34 spent the continuation, so the next attempt starts at the primary step.
+  A 503 `Authentication.AccessPolicyUnavailable` spent nothing and keeps the pending second factor.
 - `fabricators.tasselli` adds `access`, `actionConfirmation`, `rememberedFactor` and `factorRename`, each
   `>=0.34.0 <0.35.0`.
 - `extraHeaders` cannot set `X-Original-For`: a Tasselli 0.34 access policy reads it as a forwarded address and
@@ -32,6 +41,22 @@ that add a second factor, a step-up or a refusal), and the 0.34 rename and last 
 - `startNodeServer` logs one warning when the first request from a peer that is not the machine itself arrives while
   `ADDRESS_HEADER` is unset: behind a reverse proxy every client then has the proxy's address, which the access
   policy, the rate limits and the honeypot read.
+- The authentication state carries `access: { zone, reason }` with Tasselli 0.34's `AddTasselliAccess`: the host zone
+  the request address is inside, or `null`, and the reason a tenant's entry is refused. It is validated like the other
+  members, a malformed one answers 502 `Bff.InvalidBackendResponse`, and it is absent without the policy.
+  `@tasselli/sveltekit-presentation`'s `AuthIdentity` has the member too.
+- A login that Tasselli's access policy refuses after the proof was spent (403 `Authentication.AccessDenied`, 403
+  `Authentication.MfaSetupRequired`, 401 `Authentication.MfaLoginRequired`) drops the held proof instead of repeating it
+  for 60 seconds: the person signs in again.
+- A step-up proof that the access policy did not read (403 `Authentication.AccessDenied` or 503
+  `Authentication.AccessPolicyUnavailable` at the elevation or the write) stays held and unspent for the next attempt,
+  and the answer reaches the caller as it is instead of settling through a state read.
+
+### Repository
+
+- The contract test runs against Tasselli 0.32.0, 0.33.0 and 0.34.0 in CI (the 0.30.0 and 0.29.1 jobs left with the
+  support for them), and its host registers conditional access (a zone over the test address, the address from the
+  BFF) and action confirmation from 0.34.
 
 ## 0.4.5 (2026-12-11)
 

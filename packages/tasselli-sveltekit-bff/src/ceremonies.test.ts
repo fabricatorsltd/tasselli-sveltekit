@@ -1821,6 +1821,38 @@ test('a repeated second factor refused with InvalidProof ends the spent login; a
   assert.isUndefined(await withContext((context) => context.pending));
 });
 
+test('a second factor the access policy denied after verifying it spends the login; an unavailable policy keeps it', async () => {
+  const { op, state, withContext } = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/identity/login/browser/password': [tasselliSuccessResponse(tasselliLoginSecondFactor({ continuation: 'cont-1', methods: ['totp'] })), tasselliSuccessResponse(tasselliLoginSecondFactor({ continuation: 'cont-2', methods: ['totp'] }))],
+    'POST /auth/identity/login/browser/second-factor/totp': [tasselliErrorResponse('Authentication.AccessPolicyUnavailable', { status: 503 }), tasselliErrorResponse('Authentication.AccessDenied', { status: 403 })],
+  });
+  await op('/login/password', { login: 'a', password: 'p' });
+  const unavailable = await op('/login/second-factor/totp', { code: '111111' });
+  assert.deepEqual([unavailable.status, unavailable.body.code], [503, 'Authentication.AccessPolicyUnavailable']);
+  assert.strictEqual((await state()).status, 'second-factor-required', 'nothing was spent');
+  const denied = await op('/login/second-factor/totp', { code: '222222' });
+  assert.deepEqual([denied.status, denied.body.code], [403, 'Authentication.AccessDenied']);
+  assert.strictEqual((await state()).status, 'anonymous');
+  assert.isUndefined(await withContext((context) => context.pending));
+  assert.strictEqual((await op('/login/second-factor/totp', { code: '222222' })).body.code, 'Bff.FlowExpired', 'the spent continuation is never sent again');
+});
+
+test('a passkey assertion the access policy denied spends the login', async () => {
+  const { op, state, withContext } = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/identity/login/browser/password': [tasselliSuccessResponse(tasselliLoginSecondFactor({ continuation: 'cont-1', methods: ['passkey'] }))],
+    'POST /auth/identity/login/browser/second-factor/passkey': [tasselliSuccessResponse({ challengeId: 'ch-2', publicKey: { challenge: 'z' }, expiresAt: in5() })],
+    'POST /auth/identity/login/browser/second-factor/passkey/complete': [tasselliErrorResponse('Authentication.AccessDenied', { status: 403 })],
+  });
+  await op('/login/password', { login: 'a', password: 'p' });
+  await op('/login/second-factor/passkey');
+  const denied = await op('/login/second-factor/passkey/complete', { credential: { id: 'c' } });
+  assert.deepEqual([denied.status, denied.body.code], [403, 'Authentication.AccessDenied']);
+  assert.strictEqual((await state()).status, 'anonymous');
+  assert.isUndefined(await withContext((context) => context.pending));
+});
+
 const secondFactorLogin = (continuation: string, methods: string[]) => tasselliSuccessResponse(tasselliLoginSecondFactor({ continuation, methods }));
 
 test('an edited code after a lost answer goes out under the held backend id, so the backend replays the first outcome', async () => {

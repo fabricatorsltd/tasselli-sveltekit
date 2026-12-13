@@ -14,6 +14,8 @@ export interface CeremonyIdentity {
   loginMethods: readonly string[];
   stepUp: { assurance: string; methods: readonly string[] };
   reauthentication: { password: boolean; providers: readonly string[] };
+  /** What the access policy says about this request (Tasselli 0.34); absent without it. */
+  access?: { zone: { id: string; displayName: string } | null; reason: string | null };
 }
 
 /** The BFF state (`<apiBase>/state`). The presentation client's `AuthState` satisfies it. */
@@ -41,6 +43,23 @@ export function reauthenticationRefusal(state: CeremonyAuthState | undefined): {
   const outcome = state?.oidc;
   if (outcome?.purpose !== 'reauthenticate' || outcome.outcome !== 'rejected') return undefined;
   return { code: outcome.code ?? 'Authentication.ReauthenticationRejected' };
+}
+
+const accessReasonMessages: Readonly<Record<string, KitMessageKey>> = {
+  outsideZone: 'kit.access.reason_outside_zone',
+  unknownAddress: 'kit.access.reason_unknown_address',
+  rule: 'kit.access.reason_rule',
+  country: 'kit.access.reason_country',
+};
+
+/**
+ * The Kit's words for why the access policy refuses the session's entry to a tenant: the `access.reason` of
+ * `/state?tenantId=` (Tasselli 0.34). Undefined for no reason and for one this Kit does not know, so a product can show
+ * its own text or none.
+ */
+export function accessReasonMessage(ui: Pick<UiContext, 't'>, reason: string | null | undefined): string | undefined {
+  const key = reason != null && Object.hasOwn(accessReasonMessages, reason) ? accessReasonMessages[reason] : undefined;
+  return key ? ui.t(key) : undefined;
 }
 
 export interface CeremonyAnswer<V = unknown> {
@@ -75,6 +94,10 @@ const codeMessages: Readonly<Record<string, KitMessageKey>> = {
   'Authentication.FactorAlreadyExists': 'kit.error.factor_exists',
   'Authentication.PasswordPolicy': 'kit.error.password_policy',
   'Authentication.PasswordWriteRefused': 'kit.error.password_write_refused',
+  'Authentication.AccessDenied': 'kit.error.access_denied',
+  'Authentication.AccessPolicyUnavailable': 'kit.error.access_unavailable',
+  'Authentication.MfaSetupRequired': 'kit.error.mfa_setup_required',
+  'Authentication.MfaLoginRequired': 'kit.error.mfa_login_required',
   'Bff.PasswordTooLong': 'kit.error.password_too_long',
   'Bff.FlowExpired': 'kit.error.flow_expired',
   'Bff.ChallengeExpired': 'kit.error.flow_expired',

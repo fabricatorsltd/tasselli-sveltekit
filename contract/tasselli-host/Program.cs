@@ -4,7 +4,9 @@
 // password reset for a second seeded person, a third seeded person for the session-scoped cancel, a fourth for
 // second-factor logins, a fifth for passkey sign-ins, the honeypot middleware for the hits the BFF forwards, from 0.30
 // the email confirmation and runtime external login stand-ins and, from 0.32, the realtime test hub and the
-// notification inbox, hub and unsubscribe route and, from 0.33, Tasselli's provider reauthentication for a provider-only person. Every mail is synthetic and kept in memory. It listens on plain HTTP
+// notification inbox, hub and unsubscribe route, from 0.33, Tasselli's provider reauthentication for a provider-only
+// person and, from 0.34, conditional access with a zone over the test address and the action confirmation
+// registration. Every mail is synthetic and kept in memory. It listens on plain HTTP
 // on the loopback address and stands in for a TLS-terminating proxy itself, because Tasselli's browser routes require
 // HTTPS. Never deploy it: the clock route moves its time for everyone.
 using System.Collections.Immutable;
@@ -162,6 +164,12 @@ ContractProviderReauthentication.AddServices(services, provider);
 #if TASSELLI_RUNTIME_LOGIN
 ContractRuntimeLogin.AddServices(services, publicOrigin, idp);
 #endif
+#if TASSELLI_ACCESS
+ContractAccess.AddServices(services, bffSecret);
+#endif
+#if TASSELLI_ACTION_CONFIRMATION
+ContractActionConfirmation.AddServices(services);
+#endif
 var bridgeFlows = new ContractBridge(subject, signUps);
 services.AddSingleton(bridgeFlows);
 // The honeypot middleware's signals, kept in memory instead of the alert pipeline, so the test reads what the host
@@ -299,6 +307,10 @@ app.UseTasselliHoneypots(options =>
     options.TrustedClientAddress = true;
     options.Paths = ["/.env", "/wp-admin*"];
 });
+#if TASSELLI_ACCESS
+// The gate stands after the secret check above and the address middleware, which it reuses, and before routing.
+app.UseTasselliAccessGate();
+#endif
 app.UseRouting();
 app.UseCors();
 app.UseAuthentication();
@@ -306,6 +318,9 @@ app.UseAuthentication();
 app.UseTasselliExternalLoginCallbacks();
 #endif
 app.UseAuthorization();
+#if TASSELLI_ACTION_CONFIRMATION
+app.UseTasselliActionConfirmation();
+#endif
 #if TASSELLI_NOTIFICATIONS
 ContractNotifications.Use(app);
 #endif
@@ -340,11 +355,22 @@ ContractNotifications.MapUnsubscribe(app, new Dictionary<string, AuthenticationS
 // Test control: moves this host's clock forward, so an access token lapses or a sign-in grows old without waiting.
 app.MapPost(
     "/contract/test/clock",
+#if TASSELLI_ACCESS
+    async (ClockShift shift, ShiftedClock shifted, IServiceProvider services) =>
+    {
+        shifted.Advance(TimeSpan.FromSeconds(shift.AdvanceSeconds));
+        // The block list is stamped with this clock and goes stale after five minutes of it, while its refresh timer
+        // runs in real time: read it again at once, so a shift never leaves the policy unreadable.
+        await ContractAccess.RefreshAsync(services, shifted);
+        return Results.Ok(new { now = shifted.GetUtcNow() });
+    }
+#else
     (ClockShift shift, ShiftedClock shifted) =>
     {
         shifted.Advance(TimeSpan.FromSeconds(shift.AdvanceSeconds));
         return Results.Ok(new { now = shifted.GetUtcNow() });
     }
+#endif
 );
 
 // Test control: the honeypot signals the host recorded, with their source partition.
@@ -890,6 +916,15 @@ internal sealed class ContractContext(DbContextOptions<ContractContext> options)
         modelBuilder.ApplyConfiguration(new OneTimeIntentConfiguration());
 #if TASSELLI_NOTIFICATIONS
         modelBuilder.ApplyTasselliNotifications();
+#endif
+#if TASSELLI_ACCESS
+        modelBuilder.ApplyConfiguration(new NetworkZoneConfiguration());
+        modelBuilder.ApplyConfiguration(new AccessRuleConfiguration());
+        modelBuilder.ApplyConfiguration(new AuthenticationAuditAccessConfiguration());
+#endif
+#if TASSELLI_ACTION_CONFIRMATION
+        modelBuilder.ApplyConfiguration(new ActionConfirmationConfiguration());
+        modelBuilder.ApplyConfiguration(new AuthenticationAuditActionConfiguration());
 #endif
     }
 }

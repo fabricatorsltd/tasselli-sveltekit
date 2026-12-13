@@ -50,6 +50,20 @@
   <ItemGroup Condition="'$(TasselliProviderReauthentication)' != 'true'">
     <Compile Remove="ProviderReauthentication.cs" />
   </ItemGroup>
+  <!-- Conditional access (AddTasselliAccess) exists from 0.34; older builds leave it out. -->
+  <PropertyGroup Condition="'$(TasselliAccess)' == 'true'">
+    <DefineConstants>$(DefineConstants);TASSELLI_ACCESS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TasselliAccess)' != 'true'">
+    <Compile Remove="Access.cs" />
+  </ItemGroup>
+  <!-- Action confirmation (AddTasselliActionConfirmation) exists from 0.34; older builds leave it out. -->
+  <PropertyGroup Condition="'$(TasselliActionConfirmation)' == 'true'">
+    <DefineConstants>$(DefineConstants);TASSELLI_ACTION_CONFIRMATION</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TasselliActionConfirmation)' != 'true'">
+    <Compile Remove="ActionConfirmation.cs" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Tasselli.Authentication.AspNetCore" Version="$(TasselliVersion)" />
     <PackageReference Include="Tasselli.Authentication.EntityFrameworkCore" Version="$(TasselliVersion)" />
