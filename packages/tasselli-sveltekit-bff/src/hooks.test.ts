@@ -396,6 +396,32 @@ test('with Paraglide, a public route hands the middleware no cookie or language,
   assert.strictEqual(answer.headers.get('vary'), 'Cookie, Accept-Language');
 });
 
+test('with Paraglide, the route gets the signal of the original request, whether the copy keeps or changes the URL', async () => {
+  const routes = defineRoutes({ public: ['/', { id: 'pricing', path: '/pricing', slug: { en: 'pricing', de: 'preise' } }], localized: { locales: ['en', 'de'] } });
+  // Paraglide copies the request with `new Request(request.clone())`, a signal that follows the original only weakly.
+  const copying = (url?: string) => async (request: Request, resolve: (args: { request: Request; locale: string }) => Promise<Response>) =>
+    resolve({ request: url ? new Request(new URL(url, request.url), request.clone()) : new Request(request.clone()), locale: 'en' });
+  const cases: [string, string, string | undefined][] = [
+    ['https://app.example/account', '/account', undefined],
+    ['https://app.example/de/account', '/account', '/account'],
+    ['https://app.example/en/pricing', '/pricing', undefined],
+    ['https://app.example/en/pricing', '/pricing', '/pricing'],
+  ];
+  for (const [url, routeId, rewrite] of cases) {
+    const controller = new AbortController();
+    const base = requestEvent({ url, routeId, cookies: { PARAGLIDE_LOCALE: 'de' } });
+    const event = { ...base, request: new Request(base.request, { signal: controller.signal }) };
+    let seen: Request | undefined;
+    await createHandle({ config, routes, paraglide: { middleware: copying(rewrite) } })({ event, resolve: async (inner) => ((seen = inner.request), new Response('x')) });
+    assert.notStrictEqual(seen, event.request, `${url}: the route gets the copy`);
+    assert.strictEqual(seen!.signal, event.request.signal, `${url}: the signal is the original's`);
+    if (rewrite) assert.strictEqual(new URL(seen!.url).pathname, rewrite);
+    if (routeId === '/pricing') assert.isNull(seen!.headers.get('cookie'), `${url}: a public route still sees no cookie`);
+    controller.abort();
+    assert.isTrue(seen!.signal.aborted, `${url}: a disconnect aborts the route's signal`);
+  }
+});
+
 test('a public response with a CSP nonce is never shared-cacheable, and the downgrade is logged', async () => {
   const routes = defineRoutes({ public: ['/'] });
   const original = console.error;

@@ -99,6 +99,9 @@ confirmation (RFC 0001): a product write the host guards is confirmed by the per
 - A held step-up proof stays unspent when the verification refuses a phrase (`ActionPhraseMismatch`), a cooldown, a
   challenge that is gone or a bad input, which Tasselli answers before it reads the proof.
 - `StepUpWriteOptions` takes `unspentOn` and `onError`; the context has `actionChallenges`, dropped with the person.
+- With the Paraglide middleware, `event.request.signal` in a route aborts again when the client disconnects: the copy
+  of the request the middleware passes on followed the original signal through a weak reference only, and after a
+  garbage collection it stopped aborting. The route now gets the original request's signal on that copy.
 
 ### @tasselli/sveltekit-presentation
 

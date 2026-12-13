@@ -155,6 +155,15 @@ function withoutVisitorHeaders(request: Request): Request {
   return new Request(request, { headers });
 }
 
+/**
+ * The request the locale middleware hands the route, with the signal of the original: a copy follows it through a weak
+ * reference only, so after a garbage collection it no longer aborts when the client disconnects.
+ */
+function withSignal(request: Request, signal: AbortSignal): Request {
+  if (request.signal !== signal) Object.defineProperty(request, 'signal', { value: signal, configurable: true });
+  return request;
+}
+
 function addVary(headers: Headers, fields: readonly string[]): void {
   const vary = new Set((headers.get('Vary') ?? '').split(',').map((field) => field.trim()).filter(Boolean));
   for (const field of fields) vary.add(field);
@@ -312,7 +321,7 @@ export function createHandle(options: HandleOptions): Handle {
       }
       let markup: PageMarkup | undefined;
       const current = () => locals.presentation ?? presentation;
-      const response = await resolve(request === event.request ? event : { ...event, request }, {
+      const response = await resolve(request === event.request ? event : { ...event, request: withSignal(request, event.request.signal) }, {
         transformPageChunk: ({ html }) => {
           markup ??= options.pageMarkup?.(isPublic ? publicView(event, presentation) : event, { visibility: policy.visibility }) ?? {};
           return html
