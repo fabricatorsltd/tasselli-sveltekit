@@ -5,7 +5,7 @@
 `AccessibilityPanel`. They carry no product concept, no brand and no copy of their own, as the [primitives](ui.md)
 do: the theme is the same `--kit-*` table, the text is the reserved `kit` catalog namespace, and icons and error
 messages come from the product's `UiProvider`. They are written against the presentation client of
-`@tasselli/sveltekit-presentation/client` and Tasselli 0.29.0.
+`@tasselli/sveltekit-presentation/client` and Tasselli 0.32.0 to 0.34.x ([the ranges](runtimes.md)).
 
 ## Give the components a client
 
@@ -138,6 +138,15 @@ password reset, as one component that moves between its own screens.
   {#snippet header()}<Logo />{/snippet}
   {#snippet footer()}<p>No account? <a href="/sign-up">Create one</a></p>{/snippet}
 </AuthFlow>
+```
+
+`data.auth` is the BFF's own state answer, the shape `client.state()` reads (`status`, `csrf`, `binding`, `flow` and the
+rest). The Kit exports no server helper for it: a root load reads it with SvelteKit's `fetch`, which runs the `getState`
+route in the same process with the browser's cookies and passes on the cookies the route sets.
+
+```ts
+// src/routes/+layout.server.ts
+export const load = async ({ fetch }) => ({ auth: await (await fetch('/api/state')).json() });
 ```
 
 The screens (`mode`, bindable) and what each calls:
@@ -632,8 +641,10 @@ the `/api` calls: that is where a stacked step-up dialog and a sign-in are prove
   JavaScript off (the `<noscript>` line, no control, no request) and on (the token taken before the router starts,
   never in `page.url`). That fixture runs on plain HTTP, which is not a secure context, so its confirmation POST is
   proven in `fixtures/ui-site` instead.
-- No step-up by recovery code or by provider, no login-provider link or unlink, no password change screen, no session list:
-  the Kit's BFF has no route (or no read) for them. The screens do not offer what the BFF cannot do.
+- No step-up by recovery code and no login-provider link or unlink: the Kit's BFF has no route for them. No password
+  change screen either, although the BFF serves `/password/change`. The screens do not offer what the BFF cannot do.
+  A step-up by provider (`StepUpDialog` with `reauthenticationProviders`) and the session list (`SecurityPanel`) are
+  offered.
 - `AuthFlow` does not offer "keep me signed in" (`persistent` of `/login/password`) and has no registration screen:
   both are product decisions.
 - The first consumer's `MfaGate`, member security section and every role, workspace or company panel are product code

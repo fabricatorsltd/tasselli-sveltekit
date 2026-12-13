@@ -2,9 +2,9 @@
 
 `@tasselli/sveltekit-bff/session` binds the browser to the backend, keeps its session, refreshes it,
 signs people in and out and reads the authentication state. `/csrf` proves writes, `/elevation` handles step-up.
-Each concern is a strategy; 0.1 ships the Tasselli strategies, written against Tasselli 0.29.0 (the first release
-with the Tasselli header and cookie names). All three subpaths are runtime-neutral; the Tasselli session strategy
-keeps cookies in the sealed context, so it needs a context store.
+Each concern is a strategy; the Kit ships the Tasselli strategies, for Tasselli 0.32.0 to 0.34.x
+([the ranges](runtimes.md)). All three subpaths are runtime-neutral; the Tasselli session strategy keeps cookies in
+the sealed context, so it needs a context store.
 
 ## Create the session
 

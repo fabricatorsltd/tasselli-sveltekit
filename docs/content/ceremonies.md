@@ -4,8 +4,8 @@
 browser calls: password, second-factor, passkey, email-link and OIDC login, password reset and change, step-up,
 factor enrollment and removal, recovery codes and the session functions. Each operation admits the browser write,
 keeps a receipt of it, adds what only the BFF holds (backend request ids, the login continuation, challenge ids,
-step-up proofs) and answers `{ state, value }`. Written against Tasselli 0.29.0. Workers-safe, but it needs a
-context store, as [`/session`](session.md) does.
+step-up proofs) and answers `{ state, value }`. Written for Tasselli 0.32.0 to 0.34.x ([the ranges](runtimes.md)).
+Workers-safe, but it needs a context store, as [`/session`](session.md) does.
 
 ## Compose the BFF: `createBff`
 
@@ -200,7 +200,7 @@ The Kit's own components and presentation client read the default shape, so an o
 | `/login/password` | POST `login/browser/password` | `login`, `password`, `persistent?`, `context?`, `loginInformation?` | login step; presents the device's remembered factor (Tasselli 0.34) |
 | `/login/second-factor/totp`, `/recovery` | POST `login/browser/second-factor/{totp,recovery}` | `code`, `loginInformation?`; the TOTP step also `rememberFactor?` | adds the continuation; a ticked `rememberFactor` goes to the host only when the login offered it |
 | `/login/second-factor/passkey` | POST `login/browser/second-factor/passkey` | none | start; value `{ publicKey, expiresAt }` |
-| `/login/second-factor/passkey/complete` | POST `.../passkey/complete` | `credential`, `loginInformation?` | single-use challenge |
+| `/login/second-factor/passkey/complete` | POST `.../passkey/complete` | `credential`, `loginInformation?`, `rememberFactor?` | single-use challenge; a ticked `rememberFactor` goes to the host only when the login offered it |
 | `/login/passkey` | POST `passkey-login/browser/begin` | none | start; value `{ publicKey, expiresAt }` |
 | `/login/passkey/complete` | POST `passkey-login/browser/complete` | `credential`, `loginInformation?` | never resent (Tasselli answers 400 `InvalidProof` to a repeat) |
 | `/login/email-link` | POST `login/browser/email-link` | `login` | |

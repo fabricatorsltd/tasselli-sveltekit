@@ -160,6 +160,11 @@ confirmation (RFC 0001): a product write the host guards is confirmed by the per
 - The examples import a product's own modules as `#lib/...` with the file's extension, through the `imports` of its
   `package.json`, since SvelteKit 3 removed `$lib`, and the link token capture uses `resolve` of `$app/paths`, which no
   longer exports `base`.
+- The sign-in screens page shows how a root load reads the state for `initialState` (SvelteKit's `fetch` of
+  `<apiBase>/state`); the second-factor passkey completion lists `rememberFactor`; the known limits no longer deny the
+  step-up by provider and the session list; the session, ceremonies and screens pages name the Tasselli range the Kit
+  speaks instead of 0.29.0; the `/confirm` subpath lists every export; and a confirmable dialog stops at the third fresh
+  challenge in a row, not the second.
 
 ## 0.4.5 (2026-12-11)
 

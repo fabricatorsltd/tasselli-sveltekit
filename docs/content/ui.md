@@ -337,7 +337,7 @@ says it can challenge. The table entry is a `confirm` entry; see [the ceremonies
 | The challenge arrives | The dialog shows only the host's data: the resource's display name (`kit.confirm.action_target`, or `_more` for a batch), the phrase field (`Type {phrase} to confirm`, replacing any `typed` prop, and `phraseMatches` keeps Confirm inert until it matches) and the reason after a fresh challenge. A challenge with no phrase needs one press of Confirm. |
 | Confirm | `verify` runs with `{ originalRequestId, phrase }`. When the host's assurance is not met the BFF answers `Bff.StepUpRequired` and the step-up handler runs, limited to the `methods` the challenge names (`primary` for a password or a provider, `totp`, `passkey`). |
 | After the verification | `action({ confirmable: true })` runs again. The page repeats the same operation, so the client reuses the request id and the BFF sends the held ticket once. The dialog closes and calls `onDone(value)`. |
-| A fresh challenge | The write changed, the authentication is too old or the ticket lapsed: the dialog shows the new challenge with `kit.confirm.action_notice_changed`, `_stale` or `_expired`. After two in a row the BFF answers 409 `Bff.ConfirmationLoop`, and the dialog stops with `kit.error.confirmation_loop`. |
+| A fresh challenge | The write changed, the authentication is too old or the ticket lapsed: the dialog shows the new challenge with `kit.confirm.action_notice_changed`, `_stale` or `_expired`. The third in a row on a resume answers 409 `Bff.ConfirmationLoop`, and the dialog stops with `kit.error.confirmation_loop`. |
 | The host already did it | `Bff.ActionAlreadyCompleted` is a success: the dialog closes and calls `onDone()` with no value, so the page refreshes its data. |
 | A mistyped phrase | `kit.error.phrase_mismatch_left` with the attempts left; the field keeps what was typed. |
 | A challenge that ended | `Authentication.ActionChallengeExpired` (or `Bff.ChallengeExpired`): the dialog asks the action for a fresh challenge once and says so. |
@@ -500,7 +500,7 @@ Types are exported from each component's module:
 | `/messages/it` | Workers-safe | `kitMessagesIt` |
 | `/messages/it.json` | file | the Italian `kit` catalog |
 | `/toast` | Workers-safe | `createToaster`, `PausableTimer`, `defaultToastDuration` |
-| `/confirm` | Workers-safe | `activation`, `isSkipKey`, `phraseMatches`, `runAction`, `isStepUpRequired` |
+| `/confirm` | Workers-safe | `activation`, `isSkipKey`, `phraseMatches`, `runAction`, `isStepUpRequired`, `stepUpRequiredCode`, `sendConfirmable`, `challengeOf`, `confirmsActions`, `stepUpFor`, `isAlreadyCompleted`, `challengeNoticeKeys`, `actionConfirmationVerifyPath` |
 | `/focus` | Workers-safe | `tabbables`, `wrapTab`, `restoreFocus` |
 | `/ceremony` | Workers-safe | `CeremonyClient`, `CeremonyAuthState`, `ceremonyErrorMessage`, `isExpiredFlow`, `accessReasonMessage`, `sessionEndMessage`; see [the ceremony screens](ceremonies-ui.md) |
 | `/passkeys` | Workers-safe | `supportsPasskeys`, `supportsPasskeyAutofill`, `getPasskey`, `createPasskey`, the option and credential codecs, `passkeyFailureKey`, `runPasskeyCeremony`, `passkeyTimeoutMs`, `isActivationFailure`, `createPasskeyEnrollment`; see [passkey ceremonies](#passkey-ceremonies) |
