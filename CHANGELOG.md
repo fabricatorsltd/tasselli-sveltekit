@@ -155,6 +155,12 @@ confirmation (RFC 0001): a product write the host guards is confirmed by the per
   ticket with a stale authentication, the guard and a resume from the held body. `CONTRACT_ACCESS=off` runs a 0.34
   host without those features and the remembered factor, and CI does so too.
 
+### Documentation
+
+- The examples import a product's own modules as `#lib/...` with the file's extension, through the `imports` of its
+  `package.json`, since SvelteKit 3 removed `$lib`, and the link token capture uses `resolve` of `$app/paths`, which no
+  longer exports `base`.
+
 ## 0.4.5 (2026-12-11)
 
 ### @tasselli/sveltekit-ui

@@ -136,7 +136,7 @@ export const bff = createBff({
 ```ts
 // src/routes/api/email-confirmation/complete/+server.ts
 import { emailConfirmationOperation } from '@tasselli/sveltekit-bff/ceremonies';
-import { bff } from '$lib/server/bff';
+import { bff } from '#lib/server/bff.ts';
 
 export const POST = bff.operation(emailConfirmationOperation);
 ```
@@ -148,11 +148,11 @@ no backend. For a token of another shape, pass its pattern instead (`base64UrlTo
 
 ```ts
 // src/hooks.client.ts
-import { base } from '$app/paths';
+import { resolve } from '$app/paths';
 import { captureLinkToken } from '@tasselli/sveltekit-ui/link';
 
 // SvelteKit awaits init before the router reads the address: page.url never holds the token.
-export const init = () => captureLinkToken({ paths: [`${base}/confirm-email`] });
+export const init = () => captureLinkToken({ paths: [resolve('/confirm-email')] });
 ```
 
 A string in `paths` is the full path name as the browser shows it, `paths.base` included; a trailing slash on either

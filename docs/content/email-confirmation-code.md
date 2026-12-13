@@ -105,7 +105,7 @@ export const emailForms = emailConfirmationForm(bff);
 ```ts
 // src/routes/api/email-confirmation/request/+server.ts (and resend, code, link the same way)
 import { emailConfirmationCodeOperations } from '@tasselli/sveltekit-bff/ceremonies';
-import { bff } from '$lib/server/bff';
+import { bff } from '#lib/server/bff.ts';
 
 export const POST = bff.operation(emailConfirmationCodeOperations.request);
 ```
@@ -142,7 +142,7 @@ export const POST = bff.operation(emailConfirmationCodeOperations.request);
 
 ```ts
 // src/routes/settings/email/+page.server.ts
-import { emailForms } from '$lib/server/bff';
+import { emailForms } from '#lib/server/bff.ts';
 
 export const load = async (event) => ({ email: await emailForms.load(event) });
 export const actions = emailForms.actions; // request and code

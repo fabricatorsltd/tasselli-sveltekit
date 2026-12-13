@@ -28,6 +28,14 @@ Requirements: Node 22.17 or later, `svelte` 5.57.3 or later, `@sveltejs/kit` 3.2
 only and import by subpath; the one root entry point is `createBff` of `@tasselli/sveltekit-bff`,
 which composes the session and the ceremonies ([ceremonies](ceremonies.md)).
 
+SvelteKit 3 removed the `$lib` alias, and `$app/paths` no longer exports `base` (use `resolve`). The examples import the
+product's own modules either by a relative path or as `#lib/...` with the file's extension, through the subpath imports
+of the product's `package.json`:
+
+```json
+{ "imports": { "#lib/*": "./src/lib/*" } }
+```
+
 ## Wire the server hook (Node)
 
 ```ts

@@ -165,7 +165,7 @@ export const load = (event) => ({ seo: seo(routes, event, { origin: config(event
 ```svelte
 <script>
   import Seo from '@tasselli/sveltekit-seo/Seo.svelte';
-  import * as m from '$lib/paraglide/messages.js';
+  import * as m from '#lib/paraglide/messages.js';
 </script>
 
 <Seo

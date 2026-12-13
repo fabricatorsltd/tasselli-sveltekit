@@ -25,10 +25,10 @@ as Svelte source in `dist`, so a product's Vite compiles them.
   import Toast from '@tasselli/sveltekit-ui/Toast.svelte';
   import { createToaster } from '@tasselli/sveltekit-ui/toast';
   import { afterNavigate } from '$app/navigation';
-  import { m } from '$lib/paraglide/messages.js';
-  import { productIcons } from '$lib/icons';
-  import { messageForError } from '$lib/errors';
-  import { stepUp } from '$lib/step-up';
+  import { m } from '#lib/paraglide/messages.js';
+  import { productIcons } from '#lib/icons.ts';
+  import { messageForError } from '#lib/errors.ts';
+  import { stepUp } from '#lib/step-up.ts';
 
   let { children } = $props();
   const toaster = createToaster(); // one per application instance, never at module scope
