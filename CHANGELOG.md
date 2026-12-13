@@ -46,6 +46,9 @@ confirmation (RFC 0001): a product write the host guards is confirmed by the per
   `resume`, `resumeKey` and `verify` carry a provider verification across the page leaving; see
   [the dialog](docs/content/ui.md#confirm-through-the-host). `Bff.ActionAlreadyCompleted` closes it as a success with
   no value.
+- `ConfirmDialog` takes `client`, used before the provider's for the confirmable flow, as the ceremony components take
+  it. With `confirmable` and no client at all the dialog shows a failure, calls `onError` with a `TypeError` and runs
+  nothing, where it used to fall back to the classic flow without a word.
 - A `StepUpRequest` can name the `methods` it accepts (`primary`, `totp`, `passkey`), and `StepUpDialog` offers only
   those, opening even when the BFF holds a proof. `takeProviderReturn` and `hasProviderReturn` take an `accepts` filter,
   so an asker takes back only its own return marker.

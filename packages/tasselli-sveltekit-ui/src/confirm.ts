@@ -1,6 +1,6 @@
 import type { Snippet } from 'svelte';
 import { isStepUpRequired, type StepUpHandler } from './context.js';
-import type { ActionChallenge, CeremonyAuthState } from './ceremony.js';
+import type { ActionChallenge, CeremonyAuthState, CeremonyClient } from './ceremony.js';
 import type { KitMessageKey } from './messages.js';
 
 export { isStepUpRequired, stepUpRequiredCode } from './context.js';
@@ -99,6 +99,13 @@ export interface ConfirmDialogBase {
   resumeKey?: string;
   /** The BFF operation that verifies a challenge. Default `/action-confirmations/verify`. */
   verify?: string;
+  /**
+   * The BFF client of the confirmable flow (the capability read, the verification, the resume). Default: the provider's
+   * `client`. With `confirmable` and no client at all the dialog shows a failure, calls `onError` with a `TypeError` and
+   * runs nothing, as `StepUpDialog` does without a client: it does not fall back to the classic flow, which would hide that
+   * the host's challenge is never used.
+   */
+  client?: CeremonyClient;
 }
 
 /**

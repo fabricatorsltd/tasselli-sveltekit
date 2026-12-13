@@ -272,6 +272,7 @@ Wraps the trigger and the action it confirms. A plain press opens a dialog with 
 | `confirmable` | `false` | Tasselli 0.34 action confirmation: opening the dialog runs `action` and shows the host's challenge; see [Confirm through the host](#confirm-through-the-host). |
 | `resume`, `resumeKey` | none | With `confirmable`: the BFF operation that sends the held write again (`<operation>/resume`), and what tells the dialogs of one operation on a page apart (a row id). |
 | `verify` | `/action-confirmations/verify` | With `confirmable`: the BFF operation that verifies a challenge. |
+| `client` | the provider's | With `confirmable`: the BFF client that reads the capability, verifies and resumes, as the ceremony components take it. With no client at all the dialog shows a failure, calls `onError` with a `TypeError` and runs nothing, as `StepUpDialog` does: it does not fall back to the classic flow, which would hide that the host's challenge is never used. |
 | `onDone(value)`, `onError(error)` | none | `onError` takes a failure that is not a step-up refusal; without it the dialog shows the message. |
 | `hint` | catalog `kit.confirm.shift_skip` | The hint under the trigger with `shiftSkip`. |
 | `open` | `false` | Bindable, to open it from elsewhere (a menu item). |
@@ -332,7 +333,7 @@ says it can challenge. The table entry is a `confirm` entry; see [the ceremonies
 
 | Step | What happens |
 | --- | --- |
-| The dialog opens | The state is read. If `identity.features.actionConfirmation` is not true (an older host, or one without the guard), the dialog is the classic one: a confirmation, then `action()` with no argument, and `typed` applies. Otherwise `action({ confirmable: true })` runs at once. There is no generic "Are you sure?" step: a write without a ticket has no effect, and a script that sends it gets the challenge and nothing is deleted. |
+| The dialog opens | The state is read through `client` (else the provider's; with neither the dialog fails, see the `client` prop). If `identity.features.actionConfirmation` is not true (an older host, or one without the guard), the dialog is the classic one: a confirmation, then `action()` with no argument, and `typed` applies. Otherwise `action({ confirmable: true })` runs at once. There is no generic "Are you sure?" step: a write without a ticket has no effect, and a script that sends it gets the challenge and nothing is deleted. |
 | The challenge arrives | The dialog shows only the host's data: the resource's display name (`kit.confirm.action_target`, or `_more` for a batch), the phrase field (`Type {phrase} to confirm`, replacing any `typed` prop, and `phraseMatches` keeps Confirm inert until it matches) and the reason after a fresh challenge. A challenge with no phrase needs one press of Confirm. |
 | Confirm | `verify` runs with `{ originalRequestId, phrase }`. When the host's assurance is not met the BFF answers `Bff.StepUpRequired` and the step-up handler runs, limited to the `methods` the challenge names (`primary` for a password or a provider, `totp`, `passkey`). |
 | After the verification | `action({ confirmable: true })` runs again. The page repeats the same operation, so the client reuses the request id and the BFF sends the held ticket once. The dialog closes and calls `onDone(value)`. |

@@ -46,9 +46,12 @@
     resume,
     resumeKey,
     verify = actionConfirmationVerifyPath,
+    client,
   }: ConfirmDialogProps = $props();
 
   const ui = getUiContext();
+  // The confirmable flow's client: the prop, else the provider's, as the ceremony components take it.
+  const api = $derived(client ?? ui.client);
   const id = $props.id();
   let pending = $state(false);
   let failure = $state<{ error: unknown } | undefined>();
@@ -156,7 +159,7 @@
     target?.focus();
   }
 
-  const call = () => (resumedFrom !== undefined && resume !== undefined ? ui.client!.operation(resume, { originalRequestId: resumedFrom }) : action({ confirmable: true }));
+  const call = () => (resumedFrom !== undefined && resume !== undefined ? api!.operation(resume, { originalRequestId: resumedFrom }) : action({ confirmable: true }));
 
   // Opened in confirmable mode: the capability is read from the checked state, then the action runs for its challenge.
   async function ask(reason?: string) {
@@ -165,10 +168,16 @@
     challenge = undefined;
     notice = '';
     mode = 'asking';
+    // Without a client the host's capability cannot be read, and a quiet classic dialog would hide that the host's
+    // challenge is never used: the dialog fails as a ceremony component without a client does, and nothing is sent.
+    if (!api) {
+      settle({ status: 'failed', error: new TypeError('ConfirmDialog with confirmable needs a client: pass `client` or give the UiProvider one.') });
+      return;
+    }
     if (resumedFrom === undefined) {
       let can = false;
       try {
-        can = confirmsActions(await ui.client?.state());
+        can = confirmsActions(await api.state());
       } catch (error) {
         if (destroyed) return;
         pending = false;
@@ -191,12 +200,12 @@
   // assurance), then send the write again for its ticket.
   async function confirmChallenge() {
     const current = challenge;
-    if (pending || !current || !ui.client) return;
+    if (pending || !current || !api) return;
     pending = true;
     failure = undefined;
     const handler: StepUpHandler | undefined = stepUp ?? ui.stepUp;
     const wrapped = handler && ((request: Parameters<StepUpHandler>[0]) => handler({ ...request, ...stepUpFor(current, resume === undefined ? undefined : { operation: resume, key: resumeKey }) }));
-    const client = ui.client;
+    const client = api;
     const verified = await runAction(() => client.operation(verify, { originalRequestId: current.originalRequestId, ...(current.phrase ? { phrase } : {}) }), { isStepUp, stepUp: wrapped });
     if (destroyed) return;
     if (verified.status === 'failed') {
@@ -246,7 +255,7 @@
   });
 
   async function returned() {
-    const client = ui.client;
+    const client = api;
     if (!confirmable || resume === undefined || !client) return;
     const mine = (back: Readonly<Record<string, string>>) => back.kind === 'action' && back.operation === resume && back.key === resumeKey;
     if (!hasProviderReturn('resume', mine)) return;

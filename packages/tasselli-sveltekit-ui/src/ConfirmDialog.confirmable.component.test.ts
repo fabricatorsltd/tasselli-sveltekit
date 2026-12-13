@@ -308,12 +308,11 @@ describe('ConfirmDialog confirmable: without the capability', () => {
   for (const [label, client] of [
     ['an older host: no features member', fakeClient({}, authenticated())],
     ['a host without the guard: the flag off', fakeClient({}, authenticated({ features: { actionConfirmation: false } }))],
-    ['no client at all', undefined],
   ] as const) {
     it(`keeps the classic flow on ${label}: a confirmation first, then the action with no argument`, async () => {
       const action = answers('done');
       const onDone = vi.fn();
-      const { user, trigger } = mount({ action, onDone, typed: { phrase: 'Acme' } }, client ? { client } : {});
+      const { user, trigger } = mount({ action, onDone, typed: { phrase: 'Acme' } }, { client });
       await user.click(trigger);
       const field = await within(dialogOf()).findByLabelText('Type Acme to confirm');
       expect(action).not.toHaveBeenCalled();
@@ -324,6 +323,32 @@ describe('ConfirmDialog confirmable: without the capability', () => {
       expect(action).toHaveBeenCalledWith();
     });
   }
+
+  it('fails without any client instead of falling back to the classic flow, and runs nothing', async () => {
+    const onError = vi.fn();
+    const { user, trigger, action } = mount({ action: answers('done'), onError, typed: { phrase: 'Acme' } });
+    await user.click(trigger);
+    await waitFor(() => expect(alertText()).toBe('Something went wrong. Try again.'));
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls[0]![0]).toBeInstanceOf(TypeError);
+    expect(action).not.toHaveBeenCalled();
+    expect(within(dialogOf()).queryByRole('button', { name: 'Confirm' })).toBeNull();
+  });
+
+  it('uses its own client before the provider\'s, as the ceremony components do', async () => {
+    const own = fakeClient({ [verifyPath]: ok }, capable);
+    const provider = fakeClient({}, authenticated());
+    const action = answers(challenged({ phrase: null }), 'deleted');
+    const onDone = vi.fn();
+    const { user, trigger } = mount({ action, onDone, client: own }, { client: provider });
+    await user.click(trigger);
+    await waitFor(() => expect(confirmButton().getAttribute('aria-disabled')).toBe('false'));
+    expect(action).toHaveBeenCalledWith({ confirmable: true });
+    await user.click(confirmButton());
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith('deleted'));
+    expect(own.calls.map((call) => call.path)).toEqual([verifyPath]);
+    expect(provider.calls).toEqual([]);
+  });
 
   it('never skips a confirmable dialog with Shift', async () => {
     const action = answers('done');
