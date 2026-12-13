@@ -172,7 +172,8 @@ the backend sees the browser's only on login and refresh, and the browser choose
 should not key on it. Neither strategies nor `extraHeaders` may set a header the transport
 owns (every name above, set or not on this request) or a hop-by-hop header (`Host`, `Content-Length`,
 `Transfer-Encoding`, `Connection`, ...); `extraHeaders` may not set `Cookie`, `Authorization`, `Forwarded`,
-`X-Forwarded-*` or method and path overrides (`X-HTTP-Method-Override`, `X-Original-URL`, ...) either, nor replace a
+`X-Forwarded-*`, `X-Original-For` (from 0.5.0; a Tasselli 0.34 access policy reads it as a forwarded address and answers 503
+to the request) or method and path overrides (`X-HTTP-Method-Override`, `X-Original-URL`, ...) either, nor replace a
 strategy header. A violation throws `TypeError` before anything is sent. Paths
 must be absolute, without empty or dot segments, and without an encoded slash, backslash, NUL or percent (`%2F`,
 `%5C`, `%00`, `%25`), which a decoding proxy could turn into traversal; the final URL must stay on the send port's

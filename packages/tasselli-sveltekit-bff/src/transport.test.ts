@@ -157,7 +157,7 @@ test('product headers come after the Kit headers and cannot replace them', async
 });
 
 test('product headers cannot set Kit-owned, authority or hop-by-hop headers, even when the Kit leaves them unset', async () => {
-  for (const name of ['Idempotency-Key', 'x-locale', 'X-Tasselli-Trace-Secret', 'Content-Type', 'Cookie', 'Authorization', 'Host', 'X-Forwarded-For', 'Forwarded', 'Transfer-Encoding', 'Connection', 'X-HTTP-Method-Override', 'X-Original-URL']) {
+  for (const name of ['Idempotency-Key', 'x-locale', 'X-Tasselli-Trace-Secret', 'Content-Type', 'Cookie', 'Authorization', 'Host', 'X-Forwarded-For', 'X-Original-For', 'Forwarded', 'Transfer-Encoding', 'Connection', 'X-HTTP-Method-Override', 'X-Original-URL']) {
     const { transport, event, calls } = setup(() => new Response(null, { status: 204 }), { extraHeaders: () => ({ [name]: 'x' }) });
     try {
       await transport.upstream(requestEvent({ url: event.url.href }), '/orders/0123abcd');

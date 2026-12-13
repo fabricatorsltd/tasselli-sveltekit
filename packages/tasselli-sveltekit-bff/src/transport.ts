@@ -193,9 +193,10 @@ const canonicalGuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 const entityTag = /^(?:W\/)?"[\x21\x23-\x7e]{1,200}"$/;
 
 // Headers neither strategies nor product code may send: transport and hop-by-hop headers. Product code may not send
-// browser-style authority either (cookies, Authorization, Host, forwarding); only Kit strategies set cookies.
+// browser-style authority either (cookies, Authorization, Host, forwarding, and X-Original-For, which a Tasselli 0.34
+// access policy reads as a forwarded address and answers 503 for); only Kit strategies set cookies.
 const hopByHop = new Set(['host', 'content-length', 'transfer-encoding', 'connection', 'keep-alive', 'upgrade', 'te', 'trailer', 'proxy-connection']);
-const authority = new Set(['cookie', 'authorization', 'proxy-authorization', 'forwarded', 'x-real-ip', 'true-client-ip', 'cf-connecting-ip']);
+const authority = new Set(['cookie', 'authorization', 'proxy-authorization', 'forwarded', 'x-real-ip', 'true-client-ip', 'cf-connecting-ip', 'x-original-for']);
 // Overrides some backends honour, which would get around the method or route allowlist.
 const overrides = new Set(['x-http-method-override', 'x-http-method', 'x-method-override', 'x-original-url', 'x-rewrite-url']);
 const forbiddenForProduct = (name: string) => hopByHop.has(name) || authority.has(name) || overrides.has(name) || name.startsWith('x-forwarded-');

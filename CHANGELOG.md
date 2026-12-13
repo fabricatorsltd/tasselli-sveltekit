@@ -27,6 +27,8 @@ that add a second factor, a step-up or a refusal), and the 0.34 rename and last 
 - `/factors/rename` renames a sign-in method, with Tasselli 0.34.
 - `fabricators.tasselli` adds `access`, `actionConfirmation`, `rememberedFactor` and `factorRename`, each
   `>=0.34.0 <0.35.0`.
+- `extraHeaders` cannot set `X-Original-For`: a Tasselli 0.34 access policy reads it as a forwarded address and
+  refuses every request that carries one.
 
 ## 0.4.5 (2026-12-11)
 
