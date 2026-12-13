@@ -103,6 +103,11 @@ confirmation (RFC 0001): a product write the host guards is confirmed by the per
 - A held step-up proof stays unspent when the verification refuses a phrase (`ActionPhraseMismatch`), a cooldown, a
   challenge that is gone or a bad input, which Tasselli answers before it reads the proof.
 - `StepUpWriteOptions` takes `unspentOn` and `onError`; the context has `actionChallenges`, dropped with the person.
+- The state route takes `?tenantId=` and sends it to the host's state read, so `access.reason` names the access policy's
+  refusal of that tenant's entry: one member of 1 to 128 characters, not blank, with no control character or lone
+  surrogate, percent-encoded again; a repeated or malformed one answers 400 `Bff.InvalidInput` and reaches no backend,
+  and no other member of the query is sent. `session.readState` takes `{ tenantId }` (`StateReadOptions`), and a
+  tenant's read shares its answer only with reads of the same tenant.
 - With the Paraglide middleware, `event.request.signal` in a route aborts again when the client disconnects: the copy
   of the request the middleware passes on followed the original signal through a weak reference only, and after a
   garbage collection it stopped aborting. The route now gets the original request's signal on that copy.
@@ -117,6 +122,8 @@ confirmation (RFC 0001): a product write the host guards is confirmed by the per
   again after the verification is the resume. The `AppRequestError` it throws has the validated `challenge`.
   `AuthIdentity` has `features`. The request id of a challenged write lives until the challenge's `expiresAt` when that is
   later than `requestIdLifetimeMs`, so a verification that takes longer still resumes the held write.
+- `state({ tenantId })` reads `<apiBase>/state?tenantId=` for `access.reason` (`StateOptions`); an id the host would
+  not accept rejects with a `TypeError` before anything is sent.
 
 ### Repository
 

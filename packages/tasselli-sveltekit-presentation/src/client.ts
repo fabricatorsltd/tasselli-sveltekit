@@ -296,14 +296,34 @@ export interface ClientOptions {
   fetch?: typeof fetch;
 }
 
+/** Options of `state`. */
+export interface StateOptions {
+  /** The tenant whose entry the access policy judges for `access.reason` (Tasselli 0.34). */
+  tenantId?: string;
+}
+
+// A tenant id as Tasselli accepts it in `/state?tenantId=`, checked as the BFF checks it: 1 to 128 UTF-16 units, not
+// blank, no control character, and well-formed (under the u flag a surrogate matches only when it is alone).
+function stateUrl(apiBase: string, options: StateOptions | undefined): string {
+  const tenantId = options?.tenantId;
+  if (tenantId === undefined) return `${apiBase}/state`;
+  if (typeof tenantId !== 'string' || tenantId.length < 1 || tenantId.length > 128 || tenantId.trim() === '' || /[\p{Cc}\uD800-\uDFFF]/u.test(tenantId)) {
+    throw new TypeError('tenantId must be 1 to 128 characters, not blank, with no control character.');
+  }
+  return `${apiBase}/state?tenantId=${encodeURIComponent(tenantId)}`;
+}
+
 export interface Client {
   /** Reads the BFF session state from `<apiBase>/state`. */
   readState<T>(): Promise<T>;
   /**
    * Reads the authentication state from `<apiBase>/state` and keeps its CSRF token for `operation`. A state the BFF
-   * refused (its 502) resolves as the `unavailable` state with its token; any other failure throws.
+   * refused (its 502) resolves as the `unavailable` state with its token; any other failure throws. `tenantId` reads it
+   * for that tenant's entry (`<apiBase>/state?tenantId=`), so `identity.access.reason` says why the access policy refuses
+   * it (Tasselli 0.34); a value that is not a tenant id (1 to 128 characters, not blank, no control character,
+   * well-formed) rejects with a `TypeError` before anything is sent.
    */
-  state<P = unknown, View = unknown>(): Promise<AuthState<P, View>>;
+  state<P = unknown, View = unknown>(options?: StateOptions): Promise<AuthState<P, View>>;
   /**
    * A BFF operation at `<apiBase><path>` (`/login/password` posts to `/api/login/password`), with the kept CSRF token
    * (read from the state first when none is kept). The request id stays the same while the same call is retried after
@@ -381,10 +401,11 @@ export function createClient(options: ClientOptions = {}): Client {
 
   let csrf: string | undefined;
 
-  async function state<P, View>(): Promise<AuthState<P, View>> {
+  async function state<P, View>(stateOptions?: StateOptions): Promise<AuthState<P, View>> {
+    const url = stateUrl(apiBase, stateOptions);
     let response: Response;
     try {
-      response = await call(`${apiBase}/state`, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } });
+      response = await call(url, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } });
     } catch {
       throw new AppRequestError('Bff.NetworkFailure', 'bff', 0);
     }

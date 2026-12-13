@@ -2664,6 +2664,60 @@ test('a product shape answers its own success body and status; errors keep the K
   assert.strictEqual((await op('/notes/broken', {})).status, 500);
 });
 
+test('getState sends one checked tenantId to the host for the access reason, and no other member of the query', async () => {
+  const urls: string[] = [];
+  const tenantState = (request: Request) => {
+    urls.push(new URL(request.url).search);
+    return tasselliSuccessResponse(tasselliAuthenticationState({ access: { zone: null, reason: new URL(request.url).search ? 'rule' : null } }));
+  };
+  const { send, ceremonies, withContext, calls } = setup({ 'GET /auth/identity/state': [tenantState, tenantState, tenantState] });
+  await withContext((context) => signedIn(context));
+  const read = async (query: string) => {
+    const response = await send(ceremonies.getState, { url: `https://app.example/api/state${query}` });
+    return { status: response.status, body: await response.json() };
+  };
+  const tenant = await read('?tenantId=north%20%26%20south%2F%C3%A9&other=1&tenantIds=x');
+  assert.strictEqual(tenant.status, 200);
+  assert.strictEqual(tenant.body.identity.access.reason, 'rule');
+  assert.deepEqual(urls, ['?tenantId=north%20%26%20south%2F%C3%A9'], 'only the tenant id, encoded again');
+  assert.strictEqual((await read('?other=1')).body.identity.access.reason, null);
+  assert.deepEqual(urls.at(-1), '', 'no tenant, no query');
+  assert.strictEqual((await read(`?tenantId=${'x'.repeat(128)}`)).status, 200, 'the longest id passes');
+  const before = calls().length;
+  for (const query of ['?tenantId=', '?tenantId=a&tenantId=b', '?tenantId=%20%20', '?tenantId=a%0Ab', '?tenantId=a%C2%85b', `?tenantId=${'x'.repeat(129)}`]) {
+    const refused = await read(query);
+    assert.deepEqual([refused.status, refused.body.code], [400, 'Bff.InvalidInput'], query);
+  }
+  assert.strictEqual(calls().length, before, 'nothing sent for a refused tenant id');
+});
+
+test('a tenant state read and a plain one in the same request do not share an answer', async () => {
+  const urls: string[] = [];
+  const answer = (request: Request) => {
+    urls.push(new URL(request.url).search);
+    return tasselliSuccessResponse(tasselliAuthenticationState({ access: { zone: null, reason: new URL(request.url).search ? 'country' : null } }));
+  };
+  const store = memoryContextStore();
+  const layer = createContextLayer({ config, store });
+  const fake = fakeSend(async (request) => {
+    const key = `${request.method} ${new URL(request.url).pathname}`;
+    if (key === 'GET /auth/identity/state') return answer(request);
+    throw new Error(`unexpected ${key}`);
+  });
+  const session = createSession({ layer, transport: { config, send: fake.send, routes: [] } });
+  const event = requestEvent({ url: 'https://app.example/x' });
+  await layer.withContext(event, async (context) => {
+    signedIn(context);
+    const plain = await session.readState(event, context);
+    const tenant = await session.readState(event, context, { tenantId: 't-1' });
+    const again = await session.readState(event, context, { tenantId: 't-1' });
+    assert.strictEqual(plain.status === 'authenticated' ? plain.identity.access?.reason : 'x', null);
+    assert.strictEqual(tenant.status === 'authenticated' ? tenant.identity.access?.reason : 'x', 'country');
+    assert.strictEqual(again.status === 'authenticated' ? again.identity.access?.reason : 'x', 'country');
+  });
+  assert.deepEqual(urls, ['', '?tenantId=t-1'], 'the second tenant read shares the first');
+});
+
 test('getState keeps the Kit shape unless the product shapes it', async () => {
   const { send, ceremonies } = setup({});
   const plain = await (await send(ceremonies.getState, {})).json();

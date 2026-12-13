@@ -9,7 +9,7 @@ import { dropRememberedFactor, holdRememberedFactor, readRememberedFactor } from
 import type { BffConfig } from './internal/settings.ts';
 import { linkPageHeaders, tasselliLinkToken } from './links.ts';
 import type { ProviderRegistry } from './providers.ts';
-import { envelopeValue, parseSessionList, tasselliBridgeCookies, tasselliSessionPaths, type AuthenticationState, type SecondFactorMethod, type SecondFactorPending, type Session, type SessionRequestOptions, type SessionState } from './session.ts';
+import { envelopeValue, parseSessionList, tasselliBridgeCookies, tasselliSessionPaths, type AuthenticationState, type SecondFactorMethod, type SecondFactorPending, type Session, type SessionRequestOptions, type SessionState, type StateReadOptions } from './session.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 import { errorResponse, type HttpMethod, type RouteMatcher, type UpstreamOptions, type UpstreamResult } from './transport.ts';
 
@@ -1298,7 +1298,7 @@ export interface Ceremonies {
   readonly table: CeremonyTable;
   /** The handler of one operation: POST (DELETE too for a DELETE entry), or GET for a read. Unknown paths throw. */
   operation(path: string): RequestHandler;
-  /** GET: the browser state, `CeremonyState`. */
+  /** GET: the browser state, `CeremonyState`. `?tenantId=` adds the access policy's refusal of that tenant's entry as `access.reason` (Tasselli 0.34); a repeated or malformed one answers 400 `Bff.InvalidInput`, and no other member of the query is sent. */
   getState: RequestHandler;
   /** GET: 303 to the held authorization URL once, else to the OIDC return path. */
   navigate: RequestHandler;
@@ -1629,8 +1629,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return reply(out.body ?? null, status);
   }
 
-  async function readState(event: RequestEvent, context: KitContext<Product>): Promise<CeremonyState<State>> {
-    const state = await session.readState(event, context);
+  async function readState(event: RequestEvent, context: KitContext<Product>, options?: StateReadOptions): Promise<CeremonyState<State>> {
+    const state = await session.readState(event, context, options);
     const binding = state.status === 'authenticated' ? await bindingToken(event, context) : undefined;
     const flow = state.status === 'anonymous' || state.status === 'second-factor-required' ? await flowToken(event, context) : undefined;
     const held = context.stepUp;
@@ -2408,7 +2408,10 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
 
   const getState: RequestHandler = (event) =>
     respond(event, 'State read', async (context) => {
-      const state = await readState(event, context);
+      // `?tenantId=` asks for the access policy's refusal of that tenant's entry; no other member of the query is sent.
+      const tenants = event.url.searchParams.getAll('tenantId');
+      if (tenants.length > 1) throw new AppError('Bff.InvalidInput', 400);
+      const state = await readState(event, context, tenants.length ? { tenantId: tenants[0] } : undefined);
       // A state the backend answered but the Kit refused (malformed, version 1, a refused product or snapshot) is a
       // real 502: the redacted unavailable state with the CSRF token, so the person can still sign out, and the error
       // code. No identity, view, shaper or OIDC outcome (a refused snapshot drops the outcome with the identity).

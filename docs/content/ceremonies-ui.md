@@ -403,10 +403,12 @@ app or a passkey, removing a factor, replacing the recovery codes, and ending se
 the name is isolated (FIRST STRONG ISOLATE ... POP DIRECTORY ISOLATE) so bidi characters in it cannot reorder the
 sentence. The loading, failure and empty lines sit in a live region mounted with the section. A row's sign out is `/session/revoke` (`{ sessionId }`) behind a confirmation: another session's goes through step-up and the list is read again; this device's needs none and calls `onSignedOut`. A read the host or the session cannot answer (404 or 405, a restricted session, inside an impersonation) shows no list and no failure; any other failure offers to try again. Then `/session/revoke-others` (the list is read again) and `/session/revoke-all` (then `onSignedOut`), each behind a confirmation. |
 
-A product that reads `GET <apiBase>/state?tenantId=` before it lets someone into a tenant gets the policy's refusal as
-`access.reason` (`outsideZone`, `unknownAddress`, `rule` or `country`; Tasselli 0.34). `accessReasonMessage(ui, reason)`
+A product that reads `GET <apiBase>/state?tenantId=` (`client.state({ tenantId })`) before it lets someone into a
+tenant gets the policy's refusal as `access.reason` (`outsideZone`, `unknownAddress`, `rule` or `country`; Tasselli 0.34). `accessReasonMessage(ui, reason)`
 of `@tasselli/sveltekit-ui/ceremony` answers the `kit.access.reason_*` text for one of them, or `undefined` for no reason
-and for a name it does not know, so the product shows its own words or none. Every other refusal carries a code and no
+and for a name it does not know, so the product shows its own words or none. The BFF sends the one `tenantId` member on
+(1 to 128 characters, as Tasselli accepts it) and nothing else of the query; a repeated, blank or malformed one answers
+400 `Bff.InvalidInput` and reaches no backend. Every other refusal carries a code and no
 reason, and has its words under `kit.error.*`.
 
 While the state has no person (`unavailable`, for example a snapshot the product's `stateCheck` refuses), the panel

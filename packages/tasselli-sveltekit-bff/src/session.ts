@@ -204,6 +204,21 @@ function parseSetCookie(line: string, now: number, allowed: (name: string) => bo
   return { name, cookie: expiresAt === undefined ? { value, path } : { value, expiresAt, path } };
 }
 
+// A tenant id as Tasselli accepts it in `/state?tenantId=`: 1 to 128 UTF-16 units, not blank, no control character, and
+// well-formed (under the u flag a surrogate matches only when it is alone).
+const tenantIdMax = 128;
+const isTenantId = (value: unknown): value is string =>
+  typeof value === 'string' && value.length >= 1 && value.length <= tenantIdMax && value.trim() !== '' && !/[\p{Cc}\uD800-\uDFFF]/u.test(value);
+// The query `stateQuery` writes: `encodeURIComponent` output only, at most 9 characters for each unit of the id.
+const tenantQueryPattern = new RegExp(`^\\?tenantId=[A-Za-z0-9%._~!*'()-]{1,${tenantIdMax * 9}}$`);
+
+// The query of a state read: empty, or `?tenantId=` with the checked id. Throws 400 `Bff.InvalidInput` for another value.
+function stateQuery(options: StateReadOptions = {}): string {
+  if (options.tenantId === undefined) return '';
+  if (!isTenantId(options.tenantId)) throw new AppError('Bff.InvalidInput', 400);
+  return `?tenantId=${encodeURIComponent(options.tenantId)}`;
+}
+
 /**
  * Keeps the Tasselli session cookies in the sealed context: the browser never sees them. Accepts access, refresh,
  * client, context, continuation and reauthentication (Tasselli 0.33's provider reauthentication handoff), and the `cookies` set (by default the OIDC and runtime bridge cookies
@@ -247,7 +262,8 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
     { method: 'POST', path: exact(paths.revokeAll), bodyless: true },
     { method: 'POST', path: exact(paths.revokeOthers), bodyless: true },
     { method: 'POST', path: exact(paths.elevate) },
-    { method: 'GET', path: exact(paths.state) },
+    // The state read of a tenant's entry (Tasselli 0.34, `access.reason`): one `tenantId` member, percent-encoded.
+    { method: 'GET', path: exact(paths.state), query: tenantQueryPattern },
   ];
   // The factor enrollment completions whose answer may carry a raised session's grant (Tasselli 0.32), under the
   // identity routes the state path sits in; with a state path of another shape every completion counts as a change.
@@ -759,8 +775,13 @@ export interface Session<Product, State = unknown> {
   establishSession(event: RequestEvent, context: KitContext<Product>, login: unknown): Promise<LoginOutcome>;
   /** Exchanges the held `{ userId, proof }` for a session; repeated with the same request id after a failure. */
   completeSession(event: RequestEvent, context: KitContext<Product>): Promise<LoginOutcome>;
-  /** The authentication state; never throws for backend failures, which answer `unavailable`. */
-  readState(event: RequestEvent, context: KitContext<Product>): Promise<SessionState<State>>;
+  /**
+   * The authentication state; never throws for backend failures, which answer `unavailable`. `tenantId` asks the host
+   * for the access policy's refusal of that tenant's entry (`access.reason`, Tasselli 0.34); a value that is not a tenant
+   * id (1 to 128 characters, not blank, no control character, well-formed) throws 400 `Bff.InvalidInput` before anything
+   * is sent.
+   */
+  readState(event: RequestEvent, context: KitContext<Product>, options?: StateReadOptions): Promise<SessionState<State>>;
   /** The signed-in person, or 401 `Bff.SignInRequired` / `Bff.SessionExpired`, 429, or 503 `Bff.BackendUnavailable`. */
   currentAuth(event: RequestEvent, context: KitContext<Product>): Promise<AuthenticationState<State>>;
   signOut(event: RequestEvent, context: KitContext<Product>): Promise<void>;
@@ -790,6 +811,12 @@ export interface Session<Product, State = unknown> {
   admitWrite(event: RequestEvent, context: KitContext<Product>): void;
   /** Forgets the session after the backend ended it (sign-out, revoke-all, a finished security reset) and rotates the context. */
   endSession(event: RequestEvent, context: KitContext<Product>, reason: SignOutReason): void;
+}
+
+/** Options of a state read. */
+export interface StateReadOptions {
+  /** The tenant whose entry the access policy judges for `access.reason` (Tasselli 0.34), sent as `?tenantId=`. */
+  tenantId?: string;
 }
 
 // What a pending login tells the page about remembering this device: the offer and where it would count, or nothing.
@@ -1271,13 +1298,14 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     return { status: 'anonymous' };
   }
 
-  async function readState(event: RequestEvent, context: KitContext<Product>): Promise<SessionState<State>> {
+  async function readState(event: RequestEvent, context: KitContext<Product>, options?: StateReadOptions): Promise<SessionState<State>> {
+    const query = stateQuery(options);
     const facts = strategy.inspect(event, context);
     // No credential, no session: asking the backend would only bind the browser and store a context for nothing.
     if (!facts.refreshable && facts.accessExpiresAt === null) return withoutSession(event, context);
     try {
       await ensureBinding(event, context);
-      const read = () => stateValue(event, context);
+      const read = () => stateValue(event, context, query);
       let value: unknown;
       let signedIn = false;
       try {
@@ -1313,10 +1341,12 @@ export function createSession<Product = null, State = unknown>(options: SessionO
 
   // The value of the state answer, read once per request and credentials (see `stateReads`). A caller that finds a
   // read in flight waits for it, and reads itself when that answer cannot be shared (a failure, or cookies set).
-  async function stateValue(event: RequestEvent, context: KitContext<Product>): Promise<unknown> {
+  // A tenant's read (`query`) is shared only with reads of the same tenant: its answer carries that tenant's reason.
+  async function stateValue(event: RequestEvent, context: KitContext<Product>, query = ''): Promise<unknown> {
     const reads = readsOf(event);
-    if (reads.wrote) return envelopeValue((await upstream(event, context, paths.state)).data);
-    const key = requestKey(event, context, paths.state);
+    const sent = query === '' ? {} : { query };
+    if (reads.wrote) return envelopeValue((await upstream(event, context, paths.state, sent)).data);
+    const key = `${requestKey(event, context, paths.state)}${query}`;
     const pending = reads.reads.get(key);
     if (pending) {
       const shared = await pending;
@@ -1327,7 +1357,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     reads.reads.set(key, mine);
     let setsCookies = false;
     try {
-      const result = await upstream(event, context, paths.state, { onResponse: (headers) => void (setsCookies ||= headers.getSetCookie().length > 0) });
+      const result = await upstream(event, context, paths.state, { ...sent, onResponse: (headers) => void (setsCookies ||= headers.getSetCookie().length > 0) });
       const value = envelopeValue(result.data);
       settle(result.status === 200 && !setsCookies && !reads.wrote ? { value: structuredClone(value) } : undefined);
       return value;

@@ -206,6 +206,30 @@ test('state takes a refused state (502) as unavailable with its token, so sign-o
   assert.deepEqual([(await rejected(client.state())).code], ['Bff.RequestRejected']);
 });
 
+test('state reads a tenant\'s entry with its id encoded, keeps the token and refuses a value that is not a tenant id', async () => {
+  const { calls, fetch } = recorder([
+    Response.json({ csrf: 'a', status: 'authenticated', identity: { userId: 'u', access: { zone: null, reason: 'rule' } } }),
+    Response.json({ csrf: 'b', status: 'anonymous' }),
+  ]);
+  const client = createClient({ fetch });
+  const state = await client.state({ tenantId: 'north & south/é' });
+  assert.strictEqual(calls[0]!.url, '/api/state?tenantId=north%20%26%20south%2F%C3%A9');
+  assert.strictEqual(state.status === 'authenticated' ? state.identity.access?.reason : undefined, 'rule');
+  await client.state({});
+  assert.strictEqual(calls[1]!.url, '/api/state', 'no tenant, no query');
+  for (const tenantId of ['', '   ', 'x'.repeat(129), 'a\nb', 'a\u0085b', '\uD800', 7 as unknown as string]) {
+    try {
+      await client.state({ tenantId });
+      assert.fail(`accepted ${JSON.stringify(tenantId)}`);
+    } catch (error) {
+      assert.instanceOf(error, TypeError);
+    }
+  }
+  assert.strictEqual(calls.length, 2, 'nothing sent for a refused id');
+  await client.state({ tenantId: 'x'.repeat(128) }).catch(() => undefined);
+  assert.strictEqual(calls.length, 3, 'the longest id is sent');
+});
+
 const person = (userId: string, csrf = 't') => ({ status: 'authenticated', identity: { userId }, csrf });
 
 test('a cancelled operation rejects with AbortError and keeps its request id, so the same call settles its receipt', async () => {

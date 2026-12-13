@@ -244,7 +244,7 @@ export const PUT: RequestHandler = (event) =>
 | `renew(event, context)` | `refresh`, and a refusal ends the session as an expiry does and answers 401 `Bff.SessionExpired`; without a refresh credential 401 `Bff.SignInRequired`. The `refresh` ceremony calls it |
 | `authenticatedUpstream(event, context, path, options)` | Refreshes first when the access cookie is missing or expires within 30 seconds, and once after a lapsed session (401 `InvalidSession` or `Unauthorized`), then repeats the call unless it spends a proof |
 | `call(event, context, path, { query })` | A bound GET that refreshes a lapsed session once, unless a second factor or a legacy login (`loginRetry`) is pending |
-| `readState(event, context)` | The authentication state (below); never throws for backend failures |
+| `readState(event, context, { tenantId? })` | The authentication state (below); never throws for backend failures. `tenantId` sends `?tenantId=` to the state route, so `access.reason` names the access policy's refusal of that tenant's entry (Tasselli 0.34); an id that is not 1 to 128 characters, is blank, or holds a control character or a lone surrogate throws 400 `Bff.InvalidInput` before anything is sent. A tenant's read shares an answer only with reads of the same tenant |
 | `currentAuth(event, context)` | The signed-in person, or an `AppError` |
 
 A refresh that the backend refuses (400, 401, or 409 `RefreshSuperseded`) ends the session: the access, refresh and

@@ -125,7 +125,10 @@ await client.operation('/factors/remove', { factorId }, { method: 'DELETE' });
   in step.
 - `state()` reads `<apiBase>/state` and keeps its `csrf` token. The BFF's 502 for a refused state resolves as the
   `unavailable` state rebuilt from its checked members (`error.code`, `error.status` 502, `csrf`), so sign-out still
-  has a token; any other non-2xx answer throws `AppRequestError`.
+  has a token; any other non-2xx answer throws `AppRequestError`. `state({ tenantId })` reads
+  `<apiBase>/state?tenantId=<id>`, so `identity.access.reason` names the access policy's refusal of that tenant's entry
+  (Tasselli 0.34); an id that is not 1 to 128 characters, is blank, holds a control character or a lone surrogate
+  rejects with a `TypeError` before anything is sent.
 - `operation(path, body, { method })` sends to `<apiBase><path>` with the kept token (reading the state first when
   none is kept) and keeps the token of the answer's state, which changes on every sign-in and sign-out. The request
   id stays the same while the same call (method, path and body) is retried after a network failure, a cut-off answer
