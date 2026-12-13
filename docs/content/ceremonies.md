@@ -115,6 +115,10 @@ An invalid scope (including a mixed scope, extra fields, or a `session` without 
   give the same value while the binding stays, and another after a sign-in or a new client binding. It grants nothing;
   a page names it with its session to scope `cancel`.
 
+A `?tenantId=<id>` in the URL of `getState` is sent on to the host's state read, so `identity.access.reason` names the
+access policy's refusal of that tenant's entry (Tasselli 0.34). Only that member goes; a repeated, blank or malformed
+one (not 1 to 128 characters, a control character, a lone surrogate) answers 400 `Bff.InvalidInput` with nothing sent.
+
 A state the Kit refuses (`unavailable` with `Bff.InvalidBackendResponse`: malformed, version 1, a subject or actor
 that is not a lowercase Guid, a snapshot `stateProduct` or `stateCheck` refuses) answers HTTP 502 with
 `Cache-Control: private, no-store` and only `{ status: 'unavailable', error: { code, status: 502 }, csrf, code,
