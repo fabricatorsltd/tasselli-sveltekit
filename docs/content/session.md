@@ -512,8 +512,13 @@ An expired or replaced window and a different binding cannot recover the origina
 `/elevate` only. The replay does not repeat the protected write and does not apply to bare `elevate()`, header
 proofs, `fresh` writes or ordinary upstream calls. The trusted pre-dispatch retry is a separate budget.
 
-`stepUpWrite(event, context, path, input, { method, returnView, fresh, idempotencyKey, keepInvalidProof, keepInvalidElevationProof })`:
+`stepUpWrite(event, context, path, input, { method, query, returnView, fresh, idempotencyKey, keepInvalidProof, keepInvalidElevationProof })`:
 
+- `query` is the write's query string with its leading `?`, as `UpstreamOptions.query`, for example
+  `'?tenantId=' + encodeURIComponent(id)` for a write a tenant's access rules judge. It goes on the write and on its
+  repeat after a lapsed session, never on the `/elevate` exchange. The product's route matcher must accept it
+  (`query: /^\?tenantId=[A-Za-z0-9%._~-]{1,384}$/`), or the write answers 404 `Bff.RouteRejected`; a query that does
+  not start with `?` or holds `#` or a space answers that before the held proof is touched.
 - A held proof is marked used and stored before anything is sent, and travels only under the
   binding it was held for ([calls that spend a proof](#calls-that-spend-a-proof)). By default a lapsed session
   renews and answers 409 `Bff.StepUpRequired`, as does a CSRF recovery. The person verifies again. A later

@@ -107,6 +107,9 @@ confirmation (RFC 0001): a product write the host guards is confirmed by the per
 - A held step-up proof stays unspent when the verification refuses a phrase (`ActionPhraseMismatch`), a cooldown, a
   challenge that is gone or a bad input, which Tasselli answers before it reads the proof.
 - `StepUpWriteOptions` takes `unspentOn` and `onError`; the context has `actionChallenges`, dropped with the person.
+- `StepUpWriteOptions` takes `query`, the write's query string as `UpstreamOptions.query` has it: sent on the write
+  and its repeat after a lapsed session, never on the elevation exchange, so a write a tenant's access rules judge can
+  name the tenant. A malformed one answers 404 `Bff.RouteRejected` before the held proof is touched.
 - The state route takes `?tenantId=` and sends it to the host's state read, so `access.reason` names the access policy's
   refusal of that tenant's entry: one member of 1 to 128 characters, not blank, with no control character or lone
   surrogate, percent-encoded again; a repeated or malformed one answers 400 `Bff.InvalidInput` and reaches no backend,

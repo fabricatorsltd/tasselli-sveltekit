@@ -64,6 +64,13 @@ export interface ElevationOptions<Product> {
 
 export interface StepUpWriteOptions {
   method?: Exclude<HttpMethod, 'GET'>;
+  /**
+   * The write's query string, with its leading `?` (as `UpstreamOptions.query`): sent on the write, and on its repeat
+   * after a lapsed session, never on the elevation exchange. The product's route matcher must accept it in `query`, or the
+   * write answers 404 `Bff.RouteRejected`; a query that is not a string starting with `?`, or that holds `#` or a space,
+   * answers that before the held proof is touched.
+   */
+  query?: string;
   /** Where the person returns after verifying again, checked by `returnTarget`. */
   returnView?: string;
   /** The route never accepts an elevation window: a proof goes in the header. */
@@ -240,6 +247,8 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
   const elevate = async (event: RequestEvent, context: KitContext<Product>, proof: string) => { await exchange(event, context, proof, undefined); };
 
   async function stepUpWrite<T>(event: RequestEvent, context: KitContext<Product>, path: string, input: unknown, write: StepUpWriteOptions = {}): Promise<UpstreamResult<T>> {
+    // The transport refuses such a query before any send; refused here, it leaves the held proof unspent.
+    if (write.query !== undefined && write.query !== '' && (typeof write.query !== 'string' || !write.query.startsWith('?') || /[#\s]/.test(write.query))) throw new AppError('Bff.RouteRejected', 404);
     const fresh = write.fresh === true;
     const now = Date.now();
     const live = context.stepUp && !context.stepUp.used && context.stepUp.expiresAt > now ? context.stepUp : undefined;
@@ -282,6 +291,7 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
       if (proof !== undefined && strategy.header === null) throw new AppError('Bff.InvalidConfiguration', 503);
       const request: SessionRequestOptions & ElevationRecovery = {
         method: write.method ?? 'POST',
+        ...(write.query ? { query: write.query } : {}),
         body: input,
         idempotencyKey: write.idempotencyKey,
         ...(write.onError ? { onError: write.onError } : {}),

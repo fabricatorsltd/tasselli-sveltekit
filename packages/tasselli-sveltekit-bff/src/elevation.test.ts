@@ -53,7 +53,7 @@ function setup(routes: Record<string, Handler[]>, extra: Partial<ElevationOption
     const target = fake.send(event);
     return dispatch ? { ...target, dispatch: dispatch(target) } : target;
   };
-  const session = createSession({ layer, transport: { config, send, timeoutMs, routes: [{ method: 'PUT', path: /^\/settings$/ }, { method: 'POST', path: /^\/settings$/ }] } });
+  const session = createSession({ layer, transport: { config, send, timeoutMs, routes: [{ method: 'PUT', path: /^\/settings$/ }, { method: 'POST', path: /^\/settings$/ }, { method: 'POST', path: /^\/protected$/, query: /^\?tenantId=[a-z0-9-]{1,40}$/ }] } });
   const steps = createElevation({ session, returnTarget: (view) => (/^[a-z/]{1,40}$/.test(view) ? view : undefined), ...extra });
   let id: string | undefined;
   const run = async <T>(action: (context: Ctx, event: ReturnType<typeof requestEvent>) => Promise<T>): Promise<T> => {
@@ -492,6 +492,56 @@ test('MfaLoginRequired passes through: a step-up cannot fix it', async () => {
     assert.strictEqual(error.code, 'Authentication.MfaLoginRequired');
     assert.isUndefined(context.authReturn);
   });
+});
+
+test('a step-up write carries its query on the write and its repeat, never on the elevation exchange', async () => {
+  const search = (request: Request) => new URL(request.url).search;
+  // Through the window: the exchange goes bare, the write with its query.
+  const windowed = setup({ [elevatePath]: [window()], 'POST /protected': [ok()] });
+  await windowed.run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    await windowed.steps.stepUpWrite(event, context, '/protected', {}, { query: '?tenantId=north-1' });
+  });
+  assert.deepEqual(windowed.calls(), [elevatePath, 'POST /protected']);
+  assert.deepEqual(windowed.requests.map(search), ['', '?tenantId=north-1']);
+  // The proof in the header (a fresh write).
+  const header = setup({ 'POST /protected': [ok()] });
+  await header.run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    await header.steps.stepUpWrite(event, context, '/protected', {}, { fresh: true, query: '?tenantId=north-1' });
+  });
+  assert.strictEqual(header.requests[0]!.headers.get('x-tasselli-step-up'), 'proof-1');
+  assert.strictEqual(search(header.requests[0]!), '?tenantId=north-1');
+  // Under an open window with no proof, a lapsed session is renewed and the write repeated with the same query.
+  const lapsed = setup({
+    'POST /protected': [tasselliSessionErrorResponse('Authentication.InvalidSession'), ok()],
+    'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies({ client: 'b1' }) })],
+  });
+  await lapsed.run(async (context, event) => {
+    signedIn(context);
+    context.elevatedUntil = Date.now() + 300_000;
+    await lapsed.steps.stepUpWrite(event, context, '/protected', {}, { query: '?tenantId=north-1' });
+  });
+  assert.deepEqual(lapsed.calls(), ['POST /protected', 'POST /auth/session/browser/refresh', 'POST /protected']);
+  assert.deepEqual([search(lapsed.requests[0]!), search(lapsed.requests[2]!)], ['?tenantId=north-1', '?tenantId=north-1']);
+});
+
+test('a step-up write query the route or the transport refuses sends nothing, and a malformed one keeps the proof unspent', async () => {
+  const { steps, run, calls } = setup({});
+  for (const query of ['tenantId=x', '?tenantId=a b', '?tenantId=x#y', 7 as unknown as string]) {
+    const error = await rejected(run(async (context, event) => {
+      signedIn(context, 'proof-1');
+      return steps.stepUpWrite(event, context, '/protected', {}, { fresh: true, query });
+    }));
+    assert.deepEqual([error.code, error.status], ['Bff.RouteRejected', 404], String(query));
+    await run(async (context) => assert.deepEqual([context.stepUp?.token, context.stepUp?.used], ['proof-1', undefined]));
+  }
+  const unmatched = await rejected(run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    return steps.stepUpWrite(event, context, '/protected', {}, { fresh: true, query: '?other=1' });
+  }));
+  assert.deepEqual([unmatched.code, unmatched.status], ['Bff.RouteRejected', 404]);
+  assert.deepEqual(calls(), []);
 });
 
 test('fresh writes send the proof in the header; without a header they fail closed and send nothing', async () => {
