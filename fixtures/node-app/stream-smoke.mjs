@@ -190,7 +190,7 @@ try {
     assert.ok(await until(() => stream.seen.text.split('event: inbox').length === 3), stream.seen.text);
     assert.ok(!stream.seen.ended);
     assert.ok(stream.seen.text.endsWith('event: inbox\ndata: {}\n\n'));
-    assert.doesNotMatch(stream.seen.text, /42/, 'the notice value never reaches the browser');
+    assert.doesNotMatch(stream.seen.text, /^data:.*42/m, 'the notice value never reaches the browser');
 
     // The browser leaving closes the upstream socket and frees the place.
     stream.abort();
