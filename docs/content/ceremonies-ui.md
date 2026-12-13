@@ -641,10 +641,10 @@ the `/api` calls: that is where a stacked step-up dialog and a sign-in are prove
   JavaScript off (the `<noscript>` line, no control, no request) and on (the token taken before the router starts,
   never in `page.url`). That fixture runs on plain HTTP, which is not a secure context, so its confirmation POST is
   proven in `fixtures/ui-site` instead.
-- No step-up by recovery code and no login-provider link or unlink: the Kit's BFF has no route for them. No password
-  change screen either, although the BFF serves `/password/change`. The screens do not offer what the BFF cannot do.
-  A step-up by provider (`StepUpDialog` with `reauthenticationProviders`) and the session list (`SecurityPanel`) are
-  offered.
+- No step-up by recovery code and no login-provider link or unlink: the Kit's BFF has no route for them, and the
+  screens do not offer what the BFF cannot do. No password change screen, although the BFF serves `/password/change`;
+  the product builds its own. A step-up by provider (`StepUpDialog` with `reauthenticationProviders`) and the session
+  list (`SecurityPanel`) are offered.
 - `AuthFlow` does not offer "keep me signed in" (`persistent` of `/login/password`) and has no registration screen:
   both are product decisions.
 - The first consumer's `MfaGate`, member security section and every role, workspace or company panel are product code
