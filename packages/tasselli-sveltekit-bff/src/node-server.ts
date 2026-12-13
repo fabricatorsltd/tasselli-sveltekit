@@ -415,6 +415,7 @@ export async function startNodeServer(options: NodeServerOptions): Promise<NodeS
       for (const listener of others) listener.call(server, req, res);
     });
   }
+  warnWithoutAddressHeader(server, env, envPrefix);
   if (!realtimeOn) return Object.freeze({ server, realtime: undefined, connections: () => 0 });
 
   let ready: RealtimeProbeAnswer | undefined;
@@ -586,6 +587,29 @@ function requestPath(req: IncomingMessage): string {
   } catch {
     return '';
   }
+}
+
+// Whether a socket address is this machine's own: 127.0.0.0/8, ::1 and the IPv4-mapped spelling of 127.0.0.0/8.
+function isLoopbackAddress(address: string | undefined): boolean {
+  if (address === undefined) return false;
+  const bare = address.toLowerCase().replace(/^::ffff:/, '');
+  return bare === '::1' || /^127(?:\.\d{1,3}){3}$/.test(bare);
+}
+
+// Behind a reverse proxy every client reaches adapter-node from the proxy's address unless ADDRESS_HEADER names the
+// header that carries the client's. Tasselli's access policy, rate limits and honeypot read that address. The Kit cannot
+// tell a proxy from a direct connection, so it does not refuse: the first request from a peer that is not this machine,
+// while ADDRESS_HEADER is unset, logs one warning.
+function warnWithoutAddressHeader(server: Server, env: (name: string) => string | undefined, envPrefix: string) {
+  if ((env('ADDRESS_HEADER') ?? '') !== '') return;
+  const check = (req: IncomingMessage) => {
+    if (!req.socket?.remoteAddress || isLoopbackAddress(req.socket.remoteAddress)) return;
+    server.off('request', check);
+    console.warn(
+      `[address] a request came from a peer that is not this machine and ${envPrefix}ADDRESS_HEADER is not set: behind a reverse proxy every client has the proxy's address, and the backend's access policy, rate limits and honeypot see that one. Set ${envPrefix}ADDRESS_HEADER (and ${envPrefix}XFF_DEPTH for X-Forwarded-For) to the header your proxy sets.`,
+    );
+  };
+  server.on('request', check);
 }
 
 // adapter-node's client address (ADDRESS_HEADER and XFF_DEPTH, src/handler.js): the forwarder runs before its
