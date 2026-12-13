@@ -49,6 +49,10 @@ confirmation (RFC 0001): a product write the host guards is confirmed by the per
   so an asker takes back only its own return marker.
 - `kit.confirm.action_*`, `kit.error.action_unavailable`, `kit.error.confirmation_loop` and
   `kit.error.phrase_mismatch*` have English and Italian words; a phrase mismatch shows the attempts left.
+- The UI context's `errorMessage` (what `Notice` and every component that reads `ui.errorMessage` show) answers the
+  Kit's words for the codes `ceremonyErrorMessage` knows, the access refusals included, before the step-up and generic
+  texts: both read one table, which `kitErrorMessage` of `/context` exposes. `Bff.SessionExpired` and
+  `Bff.SignInRequired` have words (`kit.error.session_expired`, `kit.error.sign_in_required`) in English and Italian.
 
 ### @tasselli/sveltekit-bff
 

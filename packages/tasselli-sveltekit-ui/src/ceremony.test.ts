@@ -1,6 +1,7 @@
 // Runs in Node and in workerd: failure text for the ceremonies.
 import { assert, test } from 'vitest';
 import { accessReasonMessage, ceremonyErrorMessage, errorCode, isExpiredFlow, traceOf } from './ceremony.ts';
+import { kitErrorMessage } from './context.ts';
 import { createTranslate } from './messages.ts';
 import { kitMessagesIt } from './messages-it.ts';
 
@@ -16,7 +17,7 @@ test('the product wins, then the Kit words for a ceremony code, then the generic
 });
 
 test('the codes the ceremonies produce each have a message', () => {
-  for (const code of ['Authentication.InvalidCredentials', 'Authentication.AttemptsExceeded', 'Authentication.AccountBlocked', 'Authentication.FactorAlreadyExists', 'Bff.FlowExpired', 'Bff.ChallengeExpired', 'Bff.LoginExpired', 'Bff.NetworkFailure', 'Bff.OutcomeUnknown', 'Bff.ResponseInterrupted', 'Bff.OneTimeResponseAlreadyDelivered', 'Authentication.AccessDenied', 'Authentication.AccessPolicyUnavailable', 'Authentication.MfaSetupRequired', 'Authentication.MfaLoginRequired']) {
+  for (const code of ['Authentication.InvalidCredentials', 'Authentication.AttemptsExceeded', 'Authentication.AccountBlocked', 'Authentication.FactorAlreadyExists', 'Bff.FlowExpired', 'Bff.ChallengeExpired', 'Bff.LoginExpired', 'Bff.NetworkFailure', 'Bff.OutcomeUnknown', 'Bff.ResponseInterrupted', 'Bff.OneTimeResponseAlreadyDelivered', 'Authentication.AccessDenied', 'Authentication.AccessPolicyUnavailable', 'Authentication.MfaSetupRequired', 'Authentication.MfaLoginRequired', 'Bff.SessionExpired', 'Bff.SignInRequired']) {
     assert.notEqual(ceremonyErrorMessage(ui(), { code }), t('kit.error.generic'), code);
   }
 });
@@ -62,4 +63,23 @@ test('the codes of an action confirmation have the Kit\'s words, and a mismatch 
   assert.equal(ceremonyErrorMessage(ui(), { code: 'Authentication.ActionPhraseMismatch', params: { attemptsLeft: 3 } }), 'That does not match. 3 attempts left.');
   assert.equal(ceremonyErrorMessage(ui(), { code: 'Authentication.ActionPhraseMismatch', params: { attemptsLeft: 'x' } }), t('kit.error.phrase_mismatch'));
   assert.equal(ceremonyErrorMessage(ui(() => 'Product words'), { code: 'Authentication.ActionPhraseMismatch', params: { attemptsLeft: 3 } }), 'Product words');
+});
+
+test('the context and the ceremonies read one code table', () => {
+  for (const code of ['Authentication.AccessDenied', 'Authentication.AccessPolicyUnavailable', 'Authentication.MfaSetupRequired', 'Authentication.MfaLoginRequired', 'Bff.SessionExpired', 'Bff.SignInRequired', 'Bff.ConfirmationLoop']) {
+    assert.equal(kitErrorMessage(t, { code }), ceremonyErrorMessage(ui(), { code }), code);
+  }
+  assert.equal(kitErrorMessage(t, { code: 'Something.Else' }), undefined);
+  assert.equal(kitErrorMessage(t, { code: 'Bff.StepUpRequired' }), undefined);
+  assert.equal(kitErrorMessage(t, new Error('raw server text')), undefined);
+  assert.equal(kitErrorMessage(t, { code: 'toString' }), undefined);
+});
+
+test('a session the access policy ended at refresh says why, and any other cause reads as an ended session', () => {
+  assert.equal(ceremonyErrorMessage(ui(), { code: 'Bff.SessionExpired', params: { reason: 'Authentication.MfaLoginRequired' } }), t('kit.error.mfa_login_required'));
+  assert.equal(ceremonyErrorMessage(ui(), { code: 'Bff.SessionExpired', params: { reason: 'Authentication.InvalidSession' } }), t('kit.error.session_expired'));
+  assert.equal(ceremonyErrorMessage(ui(), { code: 'Bff.SessionExpired' }), t('kit.error.session_expired'));
+  const italian = createTranslate(() => kitMessagesIt);
+  assert.equal(kitErrorMessage(italian, { code: 'Bff.SessionExpired' }), 'La sessione è terminata. Accedi di nuovo.');
+  assert.equal(kitErrorMessage(italian, { code: 'Bff.SignInRequired' }), 'Accedi per continuare.');
 });

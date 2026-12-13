@@ -121,6 +121,17 @@ describe('Notice', () => {
     expect(screen.getByRole('alert').textContent).not.toContain('SQLSTATE');
   });
 
+  it('shows the Kit words for an access refusal and an ended session, as the ceremonies do', () => {
+    const { unmount } = render(Notice, { props: { kind: 'error', error: { code: 'Authentication.MfaLoginRequired' } } });
+    expect(screen.getByRole('alert').textContent).toContain('A second factor is required here. Sign in again and use it.');
+    unmount();
+    const second = render(Notice, { props: { kind: 'error', error: { code: 'Bff.SessionExpired' } } });
+    expect(screen.getByRole('alert').textContent).toContain('Your session ended. Sign in again.');
+    second.unmount();
+    render(Notice, { props: { kind: 'error', error: { code: 'Bff.SignInRequired' } } });
+    expect(screen.getByRole('alert').textContent).toContain('Sign in to continue.');
+  });
+
   describe('the copy button', () => {
     afterEach(() => vi.restoreAllMocks());
 

@@ -1,6 +1,6 @@
 // What the ceremony components (StepUpDialog, AuthFlow, SecurityPanel) share: the structural client type, the state
 // they read, and the mapping from a failure to text. Plain TypeScript, no DOM access.
-import type { UiContext } from './context.js';
+import { kitErrorMessage, type UiContext } from './context.js';
 import type { KitMessageKey } from './messages.js';
 
 /** The signed-in person, as far as the screens read it. The presentation client's `AuthIdentity` satisfies it. */
@@ -110,36 +110,6 @@ export interface ActionChallenge {
   expiresAt: string;
 }
 
-const codeMessages: Readonly<Record<string, KitMessageKey>> = {
-  'Authentication.InvalidCredentials': 'kit.error.invalid_credentials',
-  'Authentication.InvalidProof': 'kit.error.invalid_proof',
-  'Authentication.AttemptsExceeded': 'kit.error.too_many_attempts',
-  'Authentication.AccountBlocked': 'kit.error.account_blocked',
-  'Authentication.AccountNotLinked': 'kit.error.account_not_linked',
-  'Authentication.ReauthenticationRejected': 'kit.error.reauthentication_rejected',
-  'Authentication.FactorAlreadyExists': 'kit.error.factor_exists',
-  'Authentication.PasswordPolicy': 'kit.error.password_policy',
-  'Authentication.PasswordWriteRefused': 'kit.error.password_write_refused',
-  'Authentication.AccessDenied': 'kit.error.access_denied',
-  'Authentication.AccessPolicyUnavailable': 'kit.error.access_unavailable',
-  'Authentication.MfaSetupRequired': 'kit.error.mfa_setup_required',
-  'Authentication.MfaLoginRequired': 'kit.error.mfa_login_required',
-  'Bff.PasswordTooLong': 'kit.error.password_too_long',
-  'Bff.FlowExpired': 'kit.error.flow_expired',
-  'Bff.ChallengeExpired': 'kit.error.flow_expired',
-  'Bff.LoginExpired': 'kit.error.flow_expired',
-  'Bff.NetworkFailure': 'kit.error.network',
-  'Bff.OutcomeUnknown': 'kit.error.outcome_unknown',
-  'Bff.ResponseInterrupted': 'kit.error.outcome_unknown',
-  'Bff.OneTimeResponseAlreadyDelivered': 'kit.error.one_time_delivered',
-  'Bff.ActionConfirmationUnavailable': 'kit.error.action_unavailable',
-  'Authentication.ActionConfirmationNotConfigured': 'kit.error.action_unavailable',
-  'Authentication.ActionConfirmationUnavailable': 'kit.error.action_unavailable',
-  'Bff.ConfirmationLoop': 'kit.error.confirmation_loop',
-  'Authentication.ActionChallengeExpired': 'kit.error.flow_expired',
-  'Authentication.ActionConfirmationLimit': 'kit.error.too_many_attempts',
-  'Authentication.ActionPhraseMismatch': 'kit.error.phrase_mismatch',
-};
 
 /** The codes after which the step that failed is over and the person starts it again. */
 export function isExpiredFlow(error: unknown): boolean {
@@ -152,14 +122,7 @@ export function isExpiredFlow(error: unknown): boolean {
  * ceremonies produce, then the generic message. The server's own message is never shown.
  */
 export function ceremonyErrorMessage(ui: Pick<UiContext, 't' | 'known' | 'errorMessage'>, error: unknown): string {
-  const known = ui.known(error);
-  if (known !== undefined) return known;
-  const code = errorCode(error);
-  // A typed phrase that does not match says how many tries are left, when the BFF names them.
-  const left = code === 'Authentication.ActionPhraseMismatch' ? (error as { params?: Record<string, unknown> }).params?.attemptsLeft : undefined;
-  if (typeof left === 'number') return ui.t('kit.error.phrase_mismatch_left', { count: left });
-  const key = code === undefined ? undefined : codeMessages[code];
-  return key ? ui.t(key) : ui.errorMessage(error);
+  return ui.known(error) ?? kitErrorMessage(ui.t, error) ?? ui.errorMessage(error);
 }
 
 /** The state after an operation, or the one the client read before it when the answer carried none. */

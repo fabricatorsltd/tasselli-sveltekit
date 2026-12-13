@@ -665,7 +665,9 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.error.access_denied` | This is not allowed from where you are or in this situation. Contact your administrator if you need access. | `Authentication.AccessDenied` (Tasselli 0.34) |
 | `kit.error.access_unavailable` | Access could not be checked right now. Try again in a moment. | `Authentication.AccessPolicyUnavailable` (Tasselli 0.34), a 503 worth trying again |
 | `kit.error.mfa_setup_required` | A second factor is required here and this account has none. Set one up, or contact your administrator. | `Authentication.MfaSetupRequired` (Tasselli 0.34) |
-| `kit.error.mfa_login_required` | A second factor is required here. Sign in again and use it. | `Authentication.MfaLoginRequired` (Tasselli 0.34) |
+| `kit.error.mfa_login_required` | A second factor is required here. Sign in again and use it. | `Authentication.MfaLoginRequired` (Tasselli 0.34), and a `Bff.SessionExpired` or an ended session the access policy refused at refresh with it |
+| `kit.error.session_expired` | Your session ended. Sign in again. | `Bff.SessionExpired`, and the `AuthFlow` notice of a state with `sessionError` |
+| `kit.error.sign_in_required` | Sign in to continue. | `Bff.SignInRequired` |
 | `kit.error.action_unavailable` | This action cannot be confirmed right now. Try again later or contact support. | `Bff.ActionConfirmationUnavailable` (Kit 0.5): the host does not say it can challenge a confirmable write; also the host's own `Authentication.ActionConfirmationNotConfigured` (a first call to a write that declares no action) and `Authentication.ActionConfirmationUnavailable` (a Recovery session, or a store that is down) |
 | `kit.error.confirmation_loop` | This kept changing, so it was not confirmed. Reload the page and try again. | `Bff.ConfirmationLoop` (Kit 0.5): a third fresh challenge in a row |
 | `kit.error.phrase_mismatch` | That does not match. Type it exactly as shown. | `Authentication.ActionPhraseMismatch` without the attempts left |

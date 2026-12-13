@@ -102,6 +102,61 @@ export interface UiContext {
   readonly registerStepUp: (handler: StepUpHandler) => () => void;
 }
 
+// The Kit's words for the codes the BFF and Tasselli answer: the ceremonies' refusals, the access policy's, the ended
+// session. `ceremonyErrorMessage` and the context's `errorMessage` both read it.
+const codeMessages: Readonly<Record<string, KitMessageKey>> = {
+  'Authentication.InvalidCredentials': 'kit.error.invalid_credentials',
+  'Authentication.InvalidProof': 'kit.error.invalid_proof',
+  'Authentication.AttemptsExceeded': 'kit.error.too_many_attempts',
+  'Authentication.AccountBlocked': 'kit.error.account_blocked',
+  'Authentication.AccountNotLinked': 'kit.error.account_not_linked',
+  'Authentication.ReauthenticationRejected': 'kit.error.reauthentication_rejected',
+  'Authentication.FactorAlreadyExists': 'kit.error.factor_exists',
+  'Authentication.PasswordPolicy': 'kit.error.password_policy',
+  'Authentication.PasswordWriteRefused': 'kit.error.password_write_refused',
+  'Authentication.AccessDenied': 'kit.error.access_denied',
+  'Authentication.AccessPolicyUnavailable': 'kit.error.access_unavailable',
+  'Authentication.MfaSetupRequired': 'kit.error.mfa_setup_required',
+  'Authentication.MfaLoginRequired': 'kit.error.mfa_login_required',
+  'Bff.SessionExpired': 'kit.error.session_expired',
+  'Bff.SignInRequired': 'kit.error.sign_in_required',
+  'Bff.PasswordTooLong': 'kit.error.password_too_long',
+  'Bff.FlowExpired': 'kit.error.flow_expired',
+  'Bff.ChallengeExpired': 'kit.error.flow_expired',
+  'Bff.LoginExpired': 'kit.error.flow_expired',
+  'Bff.NetworkFailure': 'kit.error.network',
+  'Bff.OutcomeUnknown': 'kit.error.outcome_unknown',
+  'Bff.ResponseInterrupted': 'kit.error.outcome_unknown',
+  'Bff.OneTimeResponseAlreadyDelivered': 'kit.error.one_time_delivered',
+  'Bff.ActionConfirmationUnavailable': 'kit.error.action_unavailable',
+  'Authentication.ActionConfirmationNotConfigured': 'kit.error.action_unavailable',
+  'Authentication.ActionConfirmationUnavailable': 'kit.error.action_unavailable',
+  'Bff.ConfirmationLoop': 'kit.error.confirmation_loop',
+  'Authentication.ActionChallengeExpired': 'kit.error.flow_expired',
+  'Authentication.ActionConfirmationLimit': 'kit.error.too_many_attempts',
+  'Authentication.ActionPhraseMismatch': 'kit.error.phrase_mismatch',
+};
+
+// The causes a refused refresh can name (`params.reason` of 401 `Bff.SessionExpired`) that have words of their own.
+const sessionEndReasons = new Set(['Authentication.MfaLoginRequired']);
+
+/**
+ * The Kit's text for a failure's code (`kit.error.*`), or `undefined` for a code it has no words for: an access refusal,
+ * an ended session (with the access policy's cause when the BFF names one), a mistyped phrase with the attempts left.
+ */
+export function kitErrorMessage(t: Translate, error: unknown): string | undefined {
+  const raw = typeof error === 'object' && error !== null ? (error as { code?: unknown; params?: Record<string, unknown> }) : undefined;
+  const code = typeof raw?.code === 'string' ? raw.code : undefined;
+  if (code === undefined) return undefined;
+  // A typed phrase that does not match says how many tries are left, when the BFF names them.
+  const left = code === 'Authentication.ActionPhraseMismatch' ? raw?.params?.attemptsLeft : undefined;
+  if (typeof left === 'number') return t('kit.error.phrase_mismatch_left', { count: left });
+  // A session the access policy ended at its refresh says why, when the BFF names the cause.
+  const reason = code === 'Bff.SessionExpired' ? raw?.params?.reason : undefined;
+  const key = typeof reason === 'string' && sessionEndReasons.has(reason) ? codeMessages[reason] : Object.hasOwn(codeMessages, code) ? codeMessages[code] : undefined;
+  return key ? t(key) : undefined;
+}
+
 const key = Symbol.for('fabricatorsltd.tasselli-sveltekit-ui');
 
 /** The step-up refusal code as the browser sees it: the BFF folds every Tasselli refusal into this 409. */
@@ -127,7 +182,7 @@ function resolve(read: () => UiConfig, parent: UiContext | undefined, shared = f
     get icon() {
       return own('icon') ?? parent?.icon;
     },
-    errorMessage: (error) => known(error) ?? (isStepUpRequired(error) ? t('kit.confirm.step_up_required') : t('kit.error.generic')),
+    errorMessage: (error) => known(error) ?? kitErrorMessage(t, error) ?? (isStepUpRequired(error) ? t('kit.confirm.step_up_required') : t('kit.error.generic')),
     // An explicit handler wins, then the dialog mounted in this provider, then the enclosing provider's.
     get stepUp() {
       return own('stepUp') ?? registered.at(-1) ?? parent?.stepUp;

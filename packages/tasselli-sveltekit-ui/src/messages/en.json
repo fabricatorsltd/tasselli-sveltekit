@@ -45,6 +45,8 @@
   "kit.error.access_unavailable": "Access could not be checked right now. Try again in a moment.",
   "kit.error.mfa_setup_required": "A second factor is required here and this account has none. Set one up, or contact your administrator.",
   "kit.error.mfa_login_required": "A second factor is required here. Sign in again and use it.",
+  "kit.error.session_expired": "Your session ended. Sign in again.",
+  "kit.error.sign_in_required": "Sign in to continue.",
   "kit.error.required": "Fill in this field.",
   "kit.access.reason_outside_zone": "Your organization allows this only from its own networks. Connect from one of them and try again.",
   "kit.access.reason_unknown_address": "Your network address could not be checked, so access is not allowed. Try again later or contact your administrator.",

@@ -45,6 +45,8 @@
   "kit.error.access_unavailable": "Non è stato possibile verificare l'accesso in questo momento. Riprova tra poco.",
   "kit.error.mfa_setup_required": "Qui serve un secondo fattore e questo account non ne ha. Configuralo, oppure contatta l'amministratore.",
   "kit.error.mfa_login_required": "Qui serve un secondo fattore. Accedi di nuovo e usalo.",
+  "kit.error.session_expired": "La sessione è terminata. Accedi di nuovo.",
+  "kit.error.sign_in_required": "Accedi per continuare.",
   "kit.error.required": "Compila questo campo.",
   "kit.access.reason_outside_zone": "La tua organizzazione consente l'accesso solo dalle proprie reti. Collegati da una di esse e riprova.",
   "kit.access.reason_unknown_address": "Non è stato possibile verificare l'indirizzo della tua rete, quindi l'accesso non è consentito. Riprova più tardi o contatta l'amministratore.",

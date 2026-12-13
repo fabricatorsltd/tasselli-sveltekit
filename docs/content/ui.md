@@ -51,7 +51,7 @@ as Svelte source in `dist`, so a product's Vite compiles them.
 | --- | --- |
 | `messages` | Copy for the `kit` namespace: a table of overrides by key, or a function `(key, params) => string \| undefined` (a Paraglide lookup). A key it does not answer reads the English default. |
 | `icon` | `(name) => Component \| undefined`. The component is rendered inside a `1em` wrapper that is `aria-hidden`, so it stays decorative whatever it renders. **Changed:** a `class` given to an icon (the Kit's own sizing and position classes) goes on that wrapper, and your component receives `class="kit-icon__glyph"`. Size the glyph to `1em` and size the icon with `font-size` (or by styling the wrapper), not with a class read inside your component. `undefined` keeps the neutral built-in drawing. Names: `close`, `chevron-down`, `info`, `success`, `warning`, `error`, `bell`. |
-| `errorMessage` | `(error) => string \| undefined`: the text for a failure. `undefined` falls back to the generic `kit.error.generic` message, or `kit.confirm.step_up_required` for a step-up refusal. A raw `error.message` is never shown. |
+| `errorMessage` | `(error) => string \| undefined`: the text for a failure. `undefined` falls back to the Kit's words for the codes it knows (the `kit.error.*` table of [the ceremony screens](ceremonies-ui.md#catalog-keys): the access refusals, `Bff.SessionExpired`, `Bff.SignInRequired` and the others), then to `kit.confirm.step_up_required` for a step-up refusal, then to the generic `kit.error.generic` message. A raw `error.message` is never shown. |
 | `stepUp` | `(request) => boolean \| void \| Promise<...>`: runs the product's step-up ceremony; see [ConfirmDialog](#confirmdialog). Without one, a mounted [`StepUpDialog`](ceremonies-ui.md#stepupdialog) registers itself. |
 | `toaster` | The toaster `<Toast>` shows. |
 | `client`, `apiBase` | The BFF client of the [ceremony screens](ceremonies-ui.md#give-the-components-a-client) (a `CeremonyClient`: the presentation client satisfies it), and where the BFF mounts its API (default `/api`), for the reads. |
@@ -493,7 +493,7 @@ Types are exported from each component's module:
 | Subpath | Runtime | Surface |
 | --- | --- | --- |
 | `/UiProvider.svelte`, `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/LinkPassword.svelte`, `/NotificationBell.svelte`, `/NotificationInbox.svelte`, `/NotificationPreferences.svelte` | Workers-safe (render on the server, behave in the browser) | the components |
-| `/context` | Workers-safe | `setUiContext`, `getUiContext`, `isStepUpRequired`, `stepUpRequiredCode`, and the `UiConfig`, `IconResolver`, `ErrorMessage`, `StepUpHandler` types |
+| `/context` | Workers-safe | `setUiContext`, `getUiContext`, `isStepUpRequired`, `stepUpRequiredCode`, `kitErrorMessage`, and the `UiConfig`, `IconResolver`, `ErrorMessage`, `StepUpHandler` types |
 | `/messages` | Workers-safe | `kitMessages`, `kitMessageKeys`, `createTranslate`, `lookupMessage`, `formatMessage` |
 | `/messages/en.json` | file | the English `kit` catalog |
 | `/messages/it` | Workers-safe | `kitMessagesIt` |
