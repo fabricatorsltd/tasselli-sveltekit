@@ -2,12 +2,12 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { chosenLocale } from '@tasselli/sveltekit-presentation/locale';
 import { AppError } from './internal/app-error.ts';
 import type { BffConfig, BffSettings } from './internal/settings.ts';
-import { onAmbiguousElevation, retryUndispatchedElevation, type ElevationRecovery, type ElevationRetry, type NotDispatched, type Send, type Upstream } from './internal/send.ts';
+import { observedOperation, onAmbiguousElevation, retryUndispatchedElevation, type ElevationRecovery, type ElevationRetry, type NotDispatched, type ObservedOperation, type Send, type Upstream, type UpstreamOperation } from './internal/send.ts';
 import { defaultSend, safePath } from './internal/target.ts';
 import { childTraceparent, isTraceId, traceFromRequest, visibleTraceId, type Trace, type TraceLocals } from './trace.ts';
 
 export { AppError, type ActionChallengeView, type AppErrorDetails, type ErrorSource } from './internal/app-error.ts';
-export type { Dispatch, NotDispatched, Send, Upstream } from './internal/send.ts';
+export type { Dispatch, NotDispatched, Send, Upstream, UpstreamOperation } from './internal/send.ts';
 
 // The runtime-neutral transport core. Every backend request is built from scratch: browser headers, cookies and
 // Authorization never become backend authority. A request reaches the backend only when a registered route matcher
@@ -19,6 +19,12 @@ export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 export interface RouteMatcher {
   method: HttpMethod;
   path: RegExp;
+  /**
+   * The route's name in the transport's `observe` reports, in place of `unnamed`: 1 to 64 characters of `a-z`, `0-9`,
+   * `.`, `_` and `-`, starting with a letter, checked at creation when `observe` is set. Name a route, never a path, so
+   * a report stays bounded.
+   */
+  name?: string;
   /** Accepted query strings, including the leading `?`. Without it, a request with a query is rejected. */
   query?: RegExp;
   /** The route honors the idempotency header; a key passed for any other route is not sent. */
@@ -183,6 +189,38 @@ export interface UpstreamResult<T = unknown> {
   etag: string | null;
 }
 
+/** How an upstream call ended, as `observe` reports it. */
+export type UpstreamOutcome = 'ok' | 'error' | 'timeout' | 'aborted' | 'not_dispatched';
+
+/**
+ * One upstream call as `observe` sees it. Bounded values only: never the URL, the query, a body, a header, a cookie, a
+ * token, a person or a tenant.
+ */
+export interface UpstreamObservation {
+  /** The matched route's `name`; `unnamed` for a route without one, `unmatched` when no route accepted the call. */
+  route: string;
+  /** Set on the Kit's own session calls only. */
+  operation?: UpstreamOperation;
+  /** The call's method; `OTHER` for a method the transport does not support. */
+  method: HttpMethod | 'OTHER';
+  /** The backend's HTTP status, when an answer arrived. */
+  status?: number;
+  outcome: UpstreamOutcome;
+  /** Milliseconds from the call to its outcome, the body read included. */
+  durationMs: number;
+  /**
+   * The failure's code when it is a Kit code (`Bff.*`, `Backend.RateLimited`, `Backend.RequestFailed`) or a Tasselli
+   * `Authentication.*` code the Kit knows; else absent.
+   */
+  errorCode?: string;
+  /** The request's W3C trace id. */
+  traceId?: string;
+  /** The span id the call sent in `traceparent`: the parent of the backend's server span. */
+  spanId?: string;
+  /** The trace id the backend answered in `X-Tasselli-TraceId`, when valid. */
+  backendTraceId?: string;
+}
+
 export interface TransportOptions {
   config: BffConfig;
   /**
@@ -209,6 +247,12 @@ export interface TransportOptions {
   presentation?: (event: RequestEvent, settings: Readonly<BffSettings>) => { locale?: string | undefined; timeZone?: string | undefined };
   /** Milliseconds before an upstream call is abandoned with 503 `Bff.BackendUnavailable`. Defaults to 30000. */
   timeoutMs?: number;
+  /**
+   * Called once per upstream call, synchronously, after its outcome is known, with bounded values only (see
+   * `UpstreamObservation`): for metrics, spans or logs the host exports itself. A throw or a rejected promise is
+   * ignored and never changes the call. Keep it cheap: it runs before the caller gets the answer.
+   */
+  observe?: (observation: UpstreamObservation) => void;
 }
 
 export interface Transport {
@@ -228,6 +272,34 @@ const rememberedFactorPattern = /^[A-Za-z0-9_-]{43}$/;
 // One entity tag, strong or weak, of visible ASCII without a quote inside (RFC 9110 entity-tag), at most 200 characters.
 const canonicalGuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const entityTag = /^(?:W\/)?"[\x21\x23-\x7e]{1,200}"$/;
+const routeName = /^[a-z][a-z0-9._-]{0,63}$/;
+// The backend codes an observation may carry (Bff.* codes are the Kit's own, never a backend's): a closed list, so a metric label stays bounded whatever a backend answers.
+const observedBackendCodes = new Set(
+  [
+    'AccessDenied', 'AccessPolicyUnavailable', 'AccountBlocked', 'AccountNotLinked', 'ActionAlreadyCompleted', 'ActionChallengeExpired',
+    'ActionConfirmationLimit', 'ActionConfirmationNotConfigured', 'ActionConfirmationRequired', 'ActionPhraseMismatch', 'AlreadyUsed',
+    'AttemptsExceeded', 'ClientRejected', 'Conflict', 'CsrfRejected', 'Denied', 'ElevationUnavailable', 'EmailConfirmationExhausted',
+    'EmailConfirmationExpired', 'EmailConfirmationUsed', 'EmailConfirmationWrongCode', 'Expired', 'ExternalRejected', 'Forbidden',
+    'InvalidCredentials', 'InvalidInput', 'InvalidLoginInformation', 'InvalidProof', 'InvalidRefreshToken', 'InvalidRequest',
+    'InvalidSession', 'MfaLoginRequired', 'MfaSetupRequired', 'NotFound', 'PasswordPolicy', 'PasswordWriteRefused', 'RateLimited',
+    'ReauthenticationRejected', 'ReauthenticationRequired', 'RefreshConflict', 'RefreshSuperseded', 'RevocationDenied',
+    'SessionRestricted', 'SessionRevoked', 'StepUpRequired', 'Unauthorized',
+  ].map((code) => `Authentication.${code}`).concat('Backend.RateLimited', 'Backend.RequestFailed'),
+);
+
+// Where one call got to, filled in as it goes, for the observation.
+interface Probe {
+  route?: RouteMatcher;
+  traceId?: string;
+  spanId?: string;
+  dispatched: boolean;
+  status?: number;
+  backendTraceId?: string;
+  signal?: AbortSignal;
+  cause?: unknown;
+}
+
+const clock = (): number => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
 
 // Headers neither strategies nor product code may send: transport and hop-by-hop headers. Product code may not send
 // browser-style authority either (cookies, Authorization, Host, forwarding, and X-Original-For, which a Tasselli 0.34
@@ -277,6 +349,10 @@ export function createTransport(options: TransportOptions): Transport {
     if (route.query && (!route.query.source.startsWith('^') || !route.query.source.endsWith('$') || route.query.global || route.query.sticky)) {
       throw new TypeError(`Route query ${route.query} must be anchored with ^ and $ and have no g or y flag.`);
     }
+    // Checked only with an observer, so a host that does not observe sees no change.
+    if (options.observe !== undefined && route.name !== undefined && (typeof route.name !== 'string' || !routeName.test(route.name))) {
+      throw new TypeError(`The name of route ${route.method} ${route.path} must be 1 to 64 characters of a-z, 0-9, ".", "_" and "-", starting with a letter.`);
+    }
     if (route.timeoutMs !== undefined && (!Number.isInteger(route.timeoutMs) || route.timeoutMs < 1 || route.timeoutMs > maxRouteTimeoutMs)) {
       throw new TypeError(`The timeoutMs of route ${route.method} ${route.path} must be an integer from 1 to ${maxRouteTimeoutMs}.`);
     }
@@ -296,7 +372,61 @@ export function createTransport(options: TransportOptions): Transport {
       timeZone: (event.locals as { presentation?: { timeZone?: string } }).presentation?.timeZone ?? settings.presentation.defaultTimeZone,
     }));
 
-  async function upstream<T>(event: RequestEvent, path: string, request: UpstreamOptions & ElevationRetry & Pick<ElevationRecovery, typeof onAmbiguousElevation> = {}): Promise<UpstreamResult<T>> {
+  type CallOptions = UpstreamOptions & ElevationRetry & Pick<ElevationRecovery, typeof onAmbiguousElevation> & ObservedOperation;
+  const observe = options.observe;
+  if (observe !== undefined && typeof observe !== 'function') throw new TypeError('observe must be a function.');
+
+  function report(probe: Probe, request: CallOptions, started: number, error: unknown, status?: number) {
+    try {
+      const method = request.method ?? 'GET';
+      let outcome: UpstreamOutcome = 'ok';
+      if (error !== undefined) {
+        const cause = probe.cause as { name?: unknown } | undefined;
+        if (!probe.dispatched) outcome = 'not_dispatched';
+        else if (probe.signal?.aborted) outcome = 'timeout';
+        else if (cause?.name === 'AbortError') outcome = 'aborted';
+        else outcome = 'error';
+      }
+      const code = error instanceof AppError ? error.code : undefined;
+      const known = code !== undefined && (/^Bff\.[A-Za-z]{1,60}$/.test(code) || observedBackendCodes.has(code));
+      const operation = request[observedOperation];
+      const answered = status ?? probe.status;
+      const observation: UpstreamObservation = {
+        route: probe.route ? (probe.route.name ?? 'unnamed') : 'unmatched',
+        ...(operation === undefined ? {} : { operation }),
+        method: methods.has(method) ? method : 'OTHER',
+        ...(answered === undefined ? {} : { status: answered }),
+        outcome,
+        durationMs: Math.max(0, clock() - started),
+        ...(known ? { errorCode: code } : {}),
+        ...(probe.traceId === undefined ? {} : { traceId: probe.traceId }),
+        ...(probe.spanId === undefined ? {} : { spanId: probe.spanId }),
+        ...(probe.backendTraceId === undefined ? {} : { backendTraceId: probe.backendTraceId }),
+      };
+      const returned = observe!(Object.freeze(observation)) as unknown;
+      if (returned && typeof (returned as PromiseLike<unknown>).then === 'function') (returned as PromiseLike<unknown>).then(undefined, () => undefined);
+    } catch {
+      // The observer never changes the call.
+    }
+  }
+
+  function upstream<T>(event: RequestEvent, path: string, request: CallOptions = {}): Promise<UpstreamResult<T>> {
+    if (!observe) return call<T>(event, path, request, undefined);
+    const started = clock();
+    const probe: Probe = { dispatched: false };
+    return call<T>(event, path, request, probe).then(
+      (result) => {
+        report(probe, request, started, undefined, result.status);
+        return result;
+      },
+      (error: unknown) => {
+        report(probe, request, started, error ?? new Error());
+        throw error;
+      },
+    );
+  }
+
+  async function call<T>(event: RequestEvent, path: string, request: CallOptions, probe: Probe | undefined): Promise<UpstreamResult<T>> {
     const method = request.method ?? 'GET';
     const query = request.query ?? '';
     if (!methods.has(method) || !safePath(path) || (query !== '' && (!query.startsWith('?') || /[#\s]/.test(query)))) {
@@ -306,6 +436,7 @@ export function createTransport(options: TransportOptions): Transport {
       (candidate) => candidate.method === method && candidate.path.test(path) && (query === '' || candidate.query?.test(query) === true),
     );
     if (!route) throw new AppError('Bff.RouteRejected', 404);
+    if (probe) probe.route = route;
 
     const settings = options.config(event);
     const locals = event.locals as TraceLocals | undefined;
@@ -315,7 +446,12 @@ export function createTransport(options: TransportOptions): Transport {
     const headers = new Headers({ Accept: 'application/json', Origin: settings.publicOrigin });
     headers.set(names.clientIp, event.getClientAddress());
     headers.set(names.bffSecret, settings.bffSecret);
-    headers.set(names.traceparent, childTraceparent(trace));
+    const traceparent = childTraceparent(trace);
+    headers.set(names.traceparent, traceparent);
+    if (probe && isTraceId(trace.traceId)) {
+      probe.traceId = trace.traceId;
+      probe.spanId = traceparent.slice(36, 52);
+    }
     if (settings.traceSecret) headers.set(names.traceSecret, settings.traceSecret);
     const { locale, timeZone } = presentation(event, settings);
     if (locale && localePattern.test(locale)) headers.set(names.locale, locale);
@@ -362,6 +498,7 @@ export function createTransport(options: TransportOptions): Transport {
     let response: Response;
     let dispatched = false;
     const signal = AbortSignal.timeout(route.timeoutMs ?? timeoutMs);
+    if (probe) probe.signal = signal;
     // Raced with the timeout too, so a send port that ignores the signal cannot hold the request or its body.
     const aborted = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
     aborted.catch(() => undefined);
@@ -377,6 +514,7 @@ export function createTransport(options: TransportOptions): Transport {
         const attempt = async () => {
           const token = Symbol('notDispatched') as NotDispatched;
           dispatched = true;
+          if (probe) probe.dispatched = true;
           const answer = await Promise.race([dispatch.call(target, new URL(href), { ...init, headers: new Headers(headers) }, token), aborted]);
           if (answer === token) {
             dispatched = false;
@@ -396,14 +534,25 @@ export function createTransport(options: TransportOptions): Transport {
         response = answer;
       } else {
         dispatched = true;
+        if (probe) probe.dispatched = true;
         response = await Promise.race([target.fetch(url, init), aborted]);
       }
     } catch (error) {
+      if (probe) {
+        probe.cause = error;
+        // Only a token returned for every attempt leaves the call undispatched.
+        probe.dispatched = dispatched;
+      }
       if (dispatched && (!(error instanceof AppError) || error.code === 'Bff.BackendUnavailable')) request[onAmbiguousElevation]?.();
       if (error instanceof AppError) throw error;
       throw new AppError('Bff.BackendUnavailable', 503);
     }
 
+    if (probe) {
+      probe.status = response.status;
+      const answered = response.headers.get('x-tasselli-traceid');
+      if (isTraceId(answered)) probe.backendTraceId = answered;
+    }
     try {
       // A 304 is the answer to the validator this call sent, on a conditional route, and nothing else.
       const notModified = response.status === 304 && route.conditional === true && request.ifNoneMatch !== undefined;
@@ -484,6 +633,7 @@ export function createTransport(options: TransportOptions): Transport {
         etag: tag !== null && entityTag.test(tag) ? tag : null,
       };
     } catch (error) {
+      if (probe) probe.cause = error;
       if (error instanceof AppError) throw error;
       if (response.status < 400 || response.status >= 500) request[onAmbiguousElevation]?.();
       throw new AppError('Bff.BackendUnavailable', 503);

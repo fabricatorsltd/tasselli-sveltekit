@@ -4,7 +4,7 @@ import { tasselliSession, type CsrfStrategy } from './csrf.ts';
 import { AppError } from './internal/app-error.ts';
 import { contextLocks } from './internal/context-lock.ts';
 import { identityListeners, type IdentityListener } from './internal/identity-listeners.ts';
-import { checkElevationReplay, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry } from './internal/send.ts';
+import { checkElevationReplay, observedOperation, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry, type ObservedOperation, type UpstreamOperation } from './internal/send.ts';
 import { randomToken } from './internal/crypto.ts';
 import { dropRememberedFactor, holdRememberedFactor, readRememberedFactor, rememberedSecretPattern } from './internal/remembered.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
@@ -947,7 +947,17 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     if (store && held) await holdRememberedFactor(event, store, { ...held, skipUntil: Math.min(held.expiresAt, Date.now() + skipRememberedMs) });
   }
 
-  async function upstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: SessionRequestOptions & ElevationRetry & ElevationReplayGuard & ElevationRecovery = {}, retried = false): Promise<UpstreamResult<T>> {
+  // The session calls the transport's observer names by operation; any other path is a product or ceremony call.
+  const operations = new Map<string, UpstreamOperation>([
+    [paths.context, 'bind'],
+    [paths.login, 'sign_in'],
+    [paths.refresh, 'refresh'],
+    [paths.elevate, 'step_up'],
+    [paths.logout, 'sign_out'],
+    [paths.revokeAll, 'sign_out'],
+  ]);
+
+  async function upstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: SessionRequestOptions & ElevationRetry & ElevationReplayGuard & ElevationRecovery & ObservedOperation = {}, retried = false): Promise<UpstreamResult<T>> {
     // A staged checkpoint is stored before anything reaches the backend.
     await lock?.flush(event, context as KitContext<unknown>);
     const write = (request.method ?? 'GET') !== 'GET';
@@ -991,7 +1001,8 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       const retryElevation = retry && path === paths.elevate && request.method === 'POST' && typeof binding === 'string'
         ? () => strategy.binding?.(event, context) === binding && retry()
         : undefined;
-      const prepared = { ...sent, headers, onResponse, ...(remembered === undefined ? {} : { rememberedFactor: remembered }), [retryUndispatchedElevation]: retryElevation };
+      const operation = request[observedOperation] ?? operations.get(path);
+      const prepared = { ...sent, headers, onResponse, ...(remembered === undefined ? {} : { rememberedFactor: remembered }), [retryUndispatchedElevation]: retryElevation, ...(operation === undefined ? {} : { [observedOperation]: operation }) };
       return await transport.upstream<T>(event, path, prepared);
     } catch (error) {
       if (write && issuesCredentials) wrote(event);

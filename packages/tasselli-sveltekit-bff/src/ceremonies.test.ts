@@ -3,7 +3,7 @@ import { ceremonyTable, createCeremonies, emailConfirmation, emailConfirmationCo
 import { defineBffConfig } from './config.ts';
 import { AppError } from './internal/app-error.ts';
 import { sealFlow, unsealFlow } from './internal/crypto.ts';
-import type { RouteMatcher } from './transport.ts';
+import type { RouteMatcher, UpstreamObservation } from './transport.ts';
 import { createContextLayer, type KitContext } from './context.ts';
 import { createElevation } from './elevation.ts';
 import { defineProvider, google, microsoft, providerRegistry } from './providers.ts';
@@ -76,7 +76,7 @@ const settings = {
 const withoutProviders = defineBffConfig(() => settings, { sealedContext: true });
 const googleTable = () => ceremonyTable({ entries: { '/oidc/google/begin': oidcBegin({ provider: 'google', path: '/auth/oidc/google/begin' }) } });
 
-function setup(routes: Record<string, Handler[]>, options: { contextSameSite?: 'lax' | 'none'; table?: CeremonyTable; config?: typeof config; stateCheck?: (identity: { userId: string; product: unknown }) => boolean; stateProduct?: (value: unknown) => unknown; store?: ReturnType<typeof memoryContextStore>; routes?: RouteMatcher[]; shapeState?: () => { body: unknown }; registry?: typeof providers; strategy?: ReturnType<typeof sealedContext>; returnTarget?: (view: string) => string | undefined } = {}) {
+function setup(routes: Record<string, Handler[]>, options: { contextSameSite?: 'lax' | 'none'; table?: CeremonyTable; config?: typeof config; stateCheck?: (identity: { userId: string; product: unknown }) => boolean; stateProduct?: (value: unknown) => unknown; store?: ReturnType<typeof memoryContextStore>; routes?: RouteMatcher[]; shapeState?: () => { body: unknown }; registry?: typeof providers; strategy?: ReturnType<typeof sealedContext>; returnTarget?: (view: string) => string | undefined; observe?: (observation: UpstreamObservation) => void } = {}) {
   const table = options.table ?? googleTable();
   const config = options.config ?? withGoogle;
   const store = options.store ?? memoryContextStore();
@@ -87,7 +87,7 @@ function setup(routes: Record<string, Handler[]>, options: { contextSameSite?: '
     if (!next) throw new Error(`unexpected ${key}`);
     return typeof next === 'function' ? next(request) : next;
   });
-  const session = createSession({ layer, ...(options.strategy ? { session: options.strategy } : {}), transport: { config, send: fake.send, routes: [...(options.routes ?? []), ...table.routes] }, ...(options.stateCheck ? { stateCheck: options.stateCheck } : {}), ...(options.stateProduct ? { stateProduct: options.stateProduct } : {}) });
+  const session = createSession({ layer, ...(options.strategy ? { session: options.strategy } : {}), transport: { config, send: fake.send, routes: [...(options.routes ?? []), ...table.routes], ...(options.observe ? { observe: options.observe } : {}) }, ...(options.stateCheck ? { stateCheck: options.stateCheck } : {}), ...(options.stateProduct ? { stateProduct: options.stateProduct } : {}) });
   const elevation = createElevation({ session });
   const ceremonies = createCeremonies({ config, session, elevation, table, providers: options.registry ?? providers, oidc: { returnPath: '/login/oidc' }, ...(options.returnTarget ? { returnTarget: options.returnTarget } : {}), ...(options.shapeState ? { shapeState: options.shapeState } : {}) });
   let id: string | undefined;
@@ -215,6 +215,27 @@ test('a login step forwards the browser user agent and another write does not', 
   const agent = (path: string) => requests.find((request) => new URL(request.url).pathname === path)!.headers.get('user-agent');
   assert.notStrictEqual(agent('/auth/identity/login/browser/email-link'), 'Browser/1.0');
   assert.strictEqual(agent('/auth/identity/login/browser/password'), 'Browser/1.0');
+});
+
+test('the observer names a login step sign_in and the binding bind; another anonymous write has no operation', async () => {
+  const seen: UpstreamObservation[] = [];
+  const { op } = setup(
+    {
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /auth/identity/login/browser/password': [signedInAnswer()],
+      'GET /auth/identity/state': [stateAnswer(), stateAnswer()],
+      'POST /auth/identity/login/browser/email-link': [tasselliSuccessResponse({}, { status: 202 })],
+    },
+    { observe: (observation) => void seen.push(observation) },
+  );
+  await op('/login/email-link', { login: 'ada@example.com' });
+  await op('/login/password', { login: 'ada@example.com', password: 'correct horse' });
+  const reported = seen.map(({ method, status, operation, outcome }) => ({ method, status, operation, outcome }));
+  assert.deepInclude(reported, { method: 'GET', status: 200, operation: 'bind', outcome: 'ok' });
+  assert.deepInclude(reported, { method: 'POST', status: 202, operation: undefined, outcome: 'ok' });
+  assert.deepInclude(reported, { method: 'POST', status: 200, operation: 'sign_in', outcome: 'ok' });
+  assert.strictEqual(seen.filter((observation) => observation.operation === 'sign_in').length, 1);
+  for (const observation of seen) assert.notInclude(JSON.stringify(observation), 'ada@example.com');
 });
 
 test('a password login binds, signs in, rotates the token and answers the state', async () => {

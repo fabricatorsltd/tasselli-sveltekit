@@ -77,6 +77,7 @@ export function createBff<Product = null, State = unknown>(options: BffOptions<P
     extraHeaders: options.extraHeaders,
     presentation: options.presentation,
     timeoutMs: options.timeoutMs,
+    observe: options.observe,
   };
   let registry: ProviderRegistry;
   if (providers === undefined) registry = providerRegistry([]);

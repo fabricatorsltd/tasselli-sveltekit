@@ -5,6 +5,7 @@ import { AppError, type ActionChallengeView } from './internal/app-error.ts';
 import { constantTimeEqual, hmacSha256, randomToken, sealFlow, unsealFlow } from './internal/crypto.ts';
 import { contextLocks } from './internal/context-lock.ts';
 import { flowAccess } from './internal/flow-context.ts';
+import { observedOperation, type ObservedOperation } from './internal/send.ts';
 import { dropRememberedFactor, holdRememberedFactor, readRememberedFactor } from './internal/remembered.ts';
 import type { BffConfig } from './internal/settings.ts';
 import { linkPageHeaders, tasselliLinkToken } from './links.ts';
@@ -1789,7 +1790,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     if (value.access === 'anonymous') {
       if (method === 'GET') return session.upstream(event, context, path);
       await session.ensureBinding(event, context);
-      return session.upstream(event, context, path, { method, body: sent, onError, ...(signsIn ? { forwardUserAgent: true } : {}), ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}), ...(extra.presentRememberedFactor ? { presentRememberedFactor: true } : {}), ...(extra.onResponse ? { onResponse: extra.onResponse } : {}) });
+      const request: SessionRequestOptions & ObservedOperation = { method, body: sent, onError, ...(signsIn ? { forwardUserAgent: true, [observedOperation]: 'sign_in' as const } : {}), ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}), ...(extra.presentRememberedFactor ? { presentRememberedFactor: true } : {}), ...(extra.onResponse ? { onResponse: extra.onResponse } : {}) };
+      return session.upstream(event, context, path, request);
     }
     if (value.stepUp) return elevation.stepUpWrite(event, context, path, sent, { method: method as Exclude<HttpMethod, 'GET'>, fresh: true, ...(value.keepInvalidProof === true ? { keepInvalidProof: true } : {}), ...(value.confirmVerify ? { unspentOn: verifyUnspent, ...(onError ? { onError } : {}) } : {}), ...(extra.presentRememberedFactor ? { presentRememberedFactor: true } : {}) });
     if (method === 'GET') return session.call(event, context, path);
@@ -2547,8 +2549,10 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         // sent at most once.
         const strategy = session.strategy;
         const jar = new Set(Object.keys(context.cookies));
-        const result = await session.transport.upstream(event, path, {
+        const forwarded: UpstreamOptions & ObservedOperation = {
           ...request,
+          // A link or a reauthentication through the provider is no sign-in.
+          ...(purpose === undefined || purpose === 'login' ? { [observedOperation]: 'sign_in' as const } : {}),
           headers: strategy.requestHeaders(event, context, path),
           onResponse: (answer) => {
             if (strategy.acceptResponse(event, context, answer, path).bindingChanged) {
@@ -2557,7 +2561,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
               delete context.emailConfirmation;
             }
           },
-        });
+        };
+        const result = await session.transport.upstream(event, path, forwarded);
         const origin = options.config(event).publicOrigin;
         const location = result.location;
         let local = false;

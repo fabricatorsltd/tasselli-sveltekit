@@ -34,6 +34,14 @@ export interface ElevationRecovery {
   [singleElevationWrite]?: true;
 }
 
+// Internal tag of a Kit session call, reported as `operation` to the transport's observer.
+export const observedOperation = Symbol('observedOperation');
+/** The Kit's own session calls the observer names: binding, sign-in completion, refresh, the step-up exchange, sign-out. */
+export type UpstreamOperation = 'bind' | 'sign_in' | 'refresh' | 'step_up' | 'sign_out';
+export interface ObservedOperation {
+  [observedOperation]?: UpstreamOperation;
+}
+
 /** Where and how one request reaches the backend: a base origin and a fetch (the global one, or a service binding). */
 export interface Upstream {
   origin: string;
