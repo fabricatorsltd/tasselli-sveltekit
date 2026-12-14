@@ -174,6 +174,16 @@ when another process changes the session.
   `nodeHubConnector({ tls })` is the upstream of the notification stream on Node. `unsubscribe: { config }` adds the
   one-click unsubscribe forwarder.
 
+## `/presence` (Workers-safe)
+
+- `createPresence(bff, { upstream, stream })`: the route handlers of Tasselli 0.35's `MapTasselliPresence` (`beat`,
+  `leave`, `read`) and `stream`, through the sealed session. The browser names only a type and an id; the host
+  resolves the scope. Each handler checks the type, id, client id and state before any backend call (400
+  `Bff.InvalidInput`), writes need the CSRF token, and the answer is rebuilt from checked fields; `Presence.*` codes
+  pass through. Pass `presenceRoutes()` in `createBff({ routes })`. `stream: { enabled: true }` adds the server-sent event
+  stream of the presence hub (`event: presence`), with the notification stream's caps, lifetime and rules. See
+  [presence](../../docs/content/presence.md).
+
 ## `/notifications` (Workers-safe) and `/unsubscribe-worker` (Workers-only)
 
 - `createNotifications(bff, { scope, links, stream })`: one route handler per inbox route of Tasselli 0.32's
