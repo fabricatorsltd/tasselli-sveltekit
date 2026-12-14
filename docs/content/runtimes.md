@@ -8,7 +8,8 @@ never call the global `fetch` and read configuration per request. Each `package.
 | --- | --- |
 | `@tasselli/sveltekit-presentation/time`, `/locale`, `/presentation`, `/accessibility`, `/prefs`, `/client`, `/scope` | Workers-safe |
 | `@tasselli/sveltekit-presentation/realtime-client` | Workers-safe; runs in the browser with the product's `@microsoft/signalr` |
-| `@tasselli/sveltekit-bff` (root, `createBff`), `/config`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing`, `/realtime`, `/notifications` | Workers-safe (`/realtime` relays on Workers; on Node it needs `/node-server`) |
+| `@tasselli/sveltekit-presentation/presence-client` | Workers-safe; runs in the browser |
+| `@tasselli/sveltekit-bff` (root, `createBff`), `/config`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing`, `/realtime`, `/notifications`, `/presence` | Workers-safe (`/realtime` relays on Workers; on Node it needs `/node-server`) |
 | `@tasselli/sveltekit-seo/policy`, `/head`, `/schema`, `/sitemap`, `/robots`, `/llms`, `/vitals`, `/Seo.svelte` | Workers-safe (`/vitals` runs in the browser) |
 | `@tasselli/sveltekit-bff/config/node` | Node only (`process.env`) |
 | `@tasselli/sveltekit-bff/context/file-store` | Node only (sealed files) |
@@ -47,8 +48,9 @@ other Node modules. A Worker that relays a [realtime hub](realtime.md#cloudflare
 
 ## Versions of Tasselli
 
-Each package declares the Tasselli range each concern speaks under `fabricators.tasselli`. Every range ends before
-0.35.0, the first minor release the Kit has not been checked against: 0.34.x is the verified line. The lower bound is
+Each package declares the Tasselli range each concern speaks under `fabricators.tasselli`. Every range but presence ends
+before 0.35.0, the first minor release the Kit has not been checked against: 0.34.x is the verified line. Presence needs
+0.35.0, the release that added it, and its range ends before 0.36.0. The lower bound is
 the oldest release the [contract test](testing.md#the-kits-contract-test) passes for that concern, run against 0.32.0,
 0.33.0 and 0.34.0 in CI. The Kit no longer supports Tasselli before 0.32.0 (0.4.x keeps 0.29.1 and later).
 
@@ -69,6 +71,7 @@ the oldest release the [contract test](testing.md#the-kits-contract-test) passes
 | access | `>=0.34.0 <0.35.0` | `AddTasselliAccess`: the `access` member of the authentication state, and the codes `Authentication.AccessDenied`, `Authentication.AccessPolicyUnavailable`, `Authentication.MfaSetupRequired` and `Authentication.MfaLoginRequired` |
 | actionConfirmation | `>=0.34.0 <0.35.0` | `AddTasselliActionConfirmation` and `POST /action-confirmations/verify` |
 | rememberedFactor | `>=0.34.0 <0.35.0` | The remembered second factor of the conditional access policy |
+| presence | `>=0.35.0 <0.36.0` | `MapTasselliPresence` and `MapTasselliPresenceHub`, for `/presence` ([presence](presence.md)); a host before 0.35.0 answers 404 and the browser helper stops |
 
 Releases before 0.29.0 use the old header and cookie names, which the Kit no longer speaks. The `/testing` fixtures
 describe the Tasselli 0.29.0 wire, which 0.30 keeps.

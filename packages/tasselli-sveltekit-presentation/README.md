@@ -82,12 +82,24 @@ owner-scoped values for the signed-in person. Best effort, browser only.
 
 Browser helpers for calls to the BFF: `createClient()` gives `readState`, `get` and `post` (with `X-App-CSRF` and a
 request id reused across retries of the same write), and failures throw `AppRequestError` with the trace id.
+`keepalive(path, body)` sends a write at once with `fetch`'s `keepalive` flag and the CSRF token the client holds, for a
+page that is going away.
 
 ## `/scope`
 
 Owner-scoped client state: `LifecycleLease` (stale work after a newer start or an unmount), `createScopedCache` (an
 in-memory stale-while-revalidate cache for one signed-in owner and scope, cleared on an owner change, a read that outlived its owner rejecting with `OwnerChangedError`, invalidated per
 scope prefix) and `reconcileLostSave` (settles a save whose answer was lost from a fresh revisioned read).
+
+## `/presence-client`
+
+`trackPresence(client, { type, id, editing, onChange, stream })` keeps this page present on a record behind the BFF's
+presence routes (Tasselli 0.35) and returns the function that stops it: it beats while the page is visible (and while
+hidden only when `editing()` is true), when `editing()` changes and when the page is shown again, leaves with
+`client.keepalive` on `pagehide`, reads after each event of the BFF's stream, stops on 400, 401, 403 and 404 and backs off
+with jitter on 409, 429, 503 and a network failure. It mints its client id in memory, renders nothing and hands the
+viewers to `onChange`. `client.keepalive(path, body)` from `/client` is the write it leaves with. See
+[presence](../../docs/content/presence.md).
 
 ## `/realtime-client`
 

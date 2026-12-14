@@ -230,6 +230,21 @@ a staff invalidation on the host ends it at once with a retry, after which the r
 runs once more on Workers: `contract/stream-worker.mjs`, bundled from the Kit's sources and run in workerd
 (Miniflare), opens the host's hub with an `Upgrade` fetch through the send port.
 
+From 0.35 the host also registers document presence (`AddTasselliPresence` over the memory store, `MapTasselliPresence`
+and `MapTasselliPresenceHub`; `contract/tasselli-host/Presence.cs`, compiled only then) for two people of their own, with
+short intervals so no case waits long: a beat every 5 seconds, entries that live 15 seconds, one write per entry per
+5 seconds, three resources per session, a host rate limit of 30 requests per 10 seconds for each session, and the hub's check
+of its watches every 10 seconds (`TasselliRealtimeOptions.ReauthenticationInterval`, which the realtime cases of a 0.35
+host share). A resource id that starts with `denied-` is refused, one that starts with `broken-` makes the authorizer
+throw, and a test route revokes one id. `contract/presence.contract.test.ts` runs `createPresence` and `trackPresence`
+against it: a beat that the other person sees (never the caller's own client), a state change shown as `editing`, another
+tab listed as `self`, a leave, the host's `Presence.NotFound`, `Presence.Unavailable`, `Presence.TooManyResources` and
+429, the BFF's own 400s, the stream with `nodeHubConnector` (an empty `event: presence` for a join, a change and a leave;
+`event: denied` for a refused resource, for a resource revoked while the stream is open and for a sign-out) and the
+helper with two people over real timers. A local feed without `Tasselli.Presence.AspNetCore` at the tested version fails
+the run. The stream on Workers is not part of the presence cases: it shares the notification stream's code, which
+`contract/stream-worker.mjs` runs.
+
 From 0.33 (`TASSELLI_VERSION=0.33.0`) the script builds the host with `TasselliProviderReauthentication=true`, which
 registers `AddTasselliIdentityOidcReauthentication` for the stub provider (`contract/tasselli-host/ProviderReauthentication.cs`,
 compiled only then) beside the product's own reauthentication stand-in, and links a provider-only person (no password)

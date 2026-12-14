@@ -5,6 +5,20 @@ breaking minor release carries a migration note.
 
 ## Unreleased
 
+The Kit for Tasselli .NET 0.35.0's document presence (RFC 0003): which people have a record open, and whether they have
+unsaved changes; and an observer for every backend call. Nothing changes for a product that uses neither.
+
+### @tasselli/sveltekit-presentation
+
+- `/presence-client` exports `trackPresence(client, { type, id, editing, onChange })`. It beats at the interval the host
+  answers while the page is visible and, while hidden, only when `editing()` is true; beats when `editing()` changes and
+  when the page is shown again, 6 seconds after its last answered beat (the host drops a write inside its 5 second window); leaves with `keepalive` on `pagehide` and when
+  stopped; reads after each event of the BFF's stream (`stream: true`) at most once a second; stops on 400, 401, 403 and
+  404 and backs off with jitter on 409, 429, 503 and a network failure. Its client id is minted in memory for each call.
+  It renders nothing. See [presence](docs/content/presence.md).
+- The client from `/client` has `keepalive(path, body)`: a synchronous POST with the CSRF token it holds and `fetch`'s
+  `keepalive` flag, for a page that is going away. It is for idempotent writes that may be lost, sends nothing and answers false before the client holds a token or for a path that is not a plain path under `apiBase`. The stream of the helper closes on `pagehide`.
+
 ### @tasselli/sveltekit-bff
 
 - The transport and `createBff` take `observe`, called once per backend call with its route name, method, status,
@@ -15,12 +29,25 @@ breaking minor release carries a migration note.
   [observe backend calls](docs/content/observability.md).
 - `RouteMatcher` takes `name`, the route's label in those reports; with `observe` set, an invalid name throws `TypeError`
   at creation.
+- `/presence` exports `presenceRoutes(upstream = '/presence')` for `createBff` and `createPresence(bff, options)`, with the
+  handlers `beat`, `leave`, `read` and `stream` for Tasselli 0.35's `MapTasselliPresence` and `MapTasselliPresenceHub`.
+  Each handler checks the type, id, client id and state before any backend call (400 `Bff.InvalidInput`), sends the
+  sealed session and answers a snapshot rebuilt from checked fields; `Presence.*` codes and the host's 429 pass through.
+  There is no scope callback: the host resolves the scope. The stream (`stream: { enabled: true }`, off by default) sends
+  `event: presence` with `data: {}` for each change, and ends with `event: denied` when the hub refuses the watch or its
+  periodic check drops it.
+- The notification stream's code moved to a module shared with the presence stream, which also shares its caps and eviction on one BFF, and the hub protocol client takes the
+  method, arguments, pushed target and denied code of the hub it speaks to, and a pushed `denied` invocation that ends the
+  watch. The notification stream behaves as before.
+- `fabricators.tasselli` adds `presence`, `>=0.35.0 <0.36.0`. The other ranges are unchanged.
 
 ### Documentation
 
 - The trace page no longer says the transport sends the trace headers in a later release: it sends them.
 - A new page wires a Node BFF into the OpenTelemetry Collector, Prometheus, Tempo, Loki and Grafana setup of Tasselli
   .NET 0.35, and says how Workers export.
+
+Release note: the other `fabricators.tasselli` ranges still end before 0.35.0. Before this is released they must move to 0.35.x, and a contract CI job for a published Tasselli 0.35.0 must be added; presence has run only against a local build of the 0.35.0 source.
 
 ## 0.5.0 (2026-12-14)
 
