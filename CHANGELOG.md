@@ -3,6 +3,25 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## Unreleased
+
+### @tasselli/sveltekit-bff
+
+- The transport and `createBff` take `observe`, called once per backend call with its route name, method, status,
+  outcome (`ok`, `error`, `timeout`, `aborted`, `not_dispatched`), duration, a known error code and the trace and
+  span ids it sent, and nothing else: no URL, query, body, header, cookie, token, person or tenant. The Kit's session
+  calls carry `operation` (`bind`, `sign_in`, `refresh`, `step_up`, `sign_out`). The product bridges it to
+  OpenTelemetry itself; a throw or a rejection of the callback is ignored. See
+  [observe backend calls](docs/content/observability.md).
+- `RouteMatcher` takes `name`, the route's label in those reports; with `observe` set, an invalid name throws `TypeError`
+  at creation.
+
+### Documentation
+
+- The trace page no longer says the transport sends the trace headers in a later release: it sends them.
+- A new page wires a Node BFF into the OpenTelemetry Collector, Prometheus, Tempo, Loki and Grafana setup of Tasselli
+  .NET 0.35, and says how Workers export.
+
 ## 0.5.0 (2026-12-14)
 
 The Kit for Tasselli .NET 0.34.0: the friction half of conditional access (network zones, blocks and country lists

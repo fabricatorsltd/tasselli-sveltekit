@@ -33,8 +33,11 @@ export const transport = createTransport({
 | `extraHeaders(event, request)` | none | Product headers (a team or mode header); they cannot replace a Kit header |
 | `presentation(event, settings)` | the chosen language and the resolved zone | What to send as `x-locale` and `x-timezone` |
 | `timeoutMs` | 30000 | After it, 503 `Bff.BackendUnavailable` |
+| `observe(observation)` | none | Called once per call with its route name, method, status, outcome, duration and trace ids; see [observe backend calls](observability.md) |
 
-A route matcher is `{ method, path, query?, idempotent?, confirmable?, bodyless?, redirect?, conditional?, errorUserId?, timeoutMs? }`. `path` and `query` must be anchored (`^...$`),
+A route matcher is `{ method, path, name?, query?, idempotent?, confirmable?, bodyless?, redirect?, conditional?, errorUserId?, timeoutMs? }`.
+`name` labels the route in `observe` reports: 1 to 64 characters of `a-z`, `0-9`, `.`, `_` and `-`, starting with a
+letter, or, when `observe` is set, `createTransport` throws. `path` and `query` must be anchored (`^...$`),
 or `createTransport` throws. Without `query`, a request with a query string is rejected. Methods are `GET`, `POST`,
 `PUT`, `PATCH` and `DELETE`.
 

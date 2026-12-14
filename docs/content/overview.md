@@ -24,6 +24,7 @@ options and callbacks.
 - Locale and time zone: [resolve the request presentation and format dates](presentation.md).
 - Accessibility preferences: [apply them before the first paint, store them on the device and save them to the account](accessibility.md).
 - Error references: [propagate W3C traces and show the trace id](trace.md).
+- Observability: [report every backend call to OpenTelemetry, Prometheus, Tempo and Loki](observability.md).
 - Message catalogs: [check catalogs and find text outside them](catalogs.md).
 - Indexing: [keep private pages out of search and AI answers](indexing.md).
 - Public pages: [locale prefix, translated slugs, head metadata, structured data, sitemap, llms.txt and field metrics](public-pages.md).
