@@ -356,6 +356,15 @@ export interface Client {
    * once. Pass it to `realtimeConnectionOptions` from `/realtime-client`.
    */
   prepareRealtime(body?: { verify?: boolean }, path?: string): Promise<{ expiresAt: number | null }>;
+  /**
+   * For idempotent writes only, such as a leave: a fire-and-forget JSON write for a page that is going away (`pagehide`, an unmount): POST `<apiBase><path>` with the
+   * CSRF token this client already holds, sent at once with `keepalive` so the browser finishes it after the page is
+   * gone. It reads no state and awaits nothing, since neither can run during an unload; the answer and any failure are
+   * dropped, and a failed send is never repeated, so a write that must happen exactly once does not belong here. `path`
+   * is relative to `apiBase` and starts with a single `/`. Returns false, sending nothing, for any other path and when
+   * the client holds no token yet (no state or write has completed).
+   */
+  keepalive(path: string, body?: unknown): boolean;
 }
 
 /** The JSON body, or undefined for 204 and other empty answers. */
@@ -553,9 +562,28 @@ export function createClient(options: ClientOptions = {}): Client {
     }
   }
 
+  function keepalive(path: string, body: unknown = {}): boolean {
+    if (csrf === undefined || typeof path !== 'string' || !/^\/(?![/\\])/.test(path)) return false;
+    try {
+      const sent = call(`${apiBase}${path}`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        keepalive: true,
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json', [csrfHeader]: csrf, [requestIdHeader]: crypto.randomUUID().replaceAll('-', '') },
+        body: JSON.stringify(body),
+      });
+      sent.catch(() => undefined);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   return {
     readState: <T>() => read<T>(`${apiBase}/state`),
     prepareRealtime,
+    keepalive,
     state,
     operation,
     owner: () => owner ?? null,

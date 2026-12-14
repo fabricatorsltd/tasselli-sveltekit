@@ -455,3 +455,47 @@ test('a challenge member that is not the BFF\'s shape reads as no challenge', as
   const open = await requestError(Response.json(challengeBody({ phrase: null, assurance: null, methods: [] }), { status: 403 }));
   assert.deepEqual([open.challenge?.phrase, open.challenge?.assurance, open.challenge?.methods], [null, null, []]);
 });
+
+test('keepalive sends the kept token at once with keepalive, drops the answer and sends nothing before a token is held', async () => {
+  const { calls, fetch } = recorder([Response.json({ csrf: 'c1', status: 'anonymous' }), Response.json({ ok: true })]);
+  const client = createClient({ fetch, apiBase: '/bff' });
+  assert.isFalse(client.keepalive('/presence/order/1/leave', { clientId: 'x' }), 'no token yet');
+  assert.strictEqual(calls.length, 0);
+  await client.state();
+  assert.isTrue(client.keepalive('/presence/order/1/leave', { clientId: 'x' }));
+  assert.strictEqual(calls.length, 2, 'the request left in the same tick');
+  const sent = calls[1]!;
+  assert.strictEqual(sent.url, '/bff/presence/order/1/leave');
+  assert.deepEqual([sent.init.method, sent.init.keepalive, sent.init.credentials, sent.init.body], ['POST', true, 'same-origin', '{"clientId":"x"}']);
+  const headers = new Headers(sent.init.headers);
+  assert.strictEqual(headers.get('x-app-csrf'), 'c1');
+  assert.match(headers.get('x-app-request-id')!, /^[0-9a-f]{32}$/);
+});
+
+test('keepalive survives a send that fails at once or later', async () => {
+  const failing = createClient({
+    fetch: (async (url: string) => {
+      if (url.endsWith('/state')) return Response.json({ csrf: 'c1', status: 'anonymous' });
+      throw new Error('offline');
+    }) as unknown as typeof globalThis.fetch,
+  });
+  await failing.state();
+  assert.isTrue(failing.keepalive('/x'));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const throwing = createClient({
+    fetch: ((url: string) => {
+      if (url.endsWith('/state')) return Promise.resolve(Response.json({ csrf: 'c1', status: 'anonymous' }));
+      throw new TypeError('bad init');
+    }) as unknown as typeof globalThis.fetch,
+  });
+  await throwing.state();
+  assert.isFalse(throwing.keepalive('/x'));
+});
+
+test('keepalive refuses a path that is not a plain path under the API base', async () => {
+  const { calls, fetch } = recorder([Response.json({ csrf: 'c1', status: 'anonymous' })]);
+  const client = createClient({ fetch });
+  await client.state();
+  for (const path of ['//evil.example/x', '/\\evil.example', 'https://evil.example/x', 'x', '', undefined as unknown as string]) assert.isFalse(client.keepalive(path), String(path));
+  assert.strictEqual(calls.length, 1, 'nothing was sent');
+});
