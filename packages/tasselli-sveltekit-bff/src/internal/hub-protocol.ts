@@ -1,5 +1,5 @@
-// A minimal client of SignalR's JSON hub protocol, enough for the notification stream (NT 10.2, RT 2.3): the
-// handshake, one invocation and its completion, pushed invocations, pings and the close message. Runtime-neutral: it
+// A minimal client of SignalR's JSON hub protocol, enough for the notification and presence streams (NT 10.2, RT 2.3):
+// the handshake, one invocation and its completion, pushed invocations, pings and the close message. Runtime-neutral: it
 // speaks over a message socket that the Workers upstream (fetch with Upgrade) or the Node one (/node-server) provides.
 
 /** A WebSocket to the hub, as text messages. Each listener is registered once. */
@@ -31,8 +31,8 @@ export type HubOutcome = 'watching' | 'denied' | 'retry';
 const separator = '\u001e';
 
 export interface HubClient {
-  /** Runs the handshake and `Watch(scope)`; answers once the completion arrives, the socket ends or the time runs out. */
-  watch(scope: string, timeoutMs: number): Promise<HubOutcome>;
+  /** Runs the handshake and the watch invocation; answers once the completion arrives, the socket ends or the time runs out. */
+  watch(timeoutMs: number): Promise<HubOutcome>;
   /** Sends a ping (type 6); the server drops a client that sends nothing for its client timeout (30 s by default). */
   ping(): void;
   /** When the last message arrived from the hub (ms since the epoch). */
@@ -40,24 +40,36 @@ export interface HubClient {
   close(): void;
 }
 
-// A HubException reaches the client as "... HubException: <message>" with detailed errors off.
-function verdict(error: string): Exclude<HubOutcome, 'watching'> {
-  return error.endsWith('Notifications.Denied') ? 'denied' : 'retry';
+export interface HubClientOptions {
+  messageBytes: number;
+  /** The hub method `watch` invokes, with its string arguments: `Watch` and the scope, or the type and id. */
+  method: string;
+  arguments: readonly string[];
+  /** The pushed invocation that carries a notice: `inbox` or `changed`. */
+  target: string;
+  /** What a refusal's message ends with when it must stop the stream: `Notifications.Denied` or `Presence.Denied`. */
+  deniedCode: string;
+  /** A pushed invocation that tells the client the hub dropped the watch; the hub has none when it is left out. */
+  deniedTarget?: string;
+  /** Runs for each pushed notice, its arguments never read (D14: the browser gets no value). */
+  pushed: () => void;
+  /**
+   * Runs once, after `watch` answered `watching`, when the hub closes, sends a close message, sends something malformed
+   * or too large, pushes `deniedTarget`, or the socket ends: `denied` for a close message naming `deniedCode` and for
+   * `deniedTarget`, else `retry`.
+   */
+  ended: (outcome: Exclude<HubOutcome, 'watching'>) => void;
 }
 
-/**
- * Wraps a socket. `inbox` runs for each pushed `inbox` invocation, its arguments never read (D14: the browser gets no
- * value); `ended` runs once, after `watch` answered `watching`, when the hub closes, sends a close message, sends
- * something malformed or too large, or the socket ends: `denied` for a close message naming Notifications.Denied,
- * else `retry`.
- */
-export function hubClient(socket: HubSocket, options: { messageBytes: number; inbox: () => void; ended: (outcome: Exclude<HubOutcome, 'watching'>) => void }): HubClient {
+/** Wraps a socket. */
+export function hubClient(socket: HubSocket, options: HubClientOptions): HubClient {
+  // A HubException reaches the client as "... HubException: <message>" with detailed errors off.
+  const verdict = (error: string): Exclude<HubOutcome, 'watching'> => (error.endsWith(options.deniedCode) ? 'denied' : 'retry');
   let buffered = '';
   let handshaken = false;
   let watching = false;
   let finished = false;
   let seen = Date.now();
-  let scopeSent = '';
   let settle: ((outcome: HubOutcome) => void) | undefined;
   const invocationId = '1';
 
@@ -86,13 +98,14 @@ export function hubClient(socket: HubSocket, options: { messageBytes: number; in
       // The handshake answer is {} or {"error": ...}.
       if (body.error !== undefined) return finish('retry');
       handshaken = true;
-      socket.send(`${JSON.stringify({ type: 1, invocationId, target: 'Watch', arguments: [scopeSent] })}${separator}`);
+      socket.send(`${JSON.stringify({ type: 1, invocationId, target: options.method, arguments: options.arguments })}${separator}`);
       return;
     }
-    if (body.type === 1 && body.target === 'inbox') {
-      if (watching) options.inbox();
+    if (body.type === 1 && body.target === options.target) {
+      if (watching) options.pushed();
       return;
     }
+    if (body.type === 1 && options.deniedTarget !== undefined && body.target === options.deniedTarget) return finish('denied');
     if (body.type === 3 && body.invocationId === invocationId && settle) {
       if (typeof body.error === 'string') return finish(verdict(body.error));
       watching = true;
@@ -119,9 +132,8 @@ export function hubClient(socket: HubSocket, options: { messageBytes: number; in
   socket.onClose(() => finish('retry'));
 
   return {
-    watch(scope, timeoutMs) {
+    watch(timeoutMs) {
       if (finished) return Promise.resolve('retry');
-      scopeSent = scope;
       return new Promise<HubOutcome>((resolve) => {
         const timer = setTimeout(() => finish('retry'), timeoutMs);
         settle = (outcome) => {

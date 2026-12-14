@@ -364,8 +364,8 @@ test('the hub client joins records split across messages and sends pings', async
   let text: (value: string) => void = () => undefined;
   const socket: HubSocket = { send: (value) => void sent.push(value), close: () => undefined, onText: (listener) => (text = listener), onClose: () => undefined };
   let notices = 0;
-  const client = hubClient(socket, { messageBytes: 1_000, inbox: () => notices++, ended: () => undefined });
-  const watching = client.watch('a', 1_000);
+  const client = hubClient(socket, { messageBytes: 1_000, method: 'Watch', arguments: ['a'], target: 'inbox', deniedCode: 'Notifications.Denied', pushed: () => notices++, ended: () => undefined });
+  const watching = client.watch(1_000);
   text('{');
   text(`}${separator}{"type":3,"invoca`);
   text(`tionId":"1"}${separator}{"type":1,"target":"inbox","arguments":[{"v":1}]}${separator}`);
