@@ -43,6 +43,16 @@
   <ItemGroup Condition="'$(TasselliNotifications)' == 'true'">
     <PackageReference Include="Tasselli.Notifications.AspNetCore" Version="$(TasselliVersion)" />
   </ItemGroup>
+  <!-- Document presence needs Tasselli.Presence.AspNetCore (Tasselli 0.35 and later); older builds leave it out. -->
+  <PropertyGroup Condition="'$(TasselliPresence)' == 'true'">
+    <DefineConstants>$(DefineConstants);TASSELLI_PRESENCE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TasselliPresence)' != 'true'">
+    <Compile Remove="Presence.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TasselliPresence)' == 'true'">
+    <PackageReference Include="Tasselli.Presence.AspNetCore" Version="$(TasselliVersion)" />
+  </ItemGroup>
   <!-- Tasselli's provider reauthentication (AddTasselliIdentityOidcReauthentication) exists from 0.33; older builds leave it out. -->
   <PropertyGroup Condition="'$(TasselliProviderReauthentication)' == 'true'">
     <DefineConstants>$(DefineConstants);TASSELLI_PROVIDER_REAUTH</DefineConstants>

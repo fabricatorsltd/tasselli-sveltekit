@@ -89,8 +89,6 @@ internal static class ContractNotifications
         });
     }
 
-    public static void Use(WebApplication app) => app.UseRateLimiter();
-
     public static void Map(WebApplication app)
     {
         app.MapTasselliNotifications("/notifications", Policy, RateLimit);

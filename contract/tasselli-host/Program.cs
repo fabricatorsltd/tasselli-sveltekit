@@ -5,10 +5,10 @@
 // second-factor logins, a fifth for passkey sign-ins, the honeypot middleware for the hits the BFF forwards, from 0.30
 // the email confirmation and runtime external login stand-ins and, from 0.32, the realtime test hub and the
 // notification inbox, hub and unsubscribe route, from 0.33, Tasselli's provider reauthentication for a provider-only
-// person and, from 0.34, conditional access with a zone over the test address and the action confirmation
-// registration. Every mail is synthetic and kept in memory. It listens on plain HTTP
-// on the loopback address and stands in for a TLS-terminating proxy itself, because Tasselli's browser routes require
-// HTTPS. Never deploy it: the clock route moves its time for everyone.
+// person, from 0.34, conditional access with a zone over the test address and the action confirmation
+// registration and, from 0.35, document presence with its hub and two people who see each other. Every mail is
+// synthetic and kept in memory. It listens on plain HTTP on the loopback address and stands in for a TLS-terminating
+// proxy itself, because Tasselli's browser routes require HTTPS. Never deploy it: the clock route moves its time for everyone.
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using Tasselli.Application.Security;
@@ -50,6 +50,8 @@ var inboxSubject = new AuthenticationSubject(ContractDefaults.Authority, Contrac
 var streamSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.StreamUserId);
 var mailSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.MailUserId);
 var rememberSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.RememberUserId);
+var presenceASubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.PresenceAUserId);
+var presenceBSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.PresenceBUserId);
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
@@ -77,6 +79,8 @@ services.AddSingleton<IAuthenticationAccountResolver>(
         [ContractDefaults.StreamLogin] = streamSubject,
         [ContractDefaults.MailLogin] = mailSubject,
         [ContractDefaults.RememberLogin] = rememberSubject,
+        [ContractDefaults.PresenceALogin] = presenceASubject,
+        [ContractDefaults.PresenceBLogin] = presenceBSubject,
     })
 );
 services.AddSingleton<ContractProfiles>();
@@ -122,6 +126,9 @@ ContractRealtime.AddServices(services);
 #endif
 #if TASSELLI_NOTIFICATIONS
 ContractNotifications.AddServices(services, publicOrigin);
+#endif
+#if TASSELLI_PRESENCE
+ContractPresence.AddServices(services);
 #endif
 // The user agent a login sends is recorded, so the session list shows the browser the BFF forwards.
 services.AddTasselliSessionHttp(options =>
@@ -221,6 +228,14 @@ await using (AsyncServiceScope scope = app.Services.CreateAsyncScope())
     await scope
         .ServiceProvider.GetRequiredService<PasswordCredentialService>()
         .SetPasswordAsync(mailSubject, password, "contract:seed", FactorChangeSessionEffect.Preserve);
+#if TASSELLI_PRESENCE
+    await scope
+        .ServiceProvider.GetRequiredService<PasswordCredentialService>()
+        .SetPasswordAsync(presenceASubject, password, "contract:seed", FactorChangeSessionEffect.Preserve);
+    await scope
+        .ServiceProvider.GetRequiredService<PasswordCredentialService>()
+        .SetPasswordAsync(presenceBSubject, password, "contract:seed", FactorChangeSessionEffect.Preserve);
+#endif
 #if TASSELLI_NOTIFICATIONS
     await ContractNotifications.SeedAsync(scope.ServiceProvider, inboxSubject);
 #endif
@@ -326,8 +341,9 @@ app.UseAuthorization();
 #if TASSELLI_ACTION_CONFIRMATION
 app.UseTasselliActionConfirmation();
 #endif
-#if TASSELLI_NOTIFICATIONS
-ContractNotifications.Use(app);
+// One rate limiter in the pipeline for the inbox and presence routes alike.
+#if TASSELLI_NOTIFICATIONS || TASSELLI_PRESENCE
+app.UseRateLimiter();
 #endif
 app.MapTasselliSessions();
 app.MapTasselliIdentity();
@@ -344,6 +360,9 @@ ContractRealtime.Map(app, new Dictionary<string, AuthenticationSubject>(StringCo
 #endif
 #if TASSELLI_EMAIL_CODES
 ContractEmailCodes.Map(app, subject);
+#endif
+#if TASSELLI_PRESENCE
+ContractPresence.Map(app);
 #endif
 #if TASSELLI_NOTIFICATIONS
 ContractNotifications.Map(app);
@@ -682,6 +701,13 @@ internal static class ContractDefaults
     // and the grants it earns belong to it, so the other cases keep their sign-ins.
     public const string RememberLogin = "remember@contract.test";
     public static readonly Guid RememberUserId = Guid.Parse("5a7c9e1b-3d5f-4a6c-8e0a-2c4e6a8c0e1a");
+
+    // Two people of the presence cases only (Tasselli 0.35 and later): they see each other on a resource, and their
+    // sessions come and go with the cases.
+    public const string PresenceALogin = "presence-a@contract.test";
+    public static readonly Guid PresenceAUserId = Guid.Parse("3b5d7f9a-1c2e-4d6f-8a0b-4c6e8a0b2d4f");
+    public const string PresenceBLogin = "presence-b@contract.test";
+    public static readonly Guid PresenceBUserId = Guid.Parse("7e9a1c3b-5d6f-4a8c-b0d2-6f8a0c2e4b6d");
 
     // A person who signs in only through the stub provider, with no password (Tasselli 0.33 provider reauthentication).
     public const string ProviderOnlyExternalSubject = "external-person-provider-only";
