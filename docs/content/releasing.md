@@ -35,7 +35,7 @@ another dist-tag).
 
 ## The publish workflow
 
-A push of the tag `v<version>`, or a manual run on that tag, starts three jobs:
+A push of the tag `v<version>`, or a manual run on that tag, starts four jobs:
 
 1. `gate` (read only): the ref is a `v<semver>` tag, its commit is on `main`, and the `ci` run of that commit on `main`
    passed. It also reads the repository settings below and stops unless the `npmjs-push` environment exists with
@@ -43,7 +43,10 @@ A push of the tag `v<version>`, or a manual run on that tag, starts three jobs:
    creation, update and deletion. Otherwise the run stops; fix the cause and run it again on the tag.
 2. `verify` (read only): `npm ci`, build, `test:dist`, unit tests and the preflight with the tag. The tarballs and
    `SHA256SUMS` are uploaded as the run's artifact.
-3. `publish`: waits in the `npmjs-push` environment for a reviewer. It checks out only the publish script and its
+3. `supply-chain` (read only): EUProvGuard 1.3.0, pinned by SHA-256, scans the root `package-lock.json` (every
+   workspace package and tool) against OSV and EUVD and runs its source analysis. Any open CVE, open source finding or
+   incomplete scan stops the release; the SBOM and the text report are uploaded either way.
+4. `publish`: waits in the `npmjs-push` environment for a reviewer. It checks out only the publish script and its
    rules, installs nothing, checks each tarball against `SHA256SUMS`, reads names and versions from the tarballs,
    checks them against the tag, and runs `npm publish` per tarball in dependency order. Only this job has
    `id-token: write`. A version already on the registry with the same bytes is skipped, so a run again after a partial

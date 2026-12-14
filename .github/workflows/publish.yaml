@@ -138,8 +138,44 @@ jobs:
             ${{ runner.temp }}/release/release.json
           if-no-files-found: error
 
+  # The root lock file holds every workspace package and tool, so one scan covers the whole Kit.
+  supply-chain:
+    needs: gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      EUPROVGUARD_VERSION: v1.3.0
+      EUPROVGUARD_SHA256: a054edeae1d9b8cac0bfd2cdb43562c606a8292e9c4c72fe54667b972e6f23d5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+      - name: Install EUProvGuard
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/euprovguard" \
+            "https://github.com/fabricatorsltd/euprovguard/releases/download/$EUPROVGUARD_VERSION/euprovguard-linux-amd64"
+          echo "$EUPROVGUARD_SHA256  $RUNNER_TEMP/euprovguard" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/euprovguard"
+      - name: Scan the dependencies and source
+        env:
+          RELEASE_TAG: ${{ needs.gate.outputs.tag }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/supply-chain"
+          "$RUNNER_TEMP/euprovguard" -path . -name tasselli-sveltekit -version-tag "$RELEASE_TAG" -workers 2 \
+            -fail-on-findings -output "$RUNNER_TEMP/supply-chain/sbom.json" \
+            -text-report "$RUNNER_TEMP/supply-chain/report.txt"
+      - name: Preserve the scan reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: supply-chain-${{ needs.gate.outputs.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/supply-chain/
+          if-no-files-found: ignore
+
   publish:
-    needs: [gate, verify]
+    needs: [gate, verify, supply-chain]
     runs-on: ubuntu-latest
     environment: npmjs-push
     concurrency:
