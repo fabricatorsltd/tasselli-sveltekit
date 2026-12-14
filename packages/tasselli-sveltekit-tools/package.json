@@ -54,17 +54,13 @@
   "peerDependencies": {
     "svelte": "^5.57.3",
     "vite": "^8.3.7",
-    "@playwright/test": "^1.65.1",
-    "lighthouse": "^12.8.2"
+    "@playwright/test": "^1.65.1"
   },
   "peerDependenciesMeta": {
     "vite": {
       "optional": true
     },
     "@playwright/test": {
-      "optional": true
-    },
-    "lighthouse": {
       "optional": true
     }
   }

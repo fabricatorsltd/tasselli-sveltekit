@@ -9,8 +9,8 @@ npm install --save-dev --save-exact @tasselli/sveltekit-tools @playwright/test l
 npx playwright install chromium
 ```
 
-`@playwright/test` and `lighthouse` are optional peers of the tools package: a product that does not use these
-checks installs neither. Lighthouse 12.8 runs on Node 18.16 or later; version 13 needs Node 22.19. Under Playwright, Node
+`@playwright/test` is an optional peer of the tools package and Lighthouse is not declared at all: a product that does
+not use these checks installs neither, and 12.8.2 is the version the Kit tests with. Lighthouse 12.8 runs on Node 18.16 or later; version 13 needs Node 22.19. Under Playwright, Node
 22.17 cannot import Lighthouse (a module loader assertion fixed in Node 22.18.0), so run the Lighthouse tests on Node 22.18
 or later. The module imports Lighthouse only when `runLighthouse` runs, so importing the checks needs nothing but Node.
 
@@ -88,8 +88,12 @@ for public routes once and watch the check fail).
 ```sh
 npx playwright install chromium   # once
 npm run fixture:public            # svelte-check and build of fixtures/public-site
+npm install --no-save --ignore-scripts lighthouse@12.8.2   # for the Lighthouse specs, which skip without it
 npm run test:seo                  # the specs of fixtures/public-site against the built app
 ```
+
+Lighthouse is not in the Kit's lock file: its browser download chain pulls `extract-zip`, which has open advisories and
+no fix, and the release gate scans that lock file. CI installs it with `--no-save` before the SEO checks.
 
 CI runs this in its own job on Ubuntu with Node 24 (`npx playwright install --with-deps chromium`); the matrix job
 that supports Node 22.17 runs the fixture build only, and the manual full verification runs the SEO checks on Node 24

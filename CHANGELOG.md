@@ -41,6 +41,12 @@ unsaved changes; and an observer for every backend call. Nothing changes for a p
   watch. The notification stream behaves as before.
 - `fabricators.tasselli` adds `presence`, `>=0.35.0 <0.36.0`. The other ranges are unchanged.
 
+### @tasselli/sveltekit-tools
+
+- `lighthouse` is no longer an optional peer. `/seo-checks/playwright` still imports it only when an audit runs; install
+  `lighthouse@12.8.2` yourself, as the SEO checks guide says. Its browser download chain pulls `extract-zip`, which has
+  open advisories and no fix.
+
 ### Documentation
 
 - The trace page no longer says the transport sends the trace headers in a later release: it sends them.

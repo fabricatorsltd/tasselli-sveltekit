@@ -2,6 +2,9 @@ import { createServer } from 'node:net';
 import { chromium, test as base } from '@playwright/test';
 import { runLighthouse, type LighthouseResult } from './seo-checks.ts';
 
+// Not a literal, so the build needs no Lighthouse types: the package is the product's, installed only to audit.
+const lighthouseModule: string = 'lighthouse';
+
 // Playwright fixtures for the Lighthouse budgets: a Chromium that Playwright launches with a remote debugging port,
 // which Lighthouse then drives. Use `test` instead of Playwright's, set `lighthouseArgs` in `use`, and call `audit`.
 
@@ -11,7 +14,7 @@ import { runLighthouse, type LighthouseResult } from './seo-checks.ts';
  */
 export async function lighthouseAvailable(): Promise<boolean> {
   try {
-    await import('lighthouse');
+    await import(lighthouseModule);
     return true;
   } catch {
     return false;

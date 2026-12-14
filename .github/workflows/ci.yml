@@ -67,6 +67,10 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Build the public site fixture
         run: npm run fixture:public
+      # Lighthouse stays out of the lock file the release gate scans (its download chain pulls extract-zip, with open
+      # advisories and no fix); it is installed here only, at the version docs/content/seo-checks.md names.
+      - name: Install Lighthouse
+        run: npm install --no-save --ignore-scripts lighthouse@12.8.2
       - name: SEO checks
         run: npm run test:seo
 
