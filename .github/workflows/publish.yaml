@@ -145,8 +145,8 @@ jobs:
     permissions:
       contents: read
     env:
-      EUPROVGUARD_VERSION: v1.3.0
-      EUPROVGUARD_SHA256: a054edeae1d9b8cac0bfd2cdb43562c606a8292e9c4c72fe54667b972e6f23d5
+      EUPROVGUARD_VERSION: v1.4.0
+      EUPROVGUARD_SHA256: b1913c77bd3481c625d5e367352808e9876cf077737c182176909b5834933b2f
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

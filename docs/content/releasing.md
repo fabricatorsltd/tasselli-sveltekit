@@ -43,7 +43,7 @@ A push of the tag `v<version>`, or a manual run on that tag, starts four jobs:
    creation, update and deletion. Otherwise the run stops; fix the cause and run it again on the tag.
 2. `verify` (read only): `npm ci`, build, `test:dist`, unit tests and the preflight with the tag. The tarballs and
    `SHA256SUMS` are uploaded as the run's artifact.
-3. `supply-chain` (read only): EUProvGuard 1.3.0, pinned by SHA-256, scans the root `package-lock.json` (every
+3. `supply-chain` (read only): EUProvGuard 1.4.0, pinned by SHA-256, scans the root `package-lock.json` (every
    workspace package and tool) against OSV and EUVD and runs its source analysis. Any open CVE, open source finding or
    incomplete scan stops the release; the SBOM and the text report are uploaded either way.
 4. `publish`: waits in the `npmjs-push` environment for a reviewer. It checks out only the publish script and its
