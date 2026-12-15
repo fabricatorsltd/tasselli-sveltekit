@@ -6,7 +6,10 @@ breaking minor release carries a migration note.
 ## Unreleased
 
 The Kit for Tasselli .NET 0.35.0's document presence (RFC 0003): which people have a record open, and whether they have
-unsaved changes; and an observer for every backend call. Nothing changes for a product that uses neither.
+unsaved changes; and an observer for every backend call. Presence and the observer change nothing for a product that
+uses neither. The Kit also reads the hint of Tasselli .NET 0.35.0's device key factor for native apps (RFC 0006): a
+person whose one factor is a device key in an app is sent to that app instead of being offered an enrollment the host
+refuses.
 
 ### @tasselli/sveltekit-presentation
 
@@ -18,6 +21,7 @@ unsaved changes; and an observer for every backend call. Nothing changes for a p
   It renders nothing. See [presence](docs/content/presence.md).
 - The client from `/client` has `keepalive(path, body)`: a synchronous POST with the CSRF token it holds and `fetch`'s
   `keepalive` flag, for a page that is going away. It is for idempotent writes that may be lost, sends nothing and answers false before the client holds a token or for a path that is not a plain path under `apiBase`. The stream of the helper closes on `pagehide`.
+- `AuthIdentity.mfa` has `factorElsewhere?: true` (Tasselli 0.35, RFC 0006).
 
 ### @tasselli/sveltekit-bff
 
@@ -40,6 +44,22 @@ unsaved changes; and an observer for every backend call. Nothing changes for a p
   method, arguments, pushed target and denied code of the hub it speaks to, and a pushed `denied` invocation that ends the
   watch. The notification stream behaves as before.
 - `fabricators.tasselli` adds `presence`, `>=0.35.0 <0.36.0`. The other ranges are unchanged.
+- The authentication state keeps `mfa.factorElsewhere: true` of Tasselli 0.35 (RFC 0006), written by the host only in a
+  SetupRequired session whose one factor is a device key of another client; a `false` one is dropped and a non-boolean
+  one is malformed (502). A 403 `Authentication.MfaSetupRequired` with `factorElsewhere: true`, on the envelope's error
+  or in the session login's flat body, answers the browser with `params.reason: 'factorElsewhere'`.
+- A second-factor login answer and an action confirmation challenge leave out a method the Kit does not speak, such as
+  `deviceKey`, instead of answering 502; a list with nothing the Kit speaks is still malformed. A challenge may list up
+  to 8 methods.
+
+### @tasselli/sveltekit-ui
+
+- `SecurityPanel` shows `kit.security.factor_elsewhere` and offers no authenticator or passkey when the state has
+  `mfa.factorElsewhere`, and the error text of an `MfaSetupRequired` with `params.reason: 'factorElsewhere'` is
+  `kit.error.mfa_factor_elsewhere`. Both keys are new, in English and Italian.
+- `AuthFlow` shows `kit.error.mfa_factor_elsewhere` for a provider login the host refused that way: the state carries
+  `flowErrorReason: 'factorElsewhere'` beside `flowError` (a new member of `AuthState` and `CeremonyState`), cleared
+  with it.
 
 ### @tasselli/sveltekit-tools
 

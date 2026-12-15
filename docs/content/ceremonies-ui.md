@@ -43,7 +43,7 @@ The verification a write asks for. It reads the authentication state and offers 
 | Authenticator code | `stepUp.methods` has `totp` and the person has an authenticator | `/step-up/totp` as soon as the method is on screen (the dialog opens on it or the person picks it), so the code field shows with its instruction; the first Verify sends `/step-up/totp/complete`. A challenge that expired is begun again by the next Verify. |
 | Provider (Tasselli 0.33, 0.4.2) | the provider is in `reauthenticationProviders` and in `reauthentication.providers` | `/reauthentication/external/<id>/begin`, the provider, `/reauthentication/external/complete` |
 
-A recovery code is not offered: the Kit's BFF has no step-up route for it. A provider is offered only when the product
+A recovery code is not offered: the Kit's BFF has no step-up route for it. Nor is a method this table does not list, such as Tasselli 0.35's `deviceKey`, which a host names only for a native client. A provider is offered only when the product
 names it in `reauthenticationProviders`: the state lists linked providers on hosts before 0.33 too (for a product's own
 `oidcBegin` reauthentication), where Tasselli has no such route, so the state alone would offer a button that answers
 404. The BFF holds the proof server-side: the dialog never sees it and only learns that the
@@ -159,7 +159,7 @@ The screens (`mode`, bindable) and what each calls:
 | `email-link-complete` | `/login/email-link/complete` | `token` is the code of the link, which the product reads from its URL (a fragment keeps it out of server logs) and binds. |
 | `reset-request` | `/password-reset/request` | Takes the same username or email as the login. |
 | `reset-complete` | `/password-reset/complete`; reads `GET <apiBase>/password-policy` for the hint | The hint appears only when the read answers `minimumLength` and `maximumLength`. After 409 `Authentication.PasswordWriteRefused` the code and the password are cleared, the form goes and new instructions are offered (`kit.auth.reset_refused`). |
-| `oidc-return` | `/login/oidc/complete`, once, when the page mounts | The page `oidc.returnPath` points at. A `flowError` in the state is shown instead and sends nothing. |
+| `oidc-return` | `/login/oidc/complete`, once, when the page mounts | The page `oidc.returnPath` points at. A `flowError` in the state is shown instead and sends nothing; with `flowErrorReason: 'factorElsewhere'` the text is `kit.error.mfa_factor_elsewhere`. |
 
 **The code of an emailed link.** AuthFlow never reads the address: the product reads the code and binds it to
 `token`. Put the code in the link's fragment (`#token=...`), which the browser does not send to the server. Once it is
@@ -398,7 +398,7 @@ app or a passkey, removing a factor, replacing the recovery codes, and ending se
 
 | Part | Reads or calls |
 | --- | --- |
-| Summary | `identity.factors` of the state: password, authenticator, passkey count, recovery codes. `mfa.setupRequired` and `degradedRecovery` show a note. |
+| Summary | `identity.factors` of the state: password, authenticator, passkey count, recovery codes. `mfa.setupRequired` and `degradedRecovery` show a note. `mfa.factorElsewhere` (Tasselli 0.35: the one factor is a device key of another client, a native app) shows `kit.security.factor_elsewhere` instead, and the panel offers no authenticator or passkey, since the host refuses an enrollment from the browser. |
 | Network | `identity.access` of the state (Tasselli 0.34, `AddTasselliAccess`): one line under the summary, `kit.security.network_recognized` with the zone's display name when `access.zone` is set, `kit.security.network_outside` when it is `null`. Nothing when the state has no `access` member. The name is shown as text, isolated when it carries bidirectional characters. |
 | Remembered devices | `identity.access.rememberedFactor` of the state (Tasselli 0.34, `RememberedFactor`); no section without it. Says whether this device is remembered, until when and where (`scope`). "Forget this device" (`/remembered-factors/forget`, only while `active`, no step-up) and "Forget all devices" (`/remembered-factors/forget-all`, with a step-up) each behind a confirmation. The state in the answer replaces the panel's. |
 | List | `GET <apiBase>/factors`: `[{ id, name, method, createdAt, lastUsedAt }]` (`lastUsedAt` from Tasselli 0.34, shown when set). A failure says so and offers to try again. |
@@ -678,6 +678,7 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.error.access_denied` | This is not allowed from where you are or in this situation. Contact your administrator if you need access. | `Authentication.AccessDenied` (Tasselli 0.34) |
 | `kit.error.access_unavailable` | Access could not be checked right now. Try again in a moment. | `Authentication.AccessPolicyUnavailable` (Tasselli 0.34), a 503 worth trying again |
 | `kit.error.mfa_setup_required` | A second factor is required here and this account has none. Set one up, or contact your administrator. | `Authentication.MfaSetupRequired` (Tasselli 0.34) |
+| `kit.error.mfa_factor_elsewhere` | This account's second factor is in the app on your device. Finish this in the app, or contact your administrator. | `Authentication.MfaSetupRequired` with `params.reason: 'factorElsewhere'` (Tasselli 0.35) |
 | `kit.error.mfa_login_required` | A second factor is required here. Sign in again and use it. | `Authentication.MfaLoginRequired` (Tasselli 0.34), and a `Bff.SessionExpired` or an ended session the access policy refused at refresh with it |
 | `kit.error.session_expired` | Your session ended. Sign in again. | `Bff.SessionExpired`, and the `AuthFlow` notice of a state with `sessionError` |
 | `kit.error.sign_in_required` | Sign in to continue. | `Bff.SignInRequired` |
@@ -780,6 +781,7 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.security.off` | Not set up | `SecurityPanel` |
 | `kit.security.passkey_count` | {count} registered | `SecurityPanel` |
 | `kit.security.setup_required` | Your account needs a second sign-in method. Add one below. | `SecurityPanel` |
+| `kit.security.factor_elsewhere` | Your second sign-in method is in the app on your device, and a method cannot be added here. Finish setting up your account in the app. | `SecurityPanel` |
 | `kit.security.degraded_recovery` | You signed in with a recovery code. Add a method and new recovery codes. | `SecurityPanel` |
 | `kit.security.network_recognized` | Recognized network: {name} | `SecurityPanel` (Tasselli 0.34) |
 | `kit.security.network_outside` | Outside your organization's networks | `SecurityPanel` (Tasselli 0.34) |

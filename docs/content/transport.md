@@ -203,7 +203,10 @@ matches the backend logs. `Retry-After` (delta seconds) on a 429 or 503, or on a
 the browser shows, and `retryAt`, the exact deadline in milliseconds since the epoch (dropped beyond a day), so a long
 lockout keeps its real end. Any other 401 drops it, and so does an HTTP date or a value that is not a positive whole
 number of seconds; the status stays the backend's. Optional `params` (at most 8 short strings or finite numbers) are kept for
-the message; no other member of an error body passes.
+the message; no other member of an error body passes. One is read for the message: a Tasselli 0.35 403
+`Authentication.MfaSetupRequired` with `factorElsewhere: true`, on the envelope's `error` or in the flat body of the
+session login, says the one factor is a device key of another client, a native app, and becomes `params.reason:
+'factorElsewhere'`.
 
 The resolved presentation is a pair: an answer carries neither `x-resolved-locale` nor `x-resolved-timezone` (an early
 refusal, a 429) or both, each valid. `parse(data)` in the call options is the product's typed projection of a success

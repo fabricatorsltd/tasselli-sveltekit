@@ -301,7 +301,9 @@ const outcome = await session.establishSession(event, context, value);
 
 - `establishSession(event, context, value)` takes `{ status: 'signedIn', session, csrfToken }`, a grant without
   status (passkey login), `{ status: 'secondFactorRequired', continuation, methods, expiresAt }` (held as
-  `context.pending` with `kind: 'second-factor'` for at most 5 minutes), or a `{ userId, proof }` to exchange.
+  `context.pending` with `kind: 'second-factor'` for at most 5 minutes), or a `{ userId, proof }` to exchange. A method
+  the Kit does not speak (Tasselli 0.35's `deviceKey`, which the host offers only to a native client) is left out of
+  `methods`; an answer with no `totp`, `passkey` or `recovery` is 502 `Bff.InvalidBackendResponse`.
 - An impersonation grant (`{ session: { ..., actor }, csrfToken }`, no status, with a new binding) is a sign-in as
   well: pass it to `establishSession`, so the context rotates and the `signIn` hook clears the product state of the
   staff member. Product code that applied the grant without it would keep that state under the old context id.
@@ -310,6 +312,8 @@ const outcome = await session.establishSession(event, context, value);
   A Tasselli 0.34 access policy that judged the login after the proof was spent (403 `Authentication.AccessDenied`, 403
   `Authentication.MfaSetupRequired`, 401 `Authentication.MfaLoginRequired`) ends the repeat: the held proof is dropped and
   the person signs in again, with a second factor for `MfaLoginRequired`. A 503 `Authentication.AccessPolicyUnavailable` repeats like any 5xx.
+  A Tasselli 0.35 `MfaSetupRequired` whose flat body carries `factorElsewhere: true` keeps `params.reason:
+  'factorElsewhere'`, as every route does (see [transport](transport.md)).
 - A sign-in drops the previous session's ceremony state (`loginRetry`, `loginStep`, `pending`, `receipts` and the
   `identityContextFields`), moves the context to a new id (and so a new synchronizer token and a new digest salt),
   then runs the product's `signIn` hook with `userId` and `previousUserId`. `authReturn` stays, and `preferredLocale`
@@ -383,6 +387,11 @@ address is inside, or `null` outside every zone and for an address the policy do
 the state was read for a tenant whose entry the policy refuses (`outsideZone`, `unknownAddress`, `rule` or `country`).
 No network or rule detail is ever present, and the member is absent when the backend does not register the policy. A
 `null` member, a zone without its id or name, or a reason that is not a name is malformed.
+
+`mfa` is `{ required, setupRequired, enforceFrom, allowedFactors }`, plus `factorElsewhere: true` (Tasselli 0.35) in a
+SetupRequired session whose one factor is a device key of another client, a native app: no factor can be enrolled from
+the browser, and the person finishes in that app. The host writes the member only when true; a `false` one is dropped
+and one that is not a boolean is malformed.
 
 `features` is `{ actionConfirmation }`: true only when the host registered action confirmation and put its guard
 middleware in the pipeline, so a [confirmable write](ceremonies.md#confirm-a-product-write) may be sent before the person
