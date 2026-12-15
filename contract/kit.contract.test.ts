@@ -1409,6 +1409,12 @@ test('the /testing session fixtures have the shape of the host\'s answers', asyn
     delete stateAnswer.value.features;
     delete stateAnswer.value.access;
   }
+  // A 0.35 host adds the count of device keys (RFC 0006), which the Kit does not read.
+  if (major > 0 || minor >= 35) {
+    const factors = stateAnswer.value.factors as Record<string, unknown>;
+    assert.isNumber(factors.deviceKeys);
+    delete factors.deviceKeys;
+  }
   assertSameShape(stateAnswer, { isSuccess: true, value: tasselliAuthenticationState(), error: null });
 
   // A flat session error: /elevate with a lapsed access token.
