@@ -45,8 +45,8 @@ refuses.
   watch. The notification stream behaves as before.
 - `fabricators.tasselli` adds `presence`, `>=0.35.0 <0.36.0`. The other ranges are unchanged.
 - The authentication state keeps `mfa.factorElsewhere: true` of Tasselli 0.35 (RFC 0006), written by the host only in a
-  SetupRequired session whose one factor is a device key of another client; a `false` one is dropped and a non-boolean
-  one is malformed (502). A 403 `Authentication.MfaSetupRequired` with `factorElsewhere: true`, on the envelope's error
+  SetupRequired session whose one factor is a device key of another client; a `false` one, or one in a state without
+  `mfa.setupRequired`, is dropped and a non-boolean one is malformed (502). A 403 `Authentication.MfaSetupRequired` with `factorElsewhere: true`, on the envelope's error
   or in the session login's flat body, answers the browser with `params.reason: 'factorElsewhere'`.
 - A second-factor login answer and an action confirmation challenge leave out a method the Kit does not speak, such as
   `deviceKey`, instead of answering 502; a list with nothing the Kit speaks is still malformed. A challenge may list up
@@ -55,7 +55,7 @@ refuses.
 ### @tasselli/sveltekit-ui
 
 - `SecurityPanel` shows `kit.security.factor_elsewhere` and offers no authenticator or passkey when the state has
-  `mfa.factorElsewhere`, and the error text of an `MfaSetupRequired` with `params.reason: 'factorElsewhere'` is
+  `mfa.factorElsewhere` with `mfa.setupRequired`, and the error text of an `MfaSetupRequired` with `params.reason: 'factorElsewhere'` is
   `kit.error.mfa_factor_elsewhere`. Both keys are new, in English and Italian.
 - `AuthFlow` shows `kit.error.mfa_factor_elsewhere` for a provider login the host refused that way: the state carries
   `flowErrorReason: 'factorElsewhere'` beside `flowError` (a new member of `AuthState` and `CeremonyState`), cleared
