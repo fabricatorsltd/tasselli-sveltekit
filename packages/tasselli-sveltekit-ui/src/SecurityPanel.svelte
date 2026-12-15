@@ -67,7 +67,7 @@
   const Heading = $derived(`h${headingLevel}` as 'h2');
   const SubHeading = $derived(`h${Math.min(headingLevel + 1, 6)}` as 'h3');
   // A factor that lives in another client's app (Tasselli 0.35) leaves nothing to enroll here: the host refuses it.
-  const elsewhere = $derived(identity?.mfa.factorElsewhere === true);
+  const elsewhere = $derived(identity?.mfa.factorElsewhere === true && identity.mfa.setupRequired);
   const allowed = $derived(elsewhere ? [] : (identity?.mfa.allowedFactors ?? []));
   const hasTotp = $derived(identity?.factors.totp === true);
   const canAddTotp = $derived(allowed.includes('totp') && !hasTotp);

@@ -105,6 +105,15 @@ describe('SecurityPanel: what the person has', () => {
     expect((await screen.findByTestId('add')).textContent).toBe('-|-');
   });
 
+  it('ignores factorElsewhere outside a SetupRequired session', async () => {
+    stubPasskeys();
+    mount({ state: authenticated({ degradedRecovery: true, mfa: { required: true, setupRequired: false, allowedFactors: ['totp', 'passkey'], factorElsewhere: true } }) });
+    expect(await screen.findByText('You signed in with a recovery code. Add a method and new recovery codes.')).toBeTruthy();
+    expect(screen.queryByText('Your second sign-in method is in the app on your device, and a method cannot be added here. Finish setting up your account in the app.')).toBeNull();
+    expect(await screen.findByRole('button', { name: 'Add an authenticator app' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Add a passkey' })).toBeTruthy();
+  });
+
   it('says it in Italian too', async () => {
     mount({ state: authenticated({ mfa: { required: true, setupRequired: true, allowedFactors: ['deviceKey'], factorElsewhere: true } }), config: { messages: kitMessagesIt } });
     expect(await screen.findByText(kitMessagesIt['kit.security.factor_elsewhere'])).toBeTruthy();
