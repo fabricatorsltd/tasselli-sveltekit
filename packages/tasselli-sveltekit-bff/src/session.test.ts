@@ -753,8 +753,14 @@ test('a second-factor answer is validated and held as pending', async () => {
     assert.isAtMost(context.pending!.expiresAt, Date.now() + 5 * 60_000, 'capped at 5 minutes');
     const state = await session.readState(event, context);
     assert.deepEqual(state, { status: 'second-factor-required', methods: ['totp', 'passkey'], expiresAt: context.pending!.expiresAt });
+    // A method the Kit does not speak (Tasselli 0.35's device key, for a native client) is left out.
+    await session.establishSession(event, context, tasselliLoginSecondFactor({ methods: ['deviceKey', 'totp', 'recovery'] }));
+    assert.deepEqual(context.pending?.methods, ['totp', 'recovery']);
     for (const bad of [
       tasselliLoginSecondFactor({ methods: ['sms'] }),
+      tasselliLoginSecondFactor({ methods: ['deviceKey'] }),
+      tasselliLoginSecondFactor({ methods: ['totp', 7] as never }),
+      tasselliLoginSecondFactor({ methods: ['totp', 'deviceKey', 'deviceKey'] }),
       tasselliLoginSecondFactor({ methods: ['totp', 'totp'] }),
       tasselliLoginSecondFactor({ methods: [] }),
       tasselliLoginSecondFactor({ expiresAt: new Date(Date.now() - 1).toISOString() }),

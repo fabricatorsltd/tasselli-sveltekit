@@ -1204,7 +1204,10 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       return signedIn(event, context, grantUser(event, context, login));
     }
     if (login.status === 'secondFactorRequired') {
-      const methods = login.methods;
+      // A method the Kit does not speak (Tasselli 0.35's `deviceKey`, which a host offers only to a native client) is
+      // left out; an answer with no method the Kit speaks is not one a browser can complete.
+      const named = Array.isArray(login.methods) && login.methods.length <= 8 && login.methods.every((method) => typeof method === 'string') ? (login.methods as string[]) : undefined;
+      const methods = named?.filter((method) => secondFactorMethods.includes(method as SecondFactorMethod));
       const expiresAt = typeof login.expiresAt === 'string' && instantPattern.test(login.expiresAt) ? Date.parse(login.expiresAt) : NaN;
       if (
         typeof login.continuation !== 'string' ||
@@ -1212,10 +1215,9 @@ export function createSession<Product = null, State = unknown>(options: SessionO
         login.continuation.length > 4096 ||
         !Number.isFinite(expiresAt) ||
         expiresAt <= Date.now() ||
-        !Array.isArray(methods) ||
-        methods.length === 0 ||
-        methods.some((method) => !secondFactorMethods.includes(method)) ||
-        new Set(methods).size !== methods.length
+        !named ||
+        !methods?.length ||
+        new Set(named).size !== named.length
       ) {
         invalid();
       }

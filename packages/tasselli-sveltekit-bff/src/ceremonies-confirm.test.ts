@@ -189,6 +189,8 @@ test('a malformed challenge is a 502 and holds nothing', async () => {
     { phrase: 'x' },
     { assurance: { level: 'multiFactor' } },
     { methods: ['sms'] },
+    { methods: ['deviceKey'] },
+    { methods: ['totp', 7] },
     { methods: 'totp' },
     { methods: ['totp', 'totp'] },
     { attemptsLeft: 'five' },
@@ -302,6 +304,18 @@ test('an assurance the host finds unmet answers as a step-up, and the challenge 
   assert.deepEqual(first.body.challenge.methods, ['totp']);
   const answer = await op(actionConfirmationOperations.verify, { originalRequestId: id, phrase: 'Billing API' });
   assert.deepEqual([answer.status, answer.body.code], [409, 'Bff.StepUpRequired']);
+  assert.lengthOf((await withContext((context) => context.actionChallenges))!, 1);
+});
+
+test('a challenge leaves out a method the Kit does not speak, such as a device key, and keeps the others', async () => {
+  const { op, withContext } = setup({
+    'GET /auth/identity/state': states(3),
+    [`DELETE /projects/${projectId}`]: [challenge({ assurance: { level: 'multiFactor', maximumAgeSeconds: 300 }, methods: ['passkey', 'deviceKey', 'totp'] })],
+  });
+  await withContext(signedIn);
+  const answer = await op('/projects/delete', { id: projectId }, del(newId()));
+  assert.deepEqual([answer.status, answer.body.code], [403, 'Bff.ActionConfirmationRequired']);
+  assert.deepEqual(answer.body.challenge.methods, ['passkey', 'totp']);
   assert.lengthOf((await withContext((context) => context.actionChallenges))!, 1);
 });
 

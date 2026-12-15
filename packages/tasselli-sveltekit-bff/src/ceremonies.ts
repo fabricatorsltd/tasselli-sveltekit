@@ -1535,8 +1535,12 @@ function parseChallenge(data: unknown): { challengeId: string; view: Omit<Action
   const resource = isObject(error.resource) ? error.resource : invalid();
   const phrase = error.phrase === null || error.phrase === undefined ? null : isObject(error.phrase) ? error.phrase : invalid();
   const assurance = error.assurance === null || error.assurance === undefined ? null : isObject(error.assurance) ? error.assurance : invalid();
-  const methods = error.methods;
-  if (!Array.isArray(methods) || methods.length > 3 || methods.some((method) => typeof method !== 'string' || !challengeMethods.has(method)) || new Set(methods).size !== methods.length) invalid();
+  const named = error.methods;
+  if (!Array.isArray(named) || named.length > 8 || named.some((method) => typeof method !== 'string') || new Set(named).size !== named.length) invalid();
+  // A method the Kit does not speak (Tasselli 0.35's `deviceKey`, offered only to a native client) is left out; a list
+  // of nothing else names no way this browser could meet the assurance.
+  const methods = (named as string[]).filter((method) => challengeMethods.has(method));
+  if (named.length > 0 && methods.length === 0) invalid();
   const number = (value: unknown, max: number) => (Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= max ? (value as number) : invalid());
   if (phrase && typeof phrase.caseSensitive !== 'boolean') invalid();
   const maximumAgeSeconds = assurance ? number(assurance.maximumAgeSeconds, 31_536_000) : 0;
@@ -1549,7 +1553,7 @@ function parseChallenge(data: unknown): { challengeId: string; view: Omit<Action
       count: number(error.count, 1_000_000),
       phrase: phrase ? { text: shown(phrase.text, 256), caseSensitive: phrase.caseSensitive as boolean } : null,
       assurance: assurance ? { level: shown(assurance.level, 32), maximumAgeSeconds } : null,
-      methods: methods as string[],
+      methods,
       attemptsLeft: number(error.attemptsLeft, 1000),
       expiresAt: new Date(instantOf(error.expiresAt)).toISOString(),
     },
