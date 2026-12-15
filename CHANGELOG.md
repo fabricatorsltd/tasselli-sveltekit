@@ -3,7 +3,7 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
-## Unreleased
+## 0.6.0 (2026-12-15)
 
 The Kit for Tasselli .NET 0.35.0's document presence (RFC 0003): which people have a record open, and whether they have
 unsaved changes; and an observer for every backend call. Presence and the observer change nothing for a product that
