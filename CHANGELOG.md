@@ -43,7 +43,8 @@ refuses.
 - The notification stream's code moved to a module shared with the presence stream, which also shares its caps and eviction on one BFF, and the hub protocol client takes the
   method, arguments, pushed target and denied code of the hub it speaks to, and a pushed `denied` invocation that ends the
   watch. The notification stream behaves as before.
-- `fabricators.tasselli` adds `presence`, `>=0.35.0 <0.36.0`. The other ranges are unchanged.
+- `fabricators.tasselli` adds `presence`, `>=0.35.0 <0.36.0`. Every other range (BFF, presentation) now ends before
+  0.36.0, with 0.35.x the verified line; the lower bounds stay. CI runs the contract test against 0.35.0 too.
 - The authentication state keeps `mfa.factorElsewhere: true` of Tasselli 0.35 (RFC 0006), written by the host only in a
   SetupRequired session whose one factor is a device key of another client; a `false` one, or one in a state without
   `mfa.setupRequired`, is dropped and a non-boolean one is malformed (502). A 403 `Authentication.MfaSetupRequired` with `factorElsewhere: true`, on the envelope's error
@@ -72,8 +73,6 @@ refuses.
 - The trace page no longer says the transport sends the trace headers in a later release: it sends them.
 - A new page wires a Node BFF into the OpenTelemetry Collector, Prometheus, Tempo, Loki and Grafana setup of Tasselli
   .NET 0.35, and says how Workers export.
-
-Release note: the other `fabricators.tasselli` ranges still end before 0.35.0. Before this is released they must move to 0.35.x, and a contract CI job for a published Tasselli 0.35.0 must be added; presence has run only against a local build of the 0.35.0 source.
 
 ## 0.5.0 (2026-12-14)
 

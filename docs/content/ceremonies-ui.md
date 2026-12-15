@@ -5,7 +5,7 @@
 `AccessibilityPanel`. They carry no product concept, no brand and no copy of their own, as the [primitives](ui.md)
 do: the theme is the same `--kit-*` table, the text is the reserved `kit` catalog namespace, and icons and error
 messages come from the product's `UiProvider`. They are written against the presentation client of
-`@tasselli/sveltekit-presentation/client` and Tasselli 0.32.0 to 0.34.x ([the ranges](runtimes.md)).
+`@tasselli/sveltekit-presentation/client` and Tasselli 0.32.0 to 0.35.x ([the ranges](runtimes.md)).
 
 ## Give the components a client
 

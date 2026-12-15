@@ -83,7 +83,7 @@
       "./presence-client": "workers-safe"
     },
     "tasselli": {
-      "presentation": ">=0.32.0 <0.35.0"
+      "presentation": ">=0.32.0 <0.36.0"
     }
   },
   "scripts": {
