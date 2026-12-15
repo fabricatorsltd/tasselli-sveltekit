@@ -66,7 +66,9 @@
 
   const Heading = $derived(`h${headingLevel}` as 'h2');
   const SubHeading = $derived(`h${Math.min(headingLevel + 1, 6)}` as 'h3');
-  const allowed = $derived(identity?.mfa.allowedFactors ?? []);
+  // A factor that lives in another client's app (Tasselli 0.35) leaves nothing to enroll here: the host refuses it.
+  const elsewhere = $derived(identity?.mfa.factorElsewhere === true);
+  const allowed = $derived(elsewhere ? [] : (identity?.mfa.allowedFactors ?? []));
   const hasTotp = $derived(identity?.factors.totp === true);
   const canAddTotp = $derived(allowed.includes('totp') && !hasTotp);
   const canAddPasskey = $derived(allowed.includes('passkey') && passkeysOk);
@@ -662,7 +664,9 @@
 {#snippet feedback()}<Feedback id="{id}-error" error={errorText} code={failure ? traceOf(failure.error) : undefined} status={status || (pending ? ui.t('kit.confirm.working') : '')} />{/snippet}
 
 <div class={['kit-security', className]} bind:this={panel} aria-busy={pending}>
-  {#if identity?.mfa.setupRequired}
+  {#if elsewhere}
+    <p class="kit-security__notice" role="note">{ui.t('kit.security.factor_elsewhere')}</p>
+  {:else if identity?.mfa.setupRequired}
     <p class="kit-security__notice" role="note">{ui.t('kit.security.setup_required')}</p>
   {:else if identity?.degradedRecovery}
     <p class="kit-security__notice" role="note">{ui.t('kit.security.degraded_recovery')}</p>

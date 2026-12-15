@@ -151,6 +151,8 @@ export function kitErrorMessage(t: Translate, error: unknown): string | undefine
   // A typed phrase that does not match says how many tries are left, when the BFF names them.
   const left = code === 'Authentication.ActionPhraseMismatch' ? raw?.params?.attemptsLeft : undefined;
   if (typeof left === 'number') return t('kit.error.phrase_mismatch_left', { count: left });
+  // A second factor that lives in the app (Tasselli 0.35's device key of another client) cannot be set up here.
+  if (code === 'Authentication.MfaSetupRequired' && raw?.params?.reason === 'factorElsewhere') return t('kit.error.mfa_factor_elsewhere');
   // A session the access policy ended at its refresh says why, when the BFF names the cause.
   const reason = code === 'Bff.SessionExpired' ? raw?.params?.reason : undefined;
   const key = typeof reason === 'string' && sessionEndReasons.has(reason) ? codeMessages[reason] : Object.hasOwn(codeMessages, code) ? codeMessages[code] : undefined;

@@ -1,7 +1,7 @@
 <script lang="ts">
   import './theme.css';
   import { onMount, tick, untrack } from 'svelte';
-  import { getUiContext } from './context.js';
+  import { getUiContext, kitErrorMessage } from './context.js';
   import { ceremonyErrorMessage, errorCode, isExpiredFlow, sessionEndMessage, traceOf, type CeremonyAnswer, type CeremonyAuthState } from './ceremony.js';
   import { getPasskey, isPasskeyFailure, passkeyFailureKey, supportsPasskeyAutofill, supportsPasskeys } from './passkeys.js';
   import Button from './Button.svelte';
@@ -111,7 +111,11 @@
     if (expired) return ui.t('kit.auth.expired');
     if (ended) return ended;
     if (current?.status === 'unavailable') return ui.t('kit.auth.unavailable');
-    if (current?.flowError) return ui.known({ code: current.flowError }) ?? ui.t('kit.auth.provider_failed');
+    if (current?.flowError) {
+      // A provider login refused because the one factor lives in another client's app (Tasselli 0.35) says so.
+      const flow = current.flowErrorReason ? { code: current.flowError, params: { reason: current.flowErrorReason } } : { code: current.flowError };
+      return ui.known(flow) ?? (current.flowErrorReason ? kitErrorMessage(ui.t, flow) : undefined) ?? ui.t('kit.auth.provider_failed');
+    }
     return '';
   });
   const context = $derived({ screen, title, busy: pending });

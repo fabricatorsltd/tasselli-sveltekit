@@ -88,6 +88,28 @@ describe('SecurityPanel: what the person has', () => {
     expect(await screen.findByText('Your account needs a second sign-in method. Add one below.')).toBeTruthy();
   });
 
+  it('sends the person to the app when the one factor is a device key there, and offers no method to add', async () => {
+    stubPasskeys();
+    const actions = createRawSnippet<[{ addTotp: (() => void) | undefined; addPasskey: (() => void) | undefined }]>((context) => ({
+      render: () => `<p data-testid="add">${context().addTotp ? 'totp' : '-'}|${context().addPasskey ? 'passkey' : '-'}</p>`,
+    }));
+    const elsewhere = authenticated({ mfa: { required: true, setupRequired: true, allowedFactors: ['totp', 'passkey', 'deviceKey'], factorElsewhere: true } });
+    mount({ state: elsewhere });
+    expect(await screen.findByText('Your second sign-in method is in the app on your device, and a method cannot be added here. Finish setting up your account in the app.')).toBeTruthy();
+    expect(screen.queryByText('Your account needs a second sign-in method. Add one below.')).toBeNull();
+    await screen.findByText('You have no second sign-in method yet.');
+    expect(screen.queryByRole('button', { name: 'Add an authenticator app' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add a passkey' })).toBeNull();
+    document.body.innerHTML = '';
+    mount({ state: elsewhere, panel: { actions: actions as never } });
+    expect((await screen.findByTestId('add')).textContent).toBe('-|-');
+  });
+
+  it('says it in Italian too', async () => {
+    mount({ state: authenticated({ mfa: { required: true, setupRequired: true, allowedFactors: ['deviceKey'], factorElsewhere: true } }), config: { messages: kitMessagesIt } });
+    expect(await screen.findByText(kitMessagesIt['kit.security.factor_elsewhere'])).toBeTruthy();
+  });
+
   it('offers an authenticator only when none is set up, and says so otherwise', async () => {
     mount({ state: withFactors(), factors: factorList });
     await screen.findByText('Phone');

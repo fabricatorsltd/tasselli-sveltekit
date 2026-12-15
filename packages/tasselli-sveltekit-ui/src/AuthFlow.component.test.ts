@@ -766,6 +766,14 @@ describe('AuthFlow: returning from a provider', () => {
     expect(client.calls.find(({ path }) => path === '/cancel')?.body).toEqual({ flow: 'shown-flow' });
   });
 
+  it('says a provider login refused for a factor kept in the app should finish there, and a plain refusal keeps the provider message', async () => {
+    mount(fakeClient({}, anonymous({ flowError: 'Authentication.MfaSetupRequired', flowErrorReason: 'factorElsewhere', flow: 'shown-flow' })), {}, { mode: 'oidc-return' });
+    await waitFor(() => expect(alertText()).toBe("This account's second factor is in the app on your device. Finish this in the app, or contact your administrator."));
+    document.body.innerHTML = '';
+    mount(fakeClient({}, anonymous({ flowError: 'Authentication.MfaSetupRequired', flow: 'shown-flow' })), {}, { mode: 'oidc-return' });
+    await waitFor(() => expect(alertText()).toBe('The sign-in with your provider did not finish. Try again.'));
+  });
+
   it('offers a retry when finishing failed', async () => {
     let attempt = 0;
     const client = fakeClient({ '/login/oidc/complete': () => (++attempt === 1 ? Promise.reject(failure('Bff.NetworkFailure', { status: 0 })) : Promise.resolve(signedIn)) });

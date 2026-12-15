@@ -75,6 +75,15 @@ test('the context and the ceremonies read one code table', () => {
   assert.equal(kitErrorMessage(t, { code: 'toString' }), undefined);
 });
 
+test('a second factor that lives in the app says to finish there, in both languages; any other reason reads as a missing factor', () => {
+  const elsewhere = { code: 'Authentication.MfaSetupRequired', params: { reason: 'factorElsewhere' } };
+  assert.equal(ceremonyErrorMessage(ui(), elsewhere), t('kit.error.mfa_factor_elsewhere'));
+  assert.equal(kitErrorMessage(t, elsewhere), t('kit.error.mfa_factor_elsewhere'));
+  assert.notEqual(kitErrorMessage(createTranslate(() => kitMessagesIt), elsewhere), t('kit.error.mfa_factor_elsewhere'));
+  assert.equal(ceremonyErrorMessage(ui(), { code: 'Authentication.MfaSetupRequired', params: { reason: 'other' } }), t('kit.error.mfa_setup_required'));
+  assert.equal(ceremonyErrorMessage(ui(), { code: 'Authentication.AccessDenied', params: { reason: 'factorElsewhere' } }), t('kit.error.access_denied'));
+});
+
 test('a session the access policy ended at refresh says why, and any other cause reads as an ended session', () => {
   assert.equal(ceremonyErrorMessage(ui(), { code: 'Bff.SessionExpired', params: { reason: 'Authentication.MfaLoginRequired' } }), t('kit.error.mfa_login_required'));
   assert.equal(ceremonyErrorMessage(ui(), { code: 'Bff.SessionExpired', params: { reason: 'Authentication.InvalidSession' } }), t('kit.error.session_expired'));
