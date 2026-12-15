@@ -121,6 +121,8 @@ export interface KitContext<Product = unknown> {
   requestSalt?: string;
   refreshRetry?: string;
   flowError?: string;
+  /** Why the flow failed, when Tasselli 0.35 says the one factor is a device key of another client. */
+  flowErrorReason?: 'factorElsewhere';
   receipts?: Array<Record<string, unknown> & { id: string; expiresAt: number }>;
   /** The person's saved language, checked against the configured locales; null when unset. */
   preferredLocale?: string | null;

@@ -201,7 +201,8 @@ export interface AuthIdentity<P = unknown> {
   };
   degradedRecovery: boolean;
   factors: { password: boolean; totp: boolean; passkeys: number; recoveryCodes: boolean };
-  mfa: { required: boolean; setupRequired: boolean; enforceFrom: string | null; allowedFactors: string[] };
+  /** `factorElsewhere` (Tasselli 0.35): present, and true, only when the one factor is a device key of another client, a native app; nothing can be enrolled here. */
+  mfa: { required: boolean; setupRequired: boolean; enforceFrom: string | null; allowedFactors: string[]; factorElsewhere?: true };
   password?: { changeRequired: boolean; policy: { minimumLength: number; maximumLength: number; minimumCharacterClasses: number } };
   loginMethods: string[];
   stepUp: { assurance: string; methods: string[] };
@@ -241,6 +242,8 @@ export type AuthState<P = unknown, View = unknown> = (
   csrf: string;
   /** The code of a flow that failed outside an operation (an OIDC callback). */
   flowError?: string;
+  /** `factorElsewhere` beside `flowError` when the one factor is a device key of another client, a native app (Tasselli 0.35). */
+  flowErrorReason?: 'factorElsewhere';
   /** The opaque scope for cancelling the pending anonymous flow shown by this state. */
   flow?: string;
   /** How the last OIDC flow of this browser ended, present once in the state read after its callback. */

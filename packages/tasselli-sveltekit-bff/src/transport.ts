@@ -586,7 +586,7 @@ export function createTransport(options: TransportOptions): Transport {
       }
       if (response.status >= 400) {
         request.onError?.(data, response.status);
-        const body = (data && typeof data === 'object' ? data : {}) as { code?: unknown; isSuccess?: unknown; error?: { code?: unknown }; traceId?: unknown; params?: unknown; userId?: unknown };
+        const body = (data && typeof data === 'object' ? data : {}) as { code?: unknown; isSuccess?: unknown; error?: { code?: unknown; factorElsewhere?: unknown }; traceId?: unknown; params?: unknown; userId?: unknown; factorElsewhere?: unknown };
         // Bff.* codes are decisions of the BFF itself; a backend cannot answer with one.
         const named = (value: unknown) => (typeof value === 'string' && codePattern.test(value) && !value.startsWith('Bff.') ? value : undefined);
         const code =
@@ -601,7 +601,11 @@ export function createTransport(options: TransportOptions): Transport {
         const deadline = limited ? retryDeadline(response) : undefined;
         const userId = route.errorUserId && typeof body.userId === 'string' && canonicalGuid.test(body.userId) ? body.userId : undefined;
         if (response.status >= 500) request[onAmbiguousElevation]?.();
-        throw new AppError(code, response.status, { source: 'backend', retryAfterSeconds: wait, ...(deadline === undefined ? {} : { retryAt: deadline }), params: errorParams(body.params), ...(userId ? { userId } : {}) });
+        // Tasselli 0.35 marks an MfaSetupRequired whose one factor is a device key of another client (a native app), on
+        // the envelope's error or in the session login's flat body: `params.reason` says so to the browser.
+        const elsewhere = code === 'Authentication.MfaSetupRequired' && (body.factorElsewhere === true || (body.isSuccess === false && body.error?.factorElsewhere === true));
+        const params = elsewhere ? { ...errorParams(body.params), reason: 'factorElsewhere' } : errorParams(body.params);
+        throw new AppError(code, response.status, { source: 'backend', retryAfterSeconds: wait, ...(deadline === undefined ? {} : { retryAt: deadline }), params, ...(userId ? { userId } : {}) });
       }
       const browser = new Headers();
       for (const [name, value] of response.headers) if (passed.has(name)) browser.set(name, value);

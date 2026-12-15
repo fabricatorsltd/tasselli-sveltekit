@@ -292,6 +292,22 @@ test('Tasselli errors keep their code, the backend trace id and the retry time',
   assert.strictEqual(error.code, 'Backend.RateLimited');
 });
 
+test('an MfaSetupRequired whose factor lives in another client\'s app says so in params.reason, and nothing else does', async () => {
+  const { transport, event } = setup([
+    tasselliErrorResponse('Authentication.MfaSetupRequired', { status: 403, type: 5, error: { factorElsewhere: true } }),
+    tasselliErrorResponse('Authentication.MfaSetupRequired', { status: 403, type: 5 }),
+    tasselliErrorResponse('Authentication.MfaSetupRequired', { status: 403, type: 5, error: { factorElsewhere: 'true' } }),
+    tasselliErrorResponse('Authentication.AccessDenied', { status: 403, type: 5, error: { factorElsewhere: true } }),
+  ]);
+  let error = await rejected(transport.upstream(event, '/orders/0123abcd'));
+  assert.deepEqual([error.code, error.status, error.params], ['Authentication.MfaSetupRequired', 403, { reason: 'factorElsewhere' }]);
+  assert.deepEqual(await errorResponse(error, event).json().then((body) => body.params), { reason: 'factorElsewhere' });
+  for (const label of ['no hint', 'a hint that is not true', 'another code']) {
+    error = await rejected(transport.upstream(event, '/orders/0123abcd'));
+    assert.isUndefined(error.params, label);
+  }
+});
+
 test('more error answers: body trace id, Retry-After on 503, problem+json, and no Bff codes from the backend', async () => {
   const { transport, event } = setup([
     new Response(JSON.stringify({ code: 'Orders.Busy', traceId: '0af7651916cd43dd8448eb211c80319c' }), { status: 503, headers: { 'content-type': 'application/problem+json', 'retry-after': '12' } }),

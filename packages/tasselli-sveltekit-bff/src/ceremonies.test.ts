@@ -612,6 +612,28 @@ test('the OIDC callback forwards GET and form_post, keeps the cookies and return
   assert.isUndefined((await state()).flowError);
 });
 
+test('an OIDC login refused because the one factor is a device key of another client keeps that reason until the next flow', async () => {
+  const { op, send, ceremonies, state } = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/oidc/google/begin': [Response.json({ authorizationUrl: authorizeUrl }), Response.json({ authorizationUrl: authorizeUrl }), Response.json({ authorizationUrl: authorizeUrl })],
+    'GET /auth/oidc/callback/google': [
+      tasselliErrorResponse('Authentication.MfaSetupRequired', { status: 403, type: 5, error: { factorElsewhere: true } }),
+      tasselliErrorResponse('Authentication.MfaSetupRequired', { status: 403, type: 5 }),
+    ],
+  });
+  const callback = () => send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google?code=c' });
+  await op('/oidc/google/begin');
+  await callback();
+  let read = await state();
+  assert.deepEqual([read.flowError, read.flowErrorReason], ['Authentication.MfaSetupRequired', 'factorElsewhere']);
+  await op('/oidc/google/begin');
+  read = await state();
+  assert.deepEqual([read.flowError, read.flowErrorReason], [undefined, undefined], 'a new flow clears both');
+  await callback();
+  read = await state();
+  assert.deepEqual([read.flowError, read.flowErrorReason], ['Authentication.MfaSetupRequired', undefined], 'a plain refusal names no reason');
+});
+
 test('an OIDC callback is refused without a flow, off a local path, or too large; the page reads why', async () => {
   const { op, send, ceremonies, state, calls, store } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],

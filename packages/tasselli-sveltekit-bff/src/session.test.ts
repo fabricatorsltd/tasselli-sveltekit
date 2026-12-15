@@ -820,6 +820,26 @@ test('a login the access policy refuses drops the held proof; an unreadable poli
   }
 });
 
+test('a session login refused for a factor that lives in another client\'s app names it in params.reason', async () => {
+  const userId = '9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a';
+  for (const [body, reason] of [
+    [{ code: 'Authentication.MfaSetupRequired', factorElsewhere: true, traceId: 'a'.repeat(32) }, 'factorElsewhere'],
+    [{ code: 'Authentication.MfaSetupRequired', traceId: 'a'.repeat(32) }, undefined],
+    [{ code: 'Authentication.MfaSetupRequired', factorElsewhere: 'true', traceId: 'a'.repeat(32) }, undefined],
+    [{ code: 'Authentication.AccessDenied', factorElsewhere: true, traceId: 'a'.repeat(32) }, undefined],
+  ] as const) {
+    const { session, run } = setup({
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /auth/session/browser/login': [tasselliSessionResponse(body, { status: 403 })],
+    });
+    await run(async (context, event) => {
+      const error = await rejected(session.establishSession(event, context, { userId, proof: 'login-proof' }));
+      assert.deepEqual([error.code, error.status, error.params?.reason], [body.code, 403, reason], JSON.stringify(body));
+      assert.isUndefined(context.loginRetry, 'the held proof is dropped');
+    });
+  }
+});
+
 test('a refresh refused with MfaLoginRequired ends the session: the person signs in again with a factor', async () => {
   const { session, run, calls, unauthorized } = setup({
     'POST /orders': [tasselliSessionErrorResponse('Authentication.InvalidSession')],
@@ -1254,6 +1274,23 @@ test('the access member of Tasselli 0.34 parses with its zone and reason, and st
   const named = parseAuthenticationState(withState((state) => (state.access = { zone: { id: 'z'.repeat(64), displayName: 'd'.repeat(80) }, reason: 'unknownAddress', networks: ['10.0.0.0/8'] })));
   assert.notProperty(named.access, 'networks');
   assert.notProperty(named.access!.zone, 'networks');
+});
+
+test('mfa.factorElsewhere of Tasselli 0.35 is kept when true, dropped when false and refused as a redacted 502 otherwise', () => {
+  assert.notProperty(parseAuthenticationState(capturedState).mfa, 'factorElsewhere');
+  const elsewhere = parseAuthenticationState(withState((state) => Object.assign(state.mfa, { required: true, setupRequired: true, allowedFactors: ['deviceKey'], factorElsewhere: true })));
+  assert.deepEqual(elsewhere.mfa, { required: true, setupRequired: true, enforceFrom: null, allowedFactors: ['deviceKey'], factorElsewhere: true });
+  assert.notProperty(parseAuthenticationState(withState((state) => (state.mfa.factorElsewhere = false))).mfa, 'factorElsewhere');
+  for (const value of ['true', 1, null]) {
+    let error: unknown;
+    try {
+      parseAuthenticationState(withState((state) => (state.mfa.factorElsewhere = value)));
+    } catch (caught) {
+      error = caught;
+    }
+    assert.instanceOf(error, AppError, String(value));
+    assert.deepEqual([(error as AppError).code, (error as AppError).status, (error as AppError).params], ['Bff.InvalidBackendResponse', 502, undefined], String(value));
+  }
 });
 
 test('a malformed access member is refused as a redacted 502', () => {

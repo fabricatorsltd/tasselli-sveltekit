@@ -1241,6 +1241,8 @@ export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable
 export type CeremonyState<State = unknown> = SessionState<State> & {
   csrf: string;
   flowError?: string;
+  /** `factorElsewhere` when the flow failed with an MfaSetupRequired whose one factor is a device key of another client (Tasselli 0.35). */
+  flowErrorReason?: 'factorElsewhere';
   oidc?: OidcOutcome;
   binding?: string;
   flow?: string;
@@ -1640,7 +1642,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     const flow = state.status === 'anonymous' || state.status === 'second-factor-required' ? await flowToken(event, context) : undefined;
     const held = context.stepUp;
     const proof = state.status === 'authenticated' && held && !held.used && held.expiresAt > Date.now() && (held.binding ?? null) === (session.strategy.binding?.(event, context) ?? null) ? { expiresAt: new Date(held.expiresAt).toISOString() } : undefined;
-    return { ...state, csrf: await layer.csrfToken(event, context), ...(flow ? { flow } : {}), ...(context.flowError ? { flowError: context.flowError } : {}), ...(binding ? { binding } : {}), ...(proof ? { stepUpProof: proof } : {}) };
+    return { ...state, csrf: await layer.csrfToken(event, context), ...(flow ? { flow } : {}), ...(context.flowError ? { flowError: context.flowError, ...(context.flowErrorReason ? { flowErrorReason: context.flowErrorReason } : {}) } : {}), ...(binding ? { binding } : {}), ...(proof ? { stepUpProof: proof } : {}) };
   }
 
   // The binding a signed-in page sees: keyed by the context's salt and kept apart from the receipts' binding digest,
@@ -1826,6 +1828,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       await session.ensureBinding(event, context);
     } else if (context.pending?.kind === 'oidc') delete context.pending;
     delete context.flowError;
+    delete context.flowErrorReason;
     // Taken before the prepare call: bridge cookies its answer sets belong to the flow as much as the begin's.
     const before = new Set(Object.keys(context.cookies));
     let continuation: string | undefined;
@@ -2142,7 +2145,10 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     const repeat = value.requestId === 'step' && context.loginStep?.key === step && context.loginStep.digest === digest;
     if (value.requestId === 'once') body.requestId = randomToken();
     else if (value.requestId === 'step') body.requestId = stepRequestId(context, step, digest, value.continuation ? context.pending?.cancelNonce : undefined);
-    if (value.kind === 'login') delete context.flowError;
+    if (value.kind === 'login') {
+      delete context.flowError;
+      delete context.flowErrorReason;
+    }
     // A confirmable write settles its held challenge, key and ticket first; the ticket is out of the context from here.
     const confirmed = value.confirm && confirmation ? await beginConfirmed(event, context, key, fields, digest, confirmation.requestId, confirmation.asked, confirmation.resumed) : undefined;
     // Stored before the send: a held request id or a spent challenge must survive a crash during the call.
@@ -2193,6 +2199,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         if (value.continuation && repeat && error.code === 'Authentication.InvalidProof') {
           delete context.pending;
           context.flowError = error.code;
+          delete context.flowErrorReason;
         }
         if (error.code === 'Authentication.AccountNotLinked' && notLinked) {
           throw new AppError(error.code, error.status, { source: 'backend', params: notLinked });
@@ -2456,7 +2463,10 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         if (pending.kind === 'oidc') {
           endFlow(context);
           forgetFlowCookie(event);
-          if (pending.cancelError === true) delete context.flowError;
+          if (pending.cancelError === true) {
+            delete context.flowError;
+            delete context.flowErrorReason;
+          }
         } else delete context.pending;
         await layer.checkpoint(event, context);
         return reply({ state: { status: 'anonymous', csrf: await layer.csrfToken(event, context) } });
@@ -2467,7 +2477,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       } else if (!hasSession(event, context)) return reply({ state: await readState(event, context) });
       dropFlowCookies(context);
       if (context.pending?.kind === 'oidc') forgetFlowCookie(event);
-      for (const name of ['pending', 'enrollment', 'stepUp', 'loginRetry', 'loginStep', 'flowError'] as const) delete context[name];
+      for (const name of ['pending', 'enrollment', 'stepUp', 'loginRetry', 'loginStep', 'flowError', 'flowErrorReason'] as const) delete context[name];
       await layer.checkpoint(event, context);
       return reply({ state: await readState(event, context) });
     });
@@ -2582,6 +2592,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         dropFlowCookies(context);
         forgetFlowCookie(event);
         delete context.flowError;
+        delete context.flowErrorReason;
         delete pending.callbackNonce;
         if (typeof pending.continuation === 'string') {
           // A bridge flow waits for its resume: the begin's correlation cookies are spent, the bridge cookies this
@@ -2614,6 +2625,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         // The login page reads flowError; a link or a reauthentication reports through its own outcome only.
         if (!waiting && (purpose === undefined || purpose === 'login')) {
           context.flowError = code;
+          if (error instanceof AppError && code === 'Authentication.MfaSetupRequired' && error.params?.reason === 'factorElsewhere') context.flowErrorReason = 'factorElsewhere';
+          else delete context.flowErrorReason;
           if (context.pending?.kind === 'oidc') context.pending.cancelError = atProvider;
         }
       }

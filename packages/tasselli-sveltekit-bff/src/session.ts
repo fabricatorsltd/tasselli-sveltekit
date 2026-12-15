@@ -28,6 +28,7 @@ export const sessionContextFields = Object.freeze([
   'loginStep',
   'refreshRetry',
   'flowError',
+  'flowErrorReason',
   'preferredLocale',
   'authReturn',
   'authReturnExpiresAt',
@@ -392,7 +393,11 @@ export interface AuthenticationState<P = unknown> {
   };
   degradedRecovery: boolean;
   factors: { password: boolean; totp: boolean; passkeys: number; recoveryCodes: boolean };
-  mfa: { required: boolean; setupRequired: boolean; enforceFrom: string | null; allowedFactors: string[] };
+  /**
+   * `factorElsewhere` (Tasselli 0.35) is present, and true, only in a SetupRequired session whose one factor is a device
+   * key of another client, a native app: no factor can be enrolled here, and the person finishes in that app.
+   */
+  mfa: { required: boolean; setupRequired: boolean; enforceFrom: string | null; allowedFactors: string[]; factorElsewhere?: true };
   password?: { changeRequired: boolean; policy: { minimumLength: number; maximumLength: number; minimumCharacterClasses: number } };
   loginMethods: string[];
   stepUp: { assurance: string; methods: string[] };
@@ -530,7 +535,7 @@ function parseState(value: unknown): Omit<AuthenticationState, 'product'> & { pr
     },
     degradedRecovery: flag(state.degradedRecovery),
     factors: { password: flag(factors.password), totp: flag(factors.totp), passkeys: count(factors.passkeys), recoveryCodes: flag(factors.recoveryCodes) },
-    mfa: { required: flag(mfa.required), setupRequired: flag(mfa.setupRequired), enforceFrom: nullableInstant(mfa.enforceFrom), allowedFactors: list(mfa.allowedFactors ?? [], name) },
+    mfa: { required: flag(mfa.required), setupRequired: flag(mfa.setupRequired), enforceFrom: nullableInstant(mfa.enforceFrom), allowedFactors: list(mfa.allowedFactors ?? [], name), ...(mfa.factorElsewhere !== undefined && flag(mfa.factorElsewhere) ? { factorElsewhere: true as const } : {}) },
     ...(password && policy
       ? {
           password: {

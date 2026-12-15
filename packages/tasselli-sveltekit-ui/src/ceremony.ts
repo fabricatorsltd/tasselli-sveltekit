@@ -9,7 +9,8 @@ export interface CeremonyIdentity {
   session: { id: string; assurance: string };
   degradedRecovery: boolean;
   factors: { password: boolean; totp: boolean; passkeys: number; recoveryCodes: boolean };
-  mfa: { required: boolean; setupRequired: boolean; allowedFactors: readonly string[] };
+  /** `factorElsewhere` (Tasselli 0.35): the one factor is a device key of another client, a native app, so the panel offers no enrollment. */
+  mfa: { required: boolean; setupRequired: boolean; allowedFactors: readonly string[]; factorElsewhere?: boolean };
   password?: { changeRequired: boolean; policy: { minimumLength: number; maximumLength: number; minimumCharacterClasses: number } };
   loginMethods: readonly string[];
   stepUp: { assurance: string; methods: readonly string[] };
@@ -42,6 +43,8 @@ export type CeremonyAuthState = (
 ) & {
   csrf: string;
   flowError?: string; flow?: string;
+  /** `factorElsewhere` beside `flowError`: the one factor is a device key of another client (Tasselli 0.35). */
+  flowErrorReason?: string;
   /** The backend binding of a signed-in state, opaque: a page names it with its session to scope `/cancel`. */
   binding?: string;
   /** How the last OIDC flow ended, in the one state read after its callback (the BFF's `oidc`). */
