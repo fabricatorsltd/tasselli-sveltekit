@@ -535,7 +535,7 @@ function parseState(value: unknown): Omit<AuthenticationState, 'product'> & { pr
     },
     degradedRecovery: flag(state.degradedRecovery),
     factors: { password: flag(factors.password), totp: flag(factors.totp), passkeys: count(factors.passkeys), recoveryCodes: flag(factors.recoveryCodes) },
-    mfa: { required: flag(mfa.required), setupRequired: flag(mfa.setupRequired), enforceFrom: nullableInstant(mfa.enforceFrom), allowedFactors: list(mfa.allowedFactors ?? [], name), ...(mfa.factorElsewhere !== undefined && flag(mfa.factorElsewhere) ? { factorElsewhere: true as const } : {}) },
+    mfa: { required: flag(mfa.required), setupRequired: flag(mfa.setupRequired), enforceFrom: nullableInstant(mfa.enforceFrom), allowedFactors: list(mfa.allowedFactors ?? [], name), ...(mfa.factorElsewhere !== undefined && flag(mfa.factorElsewhere) && flag(mfa.setupRequired) ? { factorElsewhere: true as const } : {}) },
     ...(password && policy
       ? {
           password: {

@@ -1281,6 +1281,8 @@ test('mfa.factorElsewhere of Tasselli 0.35 is kept when true, dropped when false
   const elsewhere = parseAuthenticationState(withState((state) => Object.assign(state.mfa, { required: true, setupRequired: true, allowedFactors: ['deviceKey'], factorElsewhere: true })));
   assert.deepEqual(elsewhere.mfa, { required: true, setupRequired: true, enforceFrom: null, allowedFactors: ['deviceKey'], factorElsewhere: true });
   assert.notProperty(parseAuthenticationState(withState((state) => (state.mfa.factorElsewhere = false))).mfa, 'factorElsewhere');
+  // The host writes it only in a SetupRequired session; outside one it is dropped.
+  assert.notProperty(parseAuthenticationState(withState((state) => Object.assign(state.mfa, { setupRequired: false, factorElsewhere: true }))).mfa, 'factorElsewhere');
   for (const value of ['true', 1, null]) {
     let error: unknown;
     try {
