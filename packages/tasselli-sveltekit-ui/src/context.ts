@@ -38,6 +38,17 @@ export interface StepUpRequest {
    * only these. Absent or empty: every method the state allows.
    */
   readonly methods?: readonly ('primary' | 'totp' | 'passkey')[];
+  /**
+   * `accountChange` (Tasselli 0.36, RFC 0010): the proof is for a password or factor change of a host in `FreshFactor`
+   * mode, so the step-up begins with that purpose and only such a change accepts it. A `StepUpDialog` reads it from a
+   * refusal too (`params.purpose` of 409 `Bff.StepUpRequired`). Absent: the plain step-up, as before.
+   */
+  readonly purpose?: 'accountChange';
+  /**
+   * With `purpose`: the level the proof must reach (`primary`, `multiFactor`, `phishingResistant`) and the methods the
+   * host named for it. An empty `methods` means none can be used in this browser. A refusal's own values win.
+   */
+  readonly accountChange?: { readonly level?: string; readonly methods?: readonly string[] };
 }
 
 /**
@@ -135,6 +146,8 @@ const codeMessages: Readonly<Record<string, KitMessageKey>> = {
   'Authentication.ActionChallengeExpired': 'kit.error.flow_expired',
   'Authentication.ActionConfirmationLimit': 'kit.error.too_many_attempts',
   'Authentication.ActionPhraseMismatch': 'kit.error.phrase_mismatch',
+  'Authentication.AccountChangeProofRequired': 'kit.error.account_change_proof',
+  'Authentication.RecentFactorCooldown': 'kit.error.recent_factor_cooldown',
 };
 
 // The causes a refused refresh can name (`params.reason` of 401 `Bff.SessionExpired`) that have words of their own.
@@ -153,10 +166,23 @@ export function kitErrorMessage(t: Translate, error: unknown): string | undefine
   if (typeof left === 'number') return t('kit.error.phrase_mismatch_left', { count: left });
   // A second factor that lives in the app (Tasselli 0.35's device key of another client) cannot be set up here.
   if (code === 'Authentication.MfaSetupRequired' && raw?.params?.reason === 'factorElsewhere') return t('kit.error.mfa_factor_elsewhere');
+  // A removal by a factor that is too recent (Tasselli 0.36) says from when it can be asked again.
+  const available = code === 'Authentication.RecentFactorCooldown' ? raw?.params?.availableAt : undefined;
+  if (typeof available === 'string' && Number.isFinite(Date.parse(available))) return t('kit.error.recent_factor_cooldown_at', { time: cooldownText(available) });
   // A session the access policy ended at its refresh says why, when the BFF names the cause.
   const reason = code === 'Bff.SessionExpired' ? raw?.params?.reason : undefined;
   const key = typeof reason === 'string' && sessionEndReasons.has(reason) ? codeMessages[reason] : Object.hasOwn(codeMessages, code) ? codeMessages[code] : undefined;
   return key ? t(key) : undefined;
+}
+
+// The end of a recent factor cooldown, in the document's language where there is one.
+function cooldownText(instant: string): string {
+  const lang = typeof document === 'undefined' ? undefined : document.documentElement.lang || undefined;
+  try {
+    return new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }).format(Date.parse(instant));
+  } catch {
+    return instant;
+  }
 }
 
 const key = Symbol.for('fabricatorsltd.tasselli-sveltekit-ui');

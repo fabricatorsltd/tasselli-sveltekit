@@ -175,9 +175,11 @@ export interface StepUpDialogProps {
 export interface StepUpDialogApi {
   /**
    * Opens the dialog and answers `true` once the person verified, `false` when it closed without one. Concurrent calls
-   * take turns. A request for the `primary` factor offers the password and the providers only.
+   * take turns. A request for the `primary` factor offers the password and the providers only. A request with
+   * `purpose: 'accountChange'` (Tasselli 0.36) begins the step-up with that purpose and offers the methods that reach its
+   * `accountChange.level`.
    */
-  run(request?: Pick<StepUpRequest, 'factor' | 'resume' | 'methods'>): Promise<boolean>;
+  run(request?: Pick<StepUpRequest, 'factor' | 'resume' | 'methods' | 'purpose' | 'accountChange'>): Promise<boolean>;
   show(): void;
   close(): void;
 }

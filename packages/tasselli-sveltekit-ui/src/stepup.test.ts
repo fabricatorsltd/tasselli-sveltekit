@@ -1,7 +1,7 @@
 // Runs in Node and in workerd: the step-up method rules and the operations they call.
 import { assert, test } from 'vitest';
 import { anonymous, authenticated, fakeClient } from '../test/fixtures.ts';
-import { beginTotp, completeProviderVerification, completeTotp, providerVerificationPath, stepUpMethods, stepUpProviders, verifyWithPassword } from './stepup.ts';
+import { accountChangeOf, accountChangeRequest, beginTotp, completeProviderVerification, completeTotp, holdsFreshProof, providerVerificationPath, stepUpMethods, stepUpProviders, verifyWithPassword } from './stepup.ts';
 
 test('a password is offered when the state lists password reauthentication', () => {
   assert.deepEqual(stepUpMethods(authenticated(), { passkeys: true }), ['password']);
@@ -57,3 +57,46 @@ test('the provider completion sends the BFF path with no body', async () => {
   await completeProviderVerification(fake);
   assert.deepEqual(fake.calls.map((call) => [call.path, call.body]), [['/reauthentication/external/complete', {}]]);
 });
+
+test('an account change step-up names its purpose, and a plain one sends the same calls as before', async () => {
+  const client = fakeClient({ '/step-up/totp': { state: null }, '/reauthentication/password': { state: null }, '/reauthentication/external/complete': { state: null } }, authenticated());
+  await beginTotp(client);
+  await beginTotp(client, 'accountChange');
+  await verifyWithPassword(client, 'pw');
+  await verifyWithPassword(client, 'pw', 'accountChange');
+  await completeProviderVerification(client);
+  await completeProviderVerification(client, 'accountChange');
+  assert.deepEqual(client.calls.map((call) => call.body), [{}, { purpose: 'accountChange' }, { password: 'pw' }, { password: 'pw', purpose: 'accountChange' }, {}, { purpose: 'accountChange' }]);
+});
+
+test('a held proof serves only a request of its own purpose', () => {
+  const at = new Date(Date.now() + 60_000).toISOString();
+  const plain = { ...authenticated(), stepUpProof: { expiresAt: at } };
+  const change = { ...authenticated(), stepUpProof: { expiresAt: at, purpose: 'accountChange' } };
+  assert.isTrue(holdsFreshProof(plain));
+  assert.isFalse(holdsFreshProof(plain, { purpose: 'accountChange' }));
+  assert.isFalse(holdsFreshProof(change));
+  assert.isFalse(holdsFreshProof(change, { factor: 'primary' }));
+  assert.isTrue(holdsFreshProof(change, { purpose: 'accountChange' }));
+});
+
+test('an account change refusal is read from the step-up refusal that names the purpose, and from nothing else', () => {
+  const refused = (params: Record<string, string>) => ({ code: 'Bff.StepUpRequired', params: { purpose: 'accountChange', ...params } });
+  assert.deepEqual(accountChangeOf(refused({ level: 'multiFactor', methods: 'totp,passkey' })), { level: 'multiFactor', methods: ['totp', 'passkey'] });
+  assert.deepEqual(accountChangeOf(refused({ level: 'phishingResistant', methods: '' })), { level: 'phishingResistant', methods: [] });
+  assert.deepEqual(accountChangeOf(refused({})), {});
+  assert.isUndefined(accountChangeOf({ code: 'Bff.StepUpRequired' }));
+  assert.isUndefined(accountChangeOf({ code: 'Authentication.AccountChangeProofRequired', params: { purpose: 'accountChange' } }));
+  assert.isUndefined(accountChangeOf(undefined));
+});
+
+test('an account change request is asked only in FreshFactor mode of a person with a factor', () => {
+  const accountChange = { mode: 'freshFactor', removalLevel: 'matchRemoved', maximumAgeSeconds: 300 };
+  const factors = { password: true, totp: true, passkeys: 0, recoveryCodes: false };
+  assert.deepEqual(accountChangeRequest(authenticated({ accountChange, factors })), { error: undefined, purpose: 'accountChange', accountChange: { level: 'multiFactor' } });
+  assert.deepEqual(accountChangeRequest(authenticated({ accountChange, factors }), 'phishingResistant')?.accountChange, { level: 'phishingResistant' });
+  assert.isUndefined(accountChangeRequest(authenticated({ factors })), 'Session mode');
+  assert.isUndefined(accountChangeRequest(authenticated({ accountChange })), 'no factor');
+  assert.isUndefined(accountChangeRequest(anonymous()));
+});
+

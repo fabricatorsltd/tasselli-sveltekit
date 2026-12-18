@@ -1,12 +1,12 @@
 <script lang="ts">
   import './theme.css';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
-  import { getUiContext } from './context.js';
+  import { getUiContext, type StepUpHandler } from './context.js';
   import { ceremonyErrorMessage, reauthenticationRefusal, traceOf, type CeremonyAnswer, type CeremonyAuthState } from './ceremony.js';
-  import { runAction } from './confirm.js';
+  import { isStepUpRequired, runAction } from './confirm.js';
   import { isolate } from './isolate.js';
   import { createPasskey, createPasskeyEnrollment, isPasskeyFailure, passkeyFailureKey, supportsPasskeys } from './passkeys.js';
-  import { completeProviderVerification, hasProviderReturn, stepUpProviders, takeProviderReturn, type ProviderReturn } from './stepup.js';
+  import { accountChangeRequest, completeProviderVerification, hasProviderReturn, holdsFreshProof, stepUpProviders, takeProviderReturn, type ProviderReturn } from './stepup.js';
   import Button from './Button.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import CopyValue from './CopyValue.svelte';
@@ -73,6 +73,8 @@
   const canAddTotp = $derived(allowed.includes('totp') && !hasTotp);
   const canAddPasskey = $derived(allowed.includes('passkey') && passkeysOk);
   const hasSecondFactor = $derived(identity ? identity.factors.totp || identity.factors.passkeys > 0 : false);
+  // Tasselli 0.36 in FreshFactor mode (RFC 0010): each password or factor change needs a step-up begun for it.
+  const change = $derived(identity?.accountChange);
   const errorText = $derived(failure ? (isPasskeyFailure(failure.error) ? ui.t(passkeyFailureKey(failure.error)) : ceremonyErrorMessage(ui, failure.error)) : '');
   const methodNames = $derived<Record<string, string>>({ totp: ui.t('kit.security.summary_totp'), passkey: ui.t('kit.auth.method_passkey'), recovery: ui.t('kit.security.summary_codes') });
   const busy = $derived(pending || enrolment?.phase === 'ready');
@@ -170,8 +172,8 @@
   }
 
   // Runs a write. A step-up refusal goes to the provider's handler and the write runs again once; anything left over
-  // is the person's to see.
-  async function guarded<T>(work: () => Promise<T>): Promise<{ value: T; steppedUp: boolean }> {
+  // is the person's to see. An account change in FreshFactor mode asks the step-up for that purpose.
+  async function guarded<T>(work: () => Promise<T>, accountChange = false): Promise<{ value: T; steppedUp: boolean }> {
     let steppedUp = false;
     const handler = ui.stepUp;
     // A verification that ends after the panel is gone does not run the write again.
@@ -179,7 +181,7 @@
       stepUp: handler
         ? (request) => {
             steppedUp = true;
-            return handler(request);
+            return handler(accountChange && change ? { ...request, purpose: 'accountChange' } : request);
           }
         : undefined,
     });
@@ -195,16 +197,53 @@
   async function provePrimary(resume: { enrollment: 'totp' | 'passkey'; name: string }): Promise<'skipped' | 'proven' | 'closed'> {
     const handler = ui.stepUp;
     if (!primaryProof || !handler || identity?.session.assurance !== 'primary') return 'skipped';
+    // In FreshFactor mode a person with a factor proves the change with it (`proveChange`), not with the first factor.
+    if (change && hasSecondFactor) return 'skipped';
     if (!identity.reauthentication.password && stepUpProviders(current, reauthenticationProviders).length === 0) return 'skipped';
-    // Only a panel that serves providers names what it resumes: the request stays as before for every other.
-    const request = reauthenticationProviders.length ? { error: undefined, factor: 'primary' as const, resume } : { error: undefined, factor: 'primary' as const };
-    const answer = await handler(request);
+    // Only a panel that serves providers names what it resumes: the request stays as before for every other. In
+    // FreshFactor mode the proof is begun for the account change, at the first factor's level.
+    const resumed = reauthenticationProviders.length ? resume : undefined;
+    const answer = await handler({ error: undefined, factor: 'primary', ...(resumed ? { resume: resumed } : {}), ...(change ? { purpose: 'accountChange' as const, accountChange: { level: 'primary' } } : {}) });
     if (destroyed) return 'closed';
     if (answer === true) return 'proven';
     // A handler with no way to prove the first factor answers a request with `resume` undefined, without asking (a
     // StepUpDialog without these providers): the enrollment begins as without a proof, never blocked.
-    return answer === undefined && request.resume !== undefined ? 'skipped' : 'closed';
+    return answer === undefined && resumed !== undefined ? 'skipped' : 'closed';
   }
+
+  // Before an account change in FreshFactor mode (Tasselli 0.36): the step-up begun for it, at `level`, unless the BFF
+  // still holds such a proof (a verification asked by the change's refusal, before the confirm dialog runs it again).
+  // `skipped` in Session mode, for a person without a factor (whose session still counts) and without a handler: the
+  // change is sent as before, and a refusal asks through `guarded` or the confirm dialog.
+  async function proveChange(level = 'multiFactor'): Promise<'skipped' | 'proven' | 'closed'> {
+    const request = accountChangeRequest(current, level);
+    const handler = ui.stepUp;
+    if (!request || !handler) return 'skipped';
+    try {
+      if (holdsFreshProof(await api!.state(), { purpose: 'accountChange' })) return 'proven';
+    } catch {
+      // A state that cannot be read: the handler is asked.
+    }
+    if (destroyed) return 'closed';
+    const answer = await handler(request);
+    if (destroyed) return 'closed';
+    return answer === true ? 'proven' : 'closed';
+  }
+
+  // A step-up the person closed before an account change: nothing was sent, and the dialog says a verification is needed
+  // without asking again.
+  const declined = () => Object.assign(new Error('The person did not verify.'), { code: 'Bff.StepUpRequired', declined: true });
+  const changeRefusal = (error: unknown) => isStepUpRequired(error) && (error as { declined?: unknown }).declined !== true;
+  // A refusal of a removal or new codes in FreshFactor mode asks the step-up for the change, even when it names no
+  // purpose (a held proof the host no longer takes answers a plain refusal). Session mode keeps the provider's handler.
+  const changeStepUp = $derived<StepUpHandler | undefined>(
+    change
+      ? (request) => {
+          const handler = ui.stepUp;
+          return handler ? handler({ ...request, purpose: 'accountChange' }) : false;
+        }
+      : undefined,
+  );
 
   // Back from the provider a primary proof went to (Tasselli 0.33): the BFF holds the provider's proof, and the
   // enrollment the person asked for begins under it at once, as after a password. A failure stays on the name step.
@@ -230,7 +269,7 @@
     if (kind === 'totp') {
       let begun = false;
       const ok = await act(async () => {
-        await completeProviderVerification(api!);
+        await completeProviderVerification(api!, back!.purpose === 'accountChange' ? 'accountChange' : undefined);
         begun = true;
         await openTotp(label);
       });
@@ -240,7 +279,7 @@
     passkeyLabel = label;
     // The page loaded without the person's press: the browser may want one, which the ready step asks for.
     await runPasskey(async () => {
-      await completeProviderVerification(api!);
+      await completeProviderVerification(api!, back!.purpose === 'accountChange' ? 'accountChange' : undefined);
       return true;
     });
   }
@@ -294,6 +333,7 @@
     own(current);
     let begun = false;
     const ok = await act(async () => {
+      if ((await proveChange()) === 'closed') return;
       if ((await provePrimary({ enrollment: 'totp', name: label })) === 'closed') return;
       begun = true;
       await openTotp(label);
@@ -305,7 +345,7 @@
   async function openTotp(label: string) {
     const {
       value: { value },
-    } = await guarded(() => api!.operation<{ sharedSecret?: string; provisioningUri?: string; expiresAt?: string }>('/factors/totp/enrollment', { name: label }));
+    } = await guarded(() => api!.operation<{ sharedSecret?: string; provisioningUri?: string; expiresAt?: string }>('/factors/totp/enrollment', { name: label }), true);
     if (typeof value?.sharedSecret !== 'string' || typeof value.provisioningUri !== 'string') throw new TypeError('The enrollment answer has no secret.');
     let image: string | undefined;
     if (render) {
@@ -370,7 +410,7 @@
 
   const enrollment = createPasskeyEnrollment<PasskeyOptions>({
     begin: async () => {
-      const { value: answer, steppedUp } = await guarded(() => api!.operation<{ publicKey: unknown; expiresAt?: string }>('/factors/passkeys/enrollment'));
+      const { value: answer, steppedUp } = await guarded(() => api!.operation<{ publicKey: unknown; expiresAt?: string }>('/factors/passkeys/enrollment'), true);
       if (steppedUp) lastSteppedUp = true;
       const expiresAt = answer.value?.expiresAt;
       return { publicKey: answer.value?.publicKey, ...(typeof expiresAt === 'string' ? { expiresAt } : {}) };
@@ -449,8 +489,10 @@
     passkeyLabel = name.trim() || ui.t('kit.security.default_passkey_name');
     own(current);
     await runPasskey(async () => {
+      const asked = await proveChange();
+      if (asked === 'closed') return 'closed';
       const proof = await provePrimary({ enrollment: 'passkey', name: passkeyLabel });
-      return proof === 'closed' ? 'closed' : proof === 'proven';
+      return proof === 'closed' ? 'closed' : proof === 'proven' || asked === 'proven';
     });
   }
 
@@ -532,6 +574,9 @@
   // --- factors, recovery codes, sessions -----------------------------------------------------------------------
 
   async function removeFactor(factor: SecurityFactor) {
+    // Under MatchRemoved a passkey is removed with a passkey (the host asks that of a user-verified one).
+    const level = factor.method === 'passkey' && change?.removalLevel === 'matchRemoved' && passkeysOk ? 'phishingResistant' : 'multiFactor';
+    if ((await proveChange(level)) === 'closed') throw declined();
     await api!.operation('/factors/remove', { factorId: factor.id }, { method: 'DELETE' });
     // The list is current before the dialog closes, so focus can return to a place that still exists.
     await changed();
@@ -566,6 +611,7 @@
   }
 
   async function generateCodes(): Promise<string[]> {
+    if ((await proveChange()) === 'closed') throw declined();
     const { value } = await api!.operation<{ codes?: unknown }>('/factors/recovery-codes');
     if (!Array.isArray(value?.codes) || !value.codes.every((item) => typeof item === 'string')) throw new TypeError('The recovery codes answer has no codes.');
     return value.codes as string[];
@@ -731,6 +777,8 @@
               confirmLabel={ui.t('kit.security.remove')}
               tone="danger"
               requiresStepUp
+              isStepUp={changeRefusal}
+              stepUp={changeStepUp}
               action={() => removeFactor(factor)}
               onDone={() => saidAfterClose(ui.t('kit.security.removed'))}
               returnFocus={() => listHeading}
@@ -831,6 +879,8 @@
         label={ui.t('kit.security.codes_generate')}
         confirmLabel={ui.t('kit.security.codes_confirm')}
         requiresStepUp
+        isStepUp={changeRefusal}
+        stepUp={changeStepUp}
         action={generateCodes}
         onDone={(value) => {
           codes = value as string[];

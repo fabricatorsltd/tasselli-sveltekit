@@ -5,7 +5,7 @@
   import { ceremonyErrorMessage, isExpiredFlow, reauthenticationRefusal, traceOf, type CeremonyAuthState } from './ceremony.js';
   import { isPasskeyFailure, passkeyFailureKey, supportsPasskeys } from './passkeys.js';
   import { tabbables } from './focus.js';
-  import { beginProviderVerification, beginTotp, completeProviderVerification, completeTotp, currentReturnPath, hasProviderReturn, holdsFreshProof, providerVerificationPath, stepUpMethods, stepUpProviders, takeProviderReturn, verifyWithPasskey, verifyWithPassword } from './stepup.js';
+  import { accountChangeOf, beginProviderVerification, beginTotp, completeProviderVerification, completeTotp, currentReturnPath, hasProviderReturn, holdsFreshProof, providerVerificationPath, stepUpMethods, stepUpProviders, takeProviderReturn, verifyWithPasskey, verifyWithPassword, type AccountChangeNeed } from './stepup.js';
   import Button from './Button.svelte';
   import Choice from './Choice.svelte';
   import Dialog from './Dialog.svelte';
@@ -49,6 +49,12 @@
   let session: string | undefined;
   // The methods the request accepts (an action confirmation names those that meet its assurance); none: all.
   let limit: StepUpRequest['methods'];
+  // An account change (Tasselli 0.36): the step-up begins with that purpose, at the level and with the methods the
+  // request or its refusal names. `nowhere` says why no method is left for it: the factor is a device key in an app
+  // (`elsewhere`), a passkey is needed and this browser cannot run one (`passkey`), or no other reason is known.
+  let change = $state<AccountChangeNeed | undefined>();
+  let nowhere = $state<'elsewhere' | 'passkey' | 'unavailable' | undefined>();
+  const noneKeys = { elsewhere: 'kit.stepup.account_change_elsewhere', passkey: 'kit.stepup.account_change_passkey', unavailable: 'kit.stepup.account_change_unavailable' } as const;
   // A provider verification took the page away: the controls stay locked until it leaves.
   let leaving = $state(false);
   // The failure of a provider verification finished after the page came back, shown once the dialog opens.
@@ -84,19 +90,22 @@
   }
 
   /** Opens the dialog and answers whether the person verified. Requests take turns: each proof is used once. */
-  export function run(request: Pick<StepUpRequest, 'factor' | 'resume' | 'methods'> = {}): Promise<boolean> {
+  export function run(request: Pick<StepUpRequest, 'factor' | 'resume' | 'methods' | 'purpose' | 'accountChange'> = {}): Promise<boolean> {
     return ask(request).then((answer) => answer === true);
   }
 
   // The handler behind `run`. A primary request with `resume` (an asker that can go on without a proof) that no method
   // here can serve answers undefined without opening, so the asker goes on as it would without a dialog.
-  function ask(request: Pick<StepUpRequest, 'factor' | 'resume' | 'methods'>): Promise<boolean | undefined> {
+  function ask(request: Pick<StepUpRequest, 'factor' | 'resume' | 'methods' | 'purpose' | 'accountChange'> & { error?: unknown }): Promise<boolean | undefined> {
     const next = queue.then(async () => {
       // A dialog that is gone cannot verify anyone: the requests still in line answer false at once.
       if (destroyed) return false;
+      // An account change asked by the request or by its refusal, whose level and methods win.
+      const refused = accountChangeOf(request.error);
+      const need = request.purpose === 'accountChange' || refused ? { ...request.accountChange, ...refused } : undefined;
       // A proof the BFF still holds serves this request: no dialog, and no second trip to a provider. A request that names
       // its methods knows the assurance it needs, which a held proof is not judged against here: the host decides.
-      if (!request.methods?.length && (await provenAlready(request))) return true;
+      if (!request.methods?.length && (await provenAlready({ ...(request.factor ? { factor: request.factor } : {}), ...(need ? { purpose: 'accountChange' as const } : {}) }))) return true;
       if (request.factor === 'primary' && request.resume && !(await servesPrimary())) return undefined;
       return new Promise<boolean>((resolve) => {
         if (destroyed) return resolve(false);
@@ -104,6 +113,7 @@
         primary = request.factor === 'primary';
         resume = request.resume;
         limit = request.methods?.length ? request.methods : undefined;
+        change = need;
         open = true;
       });
     });
@@ -113,7 +123,7 @@
 
   // Whether the BFF holds a fresh proof that serves the request (Kit 0.4.3 states say so). A state that cannot be read
   // says no, and the dialog opens as before.
-  async function provenAlready(request: { factor?: 'primary' }): Promise<boolean> {
+  async function provenAlready(request: { factor?: 'primary'; purpose?: 'accountChange' }): Promise<boolean> {
     if (!api) return false;
     try {
       return holdsFreshProof(await api.state(), request);
@@ -150,7 +160,8 @@
     } catch {
       return;
     }
-    if (destroyed || !takeProviderReturn(state.status === 'authenticated' ? state.identity.session.id : undefined, 'plain')) return;
+    const back = destroyed ? undefined : takeProviderReturn(state.status === 'authenticated' ? state.identity.session.id : undefined, 'plain');
+    if (!back) return;
     // The provider refused (or the person cancelled there): its own code, and no completion that could only say expired.
     const refused = reauthenticationRefusal(state);
     if (refused) {
@@ -159,7 +170,7 @@
       return;
     }
     try {
-      await completeProviderVerification(api);
+      await completeProviderVerification(api, back.purpose === 'accountChange' ? 'accountChange' : undefined);
       onVerified?.();
     } catch (error) {
       if (destroyed) return;
@@ -182,7 +193,7 @@
   function startTotp(): Promise<void> {
     if (totpStart) return totpStart;
     const mine = generation;
-    const started = beginTotp(api!).catch((error: unknown) => {
+    const started = beginTotp(api!, change ? 'accountChange' : undefined).catch((error: unknown) => {
       if (mine === generation && totpStart === started) {
         totpStart = undefined;
         if (!pending) failure = { error };
@@ -206,6 +217,7 @@
     missing = false;
     methods = [];
     method = '';
+    nowhere = undefined;
     phase = 'loading';
     try {
       if (!api) throw new TypeError('StepUpDialog needs a client: pass `client` or give the UiProvider one.');
@@ -216,6 +228,18 @@
       // Both kinds of the first factor are `primary` to a request that names its methods.
       const allowed = (value: string) => !limit || limit.includes(value === 'password' || value.startsWith('provider:') ? 'primary' : (value as 'totp' | 'passkey'));
       methods = [...stepUpMethods(state, { passkeys: supportsPasskeys() }).filter((value) => !primary || value === 'password'), ...providers].filter(allowed);
+      if (change) {
+        // Only a subject without a factor proves an account change with the first factor; a passkey alone reaches
+        // phishingResistant; the host's own list, when it gave one, narrows the factors further.
+        // Without a level from the host: the first factor for a person without a factor, else a second one.
+        const level = change.level ?? (state.status === 'authenticated' && (state.identity.factors.totp || state.identity.factors.passkeys > 0) ? 'multiFactor' : 'primary');
+        const named: readonly string[] | undefined = change.methods;
+        methods = methods.filter((value) => (value === 'password' || value.startsWith('provider:') ? level === 'primary' : (level !== 'phishingResistant' || value === 'passkey') && (!named || named.includes(value))));
+        // The host names no method for a passkey whose only passkeys are not user-verified, or a policy without TOTP and
+        // passkey, too: only the state's device key hint says the factor is in an app.
+        const elsewhere = state.status === 'authenticated' && state.identity.mfa.factorElsewhere === true;
+        if (methods.length === 0 && level !== 'primary') nowhere = named?.length === 0 && elsewhere ? 'elsewhere' : level === 'phishingResistant' && !supportsPasskeys() ? 'passkey' : 'unavailable';
+      }
       method = methods[0] ?? '';
     } catch (error) {
       if (mine !== generation) return;
@@ -275,17 +299,17 @@
         await completeTotp(api, code);
         finish();
       } else if (method === 'password') {
-        await verifyWithPassword(api, password);
+        await verifyWithPassword(api, password, change ? 'accountChange' : undefined);
         finish();
       } else if (method === 'passkey') {
-        await verifyWithPasskey(api);
+        await verifyWithPasskey(api, change ? { purpose: 'accountChange' } : {});
         finish();
       } else if (pickedProvider !== undefined) {
         if (session === undefined) throw new TypeError('A provider verification needs a signed-in session.');
         // The Kit's own begin comes back to this page, query included; a product's own begin keeps its return page.
         const path = providerPath(pickedProvider);
         const here = path === providerVerificationPath(pickedProvider) ? currentReturnPath() : undefined;
-        const target = await beginProviderVerification(api, pickedProvider, { session, path, ...(resume ? { resume } : {}), ...(here ? { returnPath: here } : {}) });
+        const target = await beginProviderVerification(api, pickedProvider, { session, path, ...(resume ? { resume } : {}), ...(here ? { returnPath: here } : {}), ...(change ? { purpose: 'accountChange' as const } : {}) });
         // The page is about to leave: the controls stay locked, so the person cannot start it twice. A navigation that
         // throws leaves nothing locked and no marker behind.
         leaving = true;
@@ -319,6 +343,8 @@
     primary = false;
     resume = undefined;
     limit = undefined;
+    change = undefined;
+    nowhere = undefined;
     password = '';
     visible = false;
     code = '';
@@ -335,12 +361,12 @@
 
 {#snippet passwordReveal()}{@render passwordSuffix?.({ name: 'password', visible, toggle: () => (visible = !visible), setVisible: (value: boolean) => (visible = value) })}{/snippet}
 
-<Dialog bind:open title={title ?? ui.t('kit.stepup.title')} description={primary ? ui.t(methods.some((value) => value.startsWith('provider:')) ? 'kit.stepup.primary_provider_description' : 'kit.stepup.primary_description') : (description ?? ui.t('kit.stepup.description'))} describedby="{id}-error" dismissible={!pending && !leaving} closeButton={!pending && !leaving} onclose={closed} class={className}>
+<Dialog bind:open title={title ?? ui.t('kit.stepup.title')} description={primary ? ui.t(methods.some((value) => value.startsWith('provider:')) ? 'kit.stepup.primary_provider_description' : 'kit.stepup.primary_description') : (description ?? ui.t(change ? 'kit.stepup.account_change_description' : 'kit.stepup.description'))} describedby="{id}-error" dismissible={!pending && !leaving} closeButton={!pending && !leaving} onclose={closed} class={className}>
   <div bind:this={body}>
     <form id="{id}-form" class="kit-stepup" onsubmit={submit}>
       {#if phase === 'choose'}
         {#if methods.length === 0}
-          {#if !failure}<p class="kit-stepup__none">{ui.t('kit.stepup.no_methods')}</p>{/if}
+          {#if !failure}<p class="kit-stepup__none">{ui.t(nowhere ? noneKeys[nowhere] : 'kit.stepup.no_methods')}</p>{/if}
         {:else}
           {#if methods.length > 1}
             <Choice legend={ui.t('kit.stepup.method_legend')} options={methods.map((value) => ({ value, label: labelOf(value) }))} bind:value={method} locked={pending || leaving} />

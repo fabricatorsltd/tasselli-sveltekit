@@ -25,14 +25,24 @@ export function stepUpMethods(state: CeremonyAuthState | undefined, { passkeys }
   return methods;
 }
 
+/**
+ * What a step-up is for: `accountChange` (Tasselli 0.36, RFC 0010) begins it for a password or factor change of a host
+ * in `FreshFactor` mode, whose proof only such a change accepts. Without it the step-up is the plain one.
+ */
+export type StepUpPurpose = 'accountChange';
+
+const purposeBody = (purpose: StepUpPurpose | undefined) => (purpose === 'accountChange' ? { purpose } : undefined);
+
 /** Reauthenticates with the password. The BFF holds the proof. */
-export async function verifyWithPassword(client: CeremonyClient, password: string): Promise<void> {
-  await client.operation('/reauthentication/password', { password });
+export async function verifyWithPassword(client: CeremonyClient, password: string, purpose?: StepUpPurpose): Promise<void> {
+  await client.operation('/reauthentication/password', { password, ...purposeBody(purpose) });
 }
 
 /** Starts the authenticator step-up; the code goes to `completeTotp`. */
-export async function beginTotp(client: CeremonyClient): Promise<void> {
-  await client.operation('/step-up/totp');
+export async function beginTotp(client: CeremonyClient, purpose?: StepUpPurpose): Promise<void> {
+  const body = purposeBody(purpose);
+  if (body) await client.operation('/step-up/totp', body);
+  else await client.operation('/step-up/totp');
 }
 
 export async function completeTotp(client: CeremonyClient, code: string): Promise<void> {
@@ -43,8 +53,9 @@ export async function completeTotp(client: CeremonyClient, code: string): Promis
  * Runs the whole passkey step-up: the BFF's options, the browser's assertion, the BFF's check. The ceremony ends on
  * `signal` (AbortError) or after the options' timeout (TimeoutError), even when the browser never answers.
  */
-export async function verifyWithPasskey(client: CeremonyClient, call: { signal?: AbortSignal } = {}): Promise<void> {
-  const { value } = await client.operation<{ publicKey: unknown }>('/step-up/passkey');
+export async function verifyWithPasskey(client: CeremonyClient, call: { signal?: AbortSignal; purpose?: StepUpPurpose } = {}): Promise<void> {
+  const body = purposeBody(call.purpose);
+  const { value } = body ? await client.operation<{ publicKey: unknown }>('/step-up/passkey', body) : await client.operation<{ publicKey: unknown }>('/step-up/passkey');
   const credential = await getPasskey(value?.publicKey, { signal: call.signal });
   await client.operation('/step-up/passkey/complete', { credential });
 }
@@ -66,13 +77,51 @@ const proofMarginMs = 5_000;
 /**
  * Whether the BFF already holds a step-up proof that serves `request` (Kit 0.4.3): unused, under this binding, with a
  * few seconds left. Any proof proves the first factor; for any other request it serves only when step-up asks for
- * Primary. A state from an older BFF says nothing, and the answer is false.
+ * Primary. A state from an older BFF says nothing, and the answer is false. A proof begun for an account change serves
+ * only an `accountChange` request, and only such a proof does; the host judges its level.
  */
-export function holdsFreshProof(state: CeremonyAuthState | undefined, request: { factor?: 'primary' } = {}): boolean {
+export function holdsFreshProof(state: CeremonyAuthState | undefined, request: { factor?: 'primary'; purpose?: StepUpPurpose } = {}): boolean {
   if (state?.status !== 'authenticated' || typeof state.stepUpProof?.expiresAt !== 'string') return false;
   const until = Date.parse(state.stepUpProof.expiresAt);
   if (!Number.isFinite(until) || until - Date.now() < proofMarginMs) return false;
-  return request.factor === 'primary' || state.identity.stepUp.assurance === 'primary';
+  const change = state.stepUpProof.purpose === 'accountChange';
+  if (change !== (request.purpose === 'accountChange')) return false;
+  return change || request.factor === 'primary' || state.identity.stepUp.assurance === 'primary';
+}
+
+/**
+ * What an account change needs (Tasselli 0.36, RFC 0010): the level its proof must reach (`primary`, `multiFactor` or
+ * `phishingResistant`) and, when the host named them, the step-up methods that reach it here. An empty `methods` says
+ * no method of this browser can: the subject's factor is a device key of a native app.
+ */
+export interface AccountChangeNeed {
+  level?: string;
+  methods?: readonly string[];
+}
+
+/**
+ * The account change a refusal asks a step-up for: 409 `Bff.StepUpRequired` with `params.purpose: 'accountChange'`, as
+ * the BFF answers Tasselli's 401 `Authentication.AccountChangeProofRequired`. Undefined for any other failure.
+ */
+export function accountChangeOf(error: unknown): AccountChangeNeed | undefined {
+  const raw = typeof error === 'object' && error !== null ? (error as { code?: unknown; params?: Record<string, unknown> }) : undefined;
+  if (raw?.code !== 'Bff.StepUpRequired' || raw.params?.purpose !== 'accountChange') return undefined;
+  const level = typeof raw.params.level === 'string' ? raw.params.level : undefined;
+  const methods = typeof raw.params.methods === 'string' ? raw.params.methods.split(',').filter(Boolean) : undefined;
+  return { ...(level ? { level } : {}), ...(level && methods ? { methods } : {}) };
+}
+
+/**
+ * The step-up a product's own screen asks before an account change (a password change, a forced one included): a
+ * request for `ui.stepUp` with `purpose: 'accountChange'`, when the state says the host is in `FreshFactor` mode and the
+ * person has a factor. Undefined otherwise, and the change is sent as before: in `Session` mode, and for a person
+ * without a factor, whose session or current password still counts. `level` is `multiFactor` unless given.
+ */
+export function accountChangeRequest(state: CeremonyAuthState | undefined, level = 'multiFactor'): { error: undefined; purpose: StepUpPurpose; accountChange: AccountChangeNeed } | undefined {
+  if (state?.status !== 'authenticated' || !state.identity.accountChange) return undefined;
+  const { factors } = state.identity;
+  if (!factors.totp && factors.passkeys === 0) return undefined;
+  return { error: undefined, purpose: 'accountChange', accountChange: { level } };
 }
 
 // The page a provider verification comes back to: this one, query included, when it is a plain local path the BFF
@@ -99,6 +148,8 @@ export interface ProviderReturn {
   provider: string;
   session: string;
   resume?: Readonly<Record<string, string>>;
+  /** The verification was begun for an account change (Tasselli 0.36): its completion names that purpose. */
+  purpose?: StepUpPurpose;
   expiresAt: number;
 }
 
@@ -132,13 +183,13 @@ function sameSitePath(target: unknown): target is string {
 export async function beginProviderVerification(
   client: CeremonyClient,
   provider: string,
-  options: { session: string; path?: string; resume?: Readonly<Record<string, string>>; returnPath?: string },
+  options: { session: string; path?: string; resume?: Readonly<Record<string, string>>; returnPath?: string; purpose?: StepUpPurpose },
 ): Promise<string> {
   const path = options.path ?? providerVerificationPath(provider);
   const { value } = await client.operation<{ navigate?: unknown }>(path, ...(options.returnPath === undefined ? [] : [{ returnPath: options.returnPath }]));
   const target = value?.navigate;
   if (!sameSitePath(target)) throw new TypeError('The provider address is not a path of this site.');
-  const back: ProviderReturn = { provider, session: options.session, ...(options.resume ? { resume: { ...options.resume } } : {}), expiresAt: Date.now() + returnLifetimeMs };
+  const back: ProviderReturn = { provider, session: options.session, ...(options.resume ? { resume: { ...options.resume } } : {}), ...(options.purpose === 'accountChange' ? { purpose: options.purpose } : {}), expiresAt: Date.now() + returnLifetimeMs };
   try {
     storage()?.setItem(returnKey, JSON.stringify(back));
   } catch {
@@ -190,7 +241,12 @@ export function takeProviderReturn(session: string | undefined, kind: 'resume' |
   return back as ProviderReturn;
 }
 
-/** Turns the provider's answer into a step-up proof the BFF holds, once the browser came back from the provider. */
-export async function completeProviderVerification(client: CeremonyClient): Promise<void> {
-  await client.operation('/reauthentication/external/complete');
+/**
+ * Turns the provider's answer into a step-up proof the BFF holds, once the browser came back from the provider. With
+ * `purpose` (the return marker's) the proof serves an account change.
+ */
+export async function completeProviderVerification(client: CeremonyClient, purpose?: StepUpPurpose): Promise<void> {
+  const body = purposeBody(purpose);
+  if (body) await client.operation('/reauthentication/external/complete', body);
+  else await client.operation('/reauthentication/external/complete');
 }

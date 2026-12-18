@@ -8,11 +8,12 @@ import { authenticated, failure, fakeClient, type FakeClient } from '../test/fix
 
 const ok = { state: null };
 const password = authenticated();
-const strong = authenticated({
+const strongIdentity = {
   stepUp: { assurance: 'strong', methods: ['passkey', 'totp'] },
   reauthentication: { password: true, providers: [] },
   factors: { password: true, totp: true, passkeys: 1, recoveryCodes: true },
-});
+};
+const strong = authenticated(strongIdentity);
 const refusal = Object.assign(new Error('refused'), { code: 'Bff.StepUpRequired', status: 409 });
 
 const dialog = () => screen.getByRole('dialog', { name: 'Verify your identity' });
@@ -684,5 +685,130 @@ describe('StepUpDialog as the provider step-up handler', () => {
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirm' }));
     await waitFor(() => expect(within(screen.getByRole('alertdialog')).getByRole('alert').textContent).toBe('Verify your identity to continue.'));
     expect(screen.queryByRole('dialog', { name: 'Verify your identity' })).toBeNull();
+  });
+});
+
+describe('StepUpDialog for an account change (Tasselli 0.36)', () => {
+  const confirm = (action: () => unknown) => ({ title: 'Remove the method?', label: 'Remove', action });
+  const changeRefusal = (params: Record<string, string>) => Object.assign(new Error('refused'), { code: 'Bff.StepUpRequired', status: 409, params: { purpose: 'accountChange', ...params } });
+  const factorless = authenticated({ factors: { password: true, totp: false, passkeys: 0, recoveryCodes: false } });
+
+  it('begins the authenticator step-up with the purpose, offers no password and says what it is for', async () => {
+    const client = fakeClient({ '/step-up/totp': ok, '/step-up/totp/complete': ok }, strong);
+    const { component } = render(StepUpHost, { props: { config: { client } } });
+    const asked = component.run({ purpose: 'accountChange', accountChange: { level: 'multiFactor' } });
+    expect(await screen.findByText('Confirm it is you to change your password or sign-in methods.')).toBeTruthy();
+    // jsdom has no WebAuthn: the authenticator is the one method left, so no choice is shown.
+    expect(screen.queryByRole('group', { name: 'Verification method' })).toBeNull();
+    expect(screen.queryByLabelText(/^Password/)).toBeNull();
+    await waitFor(() => expect(client.calls).toEqual([{ path: '/step-up/totp', body: { purpose: 'accountChange' }, method: 'POST' }]));
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('Authenticator code'), '123456{Enter}');
+    expect(await asked).toBe(true);
+    expect(client.calls[1]).toEqual({ path: '/step-up/totp/complete', body: { code: '123456' }, method: 'POST' });
+  });
+
+  it('sends no purpose on a plain request, and a held account change proof does not serve it', async () => {
+    const held = { ...strong, stepUpProof: { expiresAt: new Date(Date.now() + 60_000).toISOString(), purpose: 'accountChange' } };
+    const client = fakeClient({ '/step-up/totp': ok, '/step-up/totp/complete': ok }, held);
+    const { component } = render(StepUpHost, { props: { config: { client } } });
+    const asked = component.run({ methods: ['totp'] });
+    await screen.findByLabelText('Authenticator code');
+    await waitFor(() => expect(client.calls).toEqual([{ path: '/step-up/totp', body: {}, method: 'POST' }]));
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await asked).toBe(false);
+  });
+
+  it('answers an account change request at once while the BFF holds an account change proof, and never a plain one', async () => {
+    const at = new Date(Date.now() + 60_000).toISOString();
+    const client = fakeClient({}, { ...strong, stepUpProof: { expiresAt: at, purpose: 'accountChange' } });
+    const { component } = render(StepUpHost, { props: { config: { client } } });
+    expect(await component.run({ purpose: 'accountChange' })).toBe(true);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    client.setState({ ...authenticated({ stepUp: { assurance: 'primary', methods: ['totp'] }, reauthentication: { password: false, providers: [] }, factors: { password: true, totp: true, passkeys: 0, recoveryCodes: false } }), stepUpProof: { expiresAt: at } });
+    const asked = component.run({ purpose: 'accountChange' });
+    expect(await screen.findByRole('dialog', { name: 'Verify your identity' })).toBeTruthy();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await asked).toBe(false);
+  });
+
+  it('opens on a refusal with the level and methods it names, and the change runs again once', async () => {
+    const client = fakeClient({ '/step-up/totp': ok, '/step-up/totp/complete': ok }, strong);
+    let calls = 0;
+    const action = vi.fn(() => {
+      calls += 1;
+      if (calls === 1) throw changeRefusal({ level: 'multiFactor', methods: 'totp' });
+      return 'removed';
+    });
+    const onDone = vi.fn();
+    render(StepUpHost, { props: { config: { client }, confirm: { ...confirm(action), onDone } } });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirm' }));
+    await user.type(await screen.findByLabelText('Authenticator code'), '123456{Enter}');
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith('removed'));
+    expect(client.calls.map((call) => call.body)).toEqual([{ purpose: 'accountChange' }, { code: '123456' }]);
+  });
+
+  it('says to make the change in the app only with the device key hint, and in neutral words otherwise', async () => {
+    const elsewhere = authenticated({ ...strongIdentity, mfa: { required: true, setupRequired: true, allowedFactors: ['deviceKey'], factorElsewhere: true } });
+    for (const [state, text] of [
+      [elsewhere, 'This change needs your second factor, which is in the app on your device. Make the change in the app.'],
+      [strong, 'This browser cannot run the verification this change needs. Make the change on a device where you can verify, or contact your administrator.'],
+    ] as const) {
+      const client = fakeClient({}, state);
+      const action = vi.fn(() => {
+        throw changeRefusal({ level: 'multiFactor', methods: '' });
+      });
+      render(StepUpHost, { props: { config: { client }, confirm: confirm(action) } });
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: 'Remove' }));
+      await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirm' }));
+      expect(await screen.findByText(text)).toBeTruthy();
+      expect(screen.queryByLabelText('Authenticator code')).toBeNull();
+      expect(screen.queryByText('No verification method is available for this account.')).toBeNull();
+      expect(client.calls).toEqual([]);
+      document.body.innerHTML = '';
+    }
+  });
+
+  it('says a passkey is needed when this browser cannot run one for a phishing-resistant change', async () => {
+    const client = fakeClient({}, strong);
+    const { component } = render(StepUpHost, { props: { config: { client } } });
+    const asked = component.run({ purpose: 'accountChange', accountChange: { level: 'phishingResistant' } });
+    expect(await screen.findByText('This change needs your passkey, and this browser cannot use passkeys. Make the change in a browser or on a device that can.')).toBeTruthy();
+    expect(screen.queryByLabelText('Authenticator code')).toBeNull();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await asked).toBe(false);
+  });
+
+  it('offers the password with the purpose to a person without a factor whose session is too old', async () => {
+    const client = fakeClient({ '/reauthentication/password': ok }, factorless);
+    let calls = 0;
+    const action = vi.fn(() => {
+      calls += 1;
+      if (calls === 1) throw changeRefusal({ level: 'primary', methods: '' });
+      return 'enrolled';
+    });
+    const onDone = vi.fn();
+    render(StepUpHost, { props: { config: { client }, confirm: { ...confirm(action), onDone } } });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirm' }));
+    await user.type(await screen.findByLabelText(/^Password/), 'pw{Enter}');
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith('enrolled'));
+    expect(client.calls).toEqual([{ path: '/reauthentication/password', body: { password: 'pw', purpose: 'accountChange' }, method: 'POST' }]);
+  });
+
+  it('offers only a passkey for a phishing-resistant change', async () => {
+    stubPasskeys(() => Promise.reject(new DOMException('no', 'NotAllowedError')));
+    const client = fakeClient({}, strong);
+    const { component } = render(StepUpHost, { props: { config: { client } } });
+    const asked = component.run({ purpose: 'accountChange', accountChange: { level: 'phishingResistant' } });
+    expect(await screen.findByText('Use your passkey when the browser asks.')).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Verification method' })).toBeNull();
+    expect(client.calls).toEqual([]);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await asked).toBe(false);
   });
 });

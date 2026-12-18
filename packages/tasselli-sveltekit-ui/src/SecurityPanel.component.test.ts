@@ -1199,3 +1199,135 @@ describe('SecurityPanel: remembered devices (Tasselli 0.34)', () => {
     expect(within(panel).getByRole('button', { name: 'Dimentica tutti i dispositivi' })).toBeTruthy();
   });
 });
+
+describe('SecurityPanel: fresh factor for account changes (Tasselli 0.36)', () => {
+  const accountChange = { mode: 'freshFactor', removalLevel: 'matchRemoved', maximumAgeSeconds: 300 };
+  const fresh = withFactors({ stepUp: { assurance: 'multiFactor', methods: ['totp', 'passkey'] }, accountChange });
+  const asked = (level: string) => ({ error: undefined, purpose: 'accountChange', accountChange: { level } });
+  const removePhone = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(await screen.findByRole('button', { name: 'Remove \u2068Phone\u2069' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove' }));
+  };
+
+  it('asks the step-up for the change before a removal, then removes once', async () => {
+    const stepUp = vi.fn(async () => true);
+    const { client, user } = mount({ state: fresh, factors: factorList, handlers: { '/factors/remove': { state: null } }, config: { stepUp } });
+    await removePhone(user);
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(stepUp.mock.calls).toEqual([[asked('multiFactor')]]);
+    expect(client.calls).toEqual([{ path: '/factors/remove', body: { factorId: 'f-1' }, method: 'DELETE' }]);
+  });
+
+  it('asks a passkey for a passkey removal under matchRemoved', async () => {
+    stubPasskeys();
+    const stepUp = vi.fn(async () => true);
+    const { user } = mount({ state: fresh, factors: factorList, handlers: { '/factors/remove': { state: null } }, config: { stepUp } });
+    await user.click(await screen.findByRole('button', { name: 'Remove \u2068Passkey\u2069' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(stepUp).toHaveBeenCalledWith(asked('phishingResistant')));
+  });
+
+  it('sends nothing when the person closes the step-up, and asks only once', async () => {
+    const stepUp = vi.fn(async () => false);
+    const { client, user } = mount({ state: fresh, factors: factorList, handlers: { '/factors/remove': { state: null } }, config: { stepUp } });
+    await removePhone(user);
+    await waitFor(() => expect(within(screen.getByRole('alertdialog')).getByRole('alert').textContent).toBe('Verify your identity to continue.'));
+    expect(stepUp).toHaveBeenCalledTimes(1);
+    expect(client.calls).toEqual([]);
+  });
+
+  it('asks before new recovery codes and before an enrollment begins', async () => {
+    const stepUp = vi.fn(async () => true);
+    const { client, user } = mount({
+      state: withFactors({ factors: { password: true, totp: false, passkeys: 1, recoveryCodes: true }, stepUp: { assurance: 'multiFactor', methods: ['passkey'] }, accountChange }),
+      factors: factorList,
+      handlers: { '/factors/recovery-codes': { state: null, value: { codes: ['aaaa-1111'] } }, '/factors/totp/enrollment': { state: null, value: { sharedSecret: 'SECRET', provisioningUri: 'otpauth://totp/x?secret=SECRET' } } },
+      config: { stepUp },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Generate recovery codes' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Generate' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await user.click(screen.getByRole('button', { name: 'Add an authenticator app' }));
+    await user.click(await screen.findByRole('button', { name: 'Continue' }));
+    await screen.findByLabelText('Authenticator code');
+    expect(stepUp.mock.calls).toEqual([[asked('multiFactor')], [asked('multiFactor')]]);
+    expect(client.calls.map((call) => call.path)).toEqual(['/factors/recovery-codes', '/factors/totp/enrollment']);
+  });
+
+  it('asks nothing before a change in Session mode, nor for a person without a factor', async () => {
+    const stepUp = vi.fn(async () => true);
+    const { client, user } = mount({ state: withFactors(), factors: factorList, handlers: { '/factors/remove': { state: null } }, config: { stepUp } });
+    await removePhone(user);
+    await waitFor(() => expect(client.count('/factors/remove')).toBe(1));
+    expect(stepUp).not.toHaveBeenCalled();
+    document.body.innerHTML = '';
+    const bare = mount({ state: authenticated({ accountChange }), handlers: { '/factors/totp/enrollment': { state: null, value: { sharedSecret: 'SECRET', provisioningUri: 'otpauth://totp/x?secret=SECRET' } } }, config: { stepUp } });
+    await bare.user.click(await screen.findByRole('button', { name: 'Add an authenticator app' }));
+    await bare.user.click(await screen.findByRole('button', { name: 'Continue' }));
+    await screen.findByLabelText('Authenticator code');
+    expect(stepUp).not.toHaveBeenCalled();
+  });
+
+  it('asks the step-up of a refused enrollment begin for the change, and in Session mode as before', async () => {
+    for (const [state, request] of [
+      [authenticated({ accountChange }), { error: refusal, purpose: 'accountChange' }],
+      [authenticated(), { error: refusal }],
+    ] as const) {
+      let begins = 0;
+      const stepUp = vi.fn(async () => true);
+      const { user } = mount({ state, handlers: { '/factors/totp/enrollment': () => (++begins === 1 ? Promise.reject(refusal) : Promise.resolve({ state: null, value: { sharedSecret: 'SECRET', provisioningUri: 'otpauth://totp/x?secret=SECRET' } })) }, config: { stepUp } });
+      await user.click(await screen.findByRole('button', { name: 'Add an authenticator app' }));
+      await user.click(await screen.findByRole('button', { name: 'Continue' }));
+      await screen.findByLabelText('Authenticator code');
+      expect(stepUp.mock.calls).toEqual([[request]]);
+      document.body.innerHTML = '';
+    }
+  });
+
+  it('asks a custom handler once before the removal and once for its refusal without a purpose, then removes', async () => {
+    let attempts = 0;
+    const held = { ...fresh, stepUpProof: { expiresAt: new Date(Date.now() + 60_000).toISOString(), purpose: 'accountChange' } };
+    let client: FakeClient;
+    // The product's own handler: it verifies and the BFF then holds an account change proof.
+    const stepUp = vi.fn(async () => {
+      client.setState(held);
+      return true;
+    });
+    const mounted = mount({
+      state: fresh,
+      factors: factorList,
+      handlers: {
+        '/factors/remove': () => {
+          // The proof went with the removal: the BFF holds none after it.
+          client.setState(fresh);
+          return ++attempts === 1 ? Promise.reject(refusal) : Promise.resolve({ state: null });
+        },
+      },
+      config: { stepUp },
+    });
+    client = mounted.client;
+    await removePhone(mounted.user);
+    await waitFor(() => expect(client.count('/factors/remove')).toBe(2));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(stepUp.mock.calls).toEqual([[asked('multiFactor')], [{ error: refusal, purpose: 'accountChange' }]]);
+  });
+
+  it('asks nothing before a change while the BFF already holds an account change proof', async () => {
+    const stepUp = vi.fn(async () => true);
+    const held = { ...fresh, stepUpProof: { expiresAt: new Date(Date.now() + 60_000).toISOString(), purpose: 'accountChange' } };
+    const { client, user } = mount({ state: held, factors: factorList, handlers: { '/factors/remove': { state: null } }, config: { stepUp } });
+    await removePhone(user);
+    await waitFor(() => expect(client.count('/factors/remove')).toBe(1));
+    expect(stepUp).not.toHaveBeenCalled();
+  });
+
+  it('says from when a removal refused for a recent factor may be asked again', async () => {
+    const availableAt = '2026-12-19T10:00:00Z';
+    const stepUp = vi.fn(async () => true);
+    const { user } = mount({ state: fresh, factors: factorList, handlers: { '/factors/remove': () => Promise.reject(failure('Authentication.RecentFactorCooldown', { status: 409, source: 'backend', params: { availableAt } })) }, config: { stepUp } });
+    await removePhone(user);
+    const time = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(Date.parse(availableAt));
+    await waitFor(() => expect(within(screen.getByRole('alertdialog')).getByRole('alert').textContent).toBe(`A sign-in method added recently cannot remove this one before ${time}. Try again then, or confirm with an older method.`));
+  });
+});
+

@@ -92,3 +92,14 @@ test('a session the access policy ended at refresh says why, and any other cause
   assert.equal(kitErrorMessage(italian, { code: 'Bff.SessionExpired' }), 'La sessione è terminata. Accedi di nuovo.');
   assert.equal(kitErrorMessage(italian, { code: 'Bff.SignInRequired' }), 'Accedi per continuare.');
 });
+
+test('a removal refused for a recent factor says from when, and without a usable instant says only that it is too soon', () => {
+  const at = '2026-12-19T10:00:00Z';
+  const time = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(Date.parse(at));
+  assert.equal(kitErrorMessage(t, { code: 'Authentication.RecentFactorCooldown', params: { availableAt: at } }), t('kit.error.recent_factor_cooldown_at', { time }));
+  assert.equal(kitErrorMessage(t, { code: 'Authentication.RecentFactorCooldown', params: { availableAt: 'soon' } }), t('kit.error.recent_factor_cooldown'));
+  assert.equal(kitErrorMessage(t, { code: 'Authentication.RecentFactorCooldown' }), t('kit.error.recent_factor_cooldown'));
+  assert.equal(kitErrorMessage(t, { code: 'Authentication.AccountChangeProofRequired' }), t('kit.error.account_change_proof'));
+  assert.notEqual(kitErrorMessage(createTranslate(() => kitMessagesIt), { code: 'Authentication.AccountChangeProofRequired' }), t('kit.error.account_change_proof'));
+});
+
