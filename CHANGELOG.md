@@ -3,7 +3,7 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
-## 0.7.0 (unreleased)
+## 0.7.0 (2026-12-19)
 
 The Kit for Tasselli .NET 0.36.0's fresh factor for account changes (RFC 0010): with `AccountChange.Mode = FreshFactor`
 the security panel and the step-up dialog begin a step-up for each password or factor change, and a product's own
