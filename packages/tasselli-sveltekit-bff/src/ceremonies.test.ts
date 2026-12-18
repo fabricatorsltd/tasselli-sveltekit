@@ -1586,6 +1586,29 @@ test('a provider reauthentication sends its return page, comes back, and its pro
   assert.strictEqual(calls().filter((call) => call.endsWith('/reauthentication/external/complete')).length, 1, 'the replay sent nothing');
 });
 
+test('a provider reauthentication completed for an account change sends the purpose and holds its proof for the change', async () => {
+  const { op, send, ceremonies, state, withContext, requests } = setup(
+    {
+      'POST /auth/identity/reauthentication/external/google/begin': [reauthBegin()],
+      'GET /auth/oidc/callback/google': [reauthBack()],
+      'POST /auth/identity/reauthentication/external/complete': [providerProof()],
+      'GET /auth/identity/state': [stateAnswer(), stateAnswer(), stateAnswer(), stateAnswer(), stateAnswer()],
+    },
+    { table: reauthTable() },
+  );
+  await withContext(signedIn);
+  await op(providerReauthenticationOperation('google'));
+  await send(ceremonies.navigate, {});
+  await reauthCallback(send, ceremonies);
+  await state();
+  const complete = await op('/reauthentication/external/complete', { purpose: 'accountChange' });
+  assert.strictEqual(complete.status, 200);
+  const sent = requests.find((request) => request.url.endsWith('/reauthentication/external/complete'))!;
+  assert.deepEqual(await json(sent), { purpose: 'accountChange' });
+  assert.deepEqual(await withContext((context) => [context.stepUp?.token, context.stepUp?.purpose]), ['provider-proof-1', 'accountChange']);
+  assert.strictEqual((await state()).stepUpProof?.purpose, 'accountChange');
+});
+
 test('a provider reauthentication the backend refuses at the callback reports rejected, never a flowError, and its proof write sends nothing', async () => {
   const { op, send, ceremonies, state, withContext, calls } = setup(
     {

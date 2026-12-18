@@ -362,6 +362,25 @@ async function challenged(extra: Record<string, Handler[]> = {}, members: Record
   return { ...harness, id };
 }
 
+test('an account change proof the BFF holds goes with neither the confirmable write nor its verification, and stays held', async () => {
+  const { op, withContext, requests } = setup({
+    'GET /auth/identity/state': states(8),
+    [`DELETE /projects/${projectId}`]: [challenge(), new Response(null, { status: 204 })],
+    'POST /auth/identity/action-confirmations/verify': [verified()],
+  });
+  await withContext((context) => {
+    signedIn(context);
+    context.stepUp = { token: 'change-proof', expiresAt: Date.now() + 60_000, binding: (context.bindingId ??= 'binding-t'), purpose: 'accountChange' };
+  });
+  const id = newId();
+  await op('/projects/delete', { id: projectId }, del(id));
+  assert.strictEqual((await op(actionConfirmationOperations.verify, { originalRequestId: id, phrase: 'billing api' })).status, 200);
+  assert.strictEqual((await op('/projects/delete', { id: projectId }, del(id))).status, 200);
+  assert.lengthOf(requests.filter((request) => request.method === 'DELETE' || request.url.endsWith('/verify')), 3);
+  for (const request of requests) assert.isNull(request.headers.get('x-tasselli-step-up'), request.url);
+  assert.deepEqual(await withContext((context) => [context.stepUp?.token, context.stepUp?.used]), ['change-proof', undefined]);
+});
+
 test('the repeated write carries the ticket and the minted key once, and the held write ends with its success', async () => {
   const { op, withContext, requests, id } = await challenged({ [`DELETE /projects/${projectId}`]: [new Response(null, { status: 204 })] });
   const key = requests.find((request) => request.method === 'DELETE')!.headers.get('idempotency-key');

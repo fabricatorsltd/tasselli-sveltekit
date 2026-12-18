@@ -133,6 +133,15 @@ export interface CeremonyEntry {
   readonly keepInvalidProof?: boolean;
   /** The answer is a step-up proof, held by the Kit and never sent to the browser. */
   readonly proof?: boolean;
+  /**
+   * An account change of Tasselli 0.36 (RFC 0010): a password change, a factor enrollment's begin, a factor removal or
+   * new recovery codes. A held proof begun with `purpose: 'accountChange'` goes only with such a write, in the step-up
+   * header; with `stepUp` any held proof goes as before, and without it (the password change) only that one. A 401
+   * `Authentication.AccountChangeProofRequired` answers 409 `Bff.StepUpRequired` with `params.purpose: 'accountChange'`,
+   * `params.level` and `params.methods` (the step-up methods the Kit speaks that reach it, joined by commas). A host in
+   * `Session` mode never answers that code, so nothing changes there.
+   */
+  readonly accountChange?: true;
   /** The answer holds a secret: it is delivered once and a replay answers 409 `Bff.OneTimeResponseAlreadyDelivered`. */
   readonly oneTime?: boolean;
   /**
@@ -337,6 +346,9 @@ const credential = field.object(16_384);
 const code = field.text(64);
 const secret = field.text(4096);
 const newPassword = field.password();
+// Tasselli 0.36 (RFC 0010): a step-up or reauthentication begun for an account change. Sent only when the browser names
+// it; a host in Session mode answers it 400 `Authentication.InvalidInput`.
+const changePurpose = field.text(13, { pattern: /^accountChange$/, optional: true });
 // An emailed link's token (reset, email login): refused by its shape before the backend, which answers 500 for some
 // malformed spellings.
 const linkToken = field.text(66, { pattern: tasselliLinkToken });
@@ -466,18 +478,19 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
     path: `${identity}/password`,
     fields: { currentPassword: secret, newPassword },
     answer: ['restrictionLifted', 'otherSessionsRevoked'],
+    accountChange: true,
   }),
-  '/reauthentication/password': entry({ kind: 'write', access: 'session', method: 'POST', path: `${identity}/reauthentication/password`, fields: { password: secret }, proof: true }),
+  '/reauthentication/password': entry({ kind: 'write', access: 'session', method: 'POST', path: `${identity}/reauthentication/password`, fields: { password: secret, purpose: changePurpose }, proof: true }),
   // Tasselli 0.33: the proof of a provider reauthentication back from its provider (`providerReauthentication`).
-  '/reauthentication/external/complete': entry({ kind: 'write', access: 'session', method: 'POST', path: `${identity}/reauthentication/external/complete`, fields: {}, proof: true, handoff: true }),
-  '/step-up/totp': entry({ kind: 'start', access: 'session', method: 'POST', path: `${identity}/step-up/totp`, fields: {}, holds: 'step-up-totp', answer: ['expiresAt'] }),
+  '/reauthentication/external/complete': entry({ kind: 'write', access: 'session', method: 'POST', path: `${identity}/reauthentication/external/complete`, fields: { purpose: changePurpose }, proof: true, handoff: true }),
+  '/step-up/totp': entry({ kind: 'start', access: 'session', method: 'POST', path: `${identity}/step-up/totp`, fields: { purpose: changePurpose }, holds: 'step-up-totp', answer: ['expiresAt'] }),
   '/step-up/totp/complete': entry({ kind: 'write', access: 'session', method: 'POST', path: `${identity}/step-up/totp/complete`, fields: { code }, uses: 'step-up-totp', proof: true }),
   '/step-up/passkey': entry({
     kind: 'start',
     access: 'session',
     method: 'POST',
     path: `${identity}/step-up/passkey`,
-    fields: {},
+    fields: { purpose: changePurpose },
     holds: 'step-up-passkey',
     answer: ['publicKey', 'expiresAt'],
   }),
@@ -498,6 +511,7 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
     path: `${identity}/factors/totp/enrollment`,
     fields: { name: field.text(128) },
     stepUp: 'begin',
+    accountChange: true,
     holds: 'totp-enrollment',
     oneTime: true,
     answer: ['sharedSecret', 'provisioningUri', 'expiresAt'],
@@ -518,6 +532,7 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
     path: `${identity}/factors/passkeys/enrollment`,
     fields: {},
     stepUp: 'begin',
+    accountChange: true,
     holds: 'passkey-enrollment',
     answer: ['publicKey', 'expiresAt'],
   }),
@@ -537,6 +552,7 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
     path: `${identity}/factors/{factorId}`,
     fields: { factorId: field.text(512, { pattern: segment }) },
     stepUp: 'proof',
+    accountChange: true,
   }),
   '/factors/rename': entry({
     kind: 'write',
@@ -552,6 +568,7 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
     path: `${identity}/factors/recovery-codes`,
     fields: {},
     stepUp: 'proof',
+    accountChange: true,
     oneTime: true,
     answer: ['codes'],
   }),
@@ -1078,6 +1095,9 @@ function checkEntry(key: string, value: CeremonyEntry) {
   if (value.keepInvalidProof !== undefined && (value.keepInvalidProof !== true || !value.stepUp || (value.kind !== 'write' && value.kind !== 'start'))) fail('keepInvalidProof belongs to a step-up write or start');
   if (value.stateless !== undefined && (value.stateless !== true || value.kind !== 'write' || value.access !== 'session' || !value.oneTime)) fail('stateless belongs to a signed-in one-time write');
   if (value.proof && (value.kind !== 'write' || value.answer !== undefined || value.oneTime)) fail('a proof answer is a write with no value');
+  if (value.accountChange !== undefined && (value.accountChange !== true || value.access !== 'session' || (value.kind !== 'write' && value.kind !== 'start') || value.proof || value.confirm || value.retry)) {
+    fail('accountChange belongs to a signed-in write or start that is no proof, confirmable or retried write');
+  }
   if (value.answer !== undefined && value.answer !== 'value' && (!Array.isArray(value.answer) || value.answer.some((name) => !fieldName.test(name)))) fail('answer must list member names');
   if (value.kind === 'login' && value.answer !== undefined) fail('a login step answers its outcome');
   if (value.kind === 'oidc-begin' ? !value.provider || !providerId.test(value.provider) : value.provider !== undefined) fail('provider belongs to an oidc-begin entry');
@@ -1250,8 +1270,9 @@ export type CeremonyState<State = unknown> = SessionState<State> & {
    * Set while the BFF holds an unused step-up proof for this signed-in binding (a password, a provider, an
    * authenticator code or a passkey verified it): until when it may still be sent. The next step-up write or primary
    * proof uses it, so a page that asks for a verification before its write need not ask again until then.
+   * `purpose: 'accountChange'` marks a proof begun for an account change (Tasselli 0.36), which only such a change sends.
    */
-  stepUpProof?: { expiresAt: string };
+  stepUpProof?: { expiresAt: string; purpose?: 'accountChange' };
 };
 
 /** The JSON answer of an operation. */
@@ -1641,7 +1662,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     const binding = state.status === 'authenticated' ? await bindingToken(event, context) : undefined;
     const flow = state.status === 'anonymous' || state.status === 'second-factor-required' ? await flowToken(event, context) : undefined;
     const held = context.stepUp;
-    const proof = state.status === 'authenticated' && held && !held.used && held.expiresAt > Date.now() && (held.binding ?? null) === (session.strategy.binding?.(event, context) ?? null) ? { expiresAt: new Date(held.expiresAt).toISOString() } : undefined;
+    const proof = state.status === 'authenticated' && held && !held.used && held.expiresAt > Date.now() && (held.binding ?? null) === (session.strategy.binding?.(event, context) ?? null) ? { expiresAt: new Date(held.expiresAt).toISOString(), ...(held.purpose === 'accountChange' ? { purpose: 'accountChange' as const } : {}) } : undefined;
     return { ...state, csrf: await layer.csrfToken(event, context), ...(flow ? { flow } : {}), ...(context.flowError ? { flowError: context.flowError, ...(context.flowErrorReason ? { flowErrorReason: context.flowErrorReason } : {}) } : {}), ...(binding ? { binding } : {}), ...(proof ? { stepUpProof: proof } : {}) };
   }
 
@@ -1799,8 +1820,24 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       const request: SessionRequestOptions & ObservedOperation = { method, body: sent, onError, ...(signsIn ? { forwardUserAgent: true, [observedOperation]: 'sign_in' as const } : {}), ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}), ...(extra.presentRememberedFactor ? { presentRememberedFactor: true } : {}), ...(extra.onResponse ? { onResponse: extra.onResponse } : {}) };
       return session.upstream(event, context, path, request);
     }
-    if (value.stepUp) return elevation.stepUpWrite(event, context, path, sent, { method: method as Exclude<HttpMethod, 'GET'>, fresh: true, ...(value.keepInvalidProof === true ? { keepInvalidProof: true } : {}), ...(value.confirmVerify ? { unspentOn: verifyUnspent, ...(onError ? { onError } : {}) } : {}), ...(extra.presentRememberedFactor ? { presentRememberedFactor: true } : {}) });
+    if (value.stepUp) return elevation.stepUpWrite(event, context, path, sent, { method: method as Exclude<HttpMethod, 'GET'>, fresh: true, ...(value.keepInvalidProof === true ? { keepInvalidProof: true } : {}), ...(value.confirmVerify ? { unspentOn: verifyUnspent, ...(onError ? { onError } : {}) } : {}), ...(extra.presentRememberedFactor ? { presentRememberedFactor: true } : {}), ...(value.accountChange ? { accountChange: true } : {}) });
     if (method === 'GET') return session.call(event, context, path);
+    if (value.accountChange) {
+      // An account change without step-up of its own (the password change): only a held account change proof goes with
+      // it, so in Session mode a held proof stays for the write it was made for and nothing else changes.
+      const held = context.stepUp;
+      if (held && held.purpose === 'accountChange' && !held.used && held.expiresAt > Date.now()) {
+        return elevation.stepUpWrite(event, context, path, sent, { method: method as Exclude<HttpMethod, 'GET'>, fresh: true, accountChange: true, ...(onError ? { onError } : {}), ...(idempotencyKey ? { idempotencyKey } : {}), ...(extra.presentRememberedFactor ? { presentRememberedFactor: true } : {}), ...(extra.onResponse ? { onResponse: extra.onResponse } : {}) });
+      }
+      try {
+        return await session.authenticatedUpstream(event, context, path, { method, body: sent, onError, ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}), ...extra });
+      } catch (error) {
+        if (error instanceof AppError && error.source === 'backend' && error.status === 401 && error.code === 'Authentication.AccountChangeProofRequired') {
+          throw new AppError('Bff.StepUpRequired', 409, { params: { purpose: 'accountChange', ...(error.params?.level === undefined ? {} : { level: error.params.level, methods: error.params.methods ?? '' }) } });
+        }
+        throw error;
+      }
+    }
     return session.authenticatedUpstream(event, context, path, { method, body: sent, onError, ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}), ...extra });
   }
 
@@ -2135,6 +2172,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     if (value.flowContinuation) body[value.flowContinuation] = await flowContinuationOf(event, context, value);
     if (value.handoff) await spendHandoff(event, context);
     const spendFirst = value.consume && value.requestId !== 'step';
+    // The purpose a proof is held with: the one this write names (a reauthentication), or the one its step-up begin named.
+    const purpose = fields.purpose === 'accountChange' || (value.uses !== undefined && context.enrollment?.kind === value.uses && context.enrollment.purpose === 'accountChange') ? ('accountChange' as const) : undefined;
     if (value.uses) {
       body.challengeId = await challengeOf(event, context, value.uses, value);
       if (value.usesContinuation) body[value.usesContinuation] = context.enrollment!.continuation;
@@ -2237,12 +2276,12 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       }
       const binding = await bindingDigest(event, context);
       const cancelNonce = value.continuation ? context.pending?.cancelNonce : undefined;
-      context.enrollment = { kind: value.holds!, challengeId: challenge.challengeId, expiresAt, ...(typeof cancelNonce === 'string' ? { cancelNonce } : {}), ...(continuation === undefined ? {} : { continuation }), ...(binding ? { binding } : {}) };
+      context.enrollment = { kind: value.holds!, challengeId: challenge.challengeId, expiresAt, ...(typeof cancelNonce === 'string' ? { cancelNonce } : {}), ...(continuation === undefined ? {} : { continuation }), ...(binding ? { binding } : {}), ...(purpose ? { purpose } : {}) };
       return projected(value, challenge);
     }
     if (value.proof) {
       if (!isObject(answer)) invalid();
-      elevation.holdProof(context, { proof: answer.proof, expiresAt: answer.expiresAt }, event);
+      elevation.holdProof(context, { proof: answer.proof, expiresAt: answer.expiresAt, ...(purpose ? { purpose } : {}) }, event);
       return undefined;
     }
     // Only after the backend's success: the cookie of a device the person forgot goes, and this one holds nothing to present.

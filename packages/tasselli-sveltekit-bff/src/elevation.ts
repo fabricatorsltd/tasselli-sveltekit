@@ -95,6 +95,15 @@ export interface StepUpWriteOptions {
   onError?: (data: unknown, status: number) => void;
   /** Presents the device's remembered factor with the write (see `SessionRequestOptions.presentRememberedFactor`). */
   presentRememberedFactor?: boolean;
+  /** Called with the write's answer headers and status (see `SessionRequestOptions.onResponse`). */
+  onResponse?: SessionRequestOptions['onResponse'];
+  /**
+   * The write is an account change of Tasselli 0.36 (RFC 0010): a password change, a factor enrollment's begin, a factor
+   * removal or new recovery codes. It sends a held account change proof as well as any other, while every other write
+   * leaves an account change proof unsent and unspent. A 401 `Authentication.AccountChangeProofRequired` answers 409
+   * `Bff.StepUpRequired` with `params.purpose: 'accountChange'` and the `level` and `methods` the backend named.
+   */
+  accountChange?: boolean;
 }
 
 export interface Elevation<Product> {
@@ -103,7 +112,7 @@ export interface Elevation<Product> {
    * Keeps a proof from a step-up answer for the next step-up write, for at most the proof lifetime, with the binding
    * it was issued under. Pass the `event` when the session strategy's `binding` reads it.
    */
-  holdProof(context: KitContext<Product>, proof: { proof: unknown; expiresAt?: unknown }, event?: RequestEvent): void;
+  holdProof(context: KitContext<Product>, proof: { proof: unknown; expiresAt?: unknown; purpose?: 'accountChange' }, event?: RequestEvent): void;
   /**
    * Opens the elevation window with `proof` and records its end. The proof is sent once: a lapsed session or a CSRF
    * recovery answers 409 `Bff.StepUpRequired`, and a lost answer is settled by reading the state, never by a resend.
@@ -146,7 +155,7 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
 
   const bindingOf = (event: RequestEvent | undefined, context: KitContext<Product>) => session.strategy.binding?.(event as RequestEvent, context) ?? null;
 
-  function holdProof(context: KitContext<Product>, held: { proof: unknown; expiresAt?: unknown }, event?: RequestEvent) {
+  function holdProof(context: KitContext<Product>, held: { proof: unknown; expiresAt?: unknown; purpose?: 'accountChange' }, event?: RequestEvent) {
     if (typeof held.proof !== 'string' || !proofPattern.test(held.proof)) throw new AppError('Bff.InvalidBackendResponse', 502);
     let expiresAt = Date.now() + lifetime;
     if (held.expiresAt !== undefined) {
@@ -154,7 +163,7 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
       if (!Number.isFinite(server)) throw new AppError('Bff.InvalidBackendResponse', 502);
       expiresAt = Math.min(expiresAt, server);
     }
-    context.stepUp = { token: held.proof, expiresAt, binding: bindingOf(event, context) };
+    context.stepUp = { token: held.proof, expiresAt, binding: bindingOf(event, context), ...(held.purpose === 'accountChange' ? { purpose: 'accountChange' as const } : {}) };
   }
 
   async function exchange(
@@ -251,7 +260,8 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
     if (write.query !== undefined && write.query !== '' && (typeof write.query !== 'string' || !write.query.startsWith('?') || /[#\s]/.test(write.query))) throw new AppError('Bff.RouteRejected', 404);
     const fresh = write.fresh === true;
     const now = Date.now();
-    const live = context.stepUp && !context.stepUp.used && context.stepUp.expiresAt > now ? context.stepUp : undefined;
+    // An account change proof serves an account change only: any other write goes as if none were held, and leaves it.
+    const live = context.stepUp && !context.stepUp.used && context.stepUp.expiresAt > now && (write.accountChange === true || context.stepUp.purpose !== 'accountChange') ? context.stepUp : undefined;
     if (live) {
       live.used = true;
       await checkpoint(event, context);
@@ -261,7 +271,8 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
     let lapseResent: boolean | undefined;
     let refusedElevationProof = false;
     try {
-      if (live && (fresh || !strategy.opensWindow || (context.freshProof ?? 0) > now)) proof = live.token;
+      // An account change proof never opens a window: Tasselli refuses it on /elevate.
+      if (live && (fresh || !strategy.opensWindow || (context.freshProof ?? 0) > now || live.purpose === 'accountChange')) proof = live.token;
       else if (live) {
         try {
           const { token, expiresAt, binding } = live;
@@ -296,6 +307,7 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
         idempotencyKey: write.idempotencyKey,
         ...(write.onError ? { onError: write.onError } : {}),
         ...(write.presentRememberedFactor ? { presentRememberedFactor: true } : {}),
+        ...(write.onResponse ? { onResponse: write.onResponse } : {}),
         ...(proof !== undefined && strategy.header ? { proof: { value: proof, header: strategy.header, binding: live?.binding ?? null } } : {}),
         ...(lapseResent && { [singleElevationWrite]: true }),
       };
@@ -312,12 +324,14 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
         live.used = false;
         await checkpoint(event, context);
       }
-      if (!(error instanceof AppError) || !refusals.has(error.code)) throw error;
+      const change = write.accountChange === true && error instanceof AppError && error.source === 'backend' && error.status === 401 && error.code === 'Authentication.AccountChangeProofRequired';
+      if (!(error instanceof AppError) || (!refusals.has(error.code) && !change)) throw error;
       // A route that refused an open window (or one just opened) wants a proof per request: the next one goes in the header.
       if (!fresh && error.code !== 'Bff.StepUpRequired' && error.code !== 'Authentication.InvalidProof' && (elevated || (!live && (context.elevatedUntil ?? 0) > now))) {
         context.freshProof = Date.now() + 5 * 60_000;
       }
-      delete context.stepUp;
+      // A write that went without a proof leaves a held account change proof for the change it was begun for.
+      if (live || context.stepUp?.purpose !== 'accountChange') delete context.stepUp;
       if (refusedElevationProof) delete context.elevatedUntil;
       if (write.returnView !== undefined) {
         if (!options.returnTarget) throw new TypeError('returnView needs a returnTarget in createElevation.');
@@ -329,6 +343,13 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
       }
       await checkpoint(event, context);
       if (refusedElevationProof || (write.keepInvalidProof === true && proof !== undefined && error.source === 'backend' && error.status === 400 && error.code === 'Authentication.InvalidProof')) throw error;
+      // The level and methods the backend named come along, so the browser begins the step-up for the change.
+      if (change) throw new AppError('Bff.StepUpRequired', 409, { params: { purpose: 'accountChange', ...(error.params?.level === undefined ? {} : { level: error.params.level, methods: error.params.methods ?? '' }) } });
+      // An account change proof the host refused (spent, too old, or made before the session moved): the next one is
+      // begun for the change too.
+      if (write.accountChange === true && live?.purpose === 'accountChange' && error.source === 'backend' && error.status === 400 && error.code === 'Authentication.InvalidProof') {
+        throw new AppError('Bff.StepUpRequired', 409, { params: { purpose: 'accountChange' } });
+      }
       throw new AppError('Bff.StepUpRequired', 409);
     }
   }

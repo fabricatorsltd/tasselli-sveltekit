@@ -115,6 +115,62 @@ test('a held proof opens the elevation window and the write goes without a proof
   assert.isNull(requests[1]!.headers.get('x-tasselli-step-up'), 'never also sent in the header');
 });
 
+test('an account change proof never opens a window: a plain write leaves it, an account change write sends it in the header', async () => {
+  const { steps, run, calls, requests } = setup({ 'PUT /settings': [ok(), ok(), ok()], [elevatePath]: [window()] });
+  await run(async (context, event) => {
+    signedIn(context, 'change-proof');
+    context.stepUp!.purpose = 'accountChange';
+    await steps.stepUpWrite(event, context, '/settings', { a: 1 }, { method: 'PUT' });
+    assert.deepEqual([context.stepUp?.token, context.stepUp?.used, context.stepUp?.purpose], ['change-proof', undefined, 'accountChange'], 'left for its change');
+    await steps.stepUpWrite(event, context, '/settings', { a: 2 }, { method: 'PUT', accountChange: true });
+    assert.isTrue(context.stepUp?.used);
+    // The same strategy opens a window with a plain proof, so the two writes above went without one by choice.
+    signedIn(context, 'plain-proof');
+    await steps.stepUpWrite(event, context, '/settings', { a: 3 }, { method: 'PUT' });
+  });
+  assert.deepEqual(calls(), ['PUT /settings', 'PUT /settings', elevatePath, 'PUT /settings']);
+  assert.isNull(requests[0]!.headers.get('x-tasselli-step-up'));
+  assert.strictEqual(requests[1]!.headers.get('x-tasselli-step-up'), 'change-proof');
+  assert.deepEqual(await requests[2]!.json(), { proof: 'plain-proof' });
+});
+
+test('an account change proof the host refuses asks for a new one begun for the change; a plain proof refused asks a plain step-up', async () => {
+  const invalid = () => tasselliErrorResponse('Authentication.InvalidProof', { status: 400 });
+  const { steps, run } = setup({ 'POST /settings': [invalid(), invalid()] });
+  await run(async (context, event) => {
+    signedIn(context, 'change-proof');
+    context.stepUp!.purpose = 'accountChange';
+    const change = await rejected(steps.stepUpWrite(event, context, '/settings', {}, { fresh: true, accountChange: true }));
+    assert.deepEqual([change.code, change.status, change.params], ['Bff.StepUpRequired', 409, { purpose: 'accountChange' }]);
+    assert.isUndefined(context.stepUp, 'the refused proof is dropped');
+    signedIn(context, 'plain-proof');
+    const plain = await rejected(steps.stepUpWrite(event, context, '/settings', {}, { fresh: true, accountChange: true }));
+    assert.deepEqual([plain.code, plain.status, plain.params], ['Bff.StepUpRequired', 409, undefined]);
+    assert.isUndefined(context.stepUp, 'the plain proof is dropped');
+  });
+});
+
+test('a missing proof refusal without a level names only the purpose', async () => {
+  const { steps, run } = setup({ 'POST /settings': [tasselliErrorResponse('Authentication.AccountChangeProofRequired', { status: 401, type: 4 })] });
+  await run(async (context, event) => {
+    signedIn(context);
+    const refused = await rejected(steps.stepUpWrite(event, context, '/settings', {}, { fresh: true, accountChange: true }));
+    assert.deepEqual([refused.code, refused.params], ['Bff.StepUpRequired', { purpose: 'accountChange' }]);
+  });
+});
+
+test('an account change write answers a missing proof as a step-up refusal with the purpose; any other write passes the code as it is', async () => {
+  const refusal = () => tasselliErrorResponse('Authentication.AccountChangeProofRequired', { status: 401, type: 4, error: { level: 'phishingResistant', methods: ['passkey'] } });
+  const { steps, run } = setup({ 'POST /settings': [refusal(), refusal()] });
+  await run(async (context, event) => {
+    signedIn(context);
+    const change = await rejected(steps.stepUpWrite(event, context, '/settings', {}, { fresh: true, accountChange: true }));
+    assert.deepEqual([change.code, change.status, change.params], ['Bff.StepUpRequired', 409, { purpose: 'accountChange', level: 'phishingResistant', methods: 'passkey' }]);
+    const plain = await rejected(steps.stepUpWrite(event, context, '/settings', {}, { fresh: true }));
+    assert.deepEqual([plain.code, plain.status], ['Authentication.AccountChangeProofRequired', 401]);
+  });
+});
+
 test('an access refusal at the elevation leaves the held proof unspent: the next write opens the window with it', async () => {
   for (const [code, status] of [['Authentication.AccessDenied', 403], ['Authentication.AccessPolicyUnavailable', 503]] as const) {
     const { steps, run, calls } = setup({ [elevatePath]: [tasselliSessionErrorResponse(code, { status }), window()], 'PUT /settings': [ok()] });

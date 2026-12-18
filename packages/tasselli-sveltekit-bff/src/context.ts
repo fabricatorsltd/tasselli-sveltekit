@@ -110,8 +110,11 @@ export interface KitContext<Product = unknown> {
   backendCsrfAt?: number;
   pending?: Record<string, unknown> & { kind: string; expiresAt: number };
   enrollment?: Record<string, unknown> & { kind: string; expiresAt: number };
-  /** A held step-up proof, the binding it was held under (null without one), and whether it was spent. */
-  stepUp?: { token: string; expiresAt: number; used?: boolean; binding?: string | null };
+  /**
+   * A held step-up proof, the binding it was held under (null without one), and whether it was spent. `purpose` is
+   * `accountChange` for a proof begun for an account change (Tasselli 0.36), which only an account change write sends.
+   */
+  stepUp?: { token: string; expiresAt: number; used?: boolean; binding?: string | null; purpose?: 'accountChange' };
   elevatedUntil?: number;
   freshProof?: number;
   loginRetry?: Record<string, unknown> & { expiresAt: number };

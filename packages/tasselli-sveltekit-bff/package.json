@@ -182,7 +182,8 @@
       "access": ">=0.34.0 <0.36.0",
       "actionConfirmation": ">=0.34.0 <0.36.0",
       "rememberedFactor": ">=0.34.0 <0.36.0",
-      "presence": ">=0.35.0 <0.36.0"
+      "presence": ">=0.35.0 <0.36.0",
+      "accountChange": ">=0.36.0 <0.37.0"
     }
   },
   "scripts": {
