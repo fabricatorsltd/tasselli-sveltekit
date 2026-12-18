@@ -53,6 +53,10 @@
   <ItemGroup Condition="'$(TasselliPresence)' == 'true'">
     <PackageReference Include="Tasselli.Presence.AspNetCore" Version="$(TasselliVersion)" />
   </ItemGroup>
+  <!-- The fresh factor for account changes (AccountChange.Mode) exists from 0.36; the host turns it on for its own run only. -->
+  <PropertyGroup Condition="'$(TasselliAccountChange)' == 'true'">
+    <DefineConstants>$(DefineConstants);TASSELLI_ACCOUNT_CHANGE</DefineConstants>
+  </PropertyGroup>
   <!-- Tasselli's provider reauthentication (AddTasselliIdentityOidcReauthentication) exists from 0.33; older builds leave it out. -->
   <PropertyGroup Condition="'$(TasselliProviderReauthentication)' == 'true'">
     <DefineConstants>$(DefineConstants);TASSELLI_PROVIDER_REAUTH</DefineConstants>

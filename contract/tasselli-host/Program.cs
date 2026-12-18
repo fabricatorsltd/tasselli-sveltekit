@@ -6,7 +6,8 @@
 // the email confirmation and runtime external login stand-ins and, from 0.32, the realtime test hub and the
 // notification inbox, hub and unsubscribe route, from 0.33, Tasselli's provider reauthentication for a provider-only
 // person, from 0.34, conditional access with a zone over the test address and the action confirmation
-// registration and, from 0.35, document presence with its hub and two people who see each other. Every mail is
+// registration, from 0.35, document presence with its hub and two people who see each other and, from 0.36, the fresh
+// factor for account changes in a run of its own. Every mail is
 // synthetic and kept in memory. It listens on plain HTTP on the loopback address and stands in for a TLS-terminating
 // proxy itself, because Tasselli's browser routes require HTTPS. Never deploy it: the clock route moves its time for everyone.
 using System.Collections.Immutable;
@@ -152,6 +153,13 @@ services.AddTasselliIdentity(options =>
     options.Password.ResetAccountLimits = [new(TimeSpan.FromHours(1), 1000)];
     options.Password.ResetNetworkLimit = new(TimeSpan.FromHours(1), 1000);
     options.Password.ResetMinimumDuration = TimeSpan.Zero;
+#if TASSELLI_ACCOUNT_CHANGE
+    // The account change run (Tasselli 0.36, CONTRACT_ACCOUNT_CHANGE=1): every account change takes a fresh factor.
+    if (Environment.GetEnvironmentVariable("CONTRACT_ACCOUNT_CHANGE") == "1")
+    {
+        options.AccountChange.Mode = AccountChangeMode.FreshFactor;
+    }
+#endif
 });
 // WebAuthn for the public origin; the test signs as a synthetic authenticator.
 services.AddNativePasskeys(options =>

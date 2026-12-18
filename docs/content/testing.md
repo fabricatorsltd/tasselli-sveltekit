@@ -231,6 +231,13 @@ a staff invalidation on the host ends it at once with a retry, after which the r
 runs once more on Workers: `contract/stream-worker.mjs`, bundled from the Kit's sources and run in workerd
 (Miniflare), opens the host's hub with an `Upgrade` fetch through the send port.
 
+From 0.36 the script builds the host with `TasselliAccountChange=true` and, after the other runs, starts one more host
+with `AccountChange.Mode = FreshFactor` (`CONTRACT_ACCOUNT_CHANGE=1`) for `contract/account-change.contract.test.ts`
+alone: the state's `accountChange`, a first factor enrolled on the fresh sign-in, a change refused as 409
+`Bff.StepUpRequired` with the purpose, the level and the method, a step-up begun with `purpose: 'accountChange'` that
+serves one change, a plain proof that serves none, and an account change proof that an unlink leaves held for the
+password change after it. Every other run keeps the default `Session` mode.
+
 From 0.35 the host also registers document presence (`AddTasselliPresence` over the memory store, `MapTasselliPresence`
 and `MapTasselliPresenceHub`; `contract/tasselli-host/Presence.cs`, compiled only then) for two people of their own, with
 short intervals so no case waits long: a beat every 5 seconds, entries that live 15 seconds, one write per entry per

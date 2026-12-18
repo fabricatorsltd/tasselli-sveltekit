@@ -7,8 +7,9 @@ export default defineConfig({
   test: {
     root: import.meta.dirname,
     include: ['*.contract.test.ts'],
-    // The email confirmation cases need a Tasselli 0.30 host: scripts/contract.mjs sets the mode for such a run.
-    exclude: process.env.CONTRACT_EMAIL_MODE ? [] : ['email-codes.contract.test.ts'],
+    // The email confirmation cases need a Tasselli 0.30 host, the account change cases a 0.36 host in FreshFactor mode:
+    // scripts/contract.mjs sets the mode for such a run.
+    exclude: [...(process.env.CONTRACT_EMAIL_MODE ? [] : ['email-codes.contract.test.ts']), ...(process.env.CONTRACT_ACCOUNT_CHANGE ? [] : ['account-change.contract.test.ts'])],
     testTimeout: 60_000,
     fileParallelism: false,
   },
