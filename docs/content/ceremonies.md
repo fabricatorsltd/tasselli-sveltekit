@@ -213,19 +213,19 @@ The Kit's own components and presentation client read the default shape, so an o
 | `/login/oidc/complete` | POST `login/browser/oidc/complete` | `persistent?`, `context?`, `loginInformation?` | login step |
 | `/password-reset/request`, `/complete` | POST `password-reset/browser/{request,complete}` | `login`; `token`, `newPassword` | `/complete` has `refusal: 'Authentication.InvalidProof'` and the `tasselliLinkToken` pattern; see [password links](password-links.md) |
 | `/password-policy` | GET `password-policy` | | read |
-| `/password/change` | POST `password` | `currentPassword`, `newPassword` | value `{ restrictionLifted, otherSessionsRevoked }` |
-| `/reauthentication/password` | POST `reauthentication/password` | `password` | the proof is held |
-| `/reauthentication/external/complete` | POST `reauthentication/external/complete` (Tasselli 0.33) | none | the proof is held; needs the flow of a [provider reauthentication](#tasselli-provider-reauthentication) back from its provider, else 409 `Bff.FlowExpired` and nothing is sent |
-| `/step-up/totp`, `/step-up/passkey` | POST `step-up/{totp,passkey}` | none | start |
+| `/password/change` | POST `password` | `currentPassword`, `newPassword` | value `{ restrictionLifted, otherSessionsRevoked }`; an [account change](#fresh-factor-for-account-changes): sends only an account change proof |
+| `/reauthentication/password` | POST `reauthentication/password` | `password`, `purpose?` | the proof is held |
+| `/reauthentication/external/complete` | POST `reauthentication/external/complete` (Tasselli 0.33) | `purpose?` | the proof is held; needs the flow of a [provider reauthentication](#tasselli-provider-reauthentication) back from its provider, else 409 `Bff.FlowExpired` and nothing is sent |
+| `/step-up/totp`, `/step-up/passkey` | POST `step-up/{totp,passkey}` | `purpose?` | start |
 | `/step-up/totp/complete`, `/step-up/passkey/complete` | POST `.../complete` | `code`; `credential` | the proof is held |
 | `/factors` | GET `factors` | | read |
-| `/factors/totp/enrollment` | POST `factors/totp/enrollment` | `name` | proof at begin; one-time value `{ sharedSecret, provisioningUri, expiresAt }` |
+| `/factors/totp/enrollment` | POST `factors/totp/enrollment` | `name` | proof at begin; one-time value `{ sharedSecret, provisioningUri, expiresAt }`; an account change |
 | `/factors/totp/enrollment/complete` | POST `.../complete` | `code` | value `{ signInAgainForMfa }` |
-| `/factors/passkeys/enrollment` | POST `factors/passkeys/enrollment` | none | proof at begin |
+| `/factors/passkeys/enrollment` | POST `factors/passkeys/enrollment` | none | proof at begin; an account change |
 | `/factors/passkeys/enrollment/complete` | POST `.../complete` | `credential`, `name` | value `{ signInAgainForMfa }` |
 | `/factors/rename` | PATCH `factors/{factorId}` (Tasselli 0.34) | `factorId`, `name` | no proof |
-| `/factors/remove` | DELETE `factors/{factorId}` | `factorId` | proof per request |
-| `/factors/recovery-codes` | POST `factors/recovery-codes` | none | proof per request; one-time value `{ codes }` |
+| `/factors/remove` | DELETE `factors/{factorId}` | `factorId` | proof per request; an account change |
+| `/factors/recovery-codes` | POST `factors/recovery-codes` | none | proof per request; one-time value `{ codes }`; an account change |
 | `/login-providers/remove` | DELETE `login-providers/{providerId}` | `providerId` | proof per request |
 | `/remembered-factors/forget` | DELETE `remembered-factors` (Tasselli 0.34, `RememberedFactor`) | none | no proof; presents the factor this device holds, revokes only that grant, drops the Kit's cookie; value `{ revoked }` |
 | `/remembered-factors/forget-all` | DELETE `remembered-factors/all` (Tasselli 0.34, `RememberedFactor`) | none | proof per request; revokes every grant of the person and drops the Kit's cookie; value `{ revoked }` |
@@ -355,6 +355,45 @@ const table = ceremonyTable({
   },
 });
 ```
+
+### Fresh factor for account changes
+
+A Tasselli 0.36 host with `AccountChange.Mode = FreshFactor` (RFC 0010) authorizes a password change, a factor
+enrollment, a factor removal and new recovery codes only with a step-up proof begun for that change moments before.
+The session's own sign-in, an elevation window and a remembered device never count. The state then carries
+`identity.accountChange`, `{ mode: 'freshFactor', removalLevel, maximumAgeSeconds }`, and the BFF keeps it as it is;
+a null member, another mode, an unknown removal level or an age outside 1 to 600 seconds is a malformed state (502).
+In `Session` mode, the default, the host writes no such member, and nothing below happens: the browser sends no
+`purpose` and every write goes as before.
+
+- `purpose: 'accountChange'` on `/step-up/totp`, `/step-up/passkey`, `/reauthentication/password` or
+  `/reauthentication/external/complete` goes to the host as it is, and the BFF holds the proof that comes of it with
+  that purpose (the state's `stepUpProof` says `purpose: 'accountChange'`). Any other value answers 400
+  `Bff.InvalidInput`.
+- The account change entries (`accountChange: true`: `/password/change`, both enrollment begins, `/factors/remove`,
+  `/factors/recovery-codes`) send such a proof in the step-up header, once. Every other write leaves it held, unsent
+  and unspent, since Tasselli refuses it anywhere else. The entries with a step-up of their own still send a plain
+  proof, as in `Session` mode; `/password/change` sends only an account change proof.
+- A 401 `Authentication.AccountChangeProofRequired` from an account change entry answers 409 `Bff.StepUpRequired`
+  with `params.purpose: 'accountChange'`, `params.level` (`primary`, `multiFactor` or `phishingResistant`) and
+  `params.methods`, the step-up methods the Kit speaks that reach it in this browser joined by commas. An empty
+  `methods` means none can reach it here: the person's factor may be a device key of a native app, their passkeys may
+  not be user-verified, or the policy may allow neither TOTP nor passkey. A `primary` level with no method is a person
+  without a factor whose session is too old: the password or a provider, begun with the purpose, proves it. A refusal
+  that names no level carries `params.purpose` alone.
+- An account change proof the host refuses with 400 `Authentication.InvalidProof` (spent, too old, or minted before
+  the session version moved, as a session revocation moves it) answers 409 `Bff.StepUpRequired` with
+  `params.purpose: 'accountChange'` too, so the next step-up is begun for the change. A plain proof refused on a
+  change answers the plain 409.
+- 409 `Authentication.RecentFactorCooldown` passes as it is, with `params.availableAt`, the instant the removal may be
+  asked again. A 401 `AccountChangeProofRequired` on an enrollment's completion (the begin's proof grew older than
+  `maximumAgeSeconds`) passes as it is: the enrollment starts again.
+
+`StepUpDialog` and `SecurityPanel` do this for the person (see
+[ceremonies UI](ceremonies-ui.md#fresh-factor-for-account-changes)). A product's own password form, the forced
+change of a `passwordChangeRequired` session included, asks the step-up first with `accountChangeRequest` of
+`@tasselli/sveltekit-ui/stepup`, then sends the change. Tasselli lets a `passwordChangeRequired` session run a step-up
+with this purpose only.
 
 There is one challenge slot (`context.enrollment`) and one pending slot (`context.pending`, a second factor or an
 OIDC flow): starting a step-up drops an enrollment challenge in progress, and an OIDC login begin drops a pending

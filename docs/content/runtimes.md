@@ -50,7 +50,7 @@ other Node modules. A Worker that relays a [realtime hub](realtime.md#cloudflare
 
 Each package declares the Tasselli range each concern speaks under `fabricators.tasselli`. Every range ends
 before 0.36.0, the first minor release the Kit has not been checked against: 0.35.x is the verified line. Presence needs
-0.35.0, the release that added it. The lower bound is
+0.35.0, the release that added it. The account change support needs 0.36.0, which adds it. The lower bound is
 the oldest release the [contract test](testing.md#the-kits-contract-test) passes for that concern, run against 0.32.0,
 0.33.0, 0.34.0 and 0.35.0 in CI. The Kit no longer supports Tasselli before 0.32.0 (0.4.x keeps 0.29.1 and later).
 
@@ -72,6 +72,7 @@ the oldest release the [contract test](testing.md#the-kits-contract-test) passes
 | actionConfirmation | `>=0.34.0 <0.36.0` | `AddTasselliActionConfirmation` and `POST /action-confirmations/verify` |
 | rememberedFactor | `>=0.34.0 <0.36.0` | The remembered second factor of the conditional access policy |
 | presence | `>=0.35.0 <0.36.0` | `MapTasselliPresence` and `MapTasselliPresenceHub`, for `/presence` ([presence](presence.md)); a host before 0.35.0 answers 404 and the browser helper stops |
+| accountChange | `>=0.36.0 <0.37.0` | `AccountChange.Mode = FreshFactor`: the `accountChange` member of the state, the `purpose` of a step-up or reauthentication, the codes `Authentication.AccountChangeProofRequired` and `Authentication.RecentFactorCooldown` ([fresh factor for account changes](ceremonies.md#fresh-factor-for-account-changes)); a host in `Session` mode, or older, writes none of them and the Kit sends no purpose |
 
 Releases before 0.29.0 use the old header and cookie names, which the Kit no longer speaks. The `/testing` fixtures
 describe the Tasselli 0.29.0 wire, which 0.30 keeps.

@@ -503,6 +503,70 @@ rest) calls the provider's step-up handler (a mounted [`StepUpDialog`](#stepupdi
 the person verified. With no handler, or when the person does not verify, it shows `kit.confirm.step_up_required`;
 nothing is delivered and nothing is retried silently.
 
+### Fresh factor for account changes
+
+A Tasselli 0.36 host with `AccountChange.Mode = FreshFactor` (RFC 0010) writes `identity.accountChange` in the state
+(see [the BFF side](ceremonies.md#fresh-factor-for-account-changes)). While it is there and the person has an
+authenticator or a passkey, the panel calls the step-up handler before each account change, with
+`{ purpose: 'accountChange', accountChange: { level } }`:
+
+- before an enrollment begins, at `multiFactor`;
+- before a removal, at `phishingResistant` for a passkey when `removalLevel` is `matchRemoved` and the browser supports
+  passkeys, else at `multiFactor`;
+- before new recovery codes, at `multiFactor`.
+
+A mounted `StepUpDialog` then begins its step-up with `purpose: 'accountChange'` and offers only the methods that reach
+the level: the authenticator and the passkey at `multiFactor`, the passkey at `phishingResistant`, and the password and
+the providers at `primary` only. Its description is `kit.stepup.account_change_description`. The panel asks nothing,
+and the dialog answers at once without opening, while the BFF still holds an unused account change proof
+(`stepUpProof.purpose` of the state); a plain proof never serves such a request, and an account change proof never
+serves a plain one. The change goes once the person verified; closing the dialog sends nothing, and the confirmation
+shows `kit.confirm.step_up_required` without asking again.
+
+A product's own step-up handler (`UiProvider`'s `stepUp`) must honor `purpose` and `accountChange` of the request: begin
+its step-up with `{ purpose: 'accountChange' }` (`beginTotp(client, 'accountChange')`, `verifyWithPasskey(client, {
+purpose })`, `verifyWithPassword(client, password, 'accountChange')`) and offer the methods that reach the level. A
+handler that ignores them gets a plain proof, which the host refuses for the change.
+
+The Kit asks `phishingResistant` before removing any passkey under `matchRemoved`; the host asks it only for a
+user-verified passkey that counts, so for another passkey the Kit asks more than needed (a passkey instead of any
+second factor).
+
+The host may still refuse: a proof that falls short (a removal that needs a passkey, a proof older than
+`maximumAgeSeconds`) answers 409 `Bff.StepUpRequired` with `params.purpose: 'accountChange'`, the `level` and the
+`methods`. The panel or the confirmation calls the handler with that refusal, the dialog offers what it names, and the
+change runs once more, without asking again before it. A refusal that leaves no method this browser can use, for a
+level above `primary`, shows why: `kit.stepup.account_change_elsewhere` when the state's `mfa.factorElsewhere` says
+the factor is a device key in a native app, `kit.stepup.account_change_passkey` when a passkey is needed and the
+browser has no WebAuthn, and `kit.stepup.account_change_unavailable` otherwise (passkeys that are not user-verified, or
+a policy that allows neither TOTP nor passkey, also leave none). A person without a factor is not asked for a second
+factor before the change, since the session still counts for a first enrollment; if it is too old the refusal names
+`primary`, and the dialog offers the password or a provider, begun with the purpose. With `primaryProof` the panel
+still asks such a person for the first factor before an enrollment, as before, and in this mode that proof is begun
+with the purpose; a provider's return marker keeps the purpose for the completion.
+
+A removal refused because the proving factor was added too recently (409 `Authentication.RecentFactorCooldown`) shows
+`kit.error.recent_factor_cooldown_at` with the time from `params.availableAt`. A 401
+`Authentication.AccountChangeProofRequired` on an enrollment's completion (its begin's proof grew too old) shows
+`kit.error.account_change_proof`; Cancel and Add start over. A Recovery session older than the current recovery codes
+is refused a removal with 403 `Authentication.SessionRestricted`, shown as a failure.
+
+The Kit has no password form, a forced one included. A product's own form asks first, then sends the change, and
+keeps the refusal path:
+
+```ts
+import { accountChangeRequest } from '@tasselli/sveltekit-ui/stepup';
+import { runAction } from '@tasselli/sveltekit-ui/confirm';
+
+const request = accountChangeRequest(await client.state());
+if (request && (await ui.stepUp?.(request)) !== true) return; // the person closed the dialog: nothing is sent
+const outcome = await runAction(() => client.operation('/password/change', { currentPassword, newPassword }), { stepUp: ui.stepUp });
+```
+
+`accountChangeRequest(state, level?)` answers the request in `FreshFactor` mode for a person with a factor, and
+undefined otherwise: in `Session` mode the form sends the change as before, with no step-up and no `purpose`. A
+`passwordChangeRequired` session may run that step-up; Tasselli refuses it every other step-up.
+
 Secrets the BFF delivers once are treated as such. The authenticator key and the recovery codes are held in the panel only
 while they are shown: the key leaves the page when the enrollment ends or is cancelled (which also calls `/cancel` to
 drop the BFF's challenge), the codes when the person presses "I saved them", and both when the panel is destroyed
@@ -643,7 +707,7 @@ the `/api` calls: that is where a stacked step-up dialog and a sign-in are prove
   proven in `fixtures/ui-site` instead.
 - No step-up by recovery code and no login-provider link or unlink: the Kit's BFF has no route for them, and the
   screens do not offer what the BFF cannot do. No password change screen, although the BFF serves `/password/change`;
-  the product builds its own. A step-up by provider (`StepUpDialog` with `reauthenticationProviders`) and the session
+  the product builds its own, with `accountChangeRequest` for a host in `FreshFactor` mode. A step-up by provider (`StepUpDialog` with `reauthenticationProviders`) and the session
   list (`SecurityPanel`) are offered.
 - `AuthFlow` does not offer "keep me signed in" (`persistent` of `/login/password`) and has no registration screen:
   both are product decisions.
@@ -686,6 +750,9 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.error.confirmation_loop` | This kept changing, so it was not confirmed. Reload the page and try again. | `Bff.ConfirmationLoop` (Kit 0.5): a third fresh challenge in a row |
 | `kit.error.phrase_mismatch` | That does not match. Type it exactly as shown. | `Authentication.ActionPhraseMismatch` without the attempts left |
 | `kit.error.phrase_mismatch_left` | That does not match. {count} attempts left. | `Authentication.ActionPhraseMismatch` with `params.attemptsLeft` |
+| `kit.error.account_change_proof` | Confirm it is you to make this change, then try again. | `Authentication.AccountChangeProofRequired` (Tasselli 0.36) that reaches the page as it is, on an enrollment's completion |
+| `kit.error.recent_factor_cooldown` | A sign-in method added recently cannot remove this one yet. Try again later, or confirm with an older method. | `Authentication.RecentFactorCooldown` (Tasselli 0.36) without a usable `params.availableAt` |
+| `kit.error.recent_factor_cooldown_at` | A sign-in method added recently cannot remove this one before {time}. Try again then, or confirm with an older method. | `Authentication.RecentFactorCooldown` with `params.availableAt`, formatted in the document's language |
 | `kit.error.required` | Fill in this field. | an empty required field |
 | `kit.access.reason_outside_zone` | Your organization allows this only from its own networks. Connect from one of them and try again. | `access.reason` `outsideZone` (Tasselli 0.34) |
 | `kit.access.reason_unknown_address` | Your network address could not be checked, so access is not allowed. Try again later or contact your administrator. | `access.reason` `unknownAddress` (Tasselli 0.34) |
@@ -709,6 +776,10 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.stepup.method_legend` | Verification method | `StepUpDialog` |
 | `kit.stepup.loading` | Checking how you can verify | `StepUpDialog` |
 | `kit.stepup.no_methods` | No verification method is available for this account. | `StepUpDialog` |
+| `kit.stepup.account_change_description` | Confirm it is you to change your password or sign-in methods. | `StepUpDialog` (an account change request, without a `description` prop) |
+| `kit.stepup.account_change_elsewhere` | This change needs your second factor, which is in the app on your device. Make the change in the app. | `StepUpDialog` (an account change refusal that names no method, with the state's `mfa.factorElsewhere`) |
+| `kit.stepup.account_change_passkey` | This change needs your passkey, and this browser cannot use passkeys. Make the change in a browser or on a device that can. | `StepUpDialog` (a `phishingResistant` change in a browser without WebAuthn) |
+| `kit.stepup.account_change_unavailable` | This browser cannot run the verification this change needs. Make the change on a device where you can verify, or contact your administrator. | `StepUpDialog` (an account change with no method left, for any other reason) |
 | `kit.stepup.totp_hint` | Enter the code from your authenticator app. | `StepUpDialog` |
 | `kit.stepup.passkey_hint` | Use your passkey when the browser asks. | `StepUpDialog` |
 | `kit.stepup.method_provider` | {provider} | `StepUpDialog` (the choice of a provider) |

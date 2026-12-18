@@ -3,6 +3,65 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## 0.7.0 (unreleased)
+
+The Kit for Tasselli .NET 0.36.0's fresh factor for account changes (RFC 0010): with `AccountChange.Mode = FreshFactor`
+the security panel and the step-up dialog begin a step-up for each password or factor change, and a product's own
+password form can do the same. A host in `Session` mode, the default, or before 0.36, sees the same requests as before.
+
+### @tasselli/sveltekit-bff
+
+- The authentication state keeps `accountChange: { mode, removalLevel, maximumAgeSeconds }`, which a Tasselli 0.36 host
+  writes only in `FreshFactor` mode; a null or malformed member (another mode or removal level, an age outside 1 to 600
+  seconds) is a malformed state (502).
+- `/step-up/totp`, `/step-up/passkey`, `/reauthentication/password` and `/reauthentication/external/complete` take an
+  optional `purpose`, `accountChange` only, sent to the host as it is. The proof that comes of it is held with that
+  purpose, and the state's `stepUpProof` says `purpose: 'accountChange'`.
+- A new entry member, `accountChange: true`, on `/password/change`, both enrollment begins, `/factors/remove` and
+  `/factors/recovery-codes`. Only such an entry sends an account change proof, once, in the step-up header; any other
+  write leaves it held, unsent and unspent, and it never opens an elevation window. `/password/change` sends no other
+  proof. `StepUpWriteOptions.accountChange` does the same for a product's `stepUpWrite`.
+- A 401 `Authentication.AccountChangeProofRequired` from an account change write answers 409 `Bff.StepUpRequired` with
+  `params.purpose: 'accountChange'`, `params.level` and `params.methods` (`totp` and `passkey` joined by commas; empty
+  when the host names neither). A held account change proof the host refuses with 400 `Authentication.InvalidProof`
+  answers the same 409 with `params.purpose`. The transport keeps those two members of the error, and `params.availableAt` of a 409
+  `Authentication.RecentFactorCooldown`, which passes as it is.
+- `fabricators.tasselli` adds `accountChange`, `>=0.36.0 <0.37.0`. The other ranges are unchanged.
+
+### @tasselli/sveltekit-presentation
+
+- `AuthIdentity` has `accountChange?` (Tasselli 0.36, RFC 0010).
+
+### @tasselli/sveltekit-ui
+
+- `StepUpRequest` has `purpose?: 'accountChange'` and `accountChange?: { level?, methods? }`. `StepUpDialog` reads them
+  from the request or from a refusal's `params`, begins its step-up with the purpose, offers the methods that reach the
+  level (the password and the providers only at `primary`, the passkey alone at `phishingResistant`) and says
+  `kit.stepup.account_change_description`. With no method left for the change it says why:
+  `kit.stepup.account_change_elsewhere` with the state's device key hint, `kit.stepup.account_change_passkey` for a
+  passkey in a browser without WebAuthn, `kit.stepup.account_change_unavailable` otherwise.
+  A held account change proof serves only an account change request, and a plain proof never does.
+- `SecurityPanel` asks the step-up before an enrollment begins, a removal (a passkey at `phishingResistant` under
+  `matchRemoved`) and new recovery codes, when the state carries `accountChange` and the person has a factor. Closing
+  the dialog sends nothing. With `primaryProof` the first-factor proof is begun with the purpose in that mode.
+- `/stepup` exports `accountChangeRequest(state, level?)`, `accountChangeOf(error)`, the `StepUpPurpose` and
+  `AccountChangeNeed` types; `beginTotp`, `verifyWithPassword`, `verifyWithPasskey`, `beginProviderVerification` and
+  `completeProviderVerification` take the purpose, and the provider return marker keeps it.
+- `kit.error.recent_factor_cooldown_at` names the time of `params.availableAt`; new keys `kit.error.account_change_proof`,
+  `kit.error.recent_factor_cooldown`, `kit.stepup.account_change_description`, `kit.stepup.account_change_elsewhere`,
+  `kit.stepup.account_change_passkey` and `kit.stepup.account_change_unavailable`, in English and Italian.
+- A product's own step-up handler must honor the request's `purpose` and `accountChange`; the panel asks no handler
+  while the BFF holds an unused account change proof.
+
+### Documentation
+
+- [Fresh factor for account changes](docs/content/ceremonies.md#fresh-factor-for-account-changes) on the ceremonies
+  page and on the [ceremonies UI](docs/content/ceremonies-ui.md#fresh-factor-for-account-changes) page, with a
+  product's own password form.
+
+Release note: the account change support has run only against a local build of Tasselli 0.36 source. Before release the
+other `fabricators.tasselli` ranges must move to 0.36.x and a contract CI job for a published 0.36.0 must be added.
+
 ## 0.6.0 (2026-12-15)
 
 The Kit for Tasselli .NET 0.35.0's document presence (RFC 0003): which people have a record open, and whether they have

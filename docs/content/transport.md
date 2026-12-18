@@ -206,7 +206,11 @@ number of seconds; the status stays the backend's. Optional `params` (at most 8 
 the message; no other member of an error body passes. One is read for the message: a Tasselli 0.35 403
 `Authentication.MfaSetupRequired` with `factorElsewhere: true`, on the envelope's `error` or in the flat body of the
 session login, says the one factor is a device key of another client, a native app, and becomes `params.reason:
-'factorElsewhere'`.
+'factorElsewhere'`. Two more come from Tasselli 0.36's envelope `error` (RFC 0010): a 401
+`Authentication.AccountChangeProofRequired` keeps `params.level` (`primary`, `multiFactor` or `phishingResistant`) and
+`params.methods`, its `totp` and `passkey` joined by commas (empty when it names neither), and a 409
+`Authentication.RecentFactorCooldown` keeps `params.availableAt`, an ISO 8601 instant. A member of another shape is left
+out.
 
 The resolved presentation is a pair: an answer carries neither `x-resolved-locale` nor `x-resolved-timezone` (an early
 refusal, a 429) or both, each valid. `parse(data)` in the call options is the product's typed projection of a success

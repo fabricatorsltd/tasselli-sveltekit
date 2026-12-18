@@ -379,7 +379,8 @@ write.
 `identity` carries `userId`, `authority`, `session` (`id`, `assurance`, `authenticatedAt`, `absoluteExpiresAt`,
 `restriction`, `elevation`), `degradedRecovery`, `factors`, `mfa`, `password` (when reported), `loginMethods`,
 `stepUp`, `reauthentication`, `actor` (in an impersonation), `access` (Tasselli 0.34, with `AddTasselliAccess`),
-`features` (Tasselli 0.34, with `AddTasselliActionConfirmation`) and `product`. Enumerations are the camelCase names the
+`features` (Tasselli 0.34, with `AddTasselliActionConfirmation`), `accountChange` (Tasselli 0.36, in `FreshFactor` mode)
+and `product`. Enumerations are the camelCase names the
 state uses; tenants are not part of the Kit state.
 
 `access` is `{ zone, reason }`: `zone` is `{ id, displayName }` (at most 64 and 80 characters) for the host zone the request's
@@ -398,7 +399,13 @@ middleware in the pipeline, so a [confirmable write](ceremonies.md#confirm-a-pro
 confirms. Only that flag is read, and it must be a boolean (an absent one reads as false); the member is absent on a host
 without the feature, and any other member of it is dropped. A `features` that is not an object is malformed.
 
-The state is Tasselli 0.29's `AuthenticationStateV2`, with the `access` and `features` members of 0.34, and nothing else. `userId`, `session.id` and `actor.userId` must
+`accountChange` is `{ mode, removalLevel, maximumAgeSeconds }`, written by a Tasselli 0.36 host only when the
+subject's account change mode is `FreshFactor` (RFC 0010): `mode` is `freshFactor`, `removalLevel` is `matchRemoved` or
+`multiFactor`, and `maximumAgeSeconds` (1 to 600) is how old the proof of a change may be. A `null` member, another
+mode or level, or another age is malformed. In `Session` mode the member is absent (see
+[fresh factor for account changes](ceremonies.md#fresh-factor-for-account-changes)).
+
+The state is Tasselli 0.29's `AuthenticationStateV2`, with the `access` and `features` members of 0.34 and the `accountChange` member of 0.36, and nothing else. `userId`, `session.id` and `actor.userId` must
 be the lowercase "D" text of a Guid, as System.Text.Json writes them; `password` and `actor` are absent when Tasselli
 has none (it never writes them as `null`), so a `null` actor or password is malformed. A version 1 answer (whose
 `userId` was free text), any other spelling of a Guid, a malformed member, a product `stateProduct` refuses or a
