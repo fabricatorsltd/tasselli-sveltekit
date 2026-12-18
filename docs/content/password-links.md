@@ -103,7 +103,7 @@ new instructions (`kit.auth.reset_refused`).
   204 with a password field), `LinkPassword.component.test.ts`, and the AuthFlow reset refusal.
 - Browser: `fixtures/ui-site/tests/link-password.spec.ts` (no request on load, a policy refusal that keeps the link, one
   save with the CSRF token and no Referer, a refused write that ends the page).
-- Contract, against a real Tasselli host (0.32.0, 0.33.0, 0.34.0 and 0.35.0): a reset link that a scanner GET does not spend, a policy refusal that
+- Contract, against a real Tasselli host (0.32.0, 0.33.0, 0.34.0, 0.35.0 and 0.36.0): a reset link that a scanner GET does not spend, a policy refusal that
   keeps it, one reset that a lost answer replays, the new password signing in and the old one not; a write refused by a
   product participant answering 409 `Authentication.PasswordWriteRefused` with the old password kept and the link spent;
   expired, tampered, malformed and non-canonical links answering the same 400; and a registration on a 204 wire.

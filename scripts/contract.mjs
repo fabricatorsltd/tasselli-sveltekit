@@ -3,7 +3,7 @@
 // from nuget.org (contract/tasselli-host/nuget.config). TASSELLI_FEED names another source for Tasselli.* instead: a
 // feed URL (a prerelease on GitHub Packages, with TASSELLI_FEED_TOKEN when it needs a credential) or a local folder of
 // .nupkg files. Those are restored into the host's obj/ so they never mix with the global NuGet cache.
-// TASSELLI_VERSION picks the Tasselli.* version the host references (0.32.0 by default; 0.33.0, 0.34.0 and 0.35.0 for the newer lines). TASSELLI_SOURCE names a local
+// TASSELLI_VERSION picks the Tasselli.* version the host references (0.32.0 by default; 0.33.0, 0.34.0, 0.35.0 and 0.36.0 for the newer lines). TASSELLI_SOURCE names a local
 // tasselli-dotnet checkout: its commit TASSELLI_SOURCE_REV (HEAD by default) is exported with git archive, packed as
 // <TASSELLI_SOURCE_VERSION, default 0.32.0>-local.<commit> into the folder TASSELLI_FEED, and that version is used. From
 // 0.30 the host also maps the email confirmation routes: after the other contract tests, the email confirmation tests

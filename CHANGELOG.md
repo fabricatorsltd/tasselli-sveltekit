@@ -26,7 +26,9 @@ password form can do the same. A host in `Session` mode, the default, or before 
   when the host names neither). A held account change proof the host refuses with 400 `Authentication.InvalidProof`
   answers the same 409 with `params.purpose`. The transport keeps those two members of the error, and `params.availableAt` of a 409
   `Authentication.RecentFactorCooldown`, which passes as it is.
-- `fabricators.tasselli` adds `accountChange`, `>=0.36.0 <0.37.0`. The other ranges are unchanged.
+- `fabricators.tasselli` adds `accountChange`, `>=0.36.0 <0.37.0`. Every other range (BFF, presentation), presence
+  included, now ends before 0.37.0, with 0.36.x the verified line; the lower bounds stay. CI runs the contract test
+  against 0.36.0 too.
 
 ### @tasselli/sveltekit-presentation
 
@@ -58,9 +60,6 @@ password form can do the same. A host in `Session` mode, the default, or before 
 - [Fresh factor for account changes](docs/content/ceremonies.md#fresh-factor-for-account-changes) on the ceremonies
   page and on the [ceremonies UI](docs/content/ceremonies-ui.md#fresh-factor-for-account-changes) page, with a
   product's own password form.
-
-Release note: the account change support has run only against a local build of Tasselli 0.36 source. Before release the
-other `fabricators.tasselli` ranges must move to 0.36.x and a contract CI job for a published 0.36.0 must be added.
 
 ## 0.6.0 (2026-12-15)
 
