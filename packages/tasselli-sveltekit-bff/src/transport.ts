@@ -331,6 +331,29 @@ function errorParams(value: unknown): Record<string, string | number> | undefine
   return entries.length ? (Object.fromEntries(entries) as Record<string, string | number>) : undefined;
 }
 
+// Tasselli 0.36 (RFC 0010) names on the envelope's error what an account change needs: the proof's level and the
+// step-up methods that reach it on this client (401 AccountChangeProofRequired), or when a removal refused for a recent
+// factor may be asked again (409 RecentFactorCooldown). They reach the browser as `params`: `level`, `methods` as the
+// names the Kit speaks joined by commas (empty when none can be used here) and `availableAt`. A member of another shape
+// is left out.
+const changeLevels = new Set(['primary', 'multiFactor', 'phishingResistant']);
+const changeMethods = new Set(['totp', 'passkey']);
+const instantText = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+function accountChangeParams(code: string, status: number, body: { isSuccess?: unknown; error?: { level?: unknown; methods?: unknown; availableAt?: unknown } }): Record<string, string> | undefined {
+  const error = body.isSuccess === false && body.error && typeof body.error === 'object' ? body.error : undefined;
+  if (!error) return undefined;
+  if (code === 'Authentication.AccountChangeProofRequired' && status === 401) {
+    if (typeof error.level !== 'string' || !changeLevels.has(error.level) || !Array.isArray(error.methods) || error.methods.length > 8) return undefined;
+    const methods = error.methods.filter((method, index, all): method is string => typeof method === 'string' && changeMethods.has(method) && all.indexOf(method) === index);
+    return { level: error.level, methods: methods.join(',') };
+  }
+  if (code === 'Authentication.RecentFactorCooldown' && status === 409) {
+    const at = error.availableAt;
+    return typeof at === 'string' && instantText.test(at) && Number.isFinite(Date.parse(at)) ? { availableAt: at } : undefined;
+  }
+  return undefined;
+}
+
 // Long enough for an import, too short to stand for no timeout.
 const maxRouteTimeoutMs = 600_000;
 
@@ -586,7 +609,7 @@ export function createTransport(options: TransportOptions): Transport {
       }
       if (response.status >= 400) {
         request.onError?.(data, response.status);
-        const body = (data && typeof data === 'object' ? data : {}) as { code?: unknown; isSuccess?: unknown; error?: { code?: unknown; factorElsewhere?: unknown }; traceId?: unknown; params?: unknown; userId?: unknown; factorElsewhere?: unknown };
+        const body = (data && typeof data === 'object' ? data : {}) as { code?: unknown; isSuccess?: unknown; error?: { code?: unknown; factorElsewhere?: unknown; level?: unknown; methods?: unknown; availableAt?: unknown }; traceId?: unknown; params?: unknown; userId?: unknown; factorElsewhere?: unknown };
         // Bff.* codes are decisions of the BFF itself; a backend cannot answer with one.
         const named = (value: unknown) => (typeof value === 'string' && codePattern.test(value) && !value.startsWith('Bff.') ? value : undefined);
         const code =
@@ -604,7 +627,8 @@ export function createTransport(options: TransportOptions): Transport {
         // Tasselli 0.35 marks an MfaSetupRequired whose one factor is a device key of another client (a native app), on
         // the envelope's error or in the session login's flat body: `params.reason` says so to the browser.
         const elsewhere = code === 'Authentication.MfaSetupRequired' && (body.factorElsewhere === true || (body.isSuccess === false && body.error?.factorElsewhere === true));
-        const params = elsewhere ? { ...errorParams(body.params), reason: 'factorElsewhere' } : errorParams(body.params);
+        const change = accountChangeParams(code, response.status, body);
+        const params = elsewhere ? { ...errorParams(body.params), reason: 'factorElsewhere' } : change ? { ...errorParams(body.params), ...change } : errorParams(body.params);
         throw new AppError(code, response.status, { source: 'backend', retryAfterSeconds: wait, ...(deadline === undefined ? {} : { retryAt: deadline }), params, ...(userId ? { userId } : {}) });
       }
       const browser = new Headers();

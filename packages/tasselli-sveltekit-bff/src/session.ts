@@ -428,6 +428,13 @@ export interface AuthenticationState<P = unknown> {
    * confirms. Absent on an older host, or one without it. Any other member is dropped.
    */
   features?: { actionConfirmation: boolean };
+  /**
+   * The account change rule of this subject (Tasselli 0.36, RFC 0010), present only in `FreshFactor` mode: a password
+   * change, a factor enrollment, a factor removal and new recovery codes each need a step-up begun with
+   * `purpose: 'accountChange'` just before. `removalLevel` is `matchRemoved` (removing a user-verified passkey asks a
+   * passkey) or `multiFactor`; `maximumAgeSeconds` is how old that proof may be. Absent in `Session` mode.
+   */
+  accountChange?: { mode: 'freshFactor'; removalLevel: 'matchRemoved' | 'multiFactor'; maximumAgeSeconds: number };
   /** The product slot, after the product validator. */
   product: P | null;
 }
@@ -551,6 +558,7 @@ function parseState(value: unknown): Omit<AuthenticationState, 'product'> & { pr
     ...(state.actor === undefined ? {} : { actor: { userId: guid(object(state.actor).userId) } }),
     ...(state.access === undefined ? {} : { access: parseAccess(state.access) }),
     ...(state.features === undefined ? {} : { features: parseFeatures(state.features) }),
+    ...(state.accountChange === undefined ? {} : { accountChange: parseAccountChange(state.accountChange) }),
     product: state.product ?? null,
   };
 }
@@ -587,6 +595,16 @@ function parseRememberedFactor(value: unknown): NonNullable<NonNullable<Authenti
 function parseFeatures(value: unknown): NonNullable<AuthenticationState['features']> {
   const features = object(value);
   return { actionConfirmation: features.actionConfirmation === undefined ? false : flag(features.actionConfirmation) };
+}
+
+// The accountChange member of Tasselli 0.36 (RFC 0010), written only in FreshFactor mode: a null member, another mode,
+// an unknown removal level or an age outside 1 to 600 seconds is not Tasselli's answer.
+function parseAccountChange(value: unknown): NonNullable<AuthenticationState['accountChange']> {
+  const change = object(value);
+  if (change.mode !== 'freshFactor' || (change.removalLevel !== 'matchRemoved' && change.removalLevel !== 'multiFactor')) invalid();
+  const age = count(change.maximumAgeSeconds, 600);
+  if (age < 1) invalid();
+  return { mode: 'freshFactor', removalLevel: change.removalLevel, maximumAgeSeconds: age };
 }
 
 /** What a session's login recorded: client-supplied text, to be shown as text and never as markup. */

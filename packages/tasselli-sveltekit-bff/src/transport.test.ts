@@ -308,6 +308,32 @@ test('an MfaSetupRequired whose factor lives in another client\'s app says so in
   }
 });
 
+test('an account change refusal of Tasselli 0.36 names its level and methods, and a cooldown its end, in params; another shape names none', async () => {
+  const { transport, event } = setup([
+    tasselliErrorResponse('Authentication.AccountChangeProofRequired', { status: 401, type: 4, error: { level: 'multiFactor', methods: ['totp', 'passkey', 'deviceKey', 'totp'] } }),
+    tasselliErrorResponse('Authentication.AccountChangeProofRequired', { status: 401, type: 4, error: { level: 'phishingResistant', methods: [] } }),
+    tasselliErrorResponse('Authentication.RecentFactorCooldown', { status: 409, type: 3, error: { availableAt: '2026-12-19T10:00:00.123+00:00' } }),
+    tasselliErrorResponse('Authentication.AccountChangeProofRequired', { status: 401, type: 4, error: { level: 'superUser', methods: ['totp'] } }),
+    tasselliErrorResponse('Authentication.AccountChangeProofRequired', { status: 401, type: 4, error: { level: 'multiFactor', methods: 'totp' } }),
+    tasselliErrorResponse('Authentication.RecentFactorCooldown', { status: 409, type: 3, error: { availableAt: 'tomorrow' } }),
+    tasselliErrorResponse('Authentication.StepUpRequired', { status: 401, type: 4, error: { level: 'multiFactor', methods: ['totp'] } }),
+  ]);
+  const expected: Record<string, string>[] = [
+    { level: 'multiFactor', methods: 'totp,passkey' },
+    { level: 'phishingResistant', methods: '' },
+    { availableAt: '2026-12-19T10:00:00.123+00:00' },
+  ];
+  for (const params of expected) {
+    const error = await rejected(transport.upstream(event, '/orders/0123abcd'));
+    assert.deepEqual(error.params, params);
+    assert.deepEqual(await errorResponse(error, event).json().then((body) => body.params), params);
+  }
+  for (const label of ['an unknown level', 'methods that are not a list', 'an instant that is not one', 'another code']) {
+    const error = await rejected(transport.upstream(event, '/orders/0123abcd'));
+    assert.isUndefined(error.params, label);
+  }
+});
+
 test('more error answers: body trace id, Retry-After on 503, problem+json, and no Bff codes from the backend', async () => {
   const { transport, event } = setup([
     new Response(JSON.stringify({ code: 'Orders.Busy', traceId: '0af7651916cd43dd8448eb211c80319c' }), { status: 503, headers: { 'content-type': 'application/problem+json', 'retry-after': '12' } }),

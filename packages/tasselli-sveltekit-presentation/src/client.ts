@@ -219,6 +219,8 @@ export interface AuthIdentity<P = unknown> {
   };
   /** What this host can do (Tasselli 0.34): `actionConfirmation` is true when a confirmable write may be sent before the person confirms. */
   features?: { actionConfirmation: boolean };
+  /** The account change rule (Tasselli 0.36, RFC 0010), present only in `FreshFactor` mode: each password or factor change needs a step-up begun for it. */
+  accountChange?: { mode: 'freshFactor'; removalLevel: 'matchRemoved' | 'multiFactor'; maximumAgeSeconds: number };
   product: P | null;
 }
 

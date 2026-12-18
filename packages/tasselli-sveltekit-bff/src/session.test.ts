@@ -1276,6 +1276,24 @@ test('the access member of Tasselli 0.34 parses with its zone and reason, and st
   assert.notProperty(named.access!.zone, 'networks');
 });
 
+test('accountChange of Tasselli 0.36 is kept as the host writes it in FreshFactor mode, absent otherwise, and refused as a redacted 502 when malformed', () => {
+  assert.notProperty(parseAuthenticationState(capturedState), 'accountChange');
+  const change = { mode: 'freshFactor', removalLevel: 'matchRemoved', maximumAgeSeconds: 300 };
+  assert.deepEqual(parseAuthenticationState(withState((state) => (state.accountChange = change))).accountChange, change);
+  assert.deepEqual(parseAuthenticationState(withState((state) => (state.accountChange = { ...change, removalLevel: 'multiFactor', maximumAgeSeconds: 60, extra: 1 }))).accountChange, { mode: 'freshFactor', removalLevel: 'multiFactor', maximumAgeSeconds: 60 });
+  const refused: unknown[] = [null, 'freshFactor', { ...change, mode: 'session' }, { ...change, removalLevel: 'phishingResistant' }, { ...change, maximumAgeSeconds: 0 }, { ...change, maximumAgeSeconds: 601 }, { ...change, maximumAgeSeconds: '300' }, { ...change, maximumAgeSeconds: 1.5 }];
+  for (const value of refused) {
+    let error: unknown;
+    try {
+      parseAuthenticationState(withState((state) => (state.accountChange = value)));
+    } catch (caught) {
+      error = caught;
+    }
+    assert.instanceOf(error, AppError, JSON.stringify(value));
+    assert.deepEqual([(error as AppError).code, (error as AppError).status, (error as AppError).params], ['Bff.InvalidBackendResponse', 502, undefined], JSON.stringify(value));
+  }
+});
+
 test('mfa.factorElsewhere of Tasselli 0.35 is kept when true, dropped when false and refused as a redacted 502 otherwise', () => {
   assert.notProperty(parseAuthenticationState(capturedState).mfa, 'factorElsewhere');
   const elsewhere = parseAuthenticationState(withState((state) => Object.assign(state.mfa, { required: true, setupRequired: true, allowedFactors: ['deviceKey'], factorElsewhere: true })));

@@ -26,6 +26,8 @@ export interface CeremonyIdentity {
   };
   /** What the host can do (Tasselli 0.34); `actionConfirmation` says a confirmable write may be sent before the person confirms. */
   features?: { actionConfirmation: boolean };
+  /** The account change rule (Tasselli 0.36, RFC 0010), present only in `FreshFactor` mode: each password or factor change needs a step-up begun for it. */
+  accountChange?: { mode: string; removalLevel: string; maximumAgeSeconds: number };
 }
 
 /** The BFF state (`<apiBase>/state`). The presentation client's `AuthState` satisfies it. */
@@ -49,8 +51,11 @@ export type CeremonyAuthState = (
   binding?: string;
   /** How the last OIDC flow ended, in the one state read after its callback (the BFF's `oidc`). */
   oidc?: { provider: string; purpose?: string; outcome: 'completed' | 'rejected'; code?: string };
-  /** Until when the BFF's held step-up proof may still be sent (Kit 0.4.3); absent when it holds none. */
-  stepUpProof?: { expiresAt: string };
+  /**
+   * Until when the BFF's held step-up proof may still be sent (Kit 0.4.3); absent when it holds none. `purpose` is
+   * `accountChange` for a proof begun for an account change (Tasselli 0.36), which serves only such a change.
+   */
+  stepUpProof?: { expiresAt: string; purpose?: string };
 };
 
 /**
