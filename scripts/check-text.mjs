@@ -21,6 +21,18 @@ const characters = [
   ['\u201d', 'curly quote'],
   ['\u2018', 'curly quote'],
   ['\u2019', 'curly quote'],
+  ['\u200e', 'left-to-right mark'],
+  ['\u200f', 'right-to-left mark'],
+  ['\u061c', 'arabic letter mark'],
+  ['\u202a', 'bidi embedding control'],
+  ['\u202b', 'bidi embedding control'],
+  ['\u202c', 'bidi embedding control'],
+  ['\u202d', 'bidi override control'],
+  ['\u202e', 'bidi override control'],
+  ['\u2066', 'bidi isolate control'],
+  ['\u2067', 'bidi isolate control'],
+  ['\u2068', 'bidi isolate control'],
+  ['\u2069', 'bidi isolate control'],
 ];
 
 const problems = [];
