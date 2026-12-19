@@ -190,7 +190,10 @@ export const webhooks = createWebhooks(bff, {
 
 - `create`, `update`, `rotate` and `recoverAcrossUrlChange` go through the BFF's `elevation.stepUpWrite`. A held proof
   travels once, in the step-up header, so a route without an elevation window takes it too; a host that allows the
-  window (`allowElevation: true`) also takes an open one. The host's refusal answers 409 `Bff.StepUpRequired`.
+  window (`allowElevation: true`) also takes an open one, but a held proof is still sent and spent there. The host's
+  refusal answers 409 `Bff.StepUpRequired`. A refusal before the step-up check (the group's rate limit or
+  authorization policy) also spends the held proof, and the person verifies again. `createWebhooks` throws `TypeError`
+  when the BFF's step-up strategy has no header (`elevation({ header: null })`).
 - The scope is asked of the `scope` callback on every send, the step-up one included, and the body, the id and the
   query are checked as for any write before the held proof is touched. A refused scope or input leaves the proof unspent.
 - The answer passes through as it does without a step-up: the secret of a create or a rotation is in that answer only,

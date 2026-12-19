@@ -23,7 +23,7 @@ requests as before.
 - `stepUp: true` serves a host that puts a step-up (`RequireTasselliAssurance`) on the `Changes` group: `create`,
   `update`, `rotate` and `recoverAcrossUrlChange` go through `elevation.stepUpWrite`, a held proof goes once in the
   step-up header, and the host's refusal answers 409 `Bff.StepUpRequired`. Every other route stays a plain write and
-  leaves a held proof unspent. Action confirmation on `Changes` is not served: Tasselli 0.37 cannot confirm that group
+  leaves a held proof unspent. `createWebhooks` throws `TypeError` for `stepUp` with a step-up strategy without a header. Action confirmation on `Changes` is not served: Tasselli 0.37 cannot confirm that group
   (see the guide).
 
 ### @tasselli/sveltekit-ui
@@ -32,8 +32,9 @@ requests as before.
   test message, a new signing secret and the end of one, the delivery log with its attempts and a redelivery, and the
   recovery of missed events, on `DataTable`, `Dialog`, `CopyValue` and `ConfirmDialog`. A secret is shown once, in a
   dialog that forgets it when it closes.
-- A 409 `Bff.StepUpRequired` on an add, an edit, a new secret or a recovery across an address change goes to the
-  provider's step-up handler (a mounted `StepUpDialog`), and the same write is sent once more after the person verified.
+- A 409 `Bff.StepUpRequired` on an add, an edit or a recovery across an address change goes to the provider's step-up
+  handler (a mounted `StepUpDialog`), and the same write is sent once more after the person verified, as the
+  `ConfirmDialog` of a new secret already did.
 - 151 new `kit.webhooks.*` catalog keys, with their Italian translation, and the `Webhooks.*` codes in the provider's error
   messages (`kit.webhooks.error_*`).
 
