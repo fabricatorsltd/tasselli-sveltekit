@@ -58,6 +58,14 @@ export interface RouteMatcher {
    * route, such as an import. An integer from 1 to 600000 (10 minutes).
    */
   timeoutMs?: number;
+  /**
+   * The browser's own abort reaches the upstream call: the fetch is aborted when `event.request.signal` aborts (the
+   * browser abandoned the request), as well as on the timeout, so the backend sees its request aborted and stops the
+   * work. The call's observation still reports a browser abort as `aborted`, never as `timeout`. Only a runtime that
+   * aborts `request.signal` when the client disconnects makes it do anything. Opt-in, for a route whose work is worth
+   * cancelling, such as a search.
+   */
+  abortWithRequest?: boolean;
 }
 
 export interface TransportHeaderNames {
@@ -379,6 +387,9 @@ export function createTransport(options: TransportOptions): Transport {
     if (route.timeoutMs !== undefined && (!Number.isInteger(route.timeoutMs) || route.timeoutMs < 1 || route.timeoutMs > maxRouteTimeoutMs)) {
       throw new TypeError(`The timeoutMs of route ${route.method} ${route.path} must be an integer from 1 to ${maxRouteTimeoutMs}.`);
     }
+    if (route.abortWithRequest !== undefined && typeof route.abortWithRequest !== 'boolean') {
+      throw new TypeError(`The abortWithRequest of route ${route.method} ${route.path} must be a boolean.`);
+    }
   }
   const passed = new Set((options.responseHeaders ?? defaultResponseHeaders).map((name) => name.toLowerCase()));
   // Backend session cookies stay in the BFF; a product cannot pass them to the browser.
@@ -520,10 +531,17 @@ export function createTransport(options: TransportOptions): Transport {
     let target: Upstream;
     let response: Response;
     let dispatched = false;
-    const signal = AbortSignal.timeout(route.timeoutMs ?? timeoutMs);
-    if (probe) probe.signal = signal;
-    // Raced with the timeout too, so a send port that ignores the signal cannot hold the request or its body.
-    const aborted = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    const timeout = AbortSignal.timeout(route.timeoutMs ?? timeoutMs);
+    // `probe.signal` stays the timeout alone: the report reads an aborted one as `timeout`, and a browser abort is not.
+    if (probe) probe.signal = timeout;
+    const browser = route.abortWithRequest ? event.request.signal : undefined;
+    const signal = browser ? AbortSignal.any([timeout, browser]) : timeout;
+    // Raced with the abort too, so a send port that ignores the signal cannot hold the request or its body.
+    const aborted = new Promise<never>((_, reject) => {
+      const stop = () => reject(timeout.aborted ? timeout.reason : new DOMException('The request was aborted by the browser.', 'AbortError'));
+      if (signal.aborted) stop();
+      else signal.addEventListener('abort', stop, { once: true });
+    });
     aborted.catch(() => undefined);
     try {
       target = send(event);

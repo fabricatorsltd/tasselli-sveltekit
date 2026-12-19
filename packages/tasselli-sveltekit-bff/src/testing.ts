@@ -20,6 +20,8 @@ export interface TestRequestEventInit {
   method?: string;
   headers?: HeadersInit;
   body?: BodyInit | null;
+  /** The request's signal: abort it to model a browser that abandoned the request. */
+  signal?: AbortSignal;
   /** Cookies the browser sent. */
   cookies?: Record<string, string>;
   platform?: App.Platform;
@@ -80,7 +82,7 @@ export function requestEvent(init: TestRequestEventInit = {}): TestRequestEvent 
     headers.set('cookie', Object.entries(init.cookies).map(([name, value]) => `${name}=${encodeURIComponent(value)}`).join('; '));
   }
   const method = init.method ?? 'GET';
-  const request = new Request(url, { method, headers, body: init.body ?? null });
+  const request = new Request(url, { method, headers, body: init.body ?? null, ...(init.signal ? { signal: init.signal } : {}) });
   const cookieWrites: CookieWrite[] = [];
   const responseHeaders = new Headers();
   const span = {} as RequestEvent['tracing']['root'];
