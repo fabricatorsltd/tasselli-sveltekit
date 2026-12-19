@@ -167,15 +167,46 @@ writes through the client's `operation`, which sends the CSRF token and the meth
 | `headingLevel` | `2` | Level of the heading (2 to 5); the dialogs' sections are one below. |
 | `onChange()` | none | Called after a write succeeded: an endpoint added, saved, switched, deleted or recovered, a test, a secret made or ended. |
 
-## Confirmation on the changes group
+## A step-up on the changes group
 
 `MapTasselliWebhooks` returns two groups, and the routes that can send data to a new place (create, change the address
-or the types, rotate, recover across an address change) are in `Changes`, where a host may add Tasselli's action
-confirmation or a step-up. The Kit does not yet answer such a challenge on these routes: the confirmable flow lives in the
-BFF's ceremony table, which has no query for the scope and holds an answer in a receipt, which would keep a secret. A host
-that puts confirmation on `Changes` therefore answers these writes with its own 403, which reaches the browser as a
-failure. Until the Kit serves them, leave `Changes` without confirmation, or confirm in the host's own page. The other
-routes send nothing to a new address (a PATCH, even of the description only, is in `Changes`) and need none of it.
+or the types, rotate, recover across an address change) are in `Changes`. A PATCH is in `Changes` even when it changes
+the description only. A host that wants a recent verification for them puts a step-up on that group:
+
+```csharp
+WebhookRoutes routes = app.MapTasselliWebhooks("/webhooks", "tenant-admin", "webhooks");
+routes.Changes.RequireTasselliAssurance(AuthenticationAssurance.Primary, TimeSpan.FromMinutes(2));
+```
+
+Tell the BFF with `stepUp: true`, and mount a [`StepUpDialog`](ceremonies-ui.md#stepupdialog) in the page with the
+ceremonies that hold a proof (`/reauthentication/password`, `/step-up/totp`, `/step-up/passkey`):
+
+```ts
+export const webhooks = createWebhooks(bff, {
+  scope: (event, context) => context.product.tenantScope,
+  stepUp: true,
+});
+```
+
+- `create`, `update`, `rotate` and `recoverAcrossUrlChange` go through the BFF's `elevation.stepUpWrite`. A held proof
+  travels once, in the step-up header, so a route without an elevation window takes it too; a host that allows the
+  window (`allowElevation: true`) also takes an open one. The host's refusal answers 409 `Bff.StepUpRequired`.
+- The scope is asked of the `scope` callback on every send, the step-up one included, and the body, the id and the
+  query are checked as for any write before the held proof is touched. A refused scope or input leaves the proof unspent.
+- The answer passes through as it does without a step-up: the secret of a create or a rotation is in that answer only,
+  never in the sealed context, a receipt or a log.
+- Every other route is a plain write, and leaves a held proof unsent and unspent.
+- Without `stepUp` (the default) the four writes go as every other one, and a host refusal passes with its own code.
+  Leave it off for a host without a step-up on `Changes`: a held proof would be spent for nothing.
+
+The screen sends the same write once more after the step-up dialog answers: add and edit from their dialog, the
+recovery across an address change from its dialog, a new secret from its confirmation. If the person does not verify, or
+no step-up dialog is mounted, the dialog stays open and says that a verification is needed.
+
+Tasselli's action confirmation (RFC 0001) on `Changes` is not served. With Tasselli 0.37 it cannot be: an action name is
+unique per host, and the convention on the group would give one name to its four routes, so
+`UseTasselliActionConfirmation` fails every request; and the webhook handlers never spend the action ticket. Use the
+step-up above.
 
 ## Known limits
 

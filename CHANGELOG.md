@@ -20,8 +20,11 @@ requests as before.
   signing secret reaches the browser once, in the answer of `create` or `rotate`; the BFF keeps no copy of it and logs
   nothing of a body.
 - `fabricators.tasselli` adds `webhooks`, `>=0.37.0 <0.38.0`.
-- The routes of the `Changes` group are plain writes: a host that puts action confirmation or a step-up on them is not
-  served yet (see the guide).
+- `stepUp: true` serves a host that puts a step-up (`RequireTasselliAssurance`) on the `Changes` group: `create`,
+  `update`, `rotate` and `recoverAcrossUrlChange` go through `elevation.stepUpWrite`, a held proof goes once in the
+  step-up header, and the host's refusal answers 409 `Bff.StepUpRequired`. Every other route stays a plain write and
+  leaves a held proof unspent. Action confirmation on `Changes` is not served: Tasselli 0.37 cannot confirm that group
+  (see the guide).
 
 ### @tasselli/sveltekit-ui
 
@@ -29,13 +32,16 @@ requests as before.
   test message, a new signing secret and the end of one, the delivery log with its attempts and a redelivery, and the
   recovery of missed events, on `DataTable`, `Dialog`, `CopyValue` and `ConfirmDialog`. A secret is shown once, in a
   dialog that forgets it when it closes.
+- A 409 `Bff.StepUpRequired` on an add, an edit, a new secret or a recovery across an address change goes to the
+  provider's step-up handler (a mounted `StepUpDialog`), and the same write is sent once more after the person verified.
 - 151 new `kit.webhooks.*` catalog keys, with their Italian translation, and the `Webhooks.*` codes in the provider's error
   messages (`kit.webhooks.error_*`).
 
 ### Tests and documentation
 
 - The contract host registers outbound webhooks from Tasselli 0.37 (`TasselliWebhooks`), and `npm run test:contract` runs
-  `contract/webhooks.contract.test.ts` against it. [Let tenants manage their outbound webhooks](docs/content/webhooks.md).
+  `contract/webhooks.contract.test.ts` against it, also against the routes mapped again under `/webhooks-stepped` with a
+  step-up on `Changes`. [Let tenants manage their outbound webhooks](docs/content/webhooks.md).
 
 ## 0.7.0 (2026-12-19)
 
