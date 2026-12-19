@@ -3,6 +3,7 @@ import type { KitContext } from './context.ts';
 import type { Bff } from './index.ts';
 import { AppError } from './internal/app-error.ts';
 import { bffInternals } from './internal/bff-internals.ts';
+import { confirmedWrites } from './internal/confirmed-write.ts';
 import { readJsonBody } from './internal/json-body.ts';
 import { safePath } from './internal/target.ts';
 import { envelopeValue } from './session.ts';
@@ -127,6 +128,23 @@ export interface WebhooksOptions<Product> {
    * `TypeError` at creation when the BFF's step-up strategy has no header.
    */
   stepUp?: boolean;
+  /**
+   * The host declared action confirmation (Tasselli 0.37, `RequireTasselliActionConfirmation`) on `Create`, `Update`,
+   * `RotateSecret` and `RecoverAcrossUrlChange`. `create`, `update`, `rotate` and `recoverAcrossUrlChange` then go as the
+   * ceremony table's `confirm` writes do: the browser sends them with its request id, and asks with `confirmable` for the
+   * first send (`X-Tasselli-Action-Expected`, refused with 409 `Bff.ActionConfirmationUnavailable` when the host's state
+   * says it cannot challenge). A challenge is held in the context and answered as 403 `Bff.ActionConfirmationRequired`;
+   * after `actionConfirmation()` verified it, the same request (the same id, query and body) is sent once more with the
+   * ticket. The scope is asked of `scope` on every send, and the method, path, query and body as sent are bound to the
+   * request id: a repeat that changes any of them is 409 `Bff.RequestConflict`. The answer, a signing secret included,
+   * is never kept: the receipt holds only the outcome, so a repeat after the answer went out is 409
+   * `Bff.OneTimeResponseAlreadyDelivered`, and the host answers a ticket it already spent with 409
+   * `Bff.ActionAlreadyCompleted`; a lost secret is replaced by a rotation. The challenge's assurance is met at the
+   * verification, which carries the step-up proof. Default false. Throws `TypeError` at creation with `stepUp` (on these
+   * routes the host's confirmation takes the step-up over), without `actionConfirmation()` in the ceremony table, and when
+   * the routes the BFF lists first for these writes are not `confirmable`.
+   */
+  confirm?: boolean;
 }
 
 /** The route handlers; each checks its method and answers 404 `Bff.RouteRejected` for another. Route parameters are `id` and, for `expireSecret`, `secretId`. */
@@ -247,17 +265,17 @@ export function webhookRoutes(upstream = '/webhooks'): RouteMatcher[] {
   return [
     route('GET', `${base}/types`),
     route('GET', `${base}/subscriptions`),
-    route('POST', `${base}/subscriptions`),
+    route('POST', `${base}/subscriptions`, { confirmable: true }),
     route('GET', subscription),
-    route('PATCH', subscription),
+    route('PATCH', subscription, { confirmable: true }),
     route('DELETE', subscription, { bodyless: true }),
     route('POST', `${subscription}/enable`),
     route('POST', `${subscription}/disable`),
-    route('POST', `${subscription}/secrets`),
+    route('POST', `${subscription}/secrets`, { confirmable: true }),
     route('DELETE', `${subscription}/secrets/${id}`, { bodyless: true }),
     route('POST', `${subscription}/test`),
     route('POST', `${subscription}/recover`),
-    route('POST', `${subscription}/recover-across-url-change`),
+    route('POST', `${subscription}/recover-across-url-change`, { confirmable: true }),
     route('GET', `${subscription}/deliveries`, { query: new RegExp(`^\\?${scope}(?:&state=(?:pending|leased|delivered|failed))?(?:&type=[a-z0-9._-]{3,160})?(?:&after=[0-9]{1,19}%3A[0-9a-f]{32})?(?:&limit=[1-9][0-9]{0,2})?$`) }),
     route('GET', `${base}/deliveries/${id}`),
     route('POST', `${base}/deliveries/${id}/redeliver`),
@@ -442,6 +460,8 @@ export function createWebhooks<Product, State = unknown>(bff: Bff<Product, State
   if (!internals) throw new TypeError('createWebhooks needs the BFF that createBff returned.');
   if (!options || typeof options.scope !== 'function') throw new TypeError('createWebhooks needs scope, the callback that names the scope of a request.');
   if (options.stepUp !== undefined && typeof options.stepUp !== 'boolean') throw new TypeError('stepUp is true or false.');
+  if (options.confirm !== undefined && typeof options.confirm !== 'boolean') throw new TypeError('confirm is true or false.');
+  if (options.confirm === true && options.stepUp === true) throw new TypeError('confirm and stepUp exclude each other: the host\'s confirmation asks for the step-up at the verification.');
   const upstream = options.upstream ?? '/webhooks';
   checkUpstream(upstream);
   const sampleId = '00000000-0000-0000-0000-000000000000';
@@ -471,6 +491,16 @@ export function createWebhooks<Product, State = unknown>(bff: Bff<Product, State
   }
   const { session, layer, elevation } = bff;
   const stepUp = options.stepUp === true;
+  const confirms = options.confirm === true ? confirmedWrites.get(bff.ceremonies) : undefined;
+  if (options.confirm === true) {
+    if (!confirms?.verifies) throw new TypeError('confirm needs the verification entry: add actionConfirmation() to the ceremony table.');
+    // The write's key, guard and ticket go only to a route marked confirmable; the first route the BFF matches is the one used.
+    for (const [method, path, query] of samples.filter(([method, path]) => method !== 'GET' && method !== 'DELETE' && (/\/subscriptions$/.test(path) || method === 'PATCH' || /\/(?:secrets|recover-across-url-change)$/.test(path)))) {
+      if (!internals.routes.find((route) => route.method === method && route.path.test(path) && route.query?.test(query) === true)?.confirmable) {
+        throw new TypeError(`confirm needs ${method} ${path} listed as confirmable: list webhookRoutes(${JSON.stringify(upstream)}) before any other route for it.`);
+      }
+    }
+  }
   // The changes send the proof in the header; without one the step-up write would spend the proof and answer 503.
   if (stepUp && elevation.strategy.header === null) throw new TypeError('stepUp needs a step-up strategy with a header.');
   const strategy = session.strategy;
@@ -484,13 +514,15 @@ export function createWebhooks<Product, State = unknown>(bff: Bff<Product, State
     return `?scope=${encodeURIComponent(checkedScope(await options.scope(event, context)))}`;
   }
 
-  function route(method: Verb, what: string, action: (event: RequestEvent, context: KitContext<Product>) => Promise<Response>): RequestHandler {
+  // A confirmed change runs under the lock the ceremonies hold, as the verification of its challenge does.
+  function route(method: Verb, what: string, action: (event: RequestEvent, context: KitContext<Product>) => Promise<Response>, confirmed = false): RequestHandler {
+    const open = confirmed && confirms ? (event: RequestEvent, run: (context: KitContext<Product>) => Promise<Response>) => confirms.withContext(event, run as (context: KitContext<unknown>) => Promise<Response>) : layer.withContext.bind(layer);
     return async (event) => {
       try {
         // SvelteKit hands a HEAD to the GET export and drops the body.
         const asked = event.request.method;
         if (asked !== method && !(method === 'GET' && asked === 'HEAD')) rejected();
-        return await layer.withContext(event, async (context) => {
+        return await open(event, async (context) => {
           if (method !== 'GET') session.admitWrite(event, context);
           signedIn(event, context);
           return action(event, context);
@@ -527,6 +559,19 @@ export function createWebhooks<Product, State = unknown>(bff: Bff<Product, State
   // A write of the Changes group. With `stepUp` the proof goes in the header (a route without an elevation window still
   // takes it); the answer is parsed and returned, never kept. Without it, the plain write above.
   async function change<T>(event: RequestEvent, context: KitContext<Product>, method: 'POST' | 'PATCH', path: string, body: Record<string, unknown>, parse: (data: unknown) => T): Promise<T> {
+    if (confirms) {
+      // The scope and the body are built here once; the digest of the receipt binds them to the request id.
+      const query = await scopeQuery(event, context);
+      let result: Awaited<ReturnType<typeof confirms.send>>;
+      try {
+        result = await confirms.send(event, context as KitContext<unknown>, { method, path, query, body: JSON.stringify(body) });
+      } catch (error) {
+        // The confirmation filter answers a scope the person may not manage, or an unknown id, with an empty 404.
+        if (error instanceof AppError && error.source === 'backend' && error.status === 404 && error.code === 'Backend.RequestFailed') throw new AppError('Webhooks.NotFound', 404, { source: 'backend' });
+        throw error;
+      }
+      return parse(result.data);
+    }
     if (!stepUp) return write(event, context, method, path, body, parse);
     const query = await scopeQuery(event, context);
     const result = await elevation.stepUpWrite(event, context, path, body, { method, query, fresh: true });
@@ -558,12 +603,12 @@ export function createWebhooks<Product, State = unknown>(bff: Bff<Product, State
     create: route('POST', 'subscription create', async (event, context) => {
       const body = subscriptionBody(await readBody(event.request), false);
       return reply(await change(event, context, 'POST', `${upstream}/subscriptions`, body, created), 201);
-    }),
+    }, true),
     update: route('PATCH', 'subscription update', async (event, context) => {
       const path = subscriptionPath(event);
       const body = subscriptionBody(await readBody(event.request), true);
       return reply(await change(event, context, 'PATCH', path, body, (data) => subscription(envelopeValue(data))));
-    }),
+    }, true),
     enable: route('POST', 'subscription enable', (event, context) => toggle(event, context, 'enable')),
     disable: route('POST', 'subscription disable', (event, context) => toggle(event, context, 'disable')),
     remove: route('DELETE', 'subscription delete', async (event, context) => {
@@ -574,7 +619,7 @@ export function createWebhooks<Product, State = unknown>(bff: Bff<Product, State
       const path = subscriptionPath(event);
       await emptyBody(event);
       return reply(await change(event, context, 'POST', `${path}/secrets`, {}, rotated), 201);
-    }),
+    }, true),
     expireSecret: route('DELETE', 'secret expiry', async (event, context) => {
       const path = `${subscriptionPath(event)}/secrets/${identifier(event, 'secretId')}`;
       await write(event, context, 'DELETE', path, undefined, () => undefined);
@@ -586,7 +631,7 @@ export function createWebhooks<Product, State = unknown>(bff: Bff<Product, State
       return reply(await write(event, context, 'POST', `${path}/test`, {}, testStarted), 202);
     }),
     recover: route('POST', 'recovery', (event, context) => recoverWith(event, context, 'recover')),
-    recoverAcrossUrlChange: route('POST', 'recovery across a URL change', (event, context) => recoverWith(event, context, 'recover-across-url-change')),
+    recoverAcrossUrlChange: route('POST', 'recovery across a URL change', (event, context) => recoverWith(event, context, 'recover-across-url-change'), true),
     deliveries: route('GET', 'delivery log', async (event, context) => {
       const path = `${subscriptionPath(event)}/deliveries`;
       const params = event.url.searchParams;

@@ -3,6 +3,7 @@ import type { ContextLayer, HeldAction, KitContext } from './context.ts';
 import type { Elevation } from './elevation.ts';
 import { AppError, type ActionChallengeView } from './internal/app-error.ts';
 import { constantTimeEqual, hmacSha256, randomToken, sealFlow, unsealFlow } from './internal/crypto.ts';
+import { confirmedWrites, type ConfirmedWrite } from './internal/confirmed-write.ts';
 import { contextLocks } from './internal/context-lock.ts';
 import { flowAccess } from './internal/flow-context.ts';
 import { observedOperation, type ObservedOperation } from './internal/send.ts';
@@ -2330,6 +2331,53 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     context.receipts = kept.slice(-receiptMax);
   }
 
+  // A product route's confirmable write outside the table (`ConfirmedWrite`), under the request id the browser sent it
+  // with. The digest binds the method, the path, the query and the body as sent, so a repeat under the id that changes any
+  // of them is a conflict. The receipt keeps only the outcome: a repeat after the answer went out is 409
+  // `Bff.OneTimeResponseAlreadyDelivered`, after a lost answer 409 `Bff.OutcomeUnknown`, and the write is never sent again.
+  async function confirmedWrite(event: RequestEvent, context: KitContext<Product>, write: ConfirmedWrite): Promise<UpstreamResult> {
+    const id = event.request.headers.get(requestIdHeader);
+    if (id === null || !requestIdPattern.test(id)) throw new AppError('Bff.InvalidRequestId', 400);
+    const key = `${write.method} ${write.path}${write.query}`;
+    const digest = await digestOf(context, `${key}\n${write.body}`);
+    const prior = (context.receipts ?? []).find((item) => item.id === id && item.expiresAt > Date.now()) as Receipt | undefined;
+    if (prior) {
+      if (prior.path !== key || prior.digest !== digest) throw new AppError('Bff.RequestConflict', 409);
+      throw prior.outcome === 'unknown' ? new AppError('Bff.OutcomeUnknown', 409) : new AppError('Bff.OneTimeResponseAlreadyDelivered', 409);
+    }
+    remember(context, { id, path: key, digest, outcome: 'unknown', expiresAt: Date.now() + receiptLifetime });
+    const lock = contextLocks.get(layer);
+    if (lock) await lock.stage(event, context as KitContext<unknown>);
+    else await layer.checkpoint(event, context);
+    const fields = JSON.parse(write.body) as Record<string, unknown>;
+    let result: UpstreamResult;
+    try {
+      const confirmed = await beginConfirmed(event, context, key, fields, digest, id, event.request.headers.get(actionExpectedHeader) === '1', false);
+      await layer.checkpoint(event, context);
+      let raw: { data: unknown; status: number } | undefined;
+      try {
+        result = await session.authenticatedUpstream(event, context, write.path, {
+          method: write.method,
+          query: write.query,
+          rawBody: write.body,
+          contentType: 'application/json',
+          onError: (data, status) => void (raw = { data, status }),
+          idempotencyKey: confirmed.key,
+          requireIdempotent: true,
+          ...confirmed.extra,
+        });
+      } catch (error) {
+        settleConfirmed(event, context, key, fields, digest, id, confirmed, error, raw);
+      }
+      dropHeld(context, id);
+    } catch (error) {
+      if (error instanceof AppError && error.status < 500) context.receipts = (context.receipts ?? []).filter((item) => item.id !== id);
+      throw error;
+    }
+    remember(context, { id, path: key, digest, outcome: 'once', expiresAt: Date.now() + receiptLifetime });
+    return result!;
+  }
+
   function operation(key: string): RequestHandler {
     const value = table.entries[key];
     if (!value) throw new TypeError(`Ceremony ${key} is not in the table.`);
@@ -2704,5 +2752,11 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     };
   }
 
-  return { table, operation, getState, navigate, oidcCallback, cancel };
+  const ceremonies: Ceremonies = { table, operation, getState, navigate, oidcCallback, cancel };
+  confirmedWrites.set(ceremonies, {
+    verifies: Object.values(table.entries).some((value) => value.confirmVerify),
+    withContext: <T>(event: RequestEvent, action: (context: KitContext<unknown>) => Promise<T>) => lockedContext(event, action as (context: KitContext<Product>) => Promise<T>),
+    send: (event, context, write) => confirmedWrite(event, context as KitContext<Product>, write),
+  });
+  return ceremonies;
 }
