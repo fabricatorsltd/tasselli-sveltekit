@@ -434,6 +434,8 @@ test.runIf(serves)('a host that steps up its changes: each change needs a proof,
   assert.notInclude(JSON.stringify(await openContext()), rotated.body.secret.value);
   assert.ok(secretCaches.length >= 4 && secretCaches.every((value) => value === 'no-store'), JSON.stringify(secretCaches));
 
+  const unproved = await write('update', 'PATCH', at(subscriptionPath(subscription)), { ...input({ description: 'Stepped' }), version }, { id: subscription }, undefined, on);
+  assert.deepEqual([unproved.status, unproved.body.code], [409, 'Bff.StepUpRequired'], 'an edit is a change too');
   await verify();
   const updated = await write('update', 'PATCH', at(subscriptionPath(subscription)), { ...input({ description: 'Stepped' }), url: 'https://10.0.0.5/hooks/stepped', version }, { id: subscription }, undefined, on);
   assert.equal(updated.status, 200, JSON.stringify(updated.body));
