@@ -197,6 +197,17 @@ when another process changes the session.
   confirmation on its four routes, verified by the table's `actionConfirmation()` entry. See
   [webhooks](../../docs/content/webhooks.md).
 
+## `/search` (Workers-safe)
+
+- `createSearch(bff, { upstream, usageUpstream, usage, minimumQueryLength, maximumQueryLength, maximumResults, maximumReadLimit })`:
+  the route handlers of Tasselli 0.37's `MapTasselliSearch` (`search`) and `MapTasselliUsage` (`events`, `frequent`, `recent`,
+  `forget`, `settings`), through the sealed session. The browser names a query or a kind and an id; the scope and the
+  permissions are the host's. Each handler checks its input before any backend call (400 `Bff.InvalidInput`), writes need
+  the CSRF token, and the answer is rebuilt from checked fields, dropping a result whose link is not a relative path;
+  `Search.*`, `Usage.*` and `Impersonation.ActorRefused` pass through. Pass `searchRoutes()` and `usageRoutes()` in
+  `createBff({ routes })`: the search call is aborted when the browser abandons its request. See
+  [search and usage memory](../../docs/content/search.md).
+
 ## `/notifications` (Workers-safe) and `/unsubscribe-worker` (Workers-only)
 
 - `createNotifications(bff, { scope, links, stream })`: one route handler per inbox route of Tasselli 0.32's
