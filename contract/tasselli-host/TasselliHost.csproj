@@ -65,6 +65,16 @@
     <PackageReference Include="Tasselli.Webhooks.EntityFrameworkCore" Version="$(TasselliVersion)" />
     <PackageReference Include="Tasselli.Security.DataProtection" Version="$(TasselliVersion)" />
   </ItemGroup>
+  <!-- Search and usage memory need Tasselli.Search.AspNetCore (Tasselli 0.37 and later); older builds leave them out. -->
+  <PropertyGroup Condition="'$(TasselliSearch)' == 'true'">
+    <DefineConstants>$(DefineConstants);TASSELLI_SEARCH</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TasselliSearch)' != 'true'">
+    <Compile Remove="Search.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TasselliSearch)' == 'true'">
+    <PackageReference Include="Tasselli.Search.AspNetCore" Version="$(TasselliVersion)" />
+  </ItemGroup>
   <!-- The fresh factor for account changes (AccountChange.Mode) exists from 0.36; the host turns it on for its own run only. -->
   <PropertyGroup Condition="'$(TasselliAccountChange)' == 'true'">
     <DefineConstants>$(DefineConstants);TASSELLI_ACCOUNT_CHANGE</DefineConstants>

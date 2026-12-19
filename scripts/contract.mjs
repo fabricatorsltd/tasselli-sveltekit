@@ -19,7 +19,8 @@
 // From 0.36 the host can turn on the fresh factor for account changes (TasselliAccountChange): after the other runs, the
 // account change cases run once against a host of their own in FreshFactor mode (CONTRACT_ACCOUNT_CHANGE=1); every other
 // run keeps the default Session mode. From 0.37 the host also registers outbound webhooks (TasselliWebhooks,
-// Tasselli.Webhooks.*), which the webhook cases read as CONTRACT_WEBHOOKS.
+// Tasselli.Webhooks.*), which the webhook cases read as CONTRACT_WEBHOOKS, and maps search and usage memory
+// (TasselliSearch, Tasselli.Search.AspNetCore), which the search cases read as CONTRACT_SEARCH.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -108,8 +109,14 @@ const webhooks = major > 0 || minor >= 37;
 if (webhooks && localFeed && !existsSync(join(localFeed, `Tasselli.Webhooks.AspNetCore.${tasselliVersion}.nupkg`))) {
   fail(`${localFeed} holds no Tasselli.Webhooks.AspNetCore.${tasselliVersion}.nupkg, which a Tasselli 0.37 host needs.`);
 }
+// Search and usage memory (Tasselli.Search.AspNetCore) exist from 0.37; a local feed folder without the package at this
+// version fails the run instead of dropping the search cases without a word.
+const search = major > 0 || minor >= 37;
+if (search && localFeed && !existsSync(join(localFeed, `Tasselli.Search.AspNetCore.${tasselliVersion}.nupkg`))) {
+  fail(`${localFeed} holds no Tasselli.Search.AspNetCore.${tasselliVersion}.nupkg, which a Tasselli 0.37 host needs.`);
+}
 if (realtime && skipNotifications) console.log('contract: CONTRACT_SKIP_NOTIFICATIONS=1: the notification cases are skipped');
-const msbuild = [`-p:TasselliVersion=${tasselliVersion}`, ...(emailCodes ? ['-p:TasselliEmailCodes=true', '-p:TasselliRuntimeLogin=true'] : []), ...(realtime ? ['-p:TasselliRealtime=true'] : []), ...(notifications ? ['-p:TasselliNotifications=true'] : []), ...(providerReauthentication ? ['-p:TasselliProviderReauthentication=true'] : []), ...(presence ? ['-p:TasselliPresence=true'] : []), ...(webhooks ? ['-p:TasselliWebhooks=true'] : []), ...(accountChange ? ['-p:TasselliAccountChange=true'] : []), ...(access ? ['-p:TasselliAccess=true', '-p:TasselliActionConfirmation=true', '-p:TasselliRememberedFactor=true'] : [])];
+const msbuild = [`-p:TasselliVersion=${tasselliVersion}`, ...(emailCodes ? ['-p:TasselliEmailCodes=true', '-p:TasselliRuntimeLogin=true'] : []), ...(realtime ? ['-p:TasselliRealtime=true'] : []), ...(notifications ? ['-p:TasselliNotifications=true'] : []), ...(providerReauthentication ? ['-p:TasselliProviderReauthentication=true'] : []), ...(presence ? ['-p:TasselliPresence=true'] : []), ...(webhooks ? ['-p:TasselliWebhooks=true'] : []), ...(search ? ['-p:TasselliSearch=true'] : []), ...(accountChange ? ['-p:TasselliAccountChange=true'] : []), ...(access ? ['-p:TasselliAccess=true', '-p:TasselliActionConfirmation=true', '-p:TasselliRememberedFactor=true'] : [])];
 
 let configFile = join(host, 'nuget.config');
 let restoreHint = 'restoring the Tasselli packages from nuget.org failed.';
@@ -160,7 +167,7 @@ run('dotnet', ['build', '--no-restore', '-c', 'Release', '-nologo', '-v', 'quiet
 // expect a host whose clock and login limits no earlier test moved.
 const runs = [...(emailCodes ? [undefined, 'numeric', 'alphanumeric', 'link', 'restricted'] : [undefined]), ...(accountChange ? ['accountChange'] : [])];
 for (const mode of runs) {
-  console.log(`contract: Tasselli ${tasselliVersion}${access || (major === 0 && minor < 34) ? '' : ', access, action confirmation and the remembered factor off'}${mode === 'accountChange' ? ', account changes in FreshFactor mode' : mode ? `, email confirmation mode ${mode}` : ''}${notifications && !mode ? ', with the notification inbox' : ''}${presence && !mode ? ', with document presence' : ''}${webhooks && !mode ? ', with outbound webhooks' : ''}`);
+  console.log(`contract: Tasselli ${tasselliVersion}${access || (major === 0 && minor < 34) ? '' : ', access, action confirmation and the remembered factor off'}${mode === 'accountChange' ? ', account changes in FreshFactor mode' : mode ? `, email confirmation mode ${mode}` : ''}${notifications && !mode ? ', with the notification inbox' : ''}${presence && !mode ? ', with document presence' : ''}${webhooks && !mode ? ', with outbound webhooks' : ''}${search && !mode ? ', with search and usage memory' : ''}`);
   if (!(await suite(mode))) {
     process.exitCode = 1;
     break;
@@ -216,7 +223,7 @@ async function suite(mode) {
   const vitest = spawnSync(
     process.execPath,
     [join(root, 'node_modules', 'vitest', 'vitest.mjs'), 'run', '--config', join(root, 'contract', 'vitest.config.ts'), ...only],
-    { cwd: root, env: { ...inherited, ...settings, CONTRACT_BACKEND: backend, CONTRACT_TASSELLI_VERSION: tasselliVersion, CONTRACT_NOTIFICATIONS: notifications ? '1' : '', CONTRACT_PRESENCE: presence ? '1' : '', CONTRACT_WEBHOOKS: webhooks ? '1' : '', CONTRACT_ACCESS: access ? '1' : '' }, stdio: 'inherit' },
+    { cwd: root, env: { ...inherited, ...settings, CONTRACT_BACKEND: backend, CONTRACT_TASSELLI_VERSION: tasselliVersion, CONTRACT_NOTIFICATIONS: notifications ? '1' : '', CONTRACT_PRESENCE: presence ? '1' : '', CONTRACT_WEBHOOKS: webhooks ? '1' : '', CONTRACT_SEARCH: search ? '1' : '', CONTRACT_ACCESS: access ? '1' : '' }, stdio: 'inherit' },
   );
   const passed = vitest.status === 0;
   if (!passed) {

@@ -137,6 +137,9 @@ ContractPresence.AddServices(services);
 #if TASSELLI_WEBHOOKS
 ContractWebhooks.AddServices(services);
 #endif
+#if TASSELLI_SEARCH
+ContractSearch.AddServices(services);
+#endif
 // The user agent a login sends is recorded, so the session list shows the browser the BFF forwards.
 services.AddTasselliSessionHttp(options =>
 {
@@ -355,8 +358,8 @@ app.UseAuthorization();
 #if TASSELLI_ACTION_CONFIRMATION
 app.UseTasselliActionConfirmation();
 #endif
-// One rate limiter in the pipeline for the inbox and presence routes alike.
-#if TASSELLI_NOTIFICATIONS || TASSELLI_PRESENCE || TASSELLI_WEBHOOKS
+// One rate limiter in the pipeline for the inbox, presence, webhook and search routes alike.
+#if TASSELLI_NOTIFICATIONS || TASSELLI_PRESENCE || TASSELLI_WEBHOOKS || TASSELLI_SEARCH
 app.UseRateLimiter();
 #endif
 app.MapTasselliSessions();
@@ -380,6 +383,9 @@ ContractPresence.Map(app);
 #endif
 #if TASSELLI_WEBHOOKS
 ContractWebhooks.Map(app);
+#endif
+#if TASSELLI_SEARCH
+ContractSearch.Map(app);
 #endif
 #if TASSELLI_NOTIFICATIONS
 ContractNotifications.Map(app);
