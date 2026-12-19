@@ -168,10 +168,14 @@
   }
 
   // A write the host may step up (the Changes group: add, edit, recovery across an address change; a new secret goes
-  // through its ConfirmDialog). A 409 `Bff.StepUpRequired` goes to the provider's step-up handler, and once the person
-  // verified, the same write is sent once more. A refusal nobody answered throws, and the dialog shows it.
+  // through its ConfirmDialog, which does the same). A 409 `Bff.StepUpRequired` goes to the provider's step-up handler,
+  // and once the person verified, the same write, scope included, is sent once more. A refusal nobody answered throws,
+  // and the dialog shows it.
   async function change(path: string, body: unknown, method: 'POST' | 'PATCH'): Promise<unknown> {
-    const outcome = await runAction(() => send(path, body, method), { stepUp: ui.stepUp });
+    if (!api) throw new TypeError('The webhook screen needs the BFF client.');
+    const client = api;
+    const target = `${path}${webhookQuery(scope)}`;
+    const outcome = await runAction(() => client.operation(target, body, { method }), { stepUp: ui.stepUp });
     if (outcome.status === 'failed') throw outcome.error;
     return outcome.value;
   }
@@ -523,7 +527,6 @@
               title={ui.t('kit.webhooks.rotate_title', { name })}
               description={ui.t('kit.webhooks.rotate_text')}
               confirmLabel={ui.t('kit.webhooks.rotate')}
-              requiresStepUp
               action={() => rotate(row)}
               onDone={(value) => {
                 showSecret(value as string, false);
