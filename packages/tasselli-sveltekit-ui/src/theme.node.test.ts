@@ -95,6 +95,8 @@ describe.each([
     ['--kit-color-error', '--kit-color-error-surface'],
     ['--kit-color-error', '--kit-color-surface'],
     ['--kit-color-accent', '--kit-color-surface'],
+    ['--kit-color-text', '--kit-color-option-active'],
+    ['--kit-color-text-muted', '--kit-color-option-active'],
   ];
   it.each(text)('text %s on %s reaches 4.5:1', (foreground, background) => {
     expect(contrast(table[foreground]!, table[background]!)).toBeGreaterThanOrEqual(4.5);

@@ -194,6 +194,16 @@
       "svelte": "./dist/WebhookSubscriptions.svelte",
       "default": "./dist/WebhookSubscriptions.svelte"
     },
+    "./CommandPalette.svelte": {
+      "types": "./dist/CommandPalette.svelte.d.ts",
+      "svelte": "./dist/CommandPalette.svelte",
+      "default": "./dist/CommandPalette.svelte"
+    },
+    "./shortcuts": {
+      "types": "./dist/shortcuts.d.ts",
+      "svelte": "./dist/shortcuts.js",
+      "default": "./dist/shortcuts.js"
+    },
     "./package.json": "./package.json"
   },
   "fabricators": {
@@ -230,7 +240,9 @@
       "./NotificationInbox.svelte": "workers-safe",
       "./NotificationPreferences.svelte": "workers-safe",
       "./webhooks": "workers-safe",
-      "./WebhookSubscriptions.svelte": "workers-safe"
+      "./WebhookSubscriptions.svelte": "workers-safe",
+      "./CommandPalette.svelte": "workers-safe",
+      "./shortcuts": "workers-safe"
     }
   },
   "scripts": {

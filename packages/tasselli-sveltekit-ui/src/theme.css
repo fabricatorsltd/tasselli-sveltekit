@@ -17,6 +17,7 @@
   --kit-color-danger: #b91c1c;
   --kit-color-danger-contrast: #ffffff;
   --kit-color-focus: #1d4ed8;
+  --kit-color-option-active: #e0e7ff;
   --kit-color-backdrop: rgb(0 0 0 / 0.5);
   --kit-color-info: #1e40af;
   --kit-color-info-surface: #eff6ff;
@@ -54,6 +55,8 @@
 
   --kit-dialog-width: 32rem;
   --kit-toast-width: 24rem;
+  --kit-palette-width: 40rem;
+  --kit-palette-max-height: 24rem;
   --kit-z-toast: 1000;
 }
 
@@ -70,6 +73,7 @@
     --kit-color-danger: #fca5a5;
     --kit-color-danger-contrast: #2a0a0a;
     --kit-color-focus: #93c5fd;
+    --kit-color-option-active: #1e3a8a;
     --kit-color-backdrop: rgb(0 0 0 / 0.7);
     --kit-color-info: #bfdbfe;
     --kit-color-info-surface: #172554;
@@ -95,6 +99,7 @@
   --kit-color-danger: #fca5a5;
   --kit-color-danger-contrast: #2a0a0a;
   --kit-color-focus: #93c5fd;
+  --kit-color-option-active: #1e3a8a;
   --kit-color-backdrop: rgb(0 0 0 / 0.7);
   --kit-color-info: #bfdbfe;
   --kit-color-info-surface: #172554;

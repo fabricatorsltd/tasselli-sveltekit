@@ -9,6 +9,7 @@ const doc = await readFile(join(root, '../../docs/content/ui.md'), 'utf8');
 const ceremonies = await readFile(join(root, '../../docs/content/ceremonies-ui.md'), 'utf8').catch(() => '');
 const notifications = await readFile(join(root, '../../docs/content/notifications-ui.md'), 'utf8');
 const webhooks = await readFile(join(root, '../../docs/content/webhooks.md'), 'utf8');
+const search = await readFile(join(root, '../../docs/content/search-ui.md'), 'utf8');
 const css = await readFile(join(root, 'src/theme.css'), 'utf8');
 
 describe('docs/content/ui.md', () => {
@@ -25,10 +26,10 @@ describe('docs/content/ui.md', () => {
     }
   });
 
-  it('lists every catalog key in ui.md, ceremonies-ui.md, notifications-ui.md or webhooks.md', () => {
+  it('lists every catalog key in ui.md, ceremonies-ui.md, notifications-ui.md, webhooks.md or search-ui.md', () => {
     for (const key of kitMessageKeys) {
       const short = key.startsWith('kit.notice.') && /\.(info|success|warning|error)$/.test(key) ? '`kit.notice.info`, `.success`' : `\`${key}\``;
-      expect(doc + ceremonies + notifications + webhooks, key).toContain(short);
+      expect(doc + ceremonies + notifications + webhooks + search, key).toContain(short);
     }
   });
 });

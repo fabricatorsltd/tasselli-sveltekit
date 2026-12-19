@@ -21,6 +21,7 @@
     initialFocus,
     returnFocus,
     onclose,
+    oncancel,
     children,
     footer,
     header,
@@ -98,7 +99,8 @@
   }
 
   function cancelled(event: Event) {
-    if (!dismissible) {
+    oncancel?.(event);
+    if (!dismissible || event.defaultPrevented) {
       event.preventDefault();
       return;
     }

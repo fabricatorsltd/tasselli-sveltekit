@@ -109,6 +109,33 @@ describe('Dialog', () => {
     expect(state()).toBe('open');
   });
 
+  describe('oncancel', () => {
+    it('runs before the dialog handles the cancel event, and a preventDefault keeps it open', async () => {
+      const oncancel = vi.fn((event: Event) => event.preventDefault());
+      const onclose = vi.fn();
+      render(DialogHost, { props: { open: true, oncancel, onclose } });
+      const dialog = await screen.findByRole('dialog');
+      const cancel = new Event('cancel', { cancelable: true });
+      await fireEvent(dialog, cancel);
+      expect(oncancel).toHaveBeenCalledOnce();
+      expect(cancel.defaultPrevented).toBe(true);
+      expect(state()).toBe('open');
+      expect(onclose).not.toHaveBeenCalled();
+    });
+
+    it('lets the dialog close when the handler leaves the event alone', async () => {
+      const oncancel = vi.fn();
+      const onclose = vi.fn();
+      render(DialogHost, { props: { open: true, oncancel, onclose } });
+      const dialog = await screen.findByRole('dialog');
+      await fireEvent(dialog, new Event('cancel', { cancelable: true }));
+      element().close();
+      await waitFor(() => expect(state()).toBe('closed'));
+      expect(oncancel).toHaveBeenCalledOnce();
+      expect(onclose).toHaveBeenCalledWith('escape');
+    });
+  });
+
   describe('when not dismissible', () => {
     it('cancels Escape and ignores the backdrop, and shows no close button', async () => {
       render(DialogHost, { props: { open: true, dismissible: false } });

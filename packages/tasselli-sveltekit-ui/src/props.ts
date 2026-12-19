@@ -32,6 +32,13 @@ export interface DialogProps {
   returnFocus?: () => HTMLElement | null | undefined;
   /** Called after the dialog closed, with the reason. */
   onclose?: (reason: DialogCloseReason) => void;
+  /**
+   * Called with the native `cancel` event (Escape) before the dialog handles it. Calling `preventDefault()` keeps the
+   * dialog open. A browser may close a dialog on Escape whatever a `cancel` handler says when the page had no user
+   * activation since the last one (Chromium's close watchers), so a component that must keep it open also handles
+   * Escape on `keydown`, as `CommandPalette` does with its text.
+   */
+  oncancel?: (event: Event) => void;
   children?: Snippet;
   /** Actions row below the body. */
   footer?: Snippet;
@@ -615,5 +622,84 @@ export interface WebhookSubscriptionsProps {
    * dialog (`state`, and `operation` for the verification), as the presentation client is. Default false.
    */
   confirm?: boolean;
+  class?: string;
+}
+
+/** Where a palette option comes from. */
+export type PaletteSource = 'command' | 'result' | 'usage';
+
+/** An item of the product's own: a place to go or an action to run, always offered and filtered by the text. */
+export interface PaletteCommand {
+  /** Unique in `commands`. */
+  id: string;
+  title: string;
+  subtitle?: string;
+  /** Other words that find the command. */
+  keywords?: readonly string[];
+  /** The keys that run it elsewhere (`Mod+K`, `g e`, see `/shortcuts`), drawn as `<kbd>` and named in `aria-keyshortcuts`. */
+  shortcut?: string;
+  /** Where it goes, for the product's `onselect`. */
+  link?: string;
+  /** What `onselect` records in the usage memory: a page or an action by its stable product key, never a URL. */
+  usage?: { kind: 'page' | 'action'; id: string };
+}
+
+/** What the palette hands to `onselect`, and to the `item` snippet. */
+export interface PaletteItem {
+  source: PaletteSource;
+  /** Unique in the list. */
+  key: string;
+  /** The id of the command, `{type}:{id}` of a search result, or the usage id. */
+  id: string;
+  title: string;
+  subtitle: string | null;
+  /** A relative path, or undefined for a command that has none. */
+  link: string | undefined;
+  /** The group the option sits under: a result's group id, or `frequent`, `recent` or `commands`. */
+  group: string;
+  shortcut: string | undefined;
+  /** What to record in the usage memory when the person picks it. A result is a `record`. */
+  usage: { kind: 'page' | 'action' | 'record'; id: string } | undefined;
+}
+
+/** The part of a search answer the palette reads: `createSearchClient(...).search` gives it. */
+export interface PaletteSearchAnswer {
+  results: ReadonlyArray<{ type: string; id: string; title: string; subtitle: string | null; link: string; group: string }>;
+  incomplete: readonly string[];
+}
+
+/** The part of a usage list the palette reads: `createSearchClient(...).frequent` and `.recent` give it. */
+export interface PaletteUsageList {
+  items: ReadonlyArray<{ kind: 'page' | 'action' | 'record'; id: string; title: string; subtitle: string | null; link: string }>;
+}
+
+export interface CommandPaletteProps {
+  /** Bindable: the palette is open. The product's opening shortcut (`/shortcuts`) sets it. */
+  open?: boolean;
+  /**
+   * Searches the host. `signal` aborts when the text changes, the palette closes or the component goes away: pass it on
+   * (`(text, signal) => client.search(text, { signal })`). Answer `undefined` when there is nothing to show. Called only for a
+   * text of `minimumLength` characters or more. Without it the palette shows the commands only.
+   */
+  search?: (text: string, signal: AbortSignal) => Promise<PaletteSearchAnswer | undefined>;
+  /** The person's frequent items, read once each time the palette opens. */
+  frequent?: (signal: AbortSignal) => Promise<PaletteUsageList | undefined>;
+  /** The person's recent items, read once each time the palette opens. Items already under "Frequently used" are left out. */
+  recent?: (signal: AbortSignal) => Promise<PaletteUsageList | undefined>;
+  commands?: readonly PaletteCommand[];
+  /** The visible name of a result group. Default: the group id. */
+  groupLabel?: (group: string) => string;
+  /** The person chose an option; the palette closes. It navigates nowhere: use `item.link`. */
+  onselect?: (item: PaletteItem) => void;
+  /** A text shorter than this, after trimming, searches nothing. Default 2: the host's default. */
+  minimumLength?: number;
+  /** Replaces the content of one option; `active` is true for the highlighted one. */
+  item?: Snippet<[PaletteItem, boolean]>;
+  /** Replaces the empty state; the argument is the trimmed text. */
+  empty?: Snippet<[string]>;
+  /** Replaces the footer with the key hints. */
+  footer?: Snippet;
+  /** Replaces the heading of a group: its label and its key. */
+  groupHeading?: Snippet<[string, string]>;
   class?: string;
 }
