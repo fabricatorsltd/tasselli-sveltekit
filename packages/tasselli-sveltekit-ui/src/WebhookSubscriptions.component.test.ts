@@ -6,7 +6,7 @@ import type { WebhookAttempt, WebhookClient, WebhookDelivery, WebhookSubscriptio
 import WebhookHost from '../test/WebhookHost.svelte';
 
 const guid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-const isolate = (text: string) => `⁨${text}⁩`;
+const isolate = (text: string) => `\u2068${text}\u2069`;
 const secretValue = 'whsec_MfKQ9r8GtsPMgbZyHMFiRrQ3rzHbqkwXkE2gnnFsMv8=';
 const otherSecret = 'whsec_ZmFrZWZha2VmYWtlZmFrZWZha2VmYWtlZmFrZWZha2U=';
 
@@ -220,7 +220,7 @@ describe('WebhookSubscriptions: a host that confirms its changes', () => {
 
   const confirmIn = async (user: ReturnType<typeof userEvent.setup>, label: string) => {
     const dialog = await screen.findByRole('alertdialog');
-    await within(dialog).findByText('Affects: ⁨hooks.example⁩');
+    await within(dialog).findByText('Affects: \u2068hooks.example\u2069');
     await user.click(within(dialog).getByRole('button', { name: label }));
   };
 
