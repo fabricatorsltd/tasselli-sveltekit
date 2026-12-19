@@ -611,7 +611,8 @@ export interface WebhookSubscriptionsProps {
    * editing an endpoint, a new secret and a recovery across an address change go through a confirmable `ConfirmDialog`,
    * which shows the host's challenge, verifies it and sends the same write again. A change whose outcome the screen cannot
    * tell (already done, or an answer that went out and was lost) reads the list again and says so; a secret it did not
-   * receive is never shown, and a new one is made with a rotation. Default false.
+   * receive is never shown, and a new one is made with a rotation. A `client` given here must also be the BFF client of the
+   * dialog (`state`, and `operation` for the verification), as the presentation client is. Default false.
    */
   confirm?: boolean;
   class?: string;

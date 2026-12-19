@@ -185,7 +185,7 @@ describe('WebhookSubscriptions: a host that confirms its changes', () => {
   }
 
   // The BFF of a confirming host: every change is challenged until a verification, then answered with `then`.
-  function confirming(list: WebhookSubscription[], then: (call: Sent) => unknown, capable = true) {
+  function confirming(list: WebhookSubscription[], then: (call: Sent) => unknown, capable = true, scope?: string) {
     const sent: Sent[] = [];
     const verified: unknown[] = [];
     let open = true;
@@ -213,8 +213,9 @@ describe('WebhookSubscriptions: a host that confirms its changes', () => {
         return answer;
       },
     };
-    const result = render(WebhookHost, { props: { config: {}, webhooks: { client: client as unknown as WebhookClient, formatInstant, confirm: true } } });
-    return { ...result, sent, verified, user: userEvent.setup() };
+    const fake = client as unknown as WebhookClient;
+    const result = render(WebhookHost, { props: { config: {}, webhooks: { client: fake, formatInstant, confirm: true, ...(scope === undefined ? {} : { scope }) } } });
+    return { ...result, sent, verified, client: fake, user: userEvent.setup() };
   }
 
   const confirmIn = async (user: ReturnType<typeof userEvent.setup>, label: string) => {
@@ -297,6 +298,17 @@ describe('WebhookSubscriptions: a host that confirms its changes', () => {
     await confirmIn(user, 'New secret');
     expect(await screen.findByText(/could not tell whether the change was made/)).toBeTruthy();
     expect(screen.queryByRole('dialog', { name: 'Your new signing secret' })).toBeNull();
+  });
+
+  it('reads a lost answer as an unknown outcome and sends the change to the scope it was first sent to', async () => {
+    const { user, sent, rerender, client } = confirming([subscription(1)], () => refused('Bff.OutcomeUnknown', 409), true, 'team/7');
+    await user.click(await screen.findByRole('button', { name: `Create a new signing secret for ${isolate('Billing 1')}` }));
+    const dialog = await screen.findByRole('alertdialog');
+    await within(dialog).findByText(`Affects: ${isolate('hooks.example')}`);
+    await rerender({ config: {}, webhooks: { client, formatInstant, confirm: true, scope: 'team/8' } });
+    await user.click(within(dialog).getByRole('button', { name: 'New secret' }));
+    expect(await screen.findByText(/could not tell whether the change was made/)).toBeTruthy();
+    expect(sent.map((call) => call.path)).toEqual([`/webhooks/subscriptions/${guid(1)}/secrets?scope=team%2F7`, `/webhooks/subscriptions/${guid(1)}/secrets?scope=team%2F7`]);
   });
 
   it('keeps the classic confirmation when the host cannot challenge, and sends the write once without asking for the guard', async () => {

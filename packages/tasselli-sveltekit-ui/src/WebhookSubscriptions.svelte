@@ -188,6 +188,7 @@
 
   interface Confirmation {
     title: string;
+    description?: string;
     confirmLabel: string;
     action: (call?: ActionCall) => Promise<unknown>;
     onDone: (value: unknown) => void | Promise<void>;
@@ -196,8 +197,9 @@
   let confirmationOpen = $state(false);
 
   // The write of a confirmed change, its scope and body fixed when the person asked for it: the confirmable dialog sends
-  // this same request for the challenge and again after the verification. A change the BFF already answered once
-  // (`Bff.OneTimeResponseAlreadyDelivered`) comes back as no value, as one the host already completed does.
+  // this same request for the challenge and again after the verification. A change whose outcome is unknown (answered
+  // once already, `Bff.OneTimeResponseAlreadyDelivered`; lost on the way, `Bff.OutcomeUnknown` or a client failure marked
+  // `outcomeUnknown`) comes back as no value, as one the host already completed does.
   function confirmed(path: string, body: unknown, method: 'POST' | 'PATCH'): (call?: ActionCall) => Promise<unknown> {
     const target = `${path}${webhookQuery(scope)}`;
     const client = api;
@@ -206,7 +208,8 @@
       try {
         return await client.operation(target, body, { method, ...(call?.confirmable ? { confirmable: true } : {}) });
       } catch (error) {
-        if ((error as { code?: unknown } | undefined)?.code === 'Bff.OneTimeResponseAlreadyDelivered') return undefined;
+        const failed = error as { code?: unknown; outcomeUnknown?: unknown } | undefined;
+        if (failed?.code === 'Bff.OneTimeResponseAlreadyDelivered' || failed?.code === 'Bff.OutcomeUnknown' || failed?.outcomeUnknown === true) return undefined;
         throw error;
       }
     };
@@ -361,9 +364,27 @@
     if ((error as { code?: unknown } | undefined)?.code === 'Webhooks.Conflict') void read();
   };
 
-  async function rotate(entry: WebhookSubscription, call?: ActionCall) {
-    const answer = (await (confirm ? confirmed(`${subscriptionPath(entry)}/secrets`, {}, 'POST')(call) : send(`${subscriptionPath(entry)}/secrets`, {}, 'POST'))) as { secret: WebhookSecretIssued } | undefined;
-    return answer?.secret.value;
+  async function rotate(entry: WebhookSubscription) {
+    const answer = (await send(`${subscriptionPath(entry)}/secrets`, {}, 'POST')) as { secret: WebhookSecretIssued };
+    return answer.secret.value;
+  }
+
+  function rotated(value: string | undefined) {
+    if (value === undefined) return void unknownOutcome();
+    showSecret(value, false);
+    void said(ui.t('kit.webhooks.rotated'));
+    void read();
+  }
+
+  // A confirmed rotation: its scope is fixed when the person asks, as for the other confirmed changes.
+  function confirmRotation(entry: WebhookSubscription) {
+    confirmChange({
+      title: ui.t('kit.webhooks.rotate_title', { name: isolate(nameOf(entry)) }),
+      description: ui.t('kit.webhooks.rotate_text'),
+      confirmLabel: ui.t('kit.webhooks.rotate'),
+      action: confirmed(`${subscriptionPath(entry)}/secrets`, {}, 'POST'),
+      onDone: (value) => rotated((value as { secret: WebhookSecretIssued } | undefined)?.secret.value),
+    });
   }
 
   const endSecret = (entry: WebhookSubscription, secretId: string) => send(`${subscriptionPath(entry)}/secrets/${encodeURIComponent(secretId)}`, undefined, 'DELETE');
@@ -606,24 +627,21 @@
             <Button small aria-label={ui.t('kit.webhooks.test_label', { name })} onclick={() => void test(row)}>{ui.t('kit.webhooks.test')}</Button>
             <Button small aria-label={ui.t('kit.webhooks.log_label', { name })} onclick={() => void openLog(row)}>{ui.t('kit.webhooks.log')}</Button>
             <Button small aria-label={ui.t('kit.webhooks.recover_label', { name })} onclick={() => openRecovery(row)}>{ui.t('kit.webhooks.recover')}</Button>
-            <ConfirmDialog
-              title={ui.t('kit.webhooks.rotate_title', { name })}
-              description={ui.t('kit.webhooks.rotate_text')}
-              confirmLabel={ui.t('kit.webhooks.rotate')}
-              confirmable={confirm}
-              client={client as unknown as CeremonyClient | undefined}
-              action={(call) => rotate(row, call)}
-              onDone={(value) => {
-                if (value === undefined) return void unknownOutcome();
-                showSecret(value as string, false);
-                void said(ui.t('kit.webhooks.rotated'));
-                void read();
-              }}
-            >
-              {#snippet trigger(props)}
-                <Button small {...props} aria-label={ui.t('kit.webhooks.rotate_label', { name })}>{ui.t('kit.webhooks.rotate')}</Button>
-              {/snippet}
-            </ConfirmDialog>
+            {#if confirm}
+              <Button small aria-haspopup="dialog" aria-label={ui.t('kit.webhooks.rotate_label', { name })} onclick={() => confirmRotation(row)}>{ui.t('kit.webhooks.rotate')}</Button>
+            {:else}
+              <ConfirmDialog
+                title={ui.t('kit.webhooks.rotate_title', { name })}
+                description={ui.t('kit.webhooks.rotate_text')}
+                confirmLabel={ui.t('kit.webhooks.rotate')}
+                action={() => rotate(row)}
+                onDone={(value) => rotated(value as string)}
+              >
+                {#snippet trigger(props)}
+                  <Button small {...props} aria-label={ui.t('kit.webhooks.rotate_label', { name })}>{ui.t('kit.webhooks.rotate')}</Button>
+                {/snippet}
+              </ConfirmDialog>
+            {/if}
             <ConfirmDialog
               title={ui.t('kit.webhooks.delete_title', { name })}
               description={ui.t('kit.webhooks.delete_text')}
@@ -717,7 +735,7 @@
 </Dialog>
 
 {#if confirmation}
-  <ConfirmDialog bind:open={confirmationOpen} title={confirmation.title} confirmLabel={confirmation.confirmLabel} confirmable client={client as unknown as CeremonyClient | undefined} action={confirmation.action} onDone={confirmation.onDone} />
+  <ConfirmDialog bind:open={confirmationOpen} title={confirmation.title} description={confirmation.description} confirmLabel={confirmation.confirmLabel} confirmable client={client as unknown as CeremonyClient | undefined} action={confirmation.action} onDone={confirmation.onDone} onError={staleCheck} />
 {/if}
 
 <Dialog bind:open={secretOpen} title={secret?.fresh ? ui.t('kit.webhooks.secret_title') : ui.t('kit.webhooks.secret_new_title')} description={ui.t('kit.webhooks.secret_text')} dismissible={false} closeButton={false} onclose={forgetSecret}>

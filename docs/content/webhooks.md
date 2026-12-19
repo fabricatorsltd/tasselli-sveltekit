@@ -273,8 +273,10 @@ With `confirm` the screen opens a confirmable `ConfirmDialog` for add and edit (
 new secret and for a recovery across an address change. The dialog shows the host's challenge, verifies it (with the
 provider's step-up dialog when the assurance asks for one) and sends the write again; the body and the scope are fixed
 when the person asks. A host that cannot challenge keeps the classic confirmation. When the screen cannot tell the
-outcome (`Bff.ActionAlreadyCompleted`, or `Bff.OneTimeResponseAlreadyDelivered`), it shows no secret, reads the list
-again and says so: a secret it did not receive is replaced by a rotation.
+outcome (`Bff.ActionAlreadyCompleted`, `Bff.OneTimeResponseAlreadyDelivered`, `Bff.OutcomeUnknown` or a lost answer),
+it shows no secret, reads the list again and says so: a secret it did not receive is replaced by a rotation. A stale
+version (`Webhooks.Conflict`) reads the list again, as without `confirm`. A `client` given to the screen must also serve
+the dialog (`state`, and `operation` for the verification), as the presentation client does.
 
 ## Known limits
 
