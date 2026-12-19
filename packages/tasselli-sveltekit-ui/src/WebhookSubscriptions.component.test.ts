@@ -168,6 +168,147 @@ describe('WebhookSubscriptions: a host that steps up its changes', () => {
   });
 });
 
+// A host that confirms its changes (`confirm`): the first send of each is answered with the host's challenge, the dialog
+// verifies it through the BFF and the screen sends the same write again.
+describe('WebhookSubscriptions: a host that confirms its changes', () => {
+  const verifyPath = '/action-confirmations/verify';
+  const challenged = (action: string, displayName: string) =>
+    Object.assign(new Error('Bff.ActionConfirmationRequired'), {
+      code: 'Bff.ActionConfirmationRequired',
+      status: 403,
+      source: 'bff',
+      challenge: { originalRequestId: 'r'.repeat(24), action, reason: 'required', resource: { kind: 'webhook', displayName }, count: 1, phrase: null, assurance: null, methods: [], attemptsLeft: 5, expiresAt: '2026-12-19T10:05:00.000Z' },
+    });
+
+  interface Sent extends Call {
+    confirmable: boolean;
+  }
+
+  // The BFF of a confirming host: every change is challenged until a verification, then answered with `then`.
+  function confirming(list: WebhookSubscription[], then: (call: Sent) => unknown, capable = true) {
+    const sent: Sent[] = [];
+    const verified: unknown[] = [];
+    let open = true;
+    const client = {
+      async get<T>(path: string) {
+        const found = ({ '/api/webhooks/subscriptions': { subscriptions: list }, '/api/webhooks/types': { types } } as Record<string, unknown>)[path.split('?')[0]!];
+        if (found === undefined) throw Object.assign(new Error(path), { code: 'Test.Unexpected', status: 404 });
+        return structuredClone(found) as T;
+      },
+      async state() {
+        return { status: 'authenticated', csrf: 'csrf-1', identity: { userId: guid(900), features: { actionConfirmation: capable } } };
+      },
+      async operation(path: string, body: unknown, options: { method?: string; confirmable?: boolean } = {}) {
+        if (path === verifyPath) {
+          verified.push(body);
+          open = false;
+          return { state: null };
+        }
+        const call = { path, body, method: options.method ?? 'POST', confirmable: options.confirmable === true };
+        sent.push(call);
+        if (capable && open) throw challenged(path.endsWith('/secrets') ? 'webhooks.rotate-secret' : 'webhooks.change', 'hooks.example');
+        open = true;
+        const answer = then(call);
+        if (answer && typeof answer === 'object' && 'code' in answer && 'status' in answer) throw answer;
+        return answer;
+      },
+    };
+    const result = render(WebhookHost, { props: { config: {}, webhooks: { client: client as unknown as WebhookClient, formatInstant, confirm: true } } });
+    return { ...result, sent, verified, user: userEvent.setup() };
+  }
+
+  const confirmIn = async (user: ReturnType<typeof userEvent.setup>, label: string) => {
+    const dialog = await screen.findByRole('alertdialog');
+    await within(dialog).findByText('Affects: ⁨hooks.example⁩');
+    await user.click(within(dialog).getByRole('button', { name: label }));
+  };
+
+  async function fillCreate(user: ReturnType<typeof userEvent.setup>) {
+    await screen.findByText('No endpoints yet.');
+    await user.click(screen.getByRole('button', { name: 'Add an endpoint' }));
+    const dialog = screen.getByRole('dialog', { name: 'Add an endpoint' });
+    await user.type(within(dialog).getByLabelText(/^Address/), 'https://hooks.example/in');
+    await user.click(within(dialog).getByRole('checkbox', { name: /Send every event/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Add' }));
+    return dialog;
+  }
+
+  it('adds an endpoint through the host\'s challenge, sends the same body again, and shows the secret once', async () => {
+    const { user, sent, verified } = confirming([], () => ({ subscription: subscription(9, { description: 'New' }), secret: { id: guid(300), value: secretValue } }));
+    await fillCreate(user);
+    await confirmIn(user, 'Add');
+    const shown = await screen.findByRole('dialog', { name: 'Your signing secret' });
+    expect(within(shown).getByText(secretValue)).toBeTruthy();
+    const body = { url: 'https://hooks.example/in', types: [], allTypes: true, description: null };
+    expect(sent).toEqual([
+      { path: '/webhooks/subscriptions', body, method: 'POST', confirmable: true },
+      { path: '/webhooks/subscriptions', body, method: 'POST', confirmable: true },
+    ]);
+    expect(verified).toEqual([{ originalRequestId: 'r'.repeat(24) }]);
+  });
+
+  it('edits, rotates and recovers across an address change through the challenge, each write sent twice the same', async () => {
+    const { user, sent } = confirming([subscription(1)], (call) =>
+      call.path.endsWith('/secrets') ? { secret: { id: guid(301), value: otherSecret } } : call.path.endsWith('/recover-across-url-change') ? { inserted: 1, reset: 0, skipped: 0, hasMore: false } : subscription(1, { description: 'Edited', version: 4 }),
+    );
+    await user.click(await screen.findByRole('button', { name: `Edit ${isolate('Billing 1')}` }));
+    const edit = screen.getByRole('dialog', { name: 'Edit the endpoint' });
+    await user.click(within(edit).getByRole('button', { name: 'Save' }));
+    await confirmIn(user, 'Save');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit the endpoint' })).toBeNull());
+
+    await user.click(screen.getByRole('button', { name: `Create a new signing secret for ${isolate('Edited')}` }));
+    await confirmIn(user, 'New secret');
+    const shown = await screen.findByRole('dialog', { name: 'Your new signing secret' });
+    expect(within(shown).getByText(otherSecret)).toBeTruthy();
+    await user.click(within(shown).getByRole('button', { name: 'I have copied it' }));
+
+    // The rotation read the list again: the host's list still names it Billing 1.
+    await user.click(await screen.findByRole('button', { name: `Recover missed events for ${isolate('Billing 1')}` }));
+    const recover = screen.getByRole('dialog', { name: `Recover missed events for ${isolate('Billing 1')}` });
+    await user.click(within(recover).getByRole('checkbox', { name: /Include events that failed/ }));
+    await user.click(within(recover).getByRole('button', { name: 'Recover' }));
+    await confirmIn(user, 'Recover');
+    expect(await within(recover).findByText(/1 queued/)).toBeTruthy();
+
+    expect(sent.map((call) => [call.method, call.path.split('/').at(-1), call.confirmable])).toEqual([
+      ['PATCH', guid(1), true],
+      ['PATCH', guid(1), true],
+      ['POST', 'secrets', true],
+      ['POST', 'secrets', true],
+      ['POST', 'recover-across-url-change', true],
+      ['POST', 'recover-across-url-change', true],
+    ]);
+    for (let index = 0; index < sent.length; index += 2) expect(sent[index + 1]!.body).toEqual(sent[index]!.body);
+  });
+
+  it('shows no secret when the outcome of a create cannot be told, and reads the list again', async () => {
+    const { user } = confirming([], () => refused('Bff.ActionAlreadyCompleted', 409));
+    await fillCreate(user);
+    await confirmIn(user, 'Add');
+    expect(await screen.findByText('The screen could not tell whether the change was made, so the list was read again. If you need the signing secret, make a new one.')).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Your signing secret' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Add an endpoint' })).toBeNull();
+  });
+
+  it('reads a repeat the BFF already answered once as an unknown outcome too', async () => {
+    const { user } = confirming([subscription(1)], () => refused('Bff.OneTimeResponseAlreadyDelivered', 409));
+    await user.click(await screen.findByRole('button', { name: `Create a new signing secret for ${isolate('Billing 1')}` }));
+    await confirmIn(user, 'New secret');
+    expect(await screen.findByText(/could not tell whether the change was made/)).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Your new signing secret' })).toBeNull();
+  });
+
+  it('keeps the classic confirmation when the host cannot challenge, and sends the write once without asking for the guard', async () => {
+    const { user, sent } = confirming([], () => ({ subscription: subscription(9), secret: { id: guid(300), value: secretValue } }), false);
+    await fillCreate(user);
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Add' }));
+    expect(await screen.findByRole('dialog', { name: 'Your signing secret' })).toBeTruthy();
+    expect(sent.map((call) => call.confirmable)).toEqual([false]);
+  });
+});
+
 describe('WebhookSubscriptions: the list', () => {
   it('lists the endpoints with their status, event count and no token of the address', async () => {
     mount([subscription(1), subscription(2, { state: 'disabled', disabledReason: 'failing', allTypes: true, types: [], description: null }), subscription(3, { failingSince: '2026-12-02T10:00:00Z', pausedUntil: '2026-12-02T12:00:00Z', types: ['a.b', 'c.d'] })]);

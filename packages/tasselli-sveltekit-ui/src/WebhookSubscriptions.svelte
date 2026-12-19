@@ -1,7 +1,8 @@
 <script lang="ts">
   import './theme.css';
   import { onMount, tick } from 'svelte';
-  import { runAction } from './confirm.js';
+  import { runAction, type ActionCall } from './confirm.js';
+  import type { CeremonyClient } from './ceremony.js';
   import { getUiContext } from './context.js';
   import { isolate } from './isolate.js';
   import {
@@ -30,8 +31,9 @@
   // redelivery, and the recovery of events an endpoint missed. Every write goes through the BFF's webhook routes; a
   // refused one is explained with the code the host answered. A host that steps up its Changes group (add, edit, a new
   // secret, recovery across an address change) gets the provider's step-up dialog, then the same write once more. The
-  // BFF holds no secret and the page keeps one only for as long as its dialog is open.
-  let { client, scope, typeLabel, formatInstant, headingLevel = 2, onChange, class: className }: WebhookSubscriptionsProps = $props();
+  // BFF holds no secret and the page keeps one only for as long as its dialog is open. With `confirm` the same changes go
+  // through a confirmable ConfirmDialog instead, which shows the host's challenge and sends the write again once verified.
+  let { client, scope, typeLabel, formatInstant, headingLevel = 2, onChange, confirm = false, class: className }: WebhookSubscriptionsProps = $props();
 
   const ui = getUiContext();
   const id = $props.id();
@@ -182,6 +184,46 @@
 
   const subscriptionPath = (entry: { id: string }) => `/webhooks/subscriptions/${encodeURIComponent(entry.id)}`;
 
+  // ---- confirmed changes (`confirm`) ------------------------------------------------------------------------------
+
+  interface Confirmation {
+    title: string;
+    confirmLabel: string;
+    action: (call?: ActionCall) => Promise<unknown>;
+    onDone: (value: unknown) => void | Promise<void>;
+  }
+  let confirmation = $state<Confirmation | undefined>();
+  let confirmationOpen = $state(false);
+
+  // The write of a confirmed change, its scope and body fixed when the person asked for it: the confirmable dialog sends
+  // this same request for the challenge and again after the verification. A change the BFF already answered once
+  // (`Bff.OneTimeResponseAlreadyDelivered`) comes back as no value, as one the host already completed does.
+  function confirmed(path: string, body: unknown, method: 'POST' | 'PATCH'): (call?: ActionCall) => Promise<unknown> {
+    const target = `${path}${webhookQuery(scope)}`;
+    const client = api;
+    return async (call) => {
+      if (!client) throw new TypeError('The webhook screen needs the BFF client.');
+      try {
+        return await client.operation(target, body, { method, ...(call?.confirmable ? { confirmable: true } : {}) });
+      } catch (error) {
+        if ((error as { code?: unknown } | undefined)?.code === 'Bff.OneTimeResponseAlreadyDelivered') return undefined;
+        throw error;
+      }
+    };
+  }
+
+  function confirmChange(next: Confirmation) {
+    confirmation = next;
+    confirmationOpen = true;
+  }
+
+  // A confirmed change with no answer: done before, or done and lost. Nothing of it is shown; the list is read again.
+  async function unknownOutcome() {
+    formOpen = false;
+    await read();
+    await said(ui.t('kit.webhooks.confirm_unknown'));
+  }
+
   function replace(updated: WebhookSubscription) {
     if (Array.isArray(list)) list = list.map((item) => (item.id === updated.id ? updated : item));
   }
@@ -225,6 +267,30 @@
     current.error = undefined;
     current.busy = true;
     const body = { url: current.url.trim(), types: current.all ? [] : current.selected, allTypes: current.all, description: current.description.trim() === '' ? null : current.description.trim() };
+    if (confirm) {
+      current.busy = false;
+      const create = current.mode === 'create';
+      confirmChange({
+        title: create ? ui.t('kit.webhooks.add_title') : ui.t('kit.webhooks.edit_title'),
+        confirmLabel: create ? ui.t('kit.webhooks.create') : ui.t('kit.webhooks.save'),
+        action: create ? confirmed('/webhooks/subscriptions', body, 'POST') : confirmed(subscriptionPath({ id: current.id! }), { ...body, version: current.version }, 'PATCH'),
+        onDone: async (value) => {
+          if (value === undefined) return unknownOutcome();
+          if (create) {
+            const answer = value as { subscription: WebhookSubscription; secret: WebhookSecretIssued };
+            list = Array.isArray(list) ? [...list, answer.subscription] : [answer.subscription];
+            formOpen = false;
+            showSecret(answer.secret.value, true);
+            await said(ui.t('kit.webhooks.created'));
+          } else {
+            replace(value as WebhookSubscription);
+            formOpen = false;
+            await said(ui.t('kit.webhooks.saved'));
+          }
+        },
+      });
+      return;
+    }
     try {
       if (current.mode === 'create') {
         const answer = (await change('/webhooks/subscriptions', body, 'POST')) as { subscription: WebhookSubscription; secret: WebhookSecretIssued };
@@ -295,9 +361,9 @@
     if ((error as { code?: unknown } | undefined)?.code === 'Webhooks.Conflict') void read();
   };
 
-  async function rotate(entry: WebhookSubscription) {
-    const answer = (await send(`${subscriptionPath(entry)}/secrets`, {}, 'POST')) as { secret: WebhookSecretIssued };
-    return answer.secret.value;
+  async function rotate(entry: WebhookSubscription, call?: ActionCall) {
+    const answer = (await (confirm ? confirmed(`${subscriptionPath(entry)}/secrets`, {}, 'POST')(call) : send(`${subscriptionPath(entry)}/secrets`, {}, 'POST'))) as { secret: WebhookSecretIssued } | undefined;
+    return answer?.secret.value;
   }
 
   const endSecret = (entry: WebhookSubscription, secretId: string) => send(`${subscriptionPath(entry)}/secrets/${encodeURIComponent(secretId)}`, undefined, 'DELETE');
@@ -436,6 +502,23 @@
     try {
       const since = new Date(Date.now() - period.milliseconds).toISOString();
       const path = `${subscriptionPath(recovered)}/${current.across ? 'recover-across-url-change' : 'recover'}`;
+      if (current.across && confirm) {
+        current.busy = false;
+        confirmChange({
+          title: ui.t('kit.webhooks.recover_title', { name: isolate(nameOf(recovered)) }),
+          confirmLabel: ui.t('kit.webhooks.recover_run'),
+          action: confirmed(path, { since }, 'POST'),
+          onDone: async (value) => {
+            if (value === undefined) {
+              recoveryOpen = false;
+              return unknownOutcome();
+            }
+            if (recovery === current) current.result = value as WebhookRecovery;
+            onChange?.();
+          },
+        });
+        return;
+      }
       current.result = (await (current.across ? change(path, { since }, 'POST') : send(path, { since }, 'POST'))) as WebhookRecovery;
       onChange?.();
     } catch (error) {
@@ -527,8 +610,11 @@
               title={ui.t('kit.webhooks.rotate_title', { name })}
               description={ui.t('kit.webhooks.rotate_text')}
               confirmLabel={ui.t('kit.webhooks.rotate')}
-              action={() => rotate(row)}
+              confirmable={confirm}
+              client={client as unknown as CeremonyClient | undefined}
+              action={(call) => rotate(row, call)}
               onDone={(value) => {
+                if (value === undefined) return void unknownOutcome();
                 showSecret(value as string, false);
                 void said(ui.t('kit.webhooks.rotated'));
                 void read();
@@ -629,6 +715,10 @@
     <Button type="submit" form="{id}-form" tone="primary" aria-disabled={form?.busy}>{form?.mode === 'edit' ? ui.t('kit.webhooks.save') : ui.t('kit.webhooks.create')}</Button>
   {/snippet}
 </Dialog>
+
+{#if confirmation}
+  <ConfirmDialog bind:open={confirmationOpen} title={confirmation.title} confirmLabel={confirmation.confirmLabel} confirmable client={client as unknown as CeremonyClient | undefined} action={confirmation.action} onDone={confirmation.onDone} />
+{/if}
 
 <Dialog bind:open={secretOpen} title={secret?.fresh ? ui.t('kit.webhooks.secret_title') : ui.t('kit.webhooks.secret_new_title')} description={ui.t('kit.webhooks.secret_text')} dismissible={false} closeButton={false} onclose={forgetSecret}>
   {#if secret}

@@ -510,6 +510,7 @@
   "kit.webhooks.rotate_title": "Create a new signing secret for {name}?",
   "kit.webhooks.rotate_text": "You will see the new secret once. The older secrets keep signing for a while, so the receiver can switch without missing a message.",
   "kit.webhooks.rotated": "New signing secret created.",
+  "kit.webhooks.confirm_unknown": "The screen could not tell whether the change was made, so the list was read again. If you need the signing secret, make a new one.",
   "kit.webhooks.secret_title": "Your signing secret",
   "kit.webhooks.secret_new_title": "Your new signing secret",
   "kit.webhooks.secret_text": "Copy it now. It is shown once and cannot be read again.",

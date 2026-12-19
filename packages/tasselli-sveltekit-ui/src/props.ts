@@ -606,5 +606,13 @@ export interface WebhookSubscriptionsProps {
   headingLevel?: 2 | 3 | 4 | 5;
   /** Called after a write succeeded: an endpoint added, edited, switched, deleted or recovered, a test, a secret made or ended. */
   onChange?: () => void;
+  /**
+   * The BFF confirms the changes (`createWebhooks({ confirm: true })`, Tasselli 0.37 action confirmation): adding and
+   * editing an endpoint, a new secret and a recovery across an address change go through a confirmable `ConfirmDialog`,
+   * which shows the host's challenge, verifies it and sends the same write again. A change whose outcome the screen cannot
+   * tell (already done, or an answer that went out and was lost) reads the list again and says so; a secret it did not
+   * receive is never shown, and a new one is made with a rotation. Default false.
+   */
+  confirm?: boolean;
   class?: string;
 }

@@ -510,6 +510,7 @@
   "kit.webhooks.rotate_title": "Creare un nuovo segreto di firma per {name}?",
   "kit.webhooks.rotate_text": "Vedrai il nuovo segreto una sola volta. I segreti precedenti continuano a firmare per un po', così chi riceve può passare al nuovo senza perdere messaggi.",
   "kit.webhooks.rotated": "Nuovo segreto di firma creato.",
+  "kit.webhooks.confirm_unknown": "Non è stato possibile capire se la modifica è stata applicata, quindi l'elenco è stato riletto. Se ti serve il segreto di firma, creane uno nuovo.",
   "kit.webhooks.secret_title": "Il tuo segreto di firma",
   "kit.webhooks.secret_new_title": "Il tuo nuovo segreto di firma",
   "kit.webhooks.secret_text": "Copialo adesso. Viene mostrato una sola volta e non si può rileggere.",

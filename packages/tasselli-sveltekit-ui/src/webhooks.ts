@@ -93,7 +93,8 @@ export interface WebhookRecovery {
  */
 export interface WebhookClient {
   get<T>(path: string, init?: { signal?: AbortSignal }): Promise<T>;
-  operation(path: string, body?: unknown, options?: { method?: 'POST' | 'PATCH' | 'DELETE' }): Promise<unknown>;
+  /** `confirmable` asks the BFF for the first send of a confirmed change (`confirm`). */
+  operation(path: string, body?: unknown, options?: { method?: 'POST' | 'PATCH' | 'DELETE'; confirmable?: boolean }): Promise<unknown>;
 }
 
 /** The query of a request for a scope: `?scope=` when one is given, else none, and the product's callback picks. */
