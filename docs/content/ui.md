@@ -152,6 +152,7 @@ on its fill reach 4.5:1, and control borders and the focus ring reach 3:1, in li
 | `--kit-color-danger` | `#b91c1c` | `#fca5a5` | Destructive button |
 | `--kit-color-danger-contrast` | `#ffffff` | `#2a0a0a` | Text on the destructive button |
 | `--kit-color-focus` | `#1d4ed8` | `#93c5fd` | Focus ring |
+| `--kit-color-option-active` | `#e0e7ff` | `#1e3a8a` | The highlighted option of the command palette |
 | `--kit-color-backdrop` | `rgb(0 0 0 / 0.5)` | `rgb(0 0 0 / 0.7)` | Behind a modal dialog |
 | `--kit-color-info` | `#1e40af` | `#bfdbfe` | Info notice text and border |
 | `--kit-color-info-surface` | `#eff6ff` | `#172554` | Info notice background |
@@ -184,6 +185,8 @@ on its fill reach 4.5:1, and control borders and the focus ring reach 3:1, in li
 | `--kit-easing` | `ease-out` | same | Timing function |
 | `--kit-dialog-width` | `32rem` | same | Dialog width, capped to the viewport |
 | `--kit-toast-width` | `24rem` | same | Toast width, capped to the viewport |
+| `--kit-palette-width` | `40rem` | same | Command palette width, capped to the viewport |
+| `--kit-palette-max-height` | `24rem` | same | Height of the palette's list before it scrolls |
 | `--kit-z-toast` | `1000` | same | Stacking order of the toast region |
 
 More contrast (`prefers-contrast: more` or `data-contrast="high"`): muted text takes the text color, decorative
@@ -224,6 +227,7 @@ component adds the wiring around it.
 | `closeButton` | the value of `dismissible` | The close button in the header. |
 | `initialFocus` | first control of the body, then of the footer, then the dialog | A selector, an element or a function answering the element that takes focus. Focus the least destructive control first. |
 | `returnFocus` | none | Where focus goes when the element focused before opening is gone (a row that was deleted). |
+| `oncancel(event)` | none | Runs with the native `cancel` event (Escape) before the dialog handles it; `preventDefault()` keeps the dialog open. Chromium may close on Escape anyway when the page had no user activation, so also handle the key on `keydown`, as [the palette](search-ui.md) does. |
 | `onclose(reason)` | none | After closing: `escape`, `backdrop`, `close-button`, `method` (the prop or `close()`), or `native`. |
 | `class` | none | On the `<dialog>` root. |
 
@@ -493,7 +497,7 @@ Types are exported from each component's module:
 
 | Subpath | Runtime | Surface |
 | --- | --- | --- |
-| `/UiProvider.svelte`, `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/LinkPassword.svelte`, `/NotificationBell.svelte`, `/NotificationInbox.svelte`, `/NotificationPreferences.svelte`, `/WebhookSubscriptions.svelte` | Workers-safe (render on the server, behave in the browser) | the components |
+| `/UiProvider.svelte`, `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/LinkPassword.svelte`, `/NotificationBell.svelte`, `/NotificationInbox.svelte`, `/NotificationPreferences.svelte`, `/WebhookSubscriptions.svelte`, `/CommandPalette.svelte` | Workers-safe (render on the server, behave in the browser) | the components |
 | `/context` | Workers-safe | `setUiContext`, `getUiContext`, `isStepUpRequired`, `stepUpRequiredCode`, `kitErrorMessage`, and the `UiConfig`, `IconResolver`, `ErrorMessage`, `StepUpHandler` types |
 | `/messages` | Workers-safe | `kitMessages`, `kitMessageKeys`, `createTranslate`, `lookupMessage`, `formatMessage` |
 | `/messages/en.json` | file | the English `kit` catalog |
@@ -509,6 +513,7 @@ Types are exported from each component's module:
 | `/preferences` | Workers-safe | `AccessibilityEditor`: the account, device and conflict logic behind `AccessibilityPanel` |
 | `/notifications` | Workers-safe | `createNotificationFeed`, `signalrLive`, `eventSourceLive`, `checkedNotificationLink`, `notificationErrorKey`, `backoff`, the item, page, preference and client types; see [show the notification inbox](notifications-ui.md) |
 | `/webhooks` | Workers-safe | `webhookQuery`, `webhookRecoveryPeriods`, the subscription, delivery, attempt, recovery and client types; see [let tenants manage their outbound webhooks](webhooks.md) |
+| `/shortcuts` | Workers-safe | `createShortcuts`, `defaultOpenKeys`, `describeKeys`, `ariaKeys`, `parseKeys`, `isCharacterShortcut`, `isMacPlatform`, `sequenceGapMs`, `paletteDialogClass`; see [the command palette](search-ui.md) |
 | `/theme.css` | file | the default theme |
 
 ## Passkey ceremonies

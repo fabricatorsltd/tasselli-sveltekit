@@ -35,7 +35,7 @@ export const transport = createTransport({
 | `timeoutMs` | 30000 | After it, 503 `Bff.BackendUnavailable` |
 | `observe(observation)` | none | Called once per call with its route name, method, status, outcome, duration and trace ids; see [observe backend calls](observability.md) |
 
-A route matcher is `{ method, path, name?, query?, idempotent?, confirmable?, bodyless?, redirect?, conditional?, errorUserId?, timeoutMs? }`.
+A route matcher is `{ method, path, name?, query?, idempotent?, confirmable?, bodyless?, redirect?, conditional?, errorUserId?, timeoutMs?, abortWithRequest? }`.
 `name` labels the route in `observe` reports: 1 to 64 characters of `a-z`, `0-9`, `.`, `_` and `-`, starting with a
 letter, or, when `observe` is set, `createTransport` throws. `path` and `query` must be anchored (`^...$`),
 or `createTransport` throws. Without `query`, a request with a query string is rejected. Methods are `GET`, `POST`,
@@ -47,6 +47,11 @@ import:
 ```ts
 { method: 'POST', path: /^\/directory\/import$/, timeoutMs: 5 * 60_000 },
 ```
+
+<a id="route-options"></a>From 0.8.0, `abortWithRequest: true` aborts the upstream fetch when the browser abandons its request
+(`event.request.signal`), as well as on the timeout, so the backend sees its request aborted and stops the work; `searchRoutes`
+sets it on the search route. The call's observation reports such an abort as `aborted`, never as `timeout`. It does
+something only on a runtime that aborts `request.signal` when the client disconnects ([runtimes](runtimes.md#request-signal)).
 
 The runtime and any proxy in front keep their own limits: Node's `fetch` gives up after five minutes without an
 answer. The backend may finish a write after the BFF answered 503, so make a slow write safe to repeat.

@@ -93,6 +93,29 @@ test('a new search aborts the request in flight, and cancel aborts it too', asyn
   assert.strictEqual(calls.length, 2, 'a cancelled search that waited for its debounce is never sent');
 });
 
+test('the signal of a search ends it, unless a newer search replaced it', async () => {
+  const { client, calls } = fakeClient([hang, found()]);
+  const search = createSearchClient(client);
+  const closed = new AbortController();
+  const first = search.search('inv', { signal: closed.signal });
+  await vi.advanceTimersByTimeAsync(120);
+  closed.abort();
+  assert.strictEqual(calls[0]!.signal!.aborted, true);
+  assert.strictEqual(await first, undefined);
+  const early = new AbortController();
+  const waiting = search.search('invo', { signal: early.signal });
+  early.abort();
+  assert.strictEqual(await waiting, undefined);
+  assert.strictEqual(await search.search('invo', { signal: early.signal }), undefined, 'an aborted signal sends nothing');
+  const older = new AbortController();
+  const stale = search.search('invoi', { signal: older.signal });
+  const newer = search.search('invoic');
+  older.abort();
+  await vi.advanceTimersByTimeAsync(120);
+  assert.strictEqual(await stale, undefined);
+  assert.strictEqual((await newer)?.results.length, 1, 'the abort of the older signal left the newer search alone');
+});
+
 test('a text below the minimum is not sent and ends the search before it', async () => {
   const { client, calls } = fakeClient();
   const search = createSearchClient(client, { minimumLength: 3 });

@@ -64,6 +64,8 @@ export interface SearchClientOptions {
 export interface SearchOptions {
   /** The most results to ask for; the host's own cap applies. */
   limit?: number;
+  /** Ends this search when it aborts, as `cancel` does if no newer search has replaced it. */
+  signal?: AbortSignal;
 }
 
 export interface UsageReadOptions {
@@ -179,6 +181,8 @@ export function createSearchClient(client: SearchHttp, options: SearchClientOpti
   let timer: ReturnType<typeof setTimeout> | undefined;
   let waiting: ((value: undefined) => void) | undefined;
   let controller: AbortController | undefined;
+  // Counts the searches, so an abort of an older one's signal never cancels a newer one.
+  let ticket = 0;
 
   function cancel() {
     if (timer !== undefined) clearTimeout(timer);
@@ -214,6 +218,10 @@ export function createSearchClient(client: SearchHttp, options: SearchClientOpti
       const normalized = typeof text === 'string' ? text.replace(/\s+/gu, ' ').trim() : '';
       if (unavailable.search || normalized.length < minimum || normalized.length > maximum) return Promise.resolve(undefined);
       const limit = searchOptions?.limit === undefined ? undefined : integer('limit', searchOptions.limit, 1, 1, 200);
+      const signal = searchOptions?.signal;
+      if (signal?.aborted) return Promise.resolve(undefined);
+      const mine = ++ticket;
+      signal?.addEventListener('abort', () => ticket === mine && cancel(), { once: true });
       return new Promise<SearchAnswer | undefined>((resolve, reject) => {
         waiting = resolve;
         timer = setTimeout(() => {

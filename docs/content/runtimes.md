@@ -9,7 +9,8 @@ never call the global `fetch` and read configuration per request. Each `package.
 | `@tasselli/sveltekit-presentation/time`, `/locale`, `/presentation`, `/accessibility`, `/prefs`, `/client`, `/scope` | Workers-safe |
 | `@tasselli/sveltekit-presentation/realtime-client` | Workers-safe; runs in the browser with the product's `@microsoft/signalr` |
 | `@tasselli/sveltekit-presentation/presence-client` | Workers-safe; runs in the browser |
-| `@tasselli/sveltekit-bff` (root, `createBff`), `/config`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing`, `/realtime`, `/notifications`, `/presence`, `/webhooks` | Workers-safe (`/realtime` relays on Workers; on Node it needs `/node-server`) |
+| `@tasselli/sveltekit-presentation/search-client` | Workers-safe; runs in the browser |
+| `@tasselli/sveltekit-bff` (root, `createBff`), `/config`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing`, `/realtime`, `/notifications`, `/presence`, `/webhooks`, `/search` | Workers-safe (`/realtime` relays on Workers; on Node it needs `/node-server`) |
 | `@tasselli/sveltekit-seo/policy`, `/head`, `/schema`, `/sitemap`, `/robots`, `/llms`, `/vitals`, `/Seo.svelte` | Workers-safe (`/vitals` runs in the browser) |
 | `@tasselli/sveltekit-bff/config/node` | Node only (`process.env`) |
 | `@tasselli/sveltekit-bff/context/file-store` | Node only (sealed files) |
@@ -72,11 +73,24 @@ the oldest release the [contract test](testing.md#the-kits-contract-test) passes
 | actionConfirmation | `>=0.34.0 <0.37.0` | `AddTasselliActionConfirmation` and `POST /action-confirmations/verify` |
 | rememberedFactor | `>=0.34.0 <0.37.0` | The remembered second factor of the conditional access policy |
 | presence | `>=0.35.0 <0.37.0` | `MapTasselliPresence` and `MapTasselliPresenceHub`, for `/presence` ([presence](presence.md)); a host before 0.35.0 answers 404 and the browser helper stops |
+| search | `>=0.37.0 <0.38.0` | `MapTasselliSearch`, for `/search` ([search](search.md)); a host before 0.37.0 answers 404 and the search client stops |
+| usage | `>=0.37.0 <0.38.0` | `MapTasselliUsage`, for `/usage`; a host before 0.37.0 answers 404 and the recorder stops |
 | accountChange | `>=0.36.0 <0.37.0` | `AccountChange.Mode = FreshFactor`: the `accountChange` member of the state, the `purpose` of a step-up or reauthentication, the codes `Authentication.AccountChangeProofRequired` and `Authentication.RecentFactorCooldown` ([fresh factor for account changes](ceremonies.md#fresh-factor-for-account-changes)); a host in `Session` mode, or older, writes none of them and the Kit sends no purpose |
 | webhooks | `>=0.37.0 <0.38.0` | `MapTasselliWebhooks` for `/webhooks` ([webhooks](webhooks.md)); a host before 0.37.0 answers 404 |
 
 Releases before 0.29.0 use the old header and cookie names, which the Kit no longer speaks. The `/testing` fixtures
 describe the Tasselli 0.29.0 wire, which 0.30 keeps.
+
+### Request signal
+
+A search aborted by the browser reaches the host only on a runtime that aborts `request.signal` when the client disconnects
+(`abortWithRequest`, see [search](search.md#cancellation)). On Cloudflare Workers `request.signal` aborts on a disconnect
+with the compatibility flag `enable_request_signal`, which the Cloudflare compatibility flags page lists as the default for
+compatibility dates from 2026-11-17 on; an older date opts in with the flag. Read from that page, not run on a Worker:
+UNVERIFIED in the Kit's own Workers tests. Without the signal the search is not cancelled early and ends at the host's
+`Deadline`. On Node, SvelteKit's `getRequest` (`@sveltejs/kit/node`, 3.2.0) aborts the request signal when the response closes before it ended, which is
+a client disconnect (read in its source, not run against a disconnect); the Kit's own Node server (`/node-server`) builds no
+browser request, so it is not involved.
 
 ### The context store on Workers
 

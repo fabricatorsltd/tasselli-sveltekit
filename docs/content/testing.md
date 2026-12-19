@@ -273,6 +273,15 @@ helper with two people over real timers. A local feed without `Tasselli.Presence
 the run. The stream on Workers is not part of the presence cases: it shares the notification stream's code, which
 `contract/stream-worker.mjs` runs.
 
+From 0.37 the host also registers search and usage memory (`AddTasselliSearch`, `AddTasselliUsage` over the memory store,
+`MapTasselliSearch` and `MapTasselliUsage`; `contract/tasselli-host/Search.cs`, compiled only then) with four providers: one
+that answers a query naming an order, one that outlasts its own timeout (the answer says `incomplete`), one that waits until
+Tasselli cancels it and counts the cancellation, and one the authorizer refuses. `contract/search.contract.test.ts` runs
+`createSearch`, `createSearchClient` and `createUsageRecorder` against it: the rebuilt answer, `incomplete`, the BFF's and the
+host's refusals, a browser abort that reaches the provider as a cancellation, the recorder's batch, the frequent and recent
+lists (an item the resolver leaves out or forgets), forgetting, and the opt-out; against a host before 0.37 the routes answer
+404 and both helpers stop. A local feed without `Tasselli.Search.AspNetCore` at the tested version fails the run.
+
 From 0.33 (`TASSELLI_VERSION=0.33.0`) the script builds the host with `TasselliProviderReauthentication=true`, which
 registers `AddTasselliIdentityOidcReauthentication` for the stub provider (`contract/tasselli-host/ProviderReauthentication.cs`,
 compiled only then) beside the product's own reauthentication stand-in, and links a provider-only person (no password)

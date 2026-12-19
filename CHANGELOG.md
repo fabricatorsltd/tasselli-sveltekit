@@ -3,11 +3,16 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
-## Unreleased
+## 0.8.0 (unreleased)
 
 The Kit for Tasselli .NET 0.37.0's outbound webhooks (RFC 0013): a tenant's endpoints, their signing secrets and their
 delivery log through the BFF, and a screen to manage them. A product that does not import the new modules sees the same
 requests as before.
+
+The Kit for Tasselli .NET 0.37's search and usage memory (RFC 0007): the command palette's search through the BFF, the
+person's frequent and recent items, a client that debounces and cancels, a recorder that batches uses, the palette and
+the keyboard shortcuts that open it. A host without the routes answers 404 and the helpers stop; a product that imports
+none of the new modules sees no change.
 
 ### @tasselli/sveltekit-bff
 
@@ -33,6 +38,19 @@ requests as before.
   `createWebhooks` throws `TypeError` for `confirm` with `stepUp`, without `actionConfirmation()` in the table, and when
   the first matching routes are not `confirmable`; `webhookRoutes` now marks the four as `confirmable`, which sends
   nothing more without `confirm`.
+- New `/search`: `createSearch(bff, options)` with the handlers `search`, `events`, `frequent`, `recent`, `forget` and
+  `settings`, and `searchRoutes()` and `usageRoutes()` for `createBff({ routes })`. Input is checked before any backend
+  call, results are rebuilt from checked fields (a link that is not a relative path drops its result), `Search.*`,
+  `Usage.*` and `Impersonation.ActorRefused` pass through. `fabricators.tasselli` adds `search` and `usage`, `>=0.37.0 <0.38.0`.
+- A route matcher takes `abortWithRequest`: the upstream fetch aborts with the browser's request, and the observation says
+  `aborted`, not `timeout`. `searchRoutes` sets it, with a `timeoutMs` of 3000; the events route has 5000.
+- `requestEvent` of `/testing` takes `signal`.
+
+### @tasselli/sveltekit-presentation
+
+- New `/search-client`: `createSearchClient` (debounce 120 ms, abort of the stale request, checked results, the usage lists,
+  forget and the setting) and `createUsageRecorder` (batches of at most 16 events, a queue of 64, a flush every 10 seconds
+  and when hidden, one retry after 2 to 10 seconds, a `keepalive` send on `pagehide`).
 
 ### @tasselli/sveltekit-ui
 
@@ -49,6 +67,10 @@ requests as before.
   `WebhookClient.operation` takes `confirmable`.
 - 152 new `kit.webhooks.*` catalog keys, with their Italian translation, and the `Webhooks.*` codes in the provider's error
   messages (`kit.webhooks.error_*`).
+- New `CommandPalette` (combobox and listbox in `Dialog`) and `/shortcuts` (`createShortcuts`, Ctrl+K or Cmd+K, sequences,
+  character shortcuts off by default). `Dialog` takes `oncancel(event)`.
+- New properties `--kit-palette-width`, `--kit-palette-max-height` and `--kit-color-option-active`; new keys
+  `kit.palette.*`, in English and Italian.
 
 ### Tests and documentation
 
@@ -56,6 +78,8 @@ requests as before.
   `contract/webhooks.contract.test.ts` against it, also against the routes mapped again under `/webhooks-stepped` with a
   step-up on `Changes`, and, with action confirmation, under `/webhooks-confirmed` with RFC 0001 confirmation on each
   change route. [Let tenants manage their outbound webhooks](docs/content/webhooks.md).
+- [Search and usage memory](docs/content/search.md), [the command palette](docs/content/search-ui.md) and the
+  `request.signal` note in [runtimes](docs/content/runtimes.md#request-signal).
 
 ## 0.7.0 (2026-12-19)
 
