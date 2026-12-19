@@ -391,6 +391,34 @@ test('a confirmable operation asks for the guard, and the request id lives throu
   assert.notStrictEqual(last.get('x-app-request-id'), headers[1]!.get('x-app-request-id'));
 });
 
+test('an ephemeral call keeps no request id: forty aborted searches leave a challenged write its id', async () => {
+  for (const ephemeral of [true, false]) {
+    let searching: AbortController | undefined;
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const fetch = (async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      if (url === '/api/state') return Response.json({ status: 'anonymous', csrf: 'tok' });
+      if (url === '/api/search') {
+        searching!.abort();
+        throw new DOMException('aborted', 'AbortError');
+      }
+      return calls.filter((call) => call.url === '/api/projects/delete').length === 1 ? Response.json(challengeBody(), { status: 403 }) : Response.json({ state: null, value: { done: true } });
+    }) as unknown as typeof globalThis.fetch;
+    const client = createClient({ fetch });
+    await rejected(client.operation('/projects/delete', { id: 'p1' }, { method: 'DELETE', confirmable: true }));
+    for (let index = 0; index < 40; index++) {
+      searching = new AbortController();
+      const outcome = await client.operation('/search', { query: `order ${index}` }, { signal: searching.signal, ephemeral }).then(() => 'answered', operationOutcome);
+      assert.strictEqual(outcome, 'aborted');
+    }
+    await client.operation('/projects/delete', { id: 'p1' }, { method: 'DELETE', confirmable: true });
+    const ids = (url: string) => calls.filter((call) => call.url === url).map((call) => new Headers(call.init.headers).get('x-app-request-id'));
+    const [challenged, resumed] = ids('/api/projects/delete');
+    assert.strictEqual(challenged === resumed, ephemeral, ephemeral ? 'the resume carries the held id' : 'without it the searches push the held id out');
+    assert.strictEqual(new Set(ids('/api/search')).size, 40, 'every search sends an id of its own');
+  }
+});
+
 test('the request id of a challenged write lives until the challenge expires, past the usual five minutes', async () => {
   // Date.now is swapped by hand: the workers shim has no vi.
   const realNow = Date.now;

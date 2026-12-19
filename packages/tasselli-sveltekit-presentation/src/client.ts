@@ -284,6 +284,11 @@ export interface OperationOptions {
    * same call repeated after the verification is the resume.
    */
   confirmable?: boolean;
+  /**
+   * The call only reads, though it is a POST (a search): it is sent with a new request id each time and keeps none, so an
+   * abort or a failure holds no receipt, and many such calls never push a held write's request id out of the client.
+   */
+  ephemeral?: boolean;
 }
 
 /** The answer of a BFF operation: the state after it (null after a ceremony start) and the value for the browser. */
@@ -469,15 +474,21 @@ export function createClient(options: ClientOptions = {}): Client {
     const key = `${method} ${apiBase}${path}:${await sha256(serialized)}`;
     const now = Date.now();
     for (const [entry, value] of pending) if (value.expiresAt <= now) pending.delete(entry);
-    const held = pending.get(key) ?? { id: crypto.randomUUID().replaceAll('-', ''), expiresAt: now + lifetime };
-    pending.set(key, held);
-    if (pending.size > 32) pending.delete(pending.keys().next().value!);
+    const fresh = { id: crypto.randomUUID().replaceAll('-', ''), expiresAt: now + lifetime };
+    const held = request.ephemeral ? fresh : (pending.get(key) ?? fresh);
+    const release = () => {
+      if (!request.ephemeral) pending.delete(key);
+    };
+    if (!request.ephemeral) {
+      pending.set(key, held);
+      if (pending.size > 32) pending.delete(pending.keys().next().value!);
+    }
     for (let attempt = 0; ; attempt++) {
       const token = csrf ?? (await state()).csrf;
       // Checked before every send: a state read on the way (a CSRF recovery) may have found another person, and the
       // call must never run under them.
       if (epoch !== started) {
-        pending.delete(key);
+        release();
         throw new AppRequestError('Bff.StaleResponse', 'bff', 0);
       }
       let response: Response;
@@ -497,7 +508,7 @@ export function createClient(options: ClientOptions = {}): Client {
       }
       if (epoch !== started) {
         // Another call saw a different person meanwhile: this answer belongs to the previous one.
-        pending.delete(key);
+        release();
         throw new AppRequestError('Bff.StaleResponse', 'bff', response.status);
       }
       if (!response.ok) {
@@ -510,7 +521,7 @@ export function createClient(options: ClientOptions = {}): Client {
         // A 5xx keeps the id: the BFF holds an unknown receipt and answers the retry from it (a login step runs again
         // with its held step id; any other write answers OutcomeUnknown once). A 4xx, OutcomeUnknown included, ends it,
         // except a challenge: the BFF holds the write under this id, and the same call after the verification is its resume.
-        if (response.status < 500 && error.code !== 'Bff.ActionConfirmationRequired') pending.delete(key);
+        if (response.status < 500 && error.code !== 'Bff.ActionConfirmationRequired') release();
         // The held write waits for the person for as long as the challenge lives, which may outlast the request id's own
         // lifetime: a verification completed after it still resumes this write instead of starting a new challenge.
         if (error.code === 'Bff.ActionConfirmationRequired' && error.challenge) {
@@ -525,7 +536,7 @@ export function createClient(options: ClientOptions = {}): Client {
       } catch {
         throw new AppRequestError('Bff.ResponseInterrupted', 'bff', response.status, { outcomeUnknown: true });
       }
-      pending.delete(key);
+      release();
       if (answer?.state && typeof answer.state.csrf === 'string') csrf = answer.state.csrf;
       observe(answer?.state);
       return answer;

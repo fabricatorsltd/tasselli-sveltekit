@@ -23,6 +23,7 @@ interface Call {
   path: string;
   body: unknown;
   signal?: AbortSignal;
+  ephemeral?: boolean;
   at: number;
 }
 
@@ -32,6 +33,8 @@ function fakeClient(operations: Step[] = [found()], reads: Step[] = [list()]) {
   const calls: Call[] = [];
   const gets: Array<{ path: string; at: number }> = [];
   const kept: Array<{ path: string; body: unknown }> = [];
+  // The person the client last saw; a test changes it to model a sign-out and another sign-in.
+  const person = { id: 'person-a' as string | null };
   const answer = async (steps: Step[], signal?: AbortSignal) => {
     const next = steps.length > 1 ? steps.shift() : steps[0];
     const value = typeof next === 'function' ? await (next as (signal?: AbortSignal) => unknown)(signal) : next;
@@ -40,7 +43,7 @@ function fakeClient(operations: Step[] = [found()], reads: Step[] = [list()]) {
   };
   const client: SearchHttp = {
     async operation(path, body, options) {
-      calls.push({ path, body, signal: options?.signal, at: Date.now() });
+      calls.push({ path, body, signal: options?.signal, ephemeral: options?.ephemeral, at: Date.now() });
       return answer(operations, options?.signal);
     },
     async get<T>(path: string, init?: { signal?: AbortSignal }) {
@@ -51,8 +54,9 @@ function fakeClient(operations: Step[] = [found()], reads: Step[] = [list()]) {
       kept.push({ path, body });
       return true;
     },
+    owner: () => person.id,
   };
-  return { client, calls, gets, kept };
+  return { client, calls, gets, kept, person };
 }
 
 const aborted = () => new DOMException('The operation was cancelled.', 'AbortError');
@@ -68,7 +72,7 @@ test('a search waits 120 ms after the last keystroke, sends the normalized text 
   await vi.advanceTimersByTimeAsync(119);
   assert.strictEqual(calls.length, 0, 'the second keystroke restarted the wait');
   await vi.advanceTimersByTimeAsync(1);
-  assert.deepEqual(calls.map(({ path, body }) => ({ path, body })), [{ path: '/search', body: { query: 'inv 14' } }]);
+  assert.deepEqual(calls.map(({ path, body, ephemeral }) => ({ path, body, ephemeral })), [{ path: '/search', body: { query: 'inv 14' }, ephemeral: true }]);
   assert.strictEqual(await first, undefined, 'the older call is released without an answer');
   assert.deepEqual(await second, { results: [hit()], incomplete: [], truncated: false });
 });
@@ -431,6 +435,105 @@ test('a batch waiting for its retry goes out with keepalive on pagehide', async 
   assert.strictEqual(calls.length, 1);
 });
 
+test('two flushes that start together send one batch at a time, in order', async () => {
+  let answerFirst: (value: unknown) => void = () => undefined;
+  const { usage, calls } = recorder([() => new Promise((resolve) => (answerFirst = resolve)), undefined], undefined, { maxBatch: 1 });
+  usage.record('page', 'orders.list');
+  usage.record('page', 'orders.new');
+  await vi.advanceTimersByTimeAsync(0);
+  assert.deepEqual(events(calls), [['page:orders.list']], 'the second batch waits for the first');
+  answerFirst(undefined);
+  await vi.advanceTimersByTimeAsync(0);
+  assert.deepEqual(events(calls), [['page:orders.list'], ['page:orders.new']]);
+});
+
+test('a batch the client answers as stale is dropped with everything held and never retried', async () => {
+  let answerFirst: (value: unknown) => void = () => undefined;
+  const { usage, calls, kept, window } = recorder([() => new Promise((resolve) => (answerFirst = resolve)), undefined]);
+  usage.record('page', 'orders.list');
+  await vi.advanceTimersByTimeAsync(10_000);
+  // Queued while the first batch is out, then the client says the person changed under that call.
+  usage.record('page', 'orders.new');
+  answerFirst(new AppRequestError('Bff.StaleResponse', 'bff', 0));
+  await vi.advanceTimersByTimeAsync(0);
+  assert.deepEqual(events(calls), [['page:orders.list']]);
+  await vi.advanceTimersByTimeAsync(60_000);
+  window.hide();
+  assert.strictEqual(calls.length, 1, 'no retry, and the other event was dropped');
+  assert.strictEqual(kept.length, 0, 'nothing held goes out with keepalive');
+});
+
+test('another person signed in: what was held for the first is dropped before any batch, retry or keepalive', async () => {
+  // Queued, then the person changes before the flush.
+  const queued = recorder();
+  queued.usage.record('page', 'orders.list');
+  queued.person.id = 'person-b';
+  await vi.advanceTimersByTimeAsync(10_000);
+  queued.window.hide();
+  assert.deepEqual([queued.calls.length, queued.kept.length], [0, 0]);
+  queued.usage.record('page', 'invoices.list');
+  await vi.advanceTimersByTimeAsync(10_000);
+  assert.deepEqual(events(queued.calls), [['page:invoices.list']], 'the new person records their own');
+  assert.strictEqual(queued.gets.length, 2, 'the setting is read again for the new person');
+
+  // Waiting for a retry, then signed out.
+  const retrying = recorder([failure(503), undefined]);
+  retrying.usage.record('page', 'orders.list');
+  await vi.advanceTimersByTimeAsync(10_000);
+  retrying.person.id = null;
+  await vi.advanceTimersByTimeAsync(60_000);
+  retrying.window.hide();
+  assert.deepEqual([retrying.calls.length, retrying.kept.length], [1, 0]);
+
+  // Recorded for one person, the page leaves under another.
+  const leaving = recorder();
+  leaving.usage.record('page', 'orders.list');
+  leaving.person.id = 'person-b';
+  leaving.window.hide();
+  assert.strictEqual(leaving.kept.length, 0);
+
+  // Events recorded while nobody is signed in, after a sign-out, never go out under the next person.
+  const between = recorder();
+  between.usage.record('page', 'orders.list');
+  between.person.id = null;
+  between.usage.record('page', 'x');
+  between.person.id = 'person-b';
+  await vi.advanceTimersByTimeAsync(10_000);
+  between.window.hide();
+  assert.deepEqual([between.calls.length, between.kept.length], [0, 0]);
+  between.usage.record('page', 'y');
+  await vi.advanceTimersByTimeAsync(10_000);
+  assert.deepEqual(events(between.calls), [['page:y']]);
+
+  // An event recorded before any state named a person goes to the first person named.
+  const early = recorder();
+  early.person.id = null;
+  early.usage.record('page', 'orders.list');
+  early.person.id = 'person-a';
+  await vi.advanceTimersByTimeAsync(10_000);
+  assert.deepEqual(events(early.calls), [['page:orders.list']]);
+});
+
+test('an opt-out read for one person does not hold the next, and a late answer about the first decides nothing', async () => {
+  const optedOut = recorder(undefined, [{ enabled: false }, { enabled: true }]);
+  optedOut.usage.record('page', 'orders.list');
+  await vi.advanceTimersByTimeAsync(10_000);
+  assert.strictEqual(optedOut.calls.length, 0);
+  optedOut.person.id = 'person-b';
+  optedOut.usage.record('page', 'invoices.list');
+  await vi.advanceTimersByTimeAsync(10_000);
+  assert.deepEqual(events(optedOut.calls), [['page:invoices.list']]);
+
+  let answerFirst: (value: unknown) => void = () => undefined;
+  const late = recorder(undefined, [() => new Promise((resolve) => (answerFirst = resolve)), { enabled: true }]);
+  late.usage.record('page', 'orders.list');
+  late.person.id = 'person-b';
+  late.usage.record('page', 'invoices.list');
+  answerFirst({ enabled: false });
+  await vi.advanceTimersByTimeAsync(10_000);
+  assert.deepEqual(events(late.calls), [['page:invoices.list']], 'the first person\'s opt-out did not turn the second off');
+});
+
 test('stop sends what is queued, removes its listeners and ends its timers', async () => {
   const { usage, kept, document, window, calls } = recorder();
   usage.record('page', 'orders.list');
@@ -447,4 +550,5 @@ test('the recorder checks its options', () => {
   const { client } = fakeClient();
   for (const bad of [{ maxBatch: 0 }, { maxBatch: 33 }, { flushInterval: 999 }, { flushInterval: 60_001 }]) assert.throws(() => createUsageRecorder(client, bad), TypeError);
   assert.throws(() => createUsageRecorder({} as never), TypeError);
+  assert.throws(() => createUsageRecorder({ ...client, owner: undefined } as never), TypeError, undefined, 'it needs the owner of the client');
 });

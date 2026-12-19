@@ -45,9 +45,11 @@ export interface UsageList {
 
 /** The part of the client from `/client` the helpers use. */
 export interface SearchHttp {
-  operation(path: string, body?: unknown, options?: { signal?: AbortSignal }): Promise<unknown>;
+  operation(path: string, body?: unknown, options?: { signal?: AbortSignal; ephemeral?: boolean }): Promise<unknown>;
   get<T>(path: string, init?: { signal?: AbortSignal }): Promise<T>;
   keepalive(path: string, body?: unknown): boolean;
+  /** The signed-in person the client last saw, or null. The recorder keeps a person's uses for that person only. */
+  owner(): string | null;
 }
 
 export interface SearchClientOptions {
@@ -111,6 +113,7 @@ const usageIdPattern = /^[A-Za-z0-9._:-]{1,200}$/;
 const kinds = new Set<string>(['page', 'action', 'record']);
 
 const statusOf = (error: unknown) => (error && typeof error === 'object' ? (error as { status?: unknown }).status : undefined);
+const codeOf = (error: unknown) => (error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined);
 const isAbort = (error: unknown) => error instanceof Error && error.name === 'AbortError';
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const malformed = () => Object.assign(new Error('Bff.InvalidResponse'), { status: 502, code: 'Bff.InvalidResponse' });
@@ -229,7 +232,8 @@ export function createSearchClient(client: SearchHttp, options: SearchClientOpti
           waiting = undefined;
           const own = new AbortController();
           controller = own;
-          client.operation('/search', limit === undefined ? { query: normalized } : { query: normalized, limit }, { signal: own.signal }).then(
+          // Ephemeral: a search keeps no request id, so the searches of a person typing never push out a held write's.
+          client.operation('/search', limit === undefined ? { query: normalized } : { query: normalized, limit }, { signal: own.signal, ephemeral: true }).then(
             (answer) => {
               if (own.signal.aborted) return resolve(undefined);
               try {
@@ -334,12 +338,17 @@ const retrySpanMs = 8_000;
  *   401, 403 and 404 stop the recorder (the person is signed out, has no scope, or the host has no usage memory);
  * - on `pagehide` the rest goes out with `keepalive`, at most 32 events and 8 KiB, and is never retried;
  * - the person's setting is read once, before the first batch: a person who opted out (or whose session is staff acting as
- *   them, which answers 409) records nothing.
+ *   them, which answers 409) records nothing;
+ * - the events belong to the person `client.owner()` named when they were recorded: when another person (or nobody) is
+ *   signed in, everything held is dropped before any batch, retry or keepalive, and the setting is read again for the new
+ *   person. Events recorded before any state named a person go to the first person named; events recorded after a
+ *   sign-out are never sent under the next person. A batch the client answers
+ *   with `Bff.StaleResponse` (the person changed during the call) is dropped with everything held, never retried.
  *
  * Throws `TypeError` for a `maxBatch` or `flushInterval` outside its range.
  */
 export function createUsageRecorder(client: SearchHttp, options: UsageRecorderOptions = {}): UsageRecorder {
-  if (!client || typeof client.operation !== 'function' || typeof client.get !== 'function' || typeof client.keepalive !== 'function') throw new TypeError('createUsageRecorder needs the client from /client.');
+  if (!client || typeof client.operation !== 'function' || typeof client.get !== 'function' || typeof client.keepalive !== 'function' || typeof client.owner !== 'function') throw new TypeError('createUsageRecorder needs the client from /client.');
   const apiBase = options.apiBase ?? '/api';
   const maxBatch = integer('maxBatch', options.maxBatch, 16, 1, 32);
   const flushInterval = integer('flushInterval', options.flushInterval, 10_000, 1_000, 60_000);
@@ -352,6 +361,14 @@ export function createUsageRecorder(client: SearchHttp, options: UsageRecorderOp
   const retries = new Map<ReturnType<typeof setTimeout>, UsageKey[]>();
   let setting: Promise<boolean> | undefined;
   let enabled = true;
+  // The host's answer turned recording off (not the product's `setEnabled(false)`): it was that person's answer.
+  let refusedByHost = false;
+  // The person the queue and the retries belong to; null until a state names one.
+  let holder: string | null = null;
+  // Counts the changes of person, so an answer about an earlier one is told apart.
+  let generation = 0;
+  // A state has named a person: from then on, null is a sign-out, not "not read yet".
+  let named = false;
   let stopped = false;
   let ended = false;
   let sending: Promise<void> | undefined;
@@ -371,20 +388,56 @@ export function createUsageRecorder(client: SearchHttp, options: UsageRecorderOp
     retries.clear();
   }
 
+  // True while the events held belong to the person signed in now. When another person (or nobody) is, nothing held may
+  // be sent under their session: it is dropped, and the switch is read again for whoever is signed in.
+  function owned(): boolean {
+    const who = client.owner();
+    const adopt = holder === null && !named;
+    if (who !== null) named = true;
+    if (holder === who || adopt) {
+      holder = who;
+      return true;
+    }
+    holder = who;
+    generation += 1;
+    discard();
+    setting = undefined;
+    if (refusedByHost) {
+      refusedByHost = false;
+      enabled = true;
+    }
+    return false;
+  }
+
+  // Everything held is dropped: the person changed under a call.
+  function discard() {
+    queue.clear();
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+    dropRetries();
+  }
+
   // 401 (signed out), 403 (no scope) and 404 (no usage memory) will not change by sending again.
   const fatal = (error: unknown) => [401, 403, 404].includes(statusOf(error) as number);
 
   // The person's switch, read once. A 409 is staff acting as the person: nothing is recorded. Another failure leaves
   // the host to decide, which ignores the writes of a person who opted out.
   function allowed(): Promise<boolean> {
-    setting ??= client.get<unknown>(`${apiBase}/usage/settings`).then(
+    if (setting) return setting;
+    const asked = generation;
+    setting = client.get<unknown>(`${apiBase}/usage/settings`).then(
       (answer) => {
         const on = !(isObject(answer) && answer.enabled === false);
-        if (!on) refuse();
+        // An answer about a person who is no longer the one held decides nothing for the next.
+        if (generation !== asked) return on;
+        if (!on) {
+          refuse();
+          refusedByHost = true;
+        }
         return on;
       },
       (error: unknown) => {
-        if (statusOf(error) === 409 || fatal(error)) end();
+        if (generation === asked && (statusOf(error) === 409 || fatal(error))) end();
         return !stopped;
       },
     );
@@ -394,10 +447,8 @@ export function createUsageRecorder(client: SearchHttp, options: UsageRecorderOp
   // The person opted out: nothing queued is kept, and nothing more is recorded until `setEnabled(true)`.
   function refuse() {
     enabled = false;
-    queue.clear();
-    if (timer !== undefined) clearTimeout(timer);
-    timer = undefined;
-    dropRetries();
+    refusedByHost = false;
+    discard();
   }
 
   function schedule() {
@@ -415,10 +466,13 @@ export function createUsageRecorder(client: SearchHttp, options: UsageRecorderOp
   }
 
   async function transmit(events: UsageKey[], again: boolean): Promise<void> {
+    if (!owned()) return;
     try {
       await client.operation('/usage/events', { events });
     } catch (error) {
       if (fatal(error)) return end();
+      // The person changed while the batch was out: it and everything else held were the previous person's.
+      if (codeOf(error) === 'Bff.StaleResponse') return discard();
       // A 400 is a batch the host refuses: sending it again would be refused again.
       if (statusOf(error) === 400 || stopped || again) return;
       // Once, 2 to 10 seconds later; a second failure drops the batch.
@@ -440,6 +494,11 @@ export function createUsageRecorder(client: SearchHttp, options: UsageRecorderOp
     const due = () => queue.size >= (full ? maxBatch : 1);
     if (stopped || !enabled || !due()) return;
     if (!(await allowed()) || stopped || !enabled) return;
+    // Another flush may have started while the setting was read: it goes first. (Read through a function: the compiler
+    // takes `sending` as still unset after the loop above.)
+    const inFlight = (): Promise<void> | undefined => sending;
+    for (let held = inFlight(); held; held = inFlight()) await held.catch(() => undefined);
+    if (stopped || !enabled || !due()) return;
     const run = (async () => {
       while (due() && !stopped && enabled) await transmit(take(), false);
     })();
@@ -453,7 +512,7 @@ export function createUsageRecorder(client: SearchHttp, options: UsageRecorderOp
   }
 
   function leave() {
-    if (stopped || !enabled) return;
+    if (stopped || !enabled || !owned()) return;
     const pending = [...[...retries.values()].flat(), ...queue.values()];
     dropRetries();
     if (timer !== undefined) clearTimeout(timer);
@@ -476,7 +535,10 @@ export function createUsageRecorder(client: SearchHttp, options: UsageRecorderOp
 
   return {
     record(kind, id) {
-      if (stopped || ended || !enabled || !kinds.has(kind) || typeof id !== 'string' || !usageIdPattern.test(id)) return;
+      if (stopped || ended || !kinds.has(kind) || typeof id !== 'string' || !usageIdPattern.test(id)) return;
+      // Another person signed in since the last event: what was held is dropped, and their own switch applies.
+      owned();
+      if (!enabled) return;
       const item: UsageKey = { kind, id };
       queue.delete(keyOf(item));
       queue.set(keyOf(item), item);

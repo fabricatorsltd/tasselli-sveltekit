@@ -134,6 +134,8 @@ function browser(login: string) {
           void write(path, body);
           return true;
         },
+        // One person per browser here: the recorder's change of person is a unit case.
+        owner: () => login,
       };
     },
   };
