@@ -1,0 +1,105 @@
+// Outbound webhook management of the contract cases (Tasselli 0.37 and later): MapTasselliWebhooks behind the BFF
+// secret, as a product maps it, over the webhook store of the host's SQLite database. Every signed-in person may manage
+// two scopes; a third answers 404. The endpoint of every subscription is a private address that the host's destination
+// callback admits while the "network" switch is on (off by default; a case turns it on around the write that needs it): with it off, every send is refused at connect (class Unreachable), so
+// no case ever leaves the machine. Test controls publish an event and flip the switch. The URL, the retry and the age
+// limits are short, and the host clock moves (the clock control), so a delivery can run out of its age.
+using System.Security.Claims;
+using System.Text.Json;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Tasselli.Application.Security.Secrets;
+using Tasselli.Security.DataProtection;
+using Tasselli.Tenancy;
+using Tasselli.Webhooks;
+using Tasselli.Webhooks.AspNetCore;
+using Tasselli.Webhooks.EntityFrameworkCore;
+
+internal static class ContractWebhooks
+{
+    public const string Policy = "contract-webhooks";
+    public const string RateLimit = "contract-webhooks-limit";
+    public const string Scope = "contract:hooks";
+    public const string OtherScope = "contract/hooks-other";
+    public const string PaidType = "contract.invoice.paid";
+    public const string VoidedType = "contract.invoice.voided";
+    public const string Endpoint = "10.0.0.5";
+
+    private static volatile bool network;
+
+    public static void AddServices(IServiceCollection services)
+    {
+        services.AddAuthorizationBuilder().AddPolicy(Policy, policy => policy.RequireAuthenticatedUser());
+        services.AddRateLimiter(options =>
+        {
+            options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            options.AddPolicy(RateLimit, _ => RateLimitPartition.GetNoLimiter("webhooks"));
+        });
+        var protector = new DataProtectionSecretProtector(new EphemeralDataProtectionProvider());
+        services.TryAddSingleton<ISecretProtector>(protector);
+        services.TryAddSingleton<IBinarySecretProtector>(protector);
+        services.AddTasselliSingleTenantDatabase<ContractContext>();
+        services.AddSingleton<IWebhookAccess, ContractWebhookAccess>();
+        services.AddTasselliWebhooks(
+            types =>
+                types
+                    .Type(PaidType, type => type.Describe("An invoice was paid.").Example(Json("""{"invoiceId":"inv_1","amount":120}""")))
+                    .Type(VoidedType, type => type.Describe("An invoice was voided.")),
+            options =>
+            {
+                options.AllowPrivateNetwork = true;
+                options.AllowedDestinations = (destination, _) =>
+                    ValueTask.FromResult(network && destination.Url.Host == Endpoint);
+                options.Timeout = TimeSpan.FromSeconds(1);
+                options.MaximumAge = TimeSpan.FromHours(1);
+                options.FirstBackoff = TimeSpan.FromSeconds(1);
+                options.MaximumBackoff = TimeSpan.FromSeconds(1);
+            }
+        );
+        services.AddTasselliWebhookStore<ContractContext>(options =>
+        {
+            options.PollInterval = TimeSpan.FromMilliseconds(100);
+            options.IdleInterval = TimeSpan.FromMilliseconds(500);
+        });
+    }
+
+    public static void Map(WebApplication app)
+    {
+        app.MapTasselliWebhooks("/webhooks", Policy, RateLimit);
+        // Test controls: an event of a scope, and the switch that lets the host's callback admit the endpoint.
+        app.MapPost(
+            "/contract/test/webhooks/publish",
+            async (string scope, string type, string key, IWebhookPublisher publisher) =>
+            {
+                WebhookPublishResult published = await publisher.PublishAndSaveAsync(
+                    new WebhookEvent(scope, type, Json("""{"invoiceId":"inv_1","amount":120}"""), key)
+                );
+                return Results.Ok(new { messageId = published.MessageId, duplicate = published.Duplicate });
+            }
+        );
+        app.MapPost(
+            "/contract/test/webhooks/network",
+            (bool admit) =>
+            {
+                network = admit;
+                return Results.NoContent();
+            }
+        );
+    }
+
+    private static JsonElement Json(string text) => JsonDocument.Parse(text).RootElement.Clone();
+}
+
+internal sealed class ContractWebhookAccess : IWebhookAccess
+{
+    public ValueTask<bool> CanManageAsync(
+        ClaimsPrincipal caller,
+        string scope,
+        CancellationToken cancellationToken
+    ) =>
+        ValueTask.FromResult(
+            caller.Identity?.IsAuthenticated == true
+            && (scope == ContractWebhooks.Scope || scope == ContractWebhooks.OtherScope)
+        );
+}

@@ -29,6 +29,9 @@ using Microsoft.EntityFrameworkCore;
 #if TASSELLI_NOTIFICATIONS
 using Tasselli.Infrastructure.Notifications;
 #endif
+#if TASSELLI_WEBHOOKS
+using Tasselli.Webhooks.EntityFrameworkCore;
+#endif
 
 string Setting(string name) =>
     Environment.GetEnvironmentVariable(name) is { Length: > 0 } value
@@ -130,6 +133,9 @@ ContractNotifications.AddServices(services, publicOrigin);
 #endif
 #if TASSELLI_PRESENCE
 ContractPresence.AddServices(services);
+#endif
+#if TASSELLI_WEBHOOKS
+ContractWebhooks.AddServices(services);
 #endif
 // The user agent a login sends is recorded, so the session list shows the browser the BFF forwards.
 services.AddTasselliSessionHttp(options =>
@@ -350,7 +356,7 @@ app.UseAuthorization();
 app.UseTasselliActionConfirmation();
 #endif
 // One rate limiter in the pipeline for the inbox and presence routes alike.
-#if TASSELLI_NOTIFICATIONS || TASSELLI_PRESENCE
+#if TASSELLI_NOTIFICATIONS || TASSELLI_PRESENCE || TASSELLI_WEBHOOKS
 app.UseRateLimiter();
 #endif
 app.MapTasselliSessions();
@@ -371,6 +377,9 @@ ContractEmailCodes.Map(app, subject);
 #endif
 #if TASSELLI_PRESENCE
 ContractPresence.Map(app);
+#endif
+#if TASSELLI_WEBHOOKS
+ContractWebhooks.Map(app);
 #endif
 #if TASSELLI_NOTIFICATIONS
 ContractNotifications.Map(app);
@@ -964,6 +973,9 @@ internal sealed class ContractContext(DbContextOptions<ContractContext> options)
         modelBuilder.ApplyConfiguration(new OneTimeIntentConfiguration());
 #if TASSELLI_NOTIFICATIONS
         modelBuilder.ApplyTasselliNotifications();
+#endif
+#if TASSELLI_WEBHOOKS
+        modelBuilder.ApplyTasselliWebhooks();
 #endif
 #if TASSELLI_REMEMBERED_FACTOR
         modelBuilder.ApplyConfiguration(new RememberedFactorConfiguration());

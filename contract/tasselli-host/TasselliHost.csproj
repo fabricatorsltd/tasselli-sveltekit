@@ -53,6 +53,18 @@
   <ItemGroup Condition="'$(TasselliPresence)' == 'true'">
     <PackageReference Include="Tasselli.Presence.AspNetCore" Version="$(TasselliVersion)" />
   </ItemGroup>
+  <!-- Outbound webhooks need Tasselli.Webhooks.* (Tasselli 0.37 and later); older builds leave them out. -->
+  <PropertyGroup Condition="'$(TasselliWebhooks)' == 'true'">
+    <DefineConstants>$(DefineConstants);TASSELLI_WEBHOOKS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TasselliWebhooks)' != 'true'">
+    <Compile Remove="Webhooks.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TasselliWebhooks)' == 'true'">
+    <PackageReference Include="Tasselli.Webhooks.AspNetCore" Version="$(TasselliVersion)" />
+    <PackageReference Include="Tasselli.Webhooks.EntityFrameworkCore" Version="$(TasselliVersion)" />
+    <PackageReference Include="Tasselli.Security.DataProtection" Version="$(TasselliVersion)" />
+  </ItemGroup>
   <!-- The fresh factor for account changes (AccountChange.Mode) exists from 0.36; the host turns it on for its own run only. -->
   <PropertyGroup Condition="'$(TasselliAccountChange)' == 'true'">
     <DefineConstants>$(DefineConstants);TASSELLI_ACCOUNT_CHANGE</DefineConstants>
