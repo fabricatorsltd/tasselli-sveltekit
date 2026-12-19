@@ -17,10 +17,11 @@ interface Press {
   keyCode?: number;
   code?: string;
   target?: unknown;
+  altGraph?: boolean;
 }
 
 function press(init: Press) {
-  const event = { ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, isComposing: false, keyCode: 0, code: '', target: null, defaultPrevented: false, ...init, preventDefault() { event.defaultPrevented = true; } };
+  const event = { ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, isComposing: false, keyCode: 0, code: '', target: null, defaultPrevented: false, ...init, getModifierState: (name: string) => name === 'AltGraph' && init.altGraph === true, preventDefault() { event.defaultPrevented = true; } };
   return event as unknown as KeyboardEvent & { defaultPrevented: boolean };
 }
 
@@ -72,9 +73,9 @@ describe('keys', () => {
 
   it('describes the keys for the platform, with the word between the steps of a sequence', () => {
     expect(describeKeys('Mod+K', { mac: false })).toEqual([{ type: 'key', text: 'Ctrl' }, { type: 'key', text: 'K' }]);
-    expect(describeKeys('Mod+K', { mac: true })).toEqual([{ type: 'key', text: '⌘' }, { type: 'key', text: 'K' }]);
+    expect(describeKeys('Mod+K', { mac: true })).toEqual([{ type: 'key', text: '\u2318' }, { type: 'key', text: 'K' }]);
     expect(describeKeys('g e', { mac: false })).toEqual([{ type: 'key', text: 'G' }, { type: 'then' }, { type: 'key', text: 'E' }]);
-    expect(describeKeys('Alt+ArrowDown', { mac: false }).map((part) => (part.type === 'key' ? part.text : '|'))).toEqual(['Alt', '↓']);
+    expect(describeKeys('Alt+ArrowDown', { mac: false }).map((part) => (part.type === 'key' ? part.text : '|'))).toEqual(['Alt', '\u2193']);
   });
 
   it('names a one-step shortcut for aria-keyshortcuts and leaves a sequence out', () => {
@@ -115,8 +116,39 @@ describe('createShortcuts', () => {
   it('matches a letter by its physical key when Option changes the character', () => {
     const { run, binding } = open();
     const mac = setup([{ ...binding, keys: 'Alt+K' }], { mac: true });
-    expect(mac.shortcuts.handle(press({ key: '˚', altKey: true, code: 'KeyK' }))).toBe(true);
+    expect(mac.shortcuts.handle(press({ key: '\u02da', altKey: true, code: 'KeyK' }))).toBe(true);
     expect(run).toHaveBeenCalledOnce();
+  });
+
+  it('leaves the character AltGr types to the person, even for a Ctrl+Alt binding of that physical key', () => {
+    const run = vi.fn();
+    const { shortcuts } = setup([{ id: 'a', keys: 'Ctrl+Alt+E', run }]);
+    // AltGr+E on a European layout: the euro sign, reported with Ctrl and Alt held.
+    const euro = press({ key: '\u20ac', ctrlKey: true, altKey: true, code: 'KeyE', altGraph: true });
+    expect(shortcuts.handle(euro)).toBe(false);
+    expect(euro.defaultPrevented).toBe(false);
+    expect(shortcuts.handle(press({ key: 'e', ctrlKey: true, altKey: true, code: 'KeyE' }))).toBe(true);
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it('never fires a binding with an unmodified step from a text field, whatever the character switch says', () => {
+    for (const keys of ['Enter', 'Space', 'Backspace', 'ArrowDown', 'Shift+ArrowDown', 'Escape', 'F2', 'Ctrl+K Enter']) {
+      const run = vi.fn();
+      const { shortcuts } = setup([{ id: 'a', keys, run }], { characterShortcuts: true });
+      const steps = keys.split(' ');
+      const last = steps.at(-1)!.replace('Shift+', '');
+      const key = last === 'Space' ? ' ' : last;
+      for (const target of [field('input'), field('textarea'), field('div', { isContentEditable: true })]) {
+        if (steps.length > 1) shortcuts.handle(press({ key: 'k', ctrlKey: true, target }));
+        const event = press({ key, shiftKey: keys.includes('Shift+'), target });
+        expect(shortcuts.handle(event), `${keys} in ${(target as Element).localName}`).toBe(false);
+        expect(event.defaultPrevented).toBe(false);
+        shortcuts.reset();
+      }
+      if (steps.length > 1) shortcuts.handle(press({ key: 'k', ctrlKey: true }));
+      expect(shortcuts.handle(press({ key, shiftKey: keys.includes('Shift+') })), `${keys} outside a field`).toBe(true);
+      expect(run).toHaveBeenCalledOnce();
+    }
   });
 
   it('keeps a character shortcut off until the product turns it on', () => {

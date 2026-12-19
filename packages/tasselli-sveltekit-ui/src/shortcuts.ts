@@ -1,8 +1,9 @@
 // Keyboard shortcuts for a product: Ctrl+K (Cmd+K on macOS) to open the command palette, and sequences such as "g e".
 // Single-character keys and sequences of printable keys without a modifier are character key shortcuts (WCAG 2.1.4):
 // they are off until the product turns them on, never fire while the person is typing and can be remapped. A modified
-// shortcut (Ctrl+K) works from a text field too. Nothing fires during IME composition, nor while a modal dialog other
-// than the palette is open. The module carries no strings and no state of the page: the product stores the switch of
+// shortcut (Ctrl+K) works from a text field too; one with a step that has no Ctrl, Alt or Meta (Enter, Space, an arrow)
+// does not, since the field needs the key. Nothing fires during IME composition, nor while a modal dialog other than the
+// palette is open. The module carries no strings and no state of the page: the product stores the switch of
 // the character shortcuts and passes it in.
 
 /** `Mod+K`: Ctrl+K, or Cmd+K on macOS. The default opening binding. */
@@ -116,7 +117,7 @@ export function isCharacterShortcut(keys: string): boolean {
 /** One part of a shortcut as shown: a key, or the word between the steps of a sequence. */
 export type ShortcutPart = { type: 'key'; text: string } | { type: 'then' };
 
-const glyphs: Record<string, string> = { ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Escape: 'Esc' };
+const glyphs: Record<string, string> = { ArrowUp: '\u2191', ArrowDown: '\u2193', ArrowLeft: '\u2190', ArrowRight: '\u2192', Escape: 'Esc' };
 
 /**
  * The parts to draw as `<kbd>` elements: `Mod+K` is Ctrl and K (the Cmd symbol and K on macOS); `g e` is G, then, E. The
@@ -128,10 +129,11 @@ export function describeKeys(keys: string, options: { mac?: boolean } = {}): Sho
   parseKeys(keys, mac).forEach((step, index) => {
     if (index > 0) parts.push({ type: 'then' });
     const shown: string[] = [];
-    if (step.ctrl) shown.push(mac ? '⌃' : 'Ctrl');
-    if (step.alt) shown.push(mac ? '⌥' : 'Alt');
-    if (step.shift) shown.push(mac ? '⇧' : 'Shift');
-    if (step.meta) shown.push(mac ? '⌘' : 'Meta');
+    // The macOS symbols: control, option, shift and command.
+    if (step.ctrl) shown.push(mac ? '\u2303' : 'Ctrl');
+    if (step.alt) shown.push(mac ? '\u2325' : 'Alt');
+    if (step.shift) shown.push(mac ? '\u21e7' : 'Shift');
+    if (step.meta) shown.push(mac ? '\u2318' : 'Meta');
     shown.push(glyphs[step.key] ?? (step.key === ' ' ? 'Space' : [...step.key].length === 1 ? step.key.toUpperCase() : step.key));
     for (const text of shown) parts.push({ type: 'key', text });
   });
@@ -174,6 +176,9 @@ function matches(step: Step, event: KeyboardEvent): boolean {
   // step that writes Shift, or a named key, compares it.
   if (!(step.character && !step.shift) && event.shiftKey !== step.shift) return false;
   if (key === step.key) return true;
+  // AltGr reports Ctrl and Alt together on Windows and Linux: the character it types (the euro sign of AltGr+E) is the
+  // person's, so a Ctrl+Alt step never takes it by its physical key.
+  if (step.ctrl && step.alt && event.getModifierState?.('AltGraph') === true) return false;
   // With Alt (or Option) a letter key produces another character: the physical key still names it.
   const code = typeof event.code === 'string' ? event.code : '';
   return (step.alt || step.ctrl || step.meta) && [...step.key].length === 1 && /^[a-z0-9]$/.test(step.key) && (code === `Key${step.key.toUpperCase()}` || code === `Digit${step.key}`);
@@ -193,7 +198,8 @@ export function createShortcuts(options: ShortcutsOptions): Shortcuts {
   const bound = options.bindings.map((binding) => {
     if (!binding || typeof binding.id !== 'string' || binding.id === '' || typeof binding.run !== 'function') throw new TypeError('A binding has an id and a run function.');
     const steps = parseKeys(binding.keys, mac);
-    return { binding, steps, character: steps.some((step) => step.character) };
+    // `bare`: a step without Ctrl, Alt or Meta, which a text field needs for itself (Enter, Space, an arrow, a letter).
+    return { binding, steps, character: steps.some((step) => step.character), bare: steps.some((step) => !step.ctrl && !step.alt && !step.meta) };
   });
   const seen = new Set<string>();
   for (const { binding } of bound) {
@@ -244,7 +250,7 @@ export function createShortcuts(options: ShortcutsOptions): Shortcuts {
     // A key outside the sequence in progress, or one that came too late, starts over.
     const time = now();
     if (pending.length > 0 && time - last > sequenceGapMs) reset();
-    const candidates = bound.filter(({ character }) => !character || (characters && !inField));
+    const candidates = bound.filter(({ character, bare }) => (!character || characters) && !(bare && inField));
     let step: Step | undefined;
     // The step this event completes, among the steps of the candidates.
     const next = (steps: Step[]) => steps[pending.length];

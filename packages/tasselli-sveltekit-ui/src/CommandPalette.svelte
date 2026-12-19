@@ -51,7 +51,7 @@
 
   const query = $derived(text.replace(/\s+/gu, ' ').trim());
 
-  // Without marks and case: "cafe" finds "Café".
+  // Without marks and case: "cafe" finds "Cafe" written with an accent on the e.
   const fold = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
   const matches = (command: PaletteCommand, words: string[]) => {
     const haystack = fold([command.title, command.subtitle ?? '', ...(command.keywords ?? [])].join(' '));
@@ -126,8 +126,21 @@
         for (const [group, entries] of groups) raw.push({ key: `group:${group}`, label: groupLabel?.(group) ?? group, entries });
       }
     }
+    // An item shows once: the first of a repeated key wins (two commands of one id, a result the host sent twice).
+    const seen = new Set<string>();
     let index = 0;
-    return raw.map(({ key, label, entries }) => ({ key, label, items: entries.map((entry) => ({ entry, index: index++ })) }));
+    return raw
+      .map(({ key, label, entries }) => ({
+        key,
+        label,
+        entries: entries.filter((entry) => {
+          if (seen.has(entry.key)) return false;
+          seen.add(entry.key);
+          return true;
+        }),
+      }))
+      .filter(({ entries }) => entries.length > 0)
+      .map(({ key, label, entries }) => ({ key, label, items: entries.map((entry) => ({ entry, index: index++ })) }));
   });
 
   const flat = $derived(sections.flatMap((section) => section.items));
@@ -139,13 +152,15 @@
     announced = message;
   }
 
-  // The count is announced when the results settle, at most once a second: a person who keeps typing hears the last one.
+  // The count, or the failure, is announced when the results settle, at most once a second: a person who keeps typing
+  // hears the last one.
   function announce() {
     if (announceTimer !== undefined) clearTimeout(announceTimer);
     announceTimer = undefined;
     const wait = announceAt + announceSpacingMs - Date.now();
     const now = () => {
       announceTimer = undefined;
+      if (failed) return say(ui.t('kit.palette.failed'));
       const count = flat.length;
       const base = count === 0 ? ui.t('kit.palette.no_results') : ui.t(count === 1 ? 'kit.palette.result_count_one' : 'kit.palette.result_count_other', { count });
       say(incomplete ? `${base} ${ui.t('kit.palette.incomplete')}` : base);
@@ -193,6 +208,7 @@
           failed = true;
           searched = value;
           loading = false;
+          announce();
         },
       );
   }
@@ -329,7 +345,7 @@
     <div id="{id}-list" class="kit-palette__list" role="listbox" aria-label={ui.t('kit.palette.label')} aria-busy={loading} bind:this={list}>
       {#each sections as section, position (section.key)}
         <div class="kit-palette__group" role="group" aria-labelledby="{id}-group-{position}">
-          <div id="{id}-group-{position}" class="kit-palette__heading">
+          <div id="{id}-group-{position}" class="kit-palette__heading" role="presentation">
             {#if groupHeading}{@render groupHeading(section.label, section.key)}{:else}{section.label}{/if}
           </div>
           {#each section.items as { entry, index } (entry.key)}
@@ -439,8 +455,10 @@
     border-radius: var(--kit-radius-small);
     cursor: pointer;
   }
+  /* The background alone is too faint to find (WCAG 1.4.11): an inset ring in the focus color marks the active option. */
   .kit-palette__option[data-active] {
     background: var(--kit-color-option-active);
+    box-shadow: inset 0 0 0 var(--kit-focus-width) var(--kit-color-focus);
     outline: var(--kit-border-width) solid transparent;
   }
   .kit-palette__text {

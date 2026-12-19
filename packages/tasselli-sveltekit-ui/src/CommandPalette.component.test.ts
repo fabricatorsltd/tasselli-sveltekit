@@ -280,6 +280,37 @@ describe('CommandPalette', () => {
     await waitFor(() => expect(live.textContent).toBe('2 results'), { timeout: 2_500 });
   });
 
+  it('announces a failed search through the same live region, after the same wait', async () => {
+    const search = vi.fn().mockResolvedValueOnce(answer(result('1'))).mockRejectedValueOnce(new Error('down'));
+    render(PaletteHost, { props: { search } });
+    const live = document.querySelector('.kit-palette__live')!;
+    const user = userEvent.setup();
+    await user.type(input(), 'ab');
+    await waitFor(() => expect(live.textContent).toBe('1 result'));
+    await user.type(input(), 'c');
+    await waitFor(() => expect(screen.getByText('The search is not available right now. Try again.', { selector: '.kit-palette__note' })).toBeTruthy());
+    expect(live.textContent, 'not before a second has passed since the last announcement').toBe('1 result');
+    await waitFor(() => expect(live.textContent).toBe('The search is not available right now. Try again.'), { timeout: 2_500 });
+  });
+
+  it('shows an item once when its key repeats: two commands of one id, a result sent twice', async () => {
+    const twice = [...commands, { id: 'orders', title: 'Orders again', link: '/other' }];
+    const search = vi.fn().mockResolvedValue(answer(result('1'), result('1'), result('2')));
+    render(PaletteHost, { props: { commands: twice, search } });
+    expect(names().filter((name) => name?.startsWith('Orders'))).toEqual(['Orders']);
+    await userEvent.setup().type(input(), 'order');
+    await waitFor(() => expect(names()).toEqual(['Orders', 'Order 1', 'Order 2']));
+    expect(new Set(options().map((option) => option.id)).size).toBe(3);
+  });
+
+  it('labels a group by a presentational heading, as the APG grouped listbox does', async () => {
+    render(PaletteHost, { props: { commands } });
+    await waitFor(() => expect(options().length).toBe(3));
+    const heading = document.getElementById(screen.getByRole('group').getAttribute('aria-labelledby')!)!;
+    expect(heading.getAttribute('role')).toBe('presentation');
+    expect(heading.textContent?.trim()).toBe('Commands');
+  });
+
   it('draws a shortcut as kbd elements and names it with aria-keyshortcuts, and a sequence only as keys', async () => {
     render(PaletteHost, { props: { commands } });
     const invoice = options()[1]!;

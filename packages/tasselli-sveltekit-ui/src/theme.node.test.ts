@@ -66,6 +66,12 @@ describe('theme.css', () => {
     expect(css.match(/^[^\s/*@}].*\{$/gm)?.every((selector) => selector.trimStart().startsWith(':where(')) ?? false).toBe(true);
   });
 
+  it('marks the palette\'s active option with a ring in the focus color, not with its background alone', async () => {
+    const palette = await readFile(join(root, 'src/CommandPalette.svelte'), 'utf8');
+    const rule = palette.slice(palette.indexOf('.kit-palette__option[data-active] {'), palette.indexOf('}', palette.indexOf('.kit-palette__option[data-active] {')));
+    expect(rule).toContain('box-shadow: inset 0 0 0 var(--kit-focus-width) var(--kit-color-focus)');
+  });
+
   it('honors reduced motion by the system setting and by the accessibility attribute', () => {
     expect(css).toContain('@media (prefers-reduced-motion: reduce)');
     expect(css).toContain("[data-motion='reduced']");
@@ -106,6 +112,8 @@ describe.each([
     ['--kit-color-border-control', '--kit-color-surface'],
     ['--kit-color-focus', '--kit-color-surface'],
     ['--kit-color-focus', '--kit-color-surface-subtle'],
+    // The ring of the palette's active option, drawn inside its background.
+    ['--kit-color-focus', '--kit-color-option-active'],
   ];
   it.each(parts)('component part %s on %s reaches 3:1', (foreground, background) => {
     expect(contrast(table[foreground]!, table[background]!)).toBeGreaterThanOrEqual(3);
