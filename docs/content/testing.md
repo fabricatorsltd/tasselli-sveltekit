@@ -240,6 +240,19 @@ alone: the state's `accountChange`, a first factor enrolled on the fresh sign-in
 serves one change, a plain proof that serves none, and an account change proof that an unlink leaves held for the
 password change after it. Every other run keeps the default `Session` mode.
 
+From 0.37 the host also registers outbound webhooks (`AddTasselliWebhooks`, `AddTasselliWebhookStore` over its SQLite
+database, `MapTasselliWebhooks`; `contract/tasselli-host/Webhooks.cs`, compiled only then): two declared types, two scopes a
+signed-in person may manage and a third the host refuses, and one private endpoint that the host's destination callback
+admits while a switch is on. With the switch off every send is refused at connect, so a delivery ends `unreachable` and
+nothing leaves the machine; test routes publish an event and flip the switch, and the host clock moves (the clock control)
+to run a delivery out of its age. `contract/webhooks.contract.test.ts` runs `createWebhooks` against it: the type catalog,
+a create whose secret is answered once with `no-store` at the host and at the BFF and never listed, the host's own refusals
+(address, endpoint, unknown type), a stale version, an edit that moves the address change time only when the address
+changes, disable and enable, a rotation and the last secret that cannot end, a ping that fails as one unreachable attempt,
+the log with its filter and cursor, a redelivery, a recovery with its counts and the recovery across an address change,
+two scopes, the BFF's own 404 and 400 answers and a write without the CSRF token. A local feed without
+`Tasselli.Webhooks.AspNetCore` at the tested version fails the run.
+
 From 0.35 the host also registers document presence (`AddTasselliPresence` over the memory store, `MapTasselliPresence`
 and `MapTasselliPresenceHub`; `contract/tasselli-host/Presence.cs`, compiled only then) for two people of their own, with
 short intervals so no case waits long: a beat every 5 seconds, entries that live 15 seconds, one write per entry per

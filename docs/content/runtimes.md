@@ -9,7 +9,7 @@ never call the global `fetch` and read configuration per request. Each `package.
 | `@tasselli/sveltekit-presentation/time`, `/locale`, `/presentation`, `/accessibility`, `/prefs`, `/client`, `/scope` | Workers-safe |
 | `@tasselli/sveltekit-presentation/realtime-client` | Workers-safe; runs in the browser with the product's `@microsoft/signalr` |
 | `@tasselli/sveltekit-presentation/presence-client` | Workers-safe; runs in the browser |
-| `@tasselli/sveltekit-bff` (root, `createBff`), `/config`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing`, `/realtime`, `/notifications`, `/presence` | Workers-safe (`/realtime` relays on Workers; on Node it needs `/node-server`) |
+| `@tasselli/sveltekit-bff` (root, `createBff`), `/config`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing`, `/realtime`, `/notifications`, `/presence`, `/webhooks` | Workers-safe (`/realtime` relays on Workers; on Node it needs `/node-server`) |
 | `@tasselli/sveltekit-seo/policy`, `/head`, `/schema`, `/sitemap`, `/robots`, `/llms`, `/vitals`, `/Seo.svelte` | Workers-safe (`/vitals` runs in the browser) |
 | `@tasselli/sveltekit-bff/config/node` | Node only (`process.env`) |
 | `@tasselli/sveltekit-bff/context/file-store` | Node only (sealed files) |
@@ -73,6 +73,7 @@ the oldest release the [contract test](testing.md#the-kits-contract-test) passes
 | rememberedFactor | `>=0.34.0 <0.37.0` | The remembered second factor of the conditional access policy |
 | presence | `>=0.35.0 <0.37.0` | `MapTasselliPresence` and `MapTasselliPresenceHub`, for `/presence` ([presence](presence.md)); a host before 0.35.0 answers 404 and the browser helper stops |
 | accountChange | `>=0.36.0 <0.37.0` | `AccountChange.Mode = FreshFactor`: the `accountChange` member of the state, the `purpose` of a step-up or reauthentication, the codes `Authentication.AccountChangeProofRequired` and `Authentication.RecentFactorCooldown` ([fresh factor for account changes](ceremonies.md#fresh-factor-for-account-changes)); a host in `Session` mode, or older, writes none of them and the Kit sends no purpose |
+| webhooks | `>=0.37.0 <0.38.0` | `MapTasselliWebhooks` for `/webhooks` ([webhooks](webhooks.md)); a host before 0.37.0 answers 404 |
 
 Releases before 0.29.0 use the old header and cookie names, which the Kit no longer speaks. The `/testing` fixtures
 describe the Tasselli 0.29.0 wire, which 0.30 keeps.

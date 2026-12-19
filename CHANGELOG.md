@@ -3,6 +3,40 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## Unreleased
+
+The Kit for Tasselli .NET 0.37.0's outbound webhooks (RFC 0013): a tenant's endpoints, their signing secrets and their
+delivery log through the BFF, and a screen to manage them. A product that does not import the new modules sees the same
+requests as before.
+
+### @tasselli/sveltekit-bff
+
+- New `/webhooks` (Workers-safe): `createWebhooks(bff, { upstream, scope })` gives one route handler per route of
+  `MapTasselliWebhooks` (`types`, `list`, `get`, `create`, `update`, `enable`, `disable`, `remove`, `rotate`,
+  `expireSecret`, `test`, `recover`, `recoverAcrossUrlChange`, `deliveries`, `delivery`, `redeliver`), and
+  `webhookRoutes(upstream)` the upstream routes to pass in `createBff({ routes })`. `scope` is required, with no default;
+  a scope the browser names is used only when it admits it. Ids, bodies and queries are checked before any backend call,
+  answers are rebuilt from checked fields with `Cache-Control: private, no-store`, and `Webhooks.*` codes pass through. A
+  signing secret reaches the browser once, in the answer of `create` or `rotate`; the BFF keeps no copy of it and logs
+  nothing of a body.
+- `fabricators.tasselli` adds `webhooks`, `>=0.37.0 <0.38.0`.
+- The routes of the `Changes` group are plain writes: a host that puts action confirmation or a step-up on them is not
+  served yet (see the guide).
+
+### @tasselli/sveltekit-ui
+
+- New `WebhookSubscriptions.svelte` and `/webhooks`: the list of endpoints, add and edit, enable, disable and delete, a
+  test message, a new signing secret and the end of one, the delivery log with its attempts and a redelivery, and the
+  recovery of missed events, on `DataTable`, `Dialog`, `CopyValue` and `ConfirmDialog`. A secret is shown once, in a
+  dialog that forgets it when it closes.
+- 151 new `kit.webhooks.*` catalog keys, with their Italian translation, and the `Webhooks.*` codes in the provider's error
+  messages (`kit.webhooks.error_*`).
+
+### Tests and documentation
+
+- The contract host registers outbound webhooks from Tasselli 0.37 (`TasselliWebhooks`), and `npm run test:contract` runs
+  `contract/webhooks.contract.test.ts` against it. [Let tenants manage their outbound webhooks](docs/content/webhooks.md).
+
 ## 0.7.0 (2026-12-19)
 
 The Kit for Tasselli .NET 0.36.0's fresh factor for account changes (RFC 0010): with `AccountChange.Mode = FreshFactor`
