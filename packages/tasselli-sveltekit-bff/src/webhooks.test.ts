@@ -427,6 +427,142 @@ test('an unexpected failure logs the step and the error name only', async () => 
   }
 });
 
+// A browser that holds a step-up proof, as a verification through the ceremonies leaves it.
+function proofHeld(context: KitContext<Product>) {
+  signedIn(context);
+  context.bindingId = 'binding-b1';
+  context.stepUp = { token: 'proof-1', expiresAt: Date.now() + 60_000, binding: 'binding-b1' };
+}
+
+const heldProof = (bff: Bff<Product>, who: { id: string }) => bff.layer.withContext(get(who, '/x'), async (context) => context.stepUp);
+const sealedContext = (bff: Bff<Product>, who: { id: string }) => bff.layer.withContext(get(who, '/x'), async (context) => JSON.stringify(context));
+
+test('with stepUp a refused change answers 409 Bff.StepUpRequired, and after a verification the proof goes once in the header', async () => {
+  capture();
+  const q = '?scope=company%3A42';
+  const headers: Array<string | null> = [];
+  const keep = (answerWith: () => Response) => (request: Request) => (headers.push(request.headers.get('x-tasselli-step-up')), answerWith());
+  const { bff, webhooks, fake } = setup(
+    {
+      [`POST /webhooks/subscriptions${q}`]: [
+        keep(() => tasselliErrorResponse('Authentication.StepUpRequired', { status: 401 })),
+        keep(() => tasselliSuccessResponse({ subscription: sample(), secret: { id: secretId, value: secretValue } }, { status: 201 })),
+      ],
+    },
+    { stepUp: true },
+  );
+  const input = { url: 'https://hooks.example/in', types: [], allTypes: true };
+  const plain = await browser(bff);
+  const refused = await answer(await webhooks.create(send(plain, 'POST', '/x', input) as never));
+  assert.deepEqual([refused.status, refused.body.code], [409, 'Bff.StepUpRequired']);
+  const verified = await browser(bff, proofHeld);
+  const response = await webhooks.create(send(verified, 'POST', '/x', input) as never);
+  assert.deepEqual([response.status, await response.json()], [201, { subscription: sample(), secret: { id: secretId, value: secretValue } }]);
+  assert.deepEqual(headers, [null, 'proof-1']);
+  assert.strictEqual(fake.calls.length, 2, 'no elevation exchange, no resend');
+  assert.isTrue((await heldProof(bff, verified))?.used, 'the proof is spent');
+  // The secret is in that answer only: not in the sealed context, not in a log.
+  assert.notInclude(await sealedContext(bff, verified), secretValue);
+  assert.notInclude(JSON.stringify(logged), secretValue);
+});
+
+test('with stepUp the four changes send a held proof and every other write leaves it held', async () => {
+  const q = '?scope=company%3A42';
+  const seen: Array<[string, string | null]> = [];
+  const keep = (answerWith: () => Response) => (request: Request) => (seen.push([`${request.method} ${new URL(request.url).pathname}${new URL(request.url).search}`, request.headers.get('x-tasselli-step-up')]), answerWith());
+  const subscriptionAnswer = () => tasselliSuccessResponse(sample());
+  const recoveryAnswer = () => tasselliSuccessResponse({ inserted: 1, reset: 0, skipped: 0, hasMore: false });
+  const { bff, webhooks } = setup(
+    {
+      [`PATCH /webhooks/subscriptions/${id}${q}`]: [keep(subscriptionAnswer)],
+      [`POST /webhooks/subscriptions/${id}/secrets${q}`]: [keep(() => tasselliSuccessResponse({ secret: { id: secretId, value: secretValue } }, { status: 201 }))],
+      [`POST /webhooks/subscriptions/${id}/recover-across-url-change${q}`]: [keep(recoveryAnswer)],
+      [`POST /webhooks/subscriptions/${id}/enable${q}`]: [keep(subscriptionAnswer)],
+      [`POST /webhooks/subscriptions/${id}/disable${q}`]: [keep(subscriptionAnswer)],
+      [`DELETE /webhooks/subscriptions/${id}${q}`]: [keep(() => new Response(null, { status: 204 }))],
+      [`DELETE /webhooks/subscriptions/${id}/secrets/${secretId}${q}`]: [keep(() => new Response(null, { status: 204 }))],
+      [`POST /webhooks/subscriptions/${id}/test${q}`]: [keep(() => tasselliSuccessResponse({ deliveryId }, { status: 202 }))],
+      [`POST /webhooks/subscriptions/${id}/recover${q}`]: [keep(recoveryAnswer)],
+      [`POST /webhooks/deliveries/${deliveryId}/redeliver${q}`]: [keep(() => tasselliSuccessResponse({}, { status: 202 }))],
+    },
+    { stepUp: true },
+  );
+  const since = { since: '2026-12-18T10:00:00Z' };
+  const who = await browser(bff, proofHeld);
+  // Every other write first: the proof stays held and unspent.
+  assert.strictEqual((await webhooks.enable(send(who, 'POST', '/x', { version: 3 }, { params: { id } }) as never)).status, 200);
+  assert.strictEqual((await webhooks.disable(send(who, 'POST', '/x', { version: 3 }, { params: { id } }) as never)).status, 200);
+  assert.strictEqual((await webhooks.expireSecret(send(who, 'DELETE', '/x', undefined, { params: { id, secretId } }) as never)).status, 204);
+  assert.strictEqual((await webhooks.test(send(who, 'POST', '/x', {}, { params: { id } }) as never)).status, 202);
+  assert.strictEqual((await webhooks.recover(send(who, 'POST', '/x', since, { params: { id } }) as never)).status, 200);
+  assert.strictEqual((await webhooks.redeliver(send(who, 'POST', '/x', {}, { params: { id: deliveryId } }) as never)).status, 202);
+  assert.strictEqual((await webhooks.remove(send(who, 'DELETE', '/x', undefined, { params: { id } }) as never)).status, 204);
+  const held = await heldProof(bff, who);
+  assert.deepEqual([held?.token, held?.used], ['proof-1', undefined]);
+  // Each change spends one proof.
+  const again = async () => {
+    await bff.layer.withContext(send(who, 'POST', '/x', {}), async (context) => void proofHeld(context));
+  };
+  assert.strictEqual((await webhooks.update(send(who, 'PATCH', '/x', { url: 'https://hooks.example/in', types: [], allTypes: true, version: 3 }, { params: { id } }) as never)).status, 200);
+  await again();
+  assert.strictEqual((await webhooks.rotate(send(who, 'POST', '/x', {}, { params: { id } }) as never)).status, 201);
+  await again();
+  assert.strictEqual((await webhooks.recoverAcrossUrlChange(send(who, 'POST', '/x', since, { params: { id } }) as never)).status, 200);
+  assert.isTrue((await heldProof(bff, who))?.used);
+  assert.notInclude(await sealedContext(bff, who), secretValue);
+  assert.deepEqual(
+    seen.map(([route, proof]) => [route.split('?')[0]!.replace(`/webhooks/subscriptions/${id}`, '~').replace(`/webhooks/deliveries/${deliveryId}`, '~d'), proof]),
+    [
+      ['POST ~/enable', null],
+      ['POST ~/disable', null],
+      [`DELETE ~/secrets/${secretId}`, null],
+      ['POST ~/test', null],
+      ['POST ~/recover', null],
+      ['POST ~d/redeliver', null],
+      ['DELETE ~', null],
+      ['PATCH ~', 'proof-1'],
+      ['POST ~/secrets', 'proof-1'],
+      ['POST ~/recover-across-url-change', 'proof-1'],
+    ],
+  );
+  assert.isTrue(seen.every(([route]) => route.endsWith(q)), 'the scope of the callback on every send');
+});
+
+test('with stepUp a change still takes its scope from the callback and checks its input before the proof is touched', async () => {
+  const { bff, webhooks, fake } = setup(
+    { 'POST /webhooks/subscriptions?scope=team%2F7': [tasselliSuccessResponse({ subscription: sample(), secret: { id: secretId, value: secretValue } }, { status: 201 })] },
+    { stepUp: true, scope: (event) => (event.url.searchParams.get('scope') === 'team/7' ? 'team/7' : null) },
+  );
+  const who = await browser(bff, proofHeld);
+  const input = { url: 'https://hooks.example/in', types: [], allTypes: true };
+  // A scope the callback does not admit, and a malformed body, answer before any send and leave the proof held.
+  assert.strictEqual((await answer(await webhooks.create(send(who, 'POST', '/x?scope=team/8', input) as never))).body.code, 'Bff.RouteRejected');
+  assert.strictEqual((await answer(await webhooks.create(send(who, 'POST', '/x?scope=team/7', { ...input, extra: 1 }) as never))).body.code, 'Bff.InvalidInput');
+  assert.strictEqual((await answer(await webhooks.rotate(send(who, 'POST', '/x?scope=team/7', {}, { params: { id: 'not-a-guid' } }) as never))).body.code, 'Bff.RouteRejected');
+  assert.strictEqual(fake.calls.length, 0);
+  assert.deepEqual([(await heldProof(bff, who))?.used], [undefined]);
+  assert.strictEqual((await webhooks.create(send(who, 'POST', '/x?scope=team/7', input) as never)).status, 201);
+  assert.strictEqual(fake.calls[0]!.headers.get('x-tasselli-step-up'), 'proof-1');
+});
+
+test('without stepUp a change goes as a plain write: a held proof is neither sent nor spent, and a refusal passes with its code', async () => {
+  const q = '?scope=company%3A42';
+  const { bff, webhooks, fake } = setup({
+    [`POST /webhooks/subscriptions/${id}/secrets${q}`]: [
+      tasselliSuccessResponse({ secret: { id: secretId, value: secretValue } }, { status: 201 }),
+      tasselliErrorResponse('Authentication.StepUpRequired', { status: 401 }),
+    ],
+  });
+  const who = await browser(bff, proofHeld);
+  assert.strictEqual((await webhooks.rotate(send(who, 'POST', '/x', {}, { params: { id } }) as never)).status, 201);
+  assert.isNull(fake.calls[0]!.headers.get('x-tasselli-step-up'));
+  const held = await heldProof(bff, who);
+  assert.deepEqual([held?.token, held?.used], ['proof-1', undefined]);
+  const refused = await answer(await webhooks.rotate(send(who, 'POST', '/x', {}, { params: { id } }) as never));
+  assert.deepEqual([refused.status, refused.body.code, refused.body.source], [401, 'Authentication.StepUpRequired', 'backend']);
+  assert.strictEqual((await heldProof(bff, who))?.token, 'proof-1');
+});
+
 test('createWebhooks checks its options and that the BFF accepts its upstream routes', () => {
   const store = memoryContextStore();
   const scope = () => 'a';
@@ -438,5 +574,7 @@ test('createWebhooks checks its options and that the BFF accepts its upstream ro
   assert.throws(() => createWebhooks(bff, { upstream: '/hooks' } as never), TypeError, /scope/);
   assert.throws(() => createWebhooks({} as never, { scope }), TypeError);
   assert.throws(() => createWebhooks(bff, { scope, upstream: '/hooks/' }), TypeError);
+  assert.throws(() => createWebhooks(bff, { scope, upstream: '/hooks', stepUp: 'yes' as never }), TypeError, /stepUp/);
+  assert.doesNotThrow(() => createWebhooks(bff, { scope, upstream: '/hooks', stepUp: false }));
   assert.throws(() => webhookRoutes('/a/../b'), TypeError);
 });

@@ -117,6 +117,15 @@ export interface WebhooksOptions<Product> {
    * decides again whether the person may manage it.
    */
   scope: (event: RequestEvent, context: KitContext<Product>) => string | null | undefined | Promise<string | null | undefined>;
+  /**
+   * The host put a step-up (`RequireTasselliAssurance`) on the `Changes` group of `MapTasselliWebhooks`. `create`,
+   * `update`, `rotate` and `recoverAcrossUrlChange` then go through the BFF's `elevation.stepUpWrite`: a held step-up
+   * proof travels once in the step-up header, an open elevation window serves a host that allows it, and a refusal answers
+   * 409 `Bff.StepUpRequired`, which the browser's step-up dialog answers before the person sends the write again. The scope
+   * is asked of `scope` on every send. Default false: these writes go as every other one, and a held proof stays held.
+   * Leave it off for a host without a step-up on `Changes`, where a held proof would be spent for nothing.
+   */
+  stepUp?: boolean;
 }
 
 /** The route handlers; each checks its method and answers 404 `Bff.RouteRejected` for another. Route parameters are `id` and, for `expireSecret`, `secretId`. */
@@ -431,6 +440,7 @@ export function createWebhooks<Product, State = unknown>(bff: Bff<Product, State
   const internals = bffInternals.get(bff);
   if (!internals) throw new TypeError('createWebhooks needs the BFF that createBff returned.');
   if (!options || typeof options.scope !== 'function') throw new TypeError('createWebhooks needs scope, the callback that names the scope of a request.');
+  if (options.stepUp !== undefined && typeof options.stepUp !== 'boolean') throw new TypeError('stepUp is true or false.');
   const upstream = options.upstream ?? '/webhooks';
   checkUpstream(upstream);
   const sampleId = '00000000-0000-0000-0000-000000000000';
@@ -458,7 +468,8 @@ export function createWebhooks<Product, State = unknown>(bff: Bff<Product, State
       throw new TypeError(`The BFF does not accept ${method} ${path}: add webhookRoutes(${JSON.stringify(upstream)}) to the routes of createBff.`);
     }
   }
-  const { session, layer } = bff;
+  const { session, layer, elevation } = bff;
+  const stepUp = options.stepUp === true;
   const strategy = session.strategy;
 
   function signedIn(event: RequestEvent, context: KitContext<Product>) {
@@ -510,15 +521,25 @@ export function createWebhooks<Product, State = unknown>(bff: Bff<Product, State
     return parse(result.data);
   }
 
+  // A write of the Changes group. With `stepUp` the proof goes in the header (a route without an elevation window still
+  // takes it); the answer is parsed and returned, never kept. Without it, the plain write above.
+  async function change<T>(event: RequestEvent, context: KitContext<Product>, method: 'POST' | 'PATCH', path: string, body: Record<string, unknown>, parse: (data: unknown) => T): Promise<T> {
+    if (!stepUp) return write(event, context, method, path, body, parse);
+    const query = await scopeQuery(event, context);
+    const result = await elevation.stepUpWrite(event, context, path, body, { method, query, fresh: true });
+    return parse(result.data);
+  }
+
   const subscriptionPath = (event: RequestEvent) => `${upstream}/subscriptions/${identifier(event)}`;
   const emptyBody = async (event: RequestEvent) => void onlyMembers((await readBody(event.request)) ?? {}, []);
 
-  async function recoverWith(event: RequestEvent, context: KitContext<Product>, suffix: string) {
+  async function recoverWith(event: RequestEvent, context: KitContext<Product>, suffix: 'recover' | 'recover-across-url-change') {
     const path = subscriptionPath(event);
     const body = onlyMembers(await readBody(event.request), ['since']);
     const since = typeof body.since === 'string' && instantPattern.test(body.since) ? Date.parse(body.since) : Number.NaN;
     if (!Number.isFinite(since) || since < 0 || since > 8.64e15) badInput();
-    return reply(await write(event, context, 'POST', `${path}/${suffix}`, { since: new Date(since).toISOString() }, recovery));
+    const sent = { since: new Date(since).toISOString() };
+    return reply(suffix === 'recover' ? await write(event, context, 'POST', `${path}/${suffix}`, sent, recovery) : await change(event, context, 'POST', `${path}/${suffix}`, sent, recovery));
   }
 
   async function toggle(event: RequestEvent, context: KitContext<Product>, verb: 'enable' | 'disable') {
@@ -533,12 +554,12 @@ export function createWebhooks<Product, State = unknown>(bff: Bff<Product, State
     get: route('GET', 'subscription read', async (event, context) => reply(await read(event, context, subscriptionPath(event), (data) => subscription(envelopeValue(data))))),
     create: route('POST', 'subscription create', async (event, context) => {
       const body = subscriptionBody(await readBody(event.request), false);
-      return reply(await write(event, context, 'POST', `${upstream}/subscriptions`, body, created), 201);
+      return reply(await change(event, context, 'POST', `${upstream}/subscriptions`, body, created), 201);
     }),
     update: route('PATCH', 'subscription update', async (event, context) => {
       const path = subscriptionPath(event);
       const body = subscriptionBody(await readBody(event.request), true);
-      return reply(await write(event, context, 'PATCH', path, body, (data) => subscription(envelopeValue(data))));
+      return reply(await change(event, context, 'PATCH', path, body, (data) => subscription(envelopeValue(data))));
     }),
     enable: route('POST', 'subscription enable', (event, context) => toggle(event, context, 'enable')),
     disable: route('POST', 'subscription disable', (event, context) => toggle(event, context, 'disable')),
@@ -549,7 +570,7 @@ export function createWebhooks<Product, State = unknown>(bff: Bff<Product, State
     rotate: route('POST', 'secret rotation', async (event, context) => {
       const path = subscriptionPath(event);
       await emptyBody(event);
-      return reply(await write(event, context, 'POST', `${path}/secrets`, {}, rotated), 201);
+      return reply(await change(event, context, 'POST', `${path}/secrets`, {}, rotated), 201);
     }),
     expireSecret: route('DELETE', 'secret expiry', async (event, context) => {
       const path = `${subscriptionPath(event)}/secrets/${identifier(event, 'secretId')}`;
