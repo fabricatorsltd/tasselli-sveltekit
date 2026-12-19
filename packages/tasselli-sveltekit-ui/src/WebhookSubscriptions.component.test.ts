@@ -88,6 +88,86 @@ function mount(list: WebhookSubscription[], write?: (call: Call) => unknown, mor
 const rowOf = (name: string) => screen.getByRole('row', { name: new RegExp(name) });
 const refused = (code: string, status = 400) => ({ code, status });
 
+// A host that puts a step-up on the Changes group: the BFF answers 409 Bff.StepUpRequired until the person verified.
+const stepUpRefusal = () => refused('Bff.StepUpRequired', 409);
+
+describe('WebhookSubscriptions: a host that steps up its changes', () => {
+  // Answers the first write with the refusal and every later one with `then`; the handler verifies or declines.
+  function steppedUp(list: WebhookSubscription[], then: (call: Call) => unknown, verified: boolean | 'none' = true) {
+    const asked: unknown[] = [];
+    let sent = 0;
+    const config = verified === 'none' ? {} : { stepUp: async (request: unknown) => (asked.push(request), verified) };
+    return { ...mount(list, (call) => (++sent === 1 ? stepUpRefusal() : then(call)), {}, {}, config), asked };
+  }
+
+  it('adds an endpoint after the step-up, sending the same body again, and shows the secret once', async () => {
+    const { user, calls, asked } = steppedUp([], () => ({ subscription: subscription(9, { description: 'New' }), secret: { id: guid(300), value: secretValue } }));
+    await screen.findByText('No endpoints yet.');
+    await user.click(screen.getByRole('button', { name: 'Add an endpoint' }));
+    const dialog = screen.getByRole('dialog', { name: 'Add an endpoint' });
+    await user.type(within(dialog).getByLabelText(/^Address/), 'https://hooks.example/in');
+    await user.click(within(dialog).getByRole('checkbox', { name: /Send every event/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Add' }));
+    const shown = await screen.findByRole('dialog', { name: 'Your signing secret' });
+    expect(within(shown).getByText(secretValue)).toBeTruthy();
+    const body = { url: 'https://hooks.example/in', types: [], allTypes: true, description: null };
+    expect(calls).toEqual([
+      { path: '/webhooks/subscriptions', body, method: 'POST' },
+      { path: '/webhooks/subscriptions', body, method: 'POST' },
+    ]);
+    expect(asked).toHaveLength(1);
+    expect((asked[0] as { error: { code: string } }).error.code).toBe('Bff.StepUpRequired');
+  });
+
+  it('keeps the edit dialog open and sends nothing more when the person does not verify', async () => {
+    const { user, calls, asked } = steppedUp([subscription(1)], () => subscription(1), false);
+    await user.click(await screen.findByRole('button', { name: `Edit ${isolate('Billing 1')}` }));
+    const dialog = screen.getByRole('dialog', { name: 'Edit the endpoint' });
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByText('Verify your identity to continue.')).toBeTruthy();
+    expect(asked).toHaveLength(1);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.method).toBe('PATCH');
+  });
+
+  it('explains the refusal when no step-up handler is mounted', async () => {
+    const { user, calls } = steppedUp([], () => ({}), 'none');
+    await screen.findByText('No endpoints yet.');
+    await user.click(screen.getByRole('button', { name: 'Add an endpoint' }));
+    const dialog = screen.getByRole('dialog', { name: 'Add an endpoint' });
+    await user.type(within(dialog).getByLabelText(/^Address/), 'https://hooks.example/in');
+    await user.click(within(dialog).getByRole('checkbox', { name: /Send every event/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Add' }));
+    expect(await within(dialog).findByText('Verify your identity to continue.')).toBeTruthy();
+    expect(calls).toHaveLength(1);
+  });
+
+  it('rotates after the step-up and shows the new secret once', async () => {
+    const { user, calls, asked } = steppedUp([subscription(1)], () => ({ secret: { id: guid(301), value: otherSecret } }));
+    await user.click(await screen.findByRole('button', { name: `Create a new signing secret for ${isolate('Billing 1')}` }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'New secret' }));
+    const shown = await screen.findByRole('dialog', { name: 'Your new signing secret' });
+    expect(within(shown).getByText(otherSecret)).toBeTruthy();
+    expect(asked).toHaveLength(1);
+    expect(calls).toEqual([
+      { path: `/webhooks/subscriptions/${guid(1)}/secrets`, body: {}, method: 'POST' },
+      { path: `/webhooks/subscriptions/${guid(1)}/secrets`, body: {}, method: 'POST' },
+    ]);
+  });
+
+  it('recovers across an address change after the step-up, with the same period', async () => {
+    const { user, calls, asked } = steppedUp([subscription(1)], () => ({ inserted: 1, reset: 0, skipped: 0, hasMore: false }));
+    await user.click(await screen.findByRole('button', { name: `Recover missed events for ${isolate('Billing 1')}` }));
+    const dialog = screen.getByRole('dialog', { name: `Recover missed events for ${isolate('Billing 1')}` });
+    await user.click(within(dialog).getByRole('checkbox', { name: /Include events that failed/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Recover' }));
+    expect(await within(dialog).findByText(/1 queued/)).toBeTruthy();
+    expect(asked).toHaveLength(1);
+    expect(calls.map((call) => call.path)).toEqual([`/webhooks/subscriptions/${guid(1)}/recover-across-url-change`, `/webhooks/subscriptions/${guid(1)}/recover-across-url-change`]);
+    expect(calls[1]!.body).toEqual(calls[0]!.body);
+  });
+});
+
 describe('WebhookSubscriptions: the list', () => {
   it('lists the endpoints with their status, event count and no token of the address', async () => {
     mount([subscription(1), subscription(2, { state: 'disabled', disabledReason: 'failing', allTypes: true, types: [], description: null }), subscription(3, { failingSince: '2026-12-02T10:00:00Z', pausedUntil: '2026-12-02T12:00:00Z', types: ['a.b', 'c.d'] })]);

@@ -1,6 +1,7 @@
 <script lang="ts">
   import './theme.css';
   import { onMount, tick } from 'svelte';
+  import { runAction } from './confirm.js';
   import { getUiContext } from './context.js';
   import { isolate } from './isolate.js';
   import {
@@ -27,8 +28,9 @@
   // A tenant's outbound webhook endpoints: the list, adding and editing one, enabling and disabling, a test message, a new
   // signing secret (shown once, in a dialog that forgets it when it closes), the delivery log with its attempts and a
   // redelivery, and the recovery of events an endpoint missed. Every write goes through the BFF's webhook routes; a
-  // refused one is explained with the code the host answered. The BFF holds no secret and the page keeps one only for as
-  // long as its dialog is open.
+  // refused one is explained with the code the host answered. A host that steps up its Changes group (add, edit, a new
+  // secret, recovery across an address change) gets the provider's step-up dialog, then the same write once more. The
+  // BFF holds no secret and the page keeps one only for as long as its dialog is open.
   let { client, scope, typeLabel, formatInstant, headingLevel = 2, onChange, class: className }: WebhookSubscriptionsProps = $props();
 
   const ui = getUiContext();
@@ -165,6 +167,15 @@
     return api.operation(`${path}${webhookQuery(scope)}`, body, { method });
   }
 
+  // A write the host may step up (the Changes group: add, edit, recovery across an address change; a new secret goes
+  // through its ConfirmDialog). A 409 `Bff.StepUpRequired` goes to the provider's step-up handler, and once the person
+  // verified, the same write is sent once more. A refusal nobody answered throws, and the dialog shows it.
+  async function change(path: string, body: unknown, method: 'POST' | 'PATCH'): Promise<unknown> {
+    const outcome = await runAction(() => send(path, body, method), { stepUp: ui.stepUp });
+    if (outcome.status === 'failed') throw outcome.error;
+    return outcome.value;
+  }
+
   const subscriptionPath = (entry: { id: string }) => `/webhooks/subscriptions/${encodeURIComponent(entry.id)}`;
 
   function replace(updated: WebhookSubscription) {
@@ -212,14 +223,14 @@
     const body = { url: current.url.trim(), types: current.all ? [] : current.selected, allTypes: current.all, description: current.description.trim() === '' ? null : current.description.trim() };
     try {
       if (current.mode === 'create') {
-        const answer = (await send('/webhooks/subscriptions', body, 'POST')) as { subscription: WebhookSubscription; secret: WebhookSecretIssued };
+        const answer = (await change('/webhooks/subscriptions', body, 'POST')) as { subscription: WebhookSubscription; secret: WebhookSecretIssued };
         if (Array.isArray(list)) list = [...list, answer.subscription];
         else list = [answer.subscription];
         formOpen = false;
         showSecret(answer.secret.value, true);
         await said(ui.t('kit.webhooks.created'));
       } else {
-        const answer = (await send(subscriptionPath({ id: current.id! }), { ...body, version: current.version }, 'PATCH')) as WebhookSubscription;
+        const answer = (await change(subscriptionPath({ id: current.id! }), { ...body, version: current.version }, 'PATCH')) as WebhookSubscription;
         replace(answer);
         formOpen = false;
         await said(ui.t('kit.webhooks.saved'));
@@ -420,8 +431,8 @@
     current.result = undefined;
     try {
       const since = new Date(Date.now() - period.milliseconds).toISOString();
-      const suffix = current.across ? 'recover-across-url-change' : 'recover';
-      current.result = (await send(`${subscriptionPath(recovered)}/${suffix}`, { since }, 'POST')) as WebhookRecovery;
+      const path = `${subscriptionPath(recovered)}/${current.across ? 'recover-across-url-change' : 'recover'}`;
+      current.result = (await (current.across ? change(path, { since }, 'POST') : send(path, { since }, 'POST'))) as WebhookRecovery;
       onChange?.();
     } catch (error) {
       current.error = { error };
@@ -512,6 +523,7 @@
               title={ui.t('kit.webhooks.rotate_title', { name })}
               description={ui.t('kit.webhooks.rotate_text')}
               confirmLabel={ui.t('kit.webhooks.rotate')}
+              requiresStepUp
               action={() => rotate(row)}
               onDone={(value) => {
                 showSecret(value as string, false);
