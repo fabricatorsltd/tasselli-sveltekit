@@ -68,6 +68,11 @@
       "svelte": "./dist/presence-client.js",
       "default": "./dist/presence-client.js"
     },
+    "./search-client": {
+      "types": "./dist/search-client.d.ts",
+      "svelte": "./dist/search-client.js",
+      "default": "./dist/search-client.js"
+    },
     "./package.json": "./package.json"
   },
   "fabricators": {
@@ -80,7 +85,8 @@
       "./prefs": "workers-safe",
       "./scope": "workers-safe",
       "./realtime-client": "workers-safe",
-      "./presence-client": "workers-safe"
+      "./presence-client": "workers-safe",
+      "./search-client": "workers-safe"
     },
     "tasselli": {
       "presentation": ">=0.32.0 <0.37.0"

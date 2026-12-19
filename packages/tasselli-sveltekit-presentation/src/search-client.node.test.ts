@@ -1,0 +1,427 @@
+import { afterEach, assert, beforeEach, test, vi } from 'vitest';
+import { AppRequestError } from './client.ts';
+import { createSearchClient, createUsageRecorder, type RecorderDocument, type RecorderWindow, type SearchHttp, type UsageKey } from './search-client.ts';
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-20T10:00:00Z'));
+  // Jitter at its middle: a retry waits 6 seconds.
+  vi.spyOn(Math, 'random').mockReturnValue(0.5);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+const hit = (overrides: Record<string, unknown> = {}) => ({ type: 'invoice', id: '142', title: 'INV-142', subtitle: null, link: '/invoices/142', score: 1, group: 'invoices', ...overrides });
+const found = (overrides: Record<string, unknown> = {}) => ({ results: [hit()], incomplete: [], truncated: false, ...overrides });
+const list = (overrides: Record<string, unknown> = {}) => ({ items: [{ kind: 'page', id: 'orders.list', title: 'Orders', subtitle: null, link: '/orders' }], optedOut: false, incomplete: false, ...overrides });
+const failure = (status: number, code = 'Search.Unavailable') => new AppRequestError(code, 'backend', status);
+
+interface Call {
+  path: string;
+  body: unknown;
+  signal?: AbortSignal;
+  at: number;
+}
+
+// A client whose operations and reads answer from a script; the last step repeats. A step is a value, an Error or a function.
+type Step = unknown;
+function fakeClient(operations: Step[] = [found()], reads: Step[] = [list()]) {
+  const calls: Call[] = [];
+  const gets: Array<{ path: string; at: number }> = [];
+  const kept: Array<{ path: string; body: unknown }> = [];
+  const answer = async (steps: Step[], signal?: AbortSignal) => {
+    const next = steps.length > 1 ? steps.shift() : steps[0];
+    const value = typeof next === 'function' ? await (next as (signal?: AbortSignal) => unknown)(signal) : next;
+    if (value instanceof Error) throw value;
+    return value;
+  };
+  const client: SearchHttp = {
+    async operation(path, body, options) {
+      calls.push({ path, body, signal: options?.signal, at: Date.now() });
+      return answer(operations, options?.signal);
+    },
+    async get<T>(path: string, init?: { signal?: AbortSignal }) {
+      gets.push({ path, at: Date.now() });
+      return (await answer(reads, init?.signal)) as T;
+    },
+    keepalive(path, body) {
+      kept.push({ path, body });
+      return true;
+    },
+  };
+  return { client, calls, gets, kept };
+}
+
+const aborted = () => new DOMException('The operation was cancelled.', 'AbortError');
+// An operation that stays open until its signal aborts.
+const hang = (signal?: AbortSignal) => new Promise((_, reject) => signal?.addEventListener('abort', () => reject(aborted())));
+
+test('a search waits 120 ms after the last keystroke, sends the normalized text once and answers the checked results', async () => {
+  const { client, calls } = fakeClient();
+  const search = createSearchClient(client);
+  const first = search.search('in');
+  await vi.advanceTimersByTimeAsync(100);
+  const second = search.search('  inv   14 ');
+  await vi.advanceTimersByTimeAsync(119);
+  assert.strictEqual(calls.length, 0, 'the second keystroke restarted the wait');
+  await vi.advanceTimersByTimeAsync(1);
+  assert.deepEqual(calls.map(({ path, body }) => ({ path, body })), [{ path: '/search', body: { query: 'inv 14' } }]);
+  assert.strictEqual(await first, undefined, 'the older call is released without an answer');
+  assert.deepEqual(await second, { results: [hit()], incomplete: [], truncated: false });
+});
+
+test('a new search aborts the request in flight, and cancel aborts it too', async () => {
+  const { client, calls } = fakeClient([hang, found()]);
+  const search = createSearchClient(client);
+  const first = search.search('inv');
+  await vi.advanceTimersByTimeAsync(120);
+  assert.strictEqual(calls[0]!.signal!.aborted, false);
+  const second = search.search('invo', { limit: 5 });
+  assert.strictEqual(calls[0]!.signal!.aborted, true, 'aborted at once, before the debounce of the new one');
+  assert.strictEqual(await first, undefined);
+  await vi.advanceTimersByTimeAsync(120);
+  assert.deepEqual(calls[1]!.body, { query: 'invo', limit: 5 });
+  assert.strictEqual((await second)?.results.length, 1);
+  const third = search.search('invoice');
+  await vi.advanceTimersByTimeAsync(10);
+  search.cancel();
+  assert.strictEqual(await third, undefined);
+  await vi.advanceTimersByTimeAsync(500);
+  assert.strictEqual(calls.length, 2, 'a cancelled search that waited for its debounce is never sent');
+});
+
+test('a text below the minimum is not sent and ends the search before it', async () => {
+  const { client, calls } = fakeClient();
+  const search = createSearchClient(client, { minimumLength: 3 });
+  const waiting = search.search('abc');
+  assert.strictEqual(await search.search(' ab '), undefined);
+  assert.strictEqual(await waiting, undefined);
+  assert.strictEqual(await search.search('a'.repeat(201)), undefined);
+  assert.strictEqual(await search.search(undefined as never), undefined);
+  await vi.advanceTimersByTimeAsync(500);
+  assert.strictEqual(calls.length, 0);
+});
+
+test('the answer is checked again: unsafe links are dropped and a malformed answer rejects with 502', async () => {
+  const { client } = fakeClient([
+    found({ results: [hit({ link: 'https://evil.example' }), hit({ id: '1', link: '//evil.example' }), hit({ id: '2', link: '/\\evil' }), hit({ id: '3', title: '' }), hit({ id: '4', subtitle: 'x', extra: 1 }), 'x'] }),
+    { results: 'none' },
+  ]);
+  const search = createSearchClient(client, { debounceMs: 0 });
+  const first = search.search('inv');
+  await vi.advanceTimersByTimeAsync(0);
+  assert.deepEqual((await first)!.results, [hit({ id: '4', subtitle: 'x' })]);
+  const second = search.search('inv').catch((error: { status?: number }) => error);
+  await vi.advanceTimersByTimeAsync(0);
+  assert.strictEqual(((await second) as { status?: number }).status, 502);
+});
+
+test('a 404 stops search for good; another failure rejects and leaves search on', async () => {
+  const { client, calls } = fakeClient([failure(404, 'Backend.RequestFailed'), failure(429, 'Backend.RateLimited'), found()]);
+  const search = createSearchClient(client);
+  const first = search.search('inv');
+  await vi.advanceTimersByTimeAsync(120);
+  assert.strictEqual(await first, undefined);
+  assert.deepEqual(search.unavailable, { search: true, usage: false });
+  assert.strictEqual(await search.search('invoice'), undefined);
+  await vi.advanceTimersByTimeAsync(500);
+  assert.strictEqual(calls.length, 1);
+
+  const busy = fakeClient([failure(429, 'Backend.RateLimited'), found()]);
+  const again = createSearchClient(busy.client);
+  const limited = again.search('inv').catch((error: AppRequestError) => error);
+  await vi.advanceTimersByTimeAsync(120);
+  assert.strictEqual(((await limited) as AppRequestError).status, 429);
+  const next = again.search('invo');
+  await vi.advanceTimersByTimeAsync(120);
+  assert.strictEqual((await next)?.results.length, 1);
+});
+
+test('the usage reads send a canonical query, check the list and stop after a 404', async () => {
+  const { client, gets } = fakeClient([], [list(), list({ items: [{ kind: 'page', id: 'a b', title: 'x', subtitle: null, link: '/x' }, { kind: 'page', id: 'ok', title: 'x', subtitle: null, link: 'http://evil.example' }] }), failure(404, 'Backend.RequestFailed'), list()]);
+  const search = createSearchClient(client);
+  assert.strictEqual((await search.frequent())!.items.length, 1);
+  assert.deepEqual((await search.recent({ kind: 'record', limit: 5 }))!.items, []);
+  assert.deepEqual(gets.map(({ path }) => path), ['/api/usage/frequent', '/api/usage/recent?kind=record&limit=5']);
+  assert.strictEqual(await search.frequent({ limit: 3 }), undefined);
+  assert.deepEqual(search.unavailable, { search: false, usage: true });
+  assert.strictEqual(await search.recent(), undefined);
+  assert.strictEqual(gets.length, 3, 'nothing is sent after the 404');
+  const open = createSearchClient(fakeClient([], [{ items: 1 }]).client);
+  await open.frequent().then(
+    () => assert.fail('a malformed list must reject'),
+    (error: { status?: number }) => assert.strictEqual(error.status, 502),
+  );
+  await createSearchClient(fakeClient().client).frequent({ limit: 51 }).then(() => assert.fail('limit 51'), (error) => assert.instanceOf(error, TypeError));
+});
+
+test('forget, the setting and its change use the usage routes', async () => {
+  const { client, calls, gets } = fakeClient([undefined], [{ enabled: false }]);
+  const search = createSearchClient(client, { apiBase: '/bff' });
+  await search.forget([{ kind: 'record', id: 'order:8812' }]);
+  await search.forgetAll();
+  await search.setUsageEnabled(true);
+  assert.strictEqual(await search.usageEnabled(), false);
+  assert.deepEqual(calls.map(({ path, body }) => [path, body]), [
+    ['/usage/forget', { items: [{ kind: 'record', id: 'order:8812' }] }],
+    ['/usage/forget', { all: true }],
+    ['/usage/settings', { enabled: true }],
+  ]);
+  assert.deepEqual(gets.map(({ path }) => path), ['/bff/usage/settings']);
+  await search.forget([]).then(() => assert.fail('empty'), (error) => assert.instanceOf(error, TypeError));
+  await search.forget([{ kind: 'x' as never, id: 'a' }]).then(() => assert.fail('kind'), (error) => assert.instanceOf(error, TypeError));
+});
+
+test('the client checks its options', () => {
+  const { client } = fakeClient();
+  for (const bad of [{ minimumLength: 0 }, { minimumLength: 11 }, { maximumLength: 15 }, { debounceMs: -1 }, { debounceMs: 2001 }, { minimumLength: 1.5 }]) assert.throws(() => createSearchClient(client, bad), TypeError);
+  assert.throws(() => createSearchClient({} as never), TypeError);
+});
+
+// --- the recorder -------------------------------------------------------------------------------------------------
+
+function fakeDocument(state = 'visible') {
+  const listeners = new Set<() => void>();
+  const document: RecorderDocument & { visibilityState: string; set(next: string): void; count(): number } = {
+    visibilityState: state,
+    addEventListener: (_type, listener) => void listeners.add(listener),
+    removeEventListener: (_type, listener) => void listeners.delete(listener),
+    set(next) {
+      document.visibilityState = next;
+      for (const listener of [...listeners]) listener();
+    },
+    count: () => listeners.size,
+  };
+  return document;
+}
+
+function fakeWindow() {
+  const listeners = new Set<() => void>();
+  const window: RecorderWindow & { hide(): void; count(): number } = {
+    addEventListener: (_type, listener) => void listeners.add(listener),
+    removeEventListener: (_type, listener) => void listeners.delete(listener),
+    hide: () => listeners.forEach((listener) => listener()),
+    count: () => listeners.size,
+  };
+  return window;
+}
+
+function recorder(steps: Step[] = [undefined], reads: Step[] = [{ enabled: true }], options: Parameters<typeof createUsageRecorder>[1] = {}) {
+  const fake = fakeClient(steps, reads);
+  const document = fakeDocument();
+  const window = fakeWindow();
+  const usage = createUsageRecorder(fake.client, { document, window, ...options });
+  return { ...fake, document, window, usage };
+}
+
+const events = (calls: Call[]) => calls.map((call) => (call.body as { events: UsageKey[] }).events.map(({ kind, id }) => `${kind}:${id}`));
+
+test('events wait for the flush interval, once per kind and id, and go out in one batch', async () => {
+  const { usage, calls, gets } = recorder();
+  usage.record('page', 'orders.list');
+  usage.record('record', 'order:8812');
+  usage.record('page', 'orders.list');
+  await vi.advanceTimersByTimeAsync(9_999);
+  assert.strictEqual(calls.length, 0);
+  await vi.advanceTimersByTimeAsync(1);
+  assert.deepEqual(events(calls), [['record:order:8812', 'page:orders.list']]);
+  assert.strictEqual(calls[0]!.path, '/usage/events');
+  assert.strictEqual(gets.length, 1, 'the setting is read once');
+  usage.record('action', 'invoice.create');
+  await vi.advanceTimersByTimeAsync(10_000);
+  assert.strictEqual(calls.length, 2);
+  assert.strictEqual(gets.length, 1);
+});
+
+test('a full batch goes out at once, and more than a batch goes out in batches of the same size', async () => {
+  const { usage, calls } = recorder(undefined, undefined, { maxBatch: 3 });
+  for (const id of ['a', 'b', 'c', 'd']) usage.record('page', id);
+  await vi.advanceTimersByTimeAsync(0);
+  assert.deepEqual(events(calls), [['page:a', 'page:b', 'page:c']]);
+  await vi.advanceTimersByTimeAsync(10_000);
+  assert.deepEqual(events(calls).at(-1), ['page:d']);
+});
+
+test('the queue keeps 64 events and drops the oldest', async () => {
+  const { usage, calls } = recorder(undefined, undefined, { maxBatch: 32, flushInterval: 60_000 });
+  usage.record('page', 'first');
+  vi.spyOn(Math, 'random');
+  // Fill without ever reaching a batch: the flush stays pending while the setting is read.
+  for (let index = 0; index < 70; index++) usage.record('record', `r${index}`);
+  await vi.advanceTimersByTimeAsync(0);
+  await usage.flush();
+  const sent = events(calls).flat();
+  assert.strictEqual(sent.length, 64 - 0, 'two batches of at most 32 hold 64 events');
+  assert.notInclude(sent, 'page:first');
+  assert.include(sent, 'record:r69');
+});
+
+test('an event that breaks the grammar is dropped, and a call never throws', async () => {
+  const { usage, calls } = recorder();
+  usage.record('page' as never, '');
+  usage.record('page', 'a b');
+  usage.record('other' as never, 'a');
+  usage.record('page', 'a'.repeat(201));
+  usage.record('page', 7 as never);
+  usage.record('page', 'ok');
+  await vi.advanceTimersByTimeAsync(10_000);
+  assert.deepEqual(events(calls), [['page:ok']]);
+});
+
+test('a person who opted out records nothing, and the setting is not read again', async () => {
+  const { usage, calls, gets } = recorder(undefined, [{ enabled: false }]);
+  usage.record('page', 'orders.list');
+  await vi.advanceTimersByTimeAsync(10_000);
+  usage.record('page', 'orders.new');
+  await vi.advanceTimersByTimeAsync(10_000);
+  assert.strictEqual(calls.length, 0);
+  assert.strictEqual(gets.length, 1);
+  usage.setEnabled(true);
+  usage.record('page', 'orders.new');
+  await vi.advanceTimersByTimeAsync(10_000);
+  assert.deepEqual(events(calls), [['page:orders.new']]);
+  usage.setEnabled(false);
+  usage.record('page', 'x');
+  await vi.advanceTimersByTimeAsync(10_000);
+  assert.strictEqual(calls.length, 1);
+});
+
+test('a 409 on the setting (staff acting as the person), or a 404, stops the recorder for good', async () => {
+  for (const status of [409, 404, 403, 401]) {
+    const { usage, calls, gets } = recorder(undefined, [failure(status, 'Impersonation.ActorRefused')]);
+    usage.record('page', 'orders.list');
+    await vi.advanceTimersByTimeAsync(10_000);
+    usage.record('page', 'orders.new');
+    await vi.advanceTimersByTimeAsync(10_000);
+    assert.deepEqual([calls.length, gets.length], [0, 1], String(status));
+  }
+});
+
+test('another failure to read the setting leaves the host to decide: events are sent', async () => {
+  const { usage, calls } = recorder(undefined, [failure(503)]);
+  usage.record('page', 'orders.list');
+  await vi.advanceTimersByTimeAsync(10_000);
+  assert.strictEqual(calls.length, 1);
+});
+
+test('the page becoming hidden sends what is queued', async () => {
+  const { usage, calls, document } = recorder();
+  usage.record('page', 'orders.list');
+  document.set('hidden');
+  await vi.advanceTimersByTimeAsync(0);
+  assert.deepEqual(events(calls), [['page:orders.list']]);
+  usage.record('page', 'orders.new');
+  document.set('visible');
+  await vi.advanceTimersByTimeAsync(100);
+  assert.strictEqual(calls.length, 1, 'becoming visible sends nothing');
+});
+
+test('a failed batch is retried once after 2 to 10 seconds and then dropped', async () => {
+  const { usage, calls } = recorder([failure(503), failure(503), undefined]);
+  usage.record('page', 'orders.list');
+  await vi.advanceTimersByTimeAsync(10_000);
+  assert.strictEqual(calls.length, 1);
+  await vi.advanceTimersByTimeAsync(5_999);
+  assert.strictEqual(calls.length, 1, 'the retry waits the jittered 6 seconds');
+  await vi.advanceTimersByTimeAsync(1);
+  assert.strictEqual(calls.length, 2);
+  assert.deepEqual(events(calls), [['page:orders.list'], ['page:orders.list']]);
+  await vi.advanceTimersByTimeAsync(60_000);
+  assert.strictEqual(calls.length, 2, 'dropped after the second failure');
+});
+
+test('a retry waits between 2 and 10 seconds whatever the jitter', async () => {
+  for (const [random, early, late] of [[0, 1_999, 2_000], [0.999999, 1_999, 10_000]] as const) {
+    vi.spyOn(Math, 'random').mockReturnValue(random);
+    const { usage, calls } = recorder([failure(503), undefined]);
+    usage.record('page', 'orders.list');
+    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(early);
+    assert.strictEqual(calls.length, 1, `not before ${early} ms`);
+    await vi.advanceTimersByTimeAsync(late - early);
+    assert.strictEqual(calls.length, 2, `by ${late} ms`);
+    usage.stop();
+  }
+});
+
+test('a 400 is dropped without a retry, and a 401, 403 or 404 stops the recorder', async () => {
+  const bad = recorder([failure(400, 'Usage.InvalidInput'), undefined]);
+  bad.usage.record('page', 'a');
+  await vi.advanceTimersByTimeAsync(10_000);
+  await vi.advanceTimersByTimeAsync(30_000);
+  assert.strictEqual(bad.calls.length, 1);
+  bad.usage.record('page', 'b');
+  await vi.advanceTimersByTimeAsync(10_000);
+  assert.strictEqual(bad.calls.length, 2, 'it keeps recording');
+  for (const status of [401, 403, 404]) {
+    const gone = recorder([failure(status, 'Usage.Forbidden')]);
+    gone.usage.record('page', 'a');
+    await vi.advanceTimersByTimeAsync(10_000);
+    gone.usage.record('page', 'b');
+    await vi.advanceTimersByTimeAsync(60_000);
+    assert.strictEqual(gone.calls.length, 1, String(status));
+  }
+});
+
+test('pagehide sends the rest with keepalive, at most 32 events and 8 KiB, and never retries', async () => {
+  const { usage, calls, kept, window } = recorder(undefined, undefined, { maxBatch: 32, flushInterval: 60_000 });
+  for (let index = 0; index < 40; index++) usage.record('record', `r${index}`);
+  await vi.advanceTimersByTimeAsync(0);
+  window.hide();
+  assert.strictEqual(kept.length, 1);
+  assert.strictEqual(kept[0]!.path, '/usage/events');
+  const sent = (kept[0]!.body as { events: UsageKey[] }).events;
+  assert.strictEqual(sent.length, 8 + 0, 'the batch of 32 had already left; the 8 left over go with keepalive');
+  assert.strictEqual(calls.length, 1);
+  await vi.advanceTimersByTimeAsync(120_000);
+  assert.strictEqual(kept.length, 1);
+  assert.strictEqual(calls.length, 1);
+});
+
+test('a keepalive batch is trimmed to 32 events and to 8 KiB, keeping the newest', async () => {
+  const wide = recorder(undefined, [{ enabled: true }], { maxBatch: 32, flushInterval: 60_000 });
+  // Held back: the setting never answers, so nothing leaves before the pagehide.
+  const held = recorder(undefined, [() => new Promise(() => undefined)], { maxBatch: 32, flushInterval: 60_000 });
+  for (let index = 0; index < 50; index++) held.usage.record('record', `r${index}`.padEnd(200, 'x'));
+  held.window.hide();
+  const body = held.kept[0]!.body as { events: UsageKey[] };
+  assert.isAtMost(body.events.length, 32);
+  assert.isAtMost(new TextEncoder().encode(JSON.stringify(body)).byteLength, 8 * 1024);
+  assert.strictEqual(body.events.at(-1)!.id.startsWith('r49'), true, 'the newest events are the ones kept');
+  assert.strictEqual(wide.kept.length, 0);
+  // Nothing queued: nothing sent.
+  const empty = recorder();
+  empty.window.hide();
+  assert.strictEqual(empty.kept.length, 0);
+});
+
+test('a batch waiting for its retry goes out with keepalive on pagehide', async () => {
+  const { usage, calls, kept, window } = recorder([failure(503)]);
+  usage.record('page', 'orders.list');
+  await vi.advanceTimersByTimeAsync(10_000);
+  window.hide();
+  assert.deepEqual(kept.map(({ body }) => (body as { events: UsageKey[] }).events), [[{ kind: 'page', id: 'orders.list' }]]);
+  await vi.advanceTimersByTimeAsync(60_000);
+  assert.strictEqual(calls.length, 1);
+});
+
+test('stop sends what is queued, removes its listeners and ends its timers', async () => {
+  const { usage, kept, document, window, calls } = recorder();
+  usage.record('page', 'orders.list');
+  usage.stop();
+  assert.strictEqual(kept.length, 1);
+  assert.deepEqual([document.count(), window.count()], [0, 0]);
+  usage.record('page', 'orders.new');
+  await vi.advanceTimersByTimeAsync(120_000);
+  assert.strictEqual(calls.length, 0);
+  usage.stop();
+});
+
+test('the recorder checks its options', () => {
+  const { client } = fakeClient();
+  for (const bad of [{ maxBatch: 0 }, { maxBatch: 33 }, { flushInterval: 999 }, { flushInterval: 60_001 }]) assert.throws(() => createUsageRecorder(client, bad), TypeError);
+  assert.throws(() => createUsageRecorder({} as never), TypeError);
+});

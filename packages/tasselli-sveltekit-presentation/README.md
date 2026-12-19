@@ -101,6 +101,17 @@ with jitter on 409, 429, 503 and a network failure. It mints its client id in me
 viewers to `onChange`. `client.keepalive(path, body)` from `/client` is the write it leaves with. See
 [presence](../../docs/content/presence.md).
 
+## `/search-client`
+
+`createSearchClient(client, { minimumLength, debounceMs })` asks the BFF's search routes (Tasselli 0.37) for results:
+`search(text)` waits 120 ms after the last keystroke, aborts the request in flight when a newer text comes, skips a text
+below `minimumLength` and answers the checked results (links that are not relative paths are dropped). It also reads the
+person's `frequent` and `recent` items and forgets items or everything, and stops on a 404 from a host without the routes.
+`createUsageRecorder(client)` batches `record(kind, id)` into the usage memory: at most 64 events queued, a batch at 16
+events, every 10 seconds and when the page is hidden, one retry of a failed batch after 2 to 10 seconds, and a `keepalive`
+send of at most 32 events and 8 KiB on `pagehide`. It reads the person's setting once and records nothing for a person who
+opted out. See [search and usage memory](../../docs/content/search.md).
+
 ## `/realtime-client`
 
 `realtimeConnectionOptions(hub, { prepare, onSignedOut, onReconnected })` returns the `withUrl` options of
