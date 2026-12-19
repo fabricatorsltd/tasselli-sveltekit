@@ -23,7 +23,7 @@ test('Escape clears a non-empty input and leaves the palette open, then closes i
 });
 
 test('Escape clears the text again on a second open, even without a user activation between the presses', async ({ page }) => {
-  await page.keyboard.press('Control+k');
+  await page.keyboard.press('ControlOrMeta+k');
   const input = page.getByRole('combobox');
   await input.fill('a');
   await page.keyboard.press('Escape');
@@ -35,7 +35,7 @@ test('Escape clears the text again on a second open, even without a user activat
 
 test('Ctrl+K opens it from a text field, Arrow keys and Enter choose a command and focus returns', async ({ page }) => {
   await page.getByTestId('page-field').focus();
-  await page.keyboard.press('Control+k');
+  await page.keyboard.press('ControlOrMeta+k');
   await expect(palette(page)).toBeVisible();
   await expect(page.getByRole('combobox')).toBeFocused();
   await page.keyboard.press('ArrowDown');
