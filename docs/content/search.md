@@ -116,7 +116,8 @@ recorder.record('page', 'orders.list');
 text comes, skips a text below `minimumLength` (2) or above `maximumLength` (200) and answers the results, with links that
 are not relative paths dropped again. A superseded call resolves `undefined`; any failure rejects with the client's
 `AppRequestError` (429 and 503 are the person's to retry by typing again). A 404 means this host has no search: the client
-stops asking and `unavailable.search` is true. `frequent`, `recent`, `forget`, `forgetAll`, `usageEnabled` and
+stops asking and `unavailable.search` is true. A search is an ephemeral operation (`{ ephemeral: true }` of
+`client.operation`): it keeps no request id in the client. `frequent`, `recent`, `forget`, `forgetAll`, `usageEnabled` and
 `setUsageEnabled` call the usage routes the same way, with `unavailable.usage` after a 404.
 
 `createUsageRecorder(client, { maxBatch, flushInterval })` is the Kit's first batching mechanism:
@@ -129,7 +130,12 @@ stops asking and `unavailable.search` is true. `frequent`, `recent`, `forget`, `
 - on `pagehide` the rest goes out with `client.keepalive('/usage/events', ...)`, at most 32 events and 8 KiB, and is never
   retried: usage memory is a convenience, and losing a few uses is accepted;
 - the person's setting is read once, at the first `record`; a person who opted out, or a session of staff acting as the
-  person (409), records nothing. `setEnabled(false)` drops the queue when the product's own switch turns it off.
+  person (409), records nothing. `setEnabled(false)` drops the queue when the product's own switch turns it off;
+- the events belong to the person `client.owner()` named when they were recorded. When another person signs in in the
+  same tab, or the person signs out, everything held is dropped before any batch, retry or `keepalive`, and the setting
+  is read again for whoever is signed in. A batch the client answers with `Bff.StaleResponse` (the person changed during
+  the call) is dropped with everything held and never retried. Events recorded before any state named a person go to
+  the first person named; events recorded after a sign-out never go out under the next person.
 
 The retry bounds belong to the host's idempotency rule: a retry counts only when it reaches the store within the host's
 `CoalesceWindow` of the first attempt, which the events route's 5 seconds, the single retry within 10 seconds and the
@@ -137,6 +143,6 @@ host's `WriteTimeout` guarantee. Do not retry a batch yourself.
 
 ## Test
 
-`/testing` needs nothing new: the handlers take the same `requestEvent` and `fakeSend` as the others, and
-`requestEvent({ signal })` models a browser that abandons the request. The [contract test](testing.md#the-kits-contract-test)
+The handlers take the same `requestEvent` and `fakeSend` of `/testing` as the others. The one new thing there is
+`requestEvent({ signal })`, which models a browser that abandons the request. The [contract test](testing.md#the-kits-contract-test)
 runs search and usage against a Tasselli 0.37 host.

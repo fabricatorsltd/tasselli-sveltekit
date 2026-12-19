@@ -148,6 +148,10 @@ await client.operation('/factors/remove', { factorId }, { method: 'DELETE' });
   `ActionChallenge` (`originalRequestId`, `action`, `reason`, `resource`, `count`, `phrase`, `assurance`, `methods`,
   `attemptsLeft`, `expiresAt`; never the host's challenge id), or undefined when the member is not the BFF's shape.
   The verification itself is an ordinary operation: `operation('/action-confirmations/verify', { originalRequestId, phrase })`.
+- `operation(path, body, { ephemeral: true })` is for a POST that only reads, such as a search: each call sends a new
+  request id and the client keeps none, so an aborted or failed call holds no receipt. The client keeps at most 32 ids
+  and drops the oldest, so a stream of searches that kept theirs could push out the id of a challenged or
+  outcome-unknown write. The search client sets it.
 - Ownership: the client remembers the person of the last state it saw (`owner()`, the `identity.userId`, or null). When
   another call sees a different person while an operation runs (an account switch in this tab), that operation's
   answer is discarded with `AppRequestError` `Bff.StaleResponse` and its request id ends; the stale answer changes

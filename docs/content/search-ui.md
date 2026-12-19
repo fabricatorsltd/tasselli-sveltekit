@@ -24,6 +24,7 @@ it. The palette follows the WAI-ARIA combobox pattern with a listbox popup, insi
   onMount(() => shortcuts.attach());
 
   const commands = [{ id: 'orders', title: 'Orders', link: '/orders', usage: { kind: 'page', id: 'orders.list' } }];
+  const groupNames: Record<string, string> = { orders: 'Orders', invoices: 'Invoices' };
 </script>
 
 <CommandPalette
@@ -50,7 +51,7 @@ on a 404).
 | `open` | `false` | Bindable. |
 | `search(text, signal)` | none | Answers `{ results, incomplete }` for a text of `minimumLength` or more. The signal aborts when the text changes, the palette closes or the component goes away. |
 | `frequent(signal)`, `recent(signal)` | none | Read once each time the palette opens; five frequent and five recent items show, an item once. |
-| `commands` | `[]` | The product's own items, filtered by the text (title, subtitle and `keywords`, without case or marks) and shown first. Each may carry `shortcut` and `usage`. |
+| `commands` | `[]` | The product's own items, filtered by the text (title, subtitle and `keywords`, without case or marks) and shown first. Each may carry `shortcut` and `usage`. Give each its own `id`: of two with one `id`, only the first shows. |
 | `groupLabel(group)` | the id | The name of a result group. Groups are listed in the order of each group's best result. |
 | `onselect(item)` | none | The person chose an option. |
 | `minimumLength` | `2` | Keep it equal to the host's. |
@@ -63,15 +64,19 @@ Snippets: `item(item, active)` replaces an option's content, `empty(query)` the 
 
 - The input is `role="combobox"` with `aria-expanded`, `aria-controls`, `aria-autocomplete="list"` and
   `aria-activedescendant`; focus stays in it. The list is `role="listbox"` (`aria-busy` while loading), each group a
-  `role="group"` labelled by its heading, each item a `role="option"` with `aria-selected`.
+  `role="group"` labelled by its heading (`role="presentation"`, as in the APG grouped listbox), each item a
+  `role="option"` with `aria-selected`. The active option has the `--kit-color-option-active` background and an inset
+  ring in `--kit-color-focus` (its own outline in forced colors), so it is found without telling the background apart.
+- An item shows once: a command `id`, a result's type and id, or a usage item that repeats is shown the first time only.
 - Up and Down move the active option and wrap; Enter chooses it; Home and End stay with the text field.
-- Escape clears a non-empty input and closes the dialog when the input is empty. The input's `keydown` handles it first
+- Escape clears a non-empty input and closes the dialog when the input is empty (proven in Chromium only; see the
+  [spec deltas](../spec-deltas.md)). The input's `keydown` handles it first
   (`preventDefault()` and `stopPropagation()`), which keeps the browser from turning the key into a close request;
   `Dialog` also has an `oncancel(event)` prop that runs before its own handling and may call `preventDefault()`, which the
   palette uses as a second guard. Chromium ignores a `preventDefault()` on `cancel` without a user activation since the
   last one, so the `keydown` guard is the one relied on.
-- A polite live region announces the result count once the results settle, at most once a second. Zero results show an
-  empty state, and a non-empty `incomplete` shows "Some results could not be loaded" without naming a provider.
+- A polite live region announces the result count once the results settle, or that the search failed, at most once a
+  second. Zero results show an empty state, and a non-empty `incomplete` shows "Some results could not be loaded" without naming a provider.
 - A shortcut is drawn as `<kbd>` elements and named in `aria-keyshortcuts` on the option (a sequence cannot be, so its keys
   stay readable).
 - Closing the palette aborts every request in flight.
@@ -92,9 +97,12 @@ on the document (`attach()`, or `handle(event)` when the product wires the event
 
 A character shortcut is off until the product turns it on, can be remapped (the product passes any `keys`), never fires
 while focus is in an `input`, `textarea`, `select` or contenteditable element, and a sequence waits at most one second
-between keys. The product must give the person a way to turn them off and stores that switch itself: the Kit's
+between keys. A binding with any step that has no Ctrl, Alt or Meta (Enter, Space, Backspace, an arrow, F2, Shift+Down)
+never fires from such a field either, since the field needs the key; outside one it needs no switch. The product must give the person a way to turn them off and stores that switch itself: the Kit's
 accessibility preferences are a strict, versioned record and do not carry it. A modified shortcut such as Ctrl+K works
-from a text field too. Nothing fires during IME composition, nor while a modal dialog other than the palette is open.
+from a text field too. A Ctrl+Alt binding never takes the character AltGr types on a European layout (AltGr+E, the euro
+sign, arrives with Ctrl and Alt held). Nothing fires during IME composition, nor while a modal dialog other than the
+palette is open.
 
 `describeKeys(keys)` gives the parts to draw (`{ type: 'key', text }` and `{ type: 'then' }` between the steps of a
 sequence), `ariaKeys(keys)` the value of `aria-keyshortcuts` (`undefined` for a sequence), `isCharacterShortcut(keys)` and

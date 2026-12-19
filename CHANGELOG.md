@@ -50,7 +50,10 @@ none of the new modules sees no change.
 
 - New `/search-client`: `createSearchClient` (debounce 120 ms, abort of the stale request, checked results, the usage lists,
   forget and the setting) and `createUsageRecorder` (batches of at most 16 events, a queue of 64, a flush every 10 seconds
-  and when hidden, one retry after 2 to 10 seconds, a `keepalive` send on `pagehide`).
+  and when hidden, one retry after 2 to 10 seconds, a `keepalive` send on `pagehide`). The recorder holds a person's uses
+  for that person only: a change of `client.owner()`, or a `Bff.StaleResponse`, drops what it holds before anything is sent.
+- `client.operation` takes `ephemeral: true` for a POST that only reads: a new request id each time, none kept. Searches
+  use it, so they never push a held write's request id out of the client.
 
 ### @tasselli/sveltekit-ui
 
@@ -68,7 +71,9 @@ none of the new modules sees no change.
 - 152 new `kit.webhooks.*` catalog keys, with their Italian translation, and the `Webhooks.*` codes in the provider's error
   messages (`kit.webhooks.error_*`).
 - New `CommandPalette` (combobox and listbox in `Dialog`) and `/shortcuts` (`createShortcuts`, Ctrl+K or Cmd+K, sequences,
-  character shortcuts off by default). `Dialog` takes `oncancel(event)`.
+  character shortcuts off by default; a binding with an unmodified step never fires from a text field, and a Ctrl+Alt
+  binding never takes an AltGr character). `Dialog` takes `oncancel(event)`. The active option carries a ring in
+  `--kit-color-focus`; a failed search is announced; a repeated item key shows once.
 - New properties `--kit-palette-width`, `--kit-palette-max-height` and `--kit-color-option-active`; new keys
   `kit.palette.*`, in English and Italian.
 
