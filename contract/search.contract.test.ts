@@ -219,24 +219,27 @@ describe.runIf(serves)('search against a Tasselli 0.37 host', () => {
     assert.equal((await json(response)).code, 'Bff.BackendUnavailable');
     // The provider's own timeout is 4 seconds and the host's deadline 5: only the abort ends it this soon.
     assert.isBelow(Date.now() - started, 2_500);
-    const end = Date.now() + 3_000;
-    while ((await hostCancellations()) === before && Date.now() < end) await sleep(50);
-    assert.equal(await hostCancellations(), before + 1, 'the provider saw its cancellation token fire');
+    // Counted within 3 seconds of the start, so the provider's own 4 second timeout cannot be what fired its token.
+    let seen = before;
+    while ((seen = await hostCancellations()) === before && Date.now() < started + 3_000) await sleep(50);
+    assert.equal(seen, before + 1, 'the provider saw its cancellation token fire');
   });
 
   test('the search client debounces, aborts the stale request and answers the checked results', async () => {
     const a = await signedIn(loginA);
     const client = createSearchClient(a.helperClient(), { debounceMs: 50 });
     const before = await hostCancellations();
+    const started = Date.now();
     const stale = client.search('wait for it');
     await sleep(200);
     const fresh = client.search('order 88');
     assert.equal(await stale, undefined, 'the older search is released without an answer');
     const answer = await fresh;
     assert.deepEqual(answer!.results.map((result) => result.id), ['8812', '8813']);
-    const end = Date.now() + 3_000;
-    while ((await hostCancellations()) === before && Date.now() < end) await sleep(50);
-    assert.equal(await hostCancellations(), before + 1, 'the aborted request cancelled the waiting provider');
+    // Within 3 seconds of the start, before the provider's own 4 second timeout could fire its token.
+    let seen = before;
+    while ((seen = await hostCancellations()) === before && Date.now() < started + 3_000) await sleep(50);
+    assert.equal(seen, before + 1, 'the aborted request cancelled the waiting provider');
     assert.equal(await client.search('a'), undefined, 'below the minimum length nothing is sent');
     assert.deepEqual(a.calls.filter((call) => call === 'POST /search').length, 2);
   });
