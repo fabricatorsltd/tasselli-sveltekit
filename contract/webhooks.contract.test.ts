@@ -3,16 +3,19 @@
 // while its network switch is on and refuses every send at connect while it is off, so a delivery fails as `unreachable`
 // and nothing leaves the machine; its clock moves (the clock control) to run a delivery out of its age. Runs only when
 // scripts/contract.mjs built the host with the webhook packages (CONTRACT_WEBHOOKS). The host maps the routes again under
-// /webhooks-stepped with a step-up on their Changes group, which the BFF serves with `stepUp: true`.
+// /webhooks-stepped with a step-up on their Changes group, which the BFF serves with `stepUp: true`, and with action
+// confirmation (CONTRACT_ACCESS) a third time under /webhooks-confirmed with RFC 0001 confirmation on each change route,
+// which the BFF serves with `confirm: true`.
 import { randomBytes } from 'node:crypto';
 import { afterEach, assert, test } from 'vitest';
 import { createBff } from '@tasselli/sveltekit-bff';
-import { ceremonyTable } from '@tasselli/sveltekit-bff/ceremonies';
+import { actionConfirmation, actionConfirmationOperations, ceremonyTable } from '@tasselli/sveltekit-bff/ceremonies';
 import { defineBffConfig } from '@tasselli/sveltekit-bff/config';
 import { createWebhooks, webhookRoutes } from '@tasselli/sveltekit-bff/webhooks';
 import { memoryContextStore, requestEvent } from '@tasselli/sveltekit-bff/testing';
 
 const serves = process.env.CONTRACT_WEBHOOKS === '1';
+const confirms = serves && process.env.CONTRACT_ACCESS === '1';
 
 function setting(name: string): string {
   const value = process.env[name];
@@ -49,6 +52,8 @@ afterEach((context) => {
 });
 
 const exchanges: string[] = [];
+// The last upstream write that carried an action ticket, to send it again past the Kit.
+let ticketed: { url: string; init: RequestInit } | undefined;
 // The Cache-Control of every upstream answer that carried a secret.
 const secretCaches: Array<string | null> = [];
 
@@ -61,14 +66,17 @@ const bff = createBff<null>({
       const response = await fetch(input, init);
       const target = new URL(input instanceof Request ? input.url : input);
       const code = response.status >= 400 ? (/"code":"([^"]+)"/.exec(await response.clone().text())?.[1] ?? '') : '';
-      const proof = new Headers(init?.headers).has('x-tasselli-step-up') ? ' (proof)' : '';
-      exchanges.push(`${init?.method ?? 'GET'} ${target.pathname}${target.search} ${response.status} ${code}`.trim() + proof);
+      const headers = new Headers(init?.headers);
+      const proof = headers.has('x-tasselli-step-up') ? ' (proof)' : '';
+      const action = headers.has('x-tasselli-action-ticket') ? ' (ticket)' : headers.get('x-tasselli-action-expected') === '1' ? ' (expected)' : '';
+      if (action === ' (ticket)') ticketed = { url: target.toString(), init: { ...init, headers: new Headers(headers) } };
+      exchanges.push(`${init?.method ?? 'GET'} ${target.pathname}${target.search} ${response.status} ${code}`.trim() + proof + action);
       if (response.status === 201 && /\/(subscriptions|secrets)$/.test(target.pathname)) secretCaches.push(response.headers.get('cache-control'));
       return response;
     },
   }),
-  routes: [...webhookRoutes(), ...webhookRoutes('/webhooks-stepped')],
-  ceremonies: ceremonyTable({ enable: ['/login/password', '/reauthentication/password'] }),
+  routes: [...webhookRoutes(), ...webhookRoutes('/webhooks-stepped'), ...webhookRoutes('/webhooks-confirmed')],
+  ceremonies: ceremonyTable({ enable: ['/login/password', '/reauthentication/password'], entries: { ...actionConfirmation() } }),
 });
 // The browser's `scope` query value is used when the product admits it, else the product's own scope.
 const admitted = new Set([scope, otherScope, 'contract:closed', 'tasselli:account']);
@@ -79,6 +87,9 @@ const productScope = (event: { url: URL }) => {
 const webhooks = createWebhooks(bff, { scope: productScope });
 // The same routes where the host steps up the Changes group.
 const stepped = createWebhooks(bff, { upstream: '/webhooks-stepped', scope: productScope, stepUp: true });
+// The routes where the host confirms each change, and the plain routes told to confirm (the host declared nothing there).
+const confirmed = createWebhooks(bff, { upstream: '/webhooks-confirmed', scope: productScope, confirm: true });
+const unconfirmed = createWebhooks(bff, { scope: productScope, confirm: true });
 type Handler = keyof typeof webhooks;
 
 let id: string | undefined;
@@ -456,6 +467,145 @@ test.runIf(serves)('a host that steps up its changes: each change needs a proof,
   assert.equal((await openContext()).stepUp?.used, undefined, 'the proof is left unspent');
 
   assert.equal((await write('remove', 'DELETE', at(subscriptionPath(subscription)), undefined, { id: subscription }, undefined, on)).status, 204);
+  assert.equal((await read('list', '/webhooks/subscriptions')).body.subscriptions.length, before);
+});
+
+// A confirmed change as the browser sends it: its request id, and the guard asked for on the first send.
+async function confirmedWrite(on: typeof webhooks, handler: Handler, method: string, path: string, body: unknown, params: Record<string, string>, request: string, asks = true) {
+  const checks = handler === 'create' || handler === 'update';
+  if (checks) await network(true);
+  try {
+    const response = await send(on[handler], {
+      path,
+      method,
+      headers: { origin: publicOrigin, 'content-type': 'application/json', 'x-app-csrf': csrf!, 'x-app-request-id': request, ...(asks ? { 'x-app-action-expected': '1' } : {}) },
+      body: JSON.stringify(body),
+      params,
+    });
+    const text = await response.text();
+    return { status: response.status, headers: response.headers, body: text ? JSON.parse(text) : null };
+  } finally {
+    if (checks) await network(false);
+  }
+}
+// The verification through the table's entry; the held proof of a fresh reauthentication meets the challenge's assurance.
+async function confirm(originalRequestId: string) {
+  await verify();
+  const response = await send(bff.operation(actionConfirmationOperations.verify), {
+    method: 'POST',
+    path: actionConfirmationOperations.verify,
+    headers: { origin: publicOrigin, 'content-type': 'application/json', 'x-app-csrf': csrf!, 'x-app-request-id': requestId() },
+    body: JSON.stringify({ originalRequestId }),
+  });
+  const text = await response.text();
+  assert.equal(response.status, 200, text);
+  assert.notMatch(text, /[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}/, 'no ticket reaches the browser');
+}
+
+test.runIf(confirms)('a host that confirms its changes: challenge, verification, the same request sent once with the ticket, the secret once and no replay', async () => {
+  const on = confirmed;
+  const at = (path: string) => path.replace('/webhooks/', '/webhooks-confirmed/');
+  const before = (await read('list', '/webhooks/subscriptions')).body.subscriptions.length;
+  const body = input({ description: 'Confirmed' });
+
+  // The first send asks for the guard and is challenged before anything is written.
+  const create = requestId();
+  let mark = exchanges.length;
+  const challenged = await confirmedWrite(on, 'create', 'POST', '/webhooks/subscriptions', body, {}, create);
+  assert.deepEqual([challenged.status, challenged.body.code], [403, 'Bff.ActionConfirmationRequired'], JSON.stringify(challenged.body));
+  const challenge = challenged.body.challenge;
+  assert.deepEqual([challenge.originalRequestId, challenge.action, challenge.reason, challenge.resource, challenge.count], [create, 'webhooks.create', 'required', { kind: 'webhook', displayName: scope }, 1]);
+  assert.isNotNull(challenge.assurance, 'the challenge carries the assurance the verification must meet');
+  assert.deepEqual(exchanges.slice(mark).filter((line) => line.includes('/webhooks')), ['POST /webhooks-confirmed/subscriptions?scope=contract%3Ahooks 403 Authentication.ActionConfirmationRequired (expected)']);
+  assert.equal((await read('list', '/webhooks/subscriptions')).body.subscriptions.length, before, 'nothing was created');
+
+  await confirm(create);
+  // A changed body under the confirmed request id is refused here; the ticket stays for the request as confirmed.
+  mark = exchanges.length;
+  const changed = await confirmedWrite(on, 'create', 'POST', '/webhooks/subscriptions', { ...body, url: 'https://10.0.0.5/hooks/elsewhere' }, {}, create);
+  assert.deepEqual([changed.status, changed.body.code], [409, 'Bff.RequestConflict']);
+  const rescoped = await confirmedWrite(on, 'create', 'POST', `/webhooks/subscriptions?scope=${encodeURIComponent(otherScope)}`, body, {}, create);
+  assert.deepEqual([rescoped.status, rescoped.body.code], [409, 'Bff.RequestConflict']);
+  assert.deepEqual(exchanges.slice(mark).filter((line) => line.includes('/webhooks')), []);
+
+  const created = await confirmedWrite(on, 'create', 'POST', '/webhooks/subscriptions', body, {}, create);
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.equal(created.headers.get('cache-control'), 'private, no-store');
+  assert.match(created.body.secret.value, secretShape);
+  assert.deepEqual(exchanges.slice(mark).filter((line) => line.includes('/webhooks')), ['POST /webhooks-confirmed/subscriptions?scope=contract%3Ahooks 201 (ticket)']);
+  const subscription: string = created.body.subscription.id;
+  let context = JSON.stringify(await openContext());
+  assert.notInclude(context, created.body.secret.value, 'the secret is not in the sealed context');
+  assert.notInclude(context, 'whsec_');
+  assert.notInclude(context, new Headers(ticketed!.init.headers).get('x-tasselli-action-ticket')!, 'the spent ticket is gone');
+
+  // The answer went out once: the Kit refuses the same request, and the host refuses its spent ticket with no secret.
+  mark = exchanges.length;
+  const again = await confirmedWrite(on, 'create', 'POST', '/webhooks/subscriptions', body, {}, create);
+  assert.deepEqual([again.status, again.body.code], [409, 'Bff.OneTimeResponseAlreadyDelivered']);
+  assert.deepEqual(exchanges.slice(mark).filter((line) => line.includes('/webhooks')), []);
+  const replayed = await fetch(ticketed!.url, ticketed!.init);
+  const replayText = await replayed.text();
+  assert.equal(replayed.status, 409);
+  assert.include(replayText, 'Authentication.ActionAlreadyCompleted');
+  assert.notInclude(replayText, 'whsec_');
+  assert.equal((await read('list', '/webhooks/subscriptions')).body.subscriptions.length, before + 1, 'created once');
+
+  // A rotation names the subscription by the host of its URL, and shows the new secret once.
+  const rotate = requestId();
+  const rotation = await confirmedWrite(on, 'rotate', 'POST', at(`${subscriptionPath(subscription)}/secrets`), {}, { id: subscription }, rotate);
+  assert.deepEqual([rotation.status, rotation.body.challenge?.action, rotation.body.challenge?.resource], [403, 'webhooks.rotate-secret', { kind: 'webhook', displayName: '10.0.0.5' }]);
+  await confirm(rotate);
+  const rotated = await confirmedWrite(on, 'rotate', 'POST', at(`${subscriptionPath(subscription)}/secrets`), {}, { id: subscription }, rotate);
+  assert.equal(rotated.status, 201, JSON.stringify(rotated.body));
+  assert.match(rotated.body.secret.value, secretShape);
+  context = JSON.stringify(await openContext());
+  assert.notInclude(context, rotated.body.secret.value);
+  assert.notInclude(context, 'whsec_');
+
+  // An edit the route refuses after the ticket was spent (a stale version): the Kit drops the ticket, and the same request
+  // again starts a new challenge without it.
+  const stale = requestId();
+  const version = (await found(subscription)).version;
+  const edit = { ...body, version: version - 1 };
+  assert.equal((await confirmedWrite(on, 'update', 'PATCH', at(subscriptionPath(subscription)), edit, { id: subscription }, stale)).status, 403);
+  await confirm(stale);
+  const conflict = await confirmedWrite(on, 'update', 'PATCH', at(subscriptionPath(subscription)), edit, { id: subscription }, stale);
+  assert.deepEqual([conflict.status, conflict.body.code], [409, 'Webhooks.Conflict']);
+  mark = exchanges.length;
+  const restarted = await confirmedWrite(on, 'update', 'PATCH', at(subscriptionPath(subscription)), edit, { id: subscription }, stale);
+  assert.deepEqual([restarted.status, restarted.body.code, restarted.body.challenge?.action], [403, 'Bff.ActionConfirmationRequired', 'webhooks.update']);
+  assert.ok(exchanges.slice(mark).every((line) => !line.endsWith('(ticket)')), exchanges.slice(mark).join('\n'));
+
+  // An edit and a recovery across the URL change, each confirmed.
+  const update = requestId();
+  const moved = { ...body, url: 'https://10.0.0.5/hooks/confirmed', version };
+  assert.equal((await confirmedWrite(on, 'update', 'PATCH', at(subscriptionPath(subscription)), moved, { id: subscription }, update)).status, 403);
+  await confirm(update);
+  const updated = await confirmedWrite(on, 'update', 'PATCH', at(subscriptionPath(subscription)), moved, { id: subscription }, update);
+  assert.equal(updated.status, 200, JSON.stringify(updated.body));
+  assert.equal(updated.body.url, 'https://10.0.0.5/hooks/confirmed');
+  const recover = requestId();
+  const since = { since: new Date(Date.now() - 3_600_000).toISOString() };
+  const recovery = await confirmedWrite(on, 'recoverAcrossUrlChange', 'POST', at(`${subscriptionPath(subscription)}/recover-across-url-change`), since, { id: subscription }, recover);
+  assert.deepEqual([recovery.status, recovery.body.challenge?.action], [403, 'webhooks.recover-across-url-change']);
+  await confirm(recover);
+  const recovered = await confirmedWrite(on, 'recoverAcrossUrlChange', 'POST', at(`${subscriptionPath(subscription)}/recover-across-url-change`), since, { id: subscription }, recover);
+  assert.equal(recovered.status, 200, JSON.stringify(recovered.body));
+
+  // A scope the host does not let the person manage: the confirmation filter's empty 404, read as Webhooks.NotFound.
+  const closed = await confirmedWrite(on, 'create', 'POST', '/webhooks/subscriptions?scope=contract:closed', body, {}, requestId());
+  assert.deepEqual([closed.status, closed.body.code, closed.body.source], [404, 'Webhooks.NotFound', 'backend']);
+
+  // The guard: a route that declares no action refuses a first send that asks for it, and writes nothing.
+  const count = (await read('list', '/webhooks/subscriptions')).body.subscriptions.length;
+  const refused = await confirmedWrite(unconfirmed, 'create', 'POST', '/webhooks/subscriptions', input({ description: 'Unconfirmed' }), {}, requestId());
+  assert.deepEqual([refused.status, refused.body.code], [400, 'Authentication.ActionConfirmationNotConfigured'], JSON.stringify(refused.body));
+  assert.equal((await read('list', '/webhooks/subscriptions')).body.subscriptions.length, count);
+
+  context = JSON.stringify(await openContext());
+  assert.notInclude(context, 'whsec_');
+  assert.equal((await write('remove', 'DELETE', subscriptionPath(subscription), undefined, { id: subscription })).status, 204);
   assert.equal((await read('list', '/webhooks/subscriptions')).body.subscriptions.length, before);
 });
 

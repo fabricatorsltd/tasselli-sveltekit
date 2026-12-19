@@ -5,7 +5,11 @@
 // no case ever leaves the machine. Test controls publish an event and flip the switch. The URL, the retry and the age
 // limits are short, and the host clock moves (the clock control), so a delivery can run out of its age. The same routes
 // are mapped a second time under /webhooks-stepped with a step-up on their Changes group, as a host that steps up the
-// writes that can send data to a new place: a proof younger than two minutes, in the step-up header only.
+// writes that can send data to a new place: a proof younger than two minutes, in the step-up header only. With action
+// confirmation (0.34 and later) they are mapped a third time under /webhooks-confirmed with RFC 0001 confirmation on each
+// route of Changes, its own action name and the policy of the Tasselli guide: the scope and the body as sent are bound to
+// the ticket, the target is resolved as the routes check it, and the verification asks for a primary authentication younger
+// than two minutes.
 using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.RateLimiting;
@@ -13,6 +17,9 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Tasselli.Application.Security.Secrets;
 using Tasselli.Application.Security.StrongAuthentication;
+#if TASSELLI_ACTION_CONFIRMATION
+using Tasselli.Authentication.ActionConfirmation;
+#endif
 using Tasselli.Authentication.AspNetCore;
 using Tasselli.Security.DataProtection;
 using Tasselli.Tenancy;
@@ -73,6 +80,13 @@ internal static class ContractWebhooks
         app.MapTasselliWebhooks("/webhooks", Policy, RateLimit);
         app.MapTasselliWebhooks("/webhooks-stepped", Policy, RateLimit)
             .Changes.RequireTasselliAssurance(AuthenticationAssurance.Primary, TimeSpan.FromMinutes(2), allowElevation: false);
+#if TASSELLI_ACTION_CONFIRMATION
+        WebhookRoutes confirmed = app.MapTasselliWebhooks("/webhooks-confirmed", Policy, RateLimit);
+        confirmed.Create.RequireTasselliActionConfirmation("webhooks.create", ConfirmWebhookChange);
+        confirmed.Update.RequireTasselliActionConfirmation("webhooks.update", ConfirmWebhookChange);
+        confirmed.RotateSecret.RequireTasselliActionConfirmation("webhooks.rotate-secret", ConfirmWebhookChange);
+        confirmed.RecoverAcrossUrlChange.RequireTasselliActionConfirmation("webhooks.recover-across-url-change", ConfirmWebhookChange);
+#endif
         // Test controls: an event of a scope, and the switch that lets the host's callback admit the endpoint.
         app.MapPost(
             "/contract/test/webhooks/publish",
@@ -93,6 +107,25 @@ internal static class ContractWebhooks
             }
         );
     }
+
+#if TASSELLI_ACTION_CONFIRMATION
+    private static void ConfirmWebhookChange(ActionConfirmationPolicy action)
+    {
+        action.Assurance = new AssuranceRequirement(AuthenticationAssurance.Primary, TimeSpan.FromMinutes(2));
+        action.Describe = context =>
+        {
+            WebhookWriteInput input = context.Argument<WebhookWriteInput>(0);
+            return new ActionRequest(
+                [new("webhook", input.SubscriptionId?.ToString() ?? "new")],
+                ActionPayload.Create().Add("scope", input.Scope).Add("body", input.Body)
+            );
+        };
+        action.Resolve = async (context, request, cancellationToken) =>
+            await context.Argument<WebhookWriteInput>(0).ResolveAsync(context.User, cancellationToken) is { } target
+                ? new ActionState([new(target.Version, target.DisplayName)])
+                : null;
+    }
+#endif
 
     private static JsonElement Json(string text) => JsonDocument.Parse(text).RootElement.Clone();
 }
