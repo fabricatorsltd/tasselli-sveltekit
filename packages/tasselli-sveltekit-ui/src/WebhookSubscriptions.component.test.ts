@@ -1,0 +1,347 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import { kitMessagesIt } from './messages-it.js';
+import type { WebhookAttempt, WebhookClient, WebhookDelivery, WebhookSubscription, WebhookType } from './webhooks.js';
+import WebhookHost from '../test/WebhookHost.svelte';
+
+const guid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const isolate = (text: string) => `⁨${text}⁩`;
+const secretValue = 'whsec_MfKQ9r8GtsPMgbZyHMFiRrQ3rzHbqkwXkE2gnnFsMv8=';
+const otherSecret = 'whsec_ZmFrZWZha2VmYWtlZmFrZWZha2VmYWtlZmFrZWZha2U=';
+
+const subscription = (n: number, extra: Partial<WebhookSubscription> = {}): WebhookSubscription => ({
+  id: guid(n),
+  url: `https://hooks.example/in/${n}?token=abc`,
+  types: ['invoice.paid'],
+  allTypes: false,
+  description: `Billing ${n}`,
+  state: 'enabled',
+  disabledReason: null,
+  createdAt: '2026-12-01T08:00:00Z',
+  urlChangedAt: '2026-12-01T08:00:00Z',
+  failingSince: null,
+  pausedUntil: null,
+  secrets: [{ id: guid(100 + n), createdAt: '2026-12-01T08:00:00Z', expiresAt: null }],
+  version: 3,
+  ...extra,
+});
+
+const types: WebhookType[] = [
+  { key: 'invoice.paid', description: 'An invoice was paid.', example: null, deprecated: false, replacedBy: null },
+  { key: 'invoice.voided', description: 'An invoice was voided.', example: null, deprecated: true, replacedBy: 'invoice.cancelled' },
+];
+
+const delivery = (n: number, extra: Partial<WebhookDelivery> = {}): WebhookDelivery => ({
+  id: guid(200 + n),
+  messageId: `msg_${n}`,
+  type: 'invoice.paid',
+  state: 'failed',
+  endReason: 'expired',
+  attempts: 3,
+  createdAt: `2026-12-0${n}T08:00:00Z`,
+  nextDue: null,
+  lastClass: 'status',
+  lastStatusCode: 500,
+  completedAt: `2026-12-0${n}T09:00:00Z`,
+  ...extra,
+});
+
+interface Call {
+  path: string;
+  body: unknown;
+  method: string;
+}
+
+// The BFF as the screen sees it: reads by path (without the query), writes recorded and answered by `write`.
+function fakeClient(reads: Record<string, unknown>, write: (call: Call) => unknown = () => ({})) {
+  const got: string[] = [];
+  const calls: Call[] = [];
+  const client: WebhookClient = {
+    async get<T>(path: string) {
+      got.push(path);
+      const found = reads[path] ?? reads[path.split('?')[0]!];
+      const value = typeof found === 'function' ? (found as (path: string) => unknown)(path) : found;
+      if (value && typeof value === 'object' && 'code' in value && 'status' in value) throw value;
+      if (value === undefined) throw Object.assign(new Error(path), { code: 'Test.Unexpected', status: 404 });
+      return structuredClone(value) as T;
+    },
+    async operation(path, body, options) {
+      const call = { path, body, method: options?.method ?? 'POST' };
+      calls.push(call);
+      const answer = write(call);
+      if (answer instanceof Error || (answer && typeof answer === 'object' && 'code' in answer && 'status' in answer)) throw answer;
+      return answer;
+    },
+  };
+  return { client, got, calls };
+}
+
+const formatInstant = (instant: string) => `at ${instant.slice(0, 10)}`;
+
+function mount(list: WebhookSubscription[], write?: (call: Call) => unknown, more: Record<string, unknown> = {}, props: Record<string, unknown> = {}, config = {}) {
+  const fake = fakeClient({ '/api/webhooks/subscriptions': { subscriptions: list }, '/api/webhooks/types': { types }, ...more }, write);
+  const result = render(WebhookHost, { props: { config, webhooks: { client: fake.client, formatInstant, ...props } } });
+  return { ...result, ...fake, user: userEvent.setup() };
+}
+
+const rowOf = (name: string) => screen.getByRole('row', { name: new RegExp(name) });
+const refused = (code: string, status = 400) => ({ code, status });
+
+describe('WebhookSubscriptions: the list', () => {
+  it('lists the endpoints with their status, event count and no token of the address', async () => {
+    mount([subscription(1), subscription(2, { state: 'disabled', disabledReason: 'failing', allTypes: true, types: [], description: null }), subscription(3, { failingSince: '2026-12-02T10:00:00Z', pausedUntil: '2026-12-02T12:00:00Z', types: ['a.b', 'c.d'] })]);
+    await screen.findByText('Billing 1');
+    const first = rowOf('Billing 1');
+    expect(within(first).getByText('Active')).toBeTruthy();
+    expect(within(first).getByText('1 event')).toBeTruthy();
+    expect(within(first).getByText('hooks.example/in/1...')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('token=abc');
+    const second = rowOf('hooks.example/in/2');
+    expect(within(second).getByText('Disabled')).toBeTruthy();
+    expect(within(second).getByText('Disabled after it kept failing.')).toBeTruthy();
+    expect(within(second).getByText('Every event')).toBeTruthy();
+    const third = rowOf('Billing 3');
+    expect(within(third).getByText('Failing since at 2026-12-02.')).toBeTruthy();
+    expect(within(third).getByText('Paused until at 2026-12-02.')).toBeTruthy();
+    expect(within(third).getByText('2 events')).toBeTruthy();
+    expect(within(second).getByRole('button', { name: `Enable ${isolate('hooks.example/in/2...')}` })).toBeTruthy();
+  });
+
+  it('reads the scope it was given and shows the empty state', async () => {
+    const { got } = mount([], undefined, { '/api/webhooks/subscriptions': { subscriptions: [] } }, { scope: 'team/7' });
+    expect(await screen.findByText('No endpoints yet.')).toBeTruthy();
+    expect(got).toEqual(['/api/webhooks/subscriptions?scope=team%2F7', '/api/webhooks/types?scope=team%2F7']);
+  });
+
+  it('says the list could not load and reads again on a retry', async () => {
+    let attempts = 0;
+    const { user } = mount([], undefined, { '/api/webhooks/subscriptions': () => (++attempts === 1 ? refused('Bff.SignInRequired', 401) : { subscriptions: [subscription(1)] }) });
+    expect(await screen.findByText('The endpoints could not be loaded.')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toBe('Sign in to continue.');
+    expect((screen.getByRole('button', { name: 'Add an endpoint' }) as HTMLButtonElement).disabled).toBe(true);
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Billing 1')).toBeTruthy();
+  });
+});
+
+describe('WebhookSubscriptions: add and edit', () => {
+  it('adds an endpoint, shows the secret once and forgets it when the dialog closes', async () => {
+    const { user, calls } = mount([], (call) => (call.method === 'POST' ? { subscription: subscription(9, { description: 'New' }), secret: { id: guid(300), value: secretValue } } : {}));
+    await screen.findByText('No endpoints yet.');
+    await user.click(screen.getByRole('button', { name: 'Add an endpoint' }));
+    const dialog = screen.getByRole('dialog', { name: 'Add an endpoint' });
+    await user.type(within(dialog).getByLabelText(/^Address/), 'https://hooks.example/in');
+    await user.type(within(dialog).getByLabelText('Description'), 'New');
+    await user.click(within(dialog).getByRole('checkbox', { name: /invoice.paid/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]).toEqual({ path: '/webhooks/subscriptions', body: { url: 'https://hooks.example/in', types: ['invoice.paid'], allTypes: false, description: 'New' }, method: 'POST' });
+    const shown = await screen.findByRole('dialog', { name: 'Your signing secret' });
+    expect(within(shown).getByText(secretValue)).toBeTruthy();
+    expect(within(shown).getByText('Copy it now. It is shown once and cannot be read again.')).toBeTruthy();
+    // The secret dialog is blocking: it has its own button, and nothing else closes it.
+    await fireEvent.keyDown(shown, { key: 'Escape' });
+    await user.click(within(shown).getByRole('button', { name: 'I have copied it' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Your signing secret' })).toBeNull());
+    expect(document.body.textContent).not.toContain(secretValue);
+    expect(await screen.findByText('New')).toBeTruthy();
+    expect(await screen.findByText('Endpoint added.')).toBeTruthy();
+  });
+
+  it('sends every event when asked, and refuses an empty address or no event before any request', async () => {
+    const { user, calls } = mount([], () => ({ subscription: subscription(9), secret: { id: guid(300), value: secretValue } }));
+    await screen.findByText('No endpoints yet.');
+    await user.click(screen.getByRole('button', { name: 'Add an endpoint' }));
+    const dialog = screen.getByRole('dialog', { name: 'Add an endpoint' });
+    await user.click(within(dialog).getByRole('button', { name: 'Add' }));
+    expect(within(dialog).getByText('Fill in this field.')).toBeTruthy();
+    expect(within(dialog).getByText('Choose at least one event, or send every event.')).toBeTruthy();
+    expect(calls).toHaveLength(0);
+    await user.type(within(dialog).getByLabelText(/^Address/), 'https://hooks.example/in');
+    await user.click(within(dialog).getByRole('checkbox', { name: /Send every event/ }));
+    expect((within(dialog).getByRole('checkbox', { name: /invoice.paid/ }) as HTMLInputElement).disabled).toBe(true);
+    await user.click(within(dialog).getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]!.body).toEqual({ url: 'https://hooks.example/in', types: [], allTypes: true, description: null });
+  });
+
+  it('keeps the dialog open and explains a refused address', async () => {
+    const { user } = mount([], () => refused('Webhooks.InvalidUrl'));
+    await screen.findByText('No endpoints yet.');
+    await user.click(screen.getByRole('button', { name: 'Add an endpoint' }));
+    const dialog = screen.getByRole('dialog', { name: 'Add an endpoint' });
+    await user.type(within(dialog).getByLabelText(/^Address/), 'http://hooks.example');
+    await user.click(within(dialog).getByRole('checkbox', { name: /Send every event/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Add' }));
+    expect(await within(dialog).findByText('This address was refused. Use a public https address that accepts POST requests.')).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Your signing secret' })).toBeNull();
+  });
+
+  it('edits an endpoint with its address and version, and tells a conflict apart', async () => {
+    let answers = 0;
+    const { user, calls } = mount([subscription(1)], (call) => (++answers === 1 ? subscription(1, { description: 'Renamed', version: 4 }) : refused('Webhooks.Conflict', 409)), {});
+    await user.click(await screen.findByRole('button', { name: `Edit ${isolate('Billing 1')}` }));
+    const dialog = screen.getByRole('dialog', { name: 'Edit the endpoint' });
+    const description = within(dialog).getByLabelText('Description');
+    await user.clear(description);
+    await user.type(description, 'Renamed');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]).toEqual({ path: `/webhooks/subscriptions/${guid(1)}`, body: { url: 'https://hooks.example/in/1?token=abc', types: ['invoice.paid'], allTypes: false, description: 'Renamed', version: 3 }, method: 'PATCH' });
+    expect(await screen.findByText('Renamed')).toBeTruthy();
+    await user.click(await screen.findByRole('button', { name: `Edit ${isolate('Renamed')}` }));
+    await user.click(within(screen.getByRole('dialog', { name: 'Edit the endpoint' })).getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('This endpoint was changed meanwhile, or it is disabled. Reload the page and try again.')).toBeTruthy();
+  });
+
+  it('warns when the address changes, and lists the secrets with an end now only when there is more than one', async () => {
+    const two = subscription(1, { secrets: [{ id: guid(101), createdAt: '2026-12-01T08:00:00Z', expiresAt: '2026-12-09T08:00:00Z' }, { id: guid(102), createdAt: '2026-12-08T08:00:00Z', expiresAt: null }] });
+    const { user, calls } = mount([two], (call) => (call.method === 'DELETE' ? undefined : {}), { '/api/webhooks/subscriptions': { subscriptions: [two] } });
+    await user.click(await screen.findByRole('button', { name: `Edit ${isolate('Billing 1')}` }));
+    const dialog = screen.getByRole('dialog', { name: 'Edit the endpoint' });
+    expect(within(dialog).getByText('Secret 1')).toBeTruthy();
+    expect(within(dialog).getByText('Created at 2026-12-01. Ends at 2026-12-09.')).toBeTruthy();
+    expect(within(dialog).queryByText(/messages waiting for the old address/)).toBeNull();
+    await user.type(within(dialog).getByLabelText(/^Address/), '2');
+    expect(within(dialog).getByText(/messages waiting for the old address/)).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: 'End Secret 1 now' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'End now' }));
+    await waitFor(() => expect(calls).toEqual([{ path: `/webhooks/subscriptions/${guid(1)}/secrets/${guid(101)}`, body: undefined, method: 'DELETE' }]));
+  });
+});
+
+describe('WebhookSubscriptions: switches and secrets', () => {
+  it('disables after a confirmation with the version, and enables at once', async () => {
+    const { user, calls } = mount([subscription(1)], (call) => subscription(1, call.path.endsWith('/disable') ? { state: 'disabled', disabledReason: 'person', version: 4 } : { version: 5 }));
+    await user.click(within(await screen.findByRole('row', { name: /Billing 1/ })).getByRole('button', { name: `Disable ${isolate('Billing 1')}` }));
+    expect(calls).toHaveLength(0);
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Disable' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]).toEqual({ path: `/webhooks/subscriptions/${guid(1)}/disable`, body: { version: 3 }, method: 'POST' });
+    expect(await screen.findByText('Disabled by a person.')).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: `Enable ${isolate('Billing 1')}` })));
+    await user.click(screen.getByRole('button', { name: `Enable ${isolate('Billing 1')}` }));
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[1]).toEqual({ path: `/webhooks/subscriptions/${guid(1)}/enable`, body: { version: 4 }, method: 'POST' });
+    expect(await screen.findByText('Endpoint enabled.')).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: `Disable ${isolate('Billing 1')}` })));
+  });
+
+  it('rotates after a confirmation and shows the new secret once', async () => {
+    const { user, calls } = mount([subscription(1)], () => ({ secret: { id: guid(301), value: otherSecret } }));
+    await user.click(await screen.findByRole('button', { name: `Create a new signing secret for ${isolate('Billing 1')}` }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'New secret' }));
+    const shown = await screen.findByRole('dialog', { name: 'Your new signing secret' });
+    expect(within(shown).getByText(otherSecret)).toBeTruthy();
+    expect(calls).toEqual([{ path: `/webhooks/subscriptions/${guid(1)}/secrets`, body: {}, method: 'POST' }]);
+    await user.click(within(shown).getByRole('button', { name: 'I have copied it' }));
+    await waitFor(() => expect(document.body.textContent).not.toContain(otherSecret));
+  });
+
+  it('deletes after a confirmation and moves focus to the heading', async () => {
+    const { user, calls } = mount([subscription(1), subscription(2)], () => undefined);
+    await user.click(await screen.findByRole('button', { name: `Delete ${isolate('Billing 1')}` }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(calls).toEqual([{ path: `/webhooks/subscriptions/${guid(1)}`, body: undefined, method: 'DELETE' }]));
+    await waitFor(() => expect(screen.queryByText('Billing 1')).toBeNull());
+    expect(screen.getByText('Billing 2')).toBeTruthy();
+    expect(await screen.findByText('Endpoint deleted.')).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Webhooks' }));
+  });
+});
+
+describe('WebhookSubscriptions: test, log, redelivery and recovery', () => {
+  const logPath = `/api/webhooks/subscriptions/${guid(1)}/deliveries`;
+
+  it('sends a test message and opens the log', async () => {
+    const { user, calls } = mount([subscription(1)], () => ({ deliveryId: guid(250) }), { [logPath]: { items: [delivery(1, { type: 'tasselli.webhook.ping', state: 'pending', endReason: null, attempts: 0, lastClass: null, lastStatusCode: null })], nextAfter: null } });
+    await user.click(await screen.findByRole('button', { name: `Send a test message to ${isolate('Billing 1')}` }));
+    await waitFor(() => expect(calls).toEqual([{ path: `/webhooks/subscriptions/${guid(1)}/test`, body: {}, method: 'POST' }]));
+    const dialog = await screen.findByRole('dialog', { name: `Delivery log of ${isolate('Billing 1')}` });
+    expect(await within(dialog).findByText('tasselli.webhook.ping')).toBeTruthy();
+    expect(within(dialog).getAllByText('Waiting').length).toBeGreaterThan(0);
+    expect(within(dialog).getByText('Not sent yet')).toBeTruthy();
+  });
+
+  it('explains a test that is already pending', async () => {
+    const { user } = mount([subscription(1)], () => refused('Webhooks.TestPending', 409));
+    await user.click(await screen.findByRole('button', { name: `Send a test message to ${isolate('Billing 1')}` }));
+    expect(await screen.findByText('A test message is still waiting. Try again when it has been sent.')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('reads the log with its filter and pages, shows the attempts of one delivery and sends one again', async () => {
+    const attempts: WebhookAttempt[] = [
+      { number: 1, at: '2026-12-01T08:00:01Z', class: 'status', statusCode: 500, durationMilliseconds: 120, excerpt: 'oops' },
+      { number: 2, at: '2026-12-01T08:05:00Z', class: 'unreachable', statusCode: null, durationMilliseconds: null, excerpt: null },
+    ];
+    const { user, calls, got } = mount([subscription(1)], () => ({}), {
+      [logPath]: (path: string) => (path.includes('after=c1') ? { items: [delivery(1, { state: 'delivered', endReason: null, lastClass: 'delivered', lastStatusCode: 200 })], nextAfter: null } : path.includes('state=failed') ? { items: [delivery(2)], nextAfter: null } : { items: [delivery(3), delivery(2, { type: 'tasselli.webhook.ping' })], nextAfter: 'c1' }),
+      [`/api/webhooks/deliveries/${guid(203)}`]: { delivery: delivery(3), attempts },
+    });
+    await user.click(await screen.findByRole('button', { name: `Open the delivery log of ${isolate('Billing 1')}` }));
+    const dialog = await screen.findByRole('dialog', { name: `Delivery log of ${isolate('Billing 1')}` });
+    await within(dialog).findAllByText('Gave up after the maximum age.');
+    expect(within(dialog).getAllByText('Refused with status 500').length).toBeGreaterThan(0);
+    // A ping is never offered again; a failed event is.
+    expect(within(dialog).getAllByRole('button', { name: /^Send the delivery of/ })).toHaveLength(1);
+    await user.click(within(dialog).getByRole('button', { name: 'Load more' }));
+    expect(await within(dialog).findByText('Accepted (200)')).toBeTruthy();
+    expect(got.some((path) => path.includes('after=c1'))).toBe(true);
+    await user.click(within(dialog).getAllByRole('button', { name: /^Details of the delivery/ })[0]!);
+    expect(await within(dialog).findByText('Message msg_3')).toBeTruthy();
+    expect(within(dialog).getByText('oops')).toBeTruthy();
+    expect(within(dialog).getByText('120 ms')).toBeTruthy();
+    expect(within(dialog).getByText('Not recorded')).toBeTruthy();
+    await user.click(within(dialog).getAllByRole('button', { name: /^Send the delivery of/ })[0]!);
+    await waitFor(() => expect(calls).toEqual([{ path: `/webhooks/deliveries/${guid(203)}/redeliver`, body: {}, method: 'POST' }]));
+    expect(await within(dialog).findByText('Queued to be sent again.')).toBeTruthy();
+    await user.selectOptions(within(dialog).getByLabelText('Show'), 'failed');
+    await waitFor(() => expect(got.some((path) => path.includes('state=failed'))).toBe(true));
+  });
+
+  it('explains a delivery that cannot be sent again', async () => {
+    const { user } = mount([subscription(1)], () => refused('Webhooks.NotRedeliverable', 409), { [logPath]: { items: [delivery(3)], nextAfter: null } });
+    await user.click(await screen.findByRole('button', { name: `Open the delivery log of ${isolate('Billing 1')}` }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(await within(dialog).findByRole('button', { name: /^Send the delivery of/ }));
+    expect(await within(dialog).findByText('This delivery cannot be sent again right now.')).toBeTruthy();
+  });
+
+  it('recovers the events of a period, and across an address change when asked', async () => {
+    const { user, calls } = mount([subscription(1)], () => ({ inserted: 2, reset: 1, skipped: 0, hasMore: true }));
+    await user.click(await screen.findByRole('button', { name: `Recover missed events for ${isolate('Billing 1')}` }));
+    const dialog = screen.getByRole('dialog', { name: `Recover missed events for ${isolate('Billing 1')}` });
+    await user.selectOptions(within(dialog).getByLabelText('Events from the last'), 'week');
+    const before = Date.now();
+    await user.click(within(dialog).getByRole('button', { name: 'Recover' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]!.path).toBe(`/webhooks/subscriptions/${guid(1)}/recover`);
+    const since = Date.parse((calls[0]!.body as { since: string }).since);
+    expect(Math.abs(before - 7 * 86_400_000 - since)).toBeLessThan(5_000);
+    expect(await within(dialog).findByText('2 queued, 1 sent again, 0 left as they were. More events are left. Run it again.')).toBeTruthy();
+    await user.click(within(dialog).getByRole('checkbox', { name: /Include events that failed/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Recover' }));
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[1]!.path).toBe(`/webhooks/subscriptions/${guid(1)}/recover-across-url-change`);
+  });
+
+  it('offers no recovery for a disabled endpoint', async () => {
+    const { user } = mount([subscription(1, { state: 'disabled', disabledReason: 'person' })]);
+    await user.click(await screen.findByRole('button', { name: `Recover missed events for ${isolate('Billing 1')}` }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('Enable the endpoint to recover events.')).toBeTruthy();
+    expect(within(dialog).queryByRole('button', { name: 'Recover' })).toBeNull();
+  });
+});
+
+describe('WebhookSubscriptions: language', () => {
+  it('speaks Italian with the Italian catalog', async () => {
+    mount([subscription(1)], undefined, {}, {}, { messages: kitMessagesIt });
+    expect(await screen.findByRole('heading', { name: 'Webhook' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Aggiungi un endpoint' })).toBeTruthy();
+    expect(await screen.findByText('Attivo')).toBeTruthy();
+    expect(screen.getByText('1 evento')).toBeTruthy();
+  });
+});

@@ -5,6 +5,7 @@ import type { InstantFormatter, QrRenderer, StepUpRequest, UiConfig } from './co
 import type { CeremonyAuthState, CeremonyClient } from './ceremony.js';
 import type { EmailCodeFormat } from './email-code.js';
 import type { NotificationClient, NotificationFeed, NotificationItem, NotificationScopeChoice, NotificationTypePreference } from './notifications.js';
+import type { WebhookClient, WebhookType } from './webhooks.js';
 
 export interface UiProviderProps extends UiConfig {
   children: Snippet;
@@ -588,6 +589,22 @@ export interface NotificationPreferencesProps {
   /** The level of the section headings, 2 to 5. Default 2. */
   headingLevel?: 2 | 3 | 4 | 5;
   /** Called after a setting was saved. */
+  onChange?: () => void;
+  class?: string;
+}
+
+export interface WebhookSubscriptionsProps {
+  /** The BFF client. Default: the provider's `client` (the presentation client, which sends the PATCH and DELETE of these writes). */
+  client?: WebhookClient;
+  /** The scope to manage, sent as `?scope=`. Default none: the product's scope callback picks. */
+  scope?: string;
+  /** The name of an event type for the person, from the product's catalog. Default: the type key. */
+  typeLabel?: (type: WebhookType) => string | undefined;
+  /** Formats the instants. Default: the provider's `formatInstant`, else the browser's `Intl` in the document language. */
+  formatInstant?: InstantFormatter;
+  /** The level of the section heading, 2 to 5. Default 2. */
+  headingLevel?: 2 | 3 | 4 | 5;
+  /** Called after a write succeeded: an endpoint added, edited, switched, deleted or recovered, a test, a secret made or ended. */
   onChange?: () => void;
   class?: string;
 }

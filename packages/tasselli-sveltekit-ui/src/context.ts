@@ -148,6 +148,15 @@ const codeMessages: Readonly<Record<string, KitMessageKey>> = {
   'Authentication.ActionPhraseMismatch': 'kit.error.phrase_mismatch',
   'Authentication.AccountChangeProofRequired': 'kit.error.account_change_proof',
   'Authentication.RecentFactorCooldown': 'kit.error.recent_factor_cooldown',
+  'Webhooks.NotFound': 'kit.webhooks.not_found',
+  'Webhooks.InvalidUrl': 'kit.webhooks.error_invalid_url',
+  'Webhooks.UnknownType': 'kit.webhooks.error_unknown_type',
+  'Webhooks.LimitReached': 'kit.webhooks.error_limit',
+  'Webhooks.Invalid': 'kit.webhooks.error_invalid',
+  'Webhooks.Conflict': 'kit.webhooks.error_conflict',
+  'Webhooks.TestPending': 'kit.webhooks.error_test_pending',
+  'Webhooks.NotRedeliverable': 'kit.webhooks.error_not_redeliverable',
+  'Webhooks.LastSecret': 'kit.webhooks.error_last_secret',
 };
 
 // The causes a refused refresh can name (`params.reason` of 401 `Bff.SessionExpired`) that have words of their own.
