@@ -2,7 +2,8 @@
 // MapTasselliWebhooks over its SQLite database (contract/tasselli-host/Webhooks.cs). The host admits one private endpoint
 // while its network switch is on and refuses every send at connect while it is off, so a delivery fails as `unreachable`
 // and nothing leaves the machine; its clock moves (the clock control) to run a delivery out of its age. Runs only when
-// scripts/contract.mjs built the host with the webhook packages (CONTRACT_WEBHOOKS).
+// scripts/contract.mjs built the host with the webhook packages (CONTRACT_WEBHOOKS). The host maps the routes again under
+// /webhooks-stepped with a step-up on their Changes group, which the BFF serves with `stepUp: true`.
 import { randomBytes } from 'node:crypto';
 import { afterEach, assert, test } from 'vitest';
 import { createBff } from '@tasselli/sveltekit-bff';
@@ -60,22 +61,24 @@ const bff = createBff<null>({
       const response = await fetch(input, init);
       const target = new URL(input instanceof Request ? input.url : input);
       const code = response.status >= 400 ? (/"code":"([^"]+)"/.exec(await response.clone().text())?.[1] ?? '') : '';
-      exchanges.push(`${init?.method ?? 'GET'} ${target.pathname}${target.search} ${response.status} ${code}`.trim());
+      const proof = new Headers(init?.headers).has('x-tasselli-step-up') ? ' (proof)' : '';
+      exchanges.push(`${init?.method ?? 'GET'} ${target.pathname}${target.search} ${response.status} ${code}`.trim() + proof);
       if (response.status === 201 && /\/(subscriptions|secrets)$/.test(target.pathname)) secretCaches.push(response.headers.get('cache-control'));
       return response;
     },
   }),
-  routes: webhookRoutes(),
-  ceremonies: ceremonyTable({ enable: ['/login/password'] }),
+  routes: [...webhookRoutes(), ...webhookRoutes('/webhooks-stepped')],
+  ceremonies: ceremonyTable({ enable: ['/login/password', '/reauthentication/password'] }),
 });
 // The browser's `scope` query value is used when the product admits it, else the product's own scope.
 const admitted = new Set([scope, otherScope, 'contract:closed', 'tasselli:account']);
-const webhooks = createWebhooks(bff, {
-  scope: (event) => {
-    const asked = event.url.searchParams.get('scope');
-    return asked === null ? scope : admitted.has(asked) ? asked : null;
-  },
-});
+const productScope = (event: { url: URL }) => {
+  const asked = event.url.searchParams.get('scope');
+  return asked === null ? scope : admitted.has(asked) ? asked : null;
+};
+const webhooks = createWebhooks(bff, { scope: productScope });
+// The same routes where the host steps up the Changes group.
+const stepped = createWebhooks(bff, { upstream: '/webhooks-stepped', scope: productScope, stepUp: true });
 type Handler = keyof typeof webhooks;
 
 let id: string | undefined;
@@ -108,20 +111,20 @@ async function read(handler: Handler, path: string, params: Record<string, strin
   return { status: response.status, headers: response.headers, body: text ? JSON.parse(text) : null };
 }
 
-async function write(handler: Handler, method: string, path: string, body: unknown, params: Record<string, string> = {}, token: string | null | undefined = undefined) {
+async function write(handler: Handler, method: string, path: string, body: unknown, params: Record<string, string> = {}, token: string | null | undefined = undefined, on = webhooks) {
   // The host checks an address when it is written, so the endpoint is admitted for that write only.
   const checks = handler === 'create' || handler === 'update';
   if (checks) await network(true);
   try {
-    return await writeOnce(handler, method, path, body, params, token);
+    return await writeOnce(handler, method, path, body, params, token, on);
   } finally {
     if (checks) await network(false);
   }
 }
 
-async function writeOnce(handler: Handler, method: string, path: string, body: unknown, params: Record<string, string>, token: string | null | undefined) {
+async function writeOnce(handler: Handler, method: string, path: string, body: unknown, params: Record<string, string>, token: string | null | undefined, on = webhooks) {
   const csrfToken = token === undefined ? csrf : token;
-  const response = await send(webhooks[handler], {
+  const response = await send(on[handler], {
     path,
     method,
     headers: { origin: publicOrigin, ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...(csrfToken ? { 'x-app-csrf': csrfToken } : {}) },
@@ -373,6 +376,85 @@ test.runIf(serves)('scopes are separate: another scope sees none of it, an id of
   }
   assert.equal(exchanges.length, before, 'a refused scope reaches no host route');
   assert.equal((await write('remove', 'DELETE', `${subscriptionPath(otherId)}?scope=${encodeURIComponent(otherScope)}`, undefined, { id: otherId })).status, 204);
+});
+
+// A step-up through the BFF's ceremonies: the BFF holds the proof, the browser only learns that it worked.
+async function verify() {
+  const response = await send(bff.operation('/reauthentication/password'), {
+    method: 'POST',
+    path: '/reauthentication/password',
+    headers: { origin: publicOrigin, 'content-type': 'application/json', 'x-app-csrf': csrf!, 'x-app-request-id': requestId() },
+    body: JSON.stringify({ password }),
+  });
+  assert.equal(response.status, 200, await response.clone().text());
+}
+const openContext = () => bff.layer.withContext(requestEvent({ url: `${publicOrigin}/api/state`, cookies: { [contextCookie]: id! } }), async (context) => context);
+
+test.runIf(serves)('a host that steps up its changes: each change needs a proof, sent once in the header, and the other writes need none', async () => {
+  const on = stepped;
+  const at = (path: string) => path.replace('/webhooks/', '/webhooks-stepped/');
+  const before = (await read('list', '/webhooks/subscriptions')).body.subscriptions.length;
+  // Without a proof the host refuses the create before anything is written, and the BFF asks for a step-up.
+  let mark = exchanges.length;
+  const refused = await write('create', 'POST', '/webhooks/subscriptions', input({ description: 'Stepped' }), {}, undefined, on);
+  assert.deepEqual([refused.status, refused.body.code], [409, 'Bff.StepUpRequired'], JSON.stringify(refused.body));
+  assert.deepEqual(exchanges.slice(mark), ['POST /webhooks-stepped/subscriptions?scope=contract%3Ahooks 401 Authentication.ReauthenticationRequired']);
+  assert.equal((await read('list', '/webhooks/subscriptions')).body.subscriptions.length, before, 'nothing was created');
+
+  // After a verification the same create goes with the proof, once, and answers the secret once.
+  await verify();
+  mark = exchanges.length;
+  const created = await write('create', 'POST', '/webhooks/subscriptions', input({ description: 'Stepped' }), {}, undefined, on);
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.match(created.body.secret.value, secretShape);
+  assert.deepEqual(exchanges.slice(mark), ['POST /webhooks-stepped/subscriptions?scope=contract%3Ahooks 201 (proof)']);
+  const subscription: string = created.body.subscription.id;
+  let version: number = created.body.subscription.version;
+  const context = await openContext();
+  assert.isTrue(context.stepUp?.used, 'the proof is spent');
+  assert.notInclude(JSON.stringify(context), created.body.secret.value, 'the secret is not in the sealed context');
+  assert.notInclude(JSON.stringify(context), 'whsec_');
+
+  // The proof served one change: a rotation needs another. A write outside Changes needs none.
+  const spent = await write('rotate', 'POST', at(`${subscriptionPath(subscription)}/secrets`), {}, { id: subscription }, undefined, on);
+  assert.deepEqual([spent.status, spent.body.code], [409, 'Bff.StepUpRequired']);
+  mark = exchanges.length;
+  const disabled = await write('disable', 'POST', at(`${subscriptionPath(subscription)}/disable`), { version }, { id: subscription }, undefined, on);
+  assert.equal(disabled.status, 200, JSON.stringify(disabled.body));
+  version = disabled.body.version;
+  const enabled = await write('enable', 'POST', at(`${subscriptionPath(subscription)}/enable`), { version }, { id: subscription }, undefined, on);
+  assert.equal(enabled.status, 200, JSON.stringify(enabled.body));
+  version = enabled.body.version;
+  assert.ok(exchanges.slice(mark).every((line) => !line.endsWith('(proof)')), exchanges.slice(mark).join('\n'));
+
+  await verify();
+  const rotated = await write('rotate', 'POST', at(`${subscriptionPath(subscription)}/secrets`), {}, { id: subscription }, undefined, on);
+  assert.equal(rotated.status, 201, JSON.stringify(rotated.body));
+  assert.match(rotated.body.secret.value, secretShape);
+  assert.notInclude(JSON.stringify(await openContext()), rotated.body.secret.value);
+  assert.ok(secretCaches.length >= 4 && secretCaches.every((value) => value === 'no-store'), JSON.stringify(secretCaches));
+
+  await verify();
+  const updated = await write('update', 'PATCH', at(subscriptionPath(subscription)), { ...input({ description: 'Stepped' }), url: 'https://10.0.0.5/hooks/stepped', version }, { id: subscription }, undefined, on);
+  assert.equal(updated.status, 200, JSON.stringify(updated.body));
+  assert.equal(updated.body.url, 'https://10.0.0.5/hooks/stepped');
+
+  const across = await write('recoverAcrossUrlChange', 'POST', at(`${subscriptionPath(subscription)}/recover-across-url-change`), { since: new Date(Date.now() - 3_600_000).toISOString() }, { id: subscription }, undefined, on);
+  assert.deepEqual([across.status, across.body.code], [409, 'Bff.StepUpRequired']);
+  await verify();
+  const recovered = await write('recoverAcrossUrlChange', 'POST', at(`${subscriptionPath(subscription)}/recover-across-url-change`), { since: new Date(Date.now() - 3_600_000).toISOString() }, { id: subscription }, undefined, on);
+  assert.equal(recovered.status, 200, JSON.stringify(recovered.body));
+
+  // A scope the product refuses never reaches the host, with or without a held proof.
+  await verify();
+  mark = exchanges.length;
+  const foreign = await write('create', 'POST', '/webhooks/subscriptions?scope=contract:unlisted', input(), {}, undefined, on);
+  assert.deepEqual([foreign.status, foreign.body.code], [404, 'Bff.RouteRejected']);
+  assert.deepEqual(exchanges.slice(mark).filter((line) => line.includes('/webhooks')), []);
+  assert.equal((await openContext()).stepUp?.used, undefined, 'the proof is left unspent');
+
+  assert.equal((await write('remove', 'DELETE', at(subscriptionPath(subscription)), undefined, { id: subscription }, undefined, on)).status, 204);
+  assert.equal((await read('list', '/webhooks/subscriptions')).body.subscriptions.length, before);
 });
 
 test.runIf(serves)('a write without the CSRF token changes nothing; a delete removes the subscription with its log', async () => {

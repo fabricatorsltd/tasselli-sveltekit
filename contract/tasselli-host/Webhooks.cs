@@ -3,13 +3,17 @@
 // two scopes; a third answers 404. The endpoint of every subscription is a private address that the host's destination
 // callback admits while the "network" switch is on (off by default; a case turns it on around the write that needs it): with it off, every send is refused at connect (class Unreachable), so
 // no case ever leaves the machine. Test controls publish an event and flip the switch. The URL, the retry and the age
-// limits are short, and the host clock moves (the clock control), so a delivery can run out of its age.
+// limits are short, and the host clock moves (the clock control), so a delivery can run out of its age. The same routes
+// are mapped a second time under /webhooks-stepped with a step-up on their Changes group, as a host that steps up the
+// writes that can send data to a new place: a proof younger than two minutes, in the step-up header only.
 using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Tasselli.Application.Security.Secrets;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication.AspNetCore;
 using Tasselli.Security.DataProtection;
 using Tasselli.Tenancy;
 using Tasselli.Webhooks;
@@ -67,6 +71,8 @@ internal static class ContractWebhooks
     public static void Map(WebApplication app)
     {
         app.MapTasselliWebhooks("/webhooks", Policy, RateLimit);
+        app.MapTasselliWebhooks("/webhooks-stepped", Policy, RateLimit)
+            .Changes.RequireTasselliAssurance(AuthenticationAssurance.Primary, TimeSpan.FromMinutes(2), allowElevation: false);
         // Test controls: an event of a scope, and the switch that lets the host's callback admit the endpoint.
         app.MapPost(
             "/contract/test/webhooks/publish",
