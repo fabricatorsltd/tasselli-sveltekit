@@ -123,7 +123,8 @@ export interface WebhooksOptions<Product> {
    * proof travels once in the step-up header, an open elevation window serves a host that allows it, and a refusal answers
    * 409 `Bff.StepUpRequired`, which the browser's step-up dialog answers before the person sends the write again. The scope
    * is asked of `scope` on every send. Default false: these writes go as every other one, and a held proof stays held.
-   * Leave it off for a host without a step-up on `Changes`, where a held proof would be spent for nothing.
+   * Leave it off for a host without a step-up on `Changes`, where a held proof would be spent for nothing. Throws
+   * `TypeError` at creation when the BFF's step-up strategy has no header.
    */
   stepUp?: boolean;
 }
@@ -470,6 +471,8 @@ export function createWebhooks<Product, State = unknown>(bff: Bff<Product, State
   }
   const { session, layer, elevation } = bff;
   const stepUp = options.stepUp === true;
+  // The changes send the proof in the header; without one the step-up write would spend the proof and answer 503.
+  if (stepUp && elevation.strategy.header === null) throw new TypeError('stepUp needs a step-up strategy with a header.');
   const strategy = session.strategy;
 
   function signedIn(event: RequestEvent, context: KitContext<Product>) {

@@ -1,6 +1,7 @@
 import { afterEach, assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
 import type { KitContext } from './context.ts';
+import { elevation } from './elevation.ts';
 import { createBff, type Bff } from './index.ts';
 import { fakeSend, memoryContextStore, requestEvent, tasselliErrorResponse, tasselliSuccessResponse, type TestRequestEvent } from './testing.ts';
 import { createWebhooks, webhookRoutes, type WebhooksOptions } from './webhooks.ts';
@@ -576,5 +577,8 @@ test('createWebhooks checks its options and that the BFF accepts its upstream ro
   assert.throws(() => createWebhooks(bff, { scope, upstream: '/hooks/' }), TypeError);
   assert.throws(() => createWebhooks(bff, { scope, upstream: '/hooks', stepUp: 'yes' as never }), TypeError, /stepUp/);
   assert.doesNotThrow(() => createWebhooks(bff, { scope, upstream: '/hooks', stepUp: false }));
+  const headless = createBff({ config, store, routes: webhookRoutes(), stepUp: { strategy: elevation({ header: null }) } });
+  assert.throws(() => createWebhooks(headless, { scope, stepUp: true }), TypeError, /header/);
+  assert.doesNotThrow(() => createWebhooks(headless, { scope }));
   assert.throws(() => webhookRoutes('/a/../b'), TypeError);
 });
