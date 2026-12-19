@@ -468,7 +468,8 @@ export function createUsageRecorder(client: SearchHttp, options: UsageRecorderOp
   async function transmit(events: UsageKey[], again: boolean): Promise<void> {
     if (!owned()) return;
     try {
-      await client.operation('/usage/events', { events });
+      // The events route reads no request id, so a batch holds none in the client's shared map.
+      await client.operation('/usage/events', { events }, { ephemeral: true });
     } catch (error) {
       if (fatal(error)) return end();
       // The person changed while the batch was out: it and everything else held were the previous person's.

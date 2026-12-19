@@ -9,7 +9,7 @@ The Kit for Tasselli .NET 0.37.0's outbound webhooks (RFC 0013): a tenant's endp
 delivery log through the BFF, and a screen to manage them. A product that does not import the new modules sees the same
 requests as before.
 
-The Kit for Tasselli .NET 0.37's search and usage memory (RFC 0007): the command palette's search through the BFF, the
+The Kit for Tasselli .NET 0.37.0's search and usage memory (RFC 0007): the command palette's search through the BFF, the
 person's frequent and recent items, a client that debounces and cancels, a recorder that batches uses, the palette and
 the keyboard shortcuts that open it. A host without the routes answers 404 and the helpers stop; a product that imports
 none of the new modules sees no change.
@@ -52,8 +52,8 @@ none of the new modules sees no change.
   forget and the setting) and `createUsageRecorder` (batches of at most 16 events, a queue of 64, a flush every 10 seconds
   and when hidden, one retry after 2 to 10 seconds, a `keepalive` send on `pagehide`). The recorder holds a person's uses
   for that person only: a change of `client.owner()`, or a `Bff.StaleResponse`, drops what it holds before anything is sent.
-- `client.operation` takes `ephemeral: true` for a POST that only reads: a new request id each time, none kept. Searches
-  use it, so they never push a held write's request id out of the client.
+- `client.operation` takes `ephemeral: true` for a POST whose route reads no request id: a new request id each time, none
+  kept. Searches and usage batches use it, so they never push a held write's request id out of the client.
 
 ### @tasselli/sveltekit-ui
 
