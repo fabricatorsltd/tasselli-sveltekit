@@ -121,7 +121,7 @@ const noStore = { 'content-type': 'application/json', 'cache-control': 'private,
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 // Control characters (Cc) and the bidirectional format characters (U+202A to U+202E, U+2066 to U+2069).
-const unsafeText = /[\p{Cc}‪-‮⁦-⁩]/u;
+const unsafeText = /[\p{Cc}\u202a-\u202e\u2066-\u2069]/u;
 const controls = /[\p{Cc}]/u;
 // A lone surrogate: the host reads it as invalid input.
 const loneSurrogate = /\p{Surrogate}/u;
