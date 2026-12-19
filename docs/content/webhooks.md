@@ -166,6 +166,7 @@ writes through the client's `operation`, which sends the CSRF token and the meth
 | `formatInstant` | the provider's, else `Intl` | Formats the times. |
 | `headingLevel` | `2` | Level of the heading (2 to 5); the dialogs' sections are one below. |
 | `onChange()` | none | Called after a write succeeded: an endpoint added, saved, switched, deleted or recovered, a test, a secret made or ended. |
+| `confirm` | `false` | The BFF confirms the changes (`confirm: true`, see [Action confirmation on the changes](#action-confirmation-on-the-changes)): add, edit, a new secret and a recovery across an address change go through a confirmable `ConfirmDialog`. |
 
 ## A step-up on the changes group
 
@@ -206,15 +207,80 @@ The screen sends the same write once more after the step-up dialog answers: add 
 recovery across an address change from its dialog, a new secret from its confirmation. If the person does not verify, or
 no step-up dialog is mounted, the dialog stays open and says that a verification is needed.
 
-Tasselli's action confirmation (RFC 0001) on `Changes` is not served. With Tasselli 0.37 it cannot be: an action name is
-unique per host, and the convention on the group would give one name to its four routes, so
-`UseTasselliActionConfirmation` fails every request; and the webhook handlers never spend the action ticket. Use the
-step-up above.
+## Action confirmation on the changes
+
+Tasselli 0.37 can also confirm each change with [action confirmation](ceremonies.md) (RFC 0001): the person sees what
+the host says the write will touch, types a phrase when the host asks for one, meets the assurance the host names, and
+the same request is sent again with a one-time ticket. The host declares it per route, each with its own action name
+(never on `Changes`, where one name would land on four routes):
+
+```csharp
+WebhookRoutes routes = app.MapTasselliWebhooks("/webhooks", "tenant-admin", "webhooks");
+routes.Create.RequireTasselliActionConfirmation("webhooks.create", ConfirmWebhookChange);
+routes.Update.RequireTasselliActionConfirmation("webhooks.update", ConfirmWebhookChange);
+routes.RotateSecret.RequireTasselliActionConfirmation("webhooks.rotate-secret", ConfirmWebhookChange);
+routes.RecoverAcrossUrlChange.RequireTasselliActionConfirmation("webhooks.recover-across-url-change", ConfirmWebhookChange);
+```
+
+`ConfirmWebhookChange` is the policy of the Tasselli guide: it binds the scope and the body as sent to the ticket, and
+resolves the target as the routes check it. Tell the BFF with `confirm: true`, put `actionConfirmation()` in the
+ceremony table, and pass `confirm` to the screen:
+
+```ts
+export const bff = createBff({
+  // ...
+  routes: [...webhookRoutes()],
+  ceremonies: ceremonyTable({ entries: { ...actionConfirmation() } }),
+});
+export const webhooks = createWebhooks(bff, {
+  scope: (event, context) => context.product.tenantScope,
+  confirm: true,
+});
+```
+
+```svelte
+<WebhookSubscriptions confirm />
+```
+
+- `create`, `update`, `rotate` and `recoverAcrossUrlChange` run as the ceremony table's `confirm` writes do, with the
+  same machinery and under the same lock. The browser sends them with its request id. The first send asks the host for
+  its guard (`X-Tasselli-Action-Expected`) when the browser asks with `confirmable`; a host whose state says it cannot
+  challenge answers 409 `Bff.ActionConfirmationUnavailable`, and nothing is sent. The host's challenge is held in the
+  sealed context and answered as 403 `Bff.ActionConfirmationRequired`, with what the host said but never its id. The
+  action name is the host's: the screen reads it from the challenge.
+- The verification is the table's `actionConfirmation()` entry: the ticket stays in the BFF. The challenge's assurance
+  is met there, with a held step-up proof in the step-up header; the write itself carries only the ticket.
+- The same request (the same request id, query and body) then goes once more with the ticket. The scope is asked of the
+  `scope` callback on every send, and the method, the path with the subscription id, the query with the scope and the
+  body as sent are bound to the request id: a repeat that changes any of them, or a callback that now names another
+  scope, is 409 `Bff.RequestConflict` and reaches nothing upstream. The body goes upstream byte for byte as first sent.
+- The ticket leaves the context before it is sent and is never sent twice. Any refusal after it went out ends the held
+  write: the host spends the ticket before the service runs, so after `Webhooks.InvalidUrl`, `Webhooks.Conflict` or
+  `Webhooks.LimitReached` the same request starts a new challenge.
+- Nothing of the answer is kept. The receipt holds only the outcome: the same request after its answer went out is 409
+  `Bff.OneTimeResponseAlreadyDelivered`, and after an answer lost on the way from the host 409 `Bff.OutcomeUnknown`; it
+  is never sent again. A ticket the host finds already spent answers 409 `Bff.ActionAlreadyCompleted`. The secret of a
+  create or a rotation is in its one answer, never in the sealed context, a receipt, a log or a cache.
+- The host answers a scope the person may not manage, or an unknown id, with the empty 404 of its confirmation filter;
+  the BFF reads it as 404 `Webhooks.NotFound`. The host challenges before it checks the body, so the BFF checks the
+  body, the id and `since` before the first send, as it always does.
+- `createWebhooks` throws `TypeError` for `confirm` with `stepUp` (on these routes the host's confirmation takes the
+  step-up over), without `actionConfirmation()` in the table, and when the routes the BFF matches first for the four
+  writes are not `confirmable` (`webhookRoutes` marks them so).
+- Without `confirm` (the default) nothing changes: no request id is needed, and no guard, ticket or key is sent.
+
+With `confirm` the screen opens a confirmable `ConfirmDialog` for add and edit (after the form checks the input), for a
+new secret and for a recovery across an address change. The dialog shows the host's challenge, verifies it (with the
+provider's step-up dialog when the assurance asks for one) and sends the write again; the body and the scope are fixed
+when the person asks. A host that cannot challenge keeps the classic confirmation. When the screen cannot tell the
+outcome (`Bff.ActionAlreadyCompleted`, or `Bff.OneTimeResponseAlreadyDelivered`), it shows no secret, reads the list
+again and says so: a secret it did not receive is replaced by a rotation.
 
 ## Known limits
 
 - Proven in jsdom (`npm test`) and, for the BFF, against a Tasselli 0.37 host (`npm run test:contract`). The screen has not
   been run in a browser or with a screen reader.
+- With `confirm` a verification at a provider that takes the page away holds the proof only: the person confirms again.
 - The delivery log shows what Tasselli stores: the first 256 bytes of the receiver's answer appear only when the host set
   `StoreResponseExcerpt`.
 - Recovery periods are fixed (an hour to 14 days, Tasselli's default retention); a host with another retention still
@@ -298,6 +364,7 @@ step-up above.
 | `kit.webhooks.rotate_title` | Create a new signing secret for {name}? | `WebhookSubscriptions` |
 | `kit.webhooks.rotate_text` | You will see the new secret once. The older secrets keep signing for a while, so the receiver can switch without missing a message. | `WebhookSubscriptions` |
 | `kit.webhooks.rotated` | New signing secret created. | `WebhookSubscriptions` |
+| `kit.webhooks.confirm_unknown` | The screen could not tell whether the change was made, so the list was read again. If you need the signing secret, make a new one. | `WebhookSubscriptions` |
 | `kit.webhooks.secret_title` | Your signing secret | `WebhookSubscriptions` |
 | `kit.webhooks.secret_new_title` | Your new signing secret | `WebhookSubscriptions` |
 | `kit.webhooks.secret_text` | Copy it now. It is shown once and cannot be read again. | `WebhookSubscriptions` |

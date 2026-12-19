@@ -193,7 +193,9 @@ when another process changes the session.
   its ids, body and query before any backend call (400 `Bff.InvalidInput`), writes need the CSRF token, and the answer
   is rebuilt from checked fields. A signing secret reaches the browser once, in the answer of the write that made it;
   the BFF keeps and logs nothing of it. `Webhooks.*` codes pass through. Pass `webhookRoutes()` in
-  `createBff({ routes })`. See [webhooks](../../docs/content/webhooks.md).
+  `createBff({ routes })`. `stepUp: true` serves a step-up on the `Changes` group; `confirm: true` serves action
+  confirmation on its four routes, verified by the table's `actionConfirmation()` entry. See
+  [webhooks](../../docs/content/webhooks.md).
 
 ## `/notifications` (Workers-safe) and `/unsubscribe-worker` (Workers-only)
 

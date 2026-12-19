@@ -250,7 +250,12 @@ a create whose secret is answered once with `no-store` at the host and at the BF
 (address, endpoint, unknown type), a stale version, an edit that moves the address change time only when the address
 changes, disable and enable, a rotation and the last secret that cannot end, a ping that fails as one unreachable attempt,
 the log with its filter and cursor, a redelivery, a recovery with its counts and the recovery across an address change,
-two scopes, the BFF's own 404 and 400 answers and a write without the CSRF token. A local feed without
+two scopes, the BFF's own 404 and 400 answers and a write without the CSRF token. With action confirmation the routes are
+mapped again under `/webhooks-confirmed` with RFC 0001 confirmation on each change route (the policy of the Tasselli
+guide, with a primary assurance): the challenge with its action and resource, the verification, a changed body or scope
+refused under the confirmed request id, the same request sent once with the ticket, the secret once and never in the
+sealed context, a repeat refused by the BFF and the spent ticket refused by the host, a refusal after the ticket that
+starts a new challenge, the filter's empty 404 and the guard on a route that declares no action. A local feed without
 `Tasselli.Webhooks.AspNetCore` at the tested version fails the run.
 
 From 0.35 the host also registers document presence (`AddTasselliPresence` over the memory store, `MapTasselliPresence`

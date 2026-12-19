@@ -23,8 +23,16 @@ requests as before.
 - `stepUp: true` serves a host that puts a step-up (`RequireTasselliAssurance`) on the `Changes` group: `create`,
   `update`, `rotate` and `recoverAcrossUrlChange` go through `elevation.stepUpWrite`, a held proof goes once in the
   step-up header, and the host's refusal answers 409 `Bff.StepUpRequired`. Every other route stays a plain write and
-  leaves a held proof unspent. `createWebhooks` throws `TypeError` for `stepUp` with a step-up strategy without a header. Action confirmation on `Changes` is not served: Tasselli 0.37 cannot confirm that group
-  (see the guide).
+  leaves a held proof unspent. `createWebhooks` throws `TypeError` for `stepUp` with a step-up strategy without a header.
+- `confirm: true` serves a host that declares action confirmation (RFC 0001) on `Create`, `Update`, `RotateSecret` and
+  `RecoverAcrossUrlChange`: the four writes run as the ceremony table's `confirm` writes do, verified by the table's
+  `actionConfirmation()` entry, and the same request is sent once more with the ticket. The method, path, query (the
+  scope) and body as sent are bound to the request id, and the body goes upstream byte for byte. The receipt keeps only
+  the outcome: a repeat answers 409 `Bff.OneTimeResponseAlreadyDelivered` or `Bff.OutcomeUnknown`, a secret is never kept
+  or sent twice, and a ticket is never sent twice. The confirmation filter's empty 404 reads as `Webhooks.NotFound`.
+  `createWebhooks` throws `TypeError` for `confirm` with `stepUp`, without `actionConfirmation()` in the table, and when
+  the first matching routes are not `confirmable`; `webhookRoutes` now marks the four as `confirmable`, which sends
+  nothing more without `confirm`.
 
 ### @tasselli/sveltekit-ui
 
@@ -35,14 +43,19 @@ requests as before.
 - A 409 `Bff.StepUpRequired` on an add, an edit or a recovery across an address change goes to the provider's step-up
   handler (a mounted `StepUpDialog`), and the same write is sent once more after the person verified, as the
   `ConfirmDialog` of a new secret already did.
-- 151 new `kit.webhooks.*` catalog keys, with their Italian translation, and the `Webhooks.*` codes in the provider's error
+- `confirm` on `WebhookSubscriptions` opens a confirmable `ConfirmDialog` for an add, an edit, a new secret and a
+  recovery across an address change: the host's challenge, its verification and the same write sent again. An outcome
+  the screen cannot tell shows no secret and reads the list again (new key `kit.webhooks.confirm_unknown`).
+  `WebhookClient.operation` takes `confirmable`.
+- 152 new `kit.webhooks.*` catalog keys, with their Italian translation, and the `Webhooks.*` codes in the provider's error
   messages (`kit.webhooks.error_*`).
 
 ### Tests and documentation
 
 - The contract host registers outbound webhooks from Tasselli 0.37 (`TasselliWebhooks`), and `npm run test:contract` runs
   `contract/webhooks.contract.test.ts` against it, also against the routes mapped again under `/webhooks-stepped` with a
-  step-up on `Changes`. [Let tenants manage their outbound webhooks](docs/content/webhooks.md).
+  step-up on `Changes`, and, with action confirmation, under `/webhooks-confirmed` with RFC 0001 confirmation on each
+  change route. [Let tenants manage their outbound webhooks](docs/content/webhooks.md).
 
 ## 0.7.0 (2026-12-19)
 
