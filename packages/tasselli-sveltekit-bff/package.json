@@ -133,6 +133,11 @@
       "svelte": "./dist/presence.js",
       "default": "./dist/presence.js"
     },
+    "./webhooks": {
+      "types": "./dist/webhooks.d.ts",
+      "svelte": "./dist/webhooks.js",
+      "default": "./dist/webhooks.js"
+    },
     "./unsubscribe-worker": {
       "types": "./dist/unsubscribe-worker.d.ts",
       "svelte": "./dist/unsubscribe-worker.js",
@@ -164,6 +169,7 @@
       "./node-server": "node-only",
       "./notifications": "workers-safe",
       "./presence": "workers-safe",
+      "./webhooks": "workers-safe",
       "./unsubscribe-worker": "workers-only"
     },
     "tasselli": {
@@ -183,7 +189,8 @@
       "actionConfirmation": ">=0.34.0 <0.37.0",
       "rememberedFactor": ">=0.34.0 <0.37.0",
       "presence": ">=0.35.0 <0.37.0",
-      "accountChange": ">=0.36.0 <0.37.0"
+      "accountChange": ">=0.36.0 <0.37.0",
+      "webhooks": ">=0.37.0 <0.38.0"
     }
   },
   "scripts": {

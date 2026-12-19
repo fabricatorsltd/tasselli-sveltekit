@@ -184,6 +184,17 @@ when another process changes the session.
   stream of the presence hub (`event: presence`), with the notification stream's caps, lifetime and rules. See
   [presence](../../docs/content/presence.md).
 
+## `/webhooks` (Workers-safe)
+
+- `createWebhooks(bff, { scope, upstream })`: one route handler per route of Tasselli 0.37's `MapTasselliWebhooks`
+  (`types`, `list`, `get`, `create`, `update`, `enable`, `disable`, `remove`, `rotate`, `expireSecret`, `test`,
+  `recover`, `recoverAcrossUrlChange`, `deliveries`, `delivery`, `redeliver`), through the sealed session.
+  `scope(event, context)` names the tenant of each request and has no default (null answers 404). Each handler checks
+  its ids, body and query before any backend call (400 `Bff.InvalidInput`), writes need the CSRF token, and the answer
+  is rebuilt from checked fields. A signing secret reaches the browser once, in the answer of the write that made it;
+  the BFF keeps and logs nothing of it. `Webhooks.*` codes pass through. Pass `webhookRoutes()` in
+  `createBff({ routes })`. See [webhooks](../../docs/content/webhooks.md).
+
 ## `/notifications` (Workers-safe) and `/unsubscribe-worker` (Workers-only)
 
 - `createNotifications(bff, { scope, links, stream })`: one route handler per inbox route of Tasselli 0.32's
