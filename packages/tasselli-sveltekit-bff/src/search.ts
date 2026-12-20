@@ -120,9 +120,10 @@ const defaultSearchTimeoutMs = 3_000;
 const noStore = { 'content-type': 'application/json', 'cache-control': 'private, no-store' };
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
-// Control (Cc) and format (Cf) characters, as the webhook routes refuse them: the bidi controls, marks and zero-width
-// characters among them.
-const unsafeText = /[\p{Cc}\p{Cf}]/u;
+// Control characters (Cc) and the bidi format characters the host refuses in a title (SearchKeys.IsText): the marks
+// (U+061C, U+200E, U+200F), embeddings and overrides (U+202A to U+202E) and isolates (U+2066 to U+2069). Other format
+// characters (ZWNJ, ZWJ, the soft hyphen) belong to real names and stay.
+const unsafeText = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
 const controls = /[\p{Cc}]/u;
 // A lone surrogate: the host reads it as invalid input.
 const loneSurrogate = /\p{Surrogate}/u;

@@ -112,7 +112,7 @@ test('results the backend adds to, or breaks the rules of, are dropped from the 
       hit({ id: '5', link: '/a\u0001b' }),
       hit({ id: '6', title: 'x\u202ey' }),
       hit({ id: '15', title: 'x\u200fy' }),
-      hit({ id: '16', subtitle: 'x\u200by' }),
+      hit({ id: '16', subtitle: 'x\u061cy' }),
       hit({ id: '7', title: '' }),
       hit({ id: '8', subtitle: 'a'.repeat(201) }),
       hit({ id: '9', score: 11 }),
@@ -129,6 +129,14 @@ test('results the backend adds to, or breaks the rules of, are dropped from the 
   const who = await browser(bff);
   const body = (await answer(await search.search(send(who, '/search', { query: 'inv' }) as never))).body;
   assert.deepEqual(body, { results: [hit(), hit({ id: '14', subtitle: null, score: 3.5 })], incomplete: ['products'], truncated: false });
+});
+
+test('a title with a zero-width joiner or non-joiner or a soft hyphen is kept, as the host accepts it', async () => {
+  const title = 'Mi\u200cnu \u{1f469}\u200d\u{1f4bb} co\u00adop';
+  const { bff, search } = setup({ 'POST /search': [tasselliSuccessResponse(found({ results: [hit({ title, subtitle: title })] }))] });
+  const who = await browser(bff);
+  const body = (await answer(await search.search(send(who, '/search', { query: 'inv' }) as never))).body;
+  assert.deepEqual(body, { results: [hit({ title, subtitle: title })], incomplete: ['products'], truncated: false });
 });
 
 test('malformed queries, limits and bodies are refused with 400 before the backend', async () => {
