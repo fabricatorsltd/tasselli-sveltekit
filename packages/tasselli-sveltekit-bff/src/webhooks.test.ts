@@ -282,6 +282,8 @@ test('a backend answer outside the shapes answers 502 with nothing of the body',
     { subscriptions: [sample({ types: ['Invoice'] })] },
     { subscriptions: [sample({ allTypes: 'yes' })] },
     { subscriptions: [sample({ description: 'x'.repeat(201) })] },
+    { subscriptions: [sample({ description: 'a\u2069\u202eb' })] },
+    { subscriptions: [sample({ description: 'a\u0007b' })] },
     { subscriptions: [sample({ secrets: [{ id: 'nope', createdAt: '2026-12-18T10:00:00Z', expiresAt: null }] })] },
     { subscriptions: 'many' },
   ];

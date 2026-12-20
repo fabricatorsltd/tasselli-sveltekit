@@ -83,7 +83,8 @@ host's `IWebhookAccess` then decides again, and a refusal there is 404 `Webhooks
 
 A subscription is `{ id, url, types, allTypes, description, state, disabledReason, createdAt, urlChangedAt, failingSince,
 pausedUntil, secrets: [{ id, createdAt, expiresAt }], version }`, with `state` `enabled` or `disabled`, `disabledReason`
-`person`, `failing` or `gone`. A delivery is `{ id, messageId, type, state, endReason, attempts, createdAt, nextDue,
+`person`, `failing` or `gone`, and `description` `null` or at most 200 characters without a control or format character
+(Unicode Cc or Cf). A delivery is `{ id, messageId, type, state, endReason, attempts, createdAt, nextDue,
 lastClass, lastStatusCode, completedAt }` with `state` `pending`, `leased`, `delivered` or `failed`, `endReason`
 `expired`, `disabled`, `urlChanged`, `attempted` or `unreadable`, and `lastClass` `delivered`, `gone`, `status`, `timeout`
 or `unreachable`; an attempt is `{ number, at, class, statusCode, durationMilliseconds, excerpt }`. Every answer carries

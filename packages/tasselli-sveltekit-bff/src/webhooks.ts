@@ -335,12 +335,14 @@ function subscription(value: unknown): WebhookSubscription {
     invalid();
   }
   const reason = value.disabledReason;
+  const description = nullableText(value.description, 200);
+  if (description !== null && controlPattern.test(description)) invalid();
   return {
     id: guid(value.id),
     url,
     types: value.types.map(typeKey),
     allTypes: value.allTypes,
-    description: nullableText(value.description, 200),
+    description,
     state: oneOf<WebhookSubscriptionState>(value.state, subscriptionStates),
     disabledReason: reason === null || reason === undefined ? null : oneOf<WebhookDisableReason>(reason, disableReasons),
     createdAt: instant(value.createdAt),
