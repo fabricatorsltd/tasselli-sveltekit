@@ -161,6 +161,9 @@ describe('ConfirmDialog confirmable: text from the host', () => {
     expect(confirmButton().getAttribute('aria-disabled')).toBe('true');
     await user.type(field, 'e');
     await waitFor(() => expect(confirmButton().getAttribute('aria-disabled')).toBe('false'));
+    await user.click(confirmButton());
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(client.calls[0]!.body).toEqual({ originalRequestId: original, phrase: 'gnp.exe' });
   });
 
   it('leaves a blank resource name out instead of showing an empty "Affects:"', async () => {
