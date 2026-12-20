@@ -787,9 +787,9 @@ describe('SecurityPanel: renaming a method', () => {
 
   it('isolates a name that could reorder the sentence around it', async () => {
     const { user } = mount({ state: withFactors(), factors: [{ ...factorList[0], name: '\u202eenohp' }], panel: { renameFactors: true } });
-    expect(await screen.findByRole('button', { name: 'Rename \u2068\u202eenohp\u2069' })).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'Remove \u2068\u202eenohp\u2069' }));
-    expect(within(screen.getByRole('alertdialog')).getByText('Remove \u2068\u202eenohp\u2069?')).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Rename \u2068enohp\u2069' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Remove \u2068enohp\u2069' }));
+    expect(within(screen.getByRole('alertdialog')).getByText('Remove \u2068enohp\u2069?')).toBeTruthy();
   });
 
   it('shows when a method was last used, where the host says it', async () => {
@@ -1018,9 +1018,9 @@ describe('SecurityPanel: sessions', () => {
     const { user } = withSessions({ state: null, value: { sessions: [listed[0], live('s4', { loginInformation: { userAgent: null, deviceName: '\u202eenohp', clientVersion: null } })] } });
     const region = await screen.findByRole('region', { name: 'Sessions' });
     await waitFor(() => expect(rows(region)).toHaveLength(2));
-    const button = within(rows(region)[1]!).getByRole('button', { name: /^Sign out \u2068\u202eenohp\u2069, signed in / });
+    const button = within(rows(region)[1]!).getByRole('button', { name: /^Sign out \u2068enohp\u2069, signed in / });
     await user.click(button);
-    expect(within(screen.getByRole('alertdialog')).getByText('Sign out \u2068\u202eenohp\u2069?')).toBeTruthy();
+    expect(within(screen.getByRole('alertdialog')).getByText('Sign out \u2068enohp\u2069?')).toBeTruthy();
   });
 
   it('says in a live region that the list is loading, failed or empty', async () => {
@@ -1144,7 +1144,7 @@ describe('SecurityPanel: the network the request comes from', () => {
 
   it('shows the name as text and isolates one with bidirectional characters', async () => {
     mount({ state: withAccess({ zone: { id: 'x', displayName: '<b>Sede</b> \u202e' }, reason: null }) });
-    await waitFor(() => expect(network()?.textContent).toBe('Recognized network: \u2068<b>Sede</b> \u202e\u2069'));
+    await waitFor(() => expect(network()?.textContent).toBe('Recognized network: \u2068<b>Sede</b> \u2069'));
     expect(network()?.querySelector('b')).toBeNull();
   });
 });

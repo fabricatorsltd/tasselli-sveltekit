@@ -148,8 +148,8 @@ describe('ConfirmDialog confirmable: text from the host', () => {
     const name = '\u202egnp.exe';
     const { user, trigger } = mount({ action: answers(challenged({ resource: { kind: 'file', displayName: name }, phrase: { text: name, caseSensitive: true } })) }, { client: fakeClient({}, capable) });
     await user.click(trigger);
-    expect(await within(dialogOf()).findByText(`Affects: \u2068${name}\u2069`)).toBeTruthy();
-    expect(within(dialogOf()).getByLabelText(`Type \u2068${name}\u2069 to confirm`)).toBeTruthy();
+    expect(await within(dialogOf()).findByText('Affects: \u2068gnp.exe\u2069')).toBeTruthy();
+    expect(within(dialogOf()).getByLabelText('Type \u2068gnp.exe\u2069 to confirm')).toBeTruthy();
   });
 
   it('leaves a blank resource name out instead of showing an empty "Affects:"', async () => {
