@@ -70,14 +70,15 @@ a batch or a forget, 256 bytes for the settings). A kind is `page`, `action` or 
 recorded as a record with the id `{type}:{id}`. Use surrogate ids, never a tax code or a document number: ids are stored
 for each person.
 
-A result is `{ type, id, title, subtitle, link, score, group }`. The BFF rebuilds each from the members it checks (the type,
-id and group grammar of the host, a title and subtitle of at most 200 characters without control characters or the bidi
-format characters the host refuses (the marks U+061C, U+200E and U+200F, U+202A to U+202E, U+2066 to U+2069; a zero-width
-joiner or non-joiner and a soft hyphen are kept), a score from 0 to 10) and drops a result that fails, in particular one whose `link` is not a relative path (not starting with `/`, or starting with `//` or `/\`, or
-holding a control character). `incomplete` lists the provider ids that
-timed out or failed; show it as "some results could not be loaded". `Search.*`, `Usage.*` and `Impersonation.ActorRefused`
-(the settings of a session of staff acting as the person) pass through with their status. Every answer is
-`Cache-Control: private, no-store`, and the BFF never logs a body.
+A result is `{ type, id, title, subtitle, link, score, group }`. The BFF rebuilds each from the members it checks (the
+type, id and group grammar of the host, a title and subtitle of at most 200 characters without control characters or the
+bidi format characters the host refuses (the marks U+061C, U+200E and U+200F, U+202A to U+202E, U+2066 to U+2069; a
+zero-width joiner or non-joiner and a soft hyphen are kept), a score from 0 to 10) and drops a result that fails, in
+particular one whose `link` is not a relative path (not starting with `/`, or starting with `//` or `/\`, or holding a
+control character). `incomplete` lists the provider ids that timed out or failed; show it as "some results could not be
+loaded". `Search.*`, `Usage.*` and `Impersonation.ActorRefused` (the settings of a session of staff acting as the
+person) pass through with their status. Every answer is `Cache-Control: private, no-store`, and the BFF never logs a
+body.
 
 ## Cancellation
 
