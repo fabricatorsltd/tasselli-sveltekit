@@ -42,7 +42,7 @@ it. The palette follows the WAI-ARIA combobox pattern with a listbox popup, insi
 ```
 
 The palette navigates nowhere and records nothing: `onselect` gets the item (`source`, `id`, `title`, `subtitle`, `link`,
-`group`, `shortcut`, `usage`) after the palette closed. Titles and subtitles are rendered as text, never as HTML. Without a
+`group`, `shortcut`, `usage`) after the palette closed. Titles and subtitles are rendered as text, never as HTML, each in its own `<bdi>`. Without a
 `search` the palette shows the commands only, which is also what a host without the routes gives (the search client stops
 on a 404).
 

@@ -366,8 +366,8 @@
                 {@render itemSnippet(entry, index === current)}
               {:else}
                 <span class="kit-palette__text">
-                  <span class="kit-palette__title">{entry.title}</span>
-                  {#if entry.subtitle}<span class="kit-palette__subtitle">{entry.subtitle}</span>{/if}
+                  <span class="kit-palette__title"><bdi>{entry.title}</bdi></span>
+                  {#if entry.subtitle}<span class="kit-palette__subtitle"><bdi>{entry.subtitle}</bdi></span>{/if}
                 </span>
                 {#if entry.shortcut}
                   <span class="kit-palette__keys" aria-hidden={hasShortcutLabel(entry.shortcut) === undefined ? undefined : 'true'}>

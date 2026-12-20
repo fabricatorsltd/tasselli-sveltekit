@@ -311,6 +311,17 @@ describe('CommandPalette', () => {
     expect(heading.textContent?.trim()).toBe('Commands');
   });
 
+  it('isolates each title and subtitle in a bdi, so its direction cannot reorder the text around it', async () => {
+    const search = vi.fn().mockResolvedValue(answer(result('1', 'orders', { title: '\u05d4\u05d6\u05de\u05e0\u05d4 1', subtitle: 'Paid' })));
+    render(PaletteHost, { props: { commands, search } });
+    await userEvent.setup().type(input(), 'order');
+    await waitFor(() => expect(names()).toContain('\u05d4\u05d6\u05de\u05e0\u05d4 1'));
+    const option = options().find((entry) => entry.querySelector('.kit-palette__subtitle'))!;
+    expect(option.querySelector('.kit-palette__title > bdi')?.textContent).toBe('\u05d4\u05d6\u05de\u05e0\u05d4 1');
+    expect(option.querySelector('.kit-palette__subtitle > bdi')?.textContent).toBe('Paid');
+    expect(options().every((entry) => entry.querySelector('.kit-palette__title > bdi'))).toBe(true);
+  });
+
   it('draws a shortcut as kbd elements and names it with aria-keyshortcuts, and a sequence only as keys', async () => {
     render(PaletteHost, { props: { commands } });
     const invoice = options()[1]!;
