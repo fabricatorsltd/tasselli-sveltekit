@@ -87,8 +87,8 @@ none of the new modules sees no change.
   `NotificationInbox`) removes the name's own bidi embeddings, overrides and isolates (U+202A to U+202E, U+2066 to
   U+2069) first, so an early POP DIRECTIONAL ISOLATE cannot close it and let an override reorder the rest of a dialog
   title or an accessible name. The text shown and the accessible name no longer carry those characters.
-  `phraseMatches` removes the same characters from the phrase and from what was typed before comparing, so the phrase
-  can be typed as `ConfirmDialog` shows it.
+  `phraseMatches` removes the same characters from the phrase and from what was typed before comparing, so Confirm
+  works for the phrase as `ConfirmDialog` shows it. The phrase goes to the host as typed.
 - `CommandPalette` renders each option's title and subtitle in its own `<bdi>`, inside the existing
   `kit-palette__title` and `kit-palette__subtitle` spans.
 
