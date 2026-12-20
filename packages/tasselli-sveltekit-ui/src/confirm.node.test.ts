@@ -65,6 +65,13 @@ describe('phraseMatches', () => {
   it('never matches an empty phrase', () => {
     expect(phraseMatches({ phrase: '  ' }, '')).toBe(false);
   });
+
+  it('compares the phrase as it is shown, without its bidi embeddings, overrides and isolates', () => {
+    expect(phraseMatches({ phrase: '\u202egnp.exe', caseSensitive: true }, 'gnp.exe')).toBe(true);
+    expect(phraseMatches({ phrase: 'a\u2066b\u2069', caseSensitive: true }, 'a\u202bb')).toBe(true);
+    expect(phraseMatches({ phrase: '\u202e\u2069' }, '')).toBe(false);
+    expect(phraseMatches({ phrase: '\u202egnp.exe' }, 'exe.png')).toBe(false);
+  });
 });
 
 describe('isStepUpRequired', () => {

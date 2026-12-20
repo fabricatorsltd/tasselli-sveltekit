@@ -2,6 +2,7 @@ import type { Snippet } from 'svelte';
 import { isStepUpRequired, type StepUpHandler } from './context.js';
 import type { ActionChallenge, CeremonyAuthState, CeremonyClient } from './ceremony.js';
 import type { KitMessageKey } from './messages.js';
+import { withoutBidiControls } from './isolate.js';
 
 export { isStepUpRequired, stepUpRequiredCode } from './context.js';
 
@@ -155,10 +156,13 @@ export function isSkipKey(event: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'altKe
   return event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && (event.key === 'Enter' || event.key === ' ');
 }
 
-/** Whether what the person typed satisfies the confirmation. */
+/**
+ * Whether what the person typed satisfies the confirmation. The bidi embeddings, overrides and isolates are removed from
+ * both sides first, as `isolate` removes them from the phrase it shows.
+ */
 export function phraseMatches(typed: TypedConfirmation, input: string): boolean {
-  const wanted = typed.phrase.trim();
-  const given = input.trim();
+  const wanted = withoutBidiControls(typed.phrase).trim();
+  const given = withoutBidiControls(input).trim();
   return wanted.length > 0 && (typed.caseSensitive ? given === wanted : given.toLowerCase() === wanted.toLowerCase());
 }
 

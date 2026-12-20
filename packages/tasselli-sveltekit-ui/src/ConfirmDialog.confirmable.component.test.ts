@@ -152,6 +152,17 @@ describe('ConfirmDialog confirmable: text from the host', () => {
     expect(within(dialogOf()).getByLabelText('Type \u2068gnp.exe\u2069 to confirm')).toBeTruthy();
   });
 
+  it('accepts the phrase typed as it is shown, without the bidi controls the isolate removed', async () => {
+    const client = fakeClient({ [verifyPath]: ok }, capable);
+    const { user, trigger } = mount({ action: answers(challenged({ phrase: { text: '\u202egnp.exe', caseSensitive: true } }), 'x') }, { client });
+    await user.click(trigger);
+    const field = await within(dialogOf()).findByLabelText('Type \u2068gnp.exe\u2069 to confirm');
+    await user.type(field, 'gnp.ex');
+    expect(confirmButton().getAttribute('aria-disabled')).toBe('true');
+    await user.type(field, 'e');
+    await waitFor(() => expect(confirmButton().getAttribute('aria-disabled')).toBe('false'));
+  });
+
   it('leaves a blank resource name out instead of showing an empty "Affects:"', async () => {
     const one = mount({ action: answers(challenged({ resource: { kind: 'project', displayName: '  ' }, phrase: null })) }, { client: fakeClient({}, capable) });
     await one.user.click(one.trigger);
