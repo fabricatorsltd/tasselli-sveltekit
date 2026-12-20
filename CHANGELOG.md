@@ -45,6 +45,13 @@ none of the new modules sees no change.
 - A route matcher takes `abortWithRequest`: the upstream fetch aborts with the browser's request, and the observation says
   `aborted`, not `timeout`. `searchRoutes` sets it, with a `timeoutMs` of 3000; the events route has 5000.
 - `requestEvent` of `/testing` takes `signal`.
+- A webhook subscription in a backend answer whose `description` holds a control or format character (Unicode Cc or
+  Cf) answers 502 `Bff.InvalidBackendResponse`, as the BFF already refused it on input. A description written through
+  another client of the host can no longer carry a bidi control to the screen.
+- Search results and usage items whose `title` or `subtitle` holds a format character (Unicode Cf) are now dropped, as
+  the webhook routes refuse them: besides the bidi embeddings, overrides and isolates, this covers the marks (LRM, RLM,
+  ALM), the zero-width characters, the soft hyphen and the tag characters. A title with an emoji ZWJ sequence or a ZWNJ
+  is dropped too.
 
 ### @tasselli/sveltekit-presentation
 
@@ -76,6 +83,12 @@ none of the new modules sees no change.
   `--kit-color-focus`; a failed search is announced; a repeated item key shows once.
 - New properties `--kit-palette-width`, `--kit-palette-max-height` and `--kit-color-option-active`; new keys
   `kit.palette.*`, in English and Italian.
+- The isolate around a name or phrase from outside the page (`SecurityPanel`, `ConfirmDialog`, `WebhookSubscriptions`,
+  `NotificationInbox`) removes the name's own bidi embeddings, overrides and isolates (U+202A to U+202E, U+2066 to
+  U+2069) first, so an early POP DIRECTIONAL ISOLATE cannot close it and let an override reorder the rest of a dialog
+  title or an accessible name. The text shown and the accessible name no longer carry those characters.
+- `CommandPalette` renders each option's title and subtitle in its own `<bdi>`, inside the existing
+  `kit-palette__title` and `kit-palette__subtitle` spans.
 
 ### Tests and documentation
 
