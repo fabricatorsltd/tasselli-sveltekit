@@ -24,7 +24,7 @@ const prefix = '__Host-tasselli-';
 const id = '6f9619ff-8b86-4011-b42d-00c04fd430c8';
 const secretId = '0f9619ff-8b86-4011-b42d-00c04fd430c1';
 const deliveryId = '1f9619ff-8b86-4011-b42d-00c04fd430c2';
-const secretValue = 'whsec_MfKQ9r8GtsPMgbZyHMFiRrQ3rzHbqkwXkE2gnnFsMv8=';
+const secretValue = `whsec_${'A'.repeat(43)}=`;
 const cursor = '639000000000000000:6f9619ff8b864011b42d00c04fd430c8';
 type Handler = Response | ((request: Request) => Response | Promise<Response>);
 type Product = { scope?: string };

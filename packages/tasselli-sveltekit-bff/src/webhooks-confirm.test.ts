@@ -21,7 +21,7 @@ type Handler = Response | ((request: Request) => Response | Promise<Response>);
 const prefix = '__Host-tasselli-';
 const id = '6f9619ff-8b86-4011-b42d-00c04fd430c8';
 const secretId = '0f9619ff-8b86-4011-b42d-00c04fd430c1';
-const secretValue = 'whsec_MfKQ9r8GtsPMgbZyHMFiRrQ3rzHbqkwXkE2gnnFsMv8=';
+const secretValue = `whsec_${'A'.repeat(43)}=`;
 const challengeId = 'c'.repeat(22);
 const ticket = `${challengeId}.${'k'.repeat(43)}`;
 const in5 = () => new Date(Date.now() + 300_000).toISOString();
