@@ -24,7 +24,9 @@ none of the new modules sees no change.
   answers are rebuilt from checked fields with `Cache-Control: private, no-store`, and `Webhooks.*` codes pass through. A
   signing secret reaches the browser once, in the answer of `create` or `rotate`; the BFF keeps no copy of it and logs
   nothing of a body.
-- `fabricators.tasselli` adds `webhooks`, `>=0.37.0 <0.38.0`.
+- `fabricators.tasselli` adds `webhooks`, `>=0.37.0 <0.38.0`. Every range that ended before 0.37.0 (BFF, presentation),
+  account change included, now ends before 0.38.0, with 0.37.x the verified line; the lower bounds stay. CI runs the
+  contract test against 0.37.0 too.
 - `stepUp: true` serves a host that puts a step-up (`RequireTasselliAssurance`) on the `Changes` group: `create`,
   `update`, `rotate` and `recoverAcrossUrlChange` go through `elevation.stepUpWrite`, a held proof goes once in the
   step-up header, and the host's refusal answers 409 `Bff.StepUpRequired`. Every other route stays a plain write and
@@ -88,7 +90,9 @@ none of the new modules sees no change.
   U+2069) first, so an early POP DIRECTIONAL ISOLATE cannot close it and let an override reorder the rest of a dialog
   title or an accessible name. The text shown and the accessible name no longer carry those characters.
   `phraseMatches` removes the same characters from the phrase and from what was typed before comparing, so Confirm
-  works for the phrase as `ConfirmDialog` shows it. The phrase goes to the host as typed.
+  works for the phrase as `ConfirmDialog` shows it. The phrase goes to the host as typed. A host before 0.37.0 compares
+  the phrase with those characters, so a phrase that holds them is refused there, as it could not be typed before; the
+  `actionConfirmation` range keeps 0.34.0.
 - `CommandPalette` renders each option's title and subtitle in its own `<bdi>`, inside the existing
   `kit-palette__title` and `kit-palette__subtitle` spans.
 

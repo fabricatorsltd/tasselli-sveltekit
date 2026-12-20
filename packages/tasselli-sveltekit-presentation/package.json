@@ -89,7 +89,7 @@
       "./search-client": "workers-safe"
     },
     "tasselli": {
-      "presentation": ">=0.32.0 <0.37.0"
+      "presentation": ">=0.32.0 <0.38.0"
     }
   },
   "scripts": {
