@@ -3,7 +3,7 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
-## 0.8.0 (unreleased)
+## 0.8.0 (2026-12-21)
 
 The Kit for Tasselli .NET 0.37.0's outbound webhooks (RFC 0013): a tenant's endpoints, their signing secrets and their
 delivery log through the BFF, and a screen to manage them. A product that does not import the new modules sees the same
