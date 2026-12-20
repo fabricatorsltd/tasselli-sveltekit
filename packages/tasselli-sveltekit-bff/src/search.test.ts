@@ -111,6 +111,8 @@ test('results the backend adds to, or breaks the rules of, are dropped from the 
       hit({ id: '4', link: 'javascript:alert(1)' }),
       hit({ id: '5', link: '/a\u0001b' }),
       hit({ id: '6', title: 'x\u202ey' }),
+      hit({ id: '15', title: 'x\u200fy' }),
+      hit({ id: '16', subtitle: 'x\u200by' }),
       hit({ id: '7', title: '' }),
       hit({ id: '8', subtitle: 'a'.repeat(201) }),
       hit({ id: '9', score: 11 }),

@@ -71,9 +71,10 @@ recorded as a record with the id `{type}:{id}`. Use surrogate ids, never a tax c
 for each person.
 
 A result is `{ type, id, title, subtitle, link, score, group }`. The BFF rebuilds each from the members it checks (the type,
-id and group grammar of the host, a title and subtitle of at most 200 characters without control or bidirectional format
-characters, a score from 0 to 10) and drops a result that fails, in particular one whose `link` is not a relative path (not
-starting with `/`, or starting with `//` or `/\`, or holding a control character). `incomplete` lists the provider ids that
+id and group grammar of the host, a title and subtitle of at most 200 characters without control or format characters
+(Unicode Cc or Cf: bidi controls, marks and zero-width characters too), a score from 0 to 10) and drops a result that
+fails, in particular one whose `link` is not a relative path (not starting with `/`, or starting with `//` or `/\`, or
+holding a control character). `incomplete` lists the provider ids that
 timed out or failed; show it as "some results could not be loaded". `Search.*`, `Usage.*` and `Impersonation.ActorRefused`
 (the settings of a session of staff acting as the person) pass through with their status. Every answer is
 `Cache-Control: private, no-store`, and the BFF never logs a body.

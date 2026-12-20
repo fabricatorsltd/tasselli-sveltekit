@@ -120,8 +120,9 @@ const defaultSearchTimeoutMs = 3_000;
 const noStore = { 'content-type': 'application/json', 'cache-control': 'private, no-store' };
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
-// Control characters (Cc) and the bidirectional format characters (U+202A to U+202E, U+2066 to U+2069).
-const unsafeText = /[\p{Cc}\u202a-\u202e\u2066-\u2069]/u;
+// Control (Cc) and format (Cf) characters, as the webhook routes refuse them: the bidi controls, marks and zero-width
+// characters among them.
+const unsafeText = /[\p{Cc}\p{Cf}]/u;
 const controls = /[\p{Cc}]/u;
 // A lone surrogate: the host reads it as invalid input.
 const loneSurrogate = /\p{Surrogate}/u;
