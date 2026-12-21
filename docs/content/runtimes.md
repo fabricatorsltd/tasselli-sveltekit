@@ -93,6 +93,9 @@ UNVERIFIED in the Kit's own Workers tests. Without the signal the search is not 
 a client disconnect (read in its source, not run against a disconnect); the Kit's own Node server (`/node-server`) builds no
 browser request, so it is not involved.
 
+A Node host must cancel the response body when the browser leaves, as SvelteKit's own adapter does: an open notification or
+presence stream ends on that cancel, and an aborted `request.signal` alone may not reach it.
+
 ### The context store on Workers
 
 `sealedContext()`, `/context`, `elevation()`, `/ceremonies` and `createBff` need a context store. On Workers use

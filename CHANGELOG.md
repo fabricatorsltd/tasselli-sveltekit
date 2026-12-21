@@ -13,7 +13,9 @@ Less memory held and less repeated work on the server. No API, limit or timeout 
   longer stay in memory until the call's `timeoutMs` (30 seconds by default). The limit still covers the whole body. An
   answer refused before its body was read, such as a redirect the route does not allow, has its body cancelled at once.
 - An open realtime relay, notification stream or presence stream no longer keeps the request that opened it alive, nor its
-  cookies, its `locals` and the handshake headers. When and why a connection ends is unchanged.
+  cookies, its `locals` and the handshake headers. Connections end when and for the reasons they did, with one exception:
+  on Node a stream now learns that the browser left from its cancelled response body, as SvelteKit's adapter does it. A
+  host that only aborts `request.signal` keeps the stream until its lifetime, the hub's idle limit or an eviction ends it.
 - A write of the sealed context serialises it once, and a request computes the CSRF token of a browser id once, for all
   the parallel loads of its page.
 - The page placeholders are filled in one pass instead of five copies of the page, with the same output.
