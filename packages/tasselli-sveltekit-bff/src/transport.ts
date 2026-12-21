@@ -303,8 +303,53 @@ interface Probe {
   dispatched: boolean;
   status?: number;
   backendTraceId?: string;
-  signal?: AbortSignal;
+  limit?: CallLimit;
   cause?: unknown;
+}
+
+interface CallLimit {
+  /** For the fetch: aborts at the time limit and on a browser abort. */
+  readonly signal: AbortSignal;
+  /** Rejects when `signal` aborts, and stays pending otherwise. */
+  readonly aborted: Promise<never>;
+  /** True once the time ran out; a browser abort alone leaves it false. */
+  timedOut(): boolean;
+  /** Clears the timer and the listener. Until then they hold the answer, its body and the headers sent. */
+  release(): void;
+}
+
+// The time limit of one backend call and, where the route asks for it, the browser's abort. Not `AbortSignal.timeout`:
+// that one cannot be cleared, so every finished call would stay in memory until its time limit.
+function callLimit(timeoutMs: number, browser: AbortSignal | undefined): CallLimit {
+  const controller = new AbortController();
+  let timedOut = false;
+  let reject!: (error: unknown) => void;
+  const aborted = new Promise<never>((_, fail) => (reject = fail));
+  aborted.catch(() => undefined);
+  // Rejected before the fetch hears of it, so the call ends with this error and not with the fetch's own.
+  const stop = (error: unknown, reason: unknown) => {
+    reject(error);
+    controller.abort(reason);
+  };
+  const abandon = () => stop(new DOMException('The request was aborted by the browser.', 'AbortError'), browser!.reason);
+  const timer = setTimeout(() => {
+    timedOut = true;
+    const reason = new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+    stop(reason, reason);
+  }, timeoutMs);
+  // On Node a pending call does not keep the process alive; a Workers timer is a number.
+  (timer as { unref?: () => void }).unref?.();
+  if (browser?.aborted) abandon();
+  else browser?.addEventListener('abort', abandon, { once: true });
+  return {
+    signal: controller.signal,
+    aborted,
+    timedOut: () => timedOut,
+    release() {
+      clearTimeout(timer);
+      browser?.removeEventListener('abort', abandon);
+    },
+  };
 }
 
 const clock = (): number => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
@@ -417,7 +462,7 @@ export function createTransport(options: TransportOptions): Transport {
       if (error !== undefined) {
         const cause = probe.cause as { name?: unknown } | undefined;
         if (!probe.dispatched) outcome = 'not_dispatched';
-        else if (probe.signal?.aborted) outcome = 'timeout';
+        else if (probe.limit?.timedOut()) outcome = 'timeout';
         else if (cause?.name === 'AbortError') outcome = 'aborted';
         else outcome = 'error';
       }
@@ -531,18 +576,10 @@ export function createTransport(options: TransportOptions): Transport {
     let target: Upstream;
     let response: Response;
     let dispatched = false;
-    const timeout = AbortSignal.timeout(route.timeoutMs ?? timeoutMs);
-    // `probe.signal` stays the timeout alone: the report reads an aborted one as `timeout`, and a browser abort is not.
-    if (probe) probe.signal = timeout;
-    const browser = route.abortWithRequest ? event.request.signal : undefined;
-    const signal = browser ? AbortSignal.any([timeout, browser]) : timeout;
+    const limit = callLimit(route.timeoutMs ?? timeoutMs, route.abortWithRequest ? event.request.signal : undefined);
+    if (probe) probe.limit = limit;
     // Raced with the abort too, so a send port that ignores the signal cannot hold the request or its body.
-    const aborted = new Promise<never>((_, reject) => {
-      const stop = () => reject(timeout.aborted ? timeout.reason : new DOMException('The request was aborted by the browser.', 'AbortError'));
-      if (signal.aborted) stop();
-      else signal.addEventListener('abort', stop, { once: true });
-    });
-    aborted.catch(() => undefined);
+    const { signal, aborted } = limit;
     try {
       target = send(event);
       const url = new URL(path + query, target.origin);
@@ -579,6 +616,7 @@ export function createTransport(options: TransportOptions): Transport {
         response = await Promise.race([target.fetch(url, init), aborted]);
       }
     } catch (error) {
+      limit.release();
       if (probe) {
         probe.cause = error;
         // Only a token returned for every attempt leaves the call undispatched.
@@ -683,6 +721,11 @@ export function createTransport(options: TransportOptions): Transport {
       if (error instanceof AppError) throw error;
       if (response.status < 400 || response.status >= 500) request[onAmbiguousElevation]?.();
       throw new AppError('Bff.BackendUnavailable', 503);
+    } finally {
+      // After the body, never after the headers: the limit covers a body that does not end.
+      limit.release();
+      // An answer refused before its body was read: nothing else would free the connection now.
+      if (!response.bodyUsed) void response.body?.cancel().catch(() => undefined);
     }
   }
 

@@ -3,6 +3,16 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## Unreleased
+
+Less memory held and less repeated work on the server. No API, limit or timeout changes.
+
+### @tasselli/sveltekit-bff
+
+- A finished backend call is released as soon as it ends: its answer, body and headers, the session cookies included, no
+  longer stay in memory until the call's `timeoutMs` (30 seconds by default). The limit still covers the whole body. An
+  answer refused before its body was read, such as a redirect the route does not allow, has its body cancelled at once.
+
 ## 0.8.0 (2026-12-21)
 
 The Kit for Tasselli .NET 0.37.0's outbound webhooks (RFC 0013): a tenant's endpoints, their signing secrets and their
