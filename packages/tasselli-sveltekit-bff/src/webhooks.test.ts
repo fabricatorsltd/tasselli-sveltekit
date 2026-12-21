@@ -681,6 +681,7 @@ test('createWebhooks checks its options and that the BFF accepts its upstream ro
   assert.throws(() => createWebhooks(headless, { scope, stepUp: true }), TypeError, /header/);
   assert.doesNotThrow(() => createWebhooks(headless, { scope }));
   assert.throws(() => webhookRoutes('/a/../b'), TypeError);
+  // A BFF whose routes predate verify still starts; the transport refuses that one route.
   const withoutVerify = createBff({ config, store, routes: webhookRoutes().filter((route) => !/\/verify/.test(route.path.source)) });
-  assert.throws(() => createWebhooks(withoutVerify, { scope }), TypeError, /verify/);
+  assert.doesNotThrow(() => createWebhooks(withoutVerify, { scope }));
 });

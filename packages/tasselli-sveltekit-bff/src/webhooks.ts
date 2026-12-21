@@ -183,7 +183,8 @@ export interface Webhooks {
   /**
    * POST `{}`: 202 `{ deliveryId }`, a signed challenge the endpoint must echo; the result is read from the delivery log
    * (`GET` the `delivery`), and the subscription becomes active when it is confirmed. The host maps the route only with
-   * endpoint verification on (the Tasselli release that contains RFC 0015), and answers 404 before; 409
+   * endpoint verification on (the Tasselli release that contains RFC 0015), and answers 404 before. A BFF whose `routes` do
+   * not include `webhookRoutes()` of this version answers 404 `Bff.RouteRejected` itself; 409
    * `Webhooks.TestPending` while a test or a challenge is pending, `Webhooks.Conflict` for an address already verified.
    */
   verify: RequestHandler;
@@ -494,7 +495,9 @@ export function createWebhooks<Product, State = unknown>(bff: Bff<Product, State
   const upstream = options.upstream ?? '/webhooks';
   checkUpstream(upstream);
   const sampleId = '00000000-0000-0000-0000-000000000000';
-  // Every call the routes make, as the transport would match it: a missing route would only fail at request time.
+  // Every call the routes make, as the transport would match it: a missing route would only fail at request time. `verify`
+  // is left out: a host maps it only with endpoint verification on, so a BFF whose routes predate it still starts, and the
+  // transport answers 404 `Bff.RouteRejected` for it.
   const samples: Array<[RouteMatcher['method'], string, string]> = [
     ['GET', `${upstream}/types`, '?scope=a%3Ab'],
     ['GET', `${upstream}/subscriptions`, '?scope=a%3Ab'],
@@ -507,7 +510,6 @@ export function createWebhooks<Product, State = unknown>(bff: Bff<Product, State
     ['POST', `${upstream}/subscriptions/${sampleId}/secrets`, '?scope=a'],
     ['DELETE', `${upstream}/subscriptions/${sampleId}/secrets/${sampleId}`, '?scope=a'],
     ['POST', `${upstream}/subscriptions/${sampleId}/test`, '?scope=a'],
-    ['POST', `${upstream}/subscriptions/${sampleId}/verify`, '?scope=a'],
     ['POST', `${upstream}/subscriptions/${sampleId}/recover`, '?scope=a'],
     ['POST', `${upstream}/subscriptions/${sampleId}/recover-across-url-change`, '?scope=a'],
     ['GET', `${upstream}/subscriptions/${sampleId}/deliveries`, '?scope=a%3Ab&state=failed&type=a.b&after=123%3A00000000000000000000000000000000&limit=100'],
