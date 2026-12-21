@@ -905,6 +905,105 @@ describe('WebhookSubscriptions: endpoint verification', () => {
     }
   });
 
+  // A challenge that failed at once, its text in the row; `writes` answers everything but the verification.
+  async function failedChallenge(list: () => unknown, writes: (call: Call) => unknown = () => ({ secret: { id: guid(300), value: secretValue } })) {
+    const result = mount([], (call) => (call.path.endsWith('/verify') ? { deliveryId: challengeId } : writes(call)), {
+      '/api/webhooks/subscriptions': list,
+      [challengePath]: challenge({ state: 'failed', endReason: 'unconfirmed' }),
+    });
+    const button = await screen.findByRole('button', { name: `Verify ${isolate('Billing 1')}` });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await act(() => fireEvent.click(button));
+    await settle(2000);
+    await settle();
+    expect(within(rowOf('Billing 1')).getByText(/^Verification failed/)).toBeTruthy();
+    return result;
+  }
+  const press = async (name: string, inside?: HTMLElement) => {
+    await act(() => fireEvent.click((inside ? within(inside) : screen).getByRole('button', { name })));
+    await settle();
+  };
+  const pageAlert = () => document.querySelector('.kit-webhooks > .kit-feedback [role="alert"]')?.textContent;
+  const unproven = subscription(1, { state: 'unverified', verifiedAt: null });
+
+  it('drops the text of a failed challenge once the address is verified', async () => {
+    await failedChallenge(() => ({ subscriptions: [unproven] }), () => subscription(1, { verifiedAt, version: 4 }));
+    await press(`Edit ${isolate('Billing 1')}`);
+    await press('Save', screen.getByRole('dialog', { name: 'Edit the endpoint' }));
+    expect(within(rowOf('Billing 1')).getByText('Active')).toBeTruthy();
+    expect(within(rowOf('Billing 1')).queryByText(/^Verification failed/)).toBeNull();
+  });
+
+  it('drops the challenge when a read of the list brings another address', async () => {
+    let row = unproven;
+    await failedChallenge(() => ({ subscriptions: [row] }));
+    row = { ...unproven, url: 'https://hooks.example/new', urlChangedAt: '2026-12-21T08:00:00Z', version: 4 };
+    await press(`Create a new signing secret for ${isolate('Billing 1')}`);
+    await press('New secret', screen.getByRole('alertdialog'));
+    expect(verifyButton()).toBeTruthy();
+    expect(within(rowOf('Billing 1')).queryByText(/^Verification failed/)).toBeNull();
+  });
+
+  it.each(['Disable', 'Delete'])('clears an earlier error after a %s that succeeded', async (action) => {
+    const { user } = mount([subscription(1)], (call) => (call.path.endsWith('/test') ? refused('Webhooks.TestPending', 409) : subscription(1, { state: 'disabled', disabledReason: 'person', version: 4 })));
+    await user.click(await screen.findByRole('button', { name: `Send a test message to ${isolate('Billing 1')}` }));
+    await waitFor(() => expect(pageAlert()).toMatch(/^A test or verification message/));
+    await user.click(screen.getByRole('button', { name: `${action} ${isolate('Billing 1')}` }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: action }));
+    await waitFor(() => expect(statuses()).toContain(`Endpoint ${action.toLowerCase()}d.`));
+    expect(pageAlert()).toBe('');
+  });
+
+  it('clears the load error when the read after a proof brings the list back', async () => {
+    let answer: unknown = { subscriptions: [unproven] };
+    mount([], (call) => (call.path.endsWith('/verify') ? { deliveryId: challengeId } : { secret: { id: guid(300), value: secretValue } }), {
+      '/api/webhooks/subscriptions': () => answer,
+      [challengePath]: () => ((answer = { subscriptions: [subscription(1, { verifiedAt })] }), challenge({ state: 'delivered', endReason: null, lastClass: 'delivered', lastStatusCode: 200 })),
+    });
+    const button = await screen.findByRole('button', { name: `Verify ${isolate('Billing 1')}` });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await act(() => fireEvent.click(button));
+    await settle();
+    answer = refused('Test.Unavailable', 503);
+    await press(`Create a new signing secret for ${isolate('Billing 1')}`);
+    await press('New secret', screen.getByRole('alertdialog'));
+    expect(screen.queryByText('Billing 1')).toBeNull();
+    expect(pageAlert()).not.toBe('');
+    await settle(2000);
+    await settle();
+    expect(screen.getByText('Billing 1')).toBeTruthy();
+    expect(pageAlert()).toBe('');
+  });
+
+  it('ignores the late refusal of a verification that an edit and a second one replaced', async () => {
+    let refuse: (error: unknown) => void = () => {};
+    let sent = 0;
+    const row = { ...unproven, url: 'https://hooks.example/new', urlChangedAt: '2026-12-21T08:00:00Z', version: 4 };
+    mount([unproven], (call) => {
+      if (!call.path.endsWith('/verify')) return row;
+      return ++sent === 2 ? new Promise((_, reject) => (refuse = reject)) : { deliveryId: guid(260 + sent) };
+    }, {
+      [`/api/webhooks/deliveries/${guid(261)}`]: challenge({ id: guid(261), state: 'failed', endReason: 'unconfirmed' }),
+      [`/api/webhooks/deliveries/${guid(263)}`]: challenge({ id: guid(263), state: 'pending', endReason: null }),
+    });
+    await screen.findByRole('row', { name: /Billing 1/ });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const verifyName = `Verify ${isolate('Billing 1')}`;
+    await press(verifyName);
+    await settle(2000);
+    expect(within(rowOf('Billing 1')).getByText(/^Verification failed/)).toBeTruthy();
+    await press(verifyName);
+    await press(`Edit ${isolate('Billing 1')}`);
+    await press('Save', screen.getByRole('dialog', { name: 'Edit the endpoint' }));
+    await press(verifyName);
+    expect(sent).toBe(3);
+    await act(async () => refuse(refused('Webhooks.TestPending', 409)));
+    await settle();
+    expect(within(rowOf('Billing 1')).queryByText(/^Verification failed/)).toBeNull();
+    expect(within(rowOf('Billing 1')).getByText('Waiting for the endpoint to answer.')).toBeTruthy();
+    expect(pageAlert()).toBe('');
+  });
+
   it('explains a refused test before verification', async () => {
     const { user } = mount([subscription(1, { verifiedAt: null })], () => refused('Webhooks.NotVerified', 409));
     await user.click(await screen.findByRole('button', { name: `Send a test message to ${isolate('Billing 1')}` }));

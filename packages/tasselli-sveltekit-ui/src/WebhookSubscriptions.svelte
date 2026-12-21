@@ -48,13 +48,15 @@
   let types = $state<WebhookType[]>([]);
   let typesFailed = $state(false);
   let status = $state('');
-  let failure = $state<{ error: unknown } | undefined>();
+  // `load`: the list could not be read, so the next read that works ends it.
+  let failure = $state<{ error: unknown; load?: boolean } | undefined>();
   let heading = $state<HTMLElement>();
   // Every read counts: an answer for an older one is dropped.
   let generation = 0;
   // The challenge of each subscription (by id) while it waits for the endpoint, and what became of one that did not confirm.
   interface Challenge {
     deliveryId: string;
+    urlChangedAt: string;
     phase: 'pending' | 'failed' | 'long';
     text?: string;
   }
@@ -175,12 +177,14 @@
       ]);
       if (at !== generation) return;
       list = subscriptionsAnswer.subscriptions;
+      for (const row of list) dropOutdated(row);
+      if (failure?.load) failure = undefined;
       typesFailed = typesAnswer === undefined;
       types = typesAnswer?.types ?? [];
     } catch (error) {
       if (at !== generation || (quiet && Array.isArray(list))) return;
       list = 'failed';
-      failure = { error };
+      failure = { error, load: true };
     }
   }
 
@@ -265,9 +269,14 @@
     if (Array.isArray(list)) list = list.map((item) => (item.id === updated.id ? updated : item));
   }
 
-  // An edit ends the challenge under way only when it changed the address.
+  // A challenge counts for the address it was sent to: another one, by an edit here or elsewhere, ends it.
+  function dropOutdated(row: WebhookSubscription) {
+    const challenge = challenges[row.id];
+    if (challenge && challenge.urlChangedAt !== row.urlChangedAt) forgetChallenge(row.id);
+  }
+
   function edited(updated: WebhookSubscription) {
-    if (subscriptionOf(updated.id)?.urlChangedAt !== updated.urlChangedAt) forgetChallenge(updated.id);
+    dropOutdated(updated);
     replace(updated);
   }
 
@@ -406,6 +415,7 @@
 
   // The row, and the dialog that is closing in it, go together: focus moves to the heading, which stays.
   async function deleted(entry: WebhookSubscription) {
+    failure = undefined;
     if (Array.isArray(list)) list = list.filter((item) => item.id !== entry.id);
     forgetChallenge(entry.id);
     await tick();
@@ -480,14 +490,17 @@
     const previous = challenges[entry.id];
     if (previous?.phase === 'pending') return;
     failure = undefined;
-    challenges[entry.id] = { deliveryId: '', phase: 'pending' };
+    challenges[entry.id] = { deliveryId: '', urlChangedAt: entry.urlChangedAt, phase: 'pending' };
+    const own = challenges[entry.id];
     try {
       const answer = (await send(`${subscriptionPath(entry)}/verify`, {}, 'POST')) as { deliveryId: string };
-      if (challenges[entry.id]?.phase !== 'pending') return;
-      challenges[entry.id] = { deliveryId: answer.deliveryId, phase: 'pending' };
+      if (challenges[entry.id] !== own) return;
+      challenges[entry.id] = { deliveryId: answer.deliveryId, urlChangedAt: entry.urlChangedAt, phase: 'pending' };
       await said(ui.t('kit.webhooks.verify_started'));
       waitFor(entry.id, answer.deliveryId, 1);
     } catch (error) {
+      // An edit of the address and a newer verification took its place.
+      if (challenges[entry.id] && challenges[entry.id] !== own) return;
       // Refused (one message a minute): what the last challenge came to still holds, unless the address is verified.
       if (previous && challenges[entry.id] && !conflicted(error)) challenges[entry.id] = previous;
       else delete challenges[entry.id];
@@ -516,7 +529,7 @@
         if (found?.delivery.state === 'delivered') return void verified(subscriptionId);
         if (found?.delivery.state === 'failed') return void notVerified(subscriptionId, found.delivery);
         if (round >= pollRounds) {
-          challenges[subscriptionId] = { deliveryId, phase: 'long', text: ui.t('kit.webhooks.verify_waiting_long') };
+          challenges[subscriptionId] = { ...challenges[subscriptionId]!, phase: 'long', text: ui.t('kit.webhooks.verify_waiting_long') };
           return void announce(ui.t('kit.webhooks.verify_waiting_long'));
         }
         waitFor(subscriptionId, deliveryId, round + 1);
@@ -543,7 +556,7 @@
   async function notVerified(subscriptionId: string, delivery?: WebhookDelivery) {
     const text = ui.t(delivery?.endReason === 'unconfirmed' ? 'kit.webhooks.verify_failed_unconfirmed' : delivery?.endReason === 'attempted' && delivery.attempts > 0 ? 'kit.webhooks.verify_failed_attempted' : 'kit.webhooks.verify_failed_other');
     const current = challenges[subscriptionId];
-    if (current) challenges[subscriptionId] = { deliveryId: current.deliveryId, phase: 'failed', text };
+    if (current) challenges[subscriptionId] = { ...current, phase: 'failed', text };
     await announce(text);
   }
 
@@ -753,8 +766,8 @@
           <span class={['kit-webhooks__mark', row.state !== 'enabled' && 'kit-webhooks__mark--off']}>{stateText(row)}</span>
           {#if row.state === 'disabled'}<span class="kit-webhooks__meta">{reasonText(row)}</span>{/if}
           {#if row.state === 'unverified'}<span class="kit-webhooks__meta">{ui.t('kit.webhooks.unverified_hint')}</span>{/if}
-          {#if challenges[row.id]?.phase === 'pending'}<span class="kit-webhooks__meta">{ui.t('kit.webhooks.verify_pending')}</span>{/if}
-          {#if challenges[row.id]?.text}<span class="kit-webhooks__meta">{challenges[row.id]?.text}</span>{/if}
+          {#if verifiable(row) && challenges[row.id]?.phase === 'pending'}<span class="kit-webhooks__meta">{ui.t('kit.webhooks.verify_pending')}</span>{/if}
+          {#if verifiable(row) && challenges[row.id]?.text}<span class="kit-webhooks__meta">{challenges[row.id]?.text}</span>{/if}
           {#if row.state === 'enabled' && row.failingSince}<span class="kit-webhooks__meta">{ui.t('kit.webhooks.failing_since', { date: instantText(row.failingSince) })}</span>{/if}
           {#if row.state === 'enabled' && row.pausedUntil}<span class="kit-webhooks__meta">{ui.t('kit.webhooks.paused_until', { date: instantText(row.pausedUntil) })}</span>{/if}
         {:else}
@@ -767,6 +780,7 @@
                 confirmLabel={ui.t('kit.webhooks.disable')}
                 action={() => setEnabled(row, false)}
                 onDone={async (answer) => {
+                  failure = undefined;
                   await switched(answer as WebhookSubscription, 'enable');
                   await said(ui.t('kit.webhooks.disabled_done'));
                 }}
