@@ -28,7 +28,9 @@ server.listen(0, '127.0.0.1', () => console.log('Listening on ' + server.address
 );
 writeFileSync(
   join(directory, 'handler.js'),
-  `const sink = Symbol.for('tasselli.realtime.upgrade');
+  `import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
+const sink = Symbol.for('tasselli.realtime.upgrade');
 const mode = process.env.FAKE_MODE ?? '';
 export const handler = async (req, res) => {
   const target = req[sink];
@@ -41,10 +43,13 @@ export const handler = async (req, res) => {
   if (!target) return res.writeHead(404).end();
   if (req.url === '/realtime/refuse') return res.writeHead(403, { 'content-type': 'application/json' }).end('{"code":"Bff.CsrfRejected"}');
   const path = req.url.replace('/realtime/', '/hubs/');
+  const signOut = req.url === '/realtime/sign-out';
+  const headers = { 'Sec-WebSocket-Key': req.headers['sec-websocket-key'], 'Sec-WebSocket-Version': '13', Connection: 'Upgrade', Upgrade: 'websocket', Cookie: 'access=a1' };
+  if (req.url === '/realtime/held') held({ req: new WeakRef(req), res: new WeakRef(res), sink: new WeakRef(target), headers: new WeakRef(headers) });
   const result = await target.connect({
     hub: 'notices',
     url: process.env.FAKE_UPSTREAM + path,
-    headers: { 'Sec-WebSocket-Key': req.headers['sec-websocket-key'], 'Sec-WebSocket-Version': '13', Connection: 'Upgrade', Upgrade: 'websocket', Cookie: 'access=a1' },
+    headers,
     protocol: undefined,
     traceId: 'f'.repeat(32),
     closeAt: Date.now() + Number(process.env.FAKE_CLOSE_MS ?? 60000),
@@ -53,7 +58,7 @@ export const handler = async (req, res) => {
     bufferedBytes: 1 << 20,
     opened(end) {
       console.log('OPENED');
-      if (req.url === '/realtime/sign-out') setTimeout(() => end('signOut'), 100);
+      if (signOut) setTimeout(() => end('signOut'), 100);
     },
     ended(cause, bytes) {
       console.log('ENDED ' + cause + ' ' + JSON.stringify(bytes) + ' ' + Date.now());
@@ -62,6 +67,17 @@ export const handler = async (req, res) => {
   if (result.status === 101) return res.writeHead(204, { 'x-marker': '1' }).end('MARKER');
   res.writeHead(401, { 'content-type': 'application/json', 'set-cookie': 'leak=1' }).end(JSON.stringify({ code: 'Bff.SessionExpired', upstream: result.status }));
 };
+// Says what is still reachable once the hand-off is over and garbage was collected.
+async function held(refs) {
+  setFlagsFromString('--expose-gc');
+  const gc = runInNewContext('gc');
+  const alive = () => Object.keys(refs).filter((name) => refs[name].deref());
+  for (let round = 0; round < 40 && alive().length; round++) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    gc();
+  }
+  console.log('HELD [' + alive() + ']');
+}
 `,
 );
 const script = join(directory, 'server.mjs');
@@ -171,6 +187,21 @@ test('the hand-off: a refusal is written through res, an accepted upgrade relays
     const outside = raw(server.port, '/elsewhere');
     await outside.closed;
     assert.match(outside.received(), /^HTTP\/1\.1 404 Not Found\r\n/);
+  } finally {
+    server.child.kill('SIGKILL');
+  }
+});
+
+test('an open relay keeps neither the request, the response, the sink nor the handshake headers', async () => {
+  const server = await start();
+  try {
+    const browser = raw(server.port, '/realtime/held');
+    assert.isTrue(await until(() => server.output().includes('HELD')), server.output());
+    assert.include(server.output(), 'HELD []');
+    browser.socket.write('PING');
+    assert.isTrue(await until(() => browser.received().includes('echo:PING')), 'the relay still runs');
+    browser.socket.destroy();
+    assert.isTrue(await until(() => /ENDED browser/.test(server.output())), server.output());
   } finally {
     server.child.kill('SIGKILL');
   }

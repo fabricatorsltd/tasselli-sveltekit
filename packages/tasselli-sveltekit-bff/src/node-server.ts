@@ -63,6 +63,10 @@ export interface UpstreamSocketOptions {
 /** A 101 with a matching accept (the socket and the bytes that came with it), or the status (0: no answer). */
 export type UpstreamSocketResult = { status: 101; socket: Socket; head: Buffer; headers: IncomingHttpHeaders } | { status: number };
 
+// Listeners that stay on a relayed socket are made here: one made inside a handshake would hold its request and headers.
+const ignore = () => undefined;
+const clearOnClose = (socket: Socket, timer: ReturnType<typeof setTimeout>) => void socket.once('close', () => clearTimeout(timer));
+
 /**
  * Opens a WebSocket handshake to the backend with `node:https` (or `node:http`) and its `upgrade` event; Node's global
  * fetch refuses an upgrade. Only a 101 with `Upgrade: websocket`, the accept for the key sent, the asked subprotocol
@@ -102,7 +106,7 @@ export function openUpstreamSocket(options: UpstreamSocketOptions): Promise<Upst
       settle({ status: answer.statusCode ?? 0 });
     });
     request.on('upgrade', (answer: IncomingMessage, socket: Socket, head: Buffer) => {
-      socket.on('error', () => undefined);
+      socket.on('error', ignore);
       const protocol = answer.headers['sec-websocket-protocol'];
       if (
         answer.statusCode !== 101 ||
@@ -450,7 +454,7 @@ export async function startNodeServer(options: NodeServerOptions): Promise<NodeS
     const guard = setTimeout(() => {
       if (!taken) socket.destroy();
     }, handOffLimitMs);
-    socket.once('close', () => clearTimeout(guard));
+    clearOnClose(socket, guard);
     // A refusal (or any answer the realtime handle did not take) is written through res, then the socket ends.
     res.on('finish', () => {
       clearTimeout(guard);
@@ -501,6 +505,8 @@ export async function startNodeServer(options: NodeServerOptions): Promise<NodeS
   }
 
   function relay(browser: Socket, browserHead: Buffer, upstream: Socket, upstreamHead: Buffer, admission: RealtimeAdmission) {
+    // Taken apart, so the relay does not hold the handshake headers of the admission.
+    const { closeAt, idleTimeoutMs, bufferedBytes, opened, ended } = admission;
     const bytes = { up: 0, down: 0 };
     let finished = false;
     let expiry: ReturnType<typeof setTimeout> | undefined;
@@ -511,7 +517,7 @@ export async function startNodeServer(options: NodeServerOptions): Promise<NodeS
       relays.delete(entry);
       browser.destroy();
       upstream.destroy();
-      admission.ended(cause, bytes);
+      ended(cause, bytes);
     };
     const entry: Relay = { end };
     relays.add(entry);
@@ -521,7 +527,7 @@ export async function startNodeServer(options: NodeServerOptions): Promise<NodeS
     const pump = (from: Socket, to: Socket, direction: 'up' | 'down') => {
       from.on('data', (chunk: Buffer) => {
         if (finished) return;
-        if (to.writableLength + chunk.length > admission.bufferedBytes) return end('limit');
+        if (to.writableLength + chunk.length > bufferedBytes) return end('limit');
         bytes[direction] += chunk.length;
         if (!to.write(chunk)) {
           from.pause();
@@ -541,14 +547,14 @@ export async function startNodeServer(options: NodeServerOptions): Promise<NodeS
     pump(browser, upstream, 'up');
     pump(upstream, browser, 'down');
     // Upgraded sockets are outside headersTimeout and requestTimeout; the browser socket carries both directions.
-    browser.setTimeout(admission.idleTimeoutMs, () => end('idle'));
+    browser.setTimeout(idleTimeoutMs, () => end('idle'));
     // adapter-node's server keeps a socket half open after the peer's FIN: either side ending ends the pair.
     browser.on('end', () => end('browser'));
     browser.on('close', () => end('browser'));
     upstream.on('end', () => end('upstream'));
     upstream.on('close', () => end('upstream'));
-    expiry = setTimeout(() => end('expiry'), Math.min(maxTimer, Math.max(0, admission.closeAt - Date.now())));
-    admission.opened(end);
+    expiry = setTimeout(() => end('expiry'), Math.min(maxTimer, Math.max(0, closeAt - Date.now())));
+    opened(end);
   }
 
   // Beside adapter-node's own listeners: no new upgrade from now on, and the open relays end spread over a few

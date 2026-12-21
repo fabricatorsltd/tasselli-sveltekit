@@ -4,7 +4,7 @@ import type { Bff } from '../index.ts';
 import { AppError } from './app-error.ts';
 import { bffInternals } from './bff-internals.ts';
 import { flowAccess } from './flow-context.ts';
-import { hubClient, workersHubSocket, type HubConnector, type HubOutcome, type WorkersHubSocketSource } from './hub-protocol.ts';
+import { hubClient, workersHubSocket, type HubConnector, type HubOutcome, type HubSocket, type WorkersHubSocketSource } from './hub-protocol.ts';
 import { identityListeners } from './identity-listeners.ts';
 import { createRealtimeLimiter } from './realtime-relay.ts';
 import { BffConfigurationError } from './settings.ts';
@@ -236,82 +236,26 @@ export function hubStream<Product, State>(bff: Bff<Product, State>, options: Hub
     return { status: 101 as const, socket: workersHubSocket(socket) };
   }
 
-  return async (event) => {
-    const locals = event.locals as TraceLocals;
-    const traceId = visibleTraceId(locals.trace) ?? 'unknown';
-    const request = event.request;
-    if (request.method !== 'GET') return errorResponse(new AppError('Bff.RouteRejected', 404), event);
-    let settings;
-    try {
-      settings = bff.config(event);
-    } catch (failure) {
-      if (!(failure instanceof BffConfigurationError)) throw failure;
-      return errorResponse(new AppError(failure.code, failure.status), event);
-    }
-    // A GET outside SvelteKit's form check: Origin, when the browser sends one, and Sec-Fetch-Site guard it.
-    const origin = request.headers.get('origin');
-    // EventSource sends Sec-Fetch-Mode cors and Sec-Fetch-Dest empty; a navigation, a frame or a script include does not.
-    const mode = request.headers.get('Sec-Fetch-Mode');
-    const destination = request.headers.get('Sec-Fetch-Dest');
-    if (
-      (origin !== null && origin !== settings.publicOrigin) ||
-      request.headers.get('Sec-Fetch-Site') === 'cross-site' ||
-      (mode !== null && mode !== 'cors') ||
-      (destination !== null && destination !== 'empty')
-    ) {
-      return errorResponse(new AppError('Bff.CsrfRejected', 403), event);
-    }
-    if (!connect && typeof (globalThis as { WebSocketPair?: unknown }).WebSocketPair !== 'function') {
-      console.error(`[trace ${traceId}] Invalid configuration: the ${kind.label} stream on Node needs stream.connect (nodeHubConnector from /node-server)`);
-      return errorResponse(new AppError('Bff.InvalidConfiguration', 503), event);
-    }
-    if (connect && settings.backend.kind !== 'origin') {
-      console.error(`[trace ${traceId}] Invalid configuration: the ${kind.label} stream connector needs a backend origin`);
-      return errorResponse(new AppError('Bff.InvalidConfiguration', 503), event);
-    }
-    // No context cookie: no context work at all, and nothing to watch.
-    const browserId = settings.store ? event.cookies.get(settings.store.contextCookie) : undefined;
-    if (!browserId || !browserIdPattern.test(browserId)) return verdictStream('denied', traceId);
-    const address = event.getClientAddress();
-    const taken = limiter.take(browserId, address);
-    // Only the per-browser cap can be lifted, by the eviction once this request watches; the others answer a retry.
-    if (!('release' in taken) && (taken.blocked !== 'perContext' || !mayEvict(browserId, Date.now()))) return verdictStream('retry', traceId);
-    let release: () => void = 'release' in taken ? taken.release : () => undefined;
-    let holding = 'release' in taken;
-    const started = Date.now();
+  interface Watched {
+    socket: HubSocket;
+    watchArguments: string[];
+    accessExpiresAt: number;
+    browserId: string;
+    address: string;
+    traceId: string;
+    started: number;
+    /** The browser's request signal, never its request. */
+    signal: AbortSignal | undefined;
+    /** Releases the place taken at admission; undefined at the per-browser cap, where the oldest stream gives way. */
+    reservation: (() => void) | undefined;
+  }
+
+  // Watches over an open hub socket and answers the event stream. Its closures live as long as the stream, and closures
+  // made in one scope share all of it: out of the handler, they hold neither the request nor its cookies and locals.
+  async function watchStream({ socket, watchArguments, accessExpiresAt, browserId, address, traceId, started, signal, reservation }: Watched): Promise<Response> {
+    let release = reservation ?? (() => undefined);
     let client: ReturnType<typeof hubClient> | undefined;
     try {
-      // The context is held only for the checks and a renewal, never for the stream: the per-browser queue would block
-      // every other request of the browser behind it.
-      const admitted = await layer.withContext(event, async (context) => {
-        const facts = strategy.inspect(event, context);
-        if (facts.accessExpiresAt === null && !facts.refreshable) throw new AppError('Bff.SignInRequired', 401);
-        const watchArguments = await kind.watchArguments(event, context);
-        // Renew before the first byte: no refresh happens inside a stream.
-        if (facts.refreshable && (facts.accessExpiresAt === null || facts.accessExpiresAt - Date.now() < defaults.minAccessMs)) await session.renew!(event, context);
-        const accessExpiresAt = strategy.inspect(event, context).accessExpiresAt;
-        if (accessExpiresAt === null || accessExpiresAt <= Date.now()) throw new AppError('Bff.SessionExpired', 401);
-        const cookie = new Headers(strategy.requestHeaders(event, context, hub)).get('cookie');
-        if (!cookie) throw new AppError('Bff.SignInRequired', 401);
-        return { watchArguments, cookie, accessExpiresAt };
-      });
-      const headers: Record<string, string> = { Upgrade: 'websocket', Origin: settings.publicOrigin, Cookie: admitted.cookie };
-      headers[names.clientIp] = event.getClientAddress();
-      headers[names.bffSecret] = settings.bffSecret;
-      if (locals.trace) headers[names.traceparent] = childTraceparent(locals.trace);
-      if (settings.traceSecret) headers[names.traceSecret] = settings.traceSecret;
-      const agent = forwardedUserAgent(request.headers);
-      if (agent !== undefined) headers['User-Agent'] = agent;
-
-      const opened = await open(event, headers, settings.backend.kind === 'origin' ? settings.backend.origin : undefined);
-      if (!('socket' in opened)) {
-        release();
-        // A refused handshake: 401 after a revocation, 403 or 404 for a hub the person may not open.
-        const outcome = opened.status === 401 || opened.status === 403 || opened.status === 404 ? 'denied' : 'retry';
-        log(traceId, `refused upstream=${opened.status} outcome=${outcome}`);
-        return verdictStream(outcome, traceId);
-      }
-
       let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
       // A reader that does not keep up gets one event for all the notices it missed: each only says "read again".
       let noticePending = false;
@@ -337,6 +281,7 @@ export function hubStream<Product, State>(bff: Bff<Product, State>, options: Hub
         if (finished) return;
         finished = true;
         clearInterval(timer);
+        signal?.removeEventListener('abort', gone);
         client?.close();
         release();
         const ends = registry.get(browserId);
@@ -355,10 +300,11 @@ export function hubStream<Product, State>(bff: Bff<Product, State>, options: Hub
         }
         log(traceId, `closed cause=${why} durationMs=${Date.now() - started}`);
       };
-      client = hubClient(opened.socket, {
+      const gone = () => finish('browser', 'browser');
+      client = hubClient(socket, {
         messageBytes: defaults.messageBytes,
         method: kind.method,
-        arguments: admitted.watchArguments,
+        arguments: watchArguments,
         target: kind.target,
         deniedCode: kind.deniedCode,
         ...(kind.deniedTarget === undefined ? {} : { deniedTarget: kind.deniedTarget }),
@@ -372,7 +318,7 @@ export function hubStream<Product, State>(bff: Bff<Product, State>, options: Hub
         log(traceId, `refused watch outcome=${outcome}`);
         return verdictStream(outcome, traceId);
       }
-      if (!holding) {
+      if (!reservation) {
         // Admitted in full at the per-browser cap: the browser's oldest stream gives way, if no other did this minute.
         const oldest = streams.get(browserId)?.[0];
         const now = Date.now();
@@ -387,15 +333,13 @@ export function hubStream<Product, State>(bff: Bff<Product, State>, options: Hub
           return verdictStream('retry', traceId);
         }
         release = retaken.release;
-        holding = true;
       }
-      const reservation = release;
 
       // Ends 30 s before the access credential, less 0 to 30 s of jitter, within 30 s and 5 minutes.
       const now = Date.now();
-      const lifetime = Math.min(defaults.maxLifetimeMs, Math.max(defaults.minLifetimeMs, admitted.accessExpiresAt - now - 30_000 - Math.floor(Math.random() * 30_000)));
+      const lifetime = Math.min(defaults.maxLifetimeMs, Math.max(defaults.minLifetimeMs, accessExpiresAt - now - 30_000 - Math.floor(Math.random() * 30_000)));
       // Never past the access credential: a session that cannot renew ends with it (and the grace of the relay).
-      const endAt = Math.min(now + lifetime, admitted.accessExpiresAt + defaults.closeGraceMs);
+      const endAt = Math.min(now + lifetime, accessExpiresAt + defaults.closeGraceMs);
       let heartbeatAt = now + defaults.heartbeatMs;
       let pingAt = now + defaults.pingMs;
       let ends = registry.get(browserId);
@@ -404,7 +348,7 @@ export function hubStream<Product, State>(bff: Bff<Product, State>, options: Hub
       // Evicted: the place is free at once, the stream itself ends at its next check, from its own request.
       const entry = {
         evict: () => {
-          reservation();
+          release();
           requestEnd('retry', 'limit');
           const left = streams.get(browserId)?.filter((item) => item !== entry);
           if (left?.length) streams.set(browserId, left);
@@ -417,8 +361,9 @@ export function hubStream<Product, State>(bff: Bff<Product, State>, options: Hub
       if (last !== undefined && last.at >= started) requestEnd(last.outcome);
       log(traceId, 'opened');
       // Where the runtime reports a browser that left as an aborted request signal, the stream ends then too.
-      request.signal?.addEventListener('abort', () => finish('browser', 'browser'), { once: true });
-      if (request.signal?.aborted) finish('browser', 'browser');
+      // On Node the signal stays silent once its request was collected: there the cancelled body ends the stream.
+      signal?.addEventListener('abort', gone, { once: true });
+      if (signal?.aborted) gone();
 
       const body = new ReadableStream<Uint8Array>({
         start(stream) {
@@ -460,6 +405,87 @@ export function hubStream<Product, State>(bff: Bff<Product, State>, options: Hub
       return new Response(body, { status: 200, headers: { ...streamHeaders, 'X-Trace-Id': traceId } });
     } catch (error) {
       client?.close();
+      release();
+      throw error;
+    }
+  }
+
+  return async (event) => {
+    const locals = event.locals as TraceLocals;
+    const traceId = visibleTraceId(locals.trace) ?? 'unknown';
+    const request = event.request;
+    if (request.method !== 'GET') return errorResponse(new AppError('Bff.RouteRejected', 404), event);
+    let settings;
+    try {
+      settings = bff.config(event);
+    } catch (failure) {
+      if (!(failure instanceof BffConfigurationError)) throw failure;
+      return errorResponse(new AppError(failure.code, failure.status), event);
+    }
+    // A GET outside SvelteKit's form check: Origin, when the browser sends one, and Sec-Fetch-Site guard it.
+    const origin = request.headers.get('origin');
+    // EventSource sends Sec-Fetch-Mode cors and Sec-Fetch-Dest empty; a navigation, a frame or a script include does not.
+    const mode = request.headers.get('Sec-Fetch-Mode');
+    const destination = request.headers.get('Sec-Fetch-Dest');
+    if (
+      (origin !== null && origin !== settings.publicOrigin) ||
+      request.headers.get('Sec-Fetch-Site') === 'cross-site' ||
+      (mode !== null && mode !== 'cors') ||
+      (destination !== null && destination !== 'empty')
+    ) {
+      return errorResponse(new AppError('Bff.CsrfRejected', 403), event);
+    }
+    if (!connect && typeof (globalThis as { WebSocketPair?: unknown }).WebSocketPair !== 'function') {
+      console.error(`[trace ${traceId}] Invalid configuration: the ${kind.label} stream on Node needs stream.connect (nodeHubConnector from /node-server)`);
+      return errorResponse(new AppError('Bff.InvalidConfiguration', 503), event);
+    }
+    if (connect && settings.backend.kind !== 'origin') {
+      console.error(`[trace ${traceId}] Invalid configuration: the ${kind.label} stream connector needs a backend origin`);
+      return errorResponse(new AppError('Bff.InvalidConfiguration', 503), event);
+    }
+    // No context cookie: no context work at all, and nothing to watch.
+    const browserId = settings.store ? event.cookies.get(settings.store.contextCookie) : undefined;
+    if (!browserId || !browserIdPattern.test(browserId)) return verdictStream('denied', traceId);
+    const address = event.getClientAddress();
+    const taken = limiter.take(browserId, address);
+    // Only the per-browser cap can be lifted, by the eviction once this request watches; the others answer a retry.
+    if (!('release' in taken) && (taken.blocked !== 'perContext' || !mayEvict(browserId, Date.now()))) return verdictStream('retry', traceId);
+    const release: () => void = 'release' in taken ? taken.release : () => undefined;
+    const started = Date.now();
+    try {
+      // The context is held only for the checks and a renewal, never for the stream: the per-browser queue would block
+      // every other request of the browser behind it.
+      const admitted = await layer.withContext(event, async (context) => {
+        const facts = strategy.inspect(event, context);
+        if (facts.accessExpiresAt === null && !facts.refreshable) throw new AppError('Bff.SignInRequired', 401);
+        const watchArguments = await kind.watchArguments(event, context);
+        // Renew before the first byte: no refresh happens inside a stream.
+        if (facts.refreshable && (facts.accessExpiresAt === null || facts.accessExpiresAt - Date.now() < defaults.minAccessMs)) await session.renew!(event, context);
+        const accessExpiresAt = strategy.inspect(event, context).accessExpiresAt;
+        if (accessExpiresAt === null || accessExpiresAt <= Date.now()) throw new AppError('Bff.SessionExpired', 401);
+        const cookie = new Headers(strategy.requestHeaders(event, context, hub)).get('cookie');
+        if (!cookie) throw new AppError('Bff.SignInRequired', 401);
+        return { watchArguments, cookie, accessExpiresAt };
+      });
+      const headers: Record<string, string> = { Upgrade: 'websocket', Origin: settings.publicOrigin, Cookie: admitted.cookie };
+      headers[names.clientIp] = event.getClientAddress();
+      headers[names.bffSecret] = settings.bffSecret;
+      if (locals.trace) headers[names.traceparent] = childTraceparent(locals.trace);
+      if (settings.traceSecret) headers[names.traceSecret] = settings.traceSecret;
+      const agent = forwardedUserAgent(request.headers);
+      if (agent !== undefined) headers['User-Agent'] = agent;
+
+      const opened = await open(event, headers, settings.backend.kind === 'origin' ? settings.backend.origin : undefined);
+      if (!('socket' in opened)) {
+        release();
+        // A refused handshake: 401 after a revocation, 403 or 404 for a hub the person may not open.
+        const outcome = opened.status === 401 || opened.status === 403 || opened.status === 404 ? 'denied' : 'retry';
+        log(traceId, `refused upstream=${opened.status} outcome=${outcome}`);
+        return verdictStream(outcome, traceId);
+      }
+
+      return await watchStream({ socket: opened.socket, watchArguments: admitted.watchArguments, accessExpiresAt: admitted.accessExpiresAt, browserId, address, traceId, started, signal: request.signal, reservation: 'release' in taken ? release : undefined });
+    } catch (error) {
       release();
       if (!(error instanceof AppError)) console.error(`[trace ${traceId}] ${kind.label[0]!.toUpperCase()}${kind.label.slice(1)} stream failed: ${error instanceof Error ? error.name : 'unknown'}`);
       if (error instanceof AppError && error.status === 503 && error.code === 'Bff.InvalidConfiguration') return errorResponse(error, event);

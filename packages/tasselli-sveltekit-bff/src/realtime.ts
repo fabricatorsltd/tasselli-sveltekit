@@ -244,6 +244,43 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
     release: () => void;
   }
 
+  // The callbacks live as long as the connection, and closures made in one scope share all of it: built here, from plain
+  // values, they hold neither the request nor its cookies and locals.
+  function admissionFor(handshake: Pick<RealtimeAdmission, 'hub' | 'url' | 'headers' | 'protocol' | 'traceId' | 'closeAt'>, browserId: string, release: () => void): RealtimeAdmission {
+    const { hub, traceId } = handshake;
+    let ended = false;
+    let end: ((cause: RealtimeEndCause) => void) | undefined;
+    const started = Date.now();
+    return Object.freeze({
+      ...handshake,
+      handshakeTimeoutMs,
+      idleTimeoutMs,
+      bufferedBytes: limits.bufferedBytes,
+      opened(fn: (cause: RealtimeEndCause) => void) {
+        if (ended || end) return;
+        end = fn;
+        let ends = registry.get(browserId);
+        if (!ends) registry.set(browserId, (ends = new Set()));
+        ends.add(fn);
+        log(traceId, `opened hub=${hub}`);
+        // A sign-out between the gate's context read and this moment found nothing to end yet.
+        const last = endedAt.get(browserId);
+        if (last !== undefined && last.at >= started) fn(last.cause);
+      },
+      ended(cause: RealtimeEndCause, bytes?: { up: number; down: number }) {
+        if (ended) return;
+        ended = true;
+        release();
+        if (end) {
+          const ends = registry.get(browserId);
+          ends?.delete(end);
+          if (ends?.size === 0) registry.delete(browserId);
+          log(traceId, `closed hub=${hub} cause=${cause} durationMs=${Date.now() - started} bytesUp=${bytes?.up ?? 0} bytesDown=${bytes?.down ?? 0}`);
+        }
+      },
+    });
+  }
+
   async function gate(event: RequestEvent, settings: Readonly<BffSettings>, node: boolean): Promise<Admitted> {
     const request = event.request;
     const headers = request.headers;
@@ -318,42 +355,7 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
       } else {
         url = hubPath;
       }
-      let ended = false;
-      let end: ((cause: RealtimeEndCause) => void) | undefined;
-      const started = Date.now();
-      const admission: RealtimeAdmission = Object.freeze({
-        hub: name,
-        url,
-        headers: Object.freeze(upstream),
-        protocol,
-        traceId,
-        closeAt,
-        handshakeTimeoutMs,
-        idleTimeoutMs,
-        bufferedBytes: limits.bufferedBytes,
-        opened(fn: (cause: RealtimeEndCause) => void) {
-          if (ended || end) return;
-          end = fn;
-          let ends = registry.get(browserId);
-          if (!ends) registry.set(browserId, (ends = new Set()));
-          ends.add(fn);
-          log(traceId, `opened hub=${name}`);
-          // A sign-out between the gate's context read and this moment found nothing to end yet.
-          const last = endedAt.get(browserId);
-          if (last !== undefined && last.at >= started) fn(last.cause);
-        },
-        ended(cause: RealtimeEndCause, bytes?: { up: number; down: number }) {
-          if (ended) return;
-          ended = true;
-          release();
-          if (end) {
-            const ends = registry.get(browserId);
-            ends?.delete(end);
-            if (ends?.size === 0) registry.delete(browserId);
-            log(traceId, `closed hub=${name} cause=${cause} durationMs=${Date.now() - started} bytesUp=${bytes?.up ?? 0} bytesDown=${bytes?.down ?? 0}`);
-          }
-        },
-      });
+      const admission = admissionFor({ hub: name, url, headers: Object.freeze(upstream), protocol, traceId, closeAt }, browserId, release);
       return { admission, release };
     } catch (error) {
       release();

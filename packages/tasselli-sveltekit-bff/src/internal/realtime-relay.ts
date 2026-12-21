@@ -106,6 +106,8 @@ const workersCheckMs = 1_000;
  */
 /** The Workers relay; internal, tested through the handle and directly. */
 export function relayWorkersSockets(upstream: WorkersSocket, browser: WorkersSocket, admission: Pick<RealtimeAdmission, 'closeAt' | 'opened' | 'ended'>, messageBytes: number): void {
+  // Taken apart, so the relay does not hold the handshake headers of the admission.
+  const { closeAt, opened, ended } = admission;
   let finished = false;
   let requested: RealtimeEndCause | undefined;
   const bytes = { up: 0, down: 0 };
@@ -120,7 +122,7 @@ export function relayWorkersSockets(upstream: WorkersSocket, browser: WorkersSoc
   const finish = (cause: RealtimeEndCause) => {
     finished = true;
     clearInterval(timer);
-    admission.ended(cause, bytes);
+    ended(cause, bytes);
   };
   const end = (cause: RealtimeEndCause, code: number, reason: string) => {
     if (finished) return;
@@ -135,7 +137,7 @@ export function relayWorkersSockets(upstream: WorkersSocket, browser: WorkersSoc
       end(requested, 1008, requested === 'signOut' ? realtimeSignedOutReason : requested === 'signIn' ? realtimeSessionChangedReason : 'Bff.ConnectionEnded');
       return true;
     }
-    if (Date.now() >= admission.closeAt) {
+    if (Date.now() >= closeAt) {
       end('expiry', 1001, 'Bff.ConnectionExpired');
       return true;
     }
@@ -168,7 +170,7 @@ export function relayWorkersSockets(upstream: WorkersSocket, browser: WorkersSoc
   browser.addEventListener('error', () => end('browser', 1011, ''));
   upstream.addEventListener('error', () => end('upstream', 1011, ''));
   const timer = setInterval(due, workersCheckMs);
-  admission.opened((cause) => {
+  opened((cause) => {
     requested ??= cause;
   });
 }
