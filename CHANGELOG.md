@@ -61,8 +61,8 @@ Kit answers 502 for the whole list of endpoints as soon as one of them is `unver
   the new end and disable reasons, and a state or reason the screen does not know. With `verifiedAt` in the answers the edit
   dialog says that a new address has to be verified. `WebhookSubscription` gains `verifiedAt`.
 - Fixed in `WebhookSubscriptions`: an "Enable" or "Disable" refused with `Webhooks.Conflict` shows its message, which the
-  read of the list used to remove, and focus stays on the page when the button or its dialog is gone. A delivery that
-  ended with no attempt says so instead of "Not sent yet".
+  read of the list used to remove, and focus stays on the page when the button or its dialog is gone. A disable or a delete
+  that succeeded clears an earlier error. A delivery that ended with no attempt says so instead of "Not sent yet".
 - New catalog keys, in English and Italian: `kit.webhooks.state_unverified`, `state_unknown`, `reason_host`,
   `reason_rejected`, `reason_unknown`, `unverified_hint`, `verify`, `verify_label`, `verify_pending`, `verify_started`,
   `verify_done`, `verify_failed_unconfirmed`, `verify_failed_attempted`, `verify_failed_other`, `verify_waiting_long`,

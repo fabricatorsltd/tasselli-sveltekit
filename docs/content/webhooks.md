@@ -184,13 +184,15 @@ writes through the client's `operation`, which sends the CSRF token and the meth
 - The secret of an added endpoint and of a rotation is shown in a blocking `Dialog` with a `CopyValue`, and forgotten when
   it closes.
 - "Disable", "New secret" and "Delete" ask first through a `ConfirmDialog` (delete as a danger action, with focus back on
-  the heading); "Enable" runs at once. A stale version reads the list again.
+  the heading); "Enable" runs at once. A stale version reads the list again. When a
+  read after a refusal or a verification takes away the button or dialog of the row that had focus, focus goes to the row's
+  "Disable" or "Enable", or to the heading when the row is gone.
 - An address the host has not verified shows "Not verified" with what to do, and a "Verify" button; it has no "Send a
   test", which the host refuses, and it is not recovered. The button shows when the subscription has a `verifiedAt` that is
   `null` (also for an enabled one that predates the option, and a disabled one), never when the answer has none.
   Pressing it queues the challenge, says so in the status line, keeps the button disabled while the challenge is pending
-  and reads the delivery every 2 seconds for about a minute. A confirmation reads the list again, says "Endpoint
-  verified." and moves focus to "Disable" when the button had it. A refusal by the endpoint stays in the row, in words
+  and reads the delivery every 2 seconds for about a minute. A confirmation reads the list again and says
+  "Endpoint verified.". A refusal by the endpoint stays in the row, in words
   (the endpoint answered without the challenge, or did not accept the message), and the person can verify again, a minute
   after the last message at the earliest: a refused press keeps the text. After a minute with no result the row points to
   the log. An edit that leaves the address does not stop the wait; a new address does, and the dialog says that it must be
