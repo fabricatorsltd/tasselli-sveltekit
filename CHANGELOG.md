@@ -16,6 +16,7 @@ Less memory held and less repeated work on the server. No API, limit or timeout 
   cookies, its `locals` and the handshake headers. When and why a connection ends is unchanged.
 - A write of the sealed context serialises it once, and a request computes the CSRF token of a browser id once, for all
   the parallel loads of its page.
+- The page placeholders are filled in one pass instead of five copies of the page, with the same output.
 
 ## 0.8.0 (2026-12-21)
 

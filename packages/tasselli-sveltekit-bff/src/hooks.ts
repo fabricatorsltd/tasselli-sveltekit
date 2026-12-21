@@ -3,6 +3,7 @@ import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
 import { presentationFor, type PresentationSource, type ResolvedPresentation } from '@tasselli/sveltekit-presentation/presentation';
 import { defineRoutes, publicRedirect, robotsHeaders, robotsMeta, routePolicy, type RoutePolicy, type RouteTable, type Visibility } from '@tasselli/sveltekit-seo/policy';
 import { AppError } from './internal/app-error.ts';
+import { fillPlaceholders } from './internal/page-placeholders.ts';
 import { BffConfigurationError, type BffConfig, type BffSettings } from './internal/settings.ts';
 import { traceFromRequest, visibleTraceId, type TraceLocals, type TraceTrust } from './trace.ts';
 import { errorResponse } from './transport.ts';
@@ -324,12 +325,13 @@ export function createHandle(options: HandleOptions): Handle {
       const response = await resolve(request === event.request ? event : { ...event, request: withSignal(request, event.request.signal) }, {
         transformPageChunk: ({ html }) => {
           markup ??= options.pageMarkup?.(isPublic ? publicView(event, presentation) : event, { visibility: policy.visibility }) ?? {};
-          return html
-            .replace('%kit.lang%', () => current().locale)
-            .replace('%kit.timezone%', () => current().timeZone)
-            .replace('%kit.robots%', () => robotsMeta(policy))
-            .replace('%kit.attributes%', () => markup?.attributes ?? '')
-            .replace('%kit.head%', () => markup?.head ?? '');
+          return fillPlaceholders(html, () => ({
+            lang: current().locale,
+            timezone: current().timeZone,
+            robots: robotsMeta(policy),
+            attributes: markup?.attributes ?? '',
+            head: markup?.head ?? '',
+          }));
         },
       });
       delete locals.adoptPresentation;

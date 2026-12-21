@@ -3,6 +3,7 @@ import { defineRoutes } from '@tasselli/sveltekit-seo/policy';
 import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
 import { adoptAccountPresentation, createHandle, createHandleError, securityHeaders, type HandleLocals, type HandleOptions } from './hooks.ts';
+import { fillPlaceholders } from './internal/page-placeholders.ts';
 import { requestEvent, type TestRequestEventInit } from './testing.ts';
 import type { Trace } from './trace.ts';
 
@@ -47,6 +48,47 @@ test('pages get presentation, robots, security and trace headers, and the page p
   const trace = (event.locals as { trace: Trace }).trace;
   assert.strictEqual(headers.get('x-trace-id'), trace.traceId);
   assert.deepEqual((event.locals as { presentation: unknown }).presentation, { locale: 'en', timeZone: 'Europe/Berlin', origin: { locale: 'fallback', timeZone: 'browser' } });
+});
+
+test('the placeholders are filled in one pass with the text five replacements give', async () => {
+  const names = ['lang', 'timezone', 'robots', 'attributes', 'head'];
+  const values = ['', 'data-a="1"', `x="&lt;&amp;'\u00e8\u{1f600}"`, "$& $1 $$ $` $' $<name>", '%kit.head%', '%kit.lang% %kit.attributes% %kit.head% %kit.head%', '%kit.robots%$&'];
+  const pieces = [...names.map((name) => `%kit.${name}%`), '<p>$&</p>', '%kit.other%', '%sveltekit.head%', '\u00e8 &amp; \u{1f600}', ' '];
+  // A fixed sequence, so a failure repeats.
+  let state = 7;
+  const next = (bound: number) => (state = (state * 48_271) % 2_147_483_647) % bound;
+  for (let round = 0; round < 2 * values.length ** 2; round++) {
+    const markup = { attributes: values[round % values.length]!, head: values[Math.floor(round / values.length) % values.length]! };
+    // Three chunks of one page: each fills its own first placeholders.
+    const chunks = [page, '', ''].map((start) => start + Array.from({ length: next(14) }, () => pieces[next(pieces.length)]).join(''));
+    const expected = chunks.map((html) =>
+      html
+        .replace('%kit.lang%', () => 'de')
+        .replace('%kit.timezone%', () => 'Europe/Berlin')
+        .replace('%kit.robots%', () => '<meta name="robots" content="noindex, nofollow">')
+        .replace('%kit.attributes%', () => markup.attributes)
+        .replace('%kit.head%', () => markup.head),
+    );
+    const { response } = run({ pageMarkup: () => markup }, { cookies: { tz: 'Europe/Berlin', PARAGLIDE_LOCALE: 'de' } }, (_event, transform) => new Response(JSON.stringify(chunks.map(transform))));
+    assert.deepEqual(await (await response).json(), expected, JSON.stringify({ markup, chunks }));
+  }
+});
+
+test('a page is read once, whatever placeholders it has', () => {
+  const original = String.prototype.replace;
+  let read = 0;
+  String.prototype.replace = function (this: string, ...args: Parameters<typeof original>) {
+    read += this.length;
+    return original.apply(this, args);
+  } as typeof original;
+  try {
+    const html = page.padEnd(10_000, 'x');
+    const filled = fillPlaceholders(html, () => ({ lang: 'en', timezone: 'UTC', robots: '', attributes: '', head: '' }));
+    assert.notInclude(filled, '%kit.');
+    assert.strictEqual(read, html.length);
+  } finally {
+    String.prototype.replace = original;
+  }
 });
 
 test('public routes carry no robots restriction and keep their own caching', async () => {
