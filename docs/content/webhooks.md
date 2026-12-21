@@ -42,8 +42,8 @@ export const PATCH = webhooks.update;
 export const DELETE = webhooks.remove;
 // src/routes/api/webhooks/subscriptions/[id]/enable/+server.ts
 export const POST = webhooks.enable;
-// .../[id]/disable, .../[id]/secrets, .../[id]/test, .../[id]/recover, .../[id]/recover-across-url-change
-export const POST = webhooks.disable; // rotate, test, recover and recoverAcrossUrlChange likewise
+// .../[id]/disable, .../[id]/secrets, .../[id]/test, .../[id]/verify, .../[id]/recover, .../[id]/recover-across-url-change
+export const POST = webhooks.disable; // rotate, test, verify, recover and recoverAcrossUrlChange likewise
 // src/routes/api/webhooks/subscriptions/[id]/secrets/[secretId]/+server.ts
 export const DELETE = webhooks.expireSecret;
 // src/routes/api/webhooks/subscriptions/[id]/deliveries/+server.ts
@@ -76,20 +76,27 @@ host's `IWebhookAccess` then decides again, and a refusal there is 404 `Webhooks
 | `rotate` | POST | `{}` | 201 `{ secret: { id, value } }` |
 | `expireSecret` | DELETE | | 204 |
 | `test` | POST | `{}` | 202 `{ deliveryId }` |
+| `verify` | POST | `{}` | 202 `{ deliveryId }`, the delivery of the challenge (see [Verify endpoints](#verify-endpoints)) |
 | `recover`, `recoverAcrossUrlChange` | POST | `{ since }` (ISO 8601 with an offset) | 200 `{ inserted, reset, skipped, hasMore }` |
 | `deliveries` | GET | `?state=&type=&after=&limit=` | 200 `{ items, nextAfter }` |
 | `delivery` | GET | | 200 `{ delivery, attempts }` |
 | `redeliver` | POST | `{}` | 202 `{}` |
 
 A subscription is `{ id, url, types, allTypes, description, state, disabledReason, createdAt, urlChangedAt, failingSince,
-pausedUntil, secrets: [{ id, createdAt, expiresAt }], version }`, with `state` `enabled` or `disabled`, `disabledReason`
-`person`, `failing` or `gone`, and `description` `null` or at most 200 characters without a control or format character
+pausedUntil, secrets: [{ id, createdAt, expiresAt }], version }`, with `state` `enabled` or `disabled` (and `unverified`, below), `disabledReason`
+`person`, `failing` or `gone` (and `host` or `rejected`), and `description` `null` or at most 200 characters without a control or format character
 (Unicode Cc or Cf). A delivery is `{ id, messageId, type, state, endReason, attempts, createdAt, nextDue,
 lastClass, lastStatusCode, completedAt }` with `state` `pending`, `leased`, `delivered` or `failed`, `endReason`
-`expired`, `disabled`, `urlChanged`, `attempted` or `unreadable`, and `lastClass` `delivered`, `gone`, `status`, `timeout`
+`expired`, `disabled`, `urlChanged`, `attempted` or `unreadable` (and `refused`, `unconfirmed` or `collapsed`), and `lastClass` `delivered`, `gone`, `status`, `timeout`
 or `unreachable`; an attempt is `{ number, at, class, statusCode, durationMilliseconds, excerpt }`. Every answer carries
 `Cache-Control: private, no-store`, and each handler answers 404 `Bff.RouteRejected` for another method (a read also takes
 a HEAD).
+
+A host that verifies endpoints adds `verifiedAt` to the subscription: the time of the proof, or `null`. A host that does
+not, and every Tasselli before the release that contains RFC 0015, sends no `verifiedAt`, and the BFF leaves it out too:
+the member being present is how the screen knows that verification is on. A `state`, `disabledReason` or `endReason` that
+this Kit does not know, a short camelCase word from a newer Tasselli, reaches the browser as `unknown` instead of
+answering 502; any other value is still refused.
 
 An edit always sends the address: Tasselli answers `Webhooks.InvalidUrl` for a body without one, so a change of the
 types alone sends the current address with them. `allTypes: true` needs `types: []`.
@@ -110,9 +117,29 @@ Before any backend call:
   `Webhooks.UnknownType` for what it refuses, and the BFF passes them on.
 
 `Webhooks.*` codes pass to the browser with their status: `NotFound` 404, `InvalidUrl`, `UnknownType` and `Invalid` 400,
-`LimitReached`, `Conflict` (a stale version, or a recovery on a disabled subscription), `TestPending`,
-`NotRedeliverable` and `LastSecret` 409. A backend answer outside the shapes above answers 502
+`LimitReached`, `Conflict` (a stale version, a recovery on a subscription that is not enabled, or a challenge for an
+address that is already verified), `TestPending` (a test or a challenge is pending), `NotVerified` (a test for an address
+without a proof), `NotRedeliverable` and `LastSecret` 409. A backend answer outside the shapes above answers 502
 `Bff.InvalidBackendResponse` with nothing of the body.
+
+## Verify endpoints
+
+Needs the Tasselli release that contains RFC 0015. With `VerifyEndpoints` on, a host sends events only to an address that
+answered a challenge, and a new subscription is `unverified` until it does. The tenant installs the signing secret at the
+endpoint, then presses "Verify": Tasselli queues a signed `tasselli.webhook.challenge` message, the endpoint answers 200
+with the same value in a top-level `challenge` member, and the subscription becomes active. The guide of the backend has
+the rules; the Kit adds this:
+
+- `webhooks.verify` posts `{}` to the host's `verify` route and answers 202 `{ deliveryId }`. The result is not in that
+  answer: it is the state of the challenge's delivery, which `webhooks.delivery` reads (`delivered` is a confirmation,
+  `failed` with the end reason `unconfirmed` an answer without the echo, `attempted` any other answer).
+- It is a plain write, as `test` is: the host maps it in the `Group`, not in `Changes`, so `stepUp` and `confirm` do not
+  apply to it. The BFF checks the origin, the CSRF token, the session, the identifier and the empty body as for every
+  other write, and answers 404 from the host while the option is off. Add `.../[id]/verify/+server.ts` before the host
+  turns the option on.
+- A page that predates this Kit does not know `unverified` and shows it as disabled. Update the screen before you turn the
+  option on, as the backend guide says.
+- `verifiedAt` and the state `unverified` tell the screen: without `verifiedAt` in the answer it never shows the button.
 
 ## Secrets
 
@@ -152,9 +179,20 @@ writes through the client's `operation`, which sends the CSRF token and the meth
   it closes.
 - "Disable", "New secret" and "Delete" ask first through a `ConfirmDialog` (delete as a danger action, with focus back on
   the heading); "Enable" runs at once. A stale version reads the list again.
+- An address the host has not verified shows "Not verified" with what to do, and a "Verify" button; it has no "Send a
+  test", which the host refuses, and it is not recovered. The button shows when the subscription has a `verifiedAt` that is
+  `null` (also for an enabled one that predates the option, and a disabled one), never when the answer has none.
+  Pressing it queues the challenge, says so in the status line, keeps the button disabled while the challenge is pending
+  and reads the delivery every 2 seconds for about a minute. A confirmation reads the list again, says "Endpoint
+  verified." and moves focus to "Disable" when the button had it. A refusal by the endpoint stays in the row, in words
+  (the endpoint answered without the challenge, or did not accept the message), and the person can verify again; after a
+  minute with no result the row points to the log. The challenge appears in the log as `tasselli.webhook.challenge` and is
+  never offered for sending again.
 - "Send a test" queues a ping and opens the log, where its result appears; "Log" opens the delivery log: a state filter,
   "Load more", the attempts of one delivery ("Details") and "Send again" for a delivered or failed delivery (never a ping,
-  and not on a disabled endpoint).
+  and not on a disabled endpoint). A delivery that ended `collapsed` was never sent: it is `delivered`, usually with
+  no attempt, because another delivery of the same event type, which the host marks as a signal, was answered with 2xx.
+  The delivery that was sent does not carry the end reason.
 - "Recover" picks a period (an hour, 24 hours, 7 days or 14 days) and queues what the endpoint missed and sends the failed
   ones again; "Include events that failed when the address changed" uses `recoverAcrossUrlChange`. The result is said in a
   status line, with a note when more events remain. A disabled endpoint is not recovered.
@@ -166,7 +204,7 @@ writes through the client's `operation`, which sends the CSRF token and the meth
 | `typeLabel(type)` | the type key | The name of an event type for the person, from the product's catalog. |
 | `formatInstant` | the provider's, else `Intl` | Formats the times. |
 | `headingLevel` | `2` | Level of the heading (2 to 5); the dialogs' sections are one below. |
-| `onChange()` | none | Called after a write succeeded: an endpoint added, saved, switched, deleted or recovered, a test, a secret made or ended. |
+| `onChange()` | none | Called after a write succeeded: an endpoint added, saved, switched, deleted or recovered, a test, a verification sent or confirmed, a secret made or ended. |
 | `confirm` | `false` | The BFF confirms the changes (`confirm: true`, see [Action confirmation on the changes](#action-confirmation-on-the-changes)): add, edit, a new secret and a recovery across an address change go through a confirmable `ConfirmDialog`. |
 
 ## A step-up on the changes group
@@ -283,6 +321,11 @@ the dialog (`state`, and `operation` for the verification), as the presentation 
 
 - Proven in jsdom (`npm test`) and, for the BFF, against a Tasselli 0.37 host (`npm run test:contract`). The screen has not
   been run in a browser or with a screen reader.
+- Verification (the `verify` route, `verifiedAt` and the states and reasons of RFC 0015) is proven against fakes only: the
+  contract test runs against released Tasselli versions and does not cover it yet.
+- When a rejected subscription is enabled again, recovery starts from a period the person picks. Tasselli suggests
+  `FailingSince - MaximumAge` as the start for what a final answer cost; the screen does not know `MaximumAge` and does
+  not compute it.
 - With `confirm` a verification at a provider that takes the page away holds the proof only: the person confirms again.
 - The delivery log shows what Tasselli stores: the first 256 bytes of the receiver's answer appear only when the host set
   `StoreResponseExcerpt`.
@@ -315,9 +358,15 @@ the dialog (`state`, and `operation` for the verification), as the presentation 
 | `kit.webhooks.types_other` | {count} events | `WebhookSubscriptions` |
 | `kit.webhooks.state_enabled` | Active | `WebhookSubscriptions` |
 | `kit.webhooks.state_disabled` | Disabled | `WebhookSubscriptions` |
+| `kit.webhooks.state_unverified` | Not verified | `WebhookSubscriptions` |
+| `kit.webhooks.state_unknown` | Unknown | `WebhookSubscriptions` |
 | `kit.webhooks.reason_person` | Disabled by a person. | `WebhookSubscriptions` |
 | `kit.webhooks.reason_failing` | Disabled after it kept failing. | `WebhookSubscriptions` |
 | `kit.webhooks.reason_gone` | Disabled: the endpoint answered that it is gone. | `WebhookSubscriptions` |
+| `kit.webhooks.reason_host` | Disabled by this service. | `WebhookSubscriptions` |
+| `kit.webhooks.reason_rejected` | Disabled: the endpoint answered with a refusal that does not change. | `WebhookSubscriptions` |
+| `kit.webhooks.reason_unknown` | Disabled for a reason this page does not show. | `WebhookSubscriptions` |
+| `kit.webhooks.unverified_hint` | Receives no events until it is verified. Add the signing secret at the endpoint, then press Verify. | `WebhookSubscriptions` |
 | `kit.webhooks.failing_since` | Failing since {date}. | `WebhookSubscriptions` |
 | `kit.webhooks.paused_until` | Paused until {date}. | `WebhookSubscriptions` |
 | `kit.webhooks.edit` | Edit | `WebhookSubscriptions` |
@@ -328,6 +377,15 @@ the dialog (`state`, and `operation` for the verification), as the presentation 
 | `kit.webhooks.disable_label` | Disable {name} | `WebhookSubscriptions` |
 | `kit.webhooks.test` | Send a test | `WebhookSubscriptions` |
 | `kit.webhooks.test_label` | Send a test message to {name} | `WebhookSubscriptions` |
+| `kit.webhooks.verify` | Verify | `WebhookSubscriptions` |
+| `kit.webhooks.verify_label` | Verify {name} | `WebhookSubscriptions` |
+| `kit.webhooks.verify_pending` | Waiting for the endpoint to answer. | `WebhookSubscriptions` |
+| `kit.webhooks.verify_started` | Verification message sent. Waiting for the endpoint to answer. | `WebhookSubscriptions` |
+| `kit.webhooks.verify_done` | Endpoint verified. | `WebhookSubscriptions` |
+| `kit.webhooks.verify_failed_unconfirmed` | Verification failed: the endpoint answered, but did not send the challenge back. It must answer 200 with the same value in a "challenge" member. Then verify again. | `WebhookSubscriptions` |
+| `kit.webhooks.verify_failed_attempted` | Verification failed: the endpoint did not accept the message. Check the address and the signing secret, then verify again. | `WebhookSubscriptions` |
+| `kit.webhooks.verify_failed_other` | Verification did not finish. The log shows why. Then verify again. | `WebhookSubscriptions` |
+| `kit.webhooks.verify_waiting_long` | No answer yet. The log shows the result when it arrives. | `WebhookSubscriptions` |
 | `kit.webhooks.log` | Log | `WebhookSubscriptions` |
 | `kit.webhooks.log_label` | Open the delivery log of {name} | `WebhookSubscriptions` |
 | `kit.webhooks.recover` | Recover | `WebhookSubscriptions` |
@@ -358,6 +416,7 @@ the dialog (`state`, and `operation` for the verification), as the presentation 
 | `kit.webhooks.created` | Endpoint added. | `WebhookSubscriptions` |
 | `kit.webhooks.saved` | Endpoint saved. | `WebhookSubscriptions` |
 | `kit.webhooks.enabled_done` | Endpoint enabled. | `WebhookSubscriptions` |
+| `kit.webhooks.enabled_unverified` | Endpoint enabled. It receives nothing until it is verified. | `WebhookSubscriptions` |
 | `kit.webhooks.disabled_done` | Endpoint disabled. | `WebhookSubscriptions` |
 | `kit.webhooks.deleted` | Endpoint deleted. | `WebhookSubscriptions` |
 | `kit.webhooks.disable_title` | Disable {name}? | `WebhookSubscriptions` |
@@ -401,8 +460,12 @@ the dialog (`state`, and `operation` for the verification), as the presentation 
 | `kit.webhooks.end_expired` | Gave up after the maximum age. | `WebhookSubscriptions` |
 | `kit.webhooks.end_disabled` | The endpoint was disabled. | `WebhookSubscriptions` |
 | `kit.webhooks.end_url_changed` | The address changed. | `WebhookSubscriptions` |
-| `kit.webhooks.end_attempted` | The test was not delivered. | `WebhookSubscriptions` |
+| `kit.webhooks.end_attempted` | The test or verification message was not delivered. | `WebhookSubscriptions` |
 | `kit.webhooks.end_unreadable` | The message could not be read. | `WebhookSubscriptions` |
+| `kit.webhooks.end_refused` | Not sent: this service stopped it. | `WebhookSubscriptions` |
+| `kit.webhooks.end_unconfirmed` | The endpoint answered, but did not send the challenge back. | `WebhookSubscriptions` |
+| `kit.webhooks.end_collapsed` | Not sent: another message of the same kind reached the endpoint instead. | `WebhookSubscriptions` |
+| `kit.webhooks.end_unknown` | Ended for a reason this page does not show. | `WebhookSubscriptions` |
 | `kit.webhooks.result_none` | Not sent yet | `WebhookSubscriptions` |
 | `kit.webhooks.result_delivered` | Accepted ({code}) | `WebhookSubscriptions` |
 | `kit.webhooks.result_gone` | Answered that the endpoint is gone (410) | `WebhookSubscriptions` |
@@ -434,6 +497,7 @@ the dialog (`state`, and `operation` for the verification), as the presentation 
 | `kit.webhooks.recover_across` | Include events that failed when the address changed | `WebhookSubscriptions` |
 | `kit.webhooks.recover_across_hint` | Use it after you fixed a broken endpoint by moving to a new address. They are sent to the current address. | `WebhookSubscriptions` |
 | `kit.webhooks.recover_disabled` | Enable the endpoint to recover events. | `WebhookSubscriptions` |
+| `kit.webhooks.recover_unverified` | Verify the endpoint to recover events. | `WebhookSubscriptions` |
 | `kit.webhooks.recover_run` | Recover | `WebhookSubscriptions` |
 | `kit.webhooks.recover_result` | {inserted} queued, {reset} sent again, {skipped} left as they were. | `WebhookSubscriptions` |
 | `kit.webhooks.recover_more` | More events are left. Run it again. | `WebhookSubscriptions` |
@@ -441,7 +505,8 @@ the dialog (`state`, and `operation` for the verification), as the presentation 
 | `kit.webhooks.error_unknown_type` | One of the events is not available. Reload the page and choose again. | `WebhookSubscriptions`, every `ui.errorMessage` |
 | `kit.webhooks.error_limit` | You have reached the limit. Remove an endpoint, or a secret, first. | `WebhookSubscriptions`, every `ui.errorMessage` |
 | `kit.webhooks.error_invalid` | The request was not valid. Check what you entered. | `WebhookSubscriptions`, every `ui.errorMessage` |
-| `kit.webhooks.error_conflict` | This endpoint was changed meanwhile, or it is disabled. Reload the page and try again. | `WebhookSubscriptions`, every `ui.errorMessage` |
-| `kit.webhooks.error_test_pending` | A test message is still waiting. Try again when it has been sent. | `WebhookSubscriptions`, every `ui.errorMessage` |
+| `kit.webhooks.error_conflict` | This endpoint was changed meanwhile, is disabled, or is already verified. Reload the page and try again. | `WebhookSubscriptions`, every `ui.errorMessage` |
+| `kit.webhooks.error_test_pending` | A test or verification message is still waiting. Try again when it has been sent. | `WebhookSubscriptions`, every `ui.errorMessage` |
 | `kit.webhooks.error_not_redeliverable` | This delivery cannot be sent again right now. | `WebhookSubscriptions`, every `ui.errorMessage` |
 | `kit.webhooks.error_last_secret` | The last secret cannot be ended. Create a new one first. | `WebhookSubscriptions`, every `ui.errorMessage` |
+| `kit.webhooks.error_not_verified` | Verify this endpoint first. It receives nothing until it has answered a verification message. | `WebhookSubscriptions`, every `ui.errorMessage` |

@@ -25,6 +25,34 @@ Less memory held and less repeated work on the server. No API, limit or timeout 
 - With a `timeZones` allowlist the zone cookie is looked up in it and builds no `Intl.DateTimeFormat`. `isTimeZoneId`,
   `formatInstant`, `formatTime`, `formatDay` and `formatWallClock` reuse their formatters, at most 32 at a time.
 
+### Webhook endpoint verification (RFC 0015)
+
+For a host on the Tasselli release that contains RFC 0015 that turns on `VerifyEndpoints`. Against Tasselli 0.37 and
+against a host with the option off nothing changes: the answers carry no `verifiedAt`, the screen shows no "Verify"
+button and the same requests are sent. The lines above that say no API changes do not cover this section.
+
+- `@tasselli/sveltekit-bff`: new `verify` handler on `createWebhooks` (POST `{}`, 202 `{ deliveryId }`), and
+  `webhookRoutes()` accepts `POST .../subscriptions/{id}/verify`. `createWebhooks` now checks that route at creation, so a
+  BFF whose `routes` were not built with this version's `webhookRoutes()` throws `TypeError`. `WebhookSubscription` gains
+  the optional `verifiedAt` (a time or `null`, absent when the host does not verify). `WebhookSubscriptionState` gains
+  `unverified` and `unknown`, `WebhookDisableReason` gains `host`, `rejected` and `unknown`, `WebhookDeliveryEndReason`
+  gains `refused`, `unconfirmed`, `collapsed` and `unknown`: code that switches over them needs the new members. A state
+  or reason that is a short camelCase word and not known to this version is answered as `unknown` instead of 502, so a
+  newer host never breaks the list; any other value is still refused. `Webhooks.NotVerified` passes through, and
+  `Webhooks.TestPending` and `Webhooks.Conflict` also cover a pending challenge and an address that is already verified.
+- `@tasselli/sveltekit-ui`: `WebhookSubscriptions` shows "Not verified" with a hint for an unverified endpoint and a
+  "Verify" button when `verifiedAt` is `null`. The button is disabled while the challenge is pending, the screen reads the
+  challenge's delivery every 2 seconds for about a minute, and says when the endpoint was verified (focus moves to
+  "Disable" when the button had it), why it was not, or that the log has the result. An unverified endpoint has no
+  "Send a test" and is not recovered; the challenge is never offered for sending again. The log and the status column
+  say the new end and disable reasons, and a state or reason the screen does not know. The `/webhooks` types gain the
+  same members. New catalog keys (English and Italian): `kit.webhooks.state_unverified`, `state_unknown`, `reason_host`,
+  `reason_rejected`, `reason_unknown`, `unverified_hint`, `verify`, `verify_label`, `verify_pending`, `verify_started`,
+  `verify_done`, `verify_failed_unconfirmed`, `verify_failed_attempted`, `verify_failed_other`, `verify_waiting_long`,
+  `enabled_unverified`, `end_refused`, `end_unconfirmed`, `end_collapsed`, `end_unknown`, `recover_unverified` and
+  `error_not_verified`. The texts of `end_attempted`, `error_conflict` and `error_test_pending` now name the verification.
+- Mount `.../[id]/verify/+server.ts` with `webhooks.verify`, and update the screen, before the host turns the option on.
+
 ## 0.8.0 (2026-12-21)
 
 The Kit for Tasselli .NET 0.37.0's outbound webhooks (RFC 0013): a tenant's endpoints, their signing secrets and their
