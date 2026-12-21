@@ -273,8 +273,10 @@ test('a HEAD on a read route runs as its GET; a HEAD on a write route is refused
 test('a backend answer outside the shapes answers 502 with nothing of the body', async () => {
   const bad: unknown[] = [
     { subscriptions: [sample({ id: id.toUpperCase() })] },
-    { subscriptions: [sample({ state: 'paused' })] },
-    { subscriptions: [sample({ disabledReason: 'bored' })] },
+    { subscriptions: [sample({ state: 'Paused!' })] },
+    { subscriptions: [sample({ state: 7 })] },
+    { subscriptions: [sample({ disabledReason: 'bored person' })] },
+    { subscriptions: [sample({ verifiedAt: 'yesterday' })] },
     { subscriptions: [sample({ url: 'ftp://hooks.example' })] },
     { subscriptions: [sample({ url: 'not a url' })] },
     { subscriptions: [sample({ createdAt: 'yesterday' })] },
@@ -296,6 +298,7 @@ test('a backend answer outside the shapes answers 502 with nothing of the body',
   }
   const pages: unknown[] = [
     { items: [deliverySample({ state: 'stuck' })], nextAfter: null },
+    { items: [deliverySample({ endReason: '<b>' })], nextAfter: null },
     { items: [deliverySample({ messageId: 'a b' })], nextAfter: null },
     { items: [deliverySample({ attempts: -1 })], nextAfter: null },
     { items: [deliverySample({ lastClass: 'slow' })], nextAfter: null },
@@ -307,6 +310,101 @@ test('a backend answer outside the shapes answers 502 with nothing of the body',
     const seen = await answer(await second.webhooks.deliveries(get(other, '/x', { params: { id } }) as never));
     assert.deepEqual([seen.status, seen.body.code], [502, 'Bff.InvalidBackendResponse'], JSON.stringify(value));
   }
+});
+
+test('a 0.37 subscription has no verifiedAt, and one that the host verifies keeps its null or its time', async () => {
+  const { bff, webhooks } = setup({
+    'GET /webhooks/subscriptions?scope=company%3A42': [
+      tasselliSuccessResponse({ subscriptions: [sample(), sample({ state: 'unverified', verifiedAt: null }), sample({ verifiedAt: '2026-12-21T10:00:00+00:00' })] }),
+    ],
+  });
+  const who = await browser(bff);
+  const { subscriptions } = (await (await webhooks.list(get(who, '/x') as never)).json()) as { subscriptions: Array<Record<string, unknown>> };
+  assert.isFalse(Object.hasOwn(subscriptions[0]!, 'verifiedAt'));
+  assert.deepEqual([subscriptions[1]!.state, subscriptions[1]!.verifiedAt], ['unverified', null]);
+  assert.strictEqual(subscriptions[2]!.verifiedAt, '2026-12-21T10:00:00+00:00');
+});
+
+test('a state or reason a newer host adds reaches the page as unknown, and the new reasons pass as they are', async () => {
+  const { bff, webhooks } = setup({
+    'GET /webhooks/subscriptions?scope=company%3A42': [
+      tasselliSuccessResponse({
+        subscriptions: [
+          sample({ state: 'paused', disabledReason: 'quota' }),
+          sample({ state: 'disabled', disabledReason: 'host' }),
+          sample({ state: 'disabled', disabledReason: 'rejected' }),
+        ],
+      }),
+    ],
+    [`GET /webhooks/subscriptions/${id}/deliveries?scope=company%3A42`]: [
+      tasselliSuccessResponse({ items: ['refused', 'unconfirmed', 'collapsed', 'someday'].map((endReason) => deliverySample({ endReason })), nextAfter: null }),
+    ],
+  });
+  const who = await browser(bff);
+  const { subscriptions } = (await (await webhooks.list(get(who, '/x') as never)).json()) as { subscriptions: Array<Record<string, unknown>> };
+  assert.deepEqual(subscriptions.map((item) => [item.state, item.disabledReason]), [['unknown', 'unknown'], ['disabled', 'host'], ['disabled', 'rejected']]);
+  const page = (await (await webhooks.deliveries(get(who, '/x', { params: { id } }) as never)).json()) as { items: Array<Record<string, unknown>> };
+  assert.deepEqual(page.items.map((item) => item.endReason), ['refused', 'unconfirmed', 'collapsed', 'unknown']);
+});
+
+test('verify posts an empty object to the verify route and answers the delivery id; its refusals pass with their code', async () => {
+  capture();
+  const seen: unknown[] = [];
+  const q = '?scope=company%3A42';
+  const keep = (answerWith: () => Response) => (request: Request) => request.text().then((body) => (seen.push([request.method, new URL(request.url).pathname, body === '' ? null : JSON.parse(body), request.headers.get('x-tasselli-step-up')]), answerWith()));
+  const { bff, webhooks, fake } = setup(
+    {
+      [`POST /webhooks/subscriptions/${id}/verify${q}`]: [
+        keep(() => tasselliSuccessResponse({ deliveryId }, { status: 202 })),
+        tasselliErrorResponse('Webhooks.TestPending', { status: 409 }),
+        tasselliErrorResponse('Webhooks.Conflict', { status: 409 }),
+        new Response('{}', { status: 404 }),
+      ],
+    },
+    { stepUp: true },
+  );
+  const who = await browser(bff);
+  const params = { id };
+  const started = await webhooks.verify(send(who, 'POST', '/x', {}, { params }) as never);
+  assert.deepEqual([started.status, started.headers.get('cache-control'), await started.json()], [202, 'private, no-store', { deliveryId }]);
+  assert.deepEqual(seen, [['POST', `/webhooks/subscriptions/${id}/verify`, {}, null]]);
+  for (const code of ['Webhooks.TestPending', 'Webhooks.Conflict']) {
+    const refused = await answer(await webhooks.verify(send(who, 'POST', '/x', {}, { params }) as never));
+    assert.deepEqual([refused.status, refused.body.code, refused.body.source], [409, code, 'backend']);
+  }
+  assert.strictEqual((await answer(await webhooks.verify(send(who, 'POST', '/x', {}, { params }) as never))).status, 404, 'a host without the option has no route');
+  assert.strictEqual(fake.calls.length, 4);
+  assert.strictEqual(logged.length, 0);
+});
+
+test('verify has the checks of its neighbours: method, origin, CSRF, sign-in, identifier and body, all before the backend', async () => {
+  const { bff, webhooks, fake } = setup();
+  const who = await browser(bff);
+  const p = { params: { id } };
+  const cases: Array<[string, Response | Promise<Response>, number, string]> = [
+    ['GET', webhooks.verify(get(who, '/x', p) as never), 404, 'Bff.RouteRejected'],
+    ['bad csrf', webhooks.verify(send({ ...who, csrf: 'x'.repeat(43) }, 'POST', '/x', {}, p) as never), 403, 'Bff.CsrfRejected'],
+    ['foreign origin', webhooks.verify(send(who, 'POST', '/x', {}, { ...p, headers: { origin: 'https://evil.example' } }) as never), 403, 'Bff.CsrfRejected'],
+    ['cross-site', webhooks.verify(send(who, 'POST', '/x', {}, { ...p, headers: { 'sec-fetch-site': 'cross-site' } }) as never), 403, 'Bff.CsrfRejected'],
+    ['upper-case id', webhooks.verify(send(who, 'POST', '/x', {}, { params: { id: id.toUpperCase() } }) as never), 404, 'Bff.RouteRejected'],
+    ['short id', webhooks.verify(send(who, 'POST', '/x', {}, { params: { id: '1' } }) as never), 404, 'Bff.RouteRejected'],
+    ['a member', webhooks.verify(send(who, 'POST', '/x', { challenge: 'x' }, p) as never), 400, 'Bff.InvalidInput'],
+    ['an array', webhooks.verify(send(who, 'POST', '/x', [], p) as never), 400, 'Bff.InvalidInput'],
+  ];
+  for (const [name, pending, status, code] of cases) {
+    const seen = await answer(await pending);
+    assert.deepEqual([seen.status, seen.body.code], [status, code], name);
+  }
+  const anonymous = await browser(bff, (context) => void (context.cookies = {}));
+  assert.strictEqual((await answer(await webhooks.verify(send(anonymous, 'POST', '/x', {}, p) as never))).body.code, 'Bff.SignInRequired');
+  assert.strictEqual(fake.calls.length, 0);
+});
+
+test('a scope the callback refuses stops verify before any backend call', async () => {
+  const { bff, webhooks, fake } = setup({}, { scope: () => null });
+  const who = await browser(bff);
+  assert.strictEqual((await answer(await webhooks.verify(send(who, 'POST', '/x', {}, { params: { id } }) as never))).body.code, 'Bff.RouteRejected');
+  assert.strictEqual(fake.calls.length, 0);
 });
 
 test('the scope callback decides: null, malformed or reserved scopes answer 404 with no backend call', async () => {
@@ -583,4 +681,6 @@ test('createWebhooks checks its options and that the BFF accepts its upstream ro
   assert.throws(() => createWebhooks(headless, { scope, stepUp: true }), TypeError, /header/);
   assert.doesNotThrow(() => createWebhooks(headless, { scope }));
   assert.throws(() => webhookRoutes('/a/../b'), TypeError);
+  const withoutVerify = createBff({ config, store, routes: webhookRoutes().filter((route) => !/\/verify/.test(route.path.source)) });
+  assert.throws(() => createWebhooks(withoutVerify, { scope }), TypeError, /verify/);
 });

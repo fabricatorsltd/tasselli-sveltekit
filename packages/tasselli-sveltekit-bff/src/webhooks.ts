@@ -15,10 +15,13 @@ import { errorResponse, type RouteMatcher } from './transport.ts';
 // answers a body rebuilt from checked fields. The browser never sees the backend, its cookies or its envelope. A signing
 // secret reaches the browser once, in the answer of the write that made it: the BFF keeps no copy and logs nothing of a body.
 
-export type WebhookSubscriptionState = 'enabled' | 'disabled';
-export type WebhookDisableReason = 'person' | 'failing' | 'gone';
+// `unverified` and the reasons `host`, `rejected`, `refused`, `unconfirmed` and `collapsed` come with the Tasselli release that
+// contains RFC 0015. `unknown` is a state or reason this Kit does not know yet: a newer host's value reaches the page as that,
+// so one new member never breaks the list.
+export type WebhookSubscriptionState = 'enabled' | 'disabled' | 'unverified' | 'unknown';
+export type WebhookDisableReason = 'person' | 'failing' | 'gone' | 'host' | 'rejected' | 'unknown';
 export type WebhookDeliveryState = 'pending' | 'leased' | 'delivered' | 'failed';
-export type WebhookDeliveryEndReason = 'expired' | 'disabled' | 'urlChanged' | 'attempted' | 'unreadable';
+export type WebhookDeliveryEndReason = 'expired' | 'disabled' | 'urlChanged' | 'attempted' | 'unreadable' | 'refused' | 'unconfirmed' | 'collapsed' | 'unknown';
 export type WebhookAttemptClass = 'delivered' | 'gone' | 'status' | 'timeout' | 'unreachable';
 
 /** An event type a subscription can select. */
@@ -55,6 +58,12 @@ export interface WebhookSubscription {
   secrets: WebhookSecretInfo[];
   /** The value an edit, an enable and a disable send back; a stale one answers 409 `Webhooks.Conflict`. */
   version: number;
+  /**
+   * When the current address was verified, null until it is. Present only when the host turned endpoint verification on
+   * (`VerifyEndpoints`, the Tasselli release that contains RFC 0015); absent from an older host's answer and from a host
+   * with the option off.
+   */
+  verifiedAt?: string | null;
 }
 
 /** A signing secret as its write answered it. It is shown once and never read again. */
@@ -171,6 +180,13 @@ export interface Webhooks {
   expireSecret: RequestHandler;
   /** POST: 202 `{ deliveryId }`, a ping; the result is read from the delivery log. */
   test: RequestHandler;
+  /**
+   * POST `{}`: 202 `{ deliveryId }`, a signed challenge the endpoint must echo; the result is read from the delivery log
+   * (`GET` the `delivery`), and the subscription becomes active when it is confirmed. The host maps the route only with
+   * endpoint verification on (the Tasselli release that contains RFC 0015), and answers 404 before; 409
+   * `Webhooks.TestPending` while a test or a challenge is pending, `Webhooks.Conflict` for an address already verified.
+   */
+  verify: RequestHandler;
   /** POST `{ since }` (ISO 8601): `WebhookRecovery`. Never reaches a message older than the last URL change. */
   recover: RequestHandler;
   /** POST `{ since }`: `WebhookRecovery`, across the last URL change. */
@@ -195,10 +211,12 @@ const instantPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[
 const secretPattern = /^whsec_[A-Za-z0-9+/]{32,88}={0,2}$/;
 const messageIdPattern = /^[A-Za-z0-9._:-]{1,128}$/;
 const controlPattern = /[\p{Cc}\p{Cf}]/u;
-const subscriptionStates = new Set<string>(['enabled', 'disabled']);
-const disableReasons = new Set<string>(['person', 'failing', 'gone']);
+const subscriptionStates = new Set<string>(['enabled', 'disabled', 'unverified']);
+const disableReasons = new Set<string>(['person', 'failing', 'gone', 'host', 'rejected']);
 const deliveryStates = new Set<string>(['pending', 'leased', 'delivered', 'failed']);
-const endReasons = new Set<string>(['expired', 'disabled', 'urlChanged', 'attempted', 'unreadable']);
+const endReasons = new Set<string>(['expired', 'disabled', 'urlChanged', 'attempted', 'unreadable', 'refused', 'unconfirmed', 'collapsed']);
+// A word a newer host may add to the three open sets: short camelCase, as Tasselli names its enum values.
+const futureWord = /^[a-z][A-Za-z0-9]{0,31}$/;
 const attemptClasses = new Set<string>(['delivered', 'gone', 'status', 'timeout', 'unreachable']);
 const bodyLimit = 8 * 1024;
 const urlLimit = 2048;
@@ -245,6 +263,12 @@ function oneOf<T extends string>(value: unknown, allowed: ReadonlySet<string>): 
   return value as T;
 }
 
+/** A value of an open set: a known one as it is, a well-formed unknown one as `unknown`, anything else is not an answer of Tasselli. */
+function openOneOf<T extends string>(value: unknown, allowed: ReadonlySet<string>): T | 'unknown' {
+  if (typeof value !== 'string' || !futureWord.test(value)) invalid();
+  return allowed.has(value) ? (value as T) : 'unknown';
+}
+
 function typeKey(value: unknown): string {
   if (typeof value !== 'string' || !typePattern.test(value)) invalid();
   return value;
@@ -274,6 +298,7 @@ export function webhookRoutes(upstream = '/webhooks'): RouteMatcher[] {
     route('POST', `${subscription}/secrets`, { confirmable: true }),
     route('DELETE', `${subscription}/secrets/${id}`, { bodyless: true }),
     route('POST', `${subscription}/test`),
+    route('POST', `${subscription}/verify`),
     route('POST', `${subscription}/recover`),
     route('POST', `${subscription}/recover-across-url-change`, { confirmable: true }),
     route('GET', `${subscription}/deliveries`, { query: new RegExp(`^\\?${scope}(?:&state=(?:pending|leased|delivered|failed))?(?:&type=[a-z0-9._-]{3,160})?(?:&after=[0-9]{1,19}%3A[0-9a-f]{32})?(?:&limit=[1-9][0-9]{0,2})?$`) }),
@@ -343,14 +368,16 @@ function subscription(value: unknown): WebhookSubscription {
     types: value.types.map(typeKey),
     allTypes: value.allTypes,
     description,
-    state: oneOf<WebhookSubscriptionState>(value.state, subscriptionStates),
-    disabledReason: reason === null || reason === undefined ? null : oneOf<WebhookDisableReason>(reason, disableReasons),
+    state: openOneOf<WebhookSubscriptionState>(value.state, subscriptionStates),
+    disabledReason: reason === null || reason === undefined ? null : openOneOf<WebhookDisableReason>(reason, disableReasons),
     createdAt: instant(value.createdAt),
     urlChangedAt: instant(value.urlChangedAt),
     failingSince: nullableInstant(value.failingSince),
     pausedUntil: nullableInstant(value.pausedUntil),
     secrets: value.secrets.map(secretInfo),
     version: value.version,
+    // Absent stays absent: it tells the page whether the host verifies endpoints at all.
+    ...(Object.hasOwn(value, 'verifiedAt') ? { verifiedAt: nullableInstant(value.verifiedAt) } : {}),
   };
 }
 
@@ -418,7 +445,7 @@ function delivery(value: unknown): WebhookDelivery {
     messageId: value.messageId,
     type: typeKey(value.type),
     state: oneOf<WebhookDeliveryState>(value.state, deliveryStates),
-    endReason: endReason === null || endReason === undefined ? null : oneOf<WebhookDeliveryEndReason>(endReason, endReasons),
+    endReason: endReason === null || endReason === undefined ? null : openOneOf<WebhookDeliveryEndReason>(endReason, endReasons),
     attempts: value.attempts,
     createdAt: instant(value.createdAt),
     nextDue: nullableInstant(value.nextDue),
@@ -480,6 +507,7 @@ export function createWebhooks<Product, State = unknown>(bff: Bff<Product, State
     ['POST', `${upstream}/subscriptions/${sampleId}/secrets`, '?scope=a'],
     ['DELETE', `${upstream}/subscriptions/${sampleId}/secrets/${sampleId}`, '?scope=a'],
     ['POST', `${upstream}/subscriptions/${sampleId}/test`, '?scope=a'],
+    ['POST', `${upstream}/subscriptions/${sampleId}/verify`, '?scope=a'],
     ['POST', `${upstream}/subscriptions/${sampleId}/recover`, '?scope=a'],
     ['POST', `${upstream}/subscriptions/${sampleId}/recover-across-url-change`, '?scope=a'],
     ['GET', `${upstream}/subscriptions/${sampleId}/deliveries`, '?scope=a%3Ab&state=failed&type=a.b&after=123%3A00000000000000000000000000000000&limit=100'],
@@ -631,6 +659,11 @@ export function createWebhooks<Product, State = unknown>(bff: Bff<Product, State
       const path = subscriptionPath(event);
       await emptyBody(event);
       return reply(await write(event, context, 'POST', `${path}/test`, {}, testStarted), 202);
+    }),
+    verify: route('POST', 'endpoint verification', async (event, context) => {
+      const path = subscriptionPath(event);
+      await emptyBody(event);
+      return reply(await write(event, context, 'POST', `${path}/verify`, {}, testStarted), 202);
     }),
     recover: route('POST', 'recovery', (event, context) => recoverWith(event, context, 'recover')),
     recoverAcrossUrlChange: route('POST', 'recovery across a URL change', (event, context) => recoverWith(event, context, 'recover-across-url-change'), true),
