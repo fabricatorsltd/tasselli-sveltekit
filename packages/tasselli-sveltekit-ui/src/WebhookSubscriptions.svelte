@@ -248,10 +248,12 @@
     await said(ui.t('kit.webhooks.confirm_unknown'));
   }
 
-  // The list again after a check or a refusal: when that takes away the button that had focus, focus goes to its
-  // counterpart, or to the heading when the row is gone. It stays where the person moved it meanwhile.
+  // The list again after a check or a refusal: when that takes away the button or the dialog of the row that had focus,
+  // focus goes to the button's counterpart, or to the heading when the row is gone. It stays where the person moved it
+  // meanwhile.
   async function reread(subscriptionId: string) {
-    const focused = document.activeElement?.matches(`[data-kit-webhook-verify="${subscriptionId}"], [data-kit-webhook-enable="${subscriptionId}"]`);
+    const row = document.querySelector(`[data-kit-webhook-disable="${subscriptionId}"], [data-kit-webhook-enable="${subscriptionId}"], [data-kit-webhook-verify="${subscriptionId}"]`)?.closest('[role="row"]');
+    const focused = row?.contains(document.activeElement);
     await read(true);
     await tick();
     if (!focused || document.activeElement !== document.body) return;
@@ -391,6 +393,13 @@
       failure = { error };
       if (conflicted(error)) await reread(entry.id);
     }
+  }
+
+  // The dialog says why, unless somebody else disabled the endpoint: then it goes with its button, and the page says it.
+  async function notDisabled(entry: WebhookSubscription, error: unknown) {
+    if (!conflicted(error)) return;
+    await reread(entry.id);
+    if (!document.querySelector(`[data-kit-webhook-disable="${entry.id}"]`)) failure = { error };
   }
 
   const remove = (entry: WebhookSubscription) => send(subscriptionPath(entry), undefined, 'DELETE');
@@ -761,7 +770,7 @@
                   await switched(answer as WebhookSubscription, 'enable');
                   await said(ui.t('kit.webhooks.disabled_done'));
                 }}
-                onError={staleCheck}
+                onError={(error) => void notDisabled(row, error)}
               >
                 {#snippet trigger(props)}
                   <Button small {...props} data-kit-webhook-disable={row.id} aria-label={ui.t('kit.webhooks.disable_label', { name })}>{ui.t('kit.webhooks.disable')}</Button>

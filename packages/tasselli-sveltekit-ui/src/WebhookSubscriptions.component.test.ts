@@ -762,6 +762,28 @@ describe('WebhookSubscriptions: endpoint verification', () => {
     expect(screen.getByRole('alert').textContent).toBe('This endpoint was changed meanwhile, is disabled, or is already verified. Reload the page and try again.');
   });
 
+  it('explains a refused "Disable" that somebody else did already, with focus on Enable once its dialog is gone with the row', async () => {
+    let list = [subscription(1)];
+    const { user } = mount([], () => ((list = [subscription(1, { state: 'disabled', disabledReason: 'person', version: 4 })]), refused('Webhooks.Conflict', 409)), { '/api/webhooks/subscriptions': () => ({ subscriptions: list }) });
+    await user.click(await screen.findByRole('button', { name: `Disable ${isolate('Billing 1')}` }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Disable' }));
+    const enable = await screen.findByRole('button', { name: `Enable ${isolate('Billing 1')}` });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('This endpoint was changed meanwhile, is disabled, or is already verified. Reload the page and try again.'));
+    await waitFor(() => expect(document.activeElement).toBe(enable));
+  });
+
+  it('keeps a refused "Disable" in its dialog when the endpoint is still enabled', async () => {
+    const { user } = mount([subscription(1, { version: 4 })], () => refused('Webhooks.Conflict', 409));
+    await user.click(await screen.findByRole('button', { name: `Disable ${isolate('Billing 1')}` }));
+    const dialog = screen.getByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Disable' }));
+    expect(await within(dialog).findByText(/^This endpoint was changed meanwhile/)).toBeTruthy();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(dialog.isConnected).toBe(true);
+    expect(screen.getAllByText(/^This endpoint was changed meanwhile/)).toHaveLength(1);
+  });
+
   it('puts focus on the heading when the endpoint of a refused action is gone from the list', async () => {
     let list = [subscription(1, { state: 'unverified', verifiedAt: null })];
     const { user } = mount([], () => ((list = []), refused('Webhooks.Conflict', 409)), { '/api/webhooks/subscriptions': () => ({ subscriptions: list }) });
