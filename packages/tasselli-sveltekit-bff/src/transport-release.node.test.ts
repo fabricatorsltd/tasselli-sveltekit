@@ -3,8 +3,10 @@ import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { afterEach, assert, describe, onTestFinished, test, vi } from 'vitest';
 import { defineBffConfig } from './config.ts';
+import { unsubscribeTimeoutMs } from './internal/unsubscribe.ts';
 import { requestEvent } from './testing.ts';
 import { createTransport, type RouteMatcher, type TransportOptions, type UpstreamObservation, type UpstreamOptions } from './transport.ts';
+import { createUnsubscribeWorker } from './unsubscribe-worker.ts';
 
 // What a finished backend call leaves behind: no timer, no listener on the browser's signal, no answer. Node only: it
 // counts listeners and collects garbage.
@@ -34,6 +36,7 @@ interface Way {
   cancels?: true;
 }
 
+const unsubscribeToken = `u1.${'A'.repeat(35)}.${'b'.repeat(43)}`;
 const json = { 'content-type': 'application/json' };
 let cancelled = 0;
 // A body that has begun and does not end.
@@ -187,4 +190,32 @@ test('a pending call does not keep the process alive', async () => {
   assert.strictEqual((timers.mock.results[index]!.value as NodeJS.Timeout).hasRef(), false);
   call.browser.abort();
   await call.code;
+});
+
+test('the unsubscribe Worker ends its time limit with the forward, and still cuts off one that hangs', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const during: number[] = [];
+  let hang = false;
+  const fetch = (_input: RequestInfo | URL, init?: RequestInit) => {
+    during.push(vi.getTimerCount());
+    if (!hang) return Promise.resolve(new Response(null));
+    return new Promise<Response>((_, reject) => init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason)));
+  };
+  const worker = createUnsubscribeWorker({
+    config: defineBffConfig(() => ({ publicOrigin: 'https://app.example', backendBinding: 'BACKEND', backendOrigin: 'https://api.internal', bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en' })),
+  });
+  const post = () =>
+    worker.fetch(
+      new Request(`https://app.example/notifications/unsubscribe/${unsubscribeToken}`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'cf-connecting-ip': '198.51.100.7' }, body: 'List-Unsubscribe=One-Click' }),
+      { BACKEND: { fetch } },
+    );
+  assert.strictEqual((await post()).status, 200);
+  assert.deepEqual([during, vi.getTimerCount()], [[1], 0]);
+  hang = true;
+  const hung = post();
+  while (during.length < 2) await turn();
+  await vi.advanceTimersByTimeAsync(unsubscribeTimeoutMs);
+  assert.strictEqual((await hung).status, 200);
+  assert.strictEqual(vi.getTimerCount(), 0);
 });

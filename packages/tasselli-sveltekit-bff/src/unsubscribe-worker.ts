@@ -1,4 +1,5 @@
 import type { RequestEvent } from '@sveltejs/kit';
+import { callLimit } from './internal/call-limit.ts';
 import { BffConfigurationError, type BffConfig } from './internal/settings.ts';
 import { defaultSend } from './internal/target.ts';
 import {
@@ -74,9 +75,14 @@ export function createUnsubscribeWorker(options: UnsubscribeWorkerOptions): Unsu
         return empty(post ? 200 : 404, unsubscribeAnswerHeaders);
       }
       const send: UnsubscribeSend = async (address, init) => {
-        const response = await target.fetch(address, { method: init.method, headers: init.headers, ...(init.body ? { body: init.body } : {}), redirect: 'manual', signal: AbortSignal.timeout(unsubscribeTimeoutMs) });
-        await response.body?.cancel().catch(() => undefined);
-        return { status: response.status, location: response.headers.get('location'), retryAfter: response.headers.get('retry-after') };
+        const limit = callLimit(unsubscribeTimeoutMs, undefined);
+        try {
+          const response = await target.fetch(address, { method: init.method, headers: init.headers, ...(init.body ? { body: init.body } : {}), redirect: 'manual', signal: limit.signal });
+          await response.body?.cancel().catch(() => undefined);
+          return { status: response.status, location: response.headers.get('location'), retryAfter: response.headers.get('retry-after') };
+        } finally {
+          limit.release();
+        }
       };
       const declared = request.headers.get('content-length');
       const answer = await answerUnsubscribe(
