@@ -135,11 +135,14 @@ the rules; the Kit adds this:
   `failed` with the end reason `unconfirmed` an answer without the echo, `attempted` any other answer).
 - It is a plain write, as `test` is: the host maps it in the `Group`, not in `Changes`, so `stepUp` and `confirm` do not
   apply to it. The BFF checks the origin, the CSRF token, the session, the identifier and the empty body as for every
-  other write, and answers 404 from the host while the option is off. Add `.../[id]/verify/+server.ts` before the host
+  other write, and answers 404 from the host while the option is off. `createWebhooks` does not check that the BFF accepts the route at
+  creation, so a BFF whose `routes` predate this version still starts and answers 404 `Bff.RouteRejected` for it. Add `.../[id]/verify/+server.ts` before the host
   turns the option on.
 - A page that predates this Kit does not know `unverified` and shows it as disabled. Update the screen before you turn the
   option on, as the backend guide says.
-- `verifiedAt` and the state `unverified` tell the screen: without `verifiedAt` in the answer it never shows the button.
+- `verifiedAt` tells the screen: without it in the answer it never shows the button. Tasselli writes its answers with nulls
+  in place, so a missing `verifiedAt` means the option is off; a proxy that drops null members from the answers would hide
+  the button.
 
 ## Secrets
 
