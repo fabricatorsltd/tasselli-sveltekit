@@ -33,6 +33,20 @@ function current(): Presentation {
   }
 }
 
+const maxFormatters = 32;
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+// A formatter costs far more to build than to use, and holds no value it formatted. Bounded, the least recently used
+// dropped first: the zone comes from a browser cookie, so the keys have no other limit.
+function dateTimeFormat(locale: string, style: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const key = JSON.stringify([locale, style]);
+  const format = formatters.get(key) ?? new Intl.DateTimeFormat(locale, style);
+  formatters.delete(key);
+  formatters.set(key, format);
+  if (formatters.size > maxFormatters) formatters.delete(formatters.keys().next().value!);
+  return format;
+}
+
 // IANA spelling: segments start with an upper-case letter, so offsets (+01) and case variants (utc) are refused.
 const zonePattern = /^(?=.{1,64}$)[A-Z][A-Za-z0-9_+-]*(?:\/[A-Z][A-Za-z0-9_+-]*)*$/;
 
@@ -44,7 +58,7 @@ export function isTimeZoneId(value: unknown): value is string {
   if (typeof value !== 'string' || !zonePattern.test(value)) return false;
   let resolved: string;
   try {
-    resolved = new Intl.DateTimeFormat('en', { timeZone: value }).resolvedOptions().timeZone;
+    resolved = dateTimeFormat('en', { timeZone: value }).resolvedOptions().timeZone;
   } catch {
     return false;
   }
@@ -103,14 +117,14 @@ const warnedZones = new Set<string>();
 
 function formatterFor(locale: string, timeZone: string, style: Intl.DateTimeFormatOptions) {
   try {
-    return { format: new Intl.DateTimeFormat(locale, { ...style, timeZone }), fallback: false };
+    return { format: dateTimeFormat(locale, { ...style, timeZone }), fallback: false };
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
     if (!warnedZones.has(timeZone)) {
       warnedZones.add(timeZone);
       console.warn(`[tasselli-sveltekit-presentation] ${timeZone} is unknown to this runtime; showing UTC.`);
     }
-    return { format: new Intl.DateTimeFormat(locale, { ...style, timeZone: 'UTC' }), fallback: true };
+    return { format: dateTimeFormat(locale, { ...style, timeZone: 'UTC' }), fallback: true };
   }
 }
 
@@ -151,7 +165,7 @@ export function formatDay(
   if (!parts || !isRealDay(Number(parts[1]), Number(parts[2]), Number(parts[3]))) return '';
   const time = Date.parse(`${day}T00:00:00Z`);
   if (!Number.isFinite(time)) return '';
-  return new Intl.DateTimeFormat(presentation.locale, { ...style, timeZone: 'UTC' }).format(time);
+  return dateTimeFormat(presentation.locale, { ...style, timeZone: 'UTC' }).format(time);
 }
 
 /** A wall-clock value anchored to a zone (a day and HH:mm[:ss] of that zone), shown as is with the zone label. */

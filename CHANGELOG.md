@@ -18,6 +18,11 @@ Less memory held and less repeated work on the server. No API, limit or timeout 
   the parallel loads of its page.
 - The page placeholders are filled in one pass instead of five copies of the page, with the same output.
 
+### @tasselli/sveltekit-presentation
+
+- With a `timeZones` allowlist the zone cookie is looked up in it and builds no `Intl.DateTimeFormat`. `isTimeZoneId`,
+  `formatInstant`, `formatTime`, `formatDay` and `formatWallClock` reuse their formatters, at most 32 at a time.
+
 ## 0.8.0 (2026-12-21)
 
 The Kit for Tasselli .NET 0.37.0's outbound webhooks (RFC 0013): a tenant's endpoints, their signing secrets and their

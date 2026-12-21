@@ -84,7 +84,8 @@ export function presentationFor<Name extends string>(
   sources: readonly PresentationSource<Name>[],
 ): ResolvedPresentation<Name> {
   assertPresentationSettings(settings);
-  const allowedZone = (zone: string) => isTimeZoneId(zone) && (!settings.timeZones || settings.timeZones.includes(zone));
+  // The settings check found every listed zone known, so the list alone answers for a value the browser sent.
+  const allowedZone = (zone: string) => (settings.timeZones ? settings.timeZones.includes(zone) : isTimeZoneId(zone));
   let locale: { value: string; origin: Name | 'fallback' } = { value: settings.baseLocale, origin: 'fallback' };
   let timeZone: { value: string; origin: Name | 'fallback' } = {
     value: settings.defaultTimeZone ?? 'UTC',
