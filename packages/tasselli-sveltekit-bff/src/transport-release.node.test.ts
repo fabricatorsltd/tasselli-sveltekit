@@ -1,7 +1,7 @@
 import { getEventListeners } from 'node:events';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
-import { afterEach, assert, describe, test, vi } from 'vitest';
+import { afterEach, assert, describe, onTestFinished, test, vi } from 'vitest';
 import { defineBffConfig } from './config.ts';
 import { requestEvent } from './testing.ts';
 import { createTransport, type RouteMatcher, type TransportOptions, type UpstreamObservation, type UpstreamOptions } from './transport.ts';
@@ -50,6 +50,17 @@ const endless = (init: RequestInit, status = 200, headers: Record<string, string
     }),
     { status, headers },
   );
+// Its own cancel fails, as a connection that already broke does.
+const stubborn = () =>
+  new Response(
+    new ReadableStream<Uint8Array>({
+      cancel() {
+        cancelled++;
+        return Promise.reject(new TypeError('already broken'));
+      },
+    }),
+    { status: 302, headers: { location: '/y' } },
+  );
 const failing = () => new Response(new ReadableStream({ pull: (stream) => stream.error(new TypeError('reset')) }), { headers: json });
 const never = () => new Promise<Response>(() => undefined);
 
@@ -60,6 +71,7 @@ const ways: Record<string, Way> = {
   'a body that is not JSON': { fetch: async () => new Response('{', { headers: json }), code: 'Bff.InvalidBackendResponse', outcome: 'error' },
   'a body cut off by the backend': { fetch: async () => failing(), code: 'Bff.BackendUnavailable', outcome: 'error' },
   'a refused redirect': { fetch: async (init) => endless(init, 302, { location: '/y' }), code: 'Bff.InvalidBackendResponse', outcome: 'error', cancels: true },
+  'a refused redirect whose body cannot be cancelled': { fetch: async () => stubborn(), code: 'Bff.InvalidBackendResponse', outcome: 'error', cancels: true },
   'a resolved locale without its zone': { fetch: async (init) => endless(init, 200, { ...json, 'x-resolved-locale': 'en' }), code: 'Bff.InvalidBackendResponse', outcome: 'error', cancels: true },
   'an answer the strategy throws on': {
     fetch: async (init) => endless(init),
@@ -123,6 +135,10 @@ describe.each(Object.entries(ways))('%s', (_name, way) => {
   test.each([['fetch', false], ['dispatch', true]] as const)('releases the timer and the listener (%s)', async (_port, viaDispatch) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     cancelled = 0;
+    const unhandled: unknown[] = [];
+    const note = (error: unknown) => void unhandled.push(error);
+    process.on('unhandledRejection', note);
+    onTestFinished(() => void process.off('unhandledRejection', note));
     const call = start(way, {}, viaDispatch);
     if (way.then) {
       while (!call.signals.length) await turn();
@@ -142,6 +158,8 @@ describe.each(Object.entries(ways))('%s', (_name, way) => {
     assert.strictEqual(getEventListeners(call.listening, 'abort').length, 0, 'no listener is left');
     assert.strictEqual(cancelled, way.cancels ? 1 : 0);
     assert.strictEqual(call.signals[0]!.aborted, way.then !== undefined, 'an ended call aborts nothing');
+    await turn();
+    assert.deepEqual(unhandled, [], 'no rejection is left unhandled');
     if (way.then) assert.strictEqual((call.signals[0]!.reason as DOMException).name, way.then === 'timeout' ? 'TimeoutError' : 'AbortError');
   });
 
