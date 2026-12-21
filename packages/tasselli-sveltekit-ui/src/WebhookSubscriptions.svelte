@@ -382,6 +382,7 @@
   // The row, and the dialog that is closing in it, go together: focus moves to the heading, which stays.
   async function deleted(entry: WebhookSubscription) {
     if (Array.isArray(list)) list = list.filter((item) => item.id !== entry.id);
+    forgetChallenge(entry.id);
     await tick();
     heading?.focus();
     await said(ui.t('kit.webhooks.deleted'));
@@ -498,7 +499,8 @@
     forgetChallenge(subscriptionId);
     await read();
     await tick();
-    if (focused) document.querySelector<HTMLElement>(`[data-kit-webhook-disable="${subscriptionId}"]`)?.focus();
+    // A disabled endpoint stays disabled when it is verified: its counterpart is "Enable".
+    if (focused) document.querySelector<HTMLElement>(`[data-kit-webhook-disable="${subscriptionId}"], [data-kit-webhook-enable="${subscriptionId}"]`)?.focus();
     await said(ui.t('kit.webhooks.verify_done'));
   }
 

@@ -684,6 +684,42 @@ describe('WebhookSubscriptions: endpoint verification', () => {
     expect(got).toHaveLength(reads);
   });
 
+  it('puts focus on Enable when a disabled endpoint is verified, as it stays disabled', async () => {
+    let verified = false;
+    const row = () => subscription(1, { state: 'disabled', disabledReason: 'person', verifiedAt: verified ? verifiedAt : null });
+    mount([], (call) => (call.path.endsWith('/verify') ? { deliveryId: challengeId } : {}), {
+      '/api/webhooks/subscriptions': () => ({ subscriptions: [row()] }),
+      [challengePath]: () => ((verified = true), challenge({ state: 'delivered', endReason: null, lastClass: 'delivered', lastStatusCode: 200 })),
+    });
+    const button = await screen.findByRole('button', { name: `Verify ${isolate('Billing 1')}` });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    button.focus();
+    await act(() => fireEvent.click(button));
+    await settle(2000);
+    await settle();
+    expect(verifyButton()).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: `Enable ${isolate('Billing 1')}` }));
+  });
+
+  it('stops waiting for a challenge when its endpoint is deleted', async () => {
+    const { got, calls } = mount([subscription(1, { state: 'unverified', verifiedAt: null })], (call) => (call.path.endsWith('/verify') ? { deliveryId: challengeId } : undefined), {
+      [challengePath]: challenge({ state: 'pending', endReason: null }),
+    });
+    const button = await screen.findByRole('button', { name: `Verify ${isolate('Billing 1')}` });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await act(() => fireEvent.click(button));
+    await settle();
+    await act(() => fireEvent.click(screen.getByRole('button', { name: `Delete ${isolate('Billing 1')}` })));
+    await act(() => fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' })));
+    await settle();
+    expect(calls.map((call) => call.method)).toEqual(['POST', 'DELETE']);
+    expect(screen.queryByText('Billing 1')).toBeNull();
+    const reads = got.length;
+    await settle(70_000);
+    expect(got).toHaveLength(reads);
+    expect(statuses().join()).not.toContain('No answer yet');
+  });
+
   it('reads nothing more once the screen is gone', async () => {
     const { got, unmount } = mount([subscription(1, { state: 'unverified', verifiedAt: null })], (call) => (call.path.endsWith('/verify') ? { deliveryId: challengeId } : {}), {
       [challengePath]: challenge({ state: 'pending', endReason: null }),
