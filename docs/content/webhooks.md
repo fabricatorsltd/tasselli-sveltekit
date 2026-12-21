@@ -118,9 +118,9 @@ Before any backend call:
 
 `Webhooks.*` codes pass to the browser with their status: `NotFound` 404, `InvalidUrl`, `UnknownType` and `Invalid` 400,
 `LimitReached`, `Conflict` (a stale version, a recovery on a subscription that is not enabled, or a challenge for an
-address that is already verified), `TestPending` (a test or a challenge is pending), `NotVerified` (a test for an address
-without a proof), `NotRedeliverable` and `LastSecret` 409. A backend answer outside the shapes above answers 502
-`Bff.InvalidBackendResponse` with nothing of the body.
+address that is already verified), `TestPending` (a test or a challenge is pending, or was created less than a minute ago),
+`NotVerified` (a test for an address without a proof), `NotRedeliverable` and `LastSecret` 409. A backend answer outside the
+shapes above answers 502 `Bff.InvalidBackendResponse` with nothing of the body.
 
 ## Verify endpoints
 
@@ -138,8 +138,11 @@ the rules; the Kit adds this:
   other write, and answers 404 from the host while the option is off. `createWebhooks` does not check that the BFF accepts the route at
   creation, so a BFF whose `routes` predate this version still starts and answers 404 `Bff.RouteRejected` for it. Add `.../[id]/verify/+server.ts` before the host
   turns the option on.
-- A page that predates this Kit does not know `unverified` and shows it as disabled. Update the screen before you turn the
-  option on, as the backend guide says.
+- Update the Kit, the BFF first and then the screen, before the host uses any of the four controls of RFC 0015: the
+  delivery gate (`IWebhookDeliveryGate`), `DisableOnStatus`, `CollapsePending()` or `VerifyEndpoints`. A BFF of Kit 0.8.0
+  answers 502 for the whole list as soon as one subscription is `unverified` or was disabled with `host` or `rejected`, and
+  for a page of the log that holds a delivery ended with `refused`, `unconfirmed` or `collapsed`. An older screen behind an
+  updated BFF shows `unverified` as disabled.
 - `verifiedAt` tells the screen: without it in the answer it never shows the button. Tasselli writes its answers with nulls
   in place, so a missing `verifiedAt` means the option is off; a proxy that drops null members from the answers would hide
   the button.
@@ -188,14 +191,15 @@ writes through the client's `operation`, which sends the CSRF token and the meth
   Pressing it queues the challenge, says so in the status line, keeps the button disabled while the challenge is pending
   and reads the delivery every 2 seconds for about a minute. A confirmation reads the list again, says "Endpoint
   verified." and moves focus to "Disable" when the button had it. A refusal by the endpoint stays in the row, in words
-  (the endpoint answered without the challenge, or did not accept the message), and the person can verify again; after a
-  minute with no result the row points to the log. The challenge appears in the log as `tasselli.webhook.challenge` and is
-  never offered for sending again.
+  (the endpoint answered without the challenge, or did not accept the message), and the person can verify again, a minute
+  after the last message at the earliest: a refused press keeps the text. After a minute with no result the row points to
+  the log. An edit that leaves the address does not stop the wait; a new address does, and the dialog says that it must be
+  verified. The challenge appears in the log as `tasselli.webhook.challenge` and is never offered for sending again.
 - "Send a test" queues a ping and opens the log, where its result appears; "Log" opens the delivery log: a state filter,
   "Load more", the attempts of one delivery ("Details") and "Send again" for a delivered or failed delivery (never a ping,
-  and not on a disabled endpoint). A delivery that ended `collapsed` was never sent: it is `delivered`, usually with
-  no attempt, because another delivery of the same event type, which the host marks as a signal, was answered with 2xx.
-  The delivery that was sent does not carry the end reason.
+  and not on a disabled endpoint). A delivery that ended `collapsed` is `delivered` because another delivery of the
+  same event type, which the host marks as a signal, was answered with 2xx; it keeps the attempts and the last status it
+  had, often none. The delivery that was answered does not carry the end reason.
 - "Recover" picks a period (an hour, 24 hours, 7 days or 14 days) and queues what the endpoint missed and sends the failed
   ones again; "Include events that failed when the address changed" uses `recoverAcrossUrlChange`. The result is said in a
   status line, with a note when more events remain. A disabled endpoint is not recovered.
@@ -404,6 +408,7 @@ the dialog (`state`, and `operation` for the verification), as the presentation 
 | `kit.webhooks.url` | Address | `WebhookSubscriptions` |
 | `kit.webhooks.url_hint` | A web address that accepts POST requests. | `WebhookSubscriptions` |
 | `kit.webhooks.url_change_text` | The address changed: messages waiting for the old address will not be sent, and the failures counted so far start over. | `WebhookSubscriptions` |
+| `kit.webhooks.url_change_unverified` | The endpoint receives no events until the new address is verified. | `WebhookSubscriptions`: with `verifiedAt` in the answers |
 | `kit.webhooks.description` | Description | `WebhookSubscriptions` |
 | `kit.webhooks.description_hint` | Optional. Shown in the list instead of the address. | `WebhookSubscriptions` |
 | `kit.webhooks.types_legend` | Events to send | `WebhookSubscriptions` |
@@ -465,9 +470,9 @@ the dialog (`state`, and `operation` for the verification), as the presentation 
 | `kit.webhooks.end_url_changed` | The address changed. | `WebhookSubscriptions` |
 | `kit.webhooks.end_attempted` | The test or verification message was not delivered. | `WebhookSubscriptions` |
 | `kit.webhooks.end_unreadable` | The message could not be read. | `WebhookSubscriptions` |
-| `kit.webhooks.end_refused` | Not sent: this service stopped it. | `WebhookSubscriptions` |
+| `kit.webhooks.end_refused` | Stopped by this service. | `WebhookSubscriptions` |
 | `kit.webhooks.end_unconfirmed` | The endpoint answered, but did not send the challenge back. | `WebhookSubscriptions` |
-| `kit.webhooks.end_collapsed` | Not sent: another message of the same kind reached the endpoint instead. | `WebhookSubscriptions` |
+| `kit.webhooks.end_collapsed` | Ended because another message of the same kind reached the endpoint. | `WebhookSubscriptions` |
 | `kit.webhooks.end_unknown` | Ended for a reason this page does not show. | `WebhookSubscriptions` |
 | `kit.webhooks.result_none` | Not sent yet | `WebhookSubscriptions` |
 | `kit.webhooks.result_delivered` | Accepted ({code}) | `WebhookSubscriptions` |
@@ -509,7 +514,7 @@ the dialog (`state`, and `operation` for the verification), as the presentation 
 | `kit.webhooks.error_limit` | You have reached the limit. Remove an endpoint, or a secret, first. | `WebhookSubscriptions`, every `ui.errorMessage` |
 | `kit.webhooks.error_invalid` | The request was not valid. Check what you entered. | `WebhookSubscriptions`, every `ui.errorMessage` |
 | `kit.webhooks.error_conflict` | This endpoint was changed meanwhile, is disabled, or is already verified. Reload the page and try again. | `WebhookSubscriptions`, every `ui.errorMessage` |
-| `kit.webhooks.error_test_pending` | A test or verification message is still waiting. Try again when it has been sent. | `WebhookSubscriptions`, every `ui.errorMessage` |
+| `kit.webhooks.error_test_pending` | A test or verification message is still waiting, or was sent less than a minute ago. Try again in a minute. | `WebhookSubscriptions`, every `ui.errorMessage` |
 | `kit.webhooks.error_not_redeliverable` | This delivery cannot be sent again right now. | `WebhookSubscriptions`, every `ui.errorMessage` |
 | `kit.webhooks.error_last_secret` | The last secret cannot be ended. Create a new one first. | `WebhookSubscriptions`, every `ui.errorMessage` |
 | `kit.webhooks.error_not_verified` | Verify this endpoint first. It receives nothing until it has answered a verification message. | `WebhookSubscriptions`, every `ui.errorMessage` |

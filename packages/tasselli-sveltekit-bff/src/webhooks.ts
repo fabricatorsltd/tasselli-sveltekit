@@ -185,7 +185,8 @@ export interface Webhooks {
    * (`GET` the `delivery`), and the subscription becomes active when it is confirmed. The host maps the route only with
    * endpoint verification on (the Tasselli release that contains RFC 0015), and answers 404 before. A BFF whose `routes` do
    * not include `webhookRoutes()` of this version answers 404 `Bff.RouteRejected` itself; 409
-   * `Webhooks.TestPending` while a test or a challenge is pending, `Webhooks.Conflict` for an address already verified.
+   * `Webhooks.TestPending` while a test or a challenge is pending or less than a minute old, `Webhooks.Conflict`
+   * for an address already verified.
    */
   verify: RequestHandler;
   /** POST `{ since }` (ISO 8601): `WebhookRecovery`. Never reaches a message older than the last URL change. */

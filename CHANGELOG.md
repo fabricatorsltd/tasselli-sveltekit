@@ -5,13 +5,18 @@ breaking minor release carries a migration note.
 
 ## Unreleased
 
-Less memory held and less repeated work on the server. No API, limit or timeout changes.
+Less memory held and less repeated work on the server; that work changes no API, limit or timeout.
 
-Endpoint verification for the outbound webhooks of the Tasselli release that contains RFC 0015, for a host that turns on
-`VerifyEndpoints`: a "Verify" action, the `unverified` state and the new reasons. Against Tasselli 0.37 and against a host
-with the option off nothing changes: the answers carry no `verifiedAt`, the screen shows no "Verify" button and the same
-requests are sent. Mount `.../[id]/verify/+server.ts` with `webhooks.verify`, and update the screen, before the host turns
-the option on.
+Support for the outbound webhook controls of the Tasselli release that contains RFC 0015: a "Verify" action and the
+`unverified` state for a host that turns on `VerifyEndpoints`, and the new reasons of the delivery gate
+(`IWebhookDeliveryGate`), `DisableOnStatus` and `CollapsePending()`. Against Tasselli 0.37, and against a host that uses
+none of the four, the same requests are sent and the screen shows no "Verify" button.
+
+**Migration:** update the Kit, the BFF first and then the screen, before the host uses any of these four controls. An older
+Kit answers 502 for the whole list of endpoints as soon as one of them is `unverified` or was disabled with a new reason
+(`host`, `rejected`), and for the delivery log as soon as one delivery ended with a new one (`refused`, `unconfirmed`,
+`collapsed`). Mount `.../[id]/verify/+server.ts` with `webhooks.verify` before the host turns on `VerifyEndpoints`. `verify`
+is a new required member of the exported `Webhooks` interface: a typed mock or wrapper of it needs one to compile.
 
 ### @tasselli/sveltekit-bff
 
@@ -33,7 +38,8 @@ the option on.
   gains `refused`, `unconfirmed`, `collapsed` and `unknown`: code that switches over them needs the new members. A state
   or reason that is a short camelCase word and not known to this version is answered as `unknown` instead of 502, so a
   newer host never breaks the list; any other value is still refused. `Webhooks.NotVerified` passes through, and
-  `Webhooks.TestPending` and `Webhooks.Conflict` also cover a pending challenge and an address that is already verified.
+  `Webhooks.TestPending` and `Webhooks.Conflict` also cover a challenge that is pending or less than a minute old,
+  and an address that is already verified.
 
 ### @tasselli/sveltekit-presentation
 
@@ -47,13 +53,17 @@ the option on.
   every 2 seconds for about a minute, and says when the endpoint was verified (focus moves to its "Disable" or "Enable"
   button when the "Verify" button had it), why it was not, or that the log has the result. An unverified endpoint has no
   "Send a test" and is not recovered; the challenge is never offered for sending again. The log and the status column say
-  the new end and disable reasons, and a state or reason the screen does not know. The `/webhooks` types gain the same
-  members.
+  the new end and disable reasons, and a state or reason the screen does not know. With `verifiedAt` in the answers the edit
+  dialog says that a new address has to be verified. The `/webhooks` types gain the same members.
+- Fixed in `WebhookSubscriptions`: an "Enable" refused with `Webhooks.Conflict` shows its message, which the read of the
+  list used to clear, and focus stays on the page when the button is gone. A delivery that ended with no attempt says so
+  instead of "Not sent yet".
 - New catalog keys, in English and Italian: `kit.webhooks.state_unverified`, `state_unknown`, `reason_host`,
   `reason_rejected`, `reason_unknown`, `unverified_hint`, `verify`, `verify_label`, `verify_pending`, `verify_started`,
   `verify_done`, `verify_failed_unconfirmed`, `verify_failed_attempted`, `verify_failed_other`, `verify_waiting_long`,
-  `enabled_unverified`, `end_refused`, `end_unconfirmed`, `end_collapsed`, `end_unknown`, `recover_unverified` and
-  `error_not_verified`. The texts of `end_attempted`, `error_conflict` and `error_test_pending` now name the verification.
+  `enabled_unverified`, `end_refused`, `end_unconfirmed`, `end_collapsed`, `end_unknown`, `recover_unverified`,
+  `url_change_unverified` and `error_not_verified`. The texts of `end_attempted`, `error_conflict` and
+  `error_test_pending` now name the verification, and the last one the limit of one message a minute.
 
 ## 0.8.0 (2026-12-21)
 
