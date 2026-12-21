@@ -155,6 +155,7 @@ const codeMessages: Readonly<Record<string, KitMessageKey>> = {
   'Webhooks.Invalid': 'kit.webhooks.error_invalid',
   'Webhooks.Conflict': 'kit.webhooks.error_conflict',
   'Webhooks.TestPending': 'kit.webhooks.error_test_pending',
+  'Webhooks.NotVerified': 'kit.webhooks.error_not_verified',
   'Webhooks.NotRedeliverable': 'kit.webhooks.error_not_redeliverable',
   'Webhooks.LastSecret': 'kit.webhooks.error_last_secret',
 };

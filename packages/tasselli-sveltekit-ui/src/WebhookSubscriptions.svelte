@@ -33,6 +33,8 @@
   // secret, recovery across an address change) gets the provider's step-up dialog, then the same write once more. The
   // BFF holds no secret and the page keeps one only for as long as its dialog is open. With `confirm` the same changes go
   // through a confirmable ConfirmDialog instead, which shows the host's challenge and sends the write again once verified.
+  // A host that verifies endpoints (`verifiedAt` in its answers) gets a "Verify" action on an address without a proof: the
+  // challenge's result comes later, so the page reads its delivery until it ended and says what it found.
   let { client, scope, typeLabel, formatInstant, headingLevel = 2, onChange, confirm = false, class: className }: WebhookSubscriptionsProps = $props();
 
   const ui = getUiContext();
@@ -50,6 +52,17 @@
   let heading = $state<HTMLElement>();
   // Every read counts: an answer for an older one is dropped.
   let generation = 0;
+  // The challenge of each subscription (by id) while it waits for the endpoint, and what became of one that did not confirm.
+  interface Challenge {
+    deliveryId: string;
+    phase: 'pending' | 'failed' | 'long';
+    text?: string;
+  }
+  let challenges = $state<Record<string, Challenge>>({});
+  const polls = new Map<string, ReturnType<typeof setTimeout>>();
+  let gone = false;
+  const pollEveryMs = 2000;
+  const pollRounds = 30;
 
   interface FormState {
     mode: 'create' | 'edit';
@@ -136,7 +149,14 @@
   const nameOf = (entry: WebhookSubscription) => entry.description ?? shownUrl(entry.url);
   const labelOf = (type: WebhookType) => typeLabel?.(type) ?? type.key;
 
-  onMount(() => void read());
+  onMount(() => {
+    void read();
+    return () => {
+      gone = true;
+      for (const timer of polls.values()) clearTimeout(timer);
+      polls.clear();
+    };
+  });
 
   async function read() {
     const at = ++generation;
@@ -231,10 +251,14 @@
     if (Array.isArray(list)) list = list.map((item) => (item.id === updated.id ? updated : item));
   }
 
-  async function said(text: string) {
+  async function announce(text: string) {
     status = '';
     await tick();
     status = text;
+  }
+
+  async function said(text: string) {
+    await announce(text);
     onChange?.();
   }
 
@@ -287,6 +311,7 @@
             await said(ui.t('kit.webhooks.created'));
           } else {
             replace(value as WebhookSubscription);
+            forgetChallenge((value as WebhookSubscription).id);
             formOpen = false;
             await said(ui.t('kit.webhooks.saved'));
           }
@@ -305,6 +330,7 @@
       } else {
         const answer = (await change(subscriptionPath({ id: current.id! }), { ...body, version: current.version }, 'PATCH')) as WebhookSubscription;
         replace(answer);
+        forgetChallenge(answer.id);
         formOpen = false;
         await said(ui.t('kit.webhooks.saved'));
       }
@@ -341,8 +367,10 @@
   async function enable(entry: WebhookSubscription) {
     failure = undefined;
     try {
-      await switched(await setEnabled(entry, true), 'disable');
-      await said(ui.t('kit.webhooks.enabled_done'));
+      const answer = await setEnabled(entry, true);
+      await switched(answer, 'disable');
+      // An address without a proof comes back unverified, not active.
+      await said(ui.t(answer.state === 'unverified' ? 'kit.webhooks.enabled_unverified' : 'kit.webhooks.enabled_done'));
     } catch (error) {
       failure = { error };
       staleCheck(error);
@@ -406,6 +434,79 @@
     } catch (error) {
       failure = { error };
     }
+  }
+
+  // ---- verification ----------------------------------------------------------------------------------------------
+
+  // A host that verifies endpoints answers `verifiedAt` (null until the address is verified); an older one has none, and
+  // the button never shows. The server refuses a test for an address without a proof unless it is enabled.
+  const verifiable = (entry: WebhookSubscription) => entry.verifiedAt === null && entry.state !== 'unknown';
+  const testable = (entry: WebhookSubscription) => !(entry.verifiedAt === null && entry.state !== 'enabled');
+
+  function forgetChallenge(subscriptionId: string) {
+    clearTimeout(polls.get(subscriptionId));
+    polls.delete(subscriptionId);
+    delete challenges[subscriptionId];
+  }
+
+  async function verify(entry: WebhookSubscription) {
+    if (challenges[entry.id]?.phase === 'pending') return;
+    failure = undefined;
+    forgetChallenge(entry.id);
+    challenges[entry.id] = { deliveryId: '', phase: 'pending' };
+    try {
+      const answer = (await send(`${subscriptionPath(entry)}/verify`, {}, 'POST')) as { deliveryId: string };
+      if (challenges[entry.id]?.phase !== 'pending') return;
+      challenges[entry.id] = { deliveryId: answer.deliveryId, phase: 'pending' };
+      await said(ui.t('kit.webhooks.verify_started'));
+      waitFor(entry.id, answer.deliveryId, 1);
+    } catch (error) {
+      delete challenges[entry.id];
+      failure = { error };
+      staleCheck(error);
+    }
+  }
+
+  // The result of a challenge is in its delivery: read it every few seconds, for about a minute, then point to the log.
+  function waitFor(subscriptionId: string, deliveryId: string, round: number) {
+    if (gone) return;
+    polls.set(
+      subscriptionId,
+      setTimeout(async () => {
+        polls.delete(subscriptionId);
+        let found: { delivery: WebhookDelivery } | undefined;
+        try {
+          found = await api?.get<{ delivery: WebhookDelivery }>(`${ui.apiBase}/webhooks/deliveries/${encodeURIComponent(deliveryId)}${webhookQuery(scope)}`);
+        } catch {
+          // A read that failed is tried again with the next round.
+        }
+        if (gone || challenges[subscriptionId]?.deliveryId !== deliveryId) return;
+        if (found?.delivery.state === 'delivered') return void verified(subscriptionId);
+        if (found?.delivery.state === 'failed') return void notVerified(subscriptionId, found.delivery.endReason);
+        if (round >= pollRounds) {
+          challenges[subscriptionId] = { deliveryId, phase: 'long', text: ui.t('kit.webhooks.verify_waiting_long') };
+          return void announce(ui.t('kit.webhooks.verify_waiting_long'));
+        }
+        waitFor(subscriptionId, deliveryId, round + 1);
+      }, pollEveryMs),
+    );
+  }
+
+  // The button is gone with the proof: when the person is still on it, focus goes to its counterpart, as after an enable.
+  async function verified(subscriptionId: string) {
+    const focused = document.activeElement instanceof HTMLElement && document.activeElement.dataset.kitWebhookVerify === subscriptionId;
+    forgetChallenge(subscriptionId);
+    await read();
+    await tick();
+    if (focused) document.querySelector<HTMLElement>(`[data-kit-webhook-disable="${subscriptionId}"]`)?.focus();
+    await said(ui.t('kit.webhooks.verify_done'));
+  }
+
+  async function notVerified(subscriptionId: string, endReason: WebhookDelivery['endReason']) {
+    const text = ui.t(endReason === 'unconfirmed' ? 'kit.webhooks.verify_failed_unconfirmed' : endReason === 'attempted' ? 'kit.webhooks.verify_failed_attempted' : 'kit.webhooks.verify_failed_other');
+    const current = challenges[subscriptionId];
+    if (current) challenges[subscriptionId] = { deliveryId: current.deliveryId, phase: 'failed', text };
+    await announce(text);
   }
 
   // ---- the delivery log ------------------------------------------------------------------------------------------
@@ -492,6 +593,10 @@
     urlChanged: ui.t('kit.webhooks.end_url_changed'),
     attempted: ui.t('kit.webhooks.end_attempted'),
     unreadable: ui.t('kit.webhooks.end_unreadable'),
+    refused: ui.t('kit.webhooks.end_refused'),
+    unconfirmed: ui.t('kit.webhooks.end_unconfirmed'),
+    collapsed: ui.t('kit.webhooks.end_collapsed'),
+    unknown: ui.t('kit.webhooks.end_unknown'),
   });
 
   function resultOf(attemptClass: WebhookAttempt['class'] | null, code: number | null): string {
@@ -503,7 +608,7 @@
     return ui.t('kit.webhooks.result_unreachable');
   }
 
-  const canRedeliver = (delivery: WebhookDelivery) => (delivery.state === 'delivered' || delivery.state === 'failed') && delivery.type !== 'tasselli.webhook.ping' && logged?.state === 'enabled';
+  const canRedeliver = (delivery: WebhookDelivery) => (delivery.state === 'delivered' || delivery.state === 'failed') && delivery.type !== 'tasselli.webhook.ping' && delivery.type !== 'tasselli.webhook.challenge' && logged?.state === 'enabled';
 
   // ---- recovery --------------------------------------------------------------------------------------------------
 
@@ -574,7 +679,16 @@
   ]);
 
   const typesText = (entry: WebhookSubscription) => (entry.allTypes ? ui.t('kit.webhooks.all_types') : ui.t(entry.types.length === 1 ? 'kit.webhooks.types_one' : 'kit.webhooks.types_other', { count: entry.types.length }));
-  const reasonText = (entry: WebhookSubscription) => (entry.disabledReason === 'failing' ? ui.t('kit.webhooks.reason_failing') : entry.disabledReason === 'gone' ? ui.t('kit.webhooks.reason_gone') : ui.t('kit.webhooks.reason_person'));
+  const reasonNames = $derived<Record<NonNullable<WebhookSubscription['disabledReason']>, string>>({
+    person: ui.t('kit.webhooks.reason_person'),
+    failing: ui.t('kit.webhooks.reason_failing'),
+    gone: ui.t('kit.webhooks.reason_gone'),
+    host: ui.t('kit.webhooks.reason_host'),
+    rejected: ui.t('kit.webhooks.reason_rejected'),
+    unknown: ui.t('kit.webhooks.reason_unknown'),
+  });
+  const reasonText = (entry: WebhookSubscription) => reasonNames[entry.disabledReason ?? 'person'];
+  const stateText = (entry: WebhookSubscription) => ui.t(entry.state === 'enabled' ? 'kit.webhooks.state_enabled' : entry.state === 'disabled' ? 'kit.webhooks.state_disabled' : entry.state === 'unverified' ? 'kit.webhooks.state_unverified' : 'kit.webhooks.state_unknown');
 </script>
 
 <div class={['kit-webhooks', className]}>
@@ -598,14 +712,17 @@
         {:else if column.id === 'types'}
           {typesText(row)}
         {:else if column.id === 'status'}
-          <span class={['kit-webhooks__mark', row.state === 'disabled' && 'kit-webhooks__mark--off']}>{row.state === 'enabled' ? ui.t('kit.webhooks.state_enabled') : ui.t('kit.webhooks.state_disabled')}</span>
+          <span class={['kit-webhooks__mark', row.state !== 'enabled' && 'kit-webhooks__mark--off']}>{stateText(row)}</span>
           {#if row.state === 'disabled'}<span class="kit-webhooks__meta">{reasonText(row)}</span>{/if}
+          {#if row.state === 'unverified'}<span class="kit-webhooks__meta">{ui.t('kit.webhooks.unverified_hint')}</span>{/if}
+          {#if challenges[row.id]?.phase === 'pending'}<span class="kit-webhooks__meta">{ui.t('kit.webhooks.verify_pending')}</span>{/if}
+          {#if challenges[row.id]?.text}<span class="kit-webhooks__meta">{challenges[row.id]?.text}</span>{/if}
           {#if row.state === 'enabled' && row.failingSince}<span class="kit-webhooks__meta">{ui.t('kit.webhooks.failing_since', { date: instantText(row.failingSince) })}</span>{/if}
           {#if row.state === 'enabled' && row.pausedUntil}<span class="kit-webhooks__meta">{ui.t('kit.webhooks.paused_until', { date: instantText(row.pausedUntil) })}</span>{/if}
         {:else}
           <div class="kit-webhooks__actions">
             <Button small aria-label={ui.t('kit.webhooks.edit_label', { name })} onclick={() => openEdit(row)}>{ui.t('kit.webhooks.edit')}</Button>
-            {#if row.state === 'enabled'}
+            {#if row.state === 'enabled' || row.state === 'unverified'}
               <ConfirmDialog
                 title={ui.t('kit.webhooks.disable_title', { name })}
                 description={ui.t('kit.webhooks.disable_text')}
@@ -621,10 +738,15 @@
                   <Button small {...props} data-kit-webhook-disable={row.id} aria-label={ui.t('kit.webhooks.disable_label', { name })}>{ui.t('kit.webhooks.disable')}</Button>
                 {/snippet}
               </ConfirmDialog>
-            {:else}
+            {:else if row.state === 'disabled'}
               <Button small data-kit-webhook-enable={row.id} aria-label={ui.t('kit.webhooks.enable_label', { name })} onclick={() => void enable(row)}>{ui.t('kit.webhooks.enable')}</Button>
             {/if}
-            <Button small aria-label={ui.t('kit.webhooks.test_label', { name })} onclick={() => void test(row)}>{ui.t('kit.webhooks.test')}</Button>
+            {#if testable(row)}
+              <Button small aria-label={ui.t('kit.webhooks.test_label', { name })} onclick={() => void test(row)}>{ui.t('kit.webhooks.test')}</Button>
+            {/if}
+            {#if verifiable(row)}
+              <Button small data-kit-webhook-verify={row.id} aria-disabled={challenges[row.id]?.phase === 'pending'} aria-label={ui.t('kit.webhooks.verify_label', { name })} onclick={() => void verify(row)}>{ui.t('kit.webhooks.verify')}</Button>
+            {/if}
             <Button small aria-label={ui.t('kit.webhooks.log_label', { name })} onclick={() => void openLog(row)}>{ui.t('kit.webhooks.log')}</Button>
             <Button small aria-label={ui.t('kit.webhooks.recover_label', { name })} onclick={() => openRecovery(row)}>{ui.t('kit.webhooks.recover')}</Button>
             {#if confirm}
@@ -814,8 +936,8 @@
 <Dialog bind:open={recoveryOpen} title={ui.t('kit.webhooks.recover_title', { name: recovered ? isolate(nameOf(recovered)) : '' })} description={ui.t('kit.webhooks.recover_text')} onclose={() => (recovery = undefined)}>
   {#if recovery && recovered}
     <form class="kit-webhooks__form" onsubmit={recover} id="{id}-recover">
-      {#if recovered.state === 'disabled'}
-        <p class="kit-webhooks__text">{ui.t('kit.webhooks.recover_disabled')}</p>
+      {#if recovered.state !== 'enabled'}
+        <p class="kit-webhooks__text">{recovered.state === 'unverified' ? ui.t('kit.webhooks.recover_unverified') : ui.t('kit.webhooks.recover_disabled')}</p>
       {:else}
         <Select label={ui.t('kit.webhooks.recover_since')} options={periodOptions} value={recovery.period} onchange={(value) => recovery && (recovery.period = value)} />
         <label class="kit-webhooks__option">

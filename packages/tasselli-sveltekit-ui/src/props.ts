@@ -611,7 +611,7 @@ export interface WebhookSubscriptionsProps {
   formatInstant?: InstantFormatter;
   /** The level of the section heading, 2 to 5. Default 2. */
   headingLevel?: 2 | 3 | 4 | 5;
-  /** Called after a write succeeded: an endpoint added, edited, switched, deleted or recovered, a test, a secret made or ended. */
+  /** Called after a write succeeded: an endpoint added, edited, switched, deleted or recovered, a test, a verification sent or confirmed, a secret made or ended. */
   onChange?: () => void;
   /**
    * The BFF confirms the changes (`createWebhooks({ confirm: true })`, Tasselli 0.37 action confirmation): adding and
