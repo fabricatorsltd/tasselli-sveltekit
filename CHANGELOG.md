@@ -15,8 +15,15 @@ none of the four, the same requests are sent and the screen shows no "Verify" bu
 **Migration:** update the Kit, the BFF first and then the screen, before the host uses any of these four controls. An older
 Kit answers 502 for the whole list of endpoints as soon as one of them is `unverified` or was disabled with a new reason
 (`host`, `rejected`), and for the delivery log as soon as one delivery ended with a new one (`refused`, `unconfirmed`,
-`collapsed`). Mount `.../[id]/verify/+server.ts` with `webhooks.verify` before the host turns on `VerifyEndpoints`. `verify`
-is a new required member of the exported `Webhooks` interface: a typed mock or wrapper of it needs one to compile.
+`collapsed`). Mount `.../[id]/verify/+server.ts` with `webhooks.verify` before the host turns on `VerifyEndpoints`.
+
+### Breaking changes
+
+- `@tasselli/sveltekit-bff`: the exported `Webhooks` interface has the new required member `verify`. **Migration:** add it
+  to a typed mock or wrapper.
+- `@tasselli/sveltekit-bff` and `@tasselli/sveltekit-ui`: `WebhookSubscriptionState` gains `unverified` and `unknown`,
+  `WebhookDisableReason` gains `host`, `rejected` and `unknown`, `WebhookDeliveryEndReason` gains `refused`, `unconfirmed`,
+  `collapsed` and `unknown`. **Migration:** handle them where code switches over these types or maps every member.
 
 ### @tasselli/sveltekit-bff
 
@@ -33,11 +40,9 @@ is a new required member of the exported `Webhooks` interface: a typed mock or w
 - New `verify` handler on `createWebhooks` (POST `{}`, 202 `{ deliveryId }`), and `webhookRoutes()` accepts
   `POST .../subscriptions/{id}/verify`. `createWebhooks` does not require it at creation, since the host maps it only with
   the option on: a BFF built without it answers 404 `Bff.RouteRejected` for `verify`. `WebhookSubscription` gains the
-  optional `verifiedAt` (a time or `null`, absent when the host does not verify). `WebhookSubscriptionState` gains
-  `unverified` and `unknown`, `WebhookDisableReason` gains `host`, `rejected` and `unknown`, `WebhookDeliveryEndReason`
-  gains `refused`, `unconfirmed`, `collapsed` and `unknown`: code that switches over them needs the new members. A state
-  or reason that is a short camelCase word and not known to this version is answered as `unknown` instead of 502, so a
-  newer host never breaks the list; any other value is still refused. `Webhooks.NotVerified` passes through, and
+  optional `verifiedAt` (a time or `null`, absent when the host does not verify). A state or reason that is a
+  short camelCase word and not known to this version is answered as `unknown` instead of 502, so a newer host never breaks
+  the list; any other value is still refused. `Webhooks.NotVerified` passes through, and
   `Webhooks.TestPending` and `Webhooks.Conflict` also cover a challenge that is pending or less than a minute old,
   and an address that is already verified.
 
@@ -54,10 +59,10 @@ is a new required member of the exported `Webhooks` interface: a typed mock or w
   button when the "Verify" button had it), why it was not, or that the log has the result. An unverified endpoint has no
   "Send a test" and is not recovered; the challenge is never offered for sending again. The log and the status column say
   the new end and disable reasons, and a state or reason the screen does not know. With `verifiedAt` in the answers the edit
-  dialog says that a new address has to be verified. The `/webhooks` types gain the same members.
-- Fixed in `WebhookSubscriptions`: an "Enable" refused with `Webhooks.Conflict` shows its message, which the read of the
-  list used to clear, and focus stays on the page when the button is gone. A delivery that ended with no attempt says so
-  instead of "Not sent yet".
+  dialog says that a new address has to be verified. `WebhookSubscription` gains `verifiedAt`.
+- Fixed in `WebhookSubscriptions`: an "Enable" or "Disable" refused with `Webhooks.Conflict` shows its message, which the
+  read of the list used to remove, and focus stays on the page when the button or its dialog is gone. A delivery that
+  ended with no attempt says so instead of "Not sent yet".
 - New catalog keys, in English and Italian: `kit.webhooks.state_unverified`, `state_unknown`, `reason_host`,
   `reason_rejected`, `reason_unknown`, `unverified_hint`, `verify`, `verify_label`, `verify_pending`, `verify_started`,
   `verify_done`, `verify_failed_unconfirmed`, `verify_failed_attempted`, `verify_failed_other`, `verify_waiting_long`,
