@@ -74,12 +74,12 @@ function aesKey(key: string): Promise<CryptoKey> {
 
 /**
  * AES-256-GCM with the browser id as additional data, so a record cannot be replayed under another id. Layout:
- * iv (12 bytes), tag (16 bytes), ciphertext.
+ * iv (12 bytes), tag (16 bytes), ciphertext. `json` is the value as JSON text.
  */
-export async function seal(key: string, browserId: string, value: unknown): Promise<Uint8Array> {
+export async function seal(key: string, browserId: string, json: string): Promise<Uint8Array> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const encrypted = new Uint8Array(
-    await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(browserId) }, await aesKey(key), encoder.encode(JSON.stringify(value))),
+    await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(browserId) }, await aesKey(key), encoder.encode(json)),
   );
   const tag = encrypted.subarray(encrypted.length - 16);
   const ciphertext = encrypted.subarray(0, encrypted.length - 16);

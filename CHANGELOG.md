@@ -14,6 +14,8 @@ Less memory held and less repeated work on the server. No API, limit or timeout 
   answer refused before its body was read, such as a redirect the route does not allow, has its body cancelled at once.
 - An open realtime relay, notification stream or presence stream no longer keeps the request that opened it alive, nor its
   cookies, its `locals` and the handshake headers. When and why a connection ends is unchanged.
+- A write of the sealed context serialises it once, and a request computes the CSRF token of a browser id once, for all
+  the parallel loads of its page.
 
 ## 0.8.0 (2026-12-21)
 
