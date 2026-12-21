@@ -158,9 +158,10 @@
     };
   });
 
-  async function read() {
+  // `quiet` is a read nobody asked for: it leaves the error on the page alone, and one that fails keeps the list.
+  async function read(quiet = false) {
     const at = ++generation;
-    failure = undefined;
+    if (!quiet) failure = undefined;
     if (!api) {
       list = 'failed';
       return;
@@ -177,7 +178,7 @@
       typesFailed = typesAnswer === undefined;
       types = typesAnswer?.types ?? [];
     } catch (error) {
-      if (at !== generation) return;
+      if (at !== generation || (quiet && Array.isArray(list))) return;
       list = 'failed';
       failure = { error };
     }
@@ -247,8 +248,25 @@
     await said(ui.t('kit.webhooks.confirm_unknown'));
   }
 
+  // The list again after a check or a refusal: when that takes away the button that had focus, focus goes to its
+  // counterpart, or to the heading when the row is gone. It stays where the person moved it meanwhile.
+  async function reread(subscriptionId: string) {
+    const focused = document.activeElement?.matches(`[data-kit-webhook-verify="${subscriptionId}"], [data-kit-webhook-enable="${subscriptionId}"]`);
+    await read(true);
+    await tick();
+    if (!focused || document.activeElement !== document.body) return;
+    // A disabled endpoint stays disabled when it is verified: its counterpart is "Enable".
+    (document.querySelector<HTMLElement>(`[data-kit-webhook-disable="${subscriptionId}"], [data-kit-webhook-enable="${subscriptionId}"]`) ?? heading)?.focus();
+  }
+
   function replace(updated: WebhookSubscription) {
     if (Array.isArray(list)) list = list.map((item) => (item.id === updated.id ? updated : item));
+  }
+
+  // An edit ends the challenge under way only when it changed the address.
+  function edited(updated: WebhookSubscription) {
+    if (subscriptionOf(updated.id)?.urlChangedAt !== updated.urlChangedAt) forgetChallenge(updated.id);
+    replace(updated);
   }
 
   async function announce(text: string) {
@@ -310,8 +328,7 @@
             showSecret(answer.secret.value, true);
             await said(ui.t('kit.webhooks.created'));
           } else {
-            replace(value as WebhookSubscription);
-            forgetChallenge((value as WebhookSubscription).id);
+            edited(value as WebhookSubscription);
             formOpen = false;
             await said(ui.t('kit.webhooks.saved'));
           }
@@ -329,8 +346,7 @@
         await said(ui.t('kit.webhooks.created'));
       } else {
         const answer = (await change(subscriptionPath({ id: current.id! }), { ...body, version: current.version }, 'PATCH')) as WebhookSubscription;
-        replace(answer);
-        forgetChallenge(answer.id);
+        edited(answer);
         formOpen = false;
         await said(ui.t('kit.webhooks.saved'));
       }
@@ -373,7 +389,7 @@
       await said(ui.t(answer.state === 'unverified' ? 'kit.webhooks.enabled_unverified' : 'kit.webhooks.enabled_done'));
     } catch (error) {
       failure = { error };
-      staleCheck(error);
+      if (conflicted(error)) await reread(entry.id);
     }
   }
 
@@ -389,8 +405,9 @@
   }
 
   // A write on a version somebody else moved on: read the list again, so the next try starts from what is there.
+  const conflicted = (error: unknown) => (error as { code?: unknown } | undefined)?.code === 'Webhooks.Conflict';
   const staleCheck = (error: unknown) => {
-    if ((error as { code?: unknown } | undefined)?.code === 'Webhooks.Conflict') void read();
+    if (conflicted(error)) void read(true);
   };
 
   async function rotate(entry: WebhookSubscription) {
@@ -451,9 +468,9 @@
   }
 
   async function verify(entry: WebhookSubscription) {
-    if (challenges[entry.id]?.phase === 'pending') return;
+    const previous = challenges[entry.id];
+    if (previous?.phase === 'pending') return;
     failure = undefined;
-    forgetChallenge(entry.id);
     challenges[entry.id] = { deliveryId: '', phase: 'pending' };
     try {
       const answer = (await send(`${subscriptionPath(entry)}/verify`, {}, 'POST')) as { deliveryId: string };
@@ -462,9 +479,11 @@
       await said(ui.t('kit.webhooks.verify_started'));
       waitFor(entry.id, answer.deliveryId, 1);
     } catch (error) {
-      delete challenges[entry.id];
+      // Refused (one message a minute): what the last challenge came to still holds, unless the address is verified.
+      if (previous && challenges[entry.id] && !conflicted(error)) challenges[entry.id] = previous;
+      else delete challenges[entry.id];
       failure = { error };
-      staleCheck(error);
+      if (conflicted(error)) await reread(entry.id);
     }
   }
 
@@ -476,14 +495,17 @@
       setTimeout(async () => {
         polls.delete(subscriptionId);
         let found: { delivery: WebhookDelivery } | undefined;
+        let missing = false;
         try {
           found = await api?.get<{ delivery: WebhookDelivery }>(`${ui.apiBase}/webhooks/deliveries/${encodeURIComponent(deliveryId)}${webhookQuery(scope)}`);
-        } catch {
-          // A read that failed is tried again with the next round.
+        } catch (error) {
+          // A read that failed is tried again with the next round, unless there is nothing left to read.
+          missing = (error as { code?: unknown } | undefined)?.code === 'Webhooks.NotFound';
         }
         if (gone || challenges[subscriptionId]?.deliveryId !== deliveryId) return;
+        if (missing) return void lost(subscriptionId, deliveryId);
         if (found?.delivery.state === 'delivered') return void verified(subscriptionId);
-        if (found?.delivery.state === 'failed') return void notVerified(subscriptionId, found.delivery.endReason);
+        if (found?.delivery.state === 'failed') return void notVerified(subscriptionId, found.delivery);
         if (round >= pollRounds) {
           challenges[subscriptionId] = { deliveryId, phase: 'long', text: ui.t('kit.webhooks.verify_waiting_long') };
           return void announce(ui.t('kit.webhooks.verify_waiting_long'));
@@ -493,19 +515,24 @@
     );
   }
 
-  // The button is gone with the proof: when the person is still on it, focus goes to its counterpart, as after an enable.
   async function verified(subscriptionId: string) {
-    const focused = document.activeElement instanceof HTMLElement && document.activeElement.dataset.kitWebhookVerify === subscriptionId;
     forgetChallenge(subscriptionId);
-    await read();
-    await tick();
-    // A disabled endpoint stays disabled when it is verified: its counterpart is "Enable".
-    if (focused) document.querySelector<HTMLElement>(`[data-kit-webhook-disable="${subscriptionId}"], [data-kit-webhook-enable="${subscriptionId}"]`)?.focus();
+    await reread(subscriptionId);
     await said(ui.t('kit.webhooks.verify_done'));
   }
 
-  async function notVerified(subscriptionId: string, endReason: WebhookDelivery['endReason']) {
-    const text = ui.t(endReason === 'unconfirmed' ? 'kit.webhooks.verify_failed_unconfirmed' : endReason === 'attempted' ? 'kit.webhooks.verify_failed_attempted' : 'kit.webhooks.verify_failed_other');
+  // The delivery is gone, normally with its endpoint, which somebody else deleted.
+  async function lost(subscriptionId: string, deliveryId: string) {
+    await reread(subscriptionId);
+    if (gone || challenges[subscriptionId]?.deliveryId !== deliveryId) return;
+    if (subscriptionOf(subscriptionId)) return notVerified(subscriptionId);
+    forgetChallenge(subscriptionId);
+    await announce(ui.t('kit.webhooks.deleted'));
+  }
+
+  // `attempted` with no attempt is a check of the host that failed before anything was sent: not the endpoint's fault.
+  async function notVerified(subscriptionId: string, delivery?: WebhookDelivery) {
+    const text = ui.t(delivery?.endReason === 'unconfirmed' ? 'kit.webhooks.verify_failed_unconfirmed' : delivery?.endReason === 'attempted' && delivery.attempts > 0 ? 'kit.webhooks.verify_failed_attempted' : 'kit.webhooks.verify_failed_other');
     const current = challenges[subscriptionId];
     if (current) challenges[subscriptionId] = { deliveryId: current.deliveryId, phase: 'failed', text };
     await announce(text);
@@ -750,7 +777,9 @@
               <Button small data-kit-webhook-verify={row.id} aria-disabled={challenges[row.id]?.phase === 'pending'} aria-label={ui.t('kit.webhooks.verify_label', { name })} onclick={() => void verify(row)}>{ui.t('kit.webhooks.verify')}</Button>
             {/if}
             <Button small aria-label={ui.t('kit.webhooks.log_label', { name })} onclick={() => void openLog(row)}>{ui.t('kit.webhooks.log')}</Button>
-            <Button small aria-label={ui.t('kit.webhooks.recover_label', { name })} onclick={() => openRecovery(row)}>{ui.t('kit.webhooks.recover')}</Button>
+            {#if row.state !== 'unknown'}
+              <Button small aria-label={ui.t('kit.webhooks.recover_label', { name })} onclick={() => openRecovery(row)}>{ui.t('kit.webhooks.recover')}</Button>
+            {/if}
             {#if confirm}
               <Button small aria-haspopup="dialog" aria-label={ui.t('kit.webhooks.rotate_label', { name })} onclick={() => confirmRotation(row)}>{ui.t('kit.webhooks.rotate')}</Button>
             {:else}
@@ -819,6 +848,7 @@
       </fieldset>
       {#if form.mode === 'edit' && editing && form.url.trim() !== editing.url}
         <p class="kit-webhooks__text">{ui.t('kit.webhooks.url_change_text')}</p>
+        {#if editing.verifiedAt !== undefined}<p class="kit-webhooks__text">{ui.t('kit.webhooks.url_change_unverified')}</p>{/if}
       {/if}
       {#if form.mode === 'edit' && editing}
         <section class="kit-webhooks__secrets" aria-labelledby="{id}-secrets">
@@ -887,7 +917,7 @@
           {stateNames[row.state]}
           {#if row.endReason}<span class="kit-webhooks__meta">{endNames[row.endReason]}</span>{/if}
         {:else if column.id === 'result'}
-          {resultOf(row.lastClass, row.lastStatusCode)}
+          {row.attempts === 0 && (row.state === 'delivered' || row.state === 'failed') ? ui.t('kit.webhooks.attempts_none') : resultOf(row.lastClass, row.lastStatusCode)}
           <span class="kit-webhooks__meta">{ui.t(row.attempts === 1 ? 'kit.webhooks.attempts_one' : 'kit.webhooks.attempts_other', { count: row.attempts })}</span>
           {#if row.nextDue && row.state !== 'delivered' && row.state !== 'failed'}<span class="kit-webhooks__meta">{ui.t('kit.webhooks.next_attempt', { date: instantText(row.nextDue) })}</span>{/if}
         {:else if column.id === 'time'}

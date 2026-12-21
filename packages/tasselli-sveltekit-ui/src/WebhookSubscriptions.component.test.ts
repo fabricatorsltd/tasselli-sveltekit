@@ -500,7 +500,7 @@ describe('WebhookSubscriptions: test, log, redelivery and recovery', () => {
   it('explains a test that is already pending', async () => {
     const { user } = mount([subscription(1)], () => refused('Webhooks.TestPending', 409));
     await user.click(await screen.findByRole('button', { name: `Send a test message to ${isolate('Billing 1')}` }));
-    expect(await screen.findByText('A test or verification message is still waiting. Try again when it has been sent.')).toBeTruthy();
+    expect(await screen.findByText('A test or verification message is still waiting, or was sent less than a minute ago. Try again in a minute.')).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
@@ -643,9 +643,11 @@ describe('WebhookSubscriptions: endpoint verification', () => {
     expect(testButton()).toBeTruthy();
   });
 
-  it('says why the endpoint was not verified, keeps the text in the row and lets the person try again', async () => {
+  it('says why the endpoint was not verified, keeps the text when a retry within the minute is refused, and accepts one after it', async () => {
     let reason: WebhookDelivery['endReason'] = 'unconfirmed';
-    const { calls } = mount([subscription(1, { state: 'unverified', verifiedAt: null })], (call) => (call.path.endsWith('/verify') ? { deliveryId: challengeId } : {}), {
+    // As the server does: one challenge a minute, whatever became of the last one.
+    let recent = false;
+    const { calls } = mount([subscription(1, { state: 'unverified', verifiedAt: null })], () => (recent ? refused('Webhooks.TestPending', 409) : ((recent = true), { deliveryId: challengeId })), {
       [challengePath]: () => challenge({ state: 'failed', endReason: reason }),
     });
     const button = await screen.findByRole('button', { name: `Verify ${isolate('Billing 1')}` });
@@ -658,6 +660,12 @@ describe('WebhookSubscriptions: endpoint verification', () => {
     expect(within(rowOf('Billing 1')).getByText(wrong)).toBeTruthy();
     expect(button.getAttribute('aria-disabled')).not.toBe('true');
     expect(within(rowOf('Billing 1')).queryByText('Waiting for the endpoint to answer.')).toBeNull();
+    await act(() => fireEvent.click(button));
+    await settle();
+    expect(screen.getByRole('alert').textContent).toBe('A test or verification message is still waiting, or was sent less than a minute ago. Try again in a minute.');
+    expect(within(rowOf('Billing 1')).getByText(wrong)).toBeTruthy();
+    expect(button.getAttribute('aria-disabled')).not.toBe('true');
+    recent = false;
     reason = 'attempted';
     await act(() => fireEvent.click(button));
     await settle();
@@ -665,7 +673,7 @@ describe('WebhookSubscriptions: endpoint verification', () => {
     await settle(2000);
     await settle();
     expect(within(rowOf('Billing 1')).getByText('Verification failed: the endpoint did not accept the message. Check the address and the signing secret, then verify again.')).toBeTruthy();
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(3);
   });
 
   it('stops waiting after about a minute and points to the log', async () => {
@@ -734,12 +742,145 @@ describe('WebhookSubscriptions: endpoint verification', () => {
     expect(got).toHaveLength(reads);
   });
 
-  it('explains a challenge that is pending already, and one for an address that is verified, without waiting', async () => {
+  it('explains a challenge that is pending already, without waiting', async () => {
     const { user } = mount([subscription(1, { state: 'unverified', verifiedAt: null })], () => refused('Webhooks.TestPending', 409));
     await user.click(await screen.findByRole('button', { name: `Verify ${isolate('Billing 1')}` }));
-    expect(await screen.findByText('A test or verification message is still waiting. Try again when it has been sent.')).toBeTruthy();
+    expect(await screen.findByText('A test or verification message is still waiting, or was sent less than a minute ago. Try again in a minute.')).toBeTruthy();
     expect(within(rowOf('Billing 1')).queryByText('Waiting for the endpoint to answer.')).toBeNull();
     expect(screen.getByRole('button', { name: `Verify ${isolate('Billing 1')}` }).getAttribute('aria-disabled')).not.toBe('true');
+  });
+
+  it.each([
+    ['Verify', { state: 'unverified', verifiedAt: null }],
+    ['Enable', { state: 'disabled', disabledReason: 'person' }],
+  ] as [string, Partial<WebhookSubscription>][])('explains a refused "%s" that somebody else did already, with the list read again and focus on Disable', async (action, extra) => {
+    let list = [subscription(1, extra)];
+    const { user } = mount([], () => ((list = [subscription(1, { verifiedAt, version: 4 })]), refused('Webhooks.Conflict', 409)), { '/api/webhooks/subscriptions': () => ({ subscriptions: list }) });
+    await user.click(await screen.findByRole('button', { name: `${action} ${isolate('Billing 1')}` }));
+    expect(await within(rowOf('Billing 1')).findByText('Active')).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: `Disable ${isolate('Billing 1')}` })));
+    expect(screen.getByRole('alert').textContent).toBe('This endpoint was changed meanwhile, is disabled, or is already verified. Reload the page and try again.');
+  });
+
+  it('puts focus on the heading when the endpoint of a refused action is gone from the list', async () => {
+    let list = [subscription(1, { state: 'unverified', verifiedAt: null })];
+    const { user } = mount([], () => ((list = []), refused('Webhooks.Conflict', 409)), { '/api/webhooks/subscriptions': () => ({ subscriptions: list }) });
+    await user.click(await screen.findByRole('button', { name: `Verify ${isolate('Billing 1')}` }));
+    await waitFor(() => expect(screen.queryByText('Billing 1')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Webhooks' })));
+    expect(screen.getByRole('alert').textContent).not.toBe('');
+  });
+
+  // An edit while the challenge is under way: the answer of the PATCH decides whether the challenge still counts.
+  async function editDuringChallenge(answer: Partial<WebhookSubscription>) {
+    let row = subscription(1, { state: 'unverified', verifiedAt: null });
+    const { got } = mount([], (call) => (call.path.endsWith('/verify') ? { deliveryId: challengeId } : (row = { ...row, version: 4, ...answer })), {
+      '/api/webhooks/subscriptions': () => ({ subscriptions: [row] }),
+      [challengePath]: () => ((row = { ...row, state: 'enabled', verifiedAt }), challenge({ state: 'delivered', endReason: null, lastClass: 'delivered', lastStatusCode: 200 })),
+    });
+    const button = await screen.findByRole('button', { name: `Verify ${isolate('Billing 1')}` });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await act(() => fireEvent.click(button));
+    await settle();
+    await act(() => fireEvent.click(screen.getByRole('button', { name: `Edit ${isolate('Billing 1')}` })));
+    await act(() => fireEvent.click(within(screen.getByRole('dialog', { name: 'Edit the endpoint' })).getByRole('button', { name: 'Save' })));
+    await settle();
+    expect(statuses()).toContain('Endpoint saved.');
+    await settle(2000);
+    await settle();
+    return got.filter((path) => path.startsWith(challengePath)).length;
+  }
+
+  it('keeps waiting for the challenge after an edit that leaves the address', async () => {
+    expect(await editDuringChallenge({ types: ['invoice.voided'] })).toBe(1);
+    expect(statuses()).toContain('Endpoint verified.');
+    expect(within(rowOf('Billing 1')).getByText('Active')).toBeTruthy();
+  });
+
+  it('forgets the challenge after an edit of the address', async () => {
+    expect(await editDuringChallenge({ url: 'https://hooks.example/new', urlChangedAt: '2026-12-21T08:00:00Z' })).toBe(0);
+    expect(verifyButton()?.getAttribute('aria-disabled')).not.toBe('true');
+  });
+
+  it('keeps the list and the error on the page when the read after a proof fails', async () => {
+    let proven = false;
+    mount([], (call) => (call.path.endsWith('/verify') ? { deliveryId: challengeId } : refused('Webhooks.TestPending', 409)), {
+      '/api/webhooks/subscriptions': () => (proven ? refused('Test.Unavailable', 503) : { subscriptions: [subscription(1, { verifiedAt: null })] }),
+      [challengePath]: () => ((proven = true), challenge({ state: 'delivered', endReason: null, lastClass: 'delivered', lastStatusCode: 200 })),
+    });
+    const button = await screen.findByRole('button', { name: `Verify ${isolate('Billing 1')}` });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await act(() => fireEvent.click(button));
+    await settle();
+    await act(() => fireEvent.click(testButton()!));
+    await settle(2000);
+    await settle();
+    expect(statuses()).toContain('Endpoint verified.');
+    expect(rowOf('Billing 1')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toBe('A test or verification message is still waiting, or was sent less than a minute ago. Try again in a minute.');
+  });
+
+  it('leaves focus where the person moved it while the list was read after a proof', async () => {
+    let proven = false;
+    const log = () => screen.getByRole('button', { name: `Open the delivery log of ${isolate('Billing 1')}` });
+    mount([], () => ({ deliveryId: challengeId }), {
+      '/api/webhooks/subscriptions': () => (proven && log().focus(), { subscriptions: [subscription(1, proven ? { verifiedAt } : { state: 'unverified', verifiedAt: null })] }),
+      [challengePath]: () => ((proven = true), challenge({ state: 'delivered', endReason: null, lastClass: 'delivered', lastStatusCode: 200 })),
+    });
+    const button = await screen.findByRole('button', { name: `Verify ${isolate('Billing 1')}` });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    button.focus();
+    await act(() => fireEvent.click(button));
+    await settle(2000);
+    await settle();
+    expect(statuses()).toContain('Endpoint verified.');
+    expect(document.activeElement).toBe(log());
+  });
+
+  it('does not blame the endpoint for a challenge that was never sent', async () => {
+    mount([subscription(1, { state: 'unverified', verifiedAt: null })], () => ({ deliveryId: challengeId }), {
+      [challengePath]: challenge({ state: 'failed', endReason: 'attempted', attempts: 0, lastClass: null, lastStatusCode: null }),
+    });
+    const button = await screen.findByRole('button', { name: `Verify ${isolate('Billing 1')}` });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await act(() => fireEvent.click(button));
+    await settle(2000);
+    await settle();
+    expect(within(rowOf('Billing 1')).getByText('Verification did not finish. The log shows why. Then verify again.')).toBeTruthy();
+  });
+
+  it('stops waiting when the endpoint was deleted elsewhere, and reads the list again', async () => {
+    let list = [subscription(1, { state: 'unverified', verifiedAt: null })];
+    const { got } = mount([], () => ({ deliveryId: challengeId }), {
+      '/api/webhooks/subscriptions': () => ({ subscriptions: list }),
+      [challengePath]: () => ((list = []), refused('Webhooks.NotFound', 404)),
+    });
+    const button = await screen.findByRole('button', { name: `Verify ${isolate('Billing 1')}` });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    button.focus();
+    await act(() => fireEvent.click(button));
+    await settle(2000);
+    await settle();
+    expect(screen.queryByText('Billing 1')).toBeNull();
+    expect(statuses()).toContain('Endpoint deleted.');
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Webhooks' }));
+    const reads = got.length;
+    await settle(60_000);
+    expect(got).toHaveLength(reads);
+  });
+
+  it('warns in the edit dialog that a new address has to be verified, only when the host verifies', async () => {
+    const { user } = mount([subscription(1, { verifiedAt }), subscription(2)]);
+    const warning = 'The endpoint receives no events until the new address is verified.';
+    for (const [name, shown] of [['Billing 1', true], ['Billing 2', false]] as const) {
+      await user.click(await screen.findByRole('button', { name: `Edit ${isolate(name)}` }));
+      const dialog = screen.getByRole('dialog', { name: 'Edit the endpoint' });
+      expect(within(dialog).queryByText(warning)).toBeNull();
+      await user.type(within(dialog).getByLabelText(/^Address/), '/new');
+      expect(within(dialog).getByText(/^The address changed:/)).toBeTruthy();
+      expect(within(dialog).queryByText(warning) !== null).toBe(shown);
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    }
   });
 
   it('explains a refused test before verification', async () => {
@@ -777,25 +918,29 @@ describe('WebhookSubscriptions: endpoint verification', () => {
     expect(within(rowOf('Billing 3')).getByText('Disabled for a reason this page does not show.')).toBeTruthy();
     const unknown = rowOf('Billing 4');
     expect(within(unknown).getByText('Unknown')).toBeTruthy();
-    expect(within(unknown).queryByRole('button', { name: /^(Enable|Disable|Verify)/ })).toBeNull();
+    expect(within(unknown).queryByRole('button', { name: /^(Enable|Disable|Verify|Recover)/ })).toBeNull();
     expect(within(unknown).getByRole('button', { name: `Edit ${isolate('Billing 4')}` })).toBeTruthy();
   });
 
-  it('says every end reason in the log, and never offers a challenge or a collapsed row it cannot send again', async () => {
+  it('says every end reason in the log, and offers to send again every event but not a challenge', async () => {
     const reasons: WebhookDelivery['endReason'][] = ['refused', 'unconfirmed', 'collapsed', 'unknown'];
     const items = [
-      ...reasons.map((endReason, index) => delivery(index + 1, { type: 'invoice.paid', state: endReason === 'unconfirmed' ? 'failed' : 'delivered', endReason, attempts: 0, lastClass: null, lastStatusCode: null })),
+      ...reasons.map((endReason, index) => delivery(index + 1, { type: 'invoice.paid', state: endReason === 'collapsed' ? 'delivered' : 'failed', endReason, attempts: 0, lastClass: null, lastStatusCode: null })),
+      delivery(7, { state: 'delivered', endReason: 'collapsed', attempts: 2 }),
       delivery(6, { type: 'tasselli.webhook.challenge', state: 'failed', endReason: 'unconfirmed', attempts: 1, lastClass: 'delivered', lastStatusCode: 200 }),
     ];
     const { user } = mount([subscription(1)], undefined, { [`/api/webhooks/subscriptions/${guid(1)}/deliveries`]: { items, nextAfter: null } });
     await user.click(await screen.findByRole('button', { name: `Open the delivery log of ${isolate('Billing 1')}` }));
     const dialog = await screen.findByRole('dialog', { name: `Delivery log of ${isolate('Billing 1')}` });
-    await within(dialog).findByText('Not sent: this service stopped it.');
-    expect(within(dialog).getByText('Not sent: another message of the same kind reached the endpoint instead.')).toBeTruthy();
+    await within(dialog).findByText('Stopped by this service.');
+    expect(within(dialog).getAllByText('Ended because another message of the same kind reached the endpoint.')).toHaveLength(2);
+    // A row that ended without an attempt is not on its way.
+    expect(within(dialog).queryByText('Not sent yet')).toBeNull();
+    expect(within(dialog).getAllByText('No attempt was made.')).toHaveLength(4);
     expect(within(dialog).getByText('Ended for a reason this page does not show.')).toBeTruthy();
     expect(within(dialog).getAllByText('The endpoint answered, but did not send the challenge back.')).toHaveLength(2);
-    // Four events can be sent again, the challenge cannot.
-    expect(within(dialog).getAllByRole('button', { name: /^Send the delivery of/ })).toHaveLength(4);
+    // The events can be sent again, the challenge cannot.
+    expect(within(dialog).getAllByRole('button', { name: /^Send the delivery of/ })).toHaveLength(5);
   });
 
   it('speaks Italian for the unverified state and the button', async () => {
