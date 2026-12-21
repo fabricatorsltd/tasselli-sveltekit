@@ -311,7 +311,8 @@ test.runIf(serves)('events that cannot be delivered run out of their age; one is
   const waiting = await until(async () => {
     const page = await deliveries(main!.id);
     const events = page.items.filter((item: { type: string }) => item.type !== 'tasselli.webhook.ping');
-    return events.length === 2 && events.every((item: { attempts: number }) => item.attempts >= 1) ? events : undefined;
+    // The host counts an attempt when it starts and writes its class when it ends.
+    return events.length === 2 && events.every((item: { lastClass: string | null }) => item.lastClass !== null) ? events : undefined;
   }, 'both deliveries to be attempted');
   assert.deepEqual(waiting.map((item: { type: string }) => item.type).sort(), [paid, voided]);
   assert.ok(waiting.every((item: { state: string; lastClass: string }) => ['pending', 'leased'].includes(item.state) && item.lastClass === 'unreachable'));
