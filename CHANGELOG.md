@@ -3,7 +3,7 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
-## Unreleased
+## 0.9.0 (2026-12-22)
 
 Less memory held and less repeated work on the server; that work changes no API, limit or timeout.
 
