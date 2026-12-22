@@ -60,7 +60,7 @@ export interface WebhookSubscription {
   version: number;
   /**
    * When the current address was verified, null until it is. Present only when the host turned endpoint verification on
-   * (`VerifyEndpoints`, the Tasselli release that contains RFC 0015); absent from an older host's answer and from a host
+   * (`VerifyEndpoints`, Tasselli 0.38.0); absent from an older host's answer and from a host
    * with the option off.
    */
   verifiedAt?: string | null;
@@ -183,7 +183,7 @@ export interface Webhooks {
   /**
    * POST `{}`: 202 `{ deliveryId }`, a signed challenge the endpoint must echo; the result is read from the delivery log
    * (`GET` the `delivery`), and the subscription becomes active when it is confirmed. The host maps the route only with
-   * endpoint verification on (the Tasselli release that contains RFC 0015), and answers 404 before. A BFF whose `routes` do
+   * endpoint verification on (Tasselli 0.38.0), and answers 404 before. A BFF whose `routes` do
    * not include `webhookRoutes()` of this version answers 404 `Bff.RouteRejected` itself; 409
    * `Webhooks.TestPending` while a test or a challenge is pending or less than a minute old, `Webhooks.Conflict`
    * for an address already verified.

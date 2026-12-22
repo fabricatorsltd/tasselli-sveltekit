@@ -328,10 +328,10 @@ the dialog (`state`, and `operation` for the verification), as the presentation 
 
 ## Known limits
 
-- Proven in jsdom (`npm test`) and, for the BFF, against a Tasselli 0.37 host (`npm run test:contract`). The screen has not
+- Proven in jsdom (`npm test`) and, for the BFF, against Tasselli 0.37 and 0.38 hosts (`npm run test:contract`). The screen has not
   been run in a browser or with a screen reader.
-- Verification (the `verify` route, `verifiedAt` and the states and reasons of RFC 0015) is proven against fakes only: the
-  contract test runs against released Tasselli versions and does not cover it yet.
+- Verification (the `verify` route, `verifiedAt` and the states and reasons of RFC 0015) is proven against a Tasselli 0.38
+  host by the contract test; the screen's part is proven in jsdom only.
 - When a rejected subscription is enabled again, recovery starts from a period the person picks. Tasselli suggests
   `FailingSince - MaximumAge` as the start for what a final answer cost; the screen does not know `MaximumAge` and does
   not compute it.
