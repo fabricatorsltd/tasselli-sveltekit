@@ -259,6 +259,15 @@ sealed context, a repeat refused by the BFF and the spent ticket refused by the 
 starts a new challenge, the filter's empty 404 and the guard on a route that declares no action. A local feed without
 `Tasselli.Webhooks.AspNetCore` at the tested version fails the run.
 
+From 0.38 the script builds the host with `TasselliWebhookControl=true` and, last of all, starts one more host with
+Tasselli's webhook delivery control on for `contract/webhook-control.contract.test.ts` alone: `VerifyEndpoints`, a delivery
+gate, `DisableOnStatus` for a 404 and a type with `CollapsePending()`. Tasselli never sends to loopback, so the endpoint is
+a server of the test on this machine's own network address (`CONTRACT_WEBHOOK_CONTROL`), the only one the host admits; a
+machine with no address besides loopback fails the run. The cases: an unverified subscription with `verifiedAt` null that
+takes no test and no recovery, a challenge that ends `unconfirmed`, the minute between two challenges, the echo that
+enables the subscription, waiting deliveries that end `collapsed` with no attempt, a disable by the gate (`host`, `refused`)
+and one by a final answer (`rejected`). Every other run keeps the options off.
+
 From 0.35 the host also registers document presence (`AddTasselliPresence` over the memory store, `MapTasselliPresence`
 and `MapTasselliPresenceHub`; `contract/tasselli-host/Presence.cs`, compiled only then) for two people of their own, with
 short intervals so no case waits long: a beat every 5 seconds, entries that live 15 seconds, one write per entry per

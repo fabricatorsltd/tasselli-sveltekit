@@ -65,6 +65,10 @@
     <PackageReference Include="Tasselli.Webhooks.EntityFrameworkCore" Version="$(TasselliVersion)" />
     <PackageReference Include="Tasselli.Security.DataProtection" Version="$(TasselliVersion)" />
   </ItemGroup>
+  <!-- Webhook delivery control (VerifyEndpoints, IWebhookDeliveryGate) exists from 0.38; the host turns it on for its own run only. -->
+  <PropertyGroup Condition="'$(TasselliWebhookControl)' == 'true'">
+    <DefineConstants>$(DefineConstants);TASSELLI_WEBHOOK_CONTROL</DefineConstants>
+  </PropertyGroup>
   <!-- Search and usage memory need Tasselli.Search.AspNetCore (Tasselli 0.37 and later); older builds leave them out. -->
   <PropertyGroup Condition="'$(TasselliSearch)' == 'true'">
     <DefineConstants>$(DefineConstants);TASSELLI_SEARCH</DefineConstants>

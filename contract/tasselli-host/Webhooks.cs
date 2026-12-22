@@ -9,7 +9,9 @@
 // confirmation (0.34 and later) they are mapped a third time under /webhooks-confirmed with RFC 0001 confirmation on each
 // route of Changes, its own action name and the policy of the Tasselli guide: the scope and the body as sent are bound to
 // the ticket, the target is resolved as the routes check it, and the verification asks for a primary authentication younger
-// than two minutes.
+// than two minutes. The webhook control run (0.38 and later, CONTRACT_WEBHOOK_CONTROL) turns on RFC 0015's delivery control:
+// endpoints are verified, a gate disables on demand, a 404 is final and one more type collapses. Its only endpoint is the
+// test's own server, on the address of this machine that the variable names, over http and on any port.
 using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.RateLimiting;
@@ -39,6 +41,14 @@ internal static class ContractWebhooks
 
     private static volatile bool network;
 
+#if TASSELLI_WEBHOOK_CONTROL
+    public const string FeedType = "contract.feed.changed";
+
+    private static readonly string? receiver = Environment.GetEnvironmentVariable("CONTRACT_WEBHOOK_CONTROL");
+
+    public static volatile bool GateDisables;
+#endif
+
     public static void AddServices(IServiceCollection services)
     {
         services.AddAuthorizationBuilder().AddPolicy(Policy, policy => policy.RequireAuthenticatedUser());
@@ -54,9 +64,17 @@ internal static class ContractWebhooks
         services.AddSingleton<IWebhookAccess, ContractWebhookAccess>();
         services.AddTasselliWebhooks(
             types =>
+            {
                 types
                     .Type(PaidType, type => type.Describe("An invoice was paid.").Example(Json("""{"invoiceId":"inv_1","amount":120}""")))
-                    .Type(VoidedType, type => type.Describe("An invoice was voided.")),
+                    .Type(VoidedType, type => type.Describe("An invoice was voided."));
+#if TASSELLI_WEBHOOK_CONTROL
+                if (receiver is not null)
+                {
+                    types.Type(FeedType, type => type.Describe("The feed changed.").CollapsePending());
+                }
+#endif
+            },
             options =>
             {
                 options.AllowPrivateNetwork = true;
@@ -66,8 +84,28 @@ internal static class ContractWebhooks
                 options.MaximumAge = TimeSpan.FromHours(1);
                 options.FirstBackoff = TimeSpan.FromSeconds(1);
                 options.MaximumBackoff = TimeSpan.FromSeconds(1);
+#if TASSELLI_WEBHOOK_CONTROL
+                if (receiver is not null)
+                {
+                    options.VerifyEndpoints = true;
+                    options.DisableOnStatus = status => status == 404;
+                    options.AllowedDestinations = (destination, _) =>
+                        ValueTask.FromResult(destination.Url.Host == receiver);
+                    options.RequireHttps = false;
+                    options.AllowedPorts = [];
+                    // One request at a time, held by the test for as long as it needs the others to wait.
+                    options.PerSubscriptionInFlight = 1;
+                    options.Timeout = TimeSpan.FromSeconds(30);
+                }
+#endif
             }
         );
+#if TASSELLI_WEBHOOK_CONTROL
+        if (receiver is not null)
+        {
+            services.AddSingleton<IWebhookDeliveryGate, ContractWebhookGate>();
+        }
+#endif
         services.AddTasselliWebhookStore<ContractContext>(options =>
         {
             options.PollInterval = TimeSpan.FromMilliseconds(100);
@@ -106,6 +144,16 @@ internal static class ContractWebhooks
                 return Results.NoContent();
             }
         );
+#if TASSELLI_WEBHOOK_CONTROL
+        app.MapPost(
+            "/contract/test/webhooks/gate",
+            (bool disable) =>
+            {
+                GateDisables = disable;
+                return Results.NoContent();
+            }
+        );
+#endif
     }
 
 #if TASSELLI_ACTION_CONFIRMATION
@@ -142,3 +190,16 @@ internal sealed class ContractWebhookAccess : IWebhookAccess
             && (scope == ContractWebhooks.Scope || scope == ContractWebhooks.OtherScope)
         );
 }
+
+#if TASSELLI_WEBHOOK_CONTROL
+internal sealed class ContractWebhookGate : IWebhookDeliveryGate
+{
+    public ValueTask<WebhookGateDecision> CheckAsync(
+        WebhookDeliveryCheck check,
+        CancellationToken cancellationToken
+    ) =>
+        ValueTask.FromResult(
+            ContractWebhooks.GateDisables ? WebhookGateDecision.Disable : WebhookGateDecision.Send
+        );
+}
+#endif
