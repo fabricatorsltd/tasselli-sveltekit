@@ -739,6 +739,8 @@
     unknown: ui.t('kit.webhooks.reason_unknown'),
   });
   const reasonText = (entry: WebhookSubscription) => reasonNames[entry.disabledReason ?? 'person'];
+  // Left unverified when the host turned verification off: it gets no events until a person enables it, without a proof.
+  const left = (entry: WebhookSubscription) => entry.state === 'unverified' && entry.verifiedAt === undefined;
   const stateText = (entry: WebhookSubscription) => ui.t(entry.state === 'enabled' ? 'kit.webhooks.state_enabled' : entry.state === 'disabled' ? 'kit.webhooks.state_disabled' : entry.state === 'unverified' ? 'kit.webhooks.state_unverified' : 'kit.webhooks.state_unknown');
 </script>
 
@@ -765,7 +767,7 @@
         {:else if column.id === 'status'}
           <span class={['kit-webhooks__mark', row.state !== 'enabled' && 'kit-webhooks__mark--off']}>{stateText(row)}</span>
           {#if row.state === 'disabled'}<span class="kit-webhooks__meta">{reasonText(row)}</span>{/if}
-          {#if row.state === 'unverified'}<span class="kit-webhooks__meta">{ui.t('kit.webhooks.unverified_hint')}</span>{/if}
+          {#if row.state === 'unverified' && !left(row)}<span class="kit-webhooks__meta">{ui.t('kit.webhooks.unverified_hint')}</span>{/if}
           {#if verifiable(row) && challenges[row.id]?.phase === 'pending'}<span class="kit-webhooks__meta">{ui.t('kit.webhooks.verify_pending')}</span>{/if}
           {#if verifiable(row) && challenges[row.id]?.text}<span class="kit-webhooks__meta">{challenges[row.id]?.text}</span>{/if}
           {#if row.state === 'enabled' && row.failingSince}<span class="kit-webhooks__meta">{ui.t('kit.webhooks.failing_since', { date: instantText(row.failingSince) })}</span>{/if}
@@ -773,7 +775,7 @@
         {:else}
           <div class="kit-webhooks__actions">
             <Button small aria-label={ui.t('kit.webhooks.edit_label', { name })} onclick={() => openEdit(row)}>{ui.t('kit.webhooks.edit')}</Button>
-            {#if row.state === 'enabled' || row.state === 'unverified'}
+            {#if row.state === 'enabled' || (row.state === 'unverified' && !left(row))}
               <ConfirmDialog
                 title={ui.t('kit.webhooks.disable_title', { name })}
                 description={ui.t('kit.webhooks.disable_text')}
@@ -790,7 +792,7 @@
                   <Button small {...props} data-kit-webhook-disable={row.id} aria-label={ui.t('kit.webhooks.disable_label', { name })}>{ui.t('kit.webhooks.disable')}</Button>
                 {/snippet}
               </ConfirmDialog>
-            {:else if row.state === 'disabled'}
+            {:else if row.state === 'disabled' || left(row)}
               <Button small data-kit-webhook-enable={row.id} aria-label={ui.t('kit.webhooks.enable_label', { name })} onclick={() => void enable(row)}>{ui.t('kit.webhooks.enable')}</Button>
             {/if}
             {#if testable(row)}

@@ -57,7 +57,8 @@ Kit answers 502 for the whole list of endpoints as soon as one of them is `unver
   `verifiedAt` is `null`. The button is disabled while the challenge is pending, the screen reads the challenge's delivery
   every 2 seconds for about a minute, and says when the endpoint was verified (focus moves to its "Disable" or "Enable"
   button when the "Verify" button had it), why it was not, or that the log has the result. An unverified endpoint has no
-  "Send a test" and is not recovered; the challenge is never offered for sending again. The log and the status column say
+  "Send a test" and is not recovered; the challenge is never offered for sending again. An endpoint left unverified on a
+  host that turned the option off has "Enable" instead of "Disable", since it needs no proof any more. The log and the status column say
   the new end and disable reasons, and a state or reason the screen does not know. With `verifiedAt` in the answers the edit
   dialog says that a new address has to be verified. `WebhookSubscription` gains `verifiedAt`.
 - Fixed in `WebhookSubscriptions`: an "Enable" or "Disable" refused with `Webhooks.Conflict` shows its message, which the

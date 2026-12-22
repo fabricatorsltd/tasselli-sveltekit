@@ -600,6 +600,18 @@ describe('WebhookSubscriptions: endpoint verification', () => {
     expect(within(row).queryByRole('button', { name: /^Enable/ })).toBeNull();
   });
 
+  it('offers Enable, with no hint to verify, for an endpoint left unverified on a host that turned verification off', async () => {
+    const { user } = mount([subscription(1, { state: 'unverified' })], () => subscription(1, { version: 4 }));
+    await screen.findByRole('row', { name: /Billing 1/ });
+    const row = rowOf('Billing 1');
+    expect(within(row).getByText('Not verified')).toBeTruthy();
+    expect(within(row).queryByText(/press Verify/)).toBeNull();
+    expect(verifyButton()).toBeNull();
+    expect(within(row).queryByRole('button', { name: /^Disable/ })).toBeNull();
+    await user.click(within(row).getByRole('button', { name: `Enable ${isolate('Billing 1')}` }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: `Disable ${isolate('Billing 1')}` })));
+  });
+
   it('offers the button for an enabled or disabled endpoint whose address has no proof yet, and no test for the disabled one', async () => {
     mount([subscription(1, { verifiedAt: null }), subscription(2, { state: 'disabled', disabledReason: 'person', verifiedAt: null })]);
     await screen.findByRole('row', { name: /Billing 2/ });

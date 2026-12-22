@@ -4,8 +4,8 @@
 // the provider's error messages.
 import type { KitMessageKey } from './messages.js';
 
-// `unverified`, `host`, `rejected`, `refused`, `unconfirmed` and `collapsed` come with the Tasselli release that contains
-// RFC 0015; `unknown` is what the BFF answers for a value it does not know yet.
+// `unverified`, `host`, `rejected`, `refused`, `unconfirmed` and `collapsed` come with Tasselli 0.38.0
+// (RFC 0015); `unknown` is what the BFF answers for a value it does not know yet.
 export type WebhookSubscriptionState = 'enabled' | 'disabled' | 'unverified' | 'unknown';
 export type WebhookDisableReason = 'person' | 'failing' | 'gone' | 'host' | 'rejected' | 'unknown';
 export type WebhookDeliveryState = 'pending' | 'leased' | 'delivered' | 'failed';
