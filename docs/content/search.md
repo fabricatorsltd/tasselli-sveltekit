@@ -1,7 +1,7 @@
 # Search and remember what people use
 
 Tasselli 0.37 keeps search (`MapTasselliSearch`) and usage memory (`MapTasselliUsage`; `fabricators.tasselli.search` and
-`usage` `>=0.37.0 <0.38.0`, see [versions of Tasselli](runtimes.md#versions-of-tasselli)): one query is answered by the
+`usage` `>=0.37.0 <0.39.0`, see [versions of Tasselli](runtimes.md#versions-of-tasselli)): one query is answered by the
 product's providers, each checked against the person's permissions, and the items a person uses are remembered so the
 command palette can list the frequent and recent ones. The browser reaches both only through the BFF: `createSearch` from
 `@tasselli/sveltekit-bff/search` gives one route handler per route, each of which opens the browser's context, checks its

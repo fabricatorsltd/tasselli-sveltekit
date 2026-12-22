@@ -7,7 +7,7 @@ breaking minor release carries a migration note.
 
 Less memory held and less repeated work on the server; that work changes no API, limit or timeout.
 
-Support for the outbound webhook controls of the Tasselli release that contains RFC 0015: a "Verify" action and the
+Support for the outbound webhook controls of Tasselli 0.38.0 (RFC 0015): a "Verify" action and the
 `unverified` state for a host that turns on `VerifyEndpoints`, and the new reasons of the delivery gate
 (`IWebhookDeliveryGate`), `DisableOnStatus` and `CollapsePending()`. Against Tasselli 0.37, and against a host that uses
 none of the four, the same requests are sent and the screen shows no "Verify" button.
@@ -45,6 +45,8 @@ Kit answers 502 for the whole list of endpoints as soon as one of them is `unver
   the list; any other value is still refused. `Webhooks.NotVerified` passes through, and
   `Webhooks.TestPending` and `Webhooks.Conflict` also cover a challenge that is pending or less than a minute old,
   and an address that is already verified.
+- Every `fabricators.tasselli` range (BFF and presentation) now ends before 0.39.0, with 0.38.x the verified line; the
+  lower bounds stay. CI runs the contract test against 0.38.0 too, with the delivery controls on in a run of its own.
 
 ### @tasselli/sveltekit-presentation
 

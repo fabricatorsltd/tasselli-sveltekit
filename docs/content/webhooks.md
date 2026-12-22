@@ -93,7 +93,7 @@ or `unreachable`; an attempt is `{ number, at, class, statusCode, durationMillis
 a HEAD).
 
 A host that verifies endpoints adds `verifiedAt` to the subscription: the time of the proof, or `null`. A host that does
-not, and every Tasselli before the release that contains RFC 0015, sends no `verifiedAt`, and the BFF leaves it out too:
+not, and every Tasselli before 0.38.0, sends no `verifiedAt`, and the BFF leaves it out too:
 the member being present is how the screen knows that verification is on. A `state`, `disabledReason` or `endReason` that
 this Kit does not know, a short camelCase word from a newer Tasselli, reaches the browser as `unknown` instead of
 answering 502; any other value is still refused.
@@ -124,7 +124,7 @@ shapes above answers 502 `Bff.InvalidBackendResponse` with nothing of the body.
 
 ## Verify endpoints
 
-Needs the Tasselli release that contains RFC 0015. With `VerifyEndpoints` on, a host sends events only to an address that
+Needs Tasselli 0.38.0 (RFC 0015). With `VerifyEndpoints` on, a host sends events only to an address that
 answered a challenge, and a new subscription is `unverified` until it does. The tenant installs the signing secret at the
 endpoint, then presses "Verify": Tasselli queues a signed `tasselli.webhook.challenge` message, the endpoint answers 200
 with the same value in a top-level `challenge` member, and the subscription becomes active. The guide of the backend has

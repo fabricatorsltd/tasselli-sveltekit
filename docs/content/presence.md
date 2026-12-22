@@ -1,7 +1,7 @@
 # Show who else has a record open
 
 Tasselli 0.35 keeps document presence (`MapTasselliPresence`, `MapTasselliPresenceHub`; `fabricators.tasselli.presence`
-`>=0.35.0 <0.38.0`, see [versions of Tasselli](runtimes.md#versions-of-tasselli)): a page beats every few seconds for a
+`>=0.35.0 <0.39.0`, see [versions of Tasselli](runtimes.md#versions-of-tasselli)): a page beats every few seconds for a
 resource the product names, and a snapshot lists the people who have it open and whether they have unsaved changes. The
 browser reaches it only through the BFF: `createPresence` from `@tasselli/sveltekit-bff/presence` gives one route handler
 per presence route, each of which opens the browser's context, checks the resource, the client id and the state, calls

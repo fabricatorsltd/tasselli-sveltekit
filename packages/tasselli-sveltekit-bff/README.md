@@ -188,7 +188,7 @@ when another process changes the session.
 
 - `createWebhooks(bff, { scope, upstream })`: one route handler per route of Tasselli 0.37's `MapTasselliWebhooks`
   (`types`, `list`, `get`, `create`, `update`, `enable`, `disable`, `remove`, `rotate`, `expireSecret`, `test`,
-  `verify` (from the Tasselli release that contains RFC 0015), `recover`, `recoverAcrossUrlChange`, `deliveries`, `delivery`, `redeliver`), through the sealed session.
+  `verify` (from Tasselli 0.38.0), `recover`, `recoverAcrossUrlChange`, `deliveries`, `delivery`, `redeliver`), through the sealed session.
   `scope(event, context)` names the tenant of each request and has no default (null answers 404). Each handler checks
   its ids, body and query before any backend call (400 `Bff.InvalidInput`), writes need the CSRF token, and the answer
   is rebuilt from checked fields. A signing secret reaches the browser once, in the answer of the write that made it;
