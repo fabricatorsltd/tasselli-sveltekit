@@ -391,6 +391,15 @@ test('a confirmable operation asks for the guard, and the request id lives throu
   assert.notStrictEqual(last.get('x-app-request-id'), headers[1]!.get('x-app-request-id'));
 });
 
+test('a challenge may name every step-up method the Kit speaks, the approval in the app included', async () => {
+  const methods = ['deviceKeyApproval', 'totp', 'passkey', 'primary'];
+  for (const [named, read] of [[methods, methods], [[...methods, 'totp'], undefined], [['deviceKey'], undefined]] as const) {
+    const { fetch } = recorder([Response.json({ status: 'anonymous', csrf: 'tok' }), Response.json(challengeBody({ methods: named }), { status: 403 })]);
+    const challenged = await rejected(createClient({ fetch }).operation('/projects/delete', { id: 'p1' }, { method: 'DELETE', confirmable: true }));
+    assert.deepEqual<unknown>(challenged.challenge?.methods, read);
+  }
+});
+
 test('an ephemeral call keeps no request id: forty aborted searches leave a challenged write its id', async () => {
   for (const ephemeral of [true, false]) {
     let searching: AbortController | undefined;

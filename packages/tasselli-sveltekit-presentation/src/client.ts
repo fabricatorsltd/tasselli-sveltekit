@@ -61,8 +61,8 @@ export interface ActionChallenge {
   phrase: { text: string; caseSensitive: boolean } | null;
   /** The authentication the verification demands, or null when the session's own suffices. */
   assurance: { level: string; maximumAgeSeconds: number } | null;
-  /** The step-up methods that meet it for this account: `primary` (password or provider), `totp`, `passkey`. */
-  methods: Array<'primary' | 'totp' | 'passkey'>;
+  /** The step-up methods that meet it for this account: `primary` (password or provider), `totp`, `passkey`, `deviceKeyApproval` (Tasselli 0.39). */
+  methods: Array<'primary' | 'totp' | 'passkey' | 'deviceKeyApproval'>;
   attemptsLeft: number;
   expiresAt: string;
 }
@@ -118,7 +118,7 @@ function challengeOf(value: unknown): ActionChallenge | undefined {
   const displayName = text(resource?.displayName, 200, true);
   const phrase = raw.phrase === null ? null : object(raw.phrase);
   const assurance = raw.assurance === null ? null : object(raw.assurance);
-  const methods = Array.isArray(raw.methods) && raw.methods.length <= 3 && raw.methods.every((method) => method === 'primary' || method === 'totp' || method === 'passkey') ? (raw.methods as ActionChallenge['methods']) : undefined;
+  const methods = Array.isArray(raw.methods) && raw.methods.length <= 4 && raw.methods.every((method) => method === 'primary' || method === 'totp' || method === 'passkey' || method === 'deviceKeyApproval') ? (raw.methods as ActionChallenge['methods']) : undefined;
   const total = count(raw.count);
   const attemptsLeft = count(raw.attemptsLeft);
   const expiresAt = text(raw.expiresAt, 64);
@@ -185,7 +185,7 @@ export async function requestError(response: Response): Promise<AppRequestError>
 // The authentication state. It mirrors `CeremonyState` of the BFF package (`/ceremonies`), which this isomorphic
 // package must not import; a type test in the BFF package keeps the two in step.
 
-export type SecondFactorMethod = 'totp' | 'passkey' | 'recovery';
+export type SecondFactorMethod = 'totp' | 'passkey' | 'recovery' | 'deviceKeyApproval';
 
 /** The signed-in person (Tasselli authentication state version 2, without tenants). */
 export interface AuthIdentity<P = unknown> {
