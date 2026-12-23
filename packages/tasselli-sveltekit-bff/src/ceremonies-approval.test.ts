@@ -1,4 +1,4 @@
-import { assert, test, vi } from 'vitest';
+import { assert, test } from 'vitest';
 import { actionConfirmation, actionConfirmationOperations, ceremonyTable, createCeremonies, field, tasselliCeremonies, type CeremonyEntry } from './ceremonies.ts';
 import { defineBffConfig } from './config.ts';
 import { createContextLayer, type KitContext } from './context.ts';
@@ -227,20 +227,21 @@ test('a begin replayed from its receipt counts the seconds left again, and one w
   const requestId = newId();
   const begin = async () => (await op(stepUp, {}, { requestId })).body;
   assert.isAbove((await begin()).value.expiresInSeconds, 115);
-  const now = Date.now();
-  const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 90_000);
+  const realNow = Date.now;
+  const now = realNow();
+  Date.now = () => now + 90_000;
   try {
     const replayed = await begin();
     assert.strictEqual(replayed.value.approvalId, first);
     assert.approximately(replayed.value.expiresInSeconds, 30, 2);
     assert.lengthOf(await sent(stepUpRoute), 1);
-    clock.mockReturnValue(now + 125_000);
+    Date.now = () => now + 125_000;
     await withContext((context) => void (context.cookies[`${prefix}access`]!.expiresAt = now + 600_000));
     // The second answer of the host was made at the real time: it only has to be asked for.
     await begin();
     assert.lengthOf(await sent(stepUpRoute), 2);
   } finally {
-    clock.mockRestore();
+    Date.now = realNow;
   }
   assert.strictEqual(await withContext((context) => context.enrollment?.challengeId), second);
 });
