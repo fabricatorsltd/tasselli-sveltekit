@@ -7,7 +7,7 @@
 // notification inbox, hub and unsubscribe route, from 0.33, Tasselli's provider reauthentication for a provider-only
 // person, from 0.34, conditional access with a zone over the test address and the action confirmation
 // registration, from 0.35, document presence with its hub and two people who see each other and, from 0.36, the fresh
-// factor for account changes in a run of its own. Every mail is
+// factor for account changes in a run of its own and, from 0.39, the QR approval with the device key in another. Every mail is
 // synthetic and kept in memory. It listens on plain HTTP on the loopback address and stands in for a TLS-terminating
 // proxy itself, because Tasselli's browser routes require HTTPS. Never deploy it: the clock route moves its time for everyone.
 using System.Collections.Immutable;
@@ -195,6 +195,9 @@ ContractAccess.AddServices(services, bffSecret);
 #endif
 #if TASSELLI_ACTION_CONFIRMATION
 ContractActionConfirmation.AddServices(services);
+#endif
+#if TASSELLI_DEVICE_KEY_APPROVAL
+ContractDeviceKeyApproval.AddServices(services);
 #endif
 var bridgeFlows = new ContractBridge(subject, signUps);
 services.AddSingleton(bridgeFlows);

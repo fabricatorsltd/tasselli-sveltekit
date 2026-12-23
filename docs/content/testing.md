@@ -242,6 +242,12 @@ alone: the state's `accountChange`, a first factor enrolled on the fresh sign-in
 serves one change, a plain proof that serves none, and an account change proof that an unlink leaves held for the
 password change after it. Every other run keeps the default `Session` mode.
 
+From 0.39 the script builds the host with `TasselliDeviceKeyApproval=true` and, last, starts one more host with the QR
+approval registered (`CONTRACT_DEVICE_KEY_APPROVAL=1`, `contract/tasselli-host/DeviceKeyApproval.cs`) for
+`contract/device-key-approval.contract.test.ts` alone. The test is the phone too, a native session with a P-256 key of its
+own: a sign-in and an account change approved, a step-up refused, one request id for every poll of a sign-in code. The
+approval of an action is proven against the fake backend only.
+
 From 0.37 the host also registers outbound webhooks (`AddTasselliWebhooks`, `AddTasselliWebhookStore` over its SQLite
 database, `MapTasselliWebhooks`; `contract/tasselli-host/Webhooks.cs`, compiled only then): two declared types, two scopes a
 signed-in person may manage and a third the host refuses, and one private endpoint that the host's destination callback

@@ -83,6 +83,13 @@
   <PropertyGroup Condition="'$(TasselliAccountChange)' == 'true'">
     <DefineConstants>$(DefineConstants);TASSELLI_ACCOUNT_CHANGE</DefineConstants>
   </PropertyGroup>
+  <!-- The QR approval with the device key (AddTasselliDeviceKeyApprovals) exists from 0.39; older builds leave it out. -->
+  <PropertyGroup Condition="'$(TasselliDeviceKeyApproval)' == 'true'">
+    <DefineConstants>$(DefineConstants);TASSELLI_DEVICE_KEY_APPROVAL</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TasselliDeviceKeyApproval)' != 'true'">
+    <Compile Remove="DeviceKeyApproval.cs" />
+  </ItemGroup>
   <!-- Tasselli's provider reauthentication (AddTasselliIdentityOidcReauthentication) exists from 0.33; older builds leave it out. -->
   <PropertyGroup Condition="'$(TasselliProviderReauthentication)' == 'true'">
     <DefineConstants>$(DefineConstants);TASSELLI_PROVIDER_REAUTH</DefineConstants>

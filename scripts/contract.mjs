@@ -23,7 +23,9 @@
 // (TasselliSearch, Tasselli.Search.AspNetCore), which the search cases read as CONTRACT_SEARCH. From 0.38 the host can turn
 // on webhook delivery control (TasselliWebhookControl): last of all, the webhook control cases run once against a host of
 // their own that verifies endpoints. Its deliveries go to a server of the test on this machine's own network address
-// (CONTRACT_WEBHOOK_CONTROL), since Tasselli never sends to loopback; every other run keeps the options off.
+// (CONTRACT_WEBHOOK_CONTROL), since Tasselli never sends to loopback; every other run keeps the options off. From 0.39 the
+// device key approval cases run once against a host of their own that registers it (TasselliDeviceKeyApproval,
+// CONTRACT_DEVICE_KEY_APPROVAL=1).
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -103,6 +105,8 @@ const notifications = realtime && !skipNotifications;
 const presence = major > 0 || minor >= 35;
 // The fresh factor for account changes (TasselliAccountChangeOptions) exists from 0.36.
 const accountChange = major > 0 || minor >= 36;
+// The QR approval with the device key (AddTasselliDeviceKeyApprovals) exists from 0.39.
+const deviceKeyApproval = major > 0 || minor >= 39;
 if (presence && localFeed && !existsSync(join(localFeed, `Tasselli.Presence.AspNetCore.${tasselliVersion}.nupkg`))) {
   fail(`${localFeed} holds no Tasselli.Presence.AspNetCore.${tasselliVersion}.nupkg, which a Tasselli 0.35 host needs.`);
 }
@@ -124,7 +128,7 @@ if (search && localFeed && !existsSync(join(localFeed, `Tasselli.Search.AspNetCo
   fail(`${localFeed} holds no Tasselli.Search.AspNetCore.${tasselliVersion}.nupkg, which a Tasselli 0.37 host needs.`);
 }
 if (realtime && skipNotifications) console.log('contract: CONTRACT_SKIP_NOTIFICATIONS=1: the notification cases are skipped');
-const msbuild = [`-p:TasselliVersion=${tasselliVersion}`, ...(emailCodes ? ['-p:TasselliEmailCodes=true', '-p:TasselliRuntimeLogin=true'] : []), ...(realtime ? ['-p:TasselliRealtime=true'] : []), ...(notifications ? ['-p:TasselliNotifications=true'] : []), ...(providerReauthentication ? ['-p:TasselliProviderReauthentication=true'] : []), ...(presence ? ['-p:TasselliPresence=true'] : []), ...(webhooks ? ['-p:TasselliWebhooks=true'] : []), ...(webhookControl ? ['-p:TasselliWebhookControl=true'] : []), ...(search ? ['-p:TasselliSearch=true'] : []), ...(accountChange ? ['-p:TasselliAccountChange=true'] : []), ...(access ? ['-p:TasselliAccess=true', '-p:TasselliActionConfirmation=true', '-p:TasselliRememberedFactor=true'] : [])];
+const msbuild = [`-p:TasselliVersion=${tasselliVersion}`, ...(emailCodes ? ['-p:TasselliEmailCodes=true', '-p:TasselliRuntimeLogin=true'] : []), ...(realtime ? ['-p:TasselliRealtime=true'] : []), ...(notifications ? ['-p:TasselliNotifications=true'] : []), ...(providerReauthentication ? ['-p:TasselliProviderReauthentication=true'] : []), ...(presence ? ['-p:TasselliPresence=true'] : []), ...(webhooks ? ['-p:TasselliWebhooks=true'] : []), ...(webhookControl ? ['-p:TasselliWebhookControl=true'] : []), ...(search ? ['-p:TasselliSearch=true'] : []), ...(accountChange ? ['-p:TasselliAccountChange=true'] : []), ...(deviceKeyApproval ? ['-p:TasselliDeviceKeyApproval=true'] : []), ...(access ? ['-p:TasselliAccess=true', '-p:TasselliActionConfirmation=true', '-p:TasselliRememberedFactor=true'] : [])];
 
 let configFile = join(host, 'nuget.config');
 let restoreHint = 'restoring the Tasselli packages from nuget.org failed.';
@@ -173,9 +177,9 @@ run('dotnet', ['build', '--no-restore', '-c', 'Release', '-nologo', '-v', 'quiet
 
 // One fresh host per run: the email confirmation options are fixed when the host starts, and the other contract tests
 // expect a host whose clock and login limits no earlier test moved.
-const runs = [...(emailCodes ? [undefined, 'numeric', 'alphanumeric', 'link', 'restricted'] : [undefined]), ...(accountChange ? ['accountChange'] : []), ...(webhookControl ? ['webhookControl'] : [])];
+const runs = [...(emailCodes ? [undefined, 'numeric', 'alphanumeric', 'link', 'restricted'] : [undefined]), ...(accountChange ? ['accountChange'] : []), ...(webhookControl ? ['webhookControl'] : []), ...(deviceKeyApproval ? ['deviceKeyApproval'] : [])];
 for (const mode of runs) {
-  console.log(`contract: Tasselli ${tasselliVersion}${access || (major === 0 && minor < 34) ? '' : ', access, action confirmation and the remembered factor off'}${mode === 'accountChange' ? ', account changes in FreshFactor mode' : mode === 'webhookControl' ? ', with webhook delivery control' : mode ? `, email confirmation mode ${mode}` : ''}${notifications && !mode ? ', with the notification inbox' : ''}${presence && !mode ? ', with document presence' : ''}${webhooks && !mode ? ', with outbound webhooks' : ''}${search && !mode ? ', with search and usage memory' : ''}`);
+  console.log(`contract: Tasselli ${tasselliVersion}${access || (major === 0 && minor < 34) ? '' : ', access, action confirmation and the remembered factor off'}${mode === 'accountChange' ? ', account changes in FreshFactor mode' : mode === 'webhookControl' ? ', with webhook delivery control' : mode === 'deviceKeyApproval' ? ', with the device key approval' : mode ? `, email confirmation mode ${mode}` : ''}${notifications && !mode ? ', with the notification inbox' : ''}${presence && !mode ? ', with document presence' : ''}${webhooks && !mode ? ', with outbound webhooks' : ''}${search && !mode ? ', with search and usage memory' : ''}`);
   if (!(await suite(mode))) {
     process.exitCode = 1;
     break;
@@ -190,7 +194,7 @@ async function suite(mode) {
     CONTRACT_DATABASE: join(work, 'tasselli.db'),
     CONTRACT_LOGIN: 'person@contract.test',
     CONTRACT_PASSWORD: randomBytes(18).toString('base64url'),
-    ...(mode === 'accountChange' ? { CONTRACT_ACCOUNT_CHANGE: '1' } : mode === 'webhookControl' ? { CONTRACT_WEBHOOK_CONTROL: ownAddress } : mode ? { CONTRACT_EMAIL_MODE: mode } : {}),
+    ...(mode === 'accountChange' ? { CONTRACT_ACCOUNT_CHANGE: '1' } : mode === 'webhookControl' ? { CONTRACT_WEBHOOK_CONTROL: ownAddress } : mode === 'deviceKeyApproval' ? { CONTRACT_DEVICE_KEY_APPROVAL: '1' } : mode ? { CONTRACT_EMAIL_MODE: mode } : {}),
   };
 
   const log = [];
@@ -226,8 +230,8 @@ async function suite(mode) {
     fail(error.message);
   });
 
-  // A run without a mode takes the other contract tests; a mode run only the email confirmation, account change or webhook control ones.
-  const only = mode === 'accountChange' ? ['account-change.contract.test.ts'] : mode === 'webhookControl' ? ['webhook-control.contract.test.ts'] : mode ? ['email-codes.contract.test.ts'] : [];
+  // A run without a mode takes the other contract tests; a mode run only the email confirmation, account change, webhook control or device key approval ones.
+  const only = mode === 'accountChange' ? ['account-change.contract.test.ts'] : mode === 'webhookControl' ? ['webhook-control.contract.test.ts'] : mode === 'deviceKeyApproval' ? ['device-key-approval.contract.test.ts'] : mode ? ['email-codes.contract.test.ts'] : [];
   const vitest = spawnSync(
     process.execPath,
     [join(root, 'node_modules', 'vitest', 'vitest.mjs'), 'run', '--config', join(root, 'contract', 'vitest.config.ts'), ...only],
