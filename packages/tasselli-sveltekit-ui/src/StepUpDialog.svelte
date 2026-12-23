@@ -79,6 +79,8 @@
   let generation = 0;
   // The generation of the dialog's current opening, for an approval that arrives late.
   let opening = $state(0);
+  // The person changed the method since the dialog opened.
+  let moved = $state(false);
   let destroyed = false;
 
   const errorText = $derived(failure ? (isPasskeyFailure(failure.error) ? ui.t(passkeyFailureKey(failure.error)) : ceremonyErrorMessage(ui, failure.error)) : '');
@@ -214,6 +216,7 @@
   async function begin() {
     const mine = ++generation;
     opening = mine;
+    moved = false;
     totpStart = undefined;
     verified = false;
     failure = undefined;
@@ -389,7 +392,7 @@
           {#if !failure}<p class="kit-stepup__none">{ui.t(nowhere ? noneKeys[nowhere] : 'kit.stepup.no_methods')}</p>{/if}
         {:else}
           {#if methods.length > 1}
-            <Choice legend={ui.t('kit.stepup.method_legend')} options={methods.map((value) => ({ value, label: labelOf(value) }))} bind:value={method} locked={pending || leaving} />
+            <Choice legend={ui.t('kit.stepup.method_legend')} options={methods.map((value) => ({ value, label: labelOf(value) }))} bind:value={method} onchange={() => (moved = true)} locked={pending || leaving} />
           {/if}
           {#if method === 'password'}
             <Field label={ui.t('kit.auth.password')} name="{id}-password" type={passwordSuffix && visible ? 'text' : 'password'} bind:value={password} autocomplete="current-password" error={missing ? ui.t('kit.error.required') : undefined} oninput={() => (missing = false)} suffix={passwordSuffix ? passwordReveal : undefined} data-kit-initial />
@@ -399,7 +402,7 @@
             <p class="kit-stepup__hint">{ui.t('kit.stepup.totp_hint')}</p>
             <Field label={ui.t('kit.auth.code_totp')} name="{id}-code" bind:value={code} autocomplete="one-time-code" inputmode="numeric" maxlength={16} error={missing ? ui.t('kit.error.required') : undefined} oninput={() => (missing = false)} data-kit-initial />
           {:else if method === 'deviceKeyApproval' && api}
-            <ApprovalPanel client={api} operation="stepUp" purpose={approval} locked={pending} onstart={() => (failure = undefined)} onapproved={approvedIn(opening)} onfailed={(error) => (failure = { error })} />
+            <ApprovalPanel client={api} operation="stepUp" purpose={approval} locked={pending} {moved} onrenew={() => (failure = undefined)} onapproved={approvedIn(opening)} onfailed={(error) => (failure = { error })} />
           {:else if pickedProvider !== undefined}
             <p class="kit-stepup__hint">{ui.t('kit.stepup.provider_hint', { provider: providerLabel(pickedProvider) })}</p>
           {/if}

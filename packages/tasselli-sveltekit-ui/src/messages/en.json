@@ -88,6 +88,7 @@
   "kit.approval.number": "Number to enter in the app",
   "kit.approval.qr_alt": "QR code to scan with the app on your phone",
   "kit.approval.open": "Open in the app",
+  "kit.approval.show_qr": "Show the QR code",
   "kit.approval.starting": "Getting a code",
   "kit.approval.waiting": "Waiting for your phone",
   "kit.approval.opened": "Continue on your phone",

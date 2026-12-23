@@ -88,6 +88,7 @@
   "kit.approval.number": "Numero da inserire nell'app",
   "kit.approval.qr_alt": "Codice QR da inquadrare con l'app sul telefono",
   "kit.approval.open": "Apri nell'app",
+  "kit.approval.show_qr": "Mostra il codice QR",
   "kit.approval.starting": "Richiesta di un codice in corso",
   "kit.approval.waiting": "In attesa del telefono",
   "kit.approval.opened": "Continua sul telefono",

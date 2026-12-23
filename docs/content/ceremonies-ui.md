@@ -240,10 +240,11 @@ in the app that holds their device key. The screens offer it when the state list
 the authenticator and the passkey and before a recovery code, in `StepUpDialog` after the passkey and the authenticator. A
 host that does not enable it never lists it, and nothing changes.
 
-The screen asks for a code as soon as the method is on it, and shows:
+The screen asks for a code at once when it opens on the method, and 0.4 seconds after the person moved to it, so arrow
+keys through the methods ask for none. It shows:
 
 - the QR code of the link, drawn by the product's `qr` renderer (the one of the [SecurityPanel](#securitypanel)). Without
-  a renderer, or when it fails, the link stands in its place;
+  a renderer, or when it fails or takes over 3 seconds, the link stands in its place;
 - the number to enter in the app, in large type;
 - the status, "Waiting for your phone", then "Continue on your phone" once the app opened the code;
 - the time left, counted from the seconds the BFF sent, so a wrong clock on the device does not matter;
@@ -251,7 +252,8 @@ The screen asks for a code as soon as the method is on it, and shows:
   5 attempts of a sign-in.
 
 In a window under 40rem, and on a touch screen of any width, an "Open in the app" link takes the place of the QR code: the
-app is on this device. It opens in a tab of its own, so the page goes on waiting. iOS opens a link in the app only when it
+app is on this device. "Show the QR code" under it reveals the code, for a tablet without the app and for a zoomed page. The
+link opens in a tab of its own, so the page goes on waiting. iOS opens a link in the app only when it
 leaves the current site: give the host's `Link` a domain or subdomain other than the page's.
 
 | The code ended because | Text |
@@ -281,7 +283,8 @@ const stop = watchApproval(client, path, code, { opened, approved, ended, failed
 ```
 
 `ended` gets `refused`, `expired` or `spent`; `failed` any other error; `stop()` ends the polling. An approval that was
-already on its way when `stop` ran is still reported, since the person did approve.
+already on its way when `stop` ran is still reported, since the person did approve. One that lands while the
+`StepUpDialog` closes verifies nothing there, but the BFF keeps its proof until it expires.
 
 ## EmailConfirmation
 
@@ -842,6 +845,7 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.approval.number` | Number to enter in the app | `AuthFlow`, `StepUpDialog` |
 | `kit.approval.qr_alt` | QR code to scan with the app on your phone | `AuthFlow`, `StepUpDialog` |
 | `kit.approval.open` | Open in the app | `AuthFlow`, `StepUpDialog` |
+| `kit.approval.show_qr` | Show the QR code | `AuthFlow`, `StepUpDialog` (under the link, when there is a code to show) |
 | `kit.approval.starting` | Getting a code | `AuthFlow`, `StepUpDialog` |
 | `kit.approval.waiting` | Waiting for your phone | `AuthFlow`, `StepUpDialog` |
 | `kit.approval.opened` | Continue on your phone | `AuthFlow`, `StepUpDialog` |

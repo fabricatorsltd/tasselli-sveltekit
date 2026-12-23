@@ -13,6 +13,7 @@ for (const step of ['sign-in', 'step-up']) {
     await open(page, `step=${step}&state=refused`);
     await expect(picture(page)).toBeVisible();
     await expect(link(page)).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Show the QR code' })).toBeHidden();
     await expect(status(page)).toContainText('42');
     await expect(status(page)).toContainText('Waiting for your phone');
     await expect(status(page)).toHaveText('The request was refused. If you still want to continue, get a new code.');
@@ -62,5 +63,11 @@ test('a touch screen shows the link at any width', async ({ browser, baseURL }) 
   await open(page, '');
   await expect(link(page)).toBeVisible();
   await expect(picture(page)).toBeHidden();
+  const reveal = page.getByRole('button', { name: 'Show the QR code' });
+  await reveal.click();
+  await expect(picture(page)).toBeVisible();
+  await expect(picture(page)).toBeFocused();
+  await expect(reveal).toHaveCount(0);
+  await expect(link(page)).toBeVisible();
   await context.close();
 });

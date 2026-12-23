@@ -1,13 +1,14 @@
 <script lang="ts">
   import './theme.css';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { approvalOperations, beginApproval, watchApproval, type ApprovalCode, type ApprovalEnd, type ApprovalPurpose } from './approval.js';
   import { getUiContext } from './context.js';
   import { drawnQr } from './qr.js';
   import type { CeremonyAnswer, CeremonyClient } from './ceremony.js';
   import Button from './Button.svelte';
+  import LinkButton from './LinkButton.svelte';
 
-  // The code of a QR approval, asked for as soon as it is on screen: the number, the QR code (or the link, on a phone and
+  // The code of a QR approval, asked for once it is on screen: the number, the QR code (or the link, on a phone and
   // without a renderer), the status and the time left. Not exported: the sign-in and the step-up dialog share it.
   interface Props {
     client: CeremonyClient;
@@ -15,11 +16,14 @@
     purpose?: ApprovalPurpose;
     /** Another request is running: no new code can be asked for. */
     locked?: boolean;
-    onstart: () => void;
+    /** The person moved to this method, maybe on the way to another: the code is asked for only if they stay. */
+    moved?: boolean;
+    /** The person asked for a new code: what an earlier step said no longer applies. */
+    onrenew: () => void;
     onapproved: (answer: CeremonyAnswer) => void;
     onfailed: (error: unknown) => void;
   }
-  let { client, operation, purpose = {}, locked = false, onstart, onapproved, onfailed }: Props = $props();
+  let { client, operation, purpose = {}, locked = false, moved = false, onrenew, onapproved, onfailed }: Props = $props();
 
   const ui = getUiContext();
   let starting = $state(true);
@@ -29,7 +33,10 @@
   let opened = $state(false);
   let end = $state<ApprovalEnd | undefined>();
   let left = $state(0);
-  let link = $state<HTMLAnchorElement>();
+  // The person asked for the QR code where the link stands in its place; it stays for the codes after this one.
+  let shown = $state(false);
+  let box = $state<HTMLElement>();
+  let picture = $state<HTMLImageElement>();
   let again = $state<HTMLButtonElement>();
   let gone = false;
   let stop: (() => void) | undefined;
@@ -38,9 +45,15 @@
   const status = $derived(starting ? ui.t('kit.approval.starting') : code ? ui.t(opened ? 'kit.approval.opened' : 'kit.approval.waiting') : end ? ui.t(endKeys[end]) : '');
   const clock = $derived(`${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`);
 
+  // Arrow keys check every radio they pass, and each code is an attempt of the login.
+  const settleMs = 400;
+
   onMount(() => {
-    void begin();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (untrack(() => moved)) timer = setTimeout(() => void begin(), settleMs);
+    else void begin();
     return () => {
+      clearTimeout(timer);
       gone = true;
       stop?.();
     };
@@ -56,13 +69,25 @@
     return () => clearInterval(timer);
   });
 
-  // The code leaves the page; focus on its link moves to the button that asks for another.
+  // The code leaves the page; focus on it or its link moves to the button that asks for another.
   function over(why?: ApprovalEnd) {
-    const focused = link !== undefined && document.activeElement === link;
+    const focused = box?.contains(document.activeElement) === true;
     code = undefined;
     image = undefined;
     end = why;
     if (focused) void tick().then(() => again?.focus());
+  }
+
+  async function reveal() {
+    shown = true;
+    await tick();
+    picture?.focus();
+  }
+
+  async function renew() {
+    if (starting || locked) return;
+    onrenew();
+    await begin();
   }
 
   async function begin() {
@@ -70,7 +95,6 @@
     over();
     starting = true;
     opened = false;
-    onstart();
     try {
       const path = approvalOperations[operation];
       const next = await beginApproval(client, path, purpose);
@@ -100,14 +124,14 @@
   }
 </script>
 
-<div class={['kit-approval', (image || drawing) && 'kit-approval--scan']} role="group" aria-label={ui.t('kit.auth.method_approval')} tabindex="-1" data-kit-initial>
+<div class={['kit-approval', (image || drawing) && 'kit-approval--scan', image && shown && 'kit-approval--shown']} role="group" aria-label={ui.t('kit.auth.method_approval')} tabindex="-1" data-kit-initial>
   {#if code}
     <p class="kit-approval__text">
       <span class="kit-approval__wide">{ui.t('kit.approval.scan')}</span>
       <span class="kit-approval__narrow">{ui.t('kit.approval.open_hint')}</span>
     </p>
   {/if}
-  <div class="kit-approval__code">
+  <div bind:this={box} class="kit-approval__code">
     <div class="kit-approval__side">
       <!-- Always in the page, and written only when something changes: the number and each status are announced once. -->
       <div role="status" aria-atomic="false">
@@ -120,12 +144,14 @@
       {#if code}<p class="kit-approval__time" role="timer">{ui.t('kit.approval.expires', { time: clock })}</p>{/if}
     </div>
     {#if code}
-      {#if image}<img class="kit-approval__qr kit-approval__wide" src={image} alt={ui.t('kit.approval.qr_alt')} width="180" height="180" />{/if}
+      {#if image}<img bind:this={picture} tabindex="-1" class="kit-approval__qr kit-approval__wide" src={image} alt={ui.t('kit.approval.qr_alt')} width="180" height="180" />{/if}
       <!-- A tab of its own: without the app the link opens a page, and this one goes on waiting. -->
-      <a bind:this={link} class="kit-approval__open kit-approval__narrow" href={code.link} target="_blank" rel="noopener noreferrer">{ui.t('kit.approval.open')}</a>
+      <a class="kit-approval__open kit-approval__narrow" href={code.link} target="_blank" rel="noopener noreferrer">{ui.t('kit.approval.open')}</a>
+      <!-- The app may be on another device: a tablet without it, or a zoomed page on a desktop. -->
+      {#if image && !shown}<span class="kit-approval__narrow"><LinkButton onclick={reveal}>{ui.t('kit.approval.show_qr')}</LinkButton></span>{/if}
     {/if}
   </div>
-  <Button bind:element={again} tone={starting || code ? 'neutral' : 'primary'} aria-disabled={starting || locked} onclick={() => !starting && !locked && begin()}>{ui.t('kit.approval.new_code')}</Button>
+  <Button bind:element={again} tone={starting || code ? 'neutral' : 'primary'} aria-disabled={starting || locked} onclick={renew}>{ui.t('kit.approval.new_code')}</Button>
 </div>
 
 <style>
@@ -170,6 +196,9 @@
     flex: none;
     border-radius: var(--kit-radius-small);
   }
+  .kit-approval__qr:focus {
+    outline: none;
+  }
   .kit-approval__open {
     box-sizing: border-box;
     display: inline-flex;
@@ -188,6 +217,12 @@
   }
   /* The code to scan needs a second screen: a phone gets the link instead, and so does a page without a renderer. */
   .kit-approval__wide {
+    display: none;
+  }
+  .kit-approval--shown .kit-approval__wide {
+    display: inline;
+  }
+  .kit-approval--shown .kit-approval__text .kit-approval__narrow {
     display: none;
   }
   @media (min-width: 40rem) and (pointer: fine), (min-width: 40rem) and (pointer: none) {

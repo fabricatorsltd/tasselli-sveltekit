@@ -546,7 +546,7 @@
         {#if factor === 'passkey'}
           <p class="kit-auth__text">{ui.t('kit.stepup.passkey_hint')}</p>
         {:else if factor === 'deviceKeyApproval'}
-          {#if mounted && api}<ApprovalPanel client={api} operation="signIn" {locked} onstart={() => (failure = undefined)} onapproved={approved} onfailed={approvalFailed} />{/if}
+          {#if mounted && api}<ApprovalPanel client={api} operation="signIn" {locked} moved={picked !== ''} onrenew={() => (failure = undefined)} onapproved={approved} onfailed={approvalFailed} />{/if}
         {:else}
           <Field
             label={factor === 'recovery' ? ui.t('kit.auth.code_recovery') : ui.t('kit.auth.code_totp')}

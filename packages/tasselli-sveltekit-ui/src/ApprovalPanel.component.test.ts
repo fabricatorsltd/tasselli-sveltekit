@@ -71,13 +71,28 @@ describe('AuthFlow: approval in the app', () => {
     expect(screen.getAllByRole('radio').map((radio) => (radio as HTMLInputElement).labels![0]!.textContent!.trim())).toEqual(['Authenticator app', 'App on your phone', 'Recovery code']);
     expect(client.calls).toEqual([]);
     await fireEvent.click(screen.getByRole('radio', { name: 'App on your phone' }));
-    await pass(0);
+    await pass(0.4);
     expect(client.count(signIn)).toBe(1);
     expect(screen.queryByRole('button', { name: 'Verify' })).toBeNull();
     await fireEvent.click(screen.getByRole('radio', { name: 'Recovery code' }));
     await pass(30);
     expect(client.count(poll(signIn)), 'no poll behind another method').toBe(0);
     expect(button('Verify')).toBeTruthy();
+  });
+
+  it('asks for nothing while the person passes over it with the arrow keys', async () => {
+    const client = pendingLogin({ [poll(signIn)]: () => waiting() }, ['totp', 'deviceKeyApproval', 'recovery']);
+    const { unmount } = await login(client);
+    const pick = (name: string) => fireEvent.click(screen.getByRole('radio', { name }));
+    await pick('App on your phone');
+    await pass(0.3);
+    await pick('Recovery code');
+    await pass(5);
+    await pick('App on your phone');
+    await pass(0.3);
+    unmount();
+    await pass(5);
+    expect(client.calls).toEqual([]);
   });
 
   it('is not there for a login that does not offer it', async () => {
@@ -153,6 +168,33 @@ describe('AuthFlow: approval in the app', () => {
     anchor()!.focus();
     await pass(2);
     expect(document.activeElement).toBe(button('New code'));
+  });
+
+  it('reveals the QR code where the link stands in its place, keeps it for the next code and takes focus to it', async () => {
+    const client = pendingLogin({ [poll(signIn)]: (_body, attempt) => (attempt === 1 ? reject('Authentication.ApprovalExpired') : waiting()) });
+    await login(client, {}, { qr: () => image });
+    const root = () => document.querySelector('.kit-approval')!;
+    expect(root().classList.contains('kit-approval--shown')).toBe(false);
+    await fireEvent.click(screen.getByText('Show the QR code'));
+    await pass(0);
+    expect(root().classList.contains('kit-approval--shown')).toBe(true);
+    expect(document.activeElement).toBe(picture());
+    expect(screen.queryByText('Show the QR code')).toBeNull();
+    expect(anchor(), 'the link stays').not.toBeNull();
+    await pass(2);
+    expect(document.activeElement, 'the code went').toBe(button('New code'));
+    await fireEvent.click(button('New code'));
+    await pass(0);
+    expect(root().classList.contains('kit-approval--shown')).toBe(true);
+  });
+
+  it('shows the link when the renderer never answers, and has no code to reveal', async () => {
+    await login(pendingLogin({ [poll(signIn)]: () => waiting() }), {}, { qr: () => new Promise<string>(() => {}) });
+    expect(document.querySelector('.kit-approval--scan')).not.toBeNull();
+    await pass(3);
+    expect(document.querySelector('.kit-approval--scan')).toBeNull();
+    expect(anchor()?.href).toBe(link('A'));
+    expect(screen.queryByText('Show the QR code')).toBeNull();
   });
 
   it('without a renderer, or with one that fails or answers no image, shows the link alone', async () => {
@@ -236,6 +278,28 @@ describe('StepUpDialog: approval in the app', () => {
     await pass(6);
     await expect(answer).resolves.toBe(true);
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('keeps the reason a provider verification was refused while it asks for its first code, until "New code"', async () => {
+    sessionStorage.setItem('kit.reauthentication', JSON.stringify({ provider: 'google', session: 's1', expiresAt: Date.now() + 60_000 }));
+    const client = fakeClient({ '/reauthentication/external/complete': () => reject('Authentication.ReauthenticationRejected', 400), [stepUp]: code(), [poll(stepUp)]: () => waiting() }, holder());
+    render(StepUpHost, { props: { config: { client }, dialog: { reauthenticationProviders: ['google'] } } });
+    await pass(1);
+    expect(number()).toBe('42');
+    expect(alertText()).toContain('The provider did not confirm it was you.');
+    await fireEvent.click(button('New code'));
+    await pass(0);
+    expect(alertText()).toBe('');
+  });
+
+  it('waits before the first code when the person moved to it in the dialog', async () => {
+    const client = fakeClient({ [stepUp]: code(), [poll(stepUp)]: () => waiting() }, holder({ reauthentication: { password: true, providers: [] } }));
+    await open(client);
+    await fireEvent.click(screen.getByRole('radio', { name: 'App on your phone' }));
+    await pass(0.3);
+    expect(client.count(stepUp)).toBe(0);
+    await pass(0.1);
+    expect(client.count(stepUp)).toBe(1);
   });
 
   it('is begun for the account change the request names, also for a person whose only factor is the app', async () => {
