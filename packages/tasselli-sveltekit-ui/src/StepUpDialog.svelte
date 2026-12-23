@@ -360,6 +360,11 @@
     action = undefined;
     change = undefined;
     nowhere = undefined;
+    // The body stays in the page while the dialog is closed: without a method an approval stops, and the next opening does
+    // not begin one before it read the state.
+    methods = [];
+    method = '';
+    phase = 'loading';
     password = '';
     visible = false;
     code = '';

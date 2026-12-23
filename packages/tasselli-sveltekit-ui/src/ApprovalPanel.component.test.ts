@@ -275,6 +275,25 @@ describe('StepUpDialog: approval in the app', () => {
     expect(client.count(poll(stepUp))).toBe(1);
   });
 
+  it('stops polling once closed, and each opening asks for one code, begun for its own request', async () => {
+    const client = fakeClient({ [stepUp]: code(), [poll(stepUp)]: () => waiting() }, holder());
+    const { component } = render(StepUpHost, { props: { config: { client } } });
+    const run = (request: unknown) => (component as unknown as { run: (request: unknown) => Promise<boolean> }).run(request);
+    const bodies = () => client.calls.filter((call) => call.path === stepUp).map((call) => call.body);
+    const expected: unknown[] = [];
+    for (const [request, body] of [[{}, {}], [{ purpose: 'accountChange' }, { purpose: 'accountChange' }], [{ methods: ['deviceKeyApproval'], originalRequestId: 'r'.repeat(24) }, { originalRequestId: 'r'.repeat(24) }], [{}, {}]]) {
+      const answer = run(request);
+      await pass(2);
+      expected.push(body);
+      expect(bodies()).toEqual(expected);
+      await fireEvent.click(button('Cancel'));
+      await expect(answer).resolves.toBe(false);
+      const polls = client.count(poll(stepUp));
+      await pass(60);
+      expect(client.count(poll(stepUp))).toBe(polls);
+    }
+  });
+
   it('after a refusal keeps the dialog open for a new code', async () => {
     const client = fakeClient({ [stepUp]: (_body, attempt) => code(attempt === 1 ? 'A' : 'B', attempt === 1 ? '42' : '77'), [poll(stepUp)]: () => reject('Authentication.ApprovalRefused') }, holder());
     const { modal } = await open(client);
