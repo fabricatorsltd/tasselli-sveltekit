@@ -24,7 +24,7 @@ import type { RequestHandler } from '@sveltejs/kit';
 import { afterEach, assert, describe, test } from 'vitest';
 import type { CeremonyClient } from './ceremony.js';
 import { createPasskey, getPasskey } from './passkeys.js';
-import { beginTotp, completeTotp, verifyWithPassword, verifyWithPasskey } from './stepup.js';
+import { approvalOperations, beginApproval, beginTotp, completeTotp, verifyWithPassword, verifyWithPasskey } from './stepup.js';
 
 const config = defineBffConfig(
   () => ({
@@ -152,6 +152,44 @@ describe('step-up', () => {
     const sent = bodies['POST /auth/identity/step-up/passkey/complete']![0];
     assert.deepEqual(sent.credential, { id: 'cred', type: 'public-key', response: { clientDataJSON: 'x' }, clientExtensionResults: {} });
     assert.equal(sent.challengeId, 'ch-1', 'the BFF adds the challenge it holds');
+  });
+});
+
+describe('approval in the app', () => {
+  const approvalId = 'A'.repeat(43);
+  const begun = () => tasselliSuccessResponse({ approvalId, link: `https://phone.example/approve#${approvalId}`, number: '42', expiresAt: new Date(Date.now() + 120_000).toISOString(), retryAfterSeconds: 2 });
+  const answers = (last: () => Response) => {
+    let polls = 0;
+    return () => (++polls === 1 ? tasselliSuccessResponse({ status: 'opened', retryAfterSeconds: 2 }, { status: 202 }) : last());
+  };
+
+  test('a sign-in reads the code and each poll, and ends signed in', async () => {
+    const path = '/auth/identity/login/browser/second-factor/device-key-approval';
+    const { client, bodies } = browser({
+      'POST /auth/identity/login/browser/password': tasselliSuccessResponse(tasselliLoginSecondFactor({ continuation: 'cont-1', methods: ['deviceKeyApproval'] })),
+      [`POST ${path}`]: begun,
+      [`POST ${path}/complete`]: answers(() => grant(tasselliLoginSignedIn({ csrfToken: 'csrf-2' }))),
+    });
+    assert.deepEqual((await client.operation('/login/password', { login: 'ada', password: 'pw' })).state, { ...(await client.state()) });
+    const code = await beginApproval(client, approvalOperations.signIn);
+    assert.deepEqual([code.approvalId, code.number, code.link.endsWith(`#${approvalId}`)], [approvalId, '42', true]);
+    const poll = () => client.operation(`${approvalOperations.signIn}/complete`, { approvalId });
+    assert.deepEqual(await poll(), { state: null, value: { status: 'opened', retryAfterSeconds: 2 } });
+    assert.strictEqual((await poll()).state?.status, 'authenticated');
+    const sent = bodies[`POST ${path}/complete`]!;
+    assert.strictEqual(sent[0].requestId, sent[1].requestId);
+  });
+
+  test('a step-up ends with a proof the browser never sees', async () => {
+    const path = '/auth/identity/step-up/device-key-approval';
+    const { client, seen, bodies } = browser({ ...signIn, [`POST ${path}`]: begun, [`POST ${path}/complete`]: answers(() => tasselliSuccessResponse({ proof: 'proof-secret-3', assurance: 'multiFactor', expiresAt: in5() })) });
+    await client.operation('/login/password', { login: 'ada', password: 'pw' });
+    await beginApproval(client, approvalOperations.stepUp, { purpose: 'accountChange' });
+    assert.deepEqual(bodies[`POST ${path}`], [{ purpose: 'accountChange' }]);
+    const poll = () => client.operation<{ status?: string }>(`${approvalOperations.stepUp}/complete`, { approvalId });
+    assert.strictEqual((await poll()).value?.status, 'opened');
+    assert.isUndefined((await poll()).value?.status, 'no waiting status: approved');
+    assert.notInclude(seen.join('\n'), 'proof-secret-3');
   });
 });
 

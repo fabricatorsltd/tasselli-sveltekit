@@ -196,6 +196,11 @@ describe('action confirmation helpers', () => {
     expect(stepUpFor(held, { operation: '/projects/delete/resume', key: 'row-1' }).resume).toEqual({ kind: 'action', operation: '/projects/delete/resume', originalRequestId: held.originalRequestId, key: 'row-1' });
   });
 
+  it('names the write of the challenge when an approval in the app can confirm it', () => {
+    const challenge = { ...held, methods: ['deviceKeyApproval', 'totp'] as const };
+    expect(stepUpFor(challenge, undefined)).toEqual({ methods: ['deviceKeyApproval', 'totp'], originalRequestId: held.originalRequestId });
+  });
+
   it('has a notice for every reason after the first, in the catalog', () => {
     expect(Object.keys(challengeNoticeKeys).sort()).toEqual(['changed', 'expired', 'stale']);
     for (const key of Object.values(challengeNoticeKeys)) expect(kitMessages[key]).toBeTruthy();

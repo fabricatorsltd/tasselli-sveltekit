@@ -187,7 +187,7 @@ export interface StepUpDialogApi {
    * `purpose: 'accountChange'` (Tasselli 0.36) begins the step-up with that purpose and offers the methods that reach its
    * `accountChange.level`.
    */
-  run(request?: Pick<StepUpRequest, 'factor' | 'resume' | 'methods' | 'purpose' | 'accountChange'>): Promise<boolean>;
+  run(request?: Pick<StepUpRequest, 'factor' | 'resume' | 'methods' | 'originalRequestId' | 'purpose' | 'accountChange'>): Promise<boolean>;
   show(): void;
   close(): void;
 }

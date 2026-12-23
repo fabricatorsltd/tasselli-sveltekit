@@ -1,9 +1,11 @@
 // The step-up ceremonies against the BFF operations of `/ceremonies`. The proof they produce is held by the BFF; the
 // browser only learns that the verification succeeded. Plain TypeScript, so a product can run them without the dialog.
-import type { CeremonyAuthState, CeremonyClient } from './ceremony.js';
+import type { CeremonyAuthState, CeremonyClient, CeremonyIdentity } from './ceremony.js';
 import { getPasskey } from './passkeys.js';
 
-export type StepUpMethod = 'password' | 'passkey' | 'totp';
+export { approvalOperations, beginApproval, watchApproval, type ApprovalCode, type ApprovalEnd, type ApprovalEvents, type ApprovalPurpose } from './approval.js';
+
+export type StepUpMethod = 'password' | 'passkey' | 'totp' | 'deviceKeyApproval';
 
 export interface StepUpOptions {
   /** Whether this browser can run a passkey ceremony (`supportsPasskeys()`). Without it a passkey is not offered. */
@@ -12,7 +14,8 @@ export interface StepUpOptions {
 
 /**
  * The verifications the person can run now, from the authentication state: a password when the state lists password
- * reauthentication, an authenticator code or a passkey when step-up allows it and the person has enrolled one. A
+ * reauthentication, an authenticator code or a passkey when step-up allows it and the person has enrolled one, and an
+ * approval in the app when step-up lists it (Tasselli 0.39 lists it only for a person whose app holds a device key). A
  * recovery code is not offered: the Kit's BFF has no step-up route for it. A provider is `stepUpProviders`.
  */
 export function stepUpMethods(state: CeremonyAuthState | undefined, { passkeys }: StepUpOptions): StepUpMethod[] {
@@ -22,6 +25,7 @@ export function stepUpMethods(state: CeremonyAuthState | undefined, { passkeys }
   if (reauthentication.password) methods.push('password');
   if (passkeys && stepUp.methods.includes('passkey') && factors.passkeys > 0) methods.push('passkey');
   if (stepUp.methods.includes('totp') && factors.totp) methods.push('totp');
+  if (stepUp.methods.includes('deviceKeyApproval')) methods.push('deviceKeyApproval');
   return methods;
 }
 
@@ -111,6 +115,9 @@ export function accountChangeOf(error: unknown): AccountChangeNeed | undefined {
   return { ...(level ? { level } : {}), ...(level && methods ? { methods } : {}) };
 }
 
+/** Whether the person has a second factor this browser can use: an authenticator, a passkey or, with approvals, the app that holds a device key. */
+export const holdsSecondFactor = ({ factors, stepUp }: CeremonyIdentity): boolean => factors.totp || factors.passkeys > 0 || stepUp.methods.includes('deviceKeyApproval');
+
 /**
  * The step-up a product's own screen asks before an account change (a password change, a forced one included): a
  * request for `ui.stepUp` with `purpose: 'accountChange'`, when the state says the host is in `FreshFactor` mode and the
@@ -119,8 +126,7 @@ export function accountChangeOf(error: unknown): AccountChangeNeed | undefined {
  */
 export function accountChangeRequest(state: CeremonyAuthState | undefined, level = 'multiFactor'): { error: undefined; purpose: StepUpPurpose; accountChange: AccountChangeNeed } | undefined {
   if (state?.status !== 'authenticated' || !state.identity.accountChange) return undefined;
-  const { factors } = state.identity;
-  if (!factors.totp && factors.passkeys === 0) return undefined;
+  if (!holdsSecondFactor(state.identity)) return undefined;
   return { error: undefined, purpose: 'accountChange', accountChange: { level } };
 }
 

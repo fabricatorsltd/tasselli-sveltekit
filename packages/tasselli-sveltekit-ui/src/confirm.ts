@@ -242,10 +242,10 @@ export async function sendConfirmable(send: () => unknown | Promise<unknown>): P
   }
 }
 
-/** The step-up request of a challenge: limited to the methods that meet its assurance, with what a provider return resumes. */
-export function stepUpFor(challenge: ActionChallenge, resume: { operation: string; key?: string | undefined } | undefined): { methods?: ActionChallenge['methods']; resume?: Readonly<Record<string, string>> } {
+/** The step-up request of a challenge: limited to the methods that meet its assurance, with the write an approval is begun for and what a provider return resumes. */
+export function stepUpFor(challenge: ActionChallenge, resume: { operation: string; key?: string | undefined } | undefined): { methods?: ActionChallenge['methods']; originalRequestId?: string; resume?: Readonly<Record<string, string>> } {
   return {
-    ...(challenge.assurance && challenge.methods.length ? { methods: challenge.methods } : {}),
+    ...(challenge.assurance && challenge.methods.length ? { methods: challenge.methods, ...(challenge.methods.includes('deviceKeyApproval') ? { originalRequestId: challenge.originalRequestId } : {}) } : {}),
     ...(resume ? { resume: { kind: 'action', operation: resume.operation, originalRequestId: challenge.originalRequestId, ...(resume.key === undefined ? {} : { key: resume.key }) } } : {}),
   };
 }

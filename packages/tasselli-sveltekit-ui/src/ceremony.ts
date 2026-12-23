@@ -129,7 +129,7 @@ export interface ActionChallenge {
   count: number;
   phrase: { text: string; caseSensitive: boolean } | null;
   assurance: { level: string; maximumAgeSeconds: number } | null;
-  methods: readonly ('primary' | 'totp' | 'passkey')[];
+  methods: readonly ('primary' | 'totp' | 'passkey' | 'deviceKeyApproval')[];
   attemptsLeft: number;
   expiresAt: string;
 }

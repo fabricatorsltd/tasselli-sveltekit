@@ -6,7 +6,8 @@
   import { isStepUpRequired, runAction } from './confirm.js';
   import { isolate } from './isolate.js';
   import { createPasskey, createPasskeyEnrollment, isPasskeyFailure, passkeyFailureKey, supportsPasskeys } from './passkeys.js';
-  import { accountChangeRequest, completeProviderVerification, hasProviderReturn, holdsFreshProof, stepUpProviders, takeProviderReturn, type ProviderReturn } from './stepup.js';
+  import { drawnQr } from './qr.js';
+  import { accountChangeRequest, completeProviderVerification, hasProviderReturn, holdsFreshProof, holdsSecondFactor, stepUpProviders, takeProviderReturn, type ProviderReturn } from './stepup.js';
   import Button from './Button.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import CopyValue from './CopyValue.svelte';
@@ -72,7 +73,7 @@
   const hasTotp = $derived(identity?.factors.totp === true);
   const canAddTotp = $derived(allowed.includes('totp') && !hasTotp);
   const canAddPasskey = $derived(allowed.includes('passkey') && passkeysOk);
-  const hasSecondFactor = $derived(identity ? identity.factors.totp || identity.factors.passkeys > 0 : false);
+  const hasSecondFactor = $derived(identity ? holdsSecondFactor(identity) : false);
   // Tasselli 0.36 in FreshFactor mode (RFC 0010): each password or factor change needs a step-up begun for it.
   const change = $derived(identity?.accountChange);
   const errorText = $derived(failure ? (isPasskeyFailure(failure.error) ? ui.t(passkeyFailureKey(failure.error)) : ceremonyErrorMessage(ui, failure.error)) : '');
@@ -347,16 +348,8 @@
       value: { value },
     } = await guarded(() => api!.operation<{ sharedSecret?: string; provisioningUri?: string; expiresAt?: string }>('/factors/totp/enrollment', { name: label }), true);
     if (typeof value?.sharedSecret !== 'string' || typeof value.provisioningUri !== 'string') throw new TypeError('The enrollment answer has no secret.');
-    let image: string | undefined;
-    if (render) {
-      try {
-        const drawn = await render(value.provisioningUri);
-        // An image source and nothing else: a data URL of an image type.
-        if (/^data:image\/(?:png|gif|jpeg|webp|svg\+xml)[;,]/.test(drawn)) image = drawn;
-      } catch {
-        // The secret and the address below are enough.
-      }
-    }
+    // Without an image the secret and the address below are enough.
+    const image = await drawnQr(render, value.provisioningUri);
     const expiresAt = value.expiresAt ? Date.parse(value.expiresAt) : Number.NaN;
     enrolment = { kind: 'totp', phase: 'code', secret: value.sharedSecret, address: value.provisioningUri, image, expiresAt: Number.isNaN(expiresAt) ? undefined : expiresAt };
   }

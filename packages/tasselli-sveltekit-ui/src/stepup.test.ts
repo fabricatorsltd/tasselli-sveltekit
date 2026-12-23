@@ -27,6 +27,14 @@ test('recovery codes and providers are not step-up methods, and nothing is offer
   assert.deepEqual(stepUpMethods(undefined, { passkeys: true }), []);
 });
 
+test('an approval in the app is offered when step-up lists it, which the host does only for a person who holds a device key', () => {
+  const methods = ['deviceKeyApproval', 'totp', 'passkey'];
+  const factors = { password: true, totp: true, passkeys: 0, recoveryCodes: true };
+  assert.deepEqual(stepUpMethods(authenticated({ stepUp: { assurance: 'multiFactor', methods }, factors }), { passkeys: true }), ['password', 'totp', 'deviceKeyApproval']);
+  assert.deepEqual(stepUpMethods(authenticated({ stepUp: { assurance: 'multiFactor', methods } }), { passkeys: true }), ['password', 'deviceKeyApproval']);
+  assert.deepEqual(stepUpMethods(authenticated({ stepUp: { assurance: 'multiFactor', methods: ['deviceKey'] } }), { passkeys: true }), ['password'], 'a native client\'s method');
+});
+
 test('the operations send the BFF paths and bodies', async () => {
   const ok = { state: null };
   const fake = fakeClient({ '/reauthentication/password': ok, '/step-up/totp': ok, '/step-up/totp/complete': ok });
@@ -97,6 +105,7 @@ test('an account change request is asked only in FreshFactor mode of a person wi
   assert.deepEqual(accountChangeRequest(authenticated({ accountChange, factors }), 'phishingResistant')?.accountChange, { level: 'phishingResistant' });
   assert.isUndefined(accountChangeRequest(authenticated({ factors })), 'Session mode');
   assert.isUndefined(accountChangeRequest(authenticated({ accountChange })), 'no factor');
+  assert.deepEqual(accountChangeRequest(authenticated({ accountChange, stepUp: { assurance: 'multiFactor', methods: ['deviceKeyApproval'] } }))?.accountChange, { level: 'multiFactor' }, 'the app is a factor');
   assert.isUndefined(accountChangeRequest(anonymous()));
 });
 

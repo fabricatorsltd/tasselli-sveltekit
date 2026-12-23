@@ -5,7 +5,8 @@
   import { ceremonyErrorMessage, isExpiredFlow, reauthenticationRefusal, traceOf, type CeremonyAuthState } from './ceremony.js';
   import { isPasskeyFailure, passkeyFailureKey, supportsPasskeys } from './passkeys.js';
   import { tabbables } from './focus.js';
-  import { accountChangeOf, beginProviderVerification, beginTotp, completeProviderVerification, completeTotp, currentReturnPath, hasProviderReturn, holdsFreshProof, providerVerificationPath, stepUpMethods, stepUpProviders, takeProviderReturn, verifyWithPasskey, verifyWithPassword, type AccountChangeNeed } from './stepup.js';
+  import { accountChangeOf, beginProviderVerification, beginTotp, completeProviderVerification, completeTotp, currentReturnPath, hasProviderReturn, holdsFreshProof, holdsSecondFactor, providerVerificationPath, stepUpMethods, stepUpProviders, takeProviderReturn, verifyWithPasskey, verifyWithPassword, type AccountChangeNeed } from './stepup.js';
+  import ApprovalPanel from './ApprovalPanel.svelte';
   import Button from './Button.svelte';
   import Choice from './Choice.svelte';
   import Dialog from './Dialog.svelte';
@@ -14,8 +15,8 @@
   import type { StepUpRequest } from './context.js';
   import type { StepUpDialogProps } from './props.js';
 
-  // The verification a write asks for: a password, a passkey or an authenticator code, as the authentication state
-  // allows, or a provider the product serves (Tasselli 0.33), which takes the browser away and back. The BFF holds the
+  // The verification a write asks for: a password, a passkey, an authenticator code or an approval in the app, as the
+  // authentication state allows, or a provider the product serves (Tasselli 0.33), which takes the browser away and back. The BFF holds the
   // proof; this dialog only learns that the verification worked. Mounted inside a `UiProvider` it registers as the
   // provider's step-up handler, so a ConfirmDialog refused for a step-up opens it.
   let {
@@ -39,7 +40,7 @@
   const api = $derived(client ?? ui.client);
 
   let phase = $state<'loading' | 'choose'>('loading');
-  // `password`, `passkey`, `totp`, or `provider:<id>` for a provider verification.
+  // `password`, `passkey`, `totp`, `deviceKeyApproval`, or `provider:<id>` for a provider verification.
   let methods = $state<string[]>([]);
   let method = $state('');
   // The request being answered asks for the first factor: only the password and the providers are offered.
@@ -49,6 +50,8 @@
   let session: string | undefined;
   // The methods the request accepts (an action confirmation names those that meet its assurance); none: all.
   let limit: StepUpRequest['methods'];
+  // The confirmable write an approval is begun for: the app shows it, and the host takes the approval for nothing else.
+  let action = $state<string | undefined>();
   // An account change (Tasselli 0.36): the step-up begins with that purpose, at the level and with the methods the
   // request or its refusal names. `nowhere` says why no method is left for it: the factor is a device key in an app
   // (`elsewhere`), a passkey is needed and this browser cannot run one (`passkey`), or no other reason is known.
@@ -74,11 +77,13 @@
   let waiting: ((value: boolean) => void) | undefined;
   let queue: Promise<unknown> = Promise.resolve();
   let generation = 0;
+  // The generation of the dialog's current opening, for an approval that arrives late.
+  let opening = $state(0);
   let destroyed = false;
 
   const errorText = $derived(failure ? (isPasskeyFailure(failure.error) ? ui.t(passkeyFailureKey(failure.error)) : ceremonyErrorMessage(ui, failure.error)) : '');
   const statusText = $derived(phase === 'loading' ? ui.t('kit.stepup.loading') : pending || leaving ? ui.t('kit.confirm.working') : '');
-  const labels = $derived<Record<string, string>>({ password: ui.t('kit.auth.method_password'), passkey: ui.t('kit.auth.method_passkey'), totp: ui.t('kit.auth.method_totp') });
+  const labels = $derived<Record<string, string>>({ password: ui.t('kit.auth.method_password'), passkey: ui.t('kit.auth.method_passkey'), totp: ui.t('kit.auth.method_totp'), deviceKeyApproval: ui.t('kit.auth.method_approval') });
   const labelOf = (value: string) => (value.startsWith('provider:') ? ui.t('kit.stepup.method_provider', { provider: providerLabel(value.slice(9)) }) : (labels[value] ?? value));
   const pickedProvider = $derived(method.startsWith('provider:') ? method.slice(9) : undefined);
 
@@ -90,13 +95,13 @@
   }
 
   /** Opens the dialog and answers whether the person verified. Requests take turns: each proof is used once. */
-  export function run(request: Pick<StepUpRequest, 'factor' | 'resume' | 'methods' | 'purpose' | 'accountChange'> = {}): Promise<boolean> {
+  export function run(request: Pick<StepUpRequest, 'factor' | 'resume' | 'methods' | 'originalRequestId' | 'purpose' | 'accountChange'> = {}): Promise<boolean> {
     return ask(request).then((answer) => answer === true);
   }
 
   // The handler behind `run`. A primary request with `resume` (an asker that can go on without a proof) that no method
   // here can serve answers undefined without opening, so the asker goes on as it would without a dialog.
-  function ask(request: Pick<StepUpRequest, 'factor' | 'resume' | 'methods' | 'purpose' | 'accountChange'> & { error?: unknown }): Promise<boolean | undefined> {
+  function ask(request: Pick<StepUpRequest, 'factor' | 'resume' | 'methods' | 'originalRequestId' | 'purpose' | 'accountChange'> & { error?: unknown }): Promise<boolean | undefined> {
     const next = queue.then(async () => {
       // A dialog that is gone cannot verify anyone: the requests still in line answer false at once.
       if (destroyed) return false;
@@ -113,6 +118,7 @@
         primary = request.factor === 'primary';
         resume = request.resume;
         limit = request.methods?.length ? request.methods : undefined;
+        action = request.originalRequestId;
         change = need;
         open = true;
       });
@@ -207,6 +213,7 @@
 
   async function begin() {
     const mine = ++generation;
+    opening = mine;
     totpStart = undefined;
     verified = false;
     failure = undefined;
@@ -226,13 +233,13 @@
       session = state.status === 'authenticated' ? state.identity.session.id : undefined;
       const providers = stepUpProviders(state, reauthenticationProviders).map((provider) => `provider:${provider}`);
       // Both kinds of the first factor are `primary` to a request that names its methods.
-      const allowed = (value: string) => !limit || limit.includes(value === 'password' || value.startsWith('provider:') ? 'primary' : (value as 'totp' | 'passkey'));
+      const allowed = (value: string) => !limit || limit.includes(value === 'password' || value.startsWith('provider:') ? 'primary' : (value as 'totp' | 'passkey' | 'deviceKeyApproval'));
       methods = [...stepUpMethods(state, { passkeys: supportsPasskeys() }).filter((value) => !primary || value === 'password'), ...providers].filter(allowed);
       if (change) {
         // Only a subject without a factor proves an account change with the first factor; a passkey alone reaches
         // phishingResistant; the host's own list, when it gave one, narrows the factors further.
         // Without a level from the host: the first factor for a person without a factor, else a second one.
-        const level = change.level ?? (state.status === 'authenticated' && (state.identity.factors.totp || state.identity.factors.passkeys > 0) ? 'multiFactor' : 'primary');
+        const level = change.level ?? (state.status === 'authenticated' && holdsSecondFactor(state.identity) ? 'multiFactor' : 'primary');
         const named: readonly string[] | undefined = change.methods;
         methods = methods.filter((value) => (value === 'password' || value.startsWith('provider:') ? level === 'primary' : (level !== 'phishingResistant' || value === 'passkey') && (!named || named.includes(value))));
         // The host names no method for a passkey whose only passkeys are not user-verified, or a policy without TOTP and
@@ -280,9 +287,16 @@
     onVerified?.();
   }
 
+  // The approval runs by itself: nothing to submit, and the dialog can be closed while it waits. One that arrives after
+  // the person picked another method still counts; one after the dialog closed does not.
+  const approval = $derived(change ? { purpose: 'accountChange' as const } : action === undefined ? {} : { originalRequestId: action });
+  const approvedIn = (mine: number) => () => {
+    if (open && mine === generation) finish();
+  };
+
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (pending || leaving || phase === 'loading' || !api || !method) return;
+    if (method === 'deviceKeyApproval' || pending || leaving || phase === 'loading' || !api || !method) return;
     // An empty field is the person's to fill in: say so beside it, send nothing.
     if ((method === 'totp' && code.trim() === '') || (method === 'password' && password === '')) {
       missing = true;
@@ -343,6 +357,7 @@
     primary = false;
     resume = undefined;
     limit = undefined;
+    action = undefined;
     change = undefined;
     nowhere = undefined;
     password = '';
@@ -378,6 +393,8 @@
           {:else if method === 'totp'}
             <p class="kit-stepup__hint">{ui.t('kit.stepup.totp_hint')}</p>
             <Field label={ui.t('kit.auth.code_totp')} name="{id}-code" bind:value={code} autocomplete="one-time-code" inputmode="numeric" maxlength={16} error={missing ? ui.t('kit.error.required') : undefined} oninput={() => (missing = false)} data-kit-initial />
+          {:else if method === 'deviceKeyApproval' && api}
+            <ApprovalPanel client={api} operation="stepUp" purpose={approval} locked={pending} onstart={() => (failure = undefined)} onapproved={approvedIn(opening)} onfailed={(error) => (failure = { error })} />
           {:else if pickedProvider !== undefined}
             <p class="kit-stepup__hint">{ui.t('kit.stepup.provider_hint', { provider: providerLabel(pickedProvider) })}</p>
           {/if}
@@ -388,7 +405,7 @@
   </div>
   {#snippet footer()}
     <Button aria-disabled={pending || leaving} onclick={() => !pending && !leaving && (open = false)}>{ui.t('kit.confirm.cancel')}</Button>
-    <Button type="submit" form="{id}-form" tone="primary" aria-disabled={pending || leaving || phase === 'loading' || methods.length === 0}>{pickedProvider !== undefined ? ui.t('kit.auth.provider_button', { provider: providerLabel(pickedProvider) }) : ui.t('kit.auth.verify')}</Button>
+    {#if method !== 'deviceKeyApproval'}<Button type="submit" form="{id}-form" tone="primary" aria-disabled={pending || leaving || phase === 'loading' || methods.length === 0}>{pickedProvider !== undefined ? ui.t('kit.auth.provider_button', { provider: providerLabel(pickedProvider) }) : ui.t('kit.auth.verify')}</Button>{/if}
   {/snippet}
 </Dialog>
 

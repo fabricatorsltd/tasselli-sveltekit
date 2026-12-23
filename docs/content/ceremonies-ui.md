@@ -41,6 +41,7 @@ The verification a write asks for. It reads the authentication state and offers 
 | Password | `reauthentication.password` is true | `/reauthentication/password` |
 | Passkey | `stepUp.methods` has `passkey`, the person has a passkey, and the browser supports WebAuthn | `/step-up/passkey`, `/step-up/passkey/complete` |
 | Authenticator code | `stepUp.methods` has `totp` and the person has an authenticator | `/step-up/totp` as soon as the method is on screen (the dialog opens on it or the person picks it), so the code field shows with its instruction; the first Verify sends `/step-up/totp/complete`. A challenge that expired is begun again by the next Verify. |
+| App on your phone (Tasselli 0.39) | `stepUp.methods` has `deviceKeyApproval` | `/step-up/device-key-approval` as soon as the method is on screen, then `/step-up/device-key-approval/complete` until the person approved; see [approval in the app](#approval-in-the-app) |
 | Provider (Tasselli 0.33, 0.4.2) | the provider is in `reauthenticationProviders` and in `reauthentication.providers` | `/reauthentication/external/<id>/begin`, the provider, `/reauthentication/external/complete` |
 
 A recovery code is not offered: the Kit's BFF has no step-up route for it. Nor is a method this table does not list, such as Tasselli 0.35's `deviceKey`, which a host names only for a native client. A provider is offered only when the product
@@ -79,8 +80,8 @@ Methods: `run(request?)` opens the dialog and answers `true` after a verificatio
 `SecurityPanel` with `primaryProof` sends one) offers only the password, described by `kit.stepup.primary_description`
 instead of the `description`, and the providers, a provider proof being of the first factor too (with a provider
 offered the description is `kit.stepup.primary_provider_description`); the next request offers every method again
-(0.4.0). A request with `methods` (Kit 0.5; a `ConfirmDialog` with `confirmable` sends the methods that meet the host's assurance for this account: `primary` for the password and the providers, `totp`, `passkey`) offers only those, and opens even when the BFF holds a proof, since the host judges the proof against the assurance it asks for. The plain-TypeScript parts are `stepUpMethods(state, { passkeys })`, `verifyWithPassword`,
-`beginTotp`, `completeTotp` and `verifyWithPasskey` from `/stepup`, for a product that builds its own screen, and for
+(0.4.0). A request with `methods` (Kit 0.5; a `ConfirmDialog` with `confirmable` sends the methods that meet the host's assurance for this account: `primary` for the password and the providers, `totp`, `passkey`, `deviceKeyApproval`) offers only those, and opens even when the BFF holds a proof, since the host judges the proof against the assurance it asks for. The plain-TypeScript parts are `stepUpMethods(state, { passkeys })`, `verifyWithPassword`,
+`beginTotp`, `completeTotp`, `verifyWithPasskey`, `beginApproval` and `watchApproval` from `/stepup`, for a product that builds its own screen, and for
 a provider `stepUpProviders(state, offered)`, `providerVerificationPath(id)`, `beginProviderVerification(client, id,
 { session, path?, resume? })`, `hasProviderReturn(kind)`, `takeProviderReturn(session, kind)` and
 `completeProviderVerification(client)` (0.4.2).
@@ -154,7 +155,7 @@ The screens (`mode`, bindable) and what each calls:
 | Screen | Operations | Notes |
 | --- | --- | --- |
 | `login` | `/login/password`; `/login/passkey` then `/login/passkey/complete`; a provider's begin operation | The passkey button shows only where WebAuthn works, the provider rows when `providers` is given. Passkey login is usernameless, unless `passkeyByLogin` and a login typed select `/login/passkey/identifier`. |
-| second step (from the state) | `/login/second-factor/totp`, `/recovery`; `/login/second-factor/passkey` then `/complete`; `/cancel` | Shown whenever the state says `second-factor-required`, in any `mode`. Offers the methods the state lists and the browser can run. |
+| second step (from the state) | `/login/second-factor/totp`, `/recovery`; `/login/second-factor/passkey` then `/complete`; `/login/second-factor/device-key-approval` then `/complete` until the person approved ([approval in the app](#approval-in-the-app)); `/cancel` | Shown whenever the state says `second-factor-required`, in any `mode`. Offers the methods the state lists and the browser can run. |
 | `email-link` | `/login/email-link` | The answer never says whether an account matched. |
 | `email-link-complete` | `/login/email-link/complete` | `token` is the code of the link, which the product reads from its URL (a fragment keeps it out of server logs) and binds. |
 | `reset-request` | `/password-reset/request` | Takes the same username or email as the login. |
@@ -231,6 +232,56 @@ Behavior worth knowing:
 - A person who is already signed in sees the status line `kit.auth.signed_in` and no form.
 - Server rendering shows the screen of `initialState` (or the login) without the passkey button or the time, which need
   the browser; nothing differs after hydration except that they appear.
+
+## Approval in the app
+
+A Tasselli 0.39 host with `AddTasselliDeviceKeyApprovals` (RFC 0011) lets a person confirm a browser sign-in or a step-up
+in the app that holds their device key. The screens offer it when the state lists `deviceKeyApproval`: in `AuthFlow` after
+the authenticator and the passkey and before a recovery code, in `StepUpDialog` after the passkey and the authenticator. A
+host that does not enable it never lists it, and nothing changes.
+
+The screen asks for a code as soon as the method is on it, and shows:
+
+- the QR code of the link, drawn by the product's `qr` renderer (the one of the [SecurityPanel](#securitypanel)). Without
+  a renderer, or when it fails, the link stands in its place;
+- the number to enter in the app, in large type;
+- the status, "Waiting for your phone", then "Continue on your phone" once the app opened the code;
+- the time left, counted from the seconds the BFF sent, so a wrong clock on the device does not matter;
+- "New code", which ends the code on screen and asks for another. Nothing asks for one by itself: each code is one of the
+  5 attempts of a sign-in.
+
+In a window under 40rem, and on a touch screen of any width, an "Open in the app" link takes the place of the QR code: the
+app is on this device. It opens in a tab of its own, so the page goes on waiting. iOS opens a link in the app only when it
+leaves the current site: give the host's `Link` a domain or subdomain other than the page's.
+
+| The code ended because | Text |
+| --- | --- |
+| the person refused it, or a newer code replaced it (`Authentication.ApprovalRefused`) | `kit.approval.refused` |
+| its time ran out (`Authentication.ApprovalExpired`, or the countdown) | `kit.approval.expired` |
+| it was used or is not known (`Authentication.InvalidProof`, `Bff.ChallengeExpired`) | `kit.approval.spent`, never as a refusal |
+
+The page polls after `retryAfterSeconds`, one request at a time, five times slower (at least every 10 seconds) while it is
+hidden and at once when it shows again. It stops when the code ends, when the person picks another method or cancels, and
+when the component goes. A lost answer, a 5xx or a 429 keeps the code and polls again. The number and each status are
+announced once, in a `status` region that changes only with them; the countdown is outside it. Nothing moves, so reduced
+motion changes nothing. `AuthFlow` does not offer to remember the device with this method: the host takes no
+`rememberFactor` with it.
+
+For an account change the approval is begun with `purpose: 'accountChange'`. For a confirmable write the step-up request
+carries `originalRequestId`, and the approval is begun with it: the host takes an approval for an action only when it was
+begun for that action. A product's own step-up handler passes it on:
+
+```ts
+import { approvalOperations, beginApproval, watchApproval } from '@tasselli/sveltekit-ui/stepup';
+
+const path = approvalOperations.stepUp; // or approvalOperations.signIn, which takes no purpose
+const code = await beginApproval(client, path, request.purpose ? { purpose: request.purpose } : { originalRequestId: request.originalRequestId });
+// Show code.number, and code.link as a QR code or a link. Never log them.
+const stop = watchApproval(client, path, code, { opened, approved, ended, failed });
+```
+
+`ended` gets `refused`, `expired` or `spent`; `failed` any other error; `stop()` ends the polling. An approval that was
+already on its way when `stop` ran is still reported, since the person did approve.
 
 ## EmailConfirmation
 
@@ -507,7 +558,7 @@ nothing is delivered and nothing is retried silently.
 
 A Tasselli 0.36 host with `AccountChange.Mode = FreshFactor` (RFC 0010) writes `identity.accountChange` in the state
 (see [the BFF side](ceremonies.md#fresh-factor-for-account-changes)). While it is there and the person has an
-authenticator or a passkey, the panel calls the step-up handler before each account change, with
+authenticator, a passkey or an app that can approve, the panel calls the step-up handler before each account change, with
 `{ purpose: 'accountChange', accountChange: { level } }`:
 
 - before an enrollment begins, at `multiFactor`;
@@ -516,7 +567,7 @@ authenticator or a passkey, the panel calls the step-up handler before each acco
 - before new recovery codes, at `multiFactor`.
 
 A mounted `StepUpDialog` then begins its step-up with `purpose: 'accountChange'` and offers only the methods that reach
-the level: the authenticator and the passkey at `multiFactor`, the passkey at `phishingResistant`, and the password and
+the level: the authenticator, the passkey and the approval in the app at `multiFactor`, the passkey at `phishingResistant`, and the password and
 the providers at `primary` only. Its description is `kit.stepup.account_change_description`. The panel asks nothing,
 and the dialog answers at once without opening, while the BFF still holds an unused account change proof
 (`stepUpProof.purpose` of the state); a plain proof never serves such a request, and an account change proof never
@@ -593,7 +644,8 @@ says the download started (`kit.copy.downloaded`).
 does; any other answer, or a throw, falls back to the text. The image is an `<img>` with a text alternative, never
 markup the Kit inserts. The address the renderer receives is the `otpauth://` URI, and it carries the shared secret
 (`secret=`): whoever reads it can generate the person's codes. Encode it in the browser with a local library; never
-send it to a remote QR service or put it in an image URL, a log or analytics.
+send it to a remote QR service or put it in an image URL, a log or analytics. The same renderer draws the link of an
+[approval in the app](#approval-in-the-app), which is to be kept from logs too.
 
 **Passkeys and the browser's own press.** A passkey ceremony may be refused by Safari and iOS unless it follows the
 person's own press. When the enrollment began after a step-up dialog (a long gap), the panel stops after the BFF
@@ -767,6 +819,7 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.auth.method_password` | Password | `AuthFlow`, `StepUpDialog`, `SecurityPanel` |
 | `kit.auth.method_passkey` | Passkey | `AuthFlow`, `StepUpDialog`, `SecurityPanel` |
 | `kit.auth.method_totp` | Authenticator app | `AuthFlow`, `StepUpDialog`, `SecurityPanel` |
+| `kit.auth.method_approval` | App on your phone | `AuthFlow`, `StepUpDialog` |
 | `kit.auth.code_totp` | Authenticator code | `AuthFlow`, `StepUpDialog`, `SecurityPanel` |
 | `kit.auth.verify` | Verify | `AuthFlow`, `StepUpDialog`, `SecurityPanel` |
 | `kit.stepup.title` | Verify your identity | `StepUpDialog` |
@@ -784,6 +837,19 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.stepup.passkey_hint` | Use your passkey when the browser asks. | `StepUpDialog` |
 | `kit.stepup.method_provider` | {provider} | `StepUpDialog` (the choice of a provider) |
 | `kit.stepup.provider_hint` | You will continue at {provider} and come back here. | `StepUpDialog` |
+| `kit.approval.scan` | Scan the code with the app on your phone, then enter this number there. | `AuthFlow`, `StepUpDialog` (with the QR code) |
+| `kit.approval.open_hint` | Open the request in the app, then enter this number there. | `AuthFlow`, `StepUpDialog` (with the link) |
+| `kit.approval.number` | Number to enter in the app | `AuthFlow`, `StepUpDialog` |
+| `kit.approval.qr_alt` | QR code to scan with the app on your phone | `AuthFlow`, `StepUpDialog` |
+| `kit.approval.open` | Open in the app | `AuthFlow`, `StepUpDialog` |
+| `kit.approval.starting` | Getting a code | `AuthFlow`, `StepUpDialog` |
+| `kit.approval.waiting` | Waiting for your phone | `AuthFlow`, `StepUpDialog` |
+| `kit.approval.opened` | Continue on your phone | `AuthFlow`, `StepUpDialog` |
+| `kit.approval.expires` | Expires in {time} | `AuthFlow`, `StepUpDialog` |
+| `kit.approval.new_code` | New code | `AuthFlow`, `StepUpDialog` |
+| `kit.approval.refused` | The request was refused. If you still want to continue, get a new code. | `Authentication.ApprovalRefused` |
+| `kit.approval.expired` | This code expired. Get a new one to continue. | `Authentication.ApprovalExpired`, and the end of the countdown |
+| `kit.approval.spent` | This code can no longer be used. Get a new one to continue. | `AuthFlow`, `StepUpDialog` (`Authentication.InvalidProof` or `Bff.ChallengeExpired` while a code waits) |
 | `kit.error.account_not_linked` | No account is linked to this sign-in yet. | `Authentication.AccountNotLinked` |
 | `kit.error.reauthentication_rejected` | The provider did not confirm it was you. Try again. | `Authentication.ReauthenticationRejected` |
 | `kit.auth.method_recovery` | Recovery code | `AuthFlow`, `StepUpDialog`, `SecurityPanel` |

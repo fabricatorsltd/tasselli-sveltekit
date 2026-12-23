@@ -34,10 +34,16 @@ export interface StepUpRequest {
   readonly resume?: Readonly<Record<string, string>>;
   /**
    * The step-up methods the request accepts (Tasselli 0.34 action confirmation names the ones that meet an action's
-   * assurance for this account): `primary` (the password or a provider), `totp` and `passkey`. A `StepUpDialog` offers
-   * only these. Absent or empty: every method the state allows.
+   * assurance for this account): `primary` (the password or a provider), `totp`, `passkey` and `deviceKeyApproval` (Tasselli 0.39).
+   * A `StepUpDialog` offers only these. Absent or empty: every method the state allows.
    */
-  readonly methods?: readonly ('primary' | 'totp' | 'passkey')[];
+  readonly methods?: readonly ('primary' | 'totp' | 'passkey' | 'deviceKeyApproval')[];
+  /**
+   * The confirmable write the step-up is for, by the request id of its challenge; present when `methods` has
+   * `deviceKeyApproval`. An approval begun without it (`{ originalRequestId }`) does not serve the action: Tasselli takes
+   * one only for the action the app showed.
+   */
+  readonly originalRequestId?: string;
   /**
    * `accountChange` (Tasselli 0.36, RFC 0010): the proof is for a password or factor change of a host in `FreshFactor`
    * mode, so the step-up begins with that purpose and only such a change accepts it. A `StepUpDialog` reads it from a
@@ -58,10 +64,11 @@ export interface StepUpRequest {
 export type StepUpHandler = (request: StepUpRequest) => boolean | void | Promise<boolean | void>;
 
 /**
- * Draws a QR code for an address (the provisioning URI of an authenticator app) and answers an image source, a
- * `data:image/...` URL such as `QRCode.toDataURL(uri)` of the `qrcode` package. The Kit ships no encoder: without a
- * renderer the secret and the address are shown as text, which is also what a person who cannot scan needs. The URI
- * carries the shared secret: encode it locally, never with a remote QR service, and never log it.
+ * Draws a QR code for an address (the provisioning URI of an authenticator app, or the link of an approval in the app)
+ * and answers an image source, a `data:image/...` URL such as `QRCode.toDataURL(uri)` of the `qrcode` package. The Kit
+ * ships no encoder: without a renderer the secret and the address of an enrollment are shown as text, which is also what
+ * a person who cannot scan needs, and an approval shows its link alone. The address carries a secret: encode it locally,
+ * never with a remote QR service, and never log it.
  */
 export type QrRenderer = (uri: string) => string | Promise<string>;
 
@@ -83,7 +90,7 @@ export interface UiConfig {
   toaster?: Toaster;
   /** The BFF client the ceremony components (`StepUpDialog`, `AuthFlow`, `SecurityPanel`) use unless given their own. */
   client?: CeremonyClient;
-  /** Draws the QR code of an authenticator enrollment; see `QrRenderer`. */
+  /** Draws the QR code of an authenticator enrollment and of an approval in the app; see `QrRenderer`. */
   qr?: QrRenderer;
   /** Formats the instants the components show (the sessions of `SecurityPanel`); see `InstantFormatter`. */
   formatInstant?: InstantFormatter;
@@ -119,6 +126,8 @@ const codeMessages: Readonly<Record<string, KitMessageKey>> = {
   'Authentication.InvalidCredentials': 'kit.error.invalid_credentials',
   'Authentication.InvalidProof': 'kit.error.invalid_proof',
   'Authentication.AttemptsExceeded': 'kit.error.too_many_attempts',
+  'Authentication.ApprovalRefused': 'kit.approval.refused',
+  'Authentication.ApprovalExpired': 'kit.approval.expired',
   'Authentication.AccountBlocked': 'kit.error.account_blocked',
   'Authentication.AccountNotLinked': 'kit.error.account_not_linked',
   'Authentication.ReauthenticationRejected': 'kit.error.reauthentication_rejected',

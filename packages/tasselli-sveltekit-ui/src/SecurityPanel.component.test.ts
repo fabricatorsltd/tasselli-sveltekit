@@ -1218,6 +1218,16 @@ describe('SecurityPanel: fresh factor for account changes (Tasselli 0.36)', () =
     expect(client.calls).toEqual([{ path: '/factors/remove', body: { factorId: 'f-1' }, method: 'DELETE' }]);
   });
 
+  it('asks a person whose only factor is the app for it, and offers them new recovery codes', async () => {
+    const stepUp = vi.fn(async () => true);
+    const state = authenticated({ stepUp: { assurance: 'multiFactor', methods: ['deviceKeyApproval'] }, accountChange });
+    const { user } = mount({ state, handlers: { '/factors/recovery-codes': { state: null, value: { codes: ['a'.repeat(32)] } } }, config: { stepUp } });
+    await user.click(await screen.findByRole('button', { name: /recovery codes/i }));
+    const confirm = screen.queryByRole('alertdialog');
+    if (confirm) await user.click(within(confirm).getAllByRole('button').at(-1)!);
+    await waitFor(() => expect(stepUp.mock.calls).toEqual([[asked('multiFactor')]]));
+  });
+
   it('asks a passkey for a passkey removal under matchRemoved', async () => {
     stubPasskeys();
     const stepUp = vi.fn(async () => true);

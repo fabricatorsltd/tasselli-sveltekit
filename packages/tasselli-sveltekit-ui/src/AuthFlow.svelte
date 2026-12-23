@@ -4,6 +4,7 @@
   import { getUiContext, kitErrorMessage } from './context.js';
   import { ceremonyErrorMessage, errorCode, isExpiredFlow, sessionEndMessage, traceOf, type CeremonyAnswer, type CeremonyAuthState } from './ceremony.js';
   import { getPasskey, isPasskeyFailure, passkeyFailureKey, supportsPasskeyAutofill, supportsPasskeys } from './passkeys.js';
+  import ApprovalPanel from './ApprovalPanel.svelte';
   import Button from './Button.svelte';
   import Choice from './Choice.svelte';
   import Feedback from './Feedback.svelte';
@@ -81,7 +82,13 @@
 
   const secondFactor = $derived(current?.status === 'second-factor-required' ? current : undefined);
   const screen = $derived<AuthFlowMode | 'second-factor'>(secondFactor ? 'second-factor' : mode);
-  const methods = $derived((secondFactor?.methods ?? []).filter((method) => method === 'totp' || method === 'recovery' || (method === 'passkey' && passkeysOk)));
+  // The approval in the app comes after an authenticator and a passkey, whatever the host's order, and before a recovery
+  // code: showing it asks for a code, which counts as an attempt of this login.
+  const methods = $derived.by(() => {
+    const usable = (secondFactor?.methods ?? []).filter((method) => method === 'totp' || method === 'recovery' || (method === 'passkey' && passkeysOk));
+    if (!secondFactor?.methods.includes('deviceKeyApproval')) return usable;
+    return [...usable.filter((method) => method !== 'recovery'), 'deviceKeyApproval', ...usable.filter((method) => method === 'recovery')];
+  });
   const factor = $derived(methods.includes(picked) ? picked : (methods[0] ?? ''));
   // The host offers to remember the device after a TOTP or a passkey (never a recovery code), and says where it counts.
   const rememberScope = $derived(secondFactor?.rememberFactorOffered === true ? secondFactor.rememberFactorScope : undefined);
@@ -104,7 +111,7 @@
   });
   const autofilling = $derived(passkeyAutofill && passkeys && autofillReady && api !== undefined && screen === 'login' && !signedIn && !locked);
   const title = $derived(titles[screen]);
-  const labels = $derived<Record<string, string>>({ totp: ui.t('kit.auth.method_totp'), passkey: ui.t('kit.auth.method_passkey'), recovery: ui.t('kit.auth.method_recovery') });
+  const labels = $derived<Record<string, string>>({ totp: ui.t('kit.auth.method_totp'), passkey: ui.t('kit.auth.method_passkey'), recovery: ui.t('kit.auth.method_recovery'), deviceKeyApproval: ui.t('kit.auth.method_approval') });
   const errorText = $derived.by(() => {
     if (spent) return ui.t('kit.auth.reset_refused');
     if (failure) return isPasskeyFailure(failure.error) ? ui.t(passkeyFailureKey(failure.error)) : ceremonyErrorMessage(ui, failure.error);
@@ -353,7 +360,7 @@
 
   async function secondStep(event: SubmitEvent) {
     event.preventDefault();
-    if (locked || expired || !factor) return;
+    if (locked || expired || !factor || factor === 'deviceKeyApproval') return;
     if (factor === 'passkey') return passkeySecond();
     if (!complete(['code', code])) return;
     const path = factor === 'recovery' ? '/login/second-factor/recovery' : '/login/second-factor/totp';
@@ -380,11 +387,27 @@
     );
   }
 
+  // The approval polls by itself, outside `run`: the screen stays usable while it waits.
+  function approved(answer: CeremonyAnswer) {
+    failure = undefined;
+    applied(answer);
+  }
+
+  async function approvalFailed(error: unknown) {
+    failure = { error };
+    blamed = [];
+    await refresh();
+    // The sign-in went through elsewhere (another tab, or an answer that never arrived): the page follows it.
+    if (read?.status === 'authenticated') approved({ state: read });
+  }
+
   async function startOver() {
     await run(async () => {
       const shown = current;
       if (shown?.status === 'anonymous' || shown?.status === 'second-factor-required') {
         const answer = shown.flow ? await api!.operation('/cancel', { flow: shown.flow }) : undefined;
+        // An approval that arrived while the person cancelled signed them in before the cancel ran.
+        if (current?.status === 'authenticated') return;
         if (answer?.state) applied(answer);
         else read = { status: 'anonymous', csrf: shown.csrf };
       }
@@ -522,6 +545,8 @@
         {/if}
         {#if factor === 'passkey'}
           <p class="kit-auth__text">{ui.t('kit.stepup.passkey_hint')}</p>
+        {:else if factor === 'deviceKeyApproval'}
+          {#if mounted && api}<ApprovalPanel client={api} operation="signIn" {locked} onstart={() => (failure = undefined)} onapproved={approved} onfailed={approvalFailed} />{/if}
         {:else}
           <Field
             label={factor === 'recovery' ? ui.t('kit.auth.code_recovery') : ui.t('kit.auth.code_totp')}
@@ -535,14 +560,16 @@
             oninput={() => edited('code')}
           />
         {/if}
-        {#if rememberScope && factor !== 'recovery'}
+        {#if rememberScope && factor !== 'recovery' && factor !== 'deviceKeyApproval'}
           <label class="kit-auth__remember">
             <input type="checkbox" checked={remember} aria-disabled={locked || undefined} onchange={(event) => (locked ? (event.currentTarget.checked = remember) : (remember = event.currentTarget.checked))} />
             <span>{rememberLabel}</span>
           </label>
         {/if}
-        <Button type="submit" tone="primary" aria-disabled={locked}>{factor === 'passkey' ? ui.t('kit.auth.use_passkey') : ui.t('kit.auth.verify')}</Button>
-        {#if clock}<p class="kit-auth__note">{ui.t('kit.auth.valid_until', { time: clock })}</p>{/if}
+        {#if factor !== 'deviceKeyApproval'}
+          <Button type="submit" tone="primary" aria-disabled={locked}>{factor === 'passkey' ? ui.t('kit.auth.use_passkey') : ui.t('kit.auth.verify')}</Button>
+          {#if clock}<p class="kit-auth__note">{ui.t('kit.auth.valid_until', { time: clock })}</p>{/if}
+        {/if}
         <LinkButton aria-disabled={pending} onclick={() => !pending && startOver()}>{ui.t('kit.auth.cancel')}</LinkButton>
       </form>
     {/if}
