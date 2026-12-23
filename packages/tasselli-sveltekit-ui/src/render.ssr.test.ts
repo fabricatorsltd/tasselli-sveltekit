@@ -96,6 +96,30 @@ describe('server rendering', () => {
     expect(render(AuthFlow, { props: { initialState: { status: 'unavailable', csrf: 'c', error: { code: 'x', status: 503 } } } }).body).toContain('Sign-in is not available right now.');
   });
 
+  it('never lets the browser submit a sign-in before hydration: every form is a POST with a disabled submit', () => {
+    const states = [
+      { status: 'anonymous', csrf: 'c' },
+      { status: 'second-factor-required', csrf: 'c', methods: ['totp', 'recovery'], expiresAt: Date.now() + 60_000 },
+    ] as const;
+    const pages = [
+      ...states.map((initialState) => render(AuthFlow, { props: { initialState: initialState as never } }).body),
+      ...(['email-link', 'email-link-complete', 'reset-request', 'reset-complete'] as const).map((mode) => render(AuthFlow, { props: { initialState: states[0], mode } }).body),
+    ];
+    for (const body of pages) {
+      expect(body).toContain('<form');
+      expect(body.match(/<form[^>]*>/g)?.filter((form) => !form.includes('method="POST"'))).toEqual([]);
+      expect(body.match(/<button[^>]*type="submit"[^>]*>/g)?.filter((button) => !/\sdisabled/.test(button))).toEqual([]);
+    }
+  });
+
+  it('gives every form of the package a method, since a form without one puts its fields in the address', () => {
+    const forms = Object.entries(import.meta.glob<string>('./*.svelte', { query: '?raw', import: 'default', eager: true })).flatMap(([file, source]) =>
+      [...source.matchAll(/<form\b[^>]*>/g)].map(([form]) => ({ file, form })),
+    );
+    expect(forms.length).toBeGreaterThan(10);
+    expect(forms.filter(({ form }) => !form.includes('method="POST"'))).toEqual([]);
+  });
+
   it('renders EmailConfirmation for the server: no button until the page reads its link, a message without JavaScript, no referrer', () => {
     const { body, head } = render(EmailConfirmation, { props: { token: 'x'.repeat(66) } });
     expect(body).toContain('Confirm your email address');

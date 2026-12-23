@@ -363,7 +363,7 @@
 
 <Dialog bind:open title={title ?? ui.t('kit.stepup.title')} description={primary ? ui.t(methods.some((value) => value.startsWith('provider:')) ? 'kit.stepup.primary_provider_description' : 'kit.stepup.primary_description') : (description ?? ui.t(change ? 'kit.stepup.account_change_description' : 'kit.stepup.description'))} describedby="{id}-error" dismissible={!pending && !leaving} closeButton={!pending && !leaving} onclose={closed} class={className}>
   <div bind:this={body}>
-    <form id="{id}-form" class="kit-stepup" onsubmit={submit}>
+    <form id="{id}-form" class="kit-stepup" method="POST" onsubmit={submit}>
       {#if phase === 'choose'}
         {#if methods.length === 0}
           {#if !failure}<p class="kit-stepup__none">{ui.t(nowhere ? noneKeys[nowhere] : 'kit.stepup.no_methods')}</p>{/if}

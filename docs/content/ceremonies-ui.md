@@ -230,7 +230,8 @@ Behavior worth knowing:
   the page the controls stay locked, and they unlock when the browser restores the page from its back/forward cache.
 - A person who is already signed in sees the status line `kit.auth.signed_in` and no form.
 - Server rendering shows the screen of `initialState` (or the login) without the passkey button or the time, which need
-  the browser; nothing differs after hydration except that they appear.
+  the browser, and with the submit buttons disabled: sign-in needs JavaScript, and until it runs the browser must not
+  submit the form itself. After hydration the first two appear and the buttons work.
 
 ## EmailConfirmation
 

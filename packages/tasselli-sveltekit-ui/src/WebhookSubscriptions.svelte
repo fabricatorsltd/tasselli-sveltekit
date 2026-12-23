@@ -843,7 +843,7 @@
 
 <Dialog bind:open={formOpen} title={form?.mode === 'edit' ? ui.t('kit.webhooks.edit_title') : ui.t('kit.webhooks.add_title')} description={form?.mode === 'edit' ? ui.t('kit.webhooks.edit_text') : ui.t('kit.webhooks.add_text')} onclose={() => (form = undefined)}>
   {#if form}
-    <form class="kit-webhooks__form" novalidate onsubmit={submit} id="{id}-form">
+    <form class="kit-webhooks__form" method="POST" novalidate onsubmit={submit} id="{id}-form">
       <Field label={ui.t('kit.webhooks.url')} name="{id}-url" type="url" bind:value={form.url} hint={ui.t('kit.webhooks.url_hint')} error={form.urlError} required autocomplete="off" maxlength={2048} />
       <Field label={ui.t('kit.webhooks.description')} name="{id}-description" bind:value={form.description} hint={ui.t('kit.webhooks.description_hint')} maxlength={200} />
       <fieldset class="kit-webhooks__types" aria-describedby="{id}-types-error">
@@ -992,7 +992,7 @@
 
 <Dialog bind:open={recoveryOpen} title={ui.t('kit.webhooks.recover_title', { name: recovered ? isolate(nameOf(recovered)) : '' })} description={ui.t('kit.webhooks.recover_text')} onclose={() => (recovery = undefined)}>
   {#if recovery && recovered}
-    <form class="kit-webhooks__form" onsubmit={recover} id="{id}-recover">
+    <form class="kit-webhooks__form" method="POST" onsubmit={recover} id="{id}-recover">
       {#if recovered.state !== 'enabled'}
         <p class="kit-webhooks__text">{recovered.state === 'unverified' ? ui.t('kit.webhooks.recover_unverified') : ui.t('kit.webhooks.recover_disabled')}</p>
       {:else}

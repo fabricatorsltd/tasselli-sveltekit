@@ -3,6 +3,19 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## 0.9.1 (2026-12-23)
+
+One security fix in the screens. No API, message or markup hook changes: update `@tasselli/sveltekit-ui` with the other
+packages of the Kit.
+
+### @tasselli/sveltekit-ui
+
+- Security: before the page's scripts were ready, submitting a form of `AuthFlow` made the browser send it as a GET, which
+  put the login and the password, an emailed code or a new password in the page's address, and so in the history and in
+  server logs. The submit buttons are now disabled until the component is mounted, and every form of the package is a
+  POST. It affects every earlier version on pages rendered on the server. Look for these addresses in your logs, and
+  have the passwords found there changed.
+
 ## 0.9.0 (2026-12-22)
 
 Less memory held and less repeated work on the server; that work changes no API, limit or timeout.
