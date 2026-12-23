@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join, parse, resolve } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { checkManifests, expectedPackages, prepareOutput, publishWithRetry } from './release-lib.mjs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { checkManifests, distTag, expectedPackages, prepareOutput, publishWithRetry, registryState } from './release-lib.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const manifests = await Promise.all(
@@ -111,6 +111,30 @@ describe('release-publish', () => {
   });
 });
 
+describe('distTag', () => {
+  it.each([
+    ['0.9.1', undefined, 'latest'],
+    ['0.9.1', '0.9.0', 'latest'],
+    ['0.9.1', '0.9.1', 'latest'],
+    ['0.9.2', '0.10.0', 'release-0.9'],
+    ['1.2.10', '1.10.0', 'release-1.2'],
+    ['0.10.0-rc.1', '0.9.1', 'next'],
+    ['0.9.2-rc.1', '0.10.0', 'next'],
+  ])('sends %s to its tag when latest is %s', (version, latest, tag) => {
+    expect(distTag(version, latest)).toBe(tag);
+  });
+
+  it('reads latest from the registry', async () => {
+    const fetched = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ 'dist-tags': { latest: '0.10.0' }, versions: { '0.9.1': { name: 'x' } } }));
+    try {
+      expect(await registryState('@tasselli/sveltekit-ui', '0.9.1')).toEqual({ published: { name: 'x' }, tag: 'release-0.9' });
+      expect(await registryState('@tasselli/sveltekit-ui', '0.11.0')).toEqual({ published: undefined, tag: 'latest' });
+    } finally {
+      fetched.mockRestore();
+    }
+  });
+});
+
 describe('publishWithRetry', () => {
   const tlog = { status: 1, stderr: 'npm error code TLOG_CREATE_ENTRY_ERROR\nnpm error error creating tlog entry - (500) unexpected result from transparency log\n' };
   // Answers each result in turn, the last one for good, and records the waits.
@@ -145,11 +169,10 @@ describe('publishWithRetry', () => {
 
 describe('the publish gate', () => {
   const workflow = readFileSync(join(root, '.github', 'workflows', 'publish.yaml'), 'utf8');
-  const step = '- name: Check the npmjs-push environment and the v* tag ruleset';
-  // The step's run block, as the runner gets it.
-  const script = (() => {
+  // The run block of a step, as the runner gets it.
+  const block = (step) => {
     const lines = workflow.split('\n');
-    const start = lines.findIndex((line) => line.trim() === step);
+    const start = lines.findIndex((line) => line.trim().replace(/^- /, '') === `name: ${step}`);
     const run = lines.findIndex((line, index) => index > start && line.trim() === 'run: |');
     const indent = lines[run].search(/\S/);
     const body = [];
@@ -159,7 +182,8 @@ describe('the publish gate', () => {
     }
     const depth = Math.min(...body.filter((line) => line.trim()).map((line) => line.search(/\S/)));
     return start < 0 ? '' : body.map((line) => line.slice(depth)).join('\n');
-  })();
+  };
+  const script = block('Check the npmjs-push environment and the v* tag ruleset');
   const repository = 'fabricatorsltd/tasselli-sveltekit';
   const reviewed = { protection_rules: [{ type: 'required_reviewers', reviewers: [{ type: 'User' }] }], deployment_branch_policy: { protected_branches: false, custom_branch_policies: true } };
   const settings = (environment = 'npmjs-push', overrides = {}) => ({
@@ -170,12 +194,14 @@ describe('the publish gate', () => {
     ...overrides,
   });
   // Runs the step with a gh that answers only the given API paths (any other path fails, as a 404 does) and the real jq.
-  async function gate(responses) {
+  async function gate(responses, { run = script, cwd, env = {} } = {}) {
     const bin = await scratch();
     const gh = [
       `#!${process.execPath}`,
       "const { execFileSync } = require('node:child_process');",
-      'const [, path, ...rest] = process.argv.slice(2);',
+      'const args = process.argv.slice(2);',
+      "const path = args.find((arg) => arg.startsWith('repos/'));",
+      'const rest = args;',
       'const responses = JSON.parse(process.env.FAKE_GH);',
       "if (!(path in responses)) { console.error('gh: Not Found (HTTP 404)'); process.exit(1); }",
       'const body = JSON.stringify(responses[path]);',
@@ -183,9 +209,10 @@ describe('the publish gate', () => {
       "process.stdout.write(jq < 0 ? body : execFileSync('jq', ['-r', rest[jq + 1]], { input: body }));",
     ].join('\n');
     await writeFile(join(bin, 'gh'), gh, { mode: 0o755 });
-    return spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
+    return spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', run], {
       encoding: 'utf8',
-      env: { PATH: `${bin}${delimiter}${process.env.PATH}`, REPOSITORY: repository, FAKE_GH: JSON.stringify(responses) },
+      cwd,
+      env: { PATH: `${bin}${delimiter}${process.env.PATH}`, REPOSITORY: repository, FAKE_GH: JSON.stringify(responses), ...env },
     });
   }
   const hasJq = spawnSync('jq', ['--version']).status === 0;
@@ -239,6 +266,50 @@ describe('the publish gate', () => {
       const result = await gate(settings('npmjs-push', overrides));
       expect(result.status).toBe(1);
       expect(result.stdout).toContain('Add an active tag ruleset on refs/tags/v*');
+    }
+  });
+
+  it.skipIf(!hasJq)('accepts a commit on main or on the release branch of its version, with a green ci run there', async () => {
+    const cwd = await scratch();
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    git('init', '-q');
+    const commit = (text) => (git('commit', '-q', '--allow-empty', '-m', text), git('rev-parse', 'HEAD'));
+    const base = commit('base');
+    const main = commit('main');
+    git('update-ref', 'refs/remotes/origin/main', main);
+    git('checkout', '-q', '--detach', base);
+    const patch = commit('patch');
+    git('update-ref', 'refs/remotes/origin/release/0.9', patch);
+    const run = block('Check the tag, the branch of its commit and the ci run of that commit');
+    const check = async (tag, sha, ran, conclusion = 'success') => {
+      const output = join(cwd, 'output');
+      await writeFile(output, '');
+      const runs = { workflow_runs: [{ head_sha: sha, head_branch: ran, event: 'push', path: '.github/workflows/ci.yml', head_repository: { full_name: repository }, run_number: 1, status: 'completed', conclusion }] };
+      const env = { REF_TYPE: 'tag', REF_NAME: tag, RELEASE_SHA: sha, GITHUB_OUTPUT: output };
+      const result = await gate({ [`repos/${repository}/actions/workflows/ci.yml/runs`]: runs }, { run, cwd, env });
+      return result.status === 0 ? (await readFile(output, 'utf8')).match(/^branch=(.*)$/m)[1] : result.stdout;
+    };
+    expect(await check('v0.10.0', main, 'main')).toBe('main');
+    expect(await check('v0.9.1', patch, 'release/0.9')).toBe('release/0.9');
+    expect(await check('v0.10.0', patch, 'release/0.9')).toContain('must be on main or on release/0.10');
+    expect(await check('v0.9.1', patch, 'main')).toContain('on release/0.9 has not passed');
+    expect(await check('v0.9.1', patch, 'release/0.9', 'failure')).toContain('on release/0.9 has not passed');
+  });
+
+  it.skipIf(!hasJq)('refuses a release branch without an active ruleset that closes release/*', async () => {
+    const run = block('Check the release branch ruleset');
+    const closed = { conditions: { ref_name: { include: ['refs/heads/release/*'], exclude: [] } }, rules: ['creation', 'update', 'deletion', 'non_fast_forward'].map((type) => ({ type })) };
+    const check = (ruleset, enforcement = 'active') =>
+      gate({ [`repos/${repository}/rulesets?includes_parents=true`]: [{ id: 3, target: 'branch', enforcement }], [`repos/${repository}/rulesets/3`]: ruleset }, { run });
+    expect((await check(closed)).status).toBe(0);
+    for (const result of [
+      await check(closed, 'evaluate'),
+      await check({ ...closed, rules: closed.rules.slice(1) }),
+      await check({ ...closed, conditions: { ref_name: { include: ['~DEFAULT_BRANCH'] } } }),
+      await check({ ...closed, conditions: { ref_name: { include: ['refs/heads/release/*'], exclude: ['refs/heads/release/0.9'] } } }),
+    ]) {
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain('Add an active branch ruleset on refs/heads/release/*');
     }
   });
 });

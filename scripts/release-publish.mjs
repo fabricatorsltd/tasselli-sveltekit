@@ -12,7 +12,7 @@ import { once } from 'node:events';
 import { readFile, readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { checkManifests, distTag, publishOrder, publishWithRetry, registry, registryState, tagVersion } from './release-lib.mjs';
+import { checkManifests, publishOrder, publishWithRetry, registry, registryState, tagVersion } from './release-lib.mjs';
 
 const atLeast = (actual, minimum) => {
   const [a, b] = [actual, minimum].map((text) => text.split('-')[0].split('.').map(Number));
@@ -45,17 +45,16 @@ const manifests = entries.map((entry) => entry.manifest);
 const problems = checkManifests(manifests, { tag: values.tag });
 if (problems.length) fail(problems.join('\n'));
 if (manifests[0].version !== version) fail(`the packages are ${manifests[0].version}, the tag names ${version}`);
-const tag = distTag(version);
 const byName = new Map(entries.map((entry) => [entry.manifest.name, entry]));
 const order = publishOrder(manifests).map((manifest) => byName.get(manifest.name));
 // Checked after the artifact, so a wrong artifact is refused on any npm; nothing is published before this check.
 const npmVersion = execFileSync('npm', ['--version'], { encoding: 'utf8' }).trim();
 if (!atLeast(process.versions.node, '22.14.0')) fail(`Node ${process.versions.node} is older than 22.14.0`);
 if (!atLeast(npmVersion, '11.5.1')) fail(`npm ${npmVersion} is older than 11.5.1`);
-console.log(`publishing ${version} with dist-tag ${tag}: ${order.map((entry) => entry.manifest.name).join(', ')}`);
+console.log(`publishing ${version}: ${order.map((entry) => entry.manifest.name).join(', ')}`);
 
 for (const { manifest, path, integrity } of order) {
-  const { published } = await registryState(manifest.name, version).catch((error) => fail(error.message));
+  const { published, tag } = await registryState(manifest.name, version).catch((error) => fail(error.message));
   if (published) {
     if (published.dist?.integrity !== integrity) fail(`${manifest.name}@${version} is already published with other contents`);
     console.log(`${manifest.name}@${version}: already published with the same tarball, skipped`);
@@ -64,7 +63,7 @@ for (const { manifest, path, integrity } of order) {
   const dryRun = values['dry-run'] ? ['--dry-run'] : [];
   const args = ['publish', path, ...dryRun, '--tag', tag, '--access', 'public', '--registry', registry];
   await publishWithRetry(() => npm(args)).catch((error) => fail(`${manifest.name}@${version}: ${error.message}`));
-  console.log(`${manifest.name}@${version}: ${dryRun.length ? 'dry run passed' : 'published'}`);
+  console.log(`${manifest.name}@${version}: ${dryRun.length ? 'dry run passed' : 'published'} with dist-tag ${tag}`);
 }
 
 // Runs npm with its output shown, and returns its exit status and stderr.

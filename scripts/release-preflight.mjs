@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { checkManifests, distTag, prepareOutput, publishOrder, registry, registryState } from './release-lib.mjs';
+import { checkManifests, prepareOutput, publishOrder, registry, registryState } from './release-lib.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const { values } = parseArgs({ options: { tag: { type: 'string' }, out: { type: 'string', default: join(root, '.artifacts', 'release') } } });
@@ -28,8 +28,7 @@ const problems = checkManifests(manifests, { tag: values.tag });
 if (problems.length) fail(problems);
 const order = publishOrder(manifests);
 const version = manifests[0].version;
-const tag = distTag(version);
-console.log(`release ${version} (dist-tag ${tag}), order: ${order.map((manifest) => manifest.name).join(', ')}`);
+console.log(`release ${version}, order: ${order.map((manifest) => manifest.name).join(', ')}`);
 
 // The public registry, whatever scope mapping a user config holds.
 const env = { ...process.env, npm_config_registry: registry };
@@ -46,7 +45,7 @@ for (const manifest of order) {
   const data = await readFile(file);
   const sha512 = `sha512-${createHash('sha512').update(data).digest('base64')}`;
   if (sha512 !== packed.integrity) fail([`${manifest.name}: the tarball on disk does not match the integrity npm pack reported`]);
-  const { published } = await registryState(manifest.name, version).catch((error) => fail([error.message]));
+  const { published, tag } = await registryState(manifest.name, version).catch((error) => fail([error.message]));
   if (published) {
     // A rerun after a partial release: the version is public already, so it must be these exact bytes.
     if (published.dist?.integrity !== sha512) fail([`${manifest.name}@${version} is already published with other contents`]);
@@ -54,11 +53,11 @@ for (const manifest of order) {
   } else {
     execFileSync('npm', ['publish', file, '--dry-run', '--loglevel', 'warn', '--tag', tag, '--access', 'public', '--registry', registry], { env, stdio: ['ignore', 'ignore', 'inherit'] });
   }
-  packages.push({ name: manifest.name, file: basename(file), sha256: createHash('sha256').update(data).digest('hex'), integrity: sha512 });
-  console.log(`${manifest.name}@${version}: ${packed.filename}, ${packed.files.length} files, ${packed.size} bytes`);
+  packages.push({ name: manifest.name, distTag: tag, file: basename(file), sha256: createHash('sha256').update(data).digest('hex'), integrity: sha512 });
+  console.log(`${manifest.name}@${version}: ${packed.filename}, ${packed.files.length} files, ${packed.size} bytes, dist-tag ${tag}`);
 }
 
-await writeFile(join(out, 'release.json'), `${JSON.stringify({ version, tag: `v${version}`, distTag: tag, packages }, null, 2)}\n`);
+await writeFile(join(out, 'release.json'), `${JSON.stringify({ version, tag: `v${version}`, packages }, null, 2)}\n`);
 await writeFile(join(out, 'SHA256SUMS'), packages.map((entry) => `${entry.sha256}  ${entry.file}\n`).join(''));
 console.log(`preflight passed: ${packages.length} packages in ${out}`);
 console.log('Before the first v* tag: the npmjs-push environment (required reviewers, v* tags only) and the v* tag ruleset must exist; the publish gate refuses otherwise.');
