@@ -414,12 +414,15 @@ does, and the four operations are refused before any call at sign-in and answere
 - The begin answers what the page shows. The BFF checks each member: an `approvalId` of 43 base64url characters, an
   `https:` link without credentials or a query whose fragment is that id, a number of two digits, an instant, and an
   interval of 1 to 60 seconds; anything else is 502 `Bff.InvalidBackendResponse` and holds nothing. `expiresInSeconds` is
-  the BFF's own: the seconds left when it answered, so that a countdown needs no clock.
+  the BFF's own: the seconds left when it answered, so that a countdown needs no clock. A begin replayed from its
+  receipt counts them again, and one whose code expired is asked for anew.
 - The code is held like a challenge, under the browser's binding; a new one takes its place. Each poll names its
   `approvalId`, and one that is not the held code answers 409 `Bff.ChallengeExpired` without a call, so a tab never
   collects the approval of the code another tab shows.
 - While the person has not approved, the answer is 202 `{ state: null, value: { status, retryAfterSeconds } }`, `status`
-  being `pending` or `opened`. Such a poll reads no state, writes no context and leaves no receipt.
+  being `pending` or `opened`. Such a poll writes no context and leaves no receipt. It reads no state either, except at
+  step-up when the product sets `stateCheck` or `stateProduct`, or the entry `restrictions` or `allow`: each poll then reads
+  it first, as any signed-in write does.
 - At sign-in every poll of a code carries one backend `requestId`, so a poll after a lost answer gets the sign-in it
   missed. A 400 `Authentication.InvalidProof` is sent once more with the same id; a second one ends the code, never the
   pending login. A step-up has no request id, and its proof is held as the other methods' is.
@@ -432,7 +435,8 @@ does, and the four operations are refused before any call at sign-in and answere
   `stepUpProof` of the state leaves it out. With `purpose` it is 400 `Bff.InvalidInput`.
 - The id, the number and the link are in no log and no observation. A waiting poll is not counted as a `sign_in`.
 
-Mount the four operations as the others. A table entry of your own for these routes says `approval: 'begin'` or
+Mount the four operations as the others. A BFF whose table leaves out the two sign-in operations drops the method from a
+login's `methods`; a login that offers nothing else is 502 `Bff.InvalidBackendResponse`. A table entry of your own for these routes says `approval: 'begin'` or
 `approval: 'poll'`.
 
 ## Restrict and extend the table

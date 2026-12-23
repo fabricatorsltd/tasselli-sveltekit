@@ -893,6 +893,10 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   const csrf = options.csrf ?? tasselliSession();
   const transport = createTransport({ ...options.transport, routes: [...options.transport.routes, ...strategy.routes] });
   const paths = strategy.paths;
+  // Whether this BFF serves the sign-in approval (Tasselli 0.39): its two routes are among the product's. With a state path
+  // of another shape the identity routes are not known, and the method is kept.
+  const approvalPath = paths.state.endsWith('/state') ? `${paths.state.slice(0, -'/state'.length)}/login/browser/second-factor/device-key-approval` : undefined;
+  const servesApproval = approvalPath === undefined || ['', '/complete'].every((end) => options.transport.routes.some((route) => route.method === 'POST' && route.path.test(approvalPath + end)));
   const clientCsrfHeader = options.clientHeaders?.csrf ?? 'X-App-CSRF';
   if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(clientCsrfHeader)) throw new TypeError(`"${clientCsrfHeader}" is not a valid header name.`);
   // The layer's per-browser lock; a layer of another make runs the section as it is.
@@ -1229,9 +1233,10 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     }
     if (login.status === 'secondFactorRequired') {
       // A method the Kit does not speak (Tasselli 0.35's `deviceKey`, which a host offers only to a native client) is
-      // left out; an answer with no method the Kit speaks is not one a browser can complete.
+      // left out, and so is an approval this BFF has no route for; an answer with no method left is not one a browser can
+      // complete.
       const named = Array.isArray(login.methods) && login.methods.length <= 8 && login.methods.every((method) => typeof method === 'string') ? (login.methods as string[]) : undefined;
-      const methods = named?.filter((method) => secondFactorMethods.includes(method as SecondFactorMethod));
+      const methods = named?.filter((method) => secondFactorMethods.includes(method as SecondFactorMethod) && (method !== 'deviceKeyApproval' || servesApproval));
       const expiresAt = typeof login.expiresAt === 'string' && instantPattern.test(login.expiresAt) ? Date.parse(login.expiresAt) : NaN;
       if (
         typeof login.continuation !== 'string' ||

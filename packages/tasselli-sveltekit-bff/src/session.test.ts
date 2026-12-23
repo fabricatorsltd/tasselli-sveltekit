@@ -773,6 +773,21 @@ test('a second-factor answer is validated and held as pending', async () => {
   });
 });
 
+test('a login offers the approval in the app only while both its routes are served', async () => {
+  const begin = { method: 'POST' as const, path: /^\/auth\/identity\/login\/browser\/second-factor\/device-key-approval$/ };
+  const complete = { method: 'POST' as const, path: /^\/auth\/identity\/login\/browser\/second-factor\/device-key-approval\/complete$/ };
+  for (const [routes, served] of [[[begin, complete], true], [[begin], false], [[], false]] as const) {
+    const { session, run } = setup({}, { transport: { config, send: fakeSend(async () => new Response()).send, routes: [...routes] } });
+    await run(async (context, event) => {
+      await session.establishSession(event, context, tasselliLoginSecondFactor({ methods: ['deviceKeyApproval', 'recovery'] }));
+      assert.deepEqual(context.pending?.methods, served ? ['deviceKeyApproval', 'recovery'] : ['recovery']);
+      const only = session.establishSession(event, context, tasselliLoginSecondFactor({ methods: ['deviceKeyApproval'] }));
+      if (served) assert.strictEqual((await only).status, 'secondFactorRequired');
+      else assert.strictEqual((await rejected(only)).code, 'Bff.InvalidBackendResponse');
+    });
+  }
+});
+
 test('a legacy proof is exchanged with a checkpointed request id that a retry reuses', async () => {
   const { session, run, requests, calls } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],

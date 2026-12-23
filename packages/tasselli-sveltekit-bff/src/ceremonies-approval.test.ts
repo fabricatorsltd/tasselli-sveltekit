@@ -1,4 +1,4 @@
-import { assert, test } from 'vitest';
+import { assert, test, vi } from 'vitest';
 import { actionConfirmation, actionConfirmationOperations, ceremonyTable, createCeremonies, field, tasselliCeremonies, type CeremonyEntry } from './ceremonies.ts';
 import { defineBffConfig } from './config.ts';
 import { createContextLayer, type KitContext } from './context.ts';
@@ -219,6 +219,30 @@ test('a browser that lost the sign-in answer gets it from the receipt of the sam
   await op(`${signIn}/complete`, { approvalId: first }, { requestId });
   assert.strictEqual((await op(`${signIn}/complete`, { approvalId: first }, { requestId })).body.state.status, 'authenticated');
   assert.lengthOf(await sent(`${signInRoute}/complete`), 1);
+});
+
+test('a begin replayed from its receipt counts the seconds left again, and one whose code expired is sent again', async () => {
+  const { op, sent, withContext } = setup({ [`GET ${identity}/state`]: states(), [stepUpRoute]: [begun(), begun(second)] });
+  await withContext(signedIn);
+  const requestId = newId();
+  const begin = async () => (await op(stepUp, {}, { requestId })).body;
+  assert.isAbove((await begin()).value.expiresInSeconds, 115);
+  const now = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 90_000);
+  try {
+    const replayed = await begin();
+    assert.strictEqual(replayed.value.approvalId, first);
+    assert.approximately(replayed.value.expiresInSeconds, 30, 2);
+    assert.lengthOf(await sent(stepUpRoute), 1);
+    clock.mockReturnValue(now + 125_000);
+    await withContext((context) => void (context.cookies[`${prefix}access`]!.expiresAt = now + 600_000));
+    // The second answer of the host was made at the real time: it only has to be asked for.
+    await begin();
+    assert.lengthOf(await sent(stepUpRoute), 2);
+  } finally {
+    clock.mockRestore();
+  }
+  assert.strictEqual(await withContext((context) => context.enrollment?.challengeId), second);
 });
 
 test('a sign-in poll refused as InvalidProof goes once more with the same request id; refused again, only the code ends', async () => {

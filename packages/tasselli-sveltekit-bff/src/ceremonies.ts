@@ -1677,6 +1677,9 @@ function parseChallenge(data: unknown): { challengeId: string; view: Omit<Action
 
 const seconds = (value: unknown): number => (Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= 60 ? (value as number) : invalid());
 
+/** The whole seconds until an instant, 900 at most; 0 or less once it passed. */
+const secondsLeft = (instant: string): number => Math.min(900, Math.ceil((Date.parse(instant) - Date.now()) / 1000));
+
 /** The begin answer of a QR approval, member by member; anything else is the host's fault (502, no detail). */
 function parseApproval(answer: unknown): DeviceKeyApproval {
   if (!isObject(answer)) invalid();
@@ -1690,8 +1693,8 @@ function parseApproval(answer: unknown): DeviceKeyApproval {
     invalid();
   }
   if (url.username || url.password) invalid();
-  const left = Math.ceil((instantOf(expiresAt) - Date.now()) / 1000);
-  return { approvalId: id, link, number, expiresAt: expiresAt as string, expiresInSeconds: Math.min(900, Math.max(1, left)), retryAfterSeconds: seconds(answer.retryAfterSeconds) };
+  instantOf(expiresAt);
+  return { approvalId: id, link, number, expiresAt: expiresAt as string, expiresInSeconds: Math.max(1, secondsLeft(expiresAt as string)), retryAfterSeconds: seconds(answer.retryAfterSeconds) };
 }
 
 /** A poll the person has not answered yet, passed to the browser as 202. */
@@ -2542,6 +2545,12 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     }
   }
 
+  function replayedApproval(receipt: Receipt): Receipt | undefined {
+    const code = receipt.value as DeviceKeyApproval;
+    const expiresInSeconds = secondsLeft(code.expiresAt);
+    return expiresInSeconds > 0 ? { ...receipt, value: { ...code, expiresInSeconds } } : undefined;
+  }
+
   function remember(context: KitContext<Product>, receipt: Receipt) {
     const kept = (context.receipts ?? []).filter((item) => item.expiresAt > Date.now() && item.id !== receipt.id);
     kept.push(receipt);
@@ -2634,7 +2643,9 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         }
         const digest = await digestOf(context, raw);
         const now = Date.now();
-        const prior = (context.receipts ?? []).find((item) => item.id === id && item.expiresAt > now) as Receipt | undefined;
+        const stored = (context.receipts ?? []).find((item) => item.id === id && item.expiresAt > now) as Receipt | undefined;
+        // The code of a QR approval replayed after a lost answer has less time left; one that expired is asked for again.
+        const prior = value.approval === 'begin' && stored?.outcome === 'done' && stored.path === key && stored.digest === digest ? replayedApproval(stored) : stored;
         // A signed-in completion is refused for its held challenge (another method's, missing, expired or under
         // another binding) before the state is read or a receipt stored: such a refusal reaches nothing upstream. A
         // request id with a receipt still answers from it. An admitted completion still passes the state and policy.
