@@ -46,6 +46,8 @@
 
   let read = $state<CeremonyAuthState>();
   const current = $derived(read ?? initialState);
+  // Until then the browser would submit the forms itself: the submit buttons are disabled, which stops the Enter key too,
+  // and the forms are POST, so that what the person typed never reaches the address.
   let mounted = $state(false);
   let passkeysOk = $state(false);
   // The browser offers passkeys in autofill, and the state read is over: the passkey request of the login field may start.
@@ -539,7 +541,7 @@
       <p class="kit-auth__text">{ui.t('kit.auth.no_second_factor')}</p>
       <LinkButton aria-disabled={pending} onclick={() => !pending && startOver()}>{ui.t('kit.auth.cancel')}</LinkButton>
     {:else}
-      <form class="kit-auth__form" onsubmit={secondStep}>
+      <form class="kit-auth__form" method="POST" onsubmit={secondStep}>
         {#if methods.length > 1}
           <Choice legend={ui.t('kit.auth.second_factor_legend')} options={methods.map((value) => ({ value, label: labels[value] ?? value }))} value={factor} onchange={(value) => ((picked = value), (code = ''), (missing = {}))} locked={pending} />
         {/if}
@@ -567,17 +569,17 @@
           </label>
         {/if}
         {#if factor !== 'deviceKeyApproval'}
-          <Button type="submit" tone="primary" aria-disabled={locked}>{factor === 'passkey' ? ui.t('kit.auth.use_passkey') : ui.t('kit.auth.verify')}</Button>
+          <Button type="submit" disabled={!mounted} tone="primary" aria-disabled={locked}>{factor === 'passkey' ? ui.t('kit.auth.use_passkey') : ui.t('kit.auth.verify')}</Button>
           {#if clock}<p class="kit-auth__note">{ui.t('kit.auth.valid_until', { time: clock })}</p>{/if}
         {/if}
         <LinkButton aria-disabled={pending} onclick={() => !pending && startOver()}>{ui.t('kit.auth.cancel')}</LinkButton>
       </form>
     {/if}
   {:else if screen === 'login'}
-    <form class="kit-auth__form" onsubmit={signIn}>
+    <form class="kit-auth__form" method="POST" onsubmit={signIn}>
       <Field label={ui.t('kit.auth.login')} name="{id}-login" bind:value={login} autocomplete={passkeyAutofill ? 'username webauthn' : 'username'} maxlength={254} error={required('login')} aria-describedby={cause('login')} oninput={() => edited('login')} />
       <Field label={ui.t('kit.auth.password')} name="{id}-password" type={passwordType('password')} bind:value={password} autocomplete="current-password" error={required('password')} aria-describedby={cause('password')} oninput={() => edited('password')} suffix={passwordSuffix ? passwordReveal : undefined} />
-      <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.auth.submit_login')}</Button>
+      <Button type="submit" disabled={!mounted} tone="primary" aria-disabled={locked}>{ui.t('kit.auth.submit_login')}</Button>
     </form>
     {#if (passkeys && passkeysOk) || providers.length > 0}
       <div class="kit-auth__group" role="group" aria-label={ui.t('kit.auth.other_ways')}>
@@ -598,29 +600,29 @@
       </div>
     {/if}
   {:else if screen === 'email-link'}
-    <form class="kit-auth__form" onsubmit={requestLink}>
+    <form class="kit-auth__form" method="POST" onsubmit={requestLink}>
       <p class="kit-auth__text">{ui.t('kit.auth.email_link_text')}</p>
       <Field label={ui.t('kit.auth.login')} name="{id}-login" bind:value={login} autocomplete="username" maxlength={254} error={required('login')} aria-describedby={cause('login')} oninput={() => edited('login')} />
-      <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.auth.send_link')}</Button>
+      <Button type="submit" disabled={!mounted} tone="primary" aria-disabled={locked}>{ui.t('kit.auth.send_link')}</Button>
     </form>
     <div class="kit-auth__links">
       {#if sent}<LinkButton onclick={() => go('email-link-complete')}>{ui.t('kit.auth.have_code')}</LinkButton>{/if}
       <LinkButton aria-disabled={pending} onclick={() => !pending && go('login')}>{ui.t('kit.auth.back_to_login')}</LinkButton>
     </div>
   {:else if screen === 'email-link-complete'}
-    <form class="kit-auth__form" onsubmit={completeLink}>
+    <form class="kit-auth__form" method="POST" onsubmit={completeLink}>
       <Field label={ui.t('kit.auth.link_code')} name="{id}-token" bind:value={token} autocomplete="one-time-code" maxlength={4096} error={required('token')} aria-describedby={cause('token')} oninput={() => edited('token')} />
-      <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.auth.complete_link')}</Button>
+      <Button type="submit" disabled={!mounted} tone="primary" aria-disabled={locked}>{ui.t('kit.auth.complete_link')}</Button>
     </form>
     <div class="kit-auth__links">
       <LinkButton aria-disabled={pending} onclick={() => !pending && go('email-link')}>{ui.t('kit.auth.request_new_link')}</LinkButton>
       <LinkButton aria-disabled={pending} onclick={() => !pending && go('login')}>{ui.t('kit.auth.back_to_login')}</LinkButton>
     </div>
   {:else if screen === 'reset-request'}
-    <form class="kit-auth__form" onsubmit={requestReset}>
+    <form class="kit-auth__form" method="POST" onsubmit={requestReset}>
       <p class="kit-auth__text">{ui.t('kit.auth.reset_text')}</p>
       <Field label={ui.t('kit.auth.login')} name="{id}-login" bind:value={login} autocomplete="username" maxlength={254} error={required('login')} aria-describedby={cause('login')} oninput={() => edited('login')} />
-      <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.auth.send_reset')}</Button>
+      <Button type="submit" disabled={!mounted} tone="primary" aria-disabled={locked}>{ui.t('kit.auth.send_reset')}</Button>
     </form>
     <div class="kit-auth__links">
       {#if sent}<LinkButton onclick={() => go('reset-complete')}>{ui.t('kit.auth.have_code')}</LinkButton>{/if}
@@ -635,7 +637,7 @@
         <LinkButton aria-disabled={pending} onclick={() => !pending && go('login')}>{ui.t('kit.auth.back_to_login')}</LinkButton>
       </div>
     {:else}
-      <form class="kit-auth__form" onsubmit={completeReset}>
+      <form class="kit-auth__form" method="POST" onsubmit={completeReset}>
         <Field label={ui.t('kit.auth.link_code')} name="{id}-token" bind:value={token} autocomplete="one-time-code" maxlength={4096} error={required('token')} aria-describedby={cause('token')} oninput={() => edited('token')} />
         <Field
           label={ui.t('kit.auth.new_password')}
@@ -650,7 +652,7 @@
           oninput={() => edited('newPassword')}
           suffix={passwordSuffix ? newPasswordReveal : undefined}
         />
-        <Button type="submit" tone="primary" aria-disabled={locked}>{ui.t('kit.auth.complete_reset')}</Button>
+        <Button type="submit" disabled={!mounted} tone="primary" aria-disabled={locked}>{ui.t('kit.auth.complete_reset')}</Button>
       </form>
       <div class="kit-auth__links">
         <LinkButton aria-disabled={pending} onclick={() => !pending && go('reset-request')}>{ui.t('kit.auth.request_new_instructions')}</LinkButton>

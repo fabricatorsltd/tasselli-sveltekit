@@ -754,7 +754,7 @@
               {/if}
             </div>
             {#if renameFactors && renaming?.id === factor.id}
-              <form class="kit-security__form" onsubmit={renameFactor}>
+              <form class="kit-security__form" method="POST" onsubmit={renameFactor}>
                 <Field label={ui.t('kit.security.method_name')} name="{id}-rename" bind:value={renaming.name} maxlength={80} error={renaming.missing ? ui.t('kit.error.required') : undefined} oninput={() => renaming && (renaming.missing = false)} data-kit-rename />
                 <div class="kit-security__actions">
                   <Button type="submit" tone="primary" aria-disabled={pending}>{ui.t('kit.security.rename_save')}</Button>
@@ -803,7 +803,7 @@
     <section class="kit-security__section kit-security__enrol" aria-labelledby="{id}-totp">
       <svelte:element this={SubHeading} id="{id}-totp" class="kit-security__title">{ui.t('kit.security.totp_title')}</svelte:element>
       {#if enrolment.phase === 'name'}
-        <form class="kit-security__form" onsubmit={beginTotp}>
+        <form class="kit-security__form" method="POST" onsubmit={beginTotp}>
           <Field label={ui.t('kit.security.method_name')} name="{id}-name" bind:value={name} maxlength={128} hint={ui.t('kit.security.method_name_hint')} data-kit-initial />
           <div class="kit-security__actions">
             <Button type="submit" tone="primary" aria-disabled={pending}>{ui.t('kit.security.continue')}</Button>
@@ -820,7 +820,7 @@
           <CopyValue name={ui.t('kit.security.address_name')} value={enrolment.address} />
         {/if}
         {#if enrolment.expiresAt}<p class="kit-security__meta">{ui.t('kit.auth.valid_until', { time: timeText(enrolment.expiresAt) })}</p>{/if}
-        <form class="kit-security__form" onsubmit={completeTotp}>
+        <form class="kit-security__form" method="POST" onsubmit={completeTotp}>
           <Field label={ui.t('kit.auth.code_totp')} name="{id}-code" bind:value={code} autocomplete="one-time-code" inputmode="numeric" maxlength={64} error={missing ? ui.t('kit.error.required') : undefined} aria-describedby={failure && edited !== failure ? `${id}-error` : undefined} oninput={() => ((missing = false), (edited = failure))} data-kit-initial />
           <div class="kit-security__actions">
             <Button type="submit" tone="primary" aria-disabled={pending}>{ui.t('kit.security.totp_verify')}</Button>
@@ -834,7 +834,7 @@
     <section class="kit-security__section kit-security__enrol" aria-labelledby="{id}-passkey">
       <svelte:element this={SubHeading} id="{id}-passkey" class="kit-security__title">{ui.t('kit.security.passkey_title')}</svelte:element>
       {#if enrolment.phase === 'name'}
-        <form class="kit-security__form" onsubmit={beginPasskey}>
+        <form class="kit-security__form" method="POST" onsubmit={beginPasskey}>
           <p class="kit-security__text">{ui.t('kit.security.passkey_text')}</p>
           <Field label={ui.t('kit.security.method_name')} name="{id}-name" bind:value={name} maxlength={128} hint={ui.t('kit.security.method_name_hint')} data-kit-initial />
           <div class="kit-security__actions">

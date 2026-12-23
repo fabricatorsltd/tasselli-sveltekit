@@ -138,7 +138,7 @@
   <svelte:element this={Heading} bind:this={heading} tabindex="-1" class="kit-link-password__title">{title ?? ui.t('kit.link_password.title')}</svelte:element>
   {#if outcome === 'ready'}
     {#if mounted}
-      <form class="kit-link-password__form" onsubmit={submit}>
+      <form class="kit-link-password__form" method="POST" onsubmit={submit}>
         <p class="kit-link-password__text">{ui.t('kit.link_password.text')}</p>
         <Field
           label={ui.t('kit.auth.new_password')}
