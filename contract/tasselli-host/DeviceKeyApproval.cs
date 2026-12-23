@@ -25,6 +25,9 @@ internal static class ContractDeviceKeyApproval
         {
             options.StepUpMethods |= Methods;
             options.Mfa.AllowedFactors |= Methods;
+            // A login asks for the approval only where MFA is required.
+            options.Mfa.Required = true;
+            options.AllowRecoveryFactorReplacement = true;
             options.AccountChange.Mode = AccountChangeMode.FreshFactor;
         });
         services.AddTasselliDeviceKeys(options => options.Clients = ["ios"]);
