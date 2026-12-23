@@ -112,9 +112,10 @@ export interface KitContext<Product = unknown> {
   enrollment?: Record<string, unknown> & { kind: string; expiresAt: number };
   /**
    * A held step-up proof, the binding it was held under (null without one), and whether it was spent. `purpose` is
-   * `accountChange` for a proof begun for an account change (Tasselli 0.36), which only an account change write sends.
+   * `accountChange` for a proof begun for an account change (Tasselli 0.36), which only an account change write sends;
+   * `action` is the challenge of the confirmable write a proof was made for (Tasselli 0.39), which only its verification sends.
    */
-  stepUp?: { token: string; expiresAt: number; used?: boolean; binding?: string | null; purpose?: 'accountChange' };
+  stepUp?: { token: string; expiresAt: number; used?: boolean; binding?: string | null; purpose?: 'accountChange'; action?: string };
   elevatedUntil?: number;
   freshProof?: number;
   loginRetry?: Record<string, unknown> & { expiresAt: number };

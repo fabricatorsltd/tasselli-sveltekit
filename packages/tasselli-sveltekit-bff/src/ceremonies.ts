@@ -272,6 +272,17 @@ export interface CeremonyEntry {
    * wait outlives the challenge.
    */
   readonly emailChallenge?: 'request' | 'code';
+  /**
+   * A step of Tasselli 0.39's QR approval with the device key (RFC 0011), as the presets below set it. `begin` is a
+   * start whose answer is checked member by member and reaches the browser as `DeviceKeyApproval`; the approval id is
+   * held under `holds` with the binding that asked. `poll` completes it: the browser names the code it shows in
+   * `approvalId`, which must be the held one (else 409 `Bff.ChallengeExpired`, nothing sent). While the person has not
+   * approved, the answer is 202 `{ state: null, value: { status, retryAfterSeconds } }`: no receipt, no state read, and
+   * `shape` does not run. A refusal, an expiry or a spent code ends the held code and leaves a pending login as it is;
+   * a lost answer, a 5xx, a 429 or a conflict keeps the code and, at sign-in, its backend request id. A sign-in poll
+   * answered `Authentication.InvalidProof` is sent once more with that request id.
+   */
+  readonly approval?: 'begin' | 'poll';
   /** The seconds a `request` step waits before the next request (resend) is sent; 60 by default. */
   readonly resendAfterSeconds?: number;
   /**
@@ -353,6 +364,9 @@ const changePurpose = field.text(13, { pattern: /^accountChange$/, optional: tru
 // An emailed link's token (reset, email login): refused by its shape before the backend, which answers 500 for some
 // malformed spellings.
 const linkToken = field.text(66, { pattern: tasselliLinkToken });
+// The id of a QR approval: 256 random bits as base64url. The browser names the code it shows with it.
+const approvalIdPattern = /^[A-Za-z0-9_-]{43}$/;
+const approvalId = field.text(43, { pattern: approvalIdPattern });
 const segment = /^[A-Za-z0-9._~-]{1,512}$/;
 const sessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -423,6 +437,30 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
     uses: 'second-factor-passkey',
     consume: true,
     requestId: 'step',
+  }),
+  // Tasselli 0.39 with AddTasselliDeviceKeyApprovals (RFC 0011); a host without it never lists the method.
+  '/login/second-factor/device-key-approval': entry({
+    kind: 'start',
+    access: 'anonymous',
+    method: 'POST',
+    path: `${identity}/login/browser/second-factor/device-key-approval`,
+    fields: {},
+    continuation: true,
+    factor: 'deviceKeyApproval',
+    holds: 'second-factor-approval',
+    approval: 'begin',
+  }),
+  '/login/second-factor/device-key-approval/complete': entry({
+    kind: 'login',
+    access: 'anonymous',
+    method: 'POST',
+    path: `${identity}/login/browser/second-factor/device-key-approval/complete`,
+    fields: { approvalId, loginInformation },
+    continuation: true,
+    factor: 'deviceKeyApproval',
+    uses: 'second-factor-approval',
+    requestId: 'step',
+    approval: 'poll',
   }),
   '/login/passkey': entry({
     kind: 'start',
@@ -503,6 +541,27 @@ export const tasselliCeremonies: Readonly<Record<string, CeremonyEntry>> = Objec
     fields: { credential },
     uses: 'step-up-passkey',
     proof: true,
+  }),
+  // `originalRequestId` names the confirmable write the approval is for (Tasselli takes an approval for an action only when
+  // it was begun for it); the Kit sends the challenge id it holds under it.
+  '/step-up/device-key-approval': entry({
+    kind: 'start',
+    access: 'session',
+    method: 'POST',
+    path: `${identity}/step-up/device-key-approval`,
+    fields: { purpose: changePurpose, originalRequestId: field.text(64, { pattern: /^[A-Za-z0-9_-]{20,64}$/, optional: true }) },
+    holds: 'step-up-approval',
+    approval: 'begin',
+  }),
+  '/step-up/device-key-approval/complete': entry({
+    kind: 'write',
+    access: 'session',
+    method: 'POST',
+    path: `${identity}/step-up/device-key-approval/complete`,
+    fields: { approvalId },
+    uses: 'step-up-approval',
+    proof: true,
+    approval: 'poll',
   }),
   '/factors': entry({ kind: 'read', access: 'session', method: 'GET', path: `${identity}/factors`, fields: {}, answer: 'value' }),
   '/factors/totp/enrollment': entry({
@@ -639,6 +698,28 @@ export const emailConfirmationCodeOperations = Object.freeze({
 
 /** The code format of a Code-mode confirmation: six digits, or six characters of A-Z and 0-9. */
 export type EmailCodeFormat = 'numeric' | 'alphanumeric';
+
+/**
+ * What the browser gets of a QR approval's code (RFC 0011): the link to show as a QR code or to open on the phone, the
+ * number the person types in the app, and when the code ends. The id is in the link; only this browser's binding, which
+ * stays in the BFF, can redeem it.
+ */
+export interface DeviceKeyApproval {
+  approvalId: string;
+  link: string;
+  number: string;
+  expiresAt: string;
+  /** The seconds left when the BFF answered, so a countdown does not depend on the device's clock. */
+  expiresInSeconds: number;
+  /** The seconds between two polls. */
+  retryAfterSeconds: number;
+}
+
+/** The 202 value of a poll: the app has not opened the code yet (`pending`), or has and has not approved (`opened`). */
+export interface DeviceKeyApprovalWaiting {
+  status: 'pending' | 'opened';
+  retryAfterSeconds: number;
+}
 
 /** What the browser learns from a confirmation request: never the challenge id. */
 export interface EmailConfirmationRequested {
@@ -1051,7 +1132,7 @@ function checkEntry(key: string, value: CeremonyEntry) {
     const forget = (value.rememberedFactor === 'forget' || value.rememberedFactor === 'forgetAll') && value.kind === 'write' && value.access === 'session' && value.method === 'DELETE';
     if (!login && !forget) fail('rememberedFactor belongs to a primary login step (login) or to a signed-in DELETE write (forget, forgetAll)');
   }
-  if (value.fields.rememberFactor !== undefined && (value.fields.rememberFactor.type !== 'flag' || !value.continuation || value.factor === 'recovery')) {
+  if (value.fields.rememberFactor !== undefined && (value.fields.rememberFactor.type !== 'flag' || !value.continuation || value.factor === 'recovery' || value.factor === 'deviceKeyApproval')) {
     fail('rememberFactor is a flag of a TOTP or passkey second-factor step');
   }
   if (value.requestId !== undefined && ((value.kind !== 'login' && value.kind !== 'oidc-resume') || !['step', 'once'].includes(value.requestId))) fail('requestId belongs to a login step');
@@ -1074,7 +1155,7 @@ function checkEntry(key: string, value: CeremonyEntry) {
   }
   if (value.kind === 'oidc-resume' && (!value.flowContinuation || value.answer !== undefined || value.output !== undefined || value.oneTime || value.retry)) fail('an oidc-resume entry sends the flow continuation and answers its status');
   if (value.continuation && value.access !== 'anonymous') fail('a continuation belongs to an anonymous login');
-  if (value.continuation ? !['totp', 'recovery', 'passkey'].includes(value.factor as string) : value.factor !== undefined) fail('a step with the continuation names its second-factor method in factor, and only such a step');
+  if (value.continuation ? !['totp', 'recovery', 'passkey', 'deviceKeyApproval'].includes(value.factor as string) : value.factor !== undefined) fail('a step with the continuation names its second-factor method in factor, and only such a step');
   if (value.holds !== undefined && (value.kind !== 'start' || !challengeName.test(value.holds))) fail('holds belongs to a start');
   if (value.kind === 'start' && !value.holds) fail('a start holds a challenge');
   if (value.uses !== undefined && (!challengeName.test(value.uses) || value.kind === 'start' || value.kind === 'read')) fail('uses belongs to a completion');
@@ -1152,6 +1233,13 @@ function checkEntry(key: string, value: CeremonyEntry) {
       fail('emailChallenge belongs to a signed-in POST write: request with no fields, or code with one text field code');
     }
     if (value.emailChallenge === 'request' && value.answer !== undefined) fail('a request step answers its own value');
+  }
+  if (value.approval !== undefined) {
+    const plain = value.method === 'POST' && !value.input && !value.output && value.answer === undefined && !value.oneTime && !value.stepUp && !value.consume && !value.usesContinuation;
+    const id = value.fields.approvalId;
+    const begin = value.approval === 'begin' && value.kind === 'start' && value.within === undefined && value.holdsContinuation === undefined;
+    const poll = value.approval === 'poll' && value.uses !== undefined && (value.kind === 'login' ? value.continuation === true && value.requestId === 'step' : value.proof === true) && id?.type === 'text' && id.pattern !== undefined && !id.optional;
+    if (!plain || (!begin && !poll)) fail('approval belongs to a POST start (begin), or to the second-factor or proof completion that uses its challenge and takes approvalId (poll)');
   }
   if (value.resendAfterSeconds !== undefined && (value.emailChallenge !== 'request' || !Number.isSafeInteger(value.resendAfterSeconds) || value.resendAfterSeconds < 0 || value.resendAfterSeconds > 3600)) {
     fail('resendAfterSeconds belongs to a request step and is 0 to 3600');
@@ -1362,7 +1450,10 @@ const heldPerBinding = 4;
 // A fresh challenge on a resume (`changed`, `stale`, `expired`) is shown this many times in a row, then 409 `Bff.ConfirmationLoop`.
 const loopLimit = 2;
 const challengeReasons = new Set(['required', 'expired', 'changed', 'stale']);
-const challengeMethods = new Set(['primary', 'totp', 'passkey']);
+const challengeMethods = new Set(['primary', 'totp', 'passkey', 'deviceKeyApproval']);
+// A held approval outlives its code by this, so the poll at the end still gets the host's own answer: expired, or the
+// session of a sign-in whose answer was lost.
+const approvalGraceMs = 30_000;
 const headerName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const localPath = /^\/(?:[A-Za-z0-9._~-]+\/?)*$/;
 const instantPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -1584,6 +1675,34 @@ function parseChallenge(data: unknown): { challengeId: string; view: Omit<Action
   };
 }
 
+const seconds = (value: unknown): number => (Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= 60 ? (value as number) : invalid());
+
+/** The begin answer of a QR approval, member by member; anything else is the host's fault (502, no detail). */
+function parseApproval(answer: unknown): DeviceKeyApproval {
+  if (!isObject(answer)) invalid();
+  const { approvalId: id, link, number, expiresAt } = answer;
+  if (typeof id !== 'string' || !approvalIdPattern.test(id) || typeof number !== 'string' || !/^[1-9][0-9]$/.test(number)) invalid();
+  if (typeof link !== 'string' || link.length > 2048 || !/^https:\/\/[\x21-\x7e]+$/.test(link) || link.includes('?') || link.indexOf('#') !== link.length - id.length - 1 || !link.endsWith(`#${id}`)) invalid();
+  let url: URL;
+  try {
+    url = new URL(link);
+  } catch {
+    invalid();
+  }
+  if (url.username || url.password) invalid();
+  const left = Math.ceil((instantOf(expiresAt) - Date.now()) / 1000);
+  return { approvalId: id, link, number, expiresAt: expiresAt as string, expiresInSeconds: Math.min(900, Math.max(1, left)), retryAfterSeconds: seconds(answer.retryAfterSeconds) };
+}
+
+/** A poll the person has not answered yet, passed to the browser as 202. */
+class ApprovalWaiting {
+  readonly value: DeviceKeyApprovalWaiting;
+  constructor(answer: unknown) {
+    if (!isObject(answer) || (answer.status !== 'pending' && answer.status !== 'opened')) invalid();
+    this.value = { status: answer.status, retryAfterSeconds: seconds(answer.retryAfterSeconds) };
+  }
+}
+
 export function createCeremonies<Product, State = unknown>(options: CeremoniesOptions<Product, State>): Ceremonies {
   const { session, elevation } = options;
   const layer = session.layer;
@@ -1663,7 +1782,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     const binding = state.status === 'authenticated' ? await bindingToken(event, context) : undefined;
     const flow = state.status === 'anonymous' || state.status === 'second-factor-required' ? await flowToken(event, context) : undefined;
     const held = context.stepUp;
-    const proof = state.status === 'authenticated' && held && !held.used && held.expiresAt > Date.now() && (held.binding ?? null) === (session.strategy.binding?.(event, context) ?? null) ? { expiresAt: new Date(held.expiresAt).toISOString(), ...(held.purpose === 'accountChange' ? { purpose: 'accountChange' as const } : {}) } : undefined;
+    const proof = state.status === 'authenticated' && held && !held.used && held.action === undefined && held.expiresAt > Date.now() && (held.binding ?? null) === (session.strategy.binding?.(event, context) ?? null) ? { expiresAt: new Date(held.expiresAt).toISOString(), ...(held.purpose === 'accountChange' ? { purpose: 'accountChange' as const } : {}) } : undefined;
     return { ...state, csrf: await layer.csrfToken(event, context), ...(flow ? { flow } : {}), ...(context.flowError ? { flowError: context.flowError, ...(context.flowErrorReason ? { flowErrorReason: context.flowErrorReason } : {}) } : {}), ...(binding ? { binding } : {}), ...(proof ? { stepUpProof: proof } : {}) };
   }
 
@@ -1810,7 +1929,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     throw new AppError('Bff.ChallengeMethodMismatch', 400);
   }
 
-  async function call(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, path: string, body: unknown, onError?: UpstreamOptions['onError'], idempotencyKey?: string, extra: Pick<SessionRequestOptions, 'actionExpected' | 'actionTicket' | 'proof' | 'presentRememberedFactor' | 'onResponse'> = {}): Promise<UpstreamResult> {
+  async function call(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, path: string, body: unknown, onError?: UpstreamOptions['onError'], idempotencyKey?: string, extra: Pick<SessionRequestOptions, 'actionExpected' | 'actionTicket' | 'proof' | 'presentRememberedFactor' | 'onResponse'> & { action?: string } = {}): Promise<UpstreamResult> {
     const method = value.method as HttpMethod;
     const sent = method === 'DELETE' || method === 'GET' ? undefined : body;
     // A step that may sign in sends the browser's user agent, so the session records the person's device.
@@ -1818,10 +1937,10 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     if (value.access === 'anonymous') {
       if (method === 'GET') return session.upstream(event, context, path);
       await session.ensureBinding(event, context);
-      const request: SessionRequestOptions & ObservedOperation = { method, body: sent, onError, ...(signsIn ? { forwardUserAgent: true, [observedOperation]: 'sign_in' as const } : {}), ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}), ...(extra.presentRememberedFactor ? { presentRememberedFactor: true } : {}), ...(extra.onResponse ? { onResponse: extra.onResponse } : {}) };
+      const request: SessionRequestOptions & ObservedOperation = { method, body: sent, onError, ...(signsIn ? { forwardUserAgent: true } : {}), ...(signsIn && value.approval !== 'poll' ? { [observedOperation]: 'sign_in' as const } : {}), ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}), ...(extra.presentRememberedFactor ? { presentRememberedFactor: true } : {}), ...(extra.onResponse ? { onResponse: extra.onResponse } : {}) };
       return session.upstream(event, context, path, request);
     }
-    if (value.stepUp) return elevation.stepUpWrite(event, context, path, sent, { method: method as Exclude<HttpMethod, 'GET'>, fresh: true, ...(value.keepInvalidProof === true ? { keepInvalidProof: true } : {}), ...(value.confirmVerify ? { unspentOn: verifyUnspent, ...(onError ? { onError } : {}) } : {}), ...(extra.presentRememberedFactor ? { presentRememberedFactor: true } : {}), ...(value.accountChange ? { accountChange: true } : {}) });
+    if (value.stepUp) return elevation.stepUpWrite(event, context, path, sent, { method: method as Exclude<HttpMethod, 'GET'>, fresh: true, ...(value.keepInvalidProof === true ? { keepInvalidProof: true } : {}), ...(value.confirmVerify ? { unspentOn: verifyUnspent, ...(onError ? { onError } : {}), ...(extra.action === undefined ? {} : { action: extra.action }) } : {}), ...(extra.presentRememberedFactor ? { presentRememberedFactor: true } : {}), ...(value.accountChange ? { accountChange: true } : {}) });
     if (method === 'GET') return session.call(event, context, path);
     if (value.accountChange) {
       // An account change without step-up of its own (the password change): only a held account change proof goes with
@@ -2128,7 +2247,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     try {
       // Tasselli 0.34 reads `phrase` as a required member of the body (null when the challenge asks for none): leaving it out
       // answers 400 `Authentication.InvalidInput`, which the host's guide says an acknowledgement should do.
-      result = await call(event, context, value, value.path, { challengeId: held.challengeId, phrase: held.phrase ? phrase : null }, onError);
+      result = await call(event, context, value, value.path, { challengeId: held.challengeId, phrase: held.phrase ? phrase : null }, onError, undefined, { action: held.challengeId });
     } catch (error) {
       if (error instanceof AppError && error.source === 'backend') {
         // Unknown, expired, verified or locked: the host says one thing, and the held challenge is of no use.
@@ -2143,6 +2262,102 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     const expiresAt = Math.min(instantOf(answer.expiresAt), Date.now() + 15 * 60_000);
     held.ticket = { value: answer.ticket, expiresAt };
     held.expiresAt = Math.max(held.expiresAt, expiresAt);
+    return undefined;
+  }
+
+  // The begin of a QR approval (Tasselli 0.39): the code goes to the browser, and its id stays held with the binding that
+  // asked and what it is for. A new code replaces the held one, as it does at the host.
+  async function approvalBegin(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, path: string, fields: Record<string, unknown>): Promise<DeviceKeyApproval> {
+    const purpose = fields.purpose === 'accountChange' ? ('accountChange' as const) : undefined;
+    let action: string | undefined;
+    if (fields.originalRequestId !== undefined) {
+      if (purpose) badInput();
+      action = heldUnder(event, context, fields.originalRequestId as string)?.challengeId;
+      if (action === undefined) throw new AppError('Bff.ChallengeExpired', 409);
+    }
+    const body = { ...(value.continuation ? { continuation: continuationOf(context) } : {}), ...(purpose ? { purpose } : {}), ...(action === undefined ? {} : { actionChallengeId: action }) };
+    let result: UpstreamResult;
+    try {
+      result = await call(event, context, value, path, body);
+    } catch (error) {
+      // A begin sends no proof but the continuation: refused as one, the login behind it is over.
+      if (value.continuation && error instanceof AppError && error.source === 'backend' && error.code === 'Authentication.InvalidProof') {
+        delete context.pending;
+        throw new AppError('Bff.FlowExpired', 409);
+      }
+      throw error;
+    }
+    const code = parseApproval(answerOf(value, result));
+    const binding = await bindingDigest(event, context);
+    const cancelNonce = value.continuation ? context.pending?.cancelNonce : undefined;
+    context.enrollment = {
+      kind: value.holds!,
+      challengeId: code.approvalId,
+      expiresAt: Math.min(Date.parse(code.expiresAt), Date.now() + 15 * 60_000) + approvalGraceMs,
+      ...(typeof cancelNonce === 'string' ? { cancelNonce } : {}),
+      ...(binding ? { binding } : {}),
+      ...(purpose ? { purpose } : {}),
+      ...(action === undefined ? {} : { action }),
+    };
+    return code;
+  }
+
+  // The codes that end a QR approval; after any other failure the same code is polled again.
+  const spentApproval = new Set(['Authentication.ApprovalRefused', 'Authentication.ApprovalExpired', 'Authentication.InvalidProof']);
+
+  // One poll of a QR approval. Only the answer that ends it changes the context: a waiting one keeps the held code and,
+  // at sign-in, the backend request id the code was first polled with.
+  async function approvalPoll(event: RequestEvent, context: KitContext<Product>, key: string, value: CeremonyEntry, path: string, fields: Record<string, unknown>, digest: string): Promise<unknown> {
+    const id = await challengeOf(event, context, value.uses!, value);
+    // Another tab began a newer code: this one is not polled in its place.
+    if (fields.approvalId !== id) throw new AppError('Bff.ChallengeExpired', 409);
+    const { purpose, action } = context.enrollment!;
+    const login = value.kind === 'login';
+    const body: Record<string, unknown> = { ...fields };
+    let step: string | undefined;
+    if (login) {
+      body.continuation = continuationOf(context);
+      step = await stepOf(context, key, value, digest);
+      const known = context.loginStep?.key === step;
+      body.requestId = stepRequestId(context, step, digest, context.pending?.cancelNonce);
+      // Stored before its first send only: every later poll of the code repeats it.
+      if (!known) await layer.checkpoint(event, context);
+    }
+    const end = () => {
+      if (context.enrollment?.kind === value.uses && context.enrollment?.challengeId === id) delete context.enrollment;
+      if (step !== undefined && context.loginStep?.key === step) delete context.loginStep;
+    };
+    const refusedProof = (error: unknown) => error instanceof AppError && error.source === 'backend' && error.code === 'Authentication.InvalidProof';
+    let result: UpstreamResult;
+    try {
+      try {
+        result = await call(event, context, value, path, body);
+      } catch (error) {
+        // A poll that lost to the one that redeemed the code: the same request id gets that sign-in's session.
+        if (!login || !refusedProof(error)) throw error;
+        result = await call(event, context, value, path, body);
+      }
+    } catch (error) {
+      if (error instanceof AppError && error.source === 'backend') {
+        if (spentApproval.has(error.code)) end();
+        // The access policy or a block refused the login after the approval: its continuation is spent.
+        else if (login && (error.code === 'Authentication.AccountBlocked' || error.code === 'Authentication.AccessDenied')) {
+          end();
+          delete context.pending;
+        }
+      }
+      throw error;
+    }
+    const answer = answerOf(value, result);
+    if (result.status === 202) return new ApprovalWaiting(answer);
+    if (result.status !== 200 || !isObject(answer)) invalid();
+    end();
+    if (login) {
+      delete context.flowError;
+      delete context.flowErrorReason;
+      return session.establishSession(event, context, answer);
+    }
+    elevation.holdProof(context, { proof: answer.proof, expiresAt: answer.expiresAt, ...(purpose === 'accountChange' ? { purpose } : {}), ...(typeof action === 'string' ? { action } : {}) }, event);
     return undefined;
   }
 
@@ -2163,6 +2378,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     });
     if (value.emailChallenge === 'request') return emailRequest(event, context, value, path);
     if (value.emailChallenge === 'code') return emailCode(event, context, value, path, fields);
+    if (value.approval === 'begin') return approvalBegin(event, context, value, path, fields);
+    if (value.approval === 'poll') return approvalPoll(event, context, key, value, path, fields, digest);
     let body: Record<string, unknown> = {};
     for (const [name, item] of Object.entries(fields)) if (!params.includes(name)) body[name] = item;
     if (value.input) body = adapted(value.input, body);
@@ -2454,7 +2671,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         let idempotencyKey = repeatWrite ? prior.key : undefined;
         // A sign-out stores nothing before its send: sending it again is harmless, and its only write is the ended
         // context, which another process's write cannot refuse.
-        if (!repeatStep && !repeatWrite && value.kind !== 'sign-out') {
+        // Nor does a poll of a QR approval: the host makes its repeat safe, and only the poll that ends it leaves a receipt.
+        if (!repeatStep && !repeatWrite && value.kind !== 'sign-out' && value.approval !== 'poll') {
           const sentFrom = value.retry === 'idempotent' ? await bindingDigest(event, context) : undefined;
           if (value.retry === 'idempotent') idempotencyKey = randomToken();
           remember(context, {
@@ -2491,6 +2709,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           if (error instanceof AppError && error.status < 500) context.receipts = (context.receipts ?? []).filter((item) => item.id !== id);
           throw error;
         }
+        if (answer instanceof ApprovalWaiting) return reply({ state: null, value: answer.value }, 202);
         // A sign-in or a sign-out rotated the context and its salt: the receipt is keyed under the new one.
         const binding = await bindingDigest(event, context);
         remember(context, {

@@ -17,7 +17,7 @@ export interface ActionChallengeView {
   phrase: { text: string; caseSensitive: boolean } | null;
   /** The authentication the verification demands, or null when the session's own suffices. */
   assurance: { level: string; maximumAgeSeconds: number } | null;
-  /** The step-up methods that meet it for this account: `primary`, `totp`, `passkey`. */
+  /** The step-up methods that meet it for this account: `primary`, `totp`, `passkey`, `deviceKeyApproval`. */
   methods: string[];
   attemptsLeft: number;
   expiresAt: string;

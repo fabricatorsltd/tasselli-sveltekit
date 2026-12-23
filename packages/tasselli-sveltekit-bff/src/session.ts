@@ -358,7 +358,8 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
 // ---------------------------------------------------------------------------------------------------------------------
 // The authentication state
 
-export type SecondFactorMethod = 'totp' | 'passkey' | 'recovery';
+/** `deviceKeyApproval` (Tasselli 0.39, RFC 0011): the person approves a code this browser shows, in the app that holds the device key. */
+export type SecondFactorMethod = 'totp' | 'passkey' | 'recovery' | 'deviceKeyApproval';
 
 /** Where a remembered factor counts: `zone` only inside the host's listed networks, `anyNetwork` on every address. */
 export type RememberFactorScope = 'zone' | 'anyNetwork';
@@ -862,7 +863,7 @@ const rememberOffer = (pending: SecondFactorPending): { rememberFactorOffered?: 
   rememberScopes.includes(pending.rememberFactorScope as string) ? { rememberFactorOffered: true, rememberFactorScope: pending.rememberFactorScope } : {};
 
 const clientTokenPattern = /^[A-Za-z0-9_-]{43}$/;
-const secondFactorMethods: readonly SecondFactorMethod[] = ['totp', 'passkey', 'recovery'];
+const secondFactorMethods: readonly SecondFactorMethod[] = ['totp', 'passkey', 'recovery', 'deviceKeyApproval'];
 const lapsedCodes = new Set(['Authentication.InvalidSession', 'Authentication.Unauthorized']);
 // What the session login answers when the access policy refuses a login whose proof it spent: a Deny (403), a factor
 // the person does not have yet (403) and a factor the login did not present (401, sign in again with one).

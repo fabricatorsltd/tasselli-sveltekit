@@ -104,6 +104,11 @@ export interface StepUpWriteOptions {
    * `Bff.StepUpRequired` with `params.purpose: 'accountChange'` and the `level` and `methods` the backend named.
    */
   accountChange?: boolean;
+  /**
+   * The challenge id of the action confirmation this write verifies. A held proof made for an action (a QR approval of
+   * Tasselli 0.39) goes only with the verification of that action; every other write leaves it unsent and unspent.
+   */
+  action?: string;
 }
 
 export interface Elevation<Product> {
@@ -112,7 +117,7 @@ export interface Elevation<Product> {
    * Keeps a proof from a step-up answer for the next step-up write, for at most the proof lifetime, with the binding
    * it was issued under. Pass the `event` when the session strategy's `binding` reads it.
    */
-  holdProof(context: KitContext<Product>, proof: { proof: unknown; expiresAt?: unknown; purpose?: 'accountChange' }, event?: RequestEvent): void;
+  holdProof(context: KitContext<Product>, proof: { proof: unknown; expiresAt?: unknown; purpose?: 'accountChange'; action?: string }, event?: RequestEvent): void;
   /**
    * Opens the elevation window with `proof` and records its end. The proof is sent once: a lapsed session or a CSRF
    * recovery answers 409 `Bff.StepUpRequired`, and a lost answer is settled by reading the state, never by a resend.
@@ -155,7 +160,7 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
 
   const bindingOf = (event: RequestEvent | undefined, context: KitContext<Product>) => session.strategy.binding?.(event as RequestEvent, context) ?? null;
 
-  function holdProof(context: KitContext<Product>, held: { proof: unknown; expiresAt?: unknown; purpose?: 'accountChange' }, event?: RequestEvent) {
+  function holdProof(context: KitContext<Product>, held: { proof: unknown; expiresAt?: unknown; purpose?: 'accountChange'; action?: string }, event?: RequestEvent) {
     if (typeof held.proof !== 'string' || !proofPattern.test(held.proof)) throw new AppError('Bff.InvalidBackendResponse', 502);
     let expiresAt = Date.now() + lifetime;
     if (held.expiresAt !== undefined) {
@@ -163,7 +168,7 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
       if (!Number.isFinite(server)) throw new AppError('Bff.InvalidBackendResponse', 502);
       expiresAt = Math.min(expiresAt, server);
     }
-    context.stepUp = { token: held.proof, expiresAt, binding: bindingOf(event, context), ...(held.purpose === 'accountChange' ? { purpose: 'accountChange' as const } : {}) };
+    context.stepUp = { token: held.proof, expiresAt, binding: bindingOf(event, context), ...(held.purpose === 'accountChange' ? { purpose: 'accountChange' as const } : {}), ...(held.action === undefined ? {} : { action: held.action }) };
   }
 
   async function exchange(
@@ -261,7 +266,7 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
     const fresh = write.fresh === true;
     const now = Date.now();
     // An account change proof serves an account change only: any other write goes as if none were held, and leaves it.
-    const live = context.stepUp && !context.stepUp.used && context.stepUp.expiresAt > now && (write.accountChange === true || context.stepUp.purpose !== 'accountChange') ? context.stepUp : undefined;
+    const live = context.stepUp && !context.stepUp.used && context.stepUp.expiresAt > now && (write.accountChange === true || context.stepUp.purpose !== 'accountChange') && (context.stepUp.action === undefined || context.stepUp.action === write.action) ? context.stepUp : undefined;
     if (live) {
       live.used = true;
       await checkpoint(event, context);
@@ -330,8 +335,8 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
       if (!fresh && error.code !== 'Bff.StepUpRequired' && error.code !== 'Authentication.InvalidProof' && (elevated || (!live && (context.elevatedUntil ?? 0) > now))) {
         context.freshProof = Date.now() + 5 * 60_000;
       }
-      // A write that went without a proof leaves a held account change proof for the change it was begun for.
-      if (live || context.stepUp?.purpose !== 'accountChange') delete context.stepUp;
+      // A write that went without a proof leaves a held account change proof, or an action's, for what it was begun for.
+      if (live || (context.stepUp?.purpose !== 'accountChange' && context.stepUp?.action === undefined)) delete context.stepUp;
       if (refusedElevationProof) delete context.elevatedUntil;
       if (write.returnView !== undefined) {
         if (!options.returnTarget) throw new TypeError('returnView needs a returnTarget in createElevation.');

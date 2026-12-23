@@ -1176,7 +1176,7 @@ test('the table is restricted, extended and checked at construction', () => {
   assert.isTrue(full.routes.some((route) => route.method === 'POST' && route.path.test('/auth/oidc/callback/google') && route.redirect));
   assert.isTrue(full.routes.some((route) => route.method === 'DELETE' && route.path.test('/auth/identity/factors/f-1') && route.bodyless));
   assert.isFalse(full.routes.some((route) => route.path.test('/auth/identity/factors/a/b')));
-  assert.strictEqual(Object.keys(tasselliCeremonies).length, 36);
+  assert.strictEqual(Object.keys(tasselliCeremonies).length, 40);
 
   const bad: [string, () => unknown][] = [
     ['unknown Tasselli ceremony', () => ceremonyTable({ enable: ['/nope'] })],

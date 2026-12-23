@@ -287,7 +287,7 @@ const observedBackendCodes = new Set(
   [
     'AccessDenied', 'AccessPolicyUnavailable', 'AccountBlocked', 'AccountNotLinked', 'ActionAlreadyCompleted', 'ActionChallengeExpired',
     'ActionConfirmationLimit', 'ActionConfirmationNotConfigured', 'ActionConfirmationRequired', 'ActionPhraseMismatch', 'AlreadyUsed',
-    'AttemptsExceeded', 'ClientRejected', 'Conflict', 'CsrfRejected', 'Denied', 'ElevationUnavailable', 'EmailConfirmationExhausted',
+    'ApprovalExpired', 'ApprovalRefused', 'AttemptsExceeded', 'ClientRejected', 'Conflict', 'CsrfRejected', 'Denied', 'ElevationUnavailable', 'EmailConfirmationExhausted',
     'EmailConfirmationExpired', 'EmailConfirmationUsed', 'EmailConfirmationWrongCode', 'Expired', 'ExternalRejected', 'Forbidden',
     'InvalidCredentials', 'InvalidInput', 'InvalidLoginInformation', 'InvalidProof', 'InvalidRefreshToken', 'InvalidRequest',
     'InvalidSession', 'MfaLoginRequired', 'MfaSetupRequired', 'NotFound', 'PasswordPolicy', 'PasswordWriteRefused', 'RateLimited',
@@ -346,7 +346,7 @@ function errorParams(value: unknown): Record<string, string | number> | undefine
 // names the Kit speaks joined by commas (empty when none can be used here) and `availableAt`. A member of another shape
 // is left out.
 const changeLevels = new Set(['primary', 'multiFactor', 'phishingResistant']);
-const changeMethods = new Set(['totp', 'passkey']);
+const changeMethods = new Set(['totp', 'passkey', 'deviceKeyApproval']);
 const instantText = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 function accountChangeParams(code: string, status: number, body: { isSuccess?: unknown; error?: { level?: unknown; methods?: unknown; availableAt?: unknown } }): Record<string, string> | undefined {
   const error = body.isSuccess === false && body.error && typeof body.error === 'object' ? body.error : undefined;
