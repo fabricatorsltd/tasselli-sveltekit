@@ -34,6 +34,7 @@ code.
 - `/step-up/device-key-approval` takes `originalRequestId`, the challenged write an approval is for. The BFF sends the host
   the id of its challenge, and sends the proof only with that action's verification.
 - `CeremonyEntry` has the new optional member `approval`, for a product's own entry over these routes.
+- A table without the two sign-in operations drops the method from a login that offers another one.
 - An observation names `Authentication.ApprovalRefused` and `Authentication.ApprovalExpired`.
 
 ### @tasselli/sveltekit-presentation
@@ -44,10 +45,11 @@ code.
 
 - `AuthFlow` and `StepUpDialog` offer "App on your phone" when the state lists the method: the QR code through the
   product's `qr` renderer, the number to enter in the app, the status, the time left and "New code"; on a touch screen or in
-  a narrow window, a link that opens the app. See
+  a narrow window, a link that opens the app, with "Show the QR code" under it. See
   [approval in the app](docs/content/ceremonies-ui.md#approval-in-the-app).
 - `SecurityPanel` and the account change step-up count the app as a second factor when step-up lists it.
 - `/stepup` exports `beginApproval`, `watchApproval` and `approvalOperations`, for a product that builds its own screen.
+- A `qr` renderer that takes over three seconds counts as failed, in `SecurityPanel` too: the secret and the address show.
 - New messages `kit.auth.method_approval` and `kit.approval.*`, in English and Italian. A product with a catalog of its own in
   another language translates them.
 
