@@ -303,7 +303,7 @@ const outcome = await session.establishSession(event, context, value);
   status (passkey login), `{ status: 'secondFactorRequired', continuation, methods, expiresAt }` (held as
   `context.pending` with `kind: 'second-factor'` for at most 5 minutes), or a `{ userId, proof }` to exchange. A method
   the Kit does not speak (Tasselli 0.35's `deviceKey`, which the host offers only to a native client) is left out of
-  `methods`; an answer with no `totp`, `passkey` or `recovery` is 502 `Bff.InvalidBackendResponse`.
+  `methods`; an answer with no `totp`, `passkey`, `recovery` or `deviceKeyApproval` is 502 `Bff.InvalidBackendResponse`.
 - An impersonation grant (`{ session: { ..., actor }, csrfToken }`, no status, with a new binding) is a sign-in as
   well: pass it to `establishSession`, so the context rotates and the `signIn` hook clears the product state of the
   staff member. Product code that applied the grant without it would keep that state under the old context id.

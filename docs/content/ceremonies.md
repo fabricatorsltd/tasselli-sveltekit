@@ -206,6 +206,8 @@ The Kit's own components and presentation client read the default shape, so an o
 | `/login/second-factor/totp`, `/recovery` | POST `login/browser/second-factor/{totp,recovery}` | `code`, `loginInformation?`; the TOTP step also `rememberFactor?` | adds the continuation; a ticked `rememberFactor` goes to the host only when the login offered it |
 | `/login/second-factor/passkey` | POST `login/browser/second-factor/passkey` | none | start; value `{ publicKey, expiresAt }` |
 | `/login/second-factor/passkey/complete` | POST `.../passkey/complete` | `credential`, `loginInformation?`, `rememberFactor?` | single-use challenge; a ticked `rememberFactor` goes to the host only when the login offered it |
+| `/login/second-factor/device-key-approval` | POST `login/browser/second-factor/device-key-approval` (Tasselli 0.39) | none | start; value `{ approvalId, link, number, expiresAt, expiresInSeconds, retryAfterSeconds }`; see [approval with the device key](#approval-with-the-device-key) |
+| `/login/second-factor/device-key-approval/complete` | POST `.../complete` | `approvalId`, `loginInformation?` | 202 `{ status, retryAfterSeconds }` while the person has not approved, else as any login step |
 | `/login/passkey` | POST `passkey-login/browser/begin` | none | start; value `{ publicKey, expiresAt }` |
 | `/login/passkey/complete` | POST `passkey-login/browser/complete` | `credential`, `loginInformation?` | never resent (Tasselli answers 400 `InvalidProof` to a repeat) |
 | `/login/email-link` | POST `login/browser/email-link` | `login` | |
@@ -218,6 +220,8 @@ The Kit's own components and presentation client read the default shape, so an o
 | `/reauthentication/external/complete` | POST `reauthentication/external/complete` (Tasselli 0.33) | `purpose?` | the proof is held; needs the flow of a [provider reauthentication](#tasselli-provider-reauthentication) back from its provider, else 409 `Bff.FlowExpired` and nothing is sent |
 | `/step-up/totp`, `/step-up/passkey` | POST `step-up/{totp,passkey}` | `purpose?` | start |
 | `/step-up/totp/complete`, `/step-up/passkey/complete` | POST `.../complete` | `code`; `credential` | the proof is held |
+| `/step-up/device-key-approval` | POST `step-up/device-key-approval` (Tasselli 0.39) | `purpose?` or `originalRequestId?` | start; value as at sign-in |
+| `/step-up/device-key-approval/complete` | POST `.../complete` | `approvalId` | 202 while the person has not approved, then the proof is held |
 | `/factors` | GET `factors` | | read |
 | `/factors/totp/enrollment` | POST `factors/totp/enrollment` | `name` | proof at begin; one-time value `{ sharedSecret, provisioningUri, expiresAt }`; an account change |
 | `/factors/totp/enrollment/complete` | POST `.../complete` | `code` | value `{ signInAgainForMfa }` |
@@ -284,7 +288,7 @@ Upstream paths are under `/auth/identity/`. `credential` is the WebAuthn respons
   of the first method's outcome: if that send had signed the person in, the new method meets a spent continuation
   and the person signs in again once the pending login lapses. Only a resend of the same body under the held id counts
   as a repeat for the `InvalidProof` rule below, so a wrong edited code keeps the pending login.
-- An entry's `factor` (`totp`, `recovery` or `passkey`, set on the Tasselli presets) is checked against the methods
+- An entry's `factor` (`totp`, `recovery`, `passkey` or `deviceKeyApproval`, set on the Tasselli presets) is checked against the methods
   the pending login offers before any receipt, held id or upstream call: an unoffered method answers 400
   `Bff.MethodNotOffered`. A replay of a finished step still answers from its receipt. Every entry with
   `continuation` must name its `factor`: `ceremonyTable` refuses one without it, and a table built some other way
@@ -366,7 +370,7 @@ a null member, another mode, an unknown removal level or an age outside 1 to 600
 In `Session` mode, the default, the host writes no such member, and nothing below happens: the browser sends no
 `purpose` and every write goes as before.
 
-- `purpose: 'accountChange'` on `/step-up/totp`, `/step-up/passkey`, `/reauthentication/password` or
+- `purpose: 'accountChange'` on `/step-up/totp`, `/step-up/passkey`, `/step-up/device-key-approval`, `/reauthentication/password` or
   `/reauthentication/external/complete` goes to the host as it is, and the BFF holds the proof that comes of it with
   that purpose (the state's `stepUpProof` says `purpose: 'accountChange'`). Any other value answers 400
   `Bff.InvalidInput`.
@@ -399,6 +403,37 @@ There is one challenge slot (`context.enrollment`) and one pending slot (`contex
 OIDC flow): starting a step-up drops an enrollment challenge in progress, and an OIDC login begin drops a pending
 second factor. A WebAuthn `credential` may be at most 16384 bytes of JSON, which holds a packed attestation with a
 certificate chain and every transport (about 5 KB).
+
+### Approval with the device key
+
+A Tasselli 0.39 host with `AddTasselliDeviceKeyApprovals` (RFC 0011) lets a browser be approved in the app that holds the
+person's device key. It names the method `deviceKeyApproval` in the login's `methods`, in the state's `stepUp.methods` and
+in the `methods` of a refusal or a challenge, and only for a person who can use it. A host that does not enable it never
+does, and the four operations are refused before any call at sign-in and answered by the host at step-up.
+
+- The begin answers what the page shows. The BFF checks each member: an `approvalId` of 43 base64url characters, an
+  `https:` link without credentials or a query whose fragment is that id, a number of two digits, an instant, and an
+  interval of 1 to 60 seconds; anything else is 502 `Bff.InvalidBackendResponse` and holds nothing. `expiresInSeconds` is
+  the BFF's own: the seconds left when it answered, so that a countdown needs no clock.
+- The code is held like a challenge, under the browser's binding; a new one takes its place. Each poll names its
+  `approvalId`, and one that is not the held code answers 409 `Bff.ChallengeExpired` without a call, so a tab never
+  collects the approval of the code another tab shows.
+- While the person has not approved, the answer is 202 `{ state: null, value: { status, retryAfterSeconds } }`, `status`
+  being `pending` or `opened`. Such a poll reads no state, writes no context and leaves no receipt.
+- At sign-in every poll of a code carries one backend `requestId`, so a poll after a lost answer gets the sign-in it
+  missed. A 400 `Authentication.InvalidProof` is sent once more with the same id; a second one ends the code, never the
+  pending login. A step-up has no request id, and its proof is held as the other methods' is.
+- 409 `Authentication.ApprovalRefused` and `Authentication.ApprovalExpired` end the code and pass as they are. A 5xx, a
+  429, a conflict or a lost answer keeps it, for up to 30 seconds after it expired. A begin the host answers with
+  `Authentication.InvalidProof` at sign-in means the login is over: 409 `Bff.FlowExpired`.
+- `originalRequestId` is the request id of a [challenged write](#confirm-a-product-write), from the challenge. The BFF
+  sends the host the id of that challenge as `actionChallengeId`, and never the browser. The host takes an approval for an
+  action only when it was begun this way; the BFF sends such a proof only with that action's verification, and
+  `stepUpProof` of the state leaves it out. With `purpose` it is 400 `Bff.InvalidInput`.
+- The id, the number and the link are in no log and no observation. A waiting poll is not counted as a `sign_in`.
+
+Mount the four operations as the others. A table entry of your own for these routes says `approval: 'begin'` or
+`approval: 'poll'`.
 
 ## Restrict and extend the table
 

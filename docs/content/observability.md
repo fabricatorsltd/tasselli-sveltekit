@@ -28,7 +28,7 @@ export const bff = createBff({
 | Field | Value |
 | --- | --- |
 | `route` | the matched route's `name` (checked at creation when `observe` is set); `unnamed` for a route without one (the Kit's session and ceremony routes have none), `unmatched` when no route accepted the call |
-| `operation` | on the Kit's own session calls only: `bind` (the context read that binds the browser), `sign_in` (a login step of the ceremonies, the OIDC callback of a sign-in, an OIDC resume and the `{ userId, proof }` exchange), `refresh`, `step_up` (the elevation exchange) and `sign_out` (logout and revoke-all) |
+| `operation` | on the Kit's own session calls only: `bind` (the context read that binds the browser), `sign_in` (a login step of the ceremonies other than the polls of an [approval](ceremonies.md#approval-with-the-device-key), the OIDC callback of a sign-in, an OIDC resume and the `{ userId, proof }` exchange), `refresh`, `step_up` (the elevation exchange) and `sign_out` (logout and revoke-all) |
 | `method` | `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, or `OTHER` |
 | `status` | the backend's HTTP status, when an answer arrived |
 | `outcome` | `ok`, `error`, `timeout`, `aborted` or `not_dispatched` |

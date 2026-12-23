@@ -3,6 +3,54 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## Unreleased
+
+The QR approval with the device key of Tasselli 0.39 (RFC 0011): a person confirms a browser sign-in, a step-up, an account
+change or a product action in the app that holds their device key. Against a host that does not register it, the same
+requests are sent and the screens are unchanged.
+
+**Migration:** update the Kit, the BFF first and then the screens, before the host lists `deviceKeyApproval` in a person's
+methods. An older Kit leaves the method out, so a person whose only factor is the app cannot finish a sign-in in the
+browser. Mount the four new operations (`/login/second-factor/device-key-approval`, `/step-up/device-key-approval` and
+`/complete` of each) as the others, and give `UiProvider` a `qr` renderer, without which the screens show a link and no
+code.
+
+### Breaking changes
+
+- `@tasselli/sveltekit-bff` and `@tasselli/sveltekit-presentation`: `SecondFactorMethod` and the `methods` of an
+  `ActionChallenge` gain `deviceKeyApproval`. `@tasselli/sveltekit-ui`: so do `StepUpMethod`, `StepUpRequest.methods` and
+  its own `ActionChallenge`. **Migration:** handle it where code switches over these types.
+- `@tasselli/sveltekit-ui`: a product's own step-up handler that offers `deviceKeyApproval` for a confirmable write must
+  begin it with the request's new `originalRequestId`. **Migration:** pass it to `beginApproval`; a handler that offers only
+  the other methods needs no change.
+
+### @tasselli/sveltekit-bff
+
+- Four ceremonies for the approval, at sign-in and at step-up. A poll the person has not answered yet is passed through as
+  202 `{ status, retryAfterSeconds }`, with no state read, context write or receipt. Every poll of a sign-in code carries one
+  backend request id, and a refused or expired code never ends the pending login. See
+  [approval with the device key](docs/content/ceremonies.md#approval-with-the-device-key).
+- `deviceKeyApproval` is read in the `methods` of a login, a refusal of an account change and an action challenge.
+- `/step-up/device-key-approval` takes `originalRequestId`, the challenged write an approval is for. The BFF sends the host
+  the id of its challenge, and sends the proof only with that action's verification.
+- `CeremonyEntry` has the new optional member `approval`, for a product's own entry over these routes.
+- An observation names `Authentication.ApprovalRefused` and `Authentication.ApprovalExpired`.
+
+### @tasselli/sveltekit-presentation
+
+- `createClient` reads an action challenge that names `deviceKeyApproval`; it dropped the whole challenge before.
+
+### @tasselli/sveltekit-ui
+
+- `AuthFlow` and `StepUpDialog` offer "App on your phone" when the state lists the method: the QR code through the
+  product's `qr` renderer, the number to enter in the app, the status, the time left and "New code"; on a touch screen or in
+  a narrow window, a link that opens the app. See
+  [approval in the app](docs/content/ceremonies-ui.md#approval-in-the-app).
+- `SecurityPanel` and the account change step-up count the app as a second factor when step-up lists it.
+- `/stepup` exports `beginApproval`, `watchApproval` and `approvalOperations`, for a product that builds its own screen.
+- New messages `kit.auth.method_approval` and `kit.approval.*`, in English and Italian. A product with a catalog of its own in
+  another language translates them.
+
 ## 0.9.0 (2026-12-22)
 
 Less memory held and less repeated work on the server; that work changes no API, limit or timeout.
