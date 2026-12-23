@@ -13,24 +13,20 @@ export const expectedPackages = ['bff', 'presentation', 'seo', 'tools', 'ui'].ma
 const namePattern = /^@tasselli\/sveltekit-[a-z]+$/;
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
 
-// The dist-tag of a version: a prerelease goes to `next`, so `latest` only ever names a release.
-export function distTag(version) {
-  return version.includes('-') ? 'next' : 'latest';
+// The dist-tag of a version: a prerelease goes to `next`, and a patch of an older line to `release-X.Y`, so `latest`
+// only ever names the newest release. `latest` is the version that tag names now, if any.
+export function distTag(version, latest) {
+  if (version.includes('-')) return 'next';
+  return latest && below(version, latest) ? `release-${version.split('.').slice(0, 2).join('.')}` : 'latest';
 }
 
-// Reads a package's registry document: the published version entry, if any, and the version `latest` names. Refuses a
-// release below `latest`, which an explicit `--tag latest` would otherwise move backwards.
+// Reads a package's registry document: the published version entry, if any, and the dist-tag the version goes to.
 export async function registryState(name, version) {
   const response = await fetch(new URL(name.replace('/', '%2f'), registry));
-  if (response.status === 404) return { published: undefined };
+  if (response.status === 404) return { published: undefined, tag: distTag(version) };
   if (!response.ok) throw new Error(`${name}: the registry answered ${response.status}`);
   const document = await response.json();
-  const latest = document['dist-tags']?.latest;
-  const published = document.versions?.[version];
-  if (!published && distTag(version) === 'latest' && latest && below(version, latest)) {
-    throw new Error(`${name}@${version} is below latest (${latest}); publish it by hand with another dist-tag`);
-  }
-  return { published };
+  return { published: document.versions?.[version], tag: distTag(version, document['dist-tags']?.latest) };
 }
 
 function below(version, other) {

@@ -1,7 +1,8 @@
 name: publish
 
 # Publishes the Kit packages to the public npm registry with npm trusted publishing (OIDC); no npm token is stored.
-# Runs on a release tag v<version> whose commit is on main and passed the exact main ci run, or by hand on such a tag.
+# Runs on a release tag v<version> whose commit is on main, or on the branch release/X.Y of its line, and passed the
+# exact ci run of that branch, or by hand on such a tag.
 # The publish job waits in the `npmjs-push` environment (required reviewers, v* tags only). Each package's trusted
 # publisher on npmjs.com names this repository, this file (publish.yaml) and that environment. See
 # docs/content/releasing.md.
@@ -27,6 +28,7 @@ jobs:
     outputs:
       sha: ${{ steps.gate.outputs.sha }}
       tag: ${{ steps.gate.outputs.tag }}
+      branch: ${{ steps.gate.outputs.branch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,7 +36,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: gate
-        name: Check the tag, its commit on main and the main ci run of that commit
+        name: Check the tag, the branch of its commit and the ci run of that commit
         env:
           GH_TOKEN: ${{ github.token }}
           REF_TYPE: ${{ github.ref_type }}
@@ -46,24 +48,47 @@ jobs:
             echo '::error::Publish runs only on a release tag v<semver>.'
             exit 1
           fi
+          line="release/${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
           if [[ ! "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
             echo '::error::Invalid release commit.'
             exit 1
           fi
-          if ! git merge-base --is-ancestor "$RELEASE_SHA" refs/remotes/origin/main; then
-            echo '::error::The release commit must be on main.'
+          if git merge-base --is-ancestor "$RELEASE_SHA" refs/remotes/origin/main; then
+            branch=main
+          elif git merge-base --is-ancestor "$RELEASE_SHA" "refs/remotes/origin/$line" 2>/dev/null; then
+            branch="$line"
+          else
+            echo "::error::The release commit must be on main or on $line."
             exit 1
           fi
           runs=$(gh api --method GET "repos/$REPOSITORY/actions/workflows/ci.yml/runs" \
-            -f head_sha="$RELEASE_SHA" -f branch=main -f event=push -f per_page=100)
-          if ! jq -e --arg sha "$RELEASE_SHA" --arg repo "$REPOSITORY" '
-              [.workflow_runs[] | select(.head_sha == $sha and .head_branch == "main" and .event == "push" and
+            -f head_sha="$RELEASE_SHA" -f branch="$branch" -f event=push -f per_page=100)
+          if ! jq -e --arg sha "$RELEASE_SHA" --arg repo "$REPOSITORY" --arg branch "$branch" '
+              [.workflow_runs[] | select(.head_sha == $sha and .head_branch == $branch and .event == "push" and
                 .path == ".github/workflows/ci.yml" and .head_repository.full_name == $repo)] |
               sort_by(.run_number) | last | .status == "completed" and .conclusion == "success"' <<< "$runs" > /dev/null; then
-            echo '::error::The main ci run of this commit has not passed; run publish again on the tag once it has.'
+            echo "::error::The ci run of this commit on $branch has not passed; run publish again on the tag once it has."
             exit 1
           fi
-          printf 'sha=%s\ntag=%s\n' "$RELEASE_SHA" "$REF_NAME" >> "$GITHUB_OUTPUT"
+          printf 'sha=%s\ntag=%s\nbranch=%s\n' "$RELEASE_SHA" "$REF_NAME" "$branch" >> "$GITHUB_OUTPUT"
+      # A release branch must be as closed as the v* tags: otherwise anyone who can push could prepare a release.
+      - name: Check the release branch ruleset
+        if: steps.gate.outputs.branch != 'main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          for id in $(gh api "repos/$REPOSITORY/rulesets?includes_parents=true" --paginate \
+              --jq '.[] | select(.target == "branch" and .enforcement == "active") | .id'); do
+            if gh api "repos/$REPOSITORY/rulesets/$id" | jq -e '
+                ((.conditions.ref_name.include // []) | index("refs/heads/release/*")) and
+                ((.conditions.ref_name.exclude // []) | length) == 0 and
+                ([.rules[].type] | index("creation") and index("update") and index("deletion") and index("non_fast_forward"))' > /dev/null; then
+              exit 0
+            fi
+          done
+          echo '::error::Add an active branch ruleset on refs/heads/release/* that restricts creation, update, deletion and force pushes.'
+          exit 1
       # GitHub creates an environment a job names when it does not exist, with no protection, so the publish job would
       # run unreviewed. Refuse unless `npmjs-push` exists with required reviewers and only the v* tag deploys to it,
       # and a tag ruleset guards v* tags. Any API error stops the run too.

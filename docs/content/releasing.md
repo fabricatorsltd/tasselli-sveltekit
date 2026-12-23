@@ -29,16 +29,28 @@ packs each package, checks that every export target, `README.md` and `LICENSE` a
 `npm publish --dry-run` on each tarball in publishing order. It needs no npm login and publishes nothing. The
 tarballs, `release.json` and `SHA256SUMS` land in `.artifacts/release`. `--out` changes the folder: it must be new,
 empty or hold only a previous preflight's files, and never the repository root, the home folder or a folder above
-them; the preflight deletes only its own earlier files there. A prerelease version goes to the `next` dist-tag, a
-release to `latest`; a release below the version `latest` names is refused (publish such a backport by hand with
-another dist-tag).
+them; the preflight deletes only its own earlier files there. A prerelease version goes to the `next` dist-tag and a
+release to `latest`. A release below the version `latest` names goes to `release-X.Y`, so `latest` never moves back.
+
+## Patch releases
+
+A version `X.Y.Z` is released from `main`, or from the branch `release/X.Y` when `main` already holds work for the next
+version:
+
+1. Fix the problem on `main`. For a security problem, keep the fix unpushed until the patch is ready.
+2. Create `release/X.Y` from the last tag of that line, or use it if it exists, and cherry-pick the fix. A line whose
+   last tag is older than this rule also needs the commit that added it: a tag runs the workflow of its own commit.
+3. Raise the version, move the changelog entry to it, and push the branch. Its `ci` run must pass on that commit.
+4. Tag that commit `vX.Y.Z` and push the tag. The gate refuses a commit on another line's branch.
+5. Add the released changelog section to `main`.
 
 ## The publish workflow
 
 A push of the tag `v<version>`, or a manual run on that tag, starts four jobs:
 
-1. `gate` (read only): the ref is a `v<semver>` tag, its commit is on `main`, and the `ci` run of that commit on `main`
-   passed. It also reads the repository settings below and stops unless the `npmjs-push` environment exists with
+1. `gate` (read only): the ref is a `v<semver>` tag, its commit is on `main` or on the `release/X.Y` branch of that
+   version, and the `ci` run of that commit on that branch passed. A release branch also needs an active branch ruleset
+   on `refs/heads/release/*` that restricts creation, update, deletion and force pushes. The gate also reads the repository settings below and stops unless the `npmjs-push` environment exists with
    required reviewers and only `v*` tags deploying to it, and an active tag ruleset on `refs/tags/v*` restricts
    creation, update and deletion. Otherwise the run stops; fix the cause and run it again on the tag.
 2. `verify` (read only): `npm ci`, build, `test:dist`, unit tests and the preflight with the tag. The tarballs and
@@ -71,6 +83,8 @@ settings themselves make the publish job wait for a reviewer.
 
 - GitHub environment `npmjs-push`: required reviewers, deployment tags limited to `v*`, no branches.
 - A tag ruleset on `refs/tags/v*` that restricts creation, update and deletion to maintainers.
+- Before the first patch from a release branch: a branch ruleset on `refs/heads/release/*` that restricts creation,
+  update, deletion and force pushes to maintainers.
 - Per package on npmjs.com (Settings, Trusted publishing, GitHub Actions): organization `fabricatorsltd`, repository
   `tasselli-sveltekit`, workflow `publish.yaml`, environment `npmjs-push`, allowed action "npm publish". The environment
   name matters: a workflow edited to drop or rename the environment no longer matches the trusted publisher.
