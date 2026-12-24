@@ -434,6 +434,26 @@ describe('NotificationPreferences', () => {
     expect(calls.every((call) => call.path === '/notifications/preferences/digest?scope=team%3A1' && call.method === 'PUT')).toBe(true);
   });
 
+  it('reads again when the product changes the scope, and sends no edit that waited for the old one', async () => {
+    const sent: string[] = [];
+    const settles: Array<() => void> = [];
+    const got: string[] = [];
+    const client: NotificationClient = {
+      get: async <T>(path: string) => (got.push(path), structuredClone(path.includes('/scopes') ? scopes : settings()) as T),
+      operation: (path) => new Promise<void>((resolve) => (sent.push(path), settles.push(resolve))),
+    };
+    const user = userEvent.setup();
+    const view = render(NotificationPreferences, { props: { client, scope: 'team:1' } });
+    const hour = await screen.findByRole('combobox', { name: 'Time of the digest' });
+    await user.selectOptions(hour, '18:00');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Day of the weekly digest' }), 'Friday');
+    await view.rerender({ client, scope: 'team:2' });
+    await waitFor(() => expect(got).toContain('/api/notifications/preferences?scope=team%3A2'));
+    settles[0]!();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sent).toEqual(['/notifications/preferences/digest?scope=team%3A1']);
+  });
+
   it('shows UTC when the product names no time zone', async () => {
     mount({ timeZone: undefined });
     expect(await screen.findByText('Times are in the UTC time zone.')).toBeTruthy();

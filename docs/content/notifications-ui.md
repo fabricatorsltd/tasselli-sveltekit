@@ -144,7 +144,7 @@ the digest in the person's directory time zone (UTC when unknown), so the produc
 | Prop | Default | Purpose |
 | --- | --- | --- |
 | `client` | the provider's `client` | The presentation client: its `operation` sends the `PUT` with the CSRF token. |
-| `scope` | none | The scope to edit first. |
+| `scope` | none | The scope to edit first. A later change of it reads that scope; a digest edit still waiting to be sent is dropped, never saved for another scope. |
 | `onScopeChange(scope)` | none | Called when the person picks another scope. |
 | `timeZone` | `UTC` | The person's directory time zone (an IANA name), shown next to the hour. |
 | `typeLabel(entry)` | the type key | The name of a type for the person, from the product's catalog. |

@@ -323,14 +323,22 @@ describe('WebhookSubscriptions: a host that confirms its changes', () => {
   });
 
   it('reads a lost answer as an unknown outcome and sends the change to the scope it was first sent to', async () => {
-    const { user, sent, rerender, client } = confirming([subscription(1)], () => refused('Bff.OutcomeUnknown', 409), true, 'team/7');
+    const { user, sent } = confirming([subscription(1)], () => refused('Bff.OutcomeUnknown', 409), true, 'team/7');
     await user.click(await screen.findByRole('button', { name: `Create a new signing secret for ${isolate('Billing 1')}` }));
     const dialog = await screen.findByRole('alertdialog');
     await within(dialog).findByText(`Affects: ${isolate('hooks.example')}`);
-    await rerender({ config: {}, webhooks: { client, formatInstant, confirm: true, scope: 'team/8' } });
     await user.click(within(dialog).getByRole('button', { name: 'New secret' }));
     expect(await screen.findByText(/could not tell whether the change was made/)).toBeTruthy();
     expect(sent.map((call) => call.path)).toEqual([`/webhooks/subscriptions/${guid(1)}/secrets?scope=team%2F7`, `/webhooks/subscriptions/${guid(1)}/secrets?scope=team%2F7`]);
+  });
+
+  it('drops an open confirmation when the scope changes, and sends nothing more for the old one', async () => {
+    const { user, sent, rerender, client } = confirming([subscription(1)], () => refused('Bff.OutcomeUnknown', 409), true, 'team/7');
+    await user.click(await screen.findByRole('button', { name: `Create a new signing secret for ${isolate('Billing 1')}` }));
+    await within(await screen.findByRole('alertdialog')).findByText(`Affects: ${isolate('hooks.example')}`);
+    await rerender({ config: {}, webhooks: { client, formatInstant, confirm: true, scope: 'team/8' } });
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(sent.map((call) => call.path)).toEqual([`/webhooks/subscriptions/${guid(1)}/secrets?scope=team%2F7`]);
   });
 
   it('keeps the classic confirmation when the host cannot challenge, and sends the write once without asking for the guard', async () => {
@@ -1461,5 +1469,52 @@ describe('WebhookSubscriptions: language', () => {
     expect(screen.getByRole('button', { name: 'Aggiungi un endpoint' })).toBeTruthy();
     expect(await screen.findByText('Attivo')).toBeTruthy();
     expect(screen.getByText('1 evento')).toBeTruthy();
+  });
+});
+
+describe('WebhookSubscriptions: a change of scope', () => {
+  const lists = (path: string) => ({ subscriptions: [path.includes('scope=b') ? subscription(2) : subscription(1)] });
+  const reads = { '/api/webhooks/subscriptions?scope=a': () => lists(''), '/api/webhooks/subscriptions?scope=b': () => lists('scope=b'), '/api/webhooks/types': { types } };
+
+  it('reads the new scope and lets no late answer of the old one into it', async () => {
+    let created!: (value: unknown) => void;
+    const fake = fakeClient(reads, () => new Promise((resolve) => (created = resolve)));
+    const props = { client: fake.client, formatInstant, scope: 'a' };
+    const view = render(WebhookHost, { props: { webhooks: props } });
+    const user = userEvent.setup();
+    await screen.findByRole('row', { name: /Billing 1/ });
+    await user.click(screen.getByRole('button', { name: 'Add an endpoint' }));
+    const form = screen.getByRole('dialog');
+    await user.type(within(form).getByLabelText(/^Address/), 'https://hooks.example/new');
+    await user.click(within(form).getByRole('checkbox', { name: /^Send every event/ }));
+    await user.click(within(form).getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(fake.calls).toHaveLength(1));
+
+    await view.rerender({ webhooks: { ...props, scope: 'b' } });
+    await screen.findByRole('row', { name: /Billing 2/ });
+    expect(screen.queryByRole('row', { name: /Billing 1/ })).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    created({ subscription: subscription(3), secret: { id: guid(300), value: secretValue } });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByRole('row', { name: /Billing 3/ })).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.body.textContent).not.toContain(secretValue);
+  });
+
+  it('does not send a write that was still waiting for a verification', async () => {
+    let verified!: (value: boolean) => void;
+    const stepUp = () => new Promise<boolean>((resolve) => (verified = resolve));
+    const fake = fakeClient(reads, () => refused('Bff.StepUpRequired', 409));
+    const props = { client: fake.client, formatInstant, scope: 'a' };
+    const view = render(WebhookHost, { props: { config: { stepUp }, webhooks: props } });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: `Delete ${isolate('Billing 1')}` }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(fake.calls).toHaveLength(1));
+    await view.rerender({ config: { stepUp }, webhooks: { ...props, scope: 'b' } });
+    await screen.findByRole('row', { name: /Billing 2/ });
+    verified(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(fake.calls).toHaveLength(1);
   });
 });
