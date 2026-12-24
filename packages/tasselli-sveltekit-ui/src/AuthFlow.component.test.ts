@@ -728,6 +728,16 @@ describe('AuthFlow: providers', () => {
     expect(screen.getByRole('button', { name: 'Continue with Google' }).getAttribute('aria-disabled')).toBe('true');
   });
 
+  it('keeps no typed password on the page it leaves for a provider', async () => {
+    const client = fakeClient({ '/oidc/google/begin': { state: null, value: { navigate: '/api/oidc/navigate' } } });
+    const navigate = vi.fn();
+    const user = mount(client, { providers: ['google'], navigate });
+    await user.type(screen.getByLabelText('Password'), 'correct horse');
+    await user.click(screen.getByRole('button', { name: 'Continue with google' }));
+    await waitFor(() => expect(navigate).toHaveBeenCalled());
+    await waitFor(() => expect((screen.getByLabelText('Password') as HTMLInputElement).value).toBe(''));
+  });
+
   it('takes the product path for a provider', async () => {
     const client = fakeClient({ '/auth/start/entra': { state: null, value: { navigate: '/api/oidc/navigate' } } });
     const navigate = vi.fn();

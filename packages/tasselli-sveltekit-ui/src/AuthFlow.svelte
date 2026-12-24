@@ -514,7 +514,10 @@
       const target = value?.navigate;
       // The BFF answers a path of this site (its navigate route); anything else is not followed.
       if (!sameSitePath(target)) throw new TypeError('The provider address is not a path of this site.');
-      // The page is about to leave: the controls stay locked, so the person cannot start it twice.
+      // The page is about to leave: the controls stay locked, so the person cannot start it twice. A typed password goes
+      // now, so the page the browser may bring back with "back" holds none.
+      password = '';
+      visible.password = false;
       leaving = true;
       navigate(target);
     });
