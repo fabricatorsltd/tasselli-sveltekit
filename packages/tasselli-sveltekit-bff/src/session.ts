@@ -3,6 +3,7 @@ import { identityContextFields, type BackendCookie, type ContextLayer, type Iden
 import { tasselliSession, type CsrfStrategy } from './csrf.ts';
 import { accessRefusalError, background, holdRenewal, isPlaceRefusal, notePlace, withoutRenewal, type BackgroundCall } from './internal/access-refusal.ts';
 import { AppError } from './internal/app-error.ts';
+import { continuationCookieName } from './internal/continuation-cookie.ts';
 import { contextLocks } from './internal/context-lock.ts';
 import { identityListeners, type IdentityListener } from './internal/identity-listeners.ts';
 import { checkElevationReplay, observedOperation, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry, type ObservedOperation, type UpstreamOperation } from './internal/send.ts';
@@ -281,6 +282,7 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
     [accessCookieName]: names.access,
     [refreshCookieName]: names.refresh,
     [clientCookieName]: names.client,
+    [continuationCookieName]: names.continuation,
     paths,
     routes: Object.freeze(routes),
     requestHeaders(_event: RequestEvent, context: KitContext<unknown>, path: string) {

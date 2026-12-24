@@ -6,6 +6,7 @@ import { AppError, type ActionChallengeView } from './internal/app-error.ts';
 import { constantTimeEqual, hmacSha256, randomToken, sealFlow, sha256Hex, unsealFlow } from './internal/crypto.ts';
 import { confirmedWrites, type ConfirmedWrite } from './internal/confirmed-write.ts';
 import { contextLocks } from './internal/context-lock.ts';
+import { continuationCookieName } from './internal/continuation-cookie.ts';
 import { flowAccess } from './internal/flow-context.ts';
 import { headerField, idempotencyKeyPattern, strongEntityTag } from './internal/header-values.ts';
 import { readChunk } from './internal/json-body.ts';
@@ -1688,6 +1689,17 @@ function endFlow(context: KitContext<unknown>) {
   delete context.pending;
 }
 
+// A completion the host did not accept. When the host took its cookie back, the flow is over. An identity with no account
+// keeps it until its registration lapses: the registration's answer brings the cookie again, for a second completion.
+function refuseReturn(context: KitContext<unknown>, registrationExpiresAt: string | undefined) {
+  const pending = context.pending;
+  if (pending?.kind !== 'oidc' || !Array.isArray(pending.cookies) || typeof pending.continuation === 'string' || (pending.phase !== 'returned' && pending.phase !== 'registration')) return;
+  if (registrationExpiresAt !== undefined) {
+    pending.phase = 'registration';
+    pending.expiresAt = Math.min(Date.parse(registrationExpiresAt), Date.now() + 60 * 60_000) + returnLifetimeMs;
+  } else if (!pending.cookies.some((name) => typeof name === 'string' && Object.hasOwn(context.cookies, name))) delete context.pending;
+}
+
 function logUnexpected(event: RequestEvent, what: string, error: unknown) {
   if (error instanceof AppError) return;
   const traceId = visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown';
@@ -1704,6 +1716,10 @@ const browserIdPattern = /^[A-Za-z0-9_-]{43}$/;
 const flowLifetimeMs = 5 * 60_000;
 // Tasselli keeps a provider reauthentication's handoff 5 minutes.
 const handoffLifetimeMs = 5 * 60_000;
+// How long a login that came back from its provider waits for its completion: the 5 minutes the host keeps its own cookie.
+const returnLifetimeMs = 5 * 60_000;
+// The completion of a login that came back from its provider.
+const providerCompletion = '/login/oidc/complete';
 const flowCookieOptions = { path: '/', secure: true, httpOnly: true, sameSite: 'none' } as const;
 
 const shown = (value: unknown, max: number, empty = false): string => {
@@ -2524,7 +2540,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     // A repeat is the same body under the held id; an edited code under it is a new attempt that Tasselli checks.
     const repeat = value.requestId === 'step' && context.loginStep?.key === step && context.loginStep.digest === digest;
     if (value.requestId === 'once') body.requestId = randomToken();
-    else if (value.requestId === 'step') body.requestId = stepRequestId(context, step, digest, value.continuation ? context.pending?.cancelNonce : undefined);
+    else if (value.requestId === 'step') body.requestId = stepRequestId(context, step, digest, value.continuation || key === providerCompletion ? context.pending?.cancelNonce : undefined);
     if (value.kind === 'login') {
       delete context.flowError;
       delete context.flowErrorReason;
@@ -2585,6 +2601,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           context.flowError = error.code;
           delete context.flowErrorReason;
         }
+        if (key === providerCompletion) refuseReturn(context as KitContext<unknown>, error.code === 'Authentication.AccountNotLinked' ? notLinked?.registrationExpiresAt : undefined);
         if (error.code === 'Authentication.AccountNotLinked' && notLinked) {
           throw new AppError(error.code, error.status, { source: 'backend', params: notLinked });
         }
@@ -3050,11 +3067,12 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         delete context.flowError;
         delete context.flowErrorReason;
         delete pending.callbackNonce;
+        const bridge = strategy.isBridgeCookie ?? ((name: string) => tasselliBridgeCookies.some((pattern) => pattern.test(name)));
+        const brought = Object.keys(context.cookies).filter((name) => !jar.has(name) && bridge(name));
         if (typeof pending.continuation === 'string') {
           // A bridge flow waits for its resume: the begin's correlation cookies are spent, the bridge cookies this
           // callback set go with the flow, and the continuation stays server-side under its binding.
-          const bridge = strategy.isBridgeCookie ?? ((name: string) => tasselliBridgeCookies.some((pattern) => pattern.test(name)));
-          pending.cookies = Object.keys(context.cookies).filter((name) => !jar.has(name) && bridge(name));
+          pending.cookies = brought;
           pending.phase = 'returned';
           delete pending.navigation;
           pending.expiresAt = Date.now() + continuationLifetime;
@@ -3069,7 +3087,16 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           pending.expiresAt = Date.now() + handoffLifetimeMs;
           settle('completed');
         } else {
-          delete context.pending;
+          // A login waits for its completion with the cookies that will sign the person in, so whatever ends the flow (a
+          // cancel, a new begin, another sign-in, its time) takes them too. A link is done already.
+          const held = (strategy as typeof strategy & { [continuationCookieName]?: string })[continuationCookieName];
+          const cookies = purpose === undefined || purpose === 'login' ? Object.keys(context.cookies).filter((name) => name === held || brought.includes(name)) : [];
+          if (cookies.length) {
+            pending.cookies = cookies;
+            pending.phase = 'returned';
+            delete pending.navigation;
+            pending.expiresAt = Date.now() + returnLifetimeMs;
+          } else delete context.pending;
           settle('completed');
         }
       } catch (error) {
