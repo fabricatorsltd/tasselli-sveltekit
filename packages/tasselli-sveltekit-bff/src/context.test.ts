@@ -576,6 +576,12 @@ async function storedBrowser(layer: ReturnType<typeof setup>['layer'], change: (
   return cookieOf(first)!.value!;
 }
 
+test('a context lifetime that is no duration is refused when the layer is made', () => {
+  const store = memoryContextStore();
+  for (const lifetimeMs of [Number.NaN, 0, -1, 999, Infinity, '2592000000' as never]) assert.throws(() => createContextLayer({ config, store, lifetimeMs }), TypeError, 'lifetimeMs', String(lifetimeMs));
+  for (const lifetimeMs of [undefined, 1000, 1500.5, 400 * 86_400_000]) assert.doesNotThrow(() => createContextLayer({ config, store, lifetimeMs }));
+});
+
 test('GET calls of one browser run side by side; changes to different fields merge', async () => {
   const store = memoryContextStore();
   const { layer } = setup(store);

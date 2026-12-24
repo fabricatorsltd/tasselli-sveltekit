@@ -59,6 +59,7 @@ function refusal(code: 'ESTORELOCKED' | 'ESTORESTALE', message: string): Error {
 export function fileContextStore(options: FileContextStoreOptions): FileContextStore {
   const { directory } = options;
   const pruneAfter = options.pruneAfterMs ?? 31 * 86_400_000;
+  if (!(pruneAfter > 0)) throw new TypeError('pruneAfterMs must be a positive number of milliseconds.');
   const versions = new Map<string, number>();
   let ready: Promise<void> | undefined;
   let nextPrune = 0;
