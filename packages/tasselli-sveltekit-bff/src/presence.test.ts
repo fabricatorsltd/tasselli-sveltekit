@@ -98,7 +98,7 @@ test('a beat sends the checked client id and state with the sealed session and a
   assert.strictEqual(response.headers.get('cache-control'), 'private, no-store');
   assert.deepEqual(await response.json(), snapshot());
   assert.deepEqual(seen, [['csrf-1', 's'.repeat(40), { clientId: client, state: 'editing' }]]);
-  assert.strictEqual(fake.calls[0]!.headers.get('cookie'), `${prefix}access=a1; ${prefix}refresh=r1; ${prefix}client=binding-1`);
+  assert.strictEqual(fake.calls[0]!.headers.get('cookie'), `${prefix}access=a1; ${prefix}client=binding-1`);
 });
 
 test('a leave answers 204 and a read sends its client id only when the browser has one', async () => {

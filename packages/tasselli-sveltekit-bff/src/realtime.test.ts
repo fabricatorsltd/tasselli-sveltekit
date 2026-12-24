@@ -264,7 +264,7 @@ test('the upstream handshake is built from scratch: Kit headers, the session coo
     'x-bff-secret',
     'x-tasselli-trace-secret',
   ]);
-  assert.strictEqual(admission.headers.Cookie, `${prefix}access=a1; ${prefix}refresh=r1; ${prefix}client=binding-1`, 'the cookie scoped to /auth/session stays out');
+  assert.strictEqual(admission.headers.Cookie, `${prefix}access=a1; ${prefix}client=binding-1`, 'the cookie scoped to /auth/session stays out');
   assert.strictEqual(admission.headers.Origin, 'https://app.example');
   assert.strictEqual(admission.headers['X-Bff-Secret'], 's'.repeat(40));
   assert.strictEqual(admission.headers['X-Bff-Client-IP'], '203.0.113.10');

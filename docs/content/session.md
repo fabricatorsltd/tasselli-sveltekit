@@ -543,7 +543,9 @@ backend. Default `cookiePrefix` is `__Host-tasselli-`.
 - Each Set-Cookie is applied on its own, deletions included, on success and error answers. A cookie without `Secure`
   or `HttpOnly`, with `Domain`, a `__Host-` cookie with a path other than `/`, an unreadable expiry or value, or more
   than 40 cookies answers 502 `Bff.InvalidBackendResponse` and leaves the held cookies unchanged.
-- A cookie is sent only to paths under its `Path`.
+- A cookie is sent only to paths under its `Path`, and the refresh cookie only to the `refresh` and `logout` paths: no
+  other route of the backend, and no log on the way to it, holds what renews the session. A backend route of your own that
+  calls `SessionHttpTransport.BrowserRefreshToken` works only as one of these two (`paths`).
 - The remembered factor's cookie (`<cookiePrefix>rf`, Tasselli 0.34) is never accepted, whatever `cookies` says: a login
   answer's is read by `takeRememberedFactor` (43 URL-safe characters and a `Max-Age`, else 502) and the ceremonies move it
   into the Kit's own cookie; see [the remembered factor](ceremonies.md#the-remembered-factor).

@@ -129,7 +129,7 @@ test('the stream watches the type and the id on the sealed session and passes ea
   assert.strictEqual(response.headers.get('cache-control'), 'private, no-store');
   const { url, headers } = requests[0]!;
   assert.strictEqual(url, 'https://api.example/hubs/presence');
-  assert.strictEqual(headers.Cookie, `${prefix}access=a1; ${prefix}refresh=r1; ${prefix}client=binding-1`);
+  assert.strictEqual(headers.Cookie, `${prefix}access=a1; ${prefix}client=binding-1`);
   assert.strictEqual(headers['X-Bff-Secret'], 's'.repeat(40));
   assert.deepEqual(hub.sent.slice(0, 2), [{ protocol: 'json', version: 1 }, { type: 1, invocationId: '1', target: 'Watch', arguments: ['order', '8812'] }]);
 

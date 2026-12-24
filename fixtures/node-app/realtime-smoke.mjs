@@ -165,7 +165,7 @@ try {
     assert.equal(body, 'HELLOecho:PING');
     const upstream = seen.at(-1);
     assert.equal(upstream['sec-websocket-key'], sampleKey);
-    assert.deepEqual(upstream.cookie.split('; ').sort(), ['__Host-tasselli-access=a1', '__Host-tasselli-client=binding-2', '__Host-tasselli-refresh=r1'], 'the sealed session, not the browser cookies');
+    assert.deepEqual(upstream.cookie.split('; ').sort(), ['__Host-tasselli-access=a1', '__Host-tasselli-client=binding-2'], 'the sealed session without its refresh cookie, not the browser cookies');
     assert.equal(upstream.origin, 'https://app.example');
     assert.equal(upstream['x-bff-secret'], valid.FIXTURE_BFF_SECRET);
     assert.equal(upstream['x-bff-client-ip'], '127.0.0.1', 'adapter-node address rules apply');

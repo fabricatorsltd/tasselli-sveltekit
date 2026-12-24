@@ -144,7 +144,7 @@ test('the stream watches the product scope on the sealed session and passes inbo
   assert.strictEqual(response.headers.get('cache-control'), 'private, no-store');
   const { url, headers } = requests[0]!;
   assert.strictEqual(url, 'https://api.example/hubs/notifications');
-  assert.strictEqual(headers.Cookie, `${prefix}access=a1; ${prefix}refresh=r1; ${prefix}client=binding-1`, 'the sealed cookies, never the browser ones');
+  assert.strictEqual(headers.Cookie, `${prefix}access=a1; ${prefix}client=binding-1`, 'the sealed cookies, never the browser ones');
   assert.strictEqual(headers.Origin, 'https://app.example');
   assert.strictEqual(headers['X-Bff-Secret'], 's'.repeat(40));
   assert.strictEqual(headers['User-Agent'], 'Test/1.0');

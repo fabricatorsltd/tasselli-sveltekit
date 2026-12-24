@@ -90,7 +90,7 @@ test('a search sends the checked query with the sealed session and answers the r
   assert.strictEqual(response.headers.get('cache-control'), 'private, no-store');
   assert.deepEqual(await response.json(), found());
   assert.deepEqual(seen, [['csrf-1', 's'.repeat(40), { query: 'inv 142', limit: 10 }, 'application/json']]);
-  assert.strictEqual(fake.calls[0]!.headers.get('cookie'), `${prefix}access=a1; ${prefix}refresh=r1; ${prefix}client=binding-1`);
+  assert.strictEqual(fake.calls[0]!.headers.get('cookie'), `${prefix}access=a1; ${prefix}client=binding-1`);
 });
 
 test('the limit is sent only when the browser asked for one', async () => {
