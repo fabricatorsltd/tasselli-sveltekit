@@ -90,7 +90,9 @@ It serves one process. `store.lock` in the directory holds the owner's process i
 - A live process with another id owns the store: the first call answers 503 `Bff.ContextUnavailable` and logs
   `ESTORELOCKED`.
 - A lock with this process's own id but another token is this process before a crash (a container restarts as
-  process 1 every time); it is taken over.
+  process 1 every time); it is taken over. A second container on the same volume looks the same, so stop the old one before
+  the new one starts, also in a rolling update. The old one looks at the lock before a write, at most once a second:
+  within a second of the takeover its writes answer 503 and log `ESTORELOCKED` until it stops, and its reads go on.
 - A lock whose process is gone is reported as `ESTORESTALE`. Check that no other process uses the directory, then
   delete `store.lock` and restart; with `replaceStale: true` the store takes the lock over itself. An empty or
   unreadable lock is reported the same way; `replaceStale` takes it over only once it is older than 10 seconds, since

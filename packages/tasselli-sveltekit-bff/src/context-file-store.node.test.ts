@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, assert, test } from 'vitest';
+import { afterEach, assert, test, vi } from 'vitest';
 import { defineBffConfig } from './config.ts';
 import { createContextLayer, namespacedStore } from './context.ts';
 import { fileContextStore } from './context-file-store.ts';
@@ -133,6 +133,41 @@ test('the sessions of the files written before the layer took the digest go on u
   }
   assert.lengthOf((await readdir(directory)).filter((name) => name.endsWith('.sealed')), 3);
   await files.close();
+});
+
+test('a store whose lock another container took over writes and removes nothing from then on, and still reads', async () => {
+  directory = await mkdtemp(join(tmpdir(), 'kit-store-'));
+  const store = fileContextStore({ directory });
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    assert.strictEqual(await store.write('one', new Uint8Array([1]), null), 1);
+    const lock = join(directory, 'store.lock');
+    const own = await readFile(lock, 'utf8');
+    // An operator removed the file: nobody else holds the directory.
+    await rm(lock);
+    vi.advanceTimersByTime(1_000);
+    assert.strictEqual(await store.write('one', new Uint8Array([2]), 1), 2);
+    // Another container under the same process id takes the directory, as a restart does.
+    await writeFile(lock, `${process.pid} ${crypto.randomUUID()}`);
+    assert.strictEqual(await store.write('one', new Uint8Array([3]), 2), 3, 'the lock is not read for every write');
+    vi.advanceTimersByTime(1_000);
+    const before = await readdir(directory);
+    const refused = () => Promise.all([code(store.write('one', new Uint8Array([4]), 3)), code(store.rotate('one', 'two', new Uint8Array([4]), 3)), code(store.remove('one'))]);
+    assert.deepEqual(await refused(), Array(3).fill('ESTORELOCKED'));
+    await writeFile(lock, own);
+    vi.advanceTimersByTime(60_000);
+    assert.deepEqual(await refused(), Array(3).fill('ESTORELOCKED'), 'it is not taken back: the other one wrote meanwhile');
+    assert.deepEqual(await readdir(directory), before);
+    assert.deepEqual((await store.read('one'))?.sealed, new Uint8Array([3]));
+    // Nor does its hourly walk remove a file.
+    vi.advanceTimersByTime(32 * 86_400_000);
+    assert.isNull(await store.read('one'));
+    await store.close();
+    assert.include(await readdir(directory), before.find((name) => name.endsWith('.sealed'))!);
+  } finally {
+    vi.useRealTimers();
+    await store.close();
+  }
 });
 
 test('a restart after a crash takes over the lock of its own process id, as process 1 in a container does', async () => {
