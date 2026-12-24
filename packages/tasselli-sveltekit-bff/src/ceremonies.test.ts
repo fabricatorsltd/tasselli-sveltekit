@@ -3,6 +3,7 @@ import { ceremonyTable, createCeremonies, emailConfirmation, emailConfirmationCo
 import { defineBffConfig } from './config.ts';
 import { AppError } from './internal/app-error.ts';
 import { sealFlow, unsealFlow } from './internal/crypto.ts';
+import { recordName } from './internal/record-name.ts';
 import type { RouteMatcher, UpstreamObservation } from './transport.ts';
 import { createContextLayer, type KitContext } from './context.ts';
 import { createElevation } from './elevation.ts';
@@ -721,7 +722,8 @@ test('a cross-site callback without a live flow cookie reaches no backend and cr
   const id = browser()!;
   const nonce = await withContext((context) => context.pending?.callbackNonce as string);
   const expiresAt = Date.now() + 60_000;
-  const stored = () => store.records.get(id)!.version;
+  const name = await recordName(id);
+  const stored = () => store.records.get(name)!.version;
   const version = stored();
   const records = store.records.size;
   const tampered = `${real.slice(0, 20)}${real[20] === 'A' ? 'B' : 'A'}${real.slice(21)}`;
@@ -1075,11 +1077,11 @@ test('sign-out succeeds and clears the context when another process renews the s
   assert.strictEqual(answer.body.state.status, 'anonymous');
   assert.deepEqual(calls(), ['POST /auth/session/browser/logout']);
   assert.notStrictEqual(browser(), old);
-  assert.isFalse(inner.records.has(old!), 'the old record and the credentials renewed there are removed');
+  assert.isFalse(inner.records.has(await recordName(old!)), 'the old record and the credentials renewed there are removed');
   assert.deepEqual(await withContext((context) => context.cookies), {}, 'the new context holds no backend credentials');
   release();
   assert.strictEqual(await late, 'Bff.ContextConflict', 'a load of the other process cannot store the old id again');
-  assert.isFalse(inner.records.has(old!));
+  assert.isFalse(inner.records.has(await recordName(old!)));
 });
 
 test('a sign-out whose logout the backend refused keeps the 409 when another process renewed the session, and the retry signs out with its credentials', async () => {
@@ -1098,7 +1100,7 @@ test('a sign-out whose logout the backend refused keeps the 409 when another pro
   assert.strictEqual(await withContext((context) => context.cookies[`${prefix}refresh`]?.value), 'r2', 'the renewed credentials are kept');
   assert.strictEqual((await op('/session/sign-out')).status, 200);
   assert.include(requests.at(-1)!.headers.get('cookie') ?? '', 'r2', 'the retry sends the renewed credentials');
-  assert.isFalse(inner.records.has(old!));
+  assert.isFalse(inner.records.has(await recordName(old!)));
 });
 
 test('a sign-out that sends no logout keeps the 409 when another process renewed the session, and the retry signs out with its credentials', async () => {
@@ -1108,7 +1110,7 @@ test('a sign-out that sends no logout keeps the 409 when another process renewed
   const store = {
     ...counted,
     rotate: async (from: string, to: string, sealed: Uint8Array, version: number | null) => {
-      if (armed) (armed = false), await renewElsewhere(inner, (old = from));
+      if (armed) (armed = false), await renewElsewhere(inner, (old = browser()!));
       return counted.rotate(from, to, sealed, version);
     },
   };
@@ -1125,7 +1127,7 @@ test('a sign-out that sends no logout keeps the 409 when another process renewed
   assert.strictEqual(await withContext((context) => context.cookies[`${prefix}refresh`]?.value), 'r2', 'the renewed credentials are kept');
   assert.strictEqual((await op('/session/sign-out')).status, 200);
   assert.deepEqual(calls(), ['POST /auth/session/browser/logout']);
-  assert.isFalse(inner.records.has(old!));
+  assert.isFalse(inner.records.has(await recordName(old!)));
 });
 
 test('revoke-all ends the context when another process renewed the session while it was sent', async () => {
@@ -1138,7 +1140,7 @@ test('revoke-all ends the context when another process renewed the session while
   const answer = await op('/session/revoke-all');
   assert.strictEqual(answer.status, 200);
   assert.notStrictEqual(browser(), old);
-  assert.isFalse(inner.records.has(old!), 'the old record and the credentials renewed there are removed');
+  assert.isFalse(inner.records.has(await recordName(old!)), 'the old record and the credentials renewed there are removed');
   assert.deepEqual(await withContext((context) => context.cookies), {});
 });
 
@@ -1150,6 +1152,8 @@ test('a login step stores its receipt and request id in one write before the sen
     'GET /auth/session/browser/context': [contextAnswer()],
     'POST /auth/identity/login/browser/password': [
       async () => {
+        // The warm read starts beside this call.
+        for (let index = 0; log.length < 3 && index < 400; index++) await new Promise((resolve) => setTimeout(resolve, 10));
         before = [...log];
         held = await harness.withContext((context) => [context.receipts?.map((receipt) => receipt.outcome), typeof context.loginStep?.requestId]);
         return signedInAnswer();
@@ -1163,9 +1167,11 @@ test('a login step stores its receipt and request id in one write before the sen
   await harness.op('/login/password', { login: 'ada@example.com', password: 'correct horse' });
   const rotated = harness.browser()!;
   assert.notStrictEqual(rotated, anonymous);
-  assert.deepEqual(before, [`read ${anonymous}`, `write ${anonymous}`, `read ${rotated}`], 'one read, one write, the warm read of the next id');
+  const [from, to] = [await recordName(anonymous), await recordName(rotated)];
+  assert.deepEqual(before, [`read ${from}`, `write ${from}`, `read ${to}`], 'one read, one write, the warm read of the next record');
   assert.deepEqual(held, [['unknown'], 'string'], 'the one write held the receipt and the request id');
-  assert.include(log, `rotate ${anonymous} ${rotated}`);
+  assert.include(log, `rotate ${from} ${to}`);
+  for (const id of [anonymous, rotated]) assert.isFalse(log.some((line) => line.includes(id)), 'the store never sees the value of the cookie');
 });
 
 test('the table is restricted, extended and checked at construction', () => {

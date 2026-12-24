@@ -9,6 +9,7 @@ import { ContextStoreObject, durableObjectContextStore, type ContextObjectNamesp
 import { fileContextStore, type FileContextStore } from './context-file-store.ts';
 import { createBff, type BffOptions } from './index.ts';
 import { seal } from './internal/crypto.ts';
+import { recordName } from './internal/record-name.ts';
 import { sealedContext, type SessionStrategy } from './session.ts';
 import {
   fakeSend,
@@ -288,7 +289,7 @@ describe.each([['files', files], ['Durable Objects', objects]] as const)('%s', (
       const visitor = browser();
       await visitor.change(change);
       await keptFor(shelf, expected, what);
-      await shelf.store.remove(visitor.id());
+      await shelf.store.remove(await recordName(visitor.id()));
     }
   });
 
@@ -343,7 +344,7 @@ describe.each([['files', files], ['Durable Objects', objects]] as const)('%s', (
     const cookie = (value: string, left: number) => ({ value, path: '/', expiresAt: Date.now() + left });
     const record = (cookies: KitContext['cookies']) => JSON.stringify({ schema: 1, expiresAt: Date.now() + 20 * day, cookies, product: { items: [], theme: null } });
     const signedIn = 'a'.repeat(43);
-    await shelf.store.write(signedIn, await seal(stateKey, signedIn, record({ [`${prefix}access`]: cookie('a1', 5 * day), [`${prefix}refresh`]: cookie('r1', 9 * day), [`${prefix}client`]: cookie('b1', 9 * day) })), null);
+    await shelf.store.write(await recordName(signedIn), await seal(stateKey, signedIn, record({ [`${prefix}access`]: cookie('a1', 5 * day), [`${prefix}refresh`]: cookie('r1', 9 * day), [`${prefix}client`]: cookie('b1', 9 * day) })), null);
     await keptFor(shelf, 31 * day, 'a record without a time of its own');
     vi.advanceTimersByTime(4 * day);
     await shelf.sweep(1);
@@ -352,10 +353,10 @@ describe.each([['files', files], ['Durable Objects', objects]] as const)('%s', (
     assert.strictEqual((await person.state()).status, 'authenticated');
     assert.include(calls(), '/auth/identity/state');
     await keptFor(shelf, 31 * day, 'its session was read and stored again');
-    await shelf.store.remove(signedIn);
+    await shelf.store.remove(await recordName(signedIn));
 
     const anonymous = 'b'.repeat(43);
-    await shelf.store.write(anonymous, await seal(stateKey, anonymous, record({ [`${prefix}client`]: cookie('b2', 9 * day) })), null);
+    await shelf.store.write(await recordName(anonymous), await seal(stateKey, anonymous, record({ [`${prefix}client`]: cookie('b2', 9 * day) })), null);
     const visitor = browser();
     visitor.adopt(anonymous);
     assert.strictEqual((await visitor.login()).status, 401);

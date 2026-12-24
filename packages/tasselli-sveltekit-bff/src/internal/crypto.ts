@@ -27,6 +27,11 @@ export async function sha256Hex(value: string): Promise<string> {
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+/** The SHA-256 of `value` as unpadded base64url (43 characters, as a random token). */
+export async function sha256Base64url(value: string): Promise<string> {
+  return base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(value))));
+}
+
 /** Compares two strings in time independent of where they differ. */
 export function constantTimeEqual(left: string, right: string): boolean {
   const a = encoder.encode(left);

@@ -118,7 +118,7 @@ Hosts add `TraceLocals` to `App.Locals`.
 - `fileContextStore({ directory, pruneAfterMs, replaceStale })`: one sealed file per browser in a private directory,
   for one Node process (a lock file refuses a second one). Call `store.close()` on shutdown.
 - `durableObjectContextStore(namespace, { pruneAfterMs, maxRecordBytes })` and `ContextStoreObject`
-  (`/context/durable-object`, Workers only): one Durable Object per browser id, shared by every instance, with
+  (`/context/durable-object`, Workers only): one Durable Object per browser, shared by every instance, with
   compare-and-swap writes and rotations and alarm-based pruning. Use it with `contextStore: 'shared'`.
 - Both stores keep the record of a signed-in browser for `pruneAfterMs` (31 days) and that of a browser without a session
   for 4 hours after its last write.

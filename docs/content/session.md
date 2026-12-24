@@ -59,6 +59,11 @@ the same token. Pass SvelteKit's event, or a copy that keeps its `cookies`, to `
 or a script): every call on it would share one new browser's id and its record. `admitWrite` compares
 the token against the one of the id the browser presented.
 
+The browser id is the value of the context cookie, and no store sees it. The layer names a record by the SHA-256 of the
+id, as 43 characters of base64url (the shape of an id): the name of a file, a Durable Object, a Redis key or a column. A
+name from the store or from a backup of it is no cookie and opens nothing. A store of your own needs no crypto: it keeps
+the sealed bytes under the name it gets.
+
 On Workers, `durableObjectContextStore(namespace, { pruneAfterMs, maxRecordBytes })` (`/context/durable-object`)
 keeps each browser's record in its own Durable Object, shared by every instance; see
 [The context store on Workers](runtimes.md#the-context-store-on-workers).
@@ -143,7 +148,7 @@ Leave room for several people behind one address.
 
 ### Parallel calls of one browser
 
-Each process keeps a lock per browser id (per isolate on Workers). A GET or HEAD request of a browser whose context
+Each process keeps a lock per browser (per isolate on Workers). A GET or HEAD request of a browser whose context
 is stored opens it without the lock, so the parallel loads of a dashboard send their backend calls side by side: seven
 reads of 150 ms take one round trip, not seven. The lock is taken only for what must not run twice at once:
 
@@ -196,7 +201,7 @@ out a token from another load of the same render.
 
 ### Namespaces
 
-`namespacedStore(store, namespace)` (`/context`) keeps the records of one product under `<namespace>:<browser id>`,
+`namespacedStore(store, namespace)` (`/context`) keeps the records of one product under `<namespace>:<name>`,
 so several products, or the environments of one, can share a store without reading or replacing each other's records.
 It separates storage only: give each product its own `STATE_KEY` as well.
 

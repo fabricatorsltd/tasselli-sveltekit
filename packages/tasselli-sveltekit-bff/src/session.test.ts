@@ -8,6 +8,7 @@ import { tasselliSession } from './csrf.ts';
 import { AppError } from './internal/app-error.ts';
 import { flowAccess } from './internal/flow-context.ts';
 import { identityListeners } from './internal/identity-listeners.ts';
+import { recordName } from './internal/record-name.ts';
 import { createSession, parseAuthenticationState, sealedContext, sessionContextFields, type AuthenticationState, type SessionOptions } from './session.ts';
 import {
   fakeSend,
@@ -1079,10 +1080,10 @@ test('a throwing signIn hook leaves nothing under the pre-login context id', asy
   } catch (error) {
     assert.match(String(error), /product bug/);
   }
-  assert.isFalse(store.records.has(before), 'the grant was not stored under the old id');
+  assert.isFalse(store.records.has(await recordName(before)), 'the grant was not stored under the old id');
   const after = event.cookieWrites.at(-1)!.value!;
   assert.notStrictEqual(after, before);
-  assert.isTrue(store.records.has(after));
+  assert.isTrue(store.records.has(await recordName(after)));
 });
 
 test('admitWrite takes only same-origin writes that carry the context CSRF token', async () => {

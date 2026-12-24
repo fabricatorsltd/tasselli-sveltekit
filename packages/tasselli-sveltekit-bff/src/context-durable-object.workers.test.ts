@@ -4,6 +4,7 @@ import { defineBffConfig } from './config.ts';
 import { createContextLayer, namespacedStore } from './context.ts';
 import { durableObjectContextStore, type ContextObjectNamespace } from './context-durable-object.ts';
 import { recordLifetimes } from './internal/record-lifetime.ts';
+import { recordName } from './internal/record-name.ts';
 import { requestEvent } from './testing.ts';
 
 const namespace = () => (globalThis as { __kitWorkersEnv?: { CONTEXT_STORE: ContextObjectNamespace } }).__kitWorkersEnv!.CONTEXT_STORE;
@@ -217,6 +218,8 @@ test('the context layer runs on the shared store: a new browser is stored, read 
     context.product = 'kept';
   });
   const browser = first.cookieWrites.find((write) => write.name === '__Host-app-context')!.value!;
+  assert.isNull(await store.read(browser), 'no object is named after the id');
+  assert.strictEqual((await store.read(await recordName(browser)))?.version, 1);
   const second = requestEvent({ cookies: { '__Host-app-context': browser } });
   await layer.withContext(second, async (context) => {
     assert.strictEqual(context.product, 'kept');
@@ -224,6 +227,9 @@ test('the context layer runs on the shared store: a new browser is stored, read 
   });
   const rotated = second.cookieWrites.find((write) => write.name === '__Host-app-context')!.value!;
   assert.notStrictEqual(rotated, browser);
-  assert.isNull(await store.read(browser), 'the old id holds no record');
+  assert.isNull(await store.read(await recordName(browser)), 'the old record is gone');
+  assert.strictEqual((await store.read(await recordName(rotated)))?.version, 1);
+  const copied = requestEvent({ cookies: { '__Host-app-context': await recordName(rotated) } });
+  assert.isNull(await layer.withContext(copied, async (context) => context.product), 'the name of an object opens nothing');
   assert.strictEqual(await layer.withContext(requestEvent({ cookies: { '__Host-app-context': rotated } }), async (context) => context.product), 'kept');
 });

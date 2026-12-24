@@ -149,7 +149,7 @@ export function fakeSend(respond: FakeResponder | Response[], options: { origin?
 // Context store
 
 export interface MemoryContextStore extends ContextStore {
-  /** The stored records by browser id, for assertions. */
+  /** The stored records by the name the context layer gives them (see `ContextStore`), never by browser id, for assertions. */
   readonly records: ReadonlyMap<string, StoredContext>;
 }
 

@@ -4,12 +4,14 @@ import { constantTimeEqual, csrfTokenFor, randomToken, seal, unseal } from './in
 import { contextLocks, type SessionView } from './internal/context-lock.ts';
 import { flowAccess } from './internal/flow-context.ts';
 import { recordLifetimes } from './internal/record-lifetime.ts';
+import { digestStores, recordName } from './internal/record-name.ts';
 import type { BffConfig } from './internal/settings.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 
 // The sealed per-browser server context. The browser holds only an opaque id in an HttpOnly __Host- cookie; the
 // record (backend session cookies, CSRF tokens, ceremony state, product state) is sealed with AES-256-GCM, the browser
-// id as additional data, and kept by a ContextStore. Runtime-neutral: sealing uses Web Crypto, storage is a port.
+// id as additional data, and kept by a ContextStore under a digest of that id. Runtime-neutral: sealing uses Web Crypto,
+// storage is a port.
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The store port
@@ -23,14 +25,17 @@ export interface StoredContext {
 /**
  * Where sealed contexts live. A write names the version it read (`null` for a record that must not exist yet) and
  * fails with `false` when another writer got there first, instead of relying on an in-process lock.
+ *
+ * `name` is the SHA-256 of the browser id as unpadded base64url: 43 characters, the shape of the id itself. The context
+ * layer never gives a store the id, which is the value of the context cookie.
  */
 export interface ContextStore {
-  read(browserId: string): Promise<StoredContext | null>;
+  read(name: string): Promise<StoredContext | null>;
   /** Returns the new version, or false when the stored version is not `expectedVersion`. */
-  write(browserId: string, sealed: Uint8Array, expectedVersion: number | null): Promise<number | false>;
-  /** Writes the record under a new id and removes the old one, for context rotation. False on a version conflict. */
-  rotate(fromId: string, toId: string, sealed: Uint8Array, expectedVersion: number | null): Promise<number | false>;
-  remove(browserId: string): Promise<void>;
+  write(name: string, sealed: Uint8Array, expectedVersion: number | null): Promise<number | false>;
+  /** Writes the record under a new name and removes the old one, for context rotation. False on a version conflict. */
+  rotate(fromName: string, toName: string, sealed: Uint8Array, expectedVersion: number | null): Promise<number | false>;
+  remove(name: string): Promise<void>;
   /**
    * Set by a store that serves one node only (the file store). The context layer refuses it when the configuration
    * declares a shared store (`contextStore: 'shared'`).
@@ -41,20 +46,23 @@ export interface ContextStore {
 const namespacePattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 /**
- * A view of `store` whose records live under `namespace` (`<namespace>:<browser id>`), so several products, or the
+ * A view of `store` whose records live under `namespace` (`<namespace>:<name>`), so several products, or the
  * environments of one, can share one store without reading or replacing each other's records. Storage only: the
  * records stay sealed with the configured key, so give each product its own `stateKey` as well.
  */
 export function namespacedStore(store: ContextStore, namespace: string): ContextStore {
   if (!namespacePattern.test(namespace)) throw new TypeError('A store namespace is 1 to 64 letters, digits, - or _, starting with a letter or digit.');
-  const key = (browserId: string) => `${namespace}:${browserId}`;
-  return Object.freeze({
+  const key = (name: string) => `${namespace}:${name}`;
+  const view: ContextStore = Object.freeze({
     ...(store.singleNode ? { singleNode: true as const } : {}),
-    read: (browserId: string) => store.read(key(browserId)),
-    write: (browserId: string, sealed: Uint8Array, expectedVersion: number | null) => store.write(key(browserId), sealed, expectedVersion),
-    rotate: (fromId: string, toId: string, sealed: Uint8Array, expectedVersion: number | null) => store.rotate(key(fromId), key(toId), sealed, expectedVersion),
-    remove: (browserId: string) => store.remove(key(browserId)),
+    read: (name: string) => store.read(key(name)),
+    write: (name: string, sealed: Uint8Array, expectedVersion: number | null) => store.write(key(name), sealed, expectedVersion),
+    rotate: (fromName: string, toName: string, sealed: Uint8Array, expectedVersion: number | null) => store.rotate(key(fromName), key(toName), sealed, expectedVersion),
+    remove: (name: string) => store.remove(key(name)),
   });
+  const digest = digestStores.get(store);
+  if (digest) digestStores.set(view, { store: digest.store, prefix: `${digest.prefix}${key('')}` });
+  return view;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -431,11 +439,22 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   const locks = new Map<string, Promise<void>>();
   const open = new WeakMap<KitContext<Product>, OpenContext>();
 
+  // The store as the layer uses it, by browser id: every call gives it the name of the record instead.
+  const digest = digestStores.get(options.store);
+  const named = digest?.store ?? options.store;
+  const nameOf = (id: string) => recordName(id, digest?.prefix);
+  const store: ContextStore = {
+    read: async (id) => named.read(await nameOf(id)),
+    write: async (id, sealed, expectedVersion) => named.write(await nameOf(id), sealed, expectedVersion),
+    rotate: async (fromId, toId, sealed, expectedVersion) => named.rotate(await nameOf(fromId), await nameOf(toId), sealed, expectedVersion),
+    remove: async (id) => named.remove(await nameOf(id)),
+  };
+
   const storeSettings = (event: RequestEvent) => {
-    const store = options.config(event).store;
+    const settings = options.config(event).store;
     // A single-node store behind settings that declare a shared one would let instances diverge: refused.
-    if (!store || (store.kind === 'shared' && options.store.singleNode)) throw new AppError('Bff.InvalidConfiguration', 503);
-    return store;
+    if (!settings || (settings.kind === 'shared' && options.store.singleNode)) throw new AppError('Bff.InvalidConfiguration', 503);
+    return settings;
   };
 
   const setCookie = (event: RequestEvent, id: string, transient: boolean) => {
@@ -516,7 +535,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   async function read(event: RequestEvent, id: string): Promise<StoredContext | null> {
     let stored: StoredContext | null;
     try {
-      stored = await options.store.read(id);
+      stored = await store.read(id);
     } catch (error) {
       failure(event, 'read', error);
     }
@@ -707,7 +726,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     let sealed: Uint8Array;
     try {
       sealed = await sealRecord(event, context, target, snapshot);
-      version = target === state.id ? await options.store.write(target, sealed, state.version) : await options.store.rotate(state.id, target, sealed, state.version);
+      version = target === state.id ? await store.write(target, sealed, state.version) : await store.rotate(state.id, target, sealed, state.version);
     } catch (error) {
       failure(event, 'write', error);
     }
@@ -743,11 +762,11 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     let version: number | false;
     let sealed: Uint8Array;
     try {
-      await options.store.remove(state.id);
+      await store.remove(state.id);
       sealed = await sealRecord(event, context, target, snapshot);
-      version = await options.store.write(target, sealed, null);
+      version = await store.write(target, sealed, null);
       // A record of this rotation the lost write left behind (its withdrawal failed): only this call knows the id.
-      if (version === false) version = await options.store.write(target, sealed, (await options.store.read(target))?.version ?? null);
+      if (version === false) version = await store.write(target, sealed, (await store.read(target))?.version ?? null);
     } catch (error) {
       failure(event, 'write', error);
     }
@@ -883,7 +902,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     if (!state || options.store.singleNode || context.rotation !== undefined || state.next !== undefined) return;
     const next = (state.next = randomToken());
     void Promise.resolve()
-      .then(() => options.store.read(next))
+      .then(() => store.read(next))
       .catch(() => undefined);
   }
 

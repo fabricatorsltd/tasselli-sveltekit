@@ -1,4 +1,4 @@
-// Workers only: sealed contexts in Cloudflare Durable Objects, one object per browser id. Imports nothing from
+// Workers only: sealed contexts in Cloudflare Durable Objects, one object per browser. Imports nothing from
 // cloudflare:workers; the object speaks a small internal protocol over its fetch handler.
 import type { ContextStore, StoredContext } from './context.ts';
 import { recordLifetimes } from './internal/record-lifetime.ts';
@@ -159,10 +159,10 @@ export class ContextStoreObject {
 
 /**
  * A ContextStore on the Durable Object namespace that binds `ContextStoreObject`, shared by every Worker instance.
- * Each browser id has its own object (`idFromName`), so reads and writes of one browser are strongly consistent and
+ * Each record name has its own object (`idFromName`), so reads and writes of one browser are strongly consistent and
  * a write that names a stale version loses with `false`. A rotation creates the new record, then removes the old one
  * only if it still holds the expected version; when that loses, the new record is removed again. A rotation that
- * fails between the two steps leaves a record under an id no browser holds, deleted at its prune time. When the
+ * fails between the two steps leaves a record under a name no browser leads to, deleted at its prune time. When the
  * removal of the old record has an unknown outcome (it throws after the object may have applied it), the rotation
  * throws and the browser keeps the old id; if the removal did apply, the next request finds no record and starts a
  * new context, a sign-out. There is no automatic recovery: an absent old record cannot tell a rotation from a
@@ -216,29 +216,29 @@ export function durableObjectContextStore(namespace: ContextObjectNamespace, opt
   }
 
   return Object.freeze({
-    async read(browserId: string): Promise<StoredContext | null> {
-      const response = await call(browserId, 'read');
+    async read(name: string): Promise<StoredContext | null> {
+      const response = await call(name, 'read');
       if (response.status === 404) return null;
       const version = Number(response.headers.get(versionHeader));
       if (response.status !== 200 || !Number.isSafeInteger(version) || version < 1) throw storeError('ESTOREUNAVAILABLE', 'The context object answered without a version.');
       return { sealed: new Uint8Array(await response.arrayBuffer()), version };
     },
-    async write(browserId: string, sealed: Uint8Array, expectedVersion: number | null) {
+    async write(name: string, sealed: Uint8Array, expectedVersion: number | null) {
       checked(sealed, expectedVersion);
-      return write(browserId, sealed, expectedVersion);
+      return write(name, sealed, expectedVersion);
     },
-    async rotate(fromId: string, toId: string, sealed: Uint8Array, expectedVersion: number | null) {
+    async rotate(fromName: string, toName: string, sealed: Uint8Array, expectedVersion: number | null) {
       checked(sealed, expectedVersion);
-      if (fromId === toId) return false;
-      if ((await write(toId, sealed, null)) === false) return false;
-      if (await release(fromId, expectedVersion)) return 1;
+      if (fromName === toName) return false;
+      if ((await write(toName, sealed, null)) === false) return false;
+      if (await release(fromName, expectedVersion)) return 1;
       // Another writer got to the old record first: the new one is withdrawn. A failed withdrawal leaves a record
-      // under an id no browser holds, which its alarm deletes.
-      await release(toId, 1).catch(() => undefined);
+      // under a name no browser leads to, which its alarm deletes.
+      await release(toName, 1).catch(() => undefined);
       return false;
     },
-    async remove(browserId: string) {
-      const response = await call(browserId, 'remove');
+    async remove(name: string) {
+      const response = await call(name, 'remove');
       if (response.status !== 204) throw storeError('ESTOREUNAVAILABLE', `The context object answered ${response.status}.`);
     },
   });
