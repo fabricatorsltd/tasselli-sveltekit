@@ -966,9 +966,16 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       context.product = context.heldProduct;
       delete context.heldProduct;
     }
-    layer.identityEvent(context, name, info);
-    strategy.identityEvent?.(event, context, name);
-    csrf.identityEvent?.(context, name);
+    // The identity change happened whatever a hook does: each one runs, the listeners are told, and only then the first
+    // failure reaches the caller.
+    let failed: { error: unknown } | undefined;
+    for (const hook of [() => layer.identityEvent(context, name, info), () => strategy.identityEvent?.(event, context, name), () => csrf.identityEvent?.(context, name)]) {
+      try {
+        hook();
+      } catch (error) {
+        failed ??= { error };
+      }
+    }
     for (const listener of listeners) {
       try {
         listener(event, context as KitContext<unknown>, name, info ?? {});
@@ -978,6 +985,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
         console.error(`[trace ${visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown'}] Identity listener failed: ${String(failure)}`);
       }
     }
+    if (failed) throw failed.error;
   }
 
   const stepUpRequired = () => new AppError('Bff.StepUpRequired', 409);
@@ -1119,8 +1127,11 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     strategy.forget(event, context, 'credentials');
     delete context.refreshRetry;
     clearIdentity(context);
-    emit(event, context, 'sessionExpired');
-    await options.onUnauthorized?.(event, context, code ? { code } : {});
+    try {
+      emit(event, context, 'sessionExpired');
+    } finally {
+      await options.onUnauthorized?.(event, context, code ? { code } : {});
+    }
   }
 
   async function renew(event: RequestEvent, context: KitContext<Product>) {
@@ -1322,14 +1333,20 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       // response once the state is good again, and the ceremonies refuse every signed-in replay meanwhile.
       clearIdentity(context);
       // A refusal for another or an unknown subject ends what the product kept for the last one, as an expiry does.
-      if (context.subject === undefined || refusedSubject(value) !== context.subject) {
-        emit(event, context, 'sessionExpired');
-        delete context.subject;
-      }
-      // Whatever stays is withheld from the pages until a state is accepted again.
-      if (context.heldProduct === undefined) {
-        context.heldProduct = context.product;
-        context.product = layer.product.initial();
+      try {
+        if (context.subject === undefined || refusedSubject(value) !== context.subject) {
+          try {
+            emit(event, context, 'sessionExpired');
+          } finally {
+            delete context.subject;
+          }
+        }
+      } finally {
+        // Whatever stays is withheld from the pages until a state is accepted again.
+        if (context.heldProduct === undefined) {
+          context.heldProduct = context.product;
+          context.product = layer.product.initial();
+        }
       }
       throw error;
     }
@@ -1345,8 +1362,11 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       context.product = context.heldProduct;
       delete context.heldProduct;
     }
-    if (known !== undefined && known !== userId) emit(event, context, 'sessionExpired');
-    context.subject = userId;
+    try {
+      if (known !== undefined && known !== userId) emit(event, context, 'sessionExpired');
+    } finally {
+      context.subject = userId;
+    }
   }
 
   function checkedState(event: RequestEvent, context: KitContext<Product>, value: unknown): SessionState<State> {

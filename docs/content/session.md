@@ -239,6 +239,9 @@ keeps it held and gives it back with the next accepted state. A refusal for anot
 that names another subject than the last one runs the `sessionExpired` reducer as well. The reducers never see a
 refused snapshot as an identity.
 
+A reducer that throws keeps nothing: the state goes back to `initial()`, the identity change stands, the browser's
+[realtime](realtime.md) connections end as usual, and then the error reaches the caller.
+
 ### The read-only mode
 
 `layer.withContext(event, action, { cookieless: true })` opens the context for an answer that never carries the

@@ -934,7 +934,16 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
 
   function identityEvent(context: KitContext<Product>, event: IdentityEvent, info: IdentityEventInfo = {}) {
     const hook = product.on?.[event];
-    context.product = hook ? hook(context.product, info) : product.initial();
+    const before = context.product;
+    // Empty until something decides, also when `initial()` itself throws: an empty slot reads as `initial()`.
+    context.product = undefined as Product;
+    try {
+      context.product = hook ? hook(before, info) : product.initial();
+    } catch (error) {
+      // A hook that decides nothing keeps nothing: what it was asked about is the state of the previous person.
+      context.product = product.initial();
+      throw error;
+    }
   }
 
   const layer = { withContext, checkpoint, rotateContext, identityEvent, csrfToken, matchesCsrf, product };
