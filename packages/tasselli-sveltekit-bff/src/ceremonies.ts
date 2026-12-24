@@ -7,6 +7,7 @@ import { confirmedWrites, type ConfirmedWrite } from './internal/confirmed-write
 import { contextLocks } from './internal/context-lock.ts';
 import { flowAccess } from './internal/flow-context.ts';
 import { headerField, idempotencyKeyPattern, strongEntityTag } from './internal/header-values.ts';
+import { readChunk } from './internal/json-body.ts';
 import { observedOperation, type ObservedOperation } from './internal/send.ts';
 import { dropRememberedFactor, holdRememberedFactor, readRememberedFactor } from './internal/remembered.ts';
 import type { BffConfig } from './internal/settings.ts';
@@ -1554,7 +1555,7 @@ async function readLimited(request: Request, max: number): Promise<string> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
-    const { done, value } = await reader.read();
+    const { done, value } = await readChunk(reader);
     if (done) break;
     size += value.byteLength;
     if (size > max) {

@@ -9,6 +9,20 @@ function badInput(): never {
   throw new AppError('Bff.InvalidInput', 400);
 }
 
+// SvelteKit fails the read of a body over the adapter's limit with its own error, which is no HttpError and has no class
+// to import: its status and its text name it.
+const overRuntimeLimit = (error: unknown) =>
+  error instanceof Error && (error as { status?: unknown }).status === 413 && (error as { text?: unknown }).text === 'Payload Too Large';
+
+/** The error of a body read: 413 `Bff.InputTooLarge` for one the runtime stopped at its own limit, else as it is. */
+export const bodyError = (error: unknown): unknown => (overRuntimeLimit(error) ? new AppError('Bff.InputTooLarge', 413) : error);
+
+/** One read of a body, whose failure is `bodyError`. */
+export const readChunk = (reader: ReadableStreamDefaultReader<Uint8Array>) =>
+  reader.read().catch((error: unknown) => {
+    throw bodyError(error);
+  });
+
 /** The body as an object, or undefined when there is none. 413 above `limit`, 415 for another content type, 400 for malformed JSON or a non-object. */
 export async function readJsonBody(request: Request, limit: number): Promise<Record<string, unknown> | undefined> {
   const declared = request.headers.get('content-length');
@@ -18,7 +32,7 @@ export async function readJsonBody(request: Request, limit: number): Promise<Rec
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
-    const { done, value } = await reader.read();
+    const { done, value } = await readChunk(reader);
     if (done) break;
     size += value.byteLength;
     if (size > limit) {

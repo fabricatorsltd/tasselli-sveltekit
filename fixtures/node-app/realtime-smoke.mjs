@@ -273,8 +273,9 @@ try {
     const form = (origin, body) => http(directBase, '/settings/email?/request', { cookie, origin, accept: 'text/html', 'content-type': 'application/x-www-form-urlencoded' }, 'POST', body);
     assert.notEqual((await form('https://app.example', 'a=1')).status, 403);
     assert.equal((await form('http://app.example', 'a=1')).status, 403, 'the same host over http is another origin');
-    await http(directBase, '/api/realtime/prepare', { cookie, origin: 'https://app.example', 'content-type': 'application/json', 'x-app-csrf': csrf }, 'POST', JSON.stringify({ pad: 'x'.repeat(2_000) }));
-    assert.ok(await until(() => /exceeds limit of 1024 bytes/.test(direct.output())), direct.output());
+    const tooLarge = await http(directBase, '/api/realtime/prepare', { cookie, origin: 'https://app.example', 'content-type': 'application/json', 'x-app-csrf': csrf }, 'POST', JSON.stringify({ pad: 'x'.repeat(2_000) }));
+    assert.deepEqual([tooLarge.status, JSON.parse(tooLarge.body).code], [413, 'Bff.InputTooLarge'], "adapter-node's limit");
+    assert.doesNotMatch(direct.output(), /exceeds limit of/, 'anyone can send one: nothing is logged');
     const relayed = upgrade(directBase, '/realtime/notices', { Cookie: cookie }, 'PING');
     assert.ok(await until(() => relayed.received().includes('echo:PING')), relayed.received() + direct.output());
     assert.equal(seen.at(-1)['x-bff-client-ip'], '127.0.0.1');

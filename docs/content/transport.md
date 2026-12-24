@@ -227,6 +227,7 @@ Failures throw `AppError` (`code`, `status`, `source`, `retryAfterSeconds`, `ret
 | Backend error answer without a usable code | `Backend.RateLimited` for 429, `Backend.RequestFailed` otherwise |
 | Malformed JSON; `x-resolved-locale` without `x-resolved-timezone` or the reverse, a malformed resolved zone, a resolved locale that is neither an allowed locale nor a region of one; a success body the call's `parse` refuses; a redirect on a route not marked `redirect`, or a 304 that is not the answer to this call's validator | `Bff.InvalidBackendResponse`, 502 |
 | Network failure, or a timeout before the answer or its body completes | `Bff.BackendUnavailable`, 503 |
+| A browser body over the runtime's own limit (adapter-node's `BODY_SIZE_LIMIT`, 512K by default), answered by `errorResponse` with no log line | `Bff.InputTooLarge`, 413 |
 
 A backend error adopts the backend trace id (`X-Tasselli-TraceId`, else the body `traceId`), so the visible id
 matches the backend logs. `Retry-After` (delta seconds) on a 429 or 503, or on a 401 whose code is

@@ -3,6 +3,7 @@ import { chosenLocale } from '@tasselli/sveltekit-presentation/locale';
 import { AppError } from './internal/app-error.ts';
 import { callLimit, type CallLimit } from './internal/call-limit.ts';
 import { entityTag, idempotencyKeyPattern, strongEntityTag } from './internal/header-values.ts';
+import { bodyError } from './internal/json-body.ts';
 import type { BffConfig, BffSettings } from './internal/settings.ts';
 import { observedOperation, onAmbiguousElevation, retryUndispatchedElevation, type ElevationRecovery, type ElevationRetry, type NotDispatched, type ObservedOperation, type Send, type Upstream, type UpstreamOperation } from './internal/send.ts';
 import { defaultSend, safePath } from './internal/target.ts';
@@ -702,10 +703,13 @@ export function createTransport(options: TransportOptions): Transport {
 
 /**
  * The JSON answer for an error: `{ code, source, status, traceId }`, plus `retryAfterSeconds` (capped at 300),
- * `retryAt` (the exact deadline, ms since the epoch), `params`, `userId` and `challenge` (a held action confirmation challenge) when set, with Retry-After. Unknown errors answer 500 `Bff.Unexpected` without detail.
+ * `retryAt` (the exact deadline, ms since the epoch), `params`, `userId` and `challenge` (a held action confirmation challenge) when set, with Retry-After.
+ * A body the runtime stopped at its own limit (adapter-node's `BODY_SIZE_LIMIT`) answers 413 `Bff.InputTooLarge`. Unknown
+ * errors answer 500 `Bff.Unexpected` without detail.
  */
 export function errorResponse(error: unknown, event: Pick<RequestEvent, 'locals'>): Response {
-  const known = error instanceof AppError ? error : new AppError('Bff.Unexpected', 500);
+  const failure = bodyError(error);
+  const known = failure instanceof AppError ? failure : new AppError('Bff.Unexpected', 500);
   const traceId = visibleTraceId((event.locals as TraceLocals).trace);
   const body: Record<string, unknown> = { code: known.code, source: known.source, status: known.status, traceId };
   if (known.retryAfterSeconds !== undefined) body.retryAfterSeconds = known.retryAfterSeconds;

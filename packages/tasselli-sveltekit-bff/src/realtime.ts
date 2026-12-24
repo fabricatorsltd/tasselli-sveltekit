@@ -6,6 +6,7 @@ import { AppError } from './internal/app-error.ts';
 import { bffInternals } from './internal/bff-internals.ts';
 import { flowAccess } from './internal/flow-context.ts';
 import { identityListeners } from './internal/identity-listeners.ts';
+import { bodyError } from './internal/json-body.ts';
 import { createRealtimeLimiter, discard, relayWorkersSockets, type WorkersSocket } from './internal/realtime-relay.ts';
 import { realtimeSinkKey, realtimeSinkVersion } from './internal/realtime-sink.ts';
 import { BffConfigurationError, type BffSettings } from './internal/settings.ts';
@@ -467,7 +468,9 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
     try {
       if (event.request.method !== 'POST') throw new AppError('Bff.RouteRejected', 404);
       let verified = false;
-      const text = await event.request.text();
+      const text = await event.request.text().catch((error: unknown) => {
+        throw bodyError(error);
+      });
       if (text !== '') {
         let body: unknown;
         try {
