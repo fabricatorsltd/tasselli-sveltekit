@@ -439,8 +439,10 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   const lifetime = options.lifetimeMs ?? 30 * 86_400_000;
   const sameSite: unknown = options.contextCookie?.sameSite === undefined ? 'lax' : options.contextCookie.sameSite;
   if (sameSite !== 'lax' && sameSite !== 'none') throw new TypeError("contextCookie.sameSite must be 'lax' or 'none'.");
-  // The per-browser lock of this process: the tail of the calls waiting for each browser id.
-  const locks = new Map<string, Promise<void>>();
+  // The per-browser lock of this process: for each browser id, the tail of the calls waiting for it and when it last
+  // passed on.
+  const locks = new Map<string, { tail: Promise<void>; since: number }>();
+  let waitLimitMs = 180_000;
   const open = new WeakMap<KitContext<Product>, OpenContext>();
 
   // The store as the layer uses it, by browser id: every call gives it the name of the record instead.
@@ -654,18 +656,46 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     return (context.rotation ?? state.id) !== state.id || text !== state.snapshot ? text : undefined;
   };
 
-  // Waits for the browser's lock; the returned function releases it.
-  async function acquire(id: string): Promise<() => void> {
-    const previous = locks.get(id) ?? Promise.resolve();
+  // Waits for the browser's lock; the returned function releases it. A call gives up when one holder keeps the lock for
+  // longer than any call of the Kit can take: it answers 503 and leaves the queue, and the holder keeps the lock.
+  async function acquire(event: RequestEvent, id: string): Promise<() => void> {
+    let lock = locks.get(id);
+    const free = !lock;
+    if (!lock) locks.set(id, (lock = { tail: Promise.resolve(), since: Date.now() }));
+    const { tail: previous } = lock;
+    const queue = lock;
     let release!: () => void;
     const done = new Promise<void>((resolve) => (release = resolve));
-    const tail = previous.then(() => done);
-    locks.set(id, tail);
-    await previous;
-    return () => {
-      release();
-      if (locks.get(id) === tail) locks.delete(id);
-    };
+    // Settled only once every call before this one is done, so the entry never goes while one still holds the lock.
+    const tail = (queue.tail = previous.then(() => done));
+    void tail.then(() => {
+      if (queue.tail === tail) locks.delete(id);
+    });
+    if (free || (await turn(queue, previous))) {
+      return () => {
+        queue.since = Date.now();
+        release();
+      };
+    }
+    release();
+    return failure(event, 'lock', { code: 'ELOCKWAIT' });
+  }
+
+  // Whether `previous` is done before the one holder of the lock has kept it for the limit.
+  function turn(lock: { since: number }, previous: Promise<void>): Promise<boolean> {
+    return new Promise((resolve) => {
+      let timer: ReturnType<typeof setTimeout>;
+      const check = () => {
+        const left = lock.since + waitLimitMs - Date.now();
+        if (left > 0) timer = setTimeout(check, Math.min(left, 3_600_000));
+        else resolve(false);
+      };
+      check();
+      void previous.then(() => {
+        clearTimeout(timer);
+        resolve(true);
+      });
+    });
   }
 
   // Runs `section` holding the lock of the id the request's cookie names now: when another call of the request rotated
@@ -673,7 +703,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   async function withLock<T>(event: RequestEvent, state: OpenContext, section: () => Promise<T>): Promise<T> {
     for (;;) {
       const id = state.id;
-      const release = await acquire(id);
+      const release = await acquire(event, id);
       if (!state.presented) {
         const now = browserId(event);
         if (now.known && now.id !== id) {
@@ -835,7 +865,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
         return run(event, loaded.context, state, action);
       }
     }
-    const release = await acquire(id);
+    const release = await acquire(event, id);
     let held = true;
     try {
       // An earlier call of the same request moved the cookie to another id (a rotation, or the first cookie of a new
@@ -957,6 +987,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   });
   contextLocks.set(layer, {
     recognise: (view) => void views.push(view),
+    waitAtLeast: (milliseconds) => void (waitLimitMs = Math.max(waitLimitMs, milliseconds || 0)),
     exclusive: (event, context, section) => exclusive(event, context as KitContext<Product>, section),
     withContext: (event, action) => openContext(event, action as (context: KitContext<Product>) => Promise<never>, undefined, true),
     stage: (event, context) => stage(event, context as KitContext<Product>),

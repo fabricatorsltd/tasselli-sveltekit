@@ -918,6 +918,10 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     },
     bindingCookie: (strategy as SessionStrategy & { [clientCookieName]?: string })[clientCookieName],
   });
+  // The longest call of the Kit: a sign-in on a slow backend (its binding, a login, the exchange of its proof and the
+  // state, each up to the time limit) and one call to the slowest route.
+  const callMs = options.transport.timeoutMs ?? 30_000;
+  lock?.waitAtLeast(4 * callMs + Math.max(callMs, ...options.transport.routes.map((route) => route.timeoutMs ?? 0)) + 30_000);
   const exclusive = <T>(event: RequestEvent, context: KitContext<Product>, section: () => Promise<T>): Promise<T> =>
     lock ? lock.exclusive(event, context as KitContext<unknown>, section) : section();
   // Every header the strategy sends to `path`, in one string: what a call to it carries for this session.
