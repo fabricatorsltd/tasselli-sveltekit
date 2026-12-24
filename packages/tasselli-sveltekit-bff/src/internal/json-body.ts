@@ -23,8 +23,8 @@ export const readChunk = (reader: ReadableStreamDefaultReader<Uint8Array>) =>
     throw bodyError(error);
   });
 
-/** The body as an object, or undefined when there is none. 413 above `limit`, 415 for another content type, 400 for malformed JSON or a non-object. */
-export async function readJsonBody(request: Request, limit: number): Promise<Record<string, unknown> | undefined> {
+/** The bytes of a body, or undefined when there are none. 413 above `limit`, without reading further. */
+async function readBytes(request: Request, limit: number): Promise<Uint8Array | undefined> {
   const declared = request.headers.get('content-length');
   if (declared !== null && Number(declared) > limit) throw new AppError('Bff.InputTooLarge', 413);
   if (!request.body) return undefined;
@@ -42,14 +42,24 @@ export async function readJsonBody(request: Request, limit: number): Promise<Rec
     chunks.push(value);
   }
   if (size === 0) return undefined;
-  const type = (request.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
-  if (type !== 'application/json') throw new AppError('Bff.JsonRequired', 415);
   const bytes = new Uint8Array(size);
   let offset = 0;
   for (const chunk of chunks) {
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
+  return bytes;
+}
+
+/** The body as text, empty when there is none. 413 above `limit`. */
+export const readText = async (request: Request, limit: number): Promise<string> => new TextDecoder().decode(await readBytes(request, limit));
+
+/** The body as an object, or undefined when there is none. 413 above `limit`, 415 for another content type, 400 for malformed JSON or a non-object. */
+export async function readJsonBody(request: Request, limit: number): Promise<Record<string, unknown> | undefined> {
+  const bytes = await readBytes(request, limit);
+  if (!bytes) return undefined;
+  const type = (request.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+  if (type !== 'application/json') throw new AppError('Bff.JsonRequired', 415);
   let parsed: unknown;
   try {
     parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));

@@ -253,7 +253,8 @@ needs the built connection to stop and restart it.
 `realtime.prepare` is an ordinary SvelteKit `POST` route, so cookie writes, rotation and the security headers apply.
 It needs the client's CSRF token (`X-App-CSRF`) and an `Origin` equal to the public origin, refreshes the session when
 its access credential has less than `minAccessMs` left, and answers `{ expiresAt }` (milliseconds since the epoch, or
-null for a login without "remember me"). With `{ verify: true }` it proves the session first (see `verify` above). See
+null for a login without "remember me"). Its body is empty or `{ verify }`, at most 1 KiB (413 `Bff.InputTooLarge`), and is
+read only after the token and the origin passed. With `{ verify: true }` it proves the session first (see `verify` above). See
 [the prepare request](session.md#the-realtime-prepare-request).
 
 ## The backend

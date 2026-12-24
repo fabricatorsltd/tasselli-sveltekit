@@ -91,7 +91,7 @@ test('a body over the limit of the runtime answers 413 Bff.InputTooLarge from ev
   const padded = JSON.stringify({ verify: true, pad: 'x'.repeat(2_000) });
   for (const chunked of [false, true]) {
     for (const [label, handler] of [
-      ['prepare, which has no limit of its own', realtime.prepare],
+      ['prepare', realtime.prepare],
       ['a route under its own limit', notifications.readAll],
       ['a ceremony', bff.operation('/login/password')],
     ] as const) {
