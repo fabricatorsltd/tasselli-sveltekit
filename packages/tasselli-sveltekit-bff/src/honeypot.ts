@@ -71,10 +71,17 @@ interface Entry {
 
 const segment = /^[A-Za-z0-9._~!$&'()*+,;=:@-]+$/;
 
+// Read from the end, once: a path is as long as the visitor makes it.
+function withoutTrailingSlashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path[end - 1] === '/') end--;
+  return path.slice(0, end);
+}
+
 function parseEntry(raw: string): Entry {
   const isPrefix = raw.endsWith('*');
   const path = isPrefix ? raw.slice(0, -1) : raw;
-  const trimmed = path.length > 1 ? path.replace(/\/+$/, '') : path;
+  const trimmed = path.length > 1 ? withoutTrailingSlashes(path) : path;
   const segments = trimmed.split('/').slice(1);
   if (
     !trimmed.startsWith('/') ||
@@ -134,7 +141,7 @@ export function createHoneypotHandle(options: HoneypotOptions): Handle {
       // Malformed escapes: matched as written.
     }
     const lower = path.toLowerCase();
-    const exact = lower.length > 1 ? lower.replace(/\/+$/, '') : lower;
+    const exact = lower.length > 1 ? withoutTrailingSlashes(lower) : lower;
     return entries.find((entry) => (entry.exact !== undefined ? entry.exact === exact : lower.startsWith(entry.prefix!)));
   }
 

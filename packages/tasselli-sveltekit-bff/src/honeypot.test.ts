@@ -210,6 +210,19 @@ test('evicts the least recently used source beyond maxTrackedSources', async () 
   assert.lengthOf(sent, 4);
 });
 
+test('a path of any length is matched in one pass, its trailing slashes left out', async () => {
+  const { sent, hit } = setup({ paths: ['/old'], perSource: { limit: 100, windowMs: 600_000 } });
+  const started = Date.now();
+  for (const path of [`/${'/'.repeat(200_000)}a`, `/old${'/'.repeat(200_000)}a`, `/a${'%2F'.repeat(60_000)}b`]) {
+    assert.strictEqual((await hit(path)).response.status, 404);
+  }
+  assert.isBelow(Date.now() - started, 2_000);
+  assert.strictEqual(sent.length, 0);
+  for (const path of ['/old', '/old/', '/old///', '/OLD%2F', `/old${'/'.repeat(200_000)}`]) await hit(path);
+  for (const path of ['/', '//', '/old/a', '/older']) await hit(path);
+  assert.strictEqual(sent.length, 5);
+});
+
 test('skips the forward when the platform has no client address', async () => {
   const { sent, hit } = setup();
   const event = {
