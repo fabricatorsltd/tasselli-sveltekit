@@ -4,6 +4,7 @@ import { tasselliSession, type CsrfStrategy } from './csrf.ts';
 import { AppError } from './internal/app-error.ts';
 import { continuationCookieName } from './internal/continuation-cookie.ts';
 import { contextLocks } from './internal/context-lock.ts';
+import { headersFrom } from './internal/header-values.ts';
 import { identityListeners, type IdentityListener } from './internal/identity-listeners.ts';
 import { checkElevationReplay, observedOperation, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry, type ObservedOperation, type UpstreamOperation } from './internal/send.ts';
 import { randomToken } from './internal/crypto.ts';
@@ -919,7 +920,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     lock ? lock.exclusive(event, context as KitContext<unknown>, section) : section();
   // Every header the strategy sends to `path`, in one string: what a call to it carries for this session.
   const requestKey = (event: RequestEvent, context: KitContext<Product>, path: string) =>
-    JSON.stringify([...new Headers(strategy.requestHeaders(event, context, path))].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+    JSON.stringify([...headersFrom(strategy.requestHeaders(event, context, path))].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   // The credential a refresh spends: when another call changed it, that call refreshed (or signed in or out). For the
   // sealed strategy the refresh cookie's value, whatever its expiry, so an access cookie lapsing while the call waits
   // is never taken for a refresh; for another strategy every header it sends to the refresh path.
@@ -986,7 +987,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
 
   const stepUpRequired = () => new AppError('Bff.StepUpRequired', 409);
   // A call that carries one-time material: sent once, never repeated by a recovery.
-  const spendsProof = (request: SessionRequestOptions) => request.proof !== undefined || request.actionTicket !== undefined || [...new Headers(request.headers).keys()].length > 0;
+  const spendsProof = (request: SessionRequestOptions) => request.proof !== undefined || request.actionTicket !== undefined || [...headersFrom(request.headers).keys()].length > 0;
 
   // How long after such a refusal the next primary login leaves the remembered factor out: about one sign-in, as long as a
   // login step is held. Kept in the factor's own cookie, so it survives a sign-out, a rotation or an expiry on the way.
@@ -1036,24 +1037,24 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     // A staged checkpoint is stored before anything reaches the backend.
     await lock?.flush(event, context as KitContext<unknown>);
     const write = (request.method ?? 'GET') !== 'GET';
-    const headers = new Headers(request.headers);
-    for (const [name, value] of new Headers(strategy.requestHeaders(event, context, path))) headers.set(name, value);
+    const headers = headersFrom(request.headers);
+    for (const [name, value] of headersFrom(strategy.requestHeaders(event, context, path))) headers.set(name, value);
     const remembered = request.presentRememberedFactor === true || path === paths.state ? (await readRememberedFactor(event, options.transport.config(event).store))?.secret : undefined;
-    if (write) for (const [name, value] of new Headers(csrf.writeHeaders(context))) headers.set(name, value);
+    if (write) for (const [name, value] of headersFrom(csrf.writeHeaders(context))) headers.set(name, value);
     request[checkElevationReplay]?.();
     const proof = request.proof;
     if (proof) {
       // Checked at send time: a refresh or a rebind on the way here may have replaced the binding the proof belongs to.
       if (retried || (proof.binding !== undefined && proof.binding !== (strategy.binding?.(event, context) ?? null))) throw stepUpRequired();
-      if (proof.header) headers.set(proof.header, proof.value);
+      if (proof.header) for (const [name, value] of headersFrom({ [proof.header]: proof.value })) headers.set(name, value);
     }
     const onResponse = (answer: Headers, status: number) => {
       const before = refreshCookie ? context.cookies[refreshCookie]?.value : undefined;
-      const leaving = before === undefined ? undefined : new Headers(strategy.requestHeaders(event, context, paths.logout));
+      const leaving = before === undefined ? undefined : headersFrom(strategy.requestHeaders(event, context, paths.logout));
       if (strategy.acceptResponse(event, context, answer, path).bindingChanged) {
         const now = refreshCookie ? context.cookies[refreshCookie]?.value : undefined;
         if (leaving && now !== undefined && now !== before) {
-          for (const [name, value] of new Headers(csrf.writeHeaders(context))) leaving.set(name, value);
+          for (const [name, value] of headersFrom(csrf.writeHeaders(context))) leaving.set(name, value);
           replaced.set(context, leaving);
         }
         csrf.forget(context);
