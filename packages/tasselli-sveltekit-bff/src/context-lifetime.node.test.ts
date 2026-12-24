@@ -429,7 +429,11 @@ test('a product state that differs for every new browser counts as state', async
   await keptFor(shelf, 31 * day, 'a basket id made for the visitor');
 });
 
-test.each([[2 * hour, 2 * hour], [Infinity, undefined], [Number.NaN, undefined]])('the file store takes any prune time it took before: %s', async (pruneAfterMs, expected) => {
+test.each([Number.NaN, 0, -1, -Infinity, 'a day' as never])('the file store refuses a prune time that is no duration: %s', (pruneAfterMs) => {
+  assert.throws(() => fileContextStore({ directory: join(tmpdir(), 'kit-lifetime-refused'), pruneAfterMs }), TypeError, 'pruneAfterMs');
+});
+
+test.each([[2 * hour, 2 * hour], [0.5 * minute + 0.5, 0.5 * minute], [500 * day, 4 * hour], [Infinity, undefined]])('the file store takes any other prune time: %s', async (pruneAfterMs, expected) => {
   const directory = await mkdtemp(join(tmpdir(), 'kit-lifetime-'));
   const store = fileContextStore({ directory, pruneAfterMs });
   try {

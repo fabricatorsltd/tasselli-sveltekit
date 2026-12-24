@@ -436,6 +436,8 @@ function mergeJar(base: unknown, ours: unknown, theirs: unknown): Record<string,
 export function createContextLayer<Product = null>(options: ContextOptions<Product>): ContextLayer<Product> {
   const product = (options.product ?? noProduct) as Readonly<ProductContextDefinition<Product>>;
   const lifetime = options.lifetimeMs ?? 30 * 86_400_000;
+  // The context cookie counts it in whole seconds.
+  if (!Number.isFinite(lifetime) || lifetime < 1000) throw new TypeError('lifetimeMs must be a finite number of milliseconds, at least 1000.');
   const sameSite: unknown = options.contextCookie?.sameSite === undefined ? 'lax' : options.contextCookie.sameSite;
   if (sameSite !== 'lax' && sameSite !== 'none') throw new TypeError("contextCookie.sameSite must be 'lax' or 'none'.");
   // The per-browser lock of this process: for each browser id, the tail of the calls waiting for it and when it last
