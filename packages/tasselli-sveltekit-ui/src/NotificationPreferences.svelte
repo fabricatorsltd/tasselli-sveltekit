@@ -1,6 +1,6 @@
 <script lang="ts">
   import './theme.css';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { getUiContext } from './context.js';
   import { notificationErrorKey, type NotificationClient, type NotificationPreferences, type NotificationScopeChoice, type NotificationSetting, type NotificationTypePreference } from './notifications.js';
   import Feedback from './Feedback.svelte';
@@ -44,6 +44,21 @@
     return key ? ui.t(key) : ui.errorMessage(failure.error);
   });
 
+  // The scope the product gave: a change of it reads that scope, unless it is the one the person just picked.
+  let given = untrack(() => initialScope);
+  $effect(() => {
+    const next = initialScope;
+    untrack(() => {
+      if (next === given) return;
+      given = next;
+      if (next === scope) return;
+      scope = next;
+      status = '';
+      void readScopes();
+      void read();
+    });
+  });
+
   onMount(() => {
     scope = initialScope;
     void readScopes();
@@ -65,6 +80,9 @@
     const at = ++generation;
     settings = undefined;
     failure = undefined;
+    // An edit still waiting was for the settings read before: it is not sent with the scope of these.
+    digestNext = undefined;
+    digestSaved = undefined;
     if (!api) {
       settings = 'failed';
       return;

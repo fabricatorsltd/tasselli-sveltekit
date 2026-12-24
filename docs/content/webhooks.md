@@ -209,7 +209,7 @@ writes through the client's `operation`, which sends the CSRF token and the meth
 | Prop | Default | Purpose |
 | --- | --- | --- |
 | `client` | the provider's `client` | The presentation client. |
-| `scope` | none | Sent as `?scope=`; the product's `scope` callback admits it or answers 404. Without it the callback picks. |
+| `scope` | none | Sent as `?scope=`; the product's `scope` callback admits it or answers 404. Without it the callback picks. A change of it reads the new scope and closes what was open; an answer still awaited for the old one is dropped, and a write waiting on a verification is not sent. |
 | `typeLabel(type)` | the type key | The name of an event type for the person, from the product's catalog. |
 | `formatInstant` | the provider's, else `Intl` | Formats the times. |
 | `headingLevel` | `2` | Level of the heading (2 to 5); the dialogs' sections are one below. |

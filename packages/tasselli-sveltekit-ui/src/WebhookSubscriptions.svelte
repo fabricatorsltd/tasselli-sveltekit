@@ -1,6 +1,6 @@
 <script lang="ts">
   import './theme.css';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { runAction, type ActionCall } from './confirm.js';
   import type { CeremonyClient } from './ceremony.js';
   import { getUiContext } from './context.js';
@@ -160,6 +160,43 @@
     };
   });
 
+  // Everything on the screen belongs to one scope. A write counts its scope: once the screen moved to another one, its
+  // answer goes nowhere and it is not sent again.
+  let epoch = 0;
+  let shownScope = untrack(() => scope);
+  const never = <T,>() => new Promise<T>(() => {});
+  function here<T>(work: Promise<T>): Promise<T> {
+    const at = epoch;
+    return new Promise((resolve, reject) => void work.then((value) => at === epoch && resolve(value), (error) => at === epoch && reject(error)));
+  }
+
+  $effect(() => {
+    const next = scope;
+    untrack(() => {
+      if (next === shownScope) return;
+      shownScope = next;
+      epoch += 1;
+      logGeneration += 1;
+      detailGeneration += 1;
+      for (const subscriptionId of Object.keys(challenges)) forgetChallenge(subscriptionId);
+      list = undefined;
+      types = [];
+      typesFailed = false;
+      status = '';
+      form = undefined;
+      formOpen = false;
+      secret = undefined;
+      secretOpen = false;
+      log = undefined;
+      logOpen = false;
+      recovery = undefined;
+      recoveryOpen = false;
+      confirmation = undefined;
+      confirmationOpen = false;
+      void read();
+    });
+  });
+
   // `quiet` is a read nobody asked for: it leaves the error on the page alone, and one that fails keeps the list.
   async function read(quiet = false) {
     const at = ++generation;
@@ -191,7 +228,7 @@
   // A write: the path under the BFF's API base, with the scope. A refusal throws the client's error.
   function send(path: string, body: unknown, method: 'POST' | 'PATCH' | 'DELETE'): Promise<unknown> {
     if (!api) return Promise.reject(new TypeError('The webhook screen needs the BFF client.'));
-    return api.operation(`${path}${webhookQuery(scope)}`, body, { method });
+    return here(Promise.resolve(api.operation(`${path}${webhookQuery(scope)}`, body, { method })));
   }
 
   // A write the host may step up (the Changes group: add, edit, recovery across an address change; a new secret goes
@@ -202,7 +239,9 @@
     if (!api) throw new TypeError('The webhook screen needs the BFF client.');
     const client = api;
     const target = `${path}${webhookQuery(scope)}`;
-    const outcome = await runAction(() => client.operation(target, body, { method }), { stepUp: ui.stepUp });
+    const at = epoch;
+    const outcome = await runAction(() => (at === epoch ? client.operation(target, body, { method }) : never()), { stepUp: ui.stepUp });
+    if (at !== epoch) return never();
     if (outcome.status === 'failed') throw outcome.error;
     return outcome.value;
   }
@@ -228,10 +267,12 @@
   function confirmed(path: string, body: unknown, method: 'POST' | 'PATCH'): (call?: ActionCall) => Promise<unknown> {
     const target = `${path}${webhookQuery(scope)}`;
     const client = api;
+    const at = epoch;
     return async (call) => {
       if (!client) throw new TypeError('The webhook screen needs the BFF client.');
+      if (at !== epoch) return never();
       try {
-        return await client.operation(target, body, { method, ...(call?.confirmable ? { confirmable: true } : {}) });
+        return await here(Promise.resolve(client.operation(target, body, { method, ...(call?.confirmable ? { confirmable: true } : {}) })));
       } catch (error) {
         const failed = error as { code?: unknown; outcomeUnknown?: unknown } | undefined;
         if (failed?.code === 'Bff.OneTimeResponseAlreadyDelivered' || failed?.code === 'Bff.OutcomeUnknown' || failed?.outcomeUnknown === true) return undefined;
@@ -382,7 +423,10 @@
 
   // ---- enable, disable, delete, rotate, end a secret, test --------------------------------------------------------
 
-  const setEnabled = (entry: WebhookSubscription, enabled: boolean) => send(`${subscriptionPath(entry)}/${enabled ? 'enable' : 'disable'}`, { version: entry.version }, 'POST') as Promise<WebhookSubscription>;
+  // A row's write, sent only while the row is on the screen: its confirmation may ask for it again after a step-up.
+  const rowSend = (entry: WebhookSubscription, path: string, body: unknown, method: 'POST' | 'DELETE') => (subscriptionOf(entry.id) ? send(`${subscriptionPath(entry)}${path}`, body, method) : never<unknown>());
+
+  const setEnabled = (entry: WebhookSubscription, enabled: boolean) => rowSend(entry, `/${enabled ? 'enable' : 'disable'}`, { version: entry.version }, 'POST') as Promise<WebhookSubscription>;
 
   // The control that was pressed goes with the change of state: focus moves to its counterpart, once the row has changed.
   async function switched(answer: WebhookSubscription, counterpart: 'enable' | 'disable') {
@@ -411,7 +455,7 @@
     if (!document.querySelector(`[data-kit-webhook-disable="${entry.id}"]`)) failure = { error };
   }
 
-  const remove = (entry: WebhookSubscription) => send(subscriptionPath(entry), undefined, 'DELETE');
+  const remove = (entry: WebhookSubscription) => rowSend(entry, '', undefined, 'DELETE');
 
   // The row, and the dialog that is closing in it, go together: focus moves to the heading, which stays.
   async function deleted(entry: WebhookSubscription) {
@@ -430,7 +474,7 @@
   };
 
   async function rotate(entry: WebhookSubscription) {
-    const answer = (await send(`${subscriptionPath(entry)}/secrets`, {}, 'POST')) as { secret: WebhookSecretIssued };
+    const answer = (await rowSend(entry, '/secrets', {}, 'POST')) as { secret: WebhookSecretIssued };
     return answer.secret.value;
   }
 
@@ -452,7 +496,7 @@
     });
   }
 
-  const endSecret = (entry: WebhookSubscription, secretId: string) => send(`${subscriptionPath(entry)}/secrets/${encodeURIComponent(secretId)}`, undefined, 'DELETE');
+  const endSecret = (entry: WebhookSubscription, secretId: string) => rowSend(entry, `/secrets/${encodeURIComponent(secretId)}`, undefined, 'DELETE');
 
   // The secret's row goes with it, and its dialog with the row: focus stays in the edit dialog, on the secrets heading.
   async function secretEnded() {
