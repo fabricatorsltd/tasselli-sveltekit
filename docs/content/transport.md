@@ -38,7 +38,8 @@ export const transport = createTransport({
 A route matcher is `{ method, path, name?, query?, idempotent?, confirmable?, bodyless?, redirect?, conditional?, errorUserId?, timeoutMs?, abortWithRequest? }`.
 `name` labels the route in `observe` reports: 1 to 64 characters of `a-z`, `0-9`, `.`, `_` and `-`, starting with a
 letter, or, when `observe` is set, `createTransport` throws. `path` and `query` must be anchored (`^...$`),
-or `createTransport` throws. Without `query`, a request with a query string is rejected. Methods are `GET`, `POST`,
+or `createTransport` throws, and each must match the whole path or query: `/^\/orders|\/invoices$/` admits `/orders` and
+`/invoices` and nothing longer. Without `query`, a request with a query string is rejected. Methods are `GET`, `POST`,
 `PUT`, `PATCH` and `DELETE`.
 
 From 0.4.4, `timeoutMs` on a route replaces the transport's for that route, from 1 ms to 10 minutes, for a slow call such as an
