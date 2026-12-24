@@ -6,6 +6,7 @@ import { constantTimeEqual, hmacSha256, randomToken, sealFlow, unsealFlow } from
 import { confirmedWrites, type ConfirmedWrite } from './internal/confirmed-write.ts';
 import { contextLocks } from './internal/context-lock.ts';
 import { flowAccess } from './internal/flow-context.ts';
+import { strongEntityTag } from './internal/header-values.ts';
 import { observedOperation, type ObservedOperation } from './internal/send.ts';
 import { dropRememberedFactor, holdRememberedFactor, readRememberedFactor } from './internal/remembered.ts';
 import type { BffConfig } from './internal/settings.ts';
@@ -23,7 +24,10 @@ import { errorResponse, type HttpMethod, type RouteMatcher, type UpstreamOptions
 // ---------------------------------------------------------------------------------------------------------------------
 // The table
 
-/** A browser field: a string, a list of strings, a boolean, or a JSON object (a WebAuthn credential, login information). */
+/**
+ * A browser field: a string, a list of strings, a boolean, or a JSON object (a WebAuthn credential, login information);
+ * `ifMatch` is a value the Kit sends in a header instead of the upstream body.
+ */
 export type FieldRule =
   | {
       readonly type: 'text';
@@ -43,7 +47,8 @@ export type FieldRule =
       readonly optional?: boolean;
     }
   | { readonly type: 'flag'; readonly optional?: boolean }
-  | { readonly type: 'object'; readonly maxBytes: number; readonly optional?: boolean };
+  | { readonly type: 'object'; readonly maxBytes: number; readonly optional?: boolean }
+  | { readonly type: 'ifMatch'; readonly optional?: never };
 
 export const field = Object.freeze({
   text: (max: number, options: { pattern?: RegExp; optional?: boolean } = {}): FieldRule => Object.freeze({ type: 'text', max, ...options }),
@@ -60,6 +65,13 @@ export const field = Object.freeze({
    * password is refused, not the request, and a link sent with it stays usable.
    */
   password: (maxBytes = 4096): FieldRule => Object.freeze({ type: 'text', max: maxBytes, password: true }),
+  /**
+   * The entity tag of what a signed-in write changes, as the page read it: one strong tag (`"..."`, at most 200
+   * characters), always required. The Kit sends it as `If-Match`, never in the body or to `input`, and the backend's 412
+   * reaches the page with its own code. It is part of the request as any field is: a repeat under one request id, and the
+   * held write of a `confirm` entry, go with the tag they were first sent with. The entry's route is `conditional`.
+   */
+  ifMatch: (): FieldRule => Object.freeze({ type: 'ifMatch' }),
 });
 
 /**
@@ -240,10 +252,10 @@ export interface CeremonyEntry {
    */
   readonly retry?: 'idempotent';
   /**
-   * The product's input adapter: takes the checked browser fields (path parameters excluded) and returns the upstream
-   * body, for example `({ response }) => ({ code: response })`. The Kit adds `requestId`, `continuation` and
-   * `challengeId` after it, and refuses an adapter body that names them. An `AppError` it throws answers as it is;
-   * any other throw answers 400 `Bff.InvalidInput`. The receipt digest stays over the raw browser body.
+   * The product's input adapter: takes the checked browser fields (path parameters and `field.ifMatch()` excluded) and
+   * returns the upstream body, for example `({ response }) => ({ code: response })`. The Kit adds `requestId`,
+   * `continuation` and `challengeId` after it, and refuses an adapter body that names them. An `AppError` it throws
+   * answers as it is; any other throw answers 400 `Bff.InvalidInput`. The receipt digest stays over the raw browser body.
    */
   readonly input?: (fields: Readonly<Record<string, unknown>>) => Record<string, unknown>;
   /**
@@ -1101,6 +1113,9 @@ const parameters = (path: string) => [...path.matchAll(/\{([A-Za-z0-9]+)\}/g)].m
 const callbackTemplate = (path: unknown) => typeof path === 'string' && templatePattern.test(path) && ['', 'provider'].includes(parameters(path).join());
 const routeOf = (path: string) => new RegExp(`^${path.split(/(\{[A-Za-z0-9]+\})/).map((part) => (part.startsWith('{') ? '[A-Za-z0-9._~-]{1,512}' : escape(part))).join('')}$`);
 
+// A field whose value goes in a header of the upstream call, never in its body.
+const inHeader = (value: CeremonyEntry, name: string) => value.fields[name]?.type === 'ifMatch';
+
 function checkEntry(key: string, value: CeremonyEntry) {
   const fail = (reason: string): never => {
     throw new TypeError(`Ceremony ${key}: ${reason}.`);
@@ -1131,6 +1146,7 @@ function checkEntry(key: string, value: CeremonyEntry) {
       (rule.type === 'text' && Number.isSafeInteger(rule.max) && rule.max > 0) ||
       (rule.type === 'texts' && [rule.minItems, rule.maxItems, rule.max].every(Number.isSafeInteger) && rule.minItems >= 0 && rule.maxItems > 0 && rule.minItems <= rule.maxItems && rule.max > 0 && !rule.pattern?.global && !rule.pattern?.sticky) ||
       rule.type === 'flag' ||
+      rule.type === 'ifMatch' ||
       (rule.type === 'object' && Number.isSafeInteger(rule.maxBytes) && rule.maxBytes > 0);
     if (!valid) fail(`field ${name} has an invalid rule`);
   }
@@ -1142,7 +1158,11 @@ function checkEntry(key: string, value: CeremonyEntry) {
       if (!rule || rule.type !== 'text' || !rule.pattern || rule.optional) fail(`path parameter ${name} needs a required text field with a pattern`);
     }
   }
-  if (value.method === 'DELETE' && Object.keys(value.fields).some((name) => !params.includes(name))) fail('a DELETE sends no body, so every field is a path parameter');
+  if (value.method === 'DELETE' && Object.keys(value.fields).some((name) => !params.includes(name) && !inHeader(value, name))) fail('a DELETE sends no body, so every field is a path parameter or travels in a header');
+  const tags = Object.keys(value.fields).filter((name) => inHeader(value, name)).length;
+  if (tags && (tags > 1 || value.kind !== 'write' || value.access !== 'session' || value.proof || value.uses || value.accountChange || value.endsSession || value.rememberedFactor)) {
+    fail('ifMatch is one field of a signed-in product write, with no proof answer, challenge, account change or end of the session');
+  }
   if (value.rememberedFactor !== undefined) {
     const login = value.rememberedFactor === 'login' && value.kind === 'login' && value.access === 'anonymous' && !value.continuation;
     const forget = (value.rememberedFactor === 'forget' || value.rememberedFactor === 'forgetAll') && value.kind === 'write' && value.access === 'session' && value.method === 'DELETE';
@@ -1342,6 +1362,7 @@ export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable
       ...(value.kind === 'oidc-begin' ? { redirect: true } : {}),
       ...(value.retry === 'idempotent' ? { idempotent: true } : {}),
       ...(value.errorUserId ? { errorUserId: true } : {}),
+      ...(Object.values(value.fields).some((rule) => rule.type === 'ifMatch') ? { conditional: true } : {}),
     });
     if (value.prepare) add({ method: 'POST', path: routeOf(value.prepare.path) });
     if (value.kind === 'oidc-begin') {
@@ -1550,6 +1571,8 @@ function checkedFields(rules: Readonly<Record<string, FieldRule>>, body: Record<
       if (rule.pattern && !value.every((item: string) => rule.pattern!.test(item))) throw new PatternMismatch();
     } else if (rule.type === 'flag') {
       if (typeof value !== 'boolean') badInput();
+    } else if (rule.type === 'ifMatch') {
+      if (typeof value !== 'string' || !strongEntityTag.test(value)) badInput();
     } else if (!isObject(value) || encoder.encode(JSON.stringify(value)).byteLength > rule.maxBytes) badInput();
     out[name] = value;
   }
@@ -1954,7 +1977,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     throw new AppError('Bff.ChallengeMethodMismatch', 400);
   }
 
-  async function call(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, path: string, body: unknown, onError?: UpstreamOptions['onError'], idempotencyKey?: string, extra: Pick<SessionRequestOptions, 'actionExpected' | 'actionTicket' | 'proof' | 'presentRememberedFactor' | 'onResponse'> & { action?: string } = {}): Promise<UpstreamResult> {
+  async function call(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, path: string, body: unknown, onError?: UpstreamOptions['onError'], idempotencyKey?: string, extra: Pick<SessionRequestOptions, 'actionExpected' | 'actionTicket' | 'proof' | 'presentRememberedFactor' | 'onResponse' | 'ifMatch'> & { action?: string } = {}): Promise<UpstreamResult> {
     const method = value.method as HttpMethod;
     const sent = method === 'DELETE' || method === 'GET' ? undefined : body;
     // A step that may sign in sends the browser's user agent, so the session records the person's device.
@@ -1965,7 +1988,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       const request: SessionRequestOptions & ObservedOperation = { method, body: sent, onError, ...(signsIn ? { forwardUserAgent: true } : {}), ...(signsIn && value.approval !== 'poll' ? { [observedOperation]: 'sign_in' as const } : {}), ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}), ...(extra.presentRememberedFactor ? { presentRememberedFactor: true } : {}), ...(extra.onResponse ? { onResponse: extra.onResponse } : {}) };
       return session.upstream(event, context, path, request);
     }
-    if (value.stepUp) return elevation.stepUpWrite(event, context, path, sent, { method: method as Exclude<HttpMethod, 'GET'>, fresh: true, ...(value.keepInvalidProof === true ? { keepInvalidProof: true } : {}), ...(value.confirmVerify ? { unspentOn: verifyUnspent, ...(onError ? { onError } : {}), ...(extra.action === undefined ? {} : { action: extra.action }) } : {}), ...(extra.presentRememberedFactor ? { presentRememberedFactor: true } : {}), ...(value.accountChange ? { accountChange: true } : {}) });
+    if (value.stepUp) return elevation.stepUpWrite(event, context, path, sent, { method: method as Exclude<HttpMethod, 'GET'>, fresh: true, ...(value.keepInvalidProof === true ? { keepInvalidProof: true } : {}), ...(value.confirmVerify ? { unspentOn: verifyUnspent, ...(onError ? { onError } : {}), ...(extra.action === undefined ? {} : { action: extra.action }) } : {}), ...(extra.ifMatch === undefined ? {} : { ifMatch: extra.ifMatch }), ...(extra.presentRememberedFactor ? { presentRememberedFactor: true } : {}), ...(value.accountChange ? { accountChange: true } : {}) });
     if (method === 'GET') return session.call(event, context, path);
     if (value.accountChange) {
       // An account change without step-up of its own (the password change): only a held account change proof goes with
@@ -2433,7 +2456,11 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     if (value.approval === 'begin') return approvalBegin(event, context, value, path, fields);
     if (value.approval === 'poll') return approvalPoll(event, context, key, value, path, fields, digest);
     let body: Record<string, unknown> = {};
-    for (const [name, item] of Object.entries(fields)) if (!params.includes(name)) body[name] = item;
+    let ifMatch: string | undefined;
+    for (const [name, item] of Object.entries(fields)) {
+      if (inHeader(value, name)) ifMatch = item as string;
+      else if (!params.includes(name)) body[name] = item;
+    }
     if (value.input) body = adapted(value.input, body);
     if (value.continuation) body.continuation = continuationOf(context);
     // Remembering the device is asked of the host only when the person ticked it and this login offered it; anything else
@@ -2484,7 +2511,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           : undefined;
     };
 
-    const extra = { ...(present ? { presentRememberedFactor: true } : {}), ...(take ? { onResponse: take } : {}) };
+    const extra = { ...(present ? { presentRememberedFactor: true } : {}), ...(take ? { onResponse: take } : {}), ...(ifMatch === undefined ? {} : { ifMatch }) };
     let result: UpstreamResult;
     try {
       result =

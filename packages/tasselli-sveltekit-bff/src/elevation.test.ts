@@ -53,7 +53,7 @@ function setup(routes: Record<string, Handler[]>, extra: Partial<ElevationOption
     const target = fake.send(event);
     return dispatch ? { ...target, dispatch: dispatch(target) } : target;
   };
-  const session = createSession({ layer, transport: { config, send, timeoutMs, routes: [{ method: 'PUT', path: /^\/settings$/ }, { method: 'POST', path: /^\/settings$/ }, { method: 'POST', path: /^\/protected$/, query: /^\?tenantId=[a-z0-9-]{1,40}$/ }] } });
+  const session = createSession({ layer, transport: { config, send, timeoutMs, routes: [{ method: 'PUT', path: /^\/settings$/ }, { method: 'POST', path: /^\/settings$/ }, { method: 'PUT', path: /^\/document$/, conditional: true }, { method: 'POST', path: /^\/protected$/, query: /^\?tenantId=[a-z0-9-]{1,40}$/ }] } });
   const steps = createElevation({ session, returnTarget: (view) => (/^[a-z/]{1,40}$/.test(view) ? view : undefined), ...extra });
   let id: string | undefined;
   const run = async <T>(action: (context: Ctx, event: ReturnType<typeof requestEvent>) => Promise<T>): Promise<T> => {
@@ -598,6 +598,57 @@ test('a step-up write query the route or the transport refuses sends nothing, an
   }));
   assert.deepEqual([unmatched.code, unmatched.status], ['Bff.RouteRejected', 404]);
   assert.deepEqual(calls(), []);
+});
+
+test('a step-up write carries its precondition on the write and its repeat, never on the elevation exchange', async () => {
+  const { steps, run, calls, requests } = setup({
+    [elevatePath]: [window()],
+    'PUT /document': [tasselliSessionErrorResponse('Authentication.InvalidSession', { status: 401 }), ok()],
+    'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant({ csrfToken: 'csrf-2' }), { cookies: tasselliGrantCookies() })],
+  });
+  await run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    await steps.stepUpWrite(event, context, '/document', { a: 1 }, { method: 'PUT', ifMatch: '"v1"' });
+  });
+  assert.deepEqual(calls(), [elevatePath, 'PUT /document', 'POST /auth/session/browser/refresh', 'PUT /document']);
+  assert.deepEqual(requests.map((request) => request.headers.get('if-match')), [null, '"v1"', null, '"v1"']);
+});
+
+test('a step-up write whose tag the route does not declare is never sent, and its proof stays usable', async () => {
+  const { steps, run, requests } = setup({ 'PUT /settings': [ok()] });
+  await run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    const write = (extra: { ifMatch?: string }) => steps.stepUpWrite(event, context, '/settings', { a: 1 }, { method: 'PUT', fresh: true, ...extra });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const refused = await rejected(write({ ifMatch: '"v1"' }));
+      assert.deepEqual([refused.code, refused.status, context.stepUp?.used, requests.length], ['Bff.InvalidConfiguration', 503, false, 0]);
+    }
+    await write({});
+  });
+  assert.deepEqual(requests.map((request) => request.headers.get('x-tasselli-step-up')), ['proof-1']);
+
+  // Without `fresh` the proof opened a window first: that exchange went out, only the write did not.
+  const opened = setup({ [elevatePath]: [window()] });
+  await opened.run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    const refused = await rejected(opened.steps.stepUpWrite(event, context, '/settings', { a: 1 }, { method: 'PUT', ifMatch: '"v1"' }));
+    assert.deepEqual([refused.code, context.stepUp, (context.elevatedUntil ?? 0) > Date.now()], ['Bff.InvalidConfiguration', undefined, true]);
+  });
+  assert.deepEqual(opened.calls(), [elevatePath]);
+});
+
+test('a 412 of a step-up write passes with its code and the proof that went out is not sent again; a malformed tag leaves it unspent', async () => {
+  const { steps, run, requests } = setup({ 'PUT /document': [new Response(null, { status: 412 }), tasselliErrorResponse('Authentication.StepUpRequired', { status: 401 })] });
+  await run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    const write = (ifMatch: string) => rejected(steps.stepUpWrite(event, context, '/document', { a: 1 }, { method: 'PUT', fresh: true, ifMatch }));
+    for (const tag of ['v1', 'W/"v1"', '*']) assert.deepEqual([(await write(tag)).code, context.stepUp?.used], ['Bff.InvalidInput', undefined], tag);
+    const moved = await write('"v1"');
+    assert.deepEqual([moved.code, moved.status, context.stepUp?.used], ['Backend.RequestFailed', 412, true]);
+    assert.isDefined(context.cookies[`${prefix}access`], 'the session goes on');
+    assert.strictEqual((await write('"v2"')).code, 'Bff.StepUpRequired');
+  });
+  assert.deepEqual(requests.map((request) => request.headers.get('x-tasselli-step-up')), ['proof-1', null]);
 });
 
 test('fresh writes send the proof in the header; without a header they fail closed and send nothing', async () => {

@@ -146,8 +146,29 @@ when malformed). A validator for a route that does not declare it fails with 503
 nothing; a malformed one answers 400 `Bff.InvalidInput`. A 304 to a call that sent no validator, a 304 with a body
 and a 304 on any other route answer 502 `Bff.InvalidBackendResponse`. Neither strategies nor `extraHeaders` may set
 `If-None-Match`, `If-Match` or the other conditional headers. The tag is the backend's: key what you hold by route,
-locale and app version, so a catalog of one language or release is never revalidated with another's tag. Write
-preconditions (`If-Match`) are not offered.
+locale and app version, so a catalog of one language or release is never revalidated with another's tag.
+
+<a id="write-preconditions"></a>Write preconditions are per route too. A write route marked `conditional: true` takes
+`ifMatch`, the one entity tag of the version the person edited, sent as `If-Match`, so a backend that honors it refuses
+the write with 412 when somebody else changed the resource meanwhile:
+
+```ts
+{ method: 'PUT', path: /^\/orders\/[0-9a-f-]{36}$/, conditional: true },
+
+const saved = await session.authenticatedUpstream(event, context, `/orders/${id}`, { method: 'PUT', body, ifMatch: tag });
+```
+
+- The 412 is an `AppError` with the backend's code (`Backend.RequestFailed` without one). The session goes on, and
+  nothing is sent again. `stepUpWrite` takes `ifMatch` too: a proof that went out with the write stays spent, since the
+  host reads it before the write runs, and a held proof the write did not send is left alone.
+- `ifMatch` for a route that does not declare it, or for a GET, fails with 503 `Bff.InvalidConfiguration` and sends
+  nothing. A malformed tag, a list, `*` and a weak tag (`W/"..."`) answer 400 `Bff.InvalidInput`: `If-Match` compares
+  strongly, so a weak tag never matches. A proxy that compresses answers may weaken the backend's tags on the way.
+- A repeat the session makes by itself, after a refresh or a CSRF recovery, carries the same tag.
+- The answer's own `ETag` is in `etag`, for the next write.
+
+In the ceremony table the page sends the tag as a field, `field.ifMatch()`; see
+[a write on a known version](ceremonies.md#a-write-on-a-known-version).
 
 A GET with a body throws `TypeError` before anything is sent. A JSON `body` is serialized; `rawBody` is sent as is with `contentType`. An
 `idempotencyKey` (16 to 128 characters of `A-Z a-z 0-9 _ -`) is sent only to routes marked `idempotent` or `confirmable`.
@@ -167,6 +188,7 @@ Every request carries these headers, plus the headers of Kit strategies (cookies
 | `x-timezone` | the zone resolved for the request |
 | `Content-Type` | for a body, or any write to a route not marked `bodyless` |
 | `Idempotency-Key` | on idempotent and confirmable routes, when given |
+| `If-None-Match`, `If-Match` | on a conditional read or write, when the call gives a tag |
 | `X-Tasselli-Action-Expected`, `X-Tasselli-Action-Ticket` | on a confirmable route, when the call asks for the guard or carries a ticket |
 | `User-Agent` | only with `forwardUserAgent: true`: the browser's, as `forwardedUserAgent` cleans it |
 
@@ -197,6 +219,7 @@ Failures throw `AppError` (`code`, `status`, `source`, `retryAfterSeconds`, `ret
 | --- | --- |
 | Route, method or query not registered; unsafe path | `Bff.RouteRejected`, 404 |
 | Malformed idempotency key | `Bff.InvalidRequest`, 400 |
+| Malformed entity tag | `Bff.InvalidInput`, 400 |
 | Backend error answer | the envelope's `error.code` (or a product's top-level `code`), the backend status, `source: 'backend'`; a `Bff.*` code is never taken from the backend |
 | Backend error answer without a usable code | `Backend.RateLimited` for 429, `Backend.RequestFailed` otherwise |
 | Malformed JSON; `x-resolved-locale` without `x-resolved-timezone` or the reverse, a malformed resolved zone, a resolved locale that is neither an allowed locale nor a region of one; a success body the call's `parse` refuses; a redirect on a route not marked `redirect`, or a 304 that is not the answer to this call's validator | `Bff.InvalidBackendResponse`, 502 |

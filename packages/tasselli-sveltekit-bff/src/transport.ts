@@ -2,6 +2,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { chosenLocale } from '@tasselli/sveltekit-presentation/locale';
 import { AppError } from './internal/app-error.ts';
 import { callLimit, type CallLimit } from './internal/call-limit.ts';
+import { entityTag, strongEntityTag } from './internal/header-values.ts';
 import type { BffConfig, BffSettings } from './internal/settings.ts';
 import { observedOperation, onAmbiguousElevation, retryUndispatchedElevation, type ElevationRecovery, type ElevationRetry, type NotDispatched, type ObservedOperation, type Send, type Upstream, type UpstreamOperation } from './internal/send.ts';
 import { defaultSend, safePath } from './internal/target.ts';
@@ -45,7 +46,8 @@ export interface RouteMatcher {
   redirect?: boolean;
   /**
    * A GET that honors a conditional read: the caller's `ifNoneMatch` is sent as `If-None-Match`, and a bodyless 304
-   * reaches the caller (`status: 304`, `data: null`) instead of failing. Only such a route takes a validator.
+   * reaches the caller (`status: 304`, `data: null`) instead of failing. Only such a route takes a validator. On a
+   * write route: the backend honors a precondition, and the caller's `ifMatch` is sent as `If-Match`.
    */
   conditional?: boolean;
   /**
@@ -140,6 +142,14 @@ export interface UpstreamOptions {
    * and sends nothing; a malformed tag answers 400 `Bff.InvalidInput`. Key held tags by route, locale and app version.
    */
   ifNoneMatch?: string;
+  /**
+   * The strong entity tag of the representation this write changes (`"..."`, at most 200 characters), sent as `If-Match`:
+   * the backend refuses the write with 412 when the resource moved on. Only on a `conditional` write route: elsewhere the
+   * call fails with 503 `Bff.InvalidConfiguration` and sends nothing; a malformed tag, a weak one (`W/"..."`, which this
+   * comparison never matches), a list or `*` answers 400 `Bff.InvalidInput`. A repeat the session makes by itself (after
+   * a refresh or a CSRF recovery) carries the same tag.
+   */
+  ifMatch?: string;
   /**
    * The product's typed projection of a success body: returns the value the caller gets as `data`. A throw (a missing
    * or ill-typed member) answers 502 `Bff.InvalidBackendResponse` with no detail; nothing of the body passes unparsed.
@@ -278,9 +288,7 @@ const idempotencyKeyPattern = /^[A-Za-z0-9_-]{16,128}$/;
 const actionTicketPattern = /^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/;
 // A remembered factor secret: 32 random bytes as unpadded base64url.
 const rememberedFactorPattern = /^[A-Za-z0-9_-]{43}$/;
-// One entity tag, strong or weak, of visible ASCII without a quote inside (RFC 9110 entity-tag), at most 200 characters.
 const canonicalGuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const entityTag = /^(?:W\/)?"[\x21\x23-\x7e]{1,200}"$/;
 const routeName = /^[a-z][a-z0-9._-]{0,63}$/;
 // The backend codes an observation may carry (Bff.* codes are the Kit's own, never a backend's): a closed list, so a metric label stays bounded whatever a backend answers.
 const observedBackendCodes = new Set(
@@ -513,6 +521,11 @@ export function createTransport(options: TransportOptions): Transport {
       if (!route.conditional || method !== 'GET') throw new AppError('Bff.InvalidConfiguration', 503);
       if (typeof request.ifNoneMatch !== 'string' || !entityTag.test(request.ifNoneMatch)) throw new AppError('Bff.InvalidInput', 400);
       headers.set('If-None-Match', request.ifNoneMatch);
+    }
+    if (request.ifMatch !== undefined) {
+      if (!route.conditional || method === 'GET') throw new AppError('Bff.InvalidConfiguration', 503);
+      if (typeof request.ifMatch !== 'string' || !strongEntityTag.test(request.ifMatch)) throw new AppError('Bff.InvalidInput', 400);
+      headers.set('If-Match', request.ifMatch);
     }
     for (const [name, value] of new Headers(request.headers)) {
       if (kitOwned.has(name) || hopByHop.has(name)) throw new TypeError(`Strategy header "${name}" is owned by the Kit transport.`);

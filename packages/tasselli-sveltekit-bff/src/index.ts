@@ -106,6 +106,13 @@ export function createBff<Product = null, State = unknown>(options: BffOptions<P
     const first = allRoutes.find((route) => route.method === entry.method && route.path.test(sample));
     if (!first?.idempotent) throw new TypeError(`Ceremony ${key}: a product route for ${entry.method} ${entry.path} is listed first without idempotent: true.`);
   }
+  // And a write with a precondition: its tag goes only to a route marked `conditional`.
+  for (const [key, entry] of Object.entries(ceremonyRoutes.entries)) {
+    if (!Object.values(entry.fields).some((rule) => rule.type === 'ifMatch')) continue;
+    const sample = entry.path.replace(/\{[A-Za-z0-9]+\}/g, 'x');
+    const first = allRoutes.find((route) => route.method === entry.method && route.path.test(sample));
+    if (!first?.conditional) throw new TypeError(`Ceremony ${key}: a product route for ${entry.method} ${entry.path} is listed first without conditional: true.`);
+  }
   const layer = createContextLayer<Product>({ config, store, ...(product ? { product } : {}), ...(lifetimeMs === undefined ? {} : { lifetimeMs }), ...(contextCookie === undefined ? {} : { contextCookie }) });
   const session = createSession<Product, State>({
     layer,

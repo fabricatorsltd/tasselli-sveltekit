@@ -83,6 +83,16 @@ test('createBff refuses an idempotent ceremony whose path a product route claims
   assert.deepEqual(await (await bff.getState(requestEvent())).json(), { shaped: 'anonymous' });
 });
 
+test('createBff refuses a ceremony with a precondition whose path a product route claims first without conditional', () => {
+  const ceremonies = ceremonyTable({
+    enable: [],
+    entries: { '/notes/save': { kind: 'write', access: 'session', method: 'PUT', path: '/notes/{list}', fields: { list: field.text(10, { pattern: /^[a-z]+$/ }), etag: field.ifMatch() } } },
+  });
+  assert.throws(() => createBff({ config, store: memoryContextStore(), routes: [{ method: 'PUT', path: /^\/notes\/[a-z]+$/ }], ceremonies }), /conditional: true/);
+  createBff({ config, store: memoryContextStore(), routes: [{ method: 'PUT', path: /^\/notes\/[a-z]+$/, conditional: true }], ceremonies });
+  createBff({ config, store: memoryContextStore(), ceremonies });
+});
+
 test('createBff hands its bindings to the transport, so a backend binding needs no backend origin', async () => {
   const { backendOrigin: _origin, ...rest } = settings;
   const fake = fakeSend([tasselliSuccessResponse([])]);

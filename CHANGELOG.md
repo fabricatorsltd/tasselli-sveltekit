@@ -42,6 +42,10 @@ code.
   [confirm a product write](docs/content/ceremonies.md#confirm-a-product-write).
 - A `confirm` write finished by its `/resume` is settled: sent again under its own request id it is answered from the
   receipt. Before, the host challenged it again and a second confirmation ran it twice.
+- `If-Match` on writes: a write route marked `conditional: true` takes `ifMatch` in the options of `upstream`,
+  `authenticatedUpstream` and `stepUpWrite`, and a table entry takes the tag from the page with `field.ifMatch()`. The
+  backend's 412 reaches the caller with its code, and the session goes on. A route that does not declare it still refuses a
+  tag. See [a write on a known version](docs/content/ceremonies.md#a-write-on-a-known-version).
 - An observation names `Authentication.ApprovalRefused` and `Authentication.ApprovalExpired`.
 - `fabricators.tasselli` adds `deviceKeyApproval`, `>=0.39.0 <0.40.0`. Every other range (BFF and presentation) now ends
   before 0.40.0, with 0.39.x the verified line; the lower bounds stay. CI runs the contract test against 0.39.1 too, with the

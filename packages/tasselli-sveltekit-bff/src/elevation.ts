@@ -1,6 +1,7 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import type { KitContext } from './context.ts';
 import { AppError } from './internal/app-error.ts';
+import { strongEntityTag } from './internal/header-values.ts';
 import { checkElevationReplay, onAmbiguousElevation, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry } from './internal/send.ts';
 import { sessionRevokePath, type Session, type SessionRequestOptions } from './session.ts';
 import type { HttpMethod, UpstreamResult } from './transport.ts';
@@ -76,6 +77,13 @@ export interface StepUpWriteOptions {
   /** The route never accepts an elevation window: a proof goes in the header. */
   fresh?: boolean;
   idempotencyKey?: string;
+  /**
+   * The write's precondition (as `UpstreamOptions.ifMatch`): sent as `If-Match` on the write, and on its repeat after a
+   * lapsed session, never on the elevation exchange. A malformed tag answers 400 `Bff.InvalidInput` before the held proof
+   * is touched. A 412 passes as it is, and a proof that went out with the write stays spent: the host reads the proof
+   * before the write runs.
+   */
+  ifMatch?: string;
   /**
    * The backend's definitive refusal of the proof this write sent in the step-up header (a validated 400
    * `Authentication.InvalidProof`) passes as it is instead of 409 `Bff.StepUpRequired`. The proof is dropped and the
@@ -263,6 +271,7 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
   async function stepUpWrite<T>(event: RequestEvent, context: KitContext<Product>, path: string, input: unknown, write: StepUpWriteOptions = {}): Promise<UpstreamResult<T>> {
     // The transport refuses such a query before any send; refused here, it leaves the held proof unspent.
     if (write.query !== undefined && write.query !== '' && (typeof write.query !== 'string' || !write.query.startsWith('?') || /[#\s]/.test(write.query))) throw new AppError('Bff.RouteRejected', 404);
+    if (write.ifMatch !== undefined && (typeof write.ifMatch !== 'string' || !strongEntityTag.test(write.ifMatch))) throw new AppError('Bff.InvalidInput', 400);
     const fresh = write.fresh === true;
     const now = Date.now();
     // An account change proof serves an account change only: any other write goes as if none were held, and leaves it.
@@ -310,6 +319,7 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
         ...(write.query ? { query: write.query } : {}),
         body: input,
         idempotencyKey: write.idempotencyKey,
+        ...(write.ifMatch === undefined ? {} : { ifMatch: write.ifMatch }),
         ...(write.onError ? { onError: write.onError } : {}),
         ...(write.presentRememberedFactor ? { presentRememberedFactor: true } : {}),
         ...(write.onResponse ? { onResponse: write.onResponse } : {}),
@@ -325,7 +335,9 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
       }
       return response;
     } catch (error) {
-      if (live && (accessRefusal(error) || (error instanceof AppError && error.source === 'backend' && write.unspentOn?.has(error.code) === true)) && context.stepUp === live) {
+      // The transport refused the write before any send (a route that does not declare its tag or its key): the proof is unspent.
+      const unsent = error instanceof AppError && error.source === 'bff' && error.code === 'Bff.InvalidConfiguration';
+      if (live && (unsent || accessRefusal(error) || (error instanceof AppError && error.source === 'backend' && write.unspentOn?.has(error.code) === true)) && context.stepUp === live) {
         live.used = false;
         await checkpoint(event, context);
       }

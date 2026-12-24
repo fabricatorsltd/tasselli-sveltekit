@@ -469,7 +469,7 @@ malformed one throws `TypeError`.
 | `kind` | `login`, `start`, `write`, `read`, `oidc-begin`, `sign-out`, `revoke-all`, `revoke-others`, `revoke-session`, `refresh`; a `revoke-session` entry has no path and one required `sessionId` text field with a pattern |
 | `access` | `anonymous` (bound first, no session needed) or `session` (refreshes as `authenticatedUpstream` does) |
 | `method`, `path` | the upstream route; a `{name}` segment takes the field `name`, which needs a `pattern`; a DELETE sends no body |
-| `fields` | `field.text(max, { pattern, optional })`, `field.texts(max, { maxItems, minItems, pattern, optional })` (a list of up to `maxItems` texts, each of 1 to `max` characters and matching `pattern`; `minItems` is 1 by default and 0 accepts an empty list; a list of lists or of objects is not offered), `field.flag({ optional })`, `field.object(maxBytes, { optional })`, `field.password(maxBytes = 4096)` (a new password: over its JSON-encoded UTF-8 size it answers 422 `Bff.PasswordTooLong`; used by `/password-reset/complete`, `/password/change` and `emailConfirmation({ password })`) |
+| `fields` | `field.text(max, { pattern, optional })`, `field.texts(max, { maxItems, minItems, pattern, optional })` (a list of up to `maxItems` texts, each of 1 to `max` characters and matching `pattern`; `minItems` is 1 by default and 0 accepts an empty list; a list of lists or of objects is not offered), `field.flag({ optional })`, `field.object(maxBytes, { optional })`, `field.ifMatch()` (the entity tag of [a write on a known version](#a-write-on-a-known-version)), `field.password(maxBytes = 4096)` (a new password: over its JSON-encoded UTF-8 size it answers 422 `Bff.PasswordTooLong`; used by `/password-reset/complete`, `/password/change` and `emailConfirmation({ password })`) |
 | `requestId` | `step` or `once`, for login steps |
 | `continuation`, `holds`, `uses`, `consume` | the pending continuation; keep, send or spend a challenge |
 | `alternatives` | on a completion: the challenges of its step's other methods; a live one under the current binding answers 400 `Bff.ChallengeMethodMismatch` and stays held ([challenges and proofs](#challenges-and-proofs)) |
@@ -482,7 +482,7 @@ malformed one throws `TypeError`.
 | `stateless` | on a signed-in one-time write: answers `state: null`, with no state read after the send ([receipts](#receipts)) |
 | `refusal` | a `write` whose refusals must read the same: every upstream 400, 409, 410 or 422, and a field that fails its pattern, answer this code with status 400 and no params; 401, 403, 404, 429 and 5xx pass unchanged, and so do `Authentication.Conflict`, `Authentication.PasswordWriteRefused` and `Authentication.PasswordPolicy` |
 | `methods` | the browser methods of a write (`POST`, `PUT`, `PATCH`, `DELETE`); defaults to POST and the upstream method, which may be `PUT` or `PATCH` too |
-| `input` | the product's input adapter: checked fields (path parameters excluded) to the upstream body, for example `({ response }) => ({ code: response })`. The Kit adds `requestId`, `continuation` and `challengeId` after it and refuses a body that names them; an `AppError` it throws answers as it is, any other throw 400 `Bff.InvalidInput` |
+| `input` | the product's input adapter: checked fields (path parameters and `field.ifMatch()` excluded) to the upstream body, for example `({ response }) => ({ code: response })`. The Kit adds `requestId`, `continuation` and `challengeId` after it and refuses a body that names them; an `AppError` it throws answers as it is, any other throw 400 `Bff.InvalidInput` |
 | `output` | the product's output adapter: what `answer` lets through (the whole answer without `answer`) to the browser `value`; not for login steps, proofs or OIDC begins; a throw answers 502. A one-time answer stays unstored |
 | `retry` | `idempotent`: the upstream route answers a repeated idempotency key with its first outcome ([receipts](#receipts)); not with `oneTime`, `proof`, `stepUp`, `uses` or DELETE |
 | `restrictions` | the restricted sessions a signed-in operation may run in: `setupRequired`, `enrollmentOnly`, `passwordChangeRequired`, `recovery` (signed in with a recovery code). Any other restriction answers 403 `Bff.SessionRestricted` with `params.restriction`; unset, the backend decides |
@@ -509,6 +509,46 @@ Tasselli 0.30's `MapTasselliEmailConfirmation` (`/email-confirmation/request`, `
 `emailChallenge` member keeps a Code-mode challenge id in the context's `emailConfirmation`, bound to the backend
 binding, and checks a code against the held format before it is sent; `emailConfirmationForm(bff)` runs them from
 SvelteKit form actions without JavaScript. See [confirm an email address by code](email-confirmation-code.md).
+
+### A write on a known version
+
+Two people edit the same order, and the second save would undo the first. A backend that gives each version an entity
+tag (`ETag`) refuses the write of an old one: the entry takes the tag the page read as a field, and the Kit sends it as
+`If-Match`:
+
+```ts
+'/orders/save': {
+  kind: 'write', access: 'session', method: 'PUT', path: '/orders/{id}',
+  fields: { id: field.text(36, { pattern: /^[0-9a-f-]{36}$/ }), note: field.text(500), etag: field.ifMatch() },
+},
+```
+
+```ts
+// +page.server.ts: a GET route marked `conditional: true` reports the tag of its answer
+const order = await session.call(event, context, `/orders/${id}`);
+return { order: order.data, etag: order.etag };
+
+// the page
+await client.operation('/orders/save', { id, note, etag: data.etag });
+```
+
+- The field has the name you give it, and is always required: a page that lost the tag gets 400 `Bff.InvalidInput`, not a
+  write without its precondition. It takes one strong tag ([write preconditions](transport.md#write-preconditions)). It
+  never goes in the upstream body, or to `input`.
+- The backend's 412 reaches the page with its own code: show the current version and ask again. The session, a held
+  step-up proof the write did not send and the request id stay usable. A proof sent with the write (`stepUp`) stays spent.
+- The tag is part of the request, so the same request id with another tag is 409 `Bff.RequestConflict`.
+- With `confirm`, the held write keeps the tag it was first sent with, repeated or resumed. A 412 after the ticket went out
+  ends the held write: the person confirmed a version that is gone, and confirms the new one.
+- With `retry: 'idempotent'`, a repeat goes with the same key and the same tag. The route must look the key up before it
+  compares the tag: the first send may have changed the version, and a route that compares first answers 412 to its own
+  write. Nothing runs twice either way.
+- It belongs to a signed-in `write` that answers no proof, completes no challenge, is no account change and does not end the
+  session.
+- The table marks the entry's route `conditional`; a product route listed first for the same path must be marked too.
+  `createBff` throws when it finds one that is not, trying the path with `x` in place of each parameter. A route whose
+  pattern refuses `x` (an id of 36 characters, say) is found only by the write: 503 `Bff.InvalidConfiguration`, with
+  nothing sent.
 
 ### Passkey sign-in for a named person
 

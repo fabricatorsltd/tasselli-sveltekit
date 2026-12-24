@@ -476,6 +476,49 @@ test('a conditional route sends one validator, keeps a bodyless 304 and reports 
   assert.strictEqual(calls.length, 4, 'refused validators send nothing');
 });
 
+test('a conditional write route sends the one tag of its precondition, and a 412 reaches the caller with its code', async () => {
+  const document: RouteMatcher = { method: 'PUT', path: /^\/documents\/[a-z]+$/, conditional: true };
+  const changed = new Response(JSON.stringify({ code: 'Documents.Changed' }), { status: 412, headers: { 'content-type': 'application/json' } });
+  const { transport, event, calls } = setup([new Response(null, { status: 204, headers: { etag: '"v2"' } }), new Response(null, { status: 204 }), changed, new Response(null, { status: 412 })], { routes: [...routes, document] });
+  const put = (options: Record<string, unknown> = {}) => transport.upstream(event, '/documents/a', { method: 'PUT', body: {}, ...options });
+  const saved = await put({ ifMatch: '"v1"' });
+  assert.deepEqual([saved.status, saved.etag], [204, '"v2"']);
+  assert.strictEqual(calls[0]!.headers.get('if-match'), '"v1"');
+  assert.isNull(calls[0]!.headers.get('if-none-match'));
+  await put();
+  assert.isNull(calls[1]!.headers.get('if-match'), 'no precondition unless the caller holds a tag');
+  const refused = await rejected(put({ ifMatch: '"v1"' }));
+  assert.deepEqual([refused.code, refused.status, refused.source], ['Documents.Changed', 412, 'backend']);
+  const bare = await rejected(put({ ifMatch: '"v1"' }));
+  assert.deepEqual([bare.code, bare.status], ['Backend.RequestFailed', 412], 'an answer without a code keeps its status');
+});
+
+test('a precondition the route does not declare, or that is not one strong tag, sends nothing', async () => {
+  const conditional: RouteMatcher[] = [{ method: 'PUT', path: /^\/documents\/[a-z]+$/, conditional: true }, { method: 'GET', path: /^\/documents\/[a-z]+$/, conditional: true }];
+  const { transport, event, calls } = setup([], { routes: [...routes, ...conditional] });
+  for (const tag of ['v1', 'W/"v1"', '*', '"a", "b"', '"a"b"', '', '""', `"${'x'.repeat(201)}"`, '"a"\r\nx: y', 7]) {
+    const error = await rejected(transport.upstream(event, '/documents/a', { method: 'PUT', body: {}, ifMatch: tag as string }));
+    assert.deepEqual([error.code, error.status], ['Bff.InvalidInput', 400], String(tag));
+  }
+  for (const [path, options] of [
+    ['/orders', { method: 'POST', body: {}, ifMatch: '"v1"' }],
+    ['/documents/a', { ifMatch: '"v1"' }],
+    ['/documents/a', { method: 'PUT', body: {}, ifNoneMatch: '"v1"' }],
+  ] as const) {
+    const error = await rejected(transport.upstream(event, path, options));
+    assert.deepEqual([error.code, error.status], ['Bff.InvalidConfiguration', 503], JSON.stringify(options));
+  }
+  assert.lengthOf(calls, 0);
+  const product = setup([tasselliSuccessResponse({})], { routes: conditional, extraHeaders: () => ({ 'If-Match': '"x"' }) });
+  let failure: unknown;
+  try {
+    await product.transport.upstream(product.event, '/documents/a', { method: 'PUT', body: {} });
+  } catch (error) {
+    failure = error;
+  }
+  assert.instanceOf(failure, TypeError, 'a product header cannot add one');
+});
+
 test('a 304 on a route that is not conditional is a backend fault, and product headers cannot add a validator', async () => {
   const { transport, event } = setup([new Response(null, { status: 304 })]);
   assert.strictEqual((await rejected(transport.upstream(event, '/orders/0123abcd'))).code, 'Bff.InvalidBackendResponse');
