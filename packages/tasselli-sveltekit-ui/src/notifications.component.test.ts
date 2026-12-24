@@ -246,6 +246,22 @@ describe('NotificationBell', () => {
     await waitFor(() => expect(live().textContent).toBe('1 unread notification'));
   });
 
+  it('says nothing of a count once a read says nobody is signed in', async () => {
+    let signedIn = true;
+    const refused = () => Object.assign(new Error('401'), { code: 'Bff.SignInRequired', status: 401 });
+    const fake = fakeClient({ '/api/notifications/unread': () => (signedIn ? { unread: unread++, capped: false } : refused()) });
+    let unread = 1;
+    const feed = createNotificationFeed(fake.client, { spreadMs: 0 });
+    render(NotificationBell, { props: { feed } });
+    await screen.findByRole('button', { name: 'Notifications, 1 unread' });
+    await feed.refresh();
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('2 unread notifications'));
+    signedIn = false;
+    await feed.refresh();
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe(''));
+    expect(screen.getByRole('button', { name: 'Notifications' }).textContent?.trim()).toBe('');
+  });
+
   it('starts a new feed given to a mounted bell and releases the old one', async () => {
     const one = fakeClient({ '/api/notifications/unread': { unread: 1, capped: false } });
     const two = fakeClient({ '/api/notifications/unread': { unread: 6, capped: false } });

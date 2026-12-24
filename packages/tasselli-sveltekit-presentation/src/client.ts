@@ -480,11 +480,32 @@ export function createClient(options: ClientOptions = {}): Client {
   // The person behind the states this client saw; a change starts a new epoch, which makes answers in flight stale.
   let owner: string | null | undefined;
   let epoch = 0;
+  // For the Kit's screens that keep one person's data (the notification feed): told when the person is another one or
+  // nobody, the first state seen included when nobody is signed in in it. Not part of the client's public surface.
+  let changes = 0;
+  const watchers = new Set<(signedIn: boolean) => void>();
+  const person = {
+    changes: () => changes,
+    watch(listener: (signedIn: boolean) => void) {
+      watchers.add(listener);
+      return () => void watchers.delete(listener);
+    },
+  };
   function observe(value: AuthState<unknown, unknown> | null | undefined) {
     if (!value || value.status === 'unavailable') return;
     const seen = value.status === 'authenticated' && typeof value.identity?.userId === 'string' ? value.identity.userId : null;
     if (owner !== undefined && seen !== owner) epoch += 1;
+    const changed = seen === null ? owner !== null : owner !== undefined && seen !== owner;
     owner = seen;
+    if (!changed) return;
+    changes += 1;
+    for (const listener of [...watchers]) {
+      try {
+        listener(seen !== null);
+      } catch {
+        // A screen that fails to forget never fails the call that saw the change.
+      }
+    }
   }
 
   async function operation<V, P>(path: string, body: unknown = {}, request: OperationOptions = {}): Promise<OperationAnswer<V, P>> {
@@ -636,7 +657,7 @@ export function createClient(options: ClientOptions = {}): Client {
     }
   }
 
-  return {
+  const client: Client = {
     readState: <T>() => read<T>(`${apiBase}/state`),
     prepareRealtime,
     keepalive,
@@ -680,4 +701,5 @@ export function createClient(options: ClientOptions = {}): Client {
       }
     },
   };
+  return Object.assign(client, { [Symbol.for('fabricatorsltd.tasselli-sveltekit-presentation.person')]: person });
 }

@@ -172,12 +172,24 @@ export interface NotificationFeed {
   setScope(scope: string | undefined): void;
 }
 
+// What the presentation client of this Kit version says about its person, read structurally: `changes` counts the times
+// the person became another one or nobody. A client without it keeps the inbox until a read answers 401.
+interface PersonWatch {
+  changes(): number;
+  watch(listener: (signedIn: boolean) => void): () => void;
+}
+const personKey = Symbol.for('fabricatorsltd.tasselli-sveltekit-presentation.person');
+
+const unauthorized = (error: unknown) => typeof error === 'object' && error !== null && (error as { status?: unknown }).status === 401;
+
 const empty: NotificationFeedState = { items: [], unread: 0, capped: false, counted: false, listed: false, loading: false, more: false, error: undefined, scope: undefined };
 
 /**
  * The inbox state the bell and the inbox read. It reads the count on start, on focus, when the page is shown again and
  * after a notice or a reconnect of the live source (after a random wait of up to `spreadMs`, many notices making one
- * read); the list only while one is shown. While the page is hidden it reads nothing and catches up when shown.
+ * read); the list only while one is shown. While the page is hidden it reads nothing and catches up when shown. The
+ * items and the count belong to one person: they go when a read or a mark answers 401, and when the presentation client
+ * sees that the person changed or signed out.
  */
 export function createNotificationFeed(client: NotificationClient, options: NotificationFeedOptions = {}): NotificationFeed {
   if (!client || typeof client.get !== 'function' || typeof client.operation !== 'function') throw new TypeError('createNotificationFeed needs the client.');
@@ -212,6 +224,51 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
     for (const listener of [...listeners]) listener(state);
   };
 
+  const person = (client as { [personKey]?: PersonWatch })[personKey];
+  let seen = person?.changes() ?? 0;
+  let unwatch: (() => void) | undefined;
+
+  // Drops everything read so far, the reads and writes in flight included.
+  function forget(next: Partial<NotificationFeedState>) {
+    generation += 1;
+    after = null;
+    deep = false;
+    inflight = 0;
+    behind = false;
+    moreBehind = false;
+    set({ ...empty, ...next });
+  }
+
+  // Forgets when the client saw another person, or nobody, since the last look.
+  function changed(): boolean {
+    if (!person || person.changes() === seen) return false;
+    seen = person.changes();
+    forget({ scope: state.scope });
+    return true;
+  }
+
+  // Watches the person while someone uses the feed; `release` ends it once nobody does.
+  function watchPerson() {
+    changed();
+    unwatch ??= person?.watch((signedIn) => {
+      if (changed() && signedIn && (starts > 0 || viewers > 0)) void refresh();
+    });
+  }
+
+  function release() {
+    if (starts > 0 || viewers > 0 || listeners.size > 0) return;
+    unwatch?.();
+    unwatch = undefined;
+  }
+
+  // A read that failed: a 401 says these items are nobody's to see any more; any other failure keeps them.
+  function failed(at: number, error: unknown) {
+    changed();
+    if (at !== generation) return;
+    if (unauthorized(error)) forget({ scope: state.scope, error });
+    else set({ loading: false, error });
+  }
+
   const query = (extra: Record<string, string> = {}) => {
     const params = new URLSearchParams();
     if (state.scope !== undefined) params.set('scope', state.scope);
@@ -221,10 +278,12 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
   };
 
   async function readCount(): Promise<void> {
+    changed();
     const at = generation;
     const wrote = writes;
     try {
       const answer = await client.get<{ unread: number; capped: boolean }>(`${apiBase}/notifications/unread${query()}`);
+      changed();
       if (at !== generation) return;
       if (inflight > 0) {
         behind = true;
@@ -233,17 +292,22 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
       if (wrote !== writes) return readCount();
       set({ unread: answer.unread, capped: answer.capped, counted: true, error: undefined });
     } catch (error) {
-      if (at === generation) set({ error });
+      changed();
+      if (at !== generation) return;
+      if (unauthorized(error)) forget({ scope: state.scope, error });
+      else set({ error });
     }
   }
 
   // The first page again: new items go on top; after a load more, the older pages stay below it.
   async function readList(): Promise<void> {
+    changed();
     const at = generation;
     const wrote = writes;
     set({ loading: true });
     try {
       const answer = await client.get<NotificationPage>(`${apiBase}/notifications${query({ limit: String(pageSize) })}`);
+      changed();
       if (at !== generation) return;
       if (inflight > 0) {
         behind = true;
@@ -253,7 +317,9 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
       if (wrote !== writes) return readList();
       const fresh = new Set(answer.items.map((item) => item.id));
       const oldest = Date.parse(answer.items.at(-1)?.createdAt ?? '');
-      const keep = deep && answer.nextAfter !== null && Number.isFinite(oldest);
+      // Older pages stay only under a first page that still holds one of the items: with none in common they may be
+      // of another inbox, or leave a gap.
+      const keep = deep && answer.nextAfter !== null && Number.isFinite(oldest) && state.items.some((item) => fresh.has(item.id));
       const kept = keep ? state.items.filter((item) => !fresh.has(item.id) && Date.parse(item.createdAt) <= oldest) : [];
       if (!keep) {
         deep = false;
@@ -270,17 +336,19 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
         error: undefined,
       });
     } catch (error) {
-      if (at === generation) set({ loading: false, error });
+      failed(at, error);
     }
   }
 
   async function loadMore(): Promise<void> {
+    changed();
     if (!state.more || after === null || state.loading) return;
     const at = generation;
     const wrote = writes;
     set({ loading: true });
     try {
       const answer = await client.get<NotificationPage>(`${apiBase}/notifications${query({ after: after, limit: String(pageSize) })}`);
+      changed();
       if (at !== generation) return;
       if (inflight > 0 || wrote !== writes) {
         set({ loading: false });
@@ -293,7 +361,7 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
       deep = true;
       set({ items: [...state.items, ...answer.items.filter((item) => !known.has(item.id))], unread: answer.unread, capped: answer.unreadCapped, more: answer.nextAfter !== null, loading: false, error: undefined });
     } catch (error) {
-      if (at === generation) set({ loading: false, error });
+      failed(at, error);
     }
   }
 
@@ -310,6 +378,7 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
   }
 
   async function refresh() {
+    changed();
     if (page && !page.visible()) {
       stale = true;
       return;
@@ -344,12 +413,20 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
 
   return {
     subscribe(listener) {
+      watchPerson();
       listeners.add(listener);
       listener(state);
-      return () => listeners.delete(listener);
+      return () => {
+        listeners.delete(listener);
+        release();
+      };
     },
-    current: () => state,
+    current: () => {
+      changed();
+      return state;
+    },
     start() {
+      watchPerson();
       if (starts === 0) {
         live = watching(state.scope);
         starts = 1;
@@ -363,9 +440,11 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
         released = true;
         starts -= 1;
         if (starts === 0) stopAll();
+        release();
       };
     },
     showList() {
+      watchPerson();
       viewers += 1;
       void readList();
       let released = false;
@@ -373,12 +452,14 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
         if (released) return;
         released = true;
         viewers -= 1;
+        release();
       };
     },
     refresh,
     loadMore,
     // A write answers for the scope it was sent in: after a scope change its outcome touches nothing.
     async markRead(id) {
+      changed();
       const at = generation;
       const before = state.items.find((item) => item.id === id);
       if (before?.read) return;
@@ -390,7 +471,9 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
         if (!before && at === generation) void readCount();
       } catch (error) {
         ended(at);
-        if (at === generation) {
+        changed();
+        if (at === generation && unauthorized(error)) forget({ scope: state.scope, error });
+        else if (at === generation) {
           // Not read after all: the item shows unread again and the count comes from the BFF, not from arithmetic.
           if (before) set({ items: state.items.map((item) => (item.id === id ? { ...item, read: false } : item)) });
           void readCount();
@@ -399,14 +482,18 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
       }
     },
     async markAllRead() {
+      changed();
       const at = generation;
       inflight += 1;
       try {
         await client.operation(`/notifications/read-all${query()}`, {});
       } catch (error) {
         ended(at);
+        changed();
+        if (at === generation && unauthorized(error)) forget({ scope: state.scope, error });
         throw error;
       }
+      changed();
       if (at === generation) set({ items: state.items.map((item) => (item.read ? item : { ...item, read: true })), unread: 0, capped: false });
       ended(at);
     },
@@ -415,13 +502,7 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
       const next = starts > 0 ? watching(scope) : undefined;
       live?.stop();
       live = next;
-      generation += 1;
-      after = null;
-      deep = false;
-      inflight = 0;
-      behind = false;
-      moreBehind = false;
-      set({ ...empty, scope });
+      forget({ scope });
       if (starts === 0) return;
       void (viewers > 0 ? readList() : readCount());
     },
