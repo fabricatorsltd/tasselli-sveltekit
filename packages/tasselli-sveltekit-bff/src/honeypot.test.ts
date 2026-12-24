@@ -85,6 +85,21 @@ test('forwards a hit on a decoy path as a GET of the configured entry, with the 
   );
 });
 
+test('the visitor sees the trace id of any unknown path, whatever the host answers and whenever', async () => {
+  const hostTrace = '0af7651916cd43dd8448eb211c80319c';
+  const { sent, hit } = setup({}, () => new Response('{}', { status: 404, headers: { 'content-type': 'application/json', 'x-tasselli-traceid': hostTrace } }));
+  const trace = { traceId: '4bf92f3577b34da6a3ce929d0e0e4736', spanId: '00f067aa0ba902b7' };
+  const locals = { trace, product: 'kept' };
+  const { event } = await hit('/.env', { locals });
+  await settle();
+  assert.match(sent[0]!.headers.get('traceparent')!, new RegExp(`^00-${trace.traceId}-`), 'the forward continues the trace');
+  assert.strictEqual(event.locals, locals);
+  assert.deepEqual(locals, { trace: { traceId: '4bf92f3577b34da6a3ce929d0e0e4736', spanId: '00f067aa0ba902b7' }, product: 'kept' });
+  const bare = await hit('/.env', { locals: {} });
+  await settle();
+  assert.deepEqual(bare.event.locals, {});
+});
+
 test('matches exact paths without their trailing slash and prefixes case-insensitively, forwarding the configured entry', async () => {
   const { sent, hit } = setup({ paths: ['/.git/HEAD', '/wp-admin*', '/old/'] }, () => new Response(null, { status: 404 }));
   await hit('/.GIT/head/', { clientAddress: '198.51.100.1' });
