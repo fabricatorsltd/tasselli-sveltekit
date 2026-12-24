@@ -173,6 +173,23 @@ function addVary(headers: Headers, fields: readonly string[]): void {
 
 const sharedCacheable = (cacheControl: string) => !/(?:^|[\s,])(?:private|no-store)(?:$|[\s,=])/i.test(cacheControl);
 
+// The headers a CDN or a proxy reads before Cache-Control: RFC 9213 with its vendor forms, Surrogate-Control, and those of
+// nginx, Akamai and LiteSpeed.
+const targetedCache = /^(?:(?:[\w-]+-)?cdn-cache-control|surrogate-control|x-accel-expires|edge-control|x-litespeed-cache-control)$/;
+
+/** Stored by nobody: neither the browser nor a shared cache that reads its own header first. */
+function neverStored(headers: Headers): void {
+  for (const name of [...headers.keys()]) if (name === 'expires' || targetedCache.test(name)) headers.delete(name);
+  headers.set('Cache-Control', 'private, no-store');
+  headers.set('Pragma', 'no-cache');
+}
+
+/** The header that lets a shared cache store the answer, as the log names it. */
+function sharedBy(headers: Headers): string | undefined {
+  const found = [...headers].find(([name, value]) => (name === 'cache-control' || (targetedCache.test(name) && !/^(?:0|off)$/i.test(value))) && sharedCacheable(value));
+  return found && (found[0] === 'cache-control' ? found[1] : found.join(': '));
+}
+
 function mutable(response: Response): Response {
   try {
     response.headers.set('x-kit-probe', '1');
@@ -239,17 +256,16 @@ export function createHandle(options: HandleOptions): Handle {
       headers.append('Vary', 'Cookie');
     }
     if (policy.visibility === 'private' || cookie || response.status >= 400 || visitorDependent) {
-      headers.set('Cache-Control', 'private, no-store');
-      headers.set('Pragma', 'no-cache');
+      neverStored(headers);
     } else if (!headers.has('Cache-Control')) {
       headers.set('Cache-Control', publicCache);
     }
     // A CSP nonce is per response: a shared cache that stores the page hands every visitor the same nonce.
     const csp = `${headers.get('Content-Security-Policy') ?? ''} ${headers.get('Content-Security-Policy-Report-Only') ?? ''}`;
-    if (policy.visibility === 'public' && csp.includes("'nonce-") && sharedCacheable(headers.get('Cache-Control') ?? '')) {
-      console.error(`[trace ${traceId}] A public response with a CSP nonce was shared-cacheable (${headers.get('Cache-Control')}); sent as private, no-store: ${event.url.pathname}`);
-      headers.set('Cache-Control', 'private, no-store');
-      headers.set('Pragma', 'no-cache');
+    const shared = policy.visibility === 'public' && csp.includes("'nonce-") ? sharedBy(headers) : undefined;
+    if (shared !== undefined) {
+      console.error(`[trace ${traceId}] A public response with a CSP nonce was shared-cacheable (${shared}); sent as private, no-store: ${event.url.pathname}`);
+      neverStored(headers);
     }
     if (presentation) {
       headers.set('Content-Language', presentation.locale);
