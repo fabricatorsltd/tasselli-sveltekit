@@ -132,7 +132,7 @@ password reset, as one component that moves between its own screens.
   initialState={data.auth}
   providers={['google', 'microsoft']}
   providerLabel={(id) => ({ google: 'Google', microsoft: 'Microsoft' })[id] ?? id}
-  onSignedIn={() => goto('/app')}
+  onSignedIn={() => goto('/app', { refreshAll: true })}
   onAccountNotLinked={(params) => goto('/sign-up', { state: { registration: params?.registration } })}
 >
   {#snippet header()}<Logo />{/snippet}
@@ -146,8 +146,22 @@ route in the same process with the browser's cookies and passes on the cookies t
 
 ```ts
 // src/routes/+layout.server.ts
-export const load = async ({ fetch }) => ({ auth: await (await fetch('/api/state')).json() });
+import { routePolicy } from '@tasselli/sveltekit-seo/policy';
+import { routes } from '../lib/routes';
+
+export const load = async (event) => {
+  // A public page is the same for every visitor: it reads no state (see public pages). Without public pages, drop this.
+  if (routePolicy(routes, event).visibility === 'public') return {};
+  return { auth: await (await event.fetch('/api/state')).json() };
+};
 ```
+
+The state names the person and carries their CSRF token, and whatever a `load` returns is written into the page. A
+product with [public pages](public-pages.md) therefore leaves them out, as above: a cache may keep a public page and
+serve it to someone else.
+
+SvelteKit does not read the layout's data again on a plain `goto`. After a sign-in or a sign-out navigate with
+`refreshAll: true`, as these examples do, so nothing built from `data.auth` still shows the previous person.
 
 The screens (`mode`, bindable) and what each calls:
 
@@ -392,7 +406,7 @@ app or a passkey, removing a factor, replacing the recovery codes, and ending se
 </script>
 
 <UiProvider {client} qr={(uri) => QRCode.toDataURL(uri, { width: 180, margin: 1 })}>
-  <SecurityPanel initialState={data.auth} onSignedOut={() => goto('/login')} onChanged={() => invalidateAll()} />
+  <SecurityPanel initialState={data.auth} onSignedOut={() => goto('/login', { refreshAll: true })} onChanged={() => invalidateAll()} />
   <StepUpDialog />
 </UiProvider>
 ```
@@ -649,7 +663,7 @@ keyboard. Each change applies at once and is kept on the device, or saved to the
     account={port}
     owner={data.owner}
     initial={data.account?.overrides}
-    onUnauthenticated={() => goto('/login')}
+    onUnauthenticated={() => goto('/login', { refreshAll: true })}
   />
 {/key}
 ```
