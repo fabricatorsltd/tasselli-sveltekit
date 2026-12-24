@@ -2,8 +2,10 @@ import type { RequestEvent } from '@sveltejs/kit';
 import type { KitContext } from '../context.ts';
 
 // What the session functions and the ceremonies need from the context layer and no product gets: the per-browser lock
-// of this process. Kept off the public ContextLayer.
+// of this process, and what the layer needs to know of the session. Kept off the public ContextLayer.
 export interface ContextLock {
+  /** Tells the layer how to find a session in a context, so the record of a browser without one is kept for hours only. */
+  recognise(view: SessionView): void;
   /**
    * Runs `section` holding the browser's lock: first the context takes what other calls stored since it was opened,
    * and what the section changed is stored before the lock is released. Inside a call that already holds the lock,
@@ -20,6 +22,12 @@ export interface ContextLock {
   prepareRotation(context: KitContext<unknown>): void;
   /** Marks the session ended in this call: its rotation is stored even when another process wrote the record meanwhile. */
   end(context: KitContext<unknown>): void;
+}
+
+export interface SessionView {
+  signedIn(event: RequestEvent, context: KitContext<unknown>): boolean;
+  /** The backend cookie a browser holds before it signs in too, and gets again with its next call. */
+  bindingCookie: string | undefined;
 }
 
 export const contextLocks = new WeakMap<object, ContextLock>();

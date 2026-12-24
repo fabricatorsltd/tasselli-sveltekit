@@ -88,6 +88,13 @@ code.
   new confirmation when the refusal came before the endpoint. A product's `consume` completion keeps its challenge in the same
   case. See [confirm a product write](docs/content/ceremonies.md#confirm-a-product-write).
 - Fixed: a body over adapter-node's `BODY_SIZE_LIMIT` answers 413 `Bff.InputTooLarge`, with no log line; it was 500 `Bff.Unexpected`.
+- The file store and the Durable Object store delete the record of a browser without a session 4 hours after its last
+  write; `pruneAfterMs` (31 days) is for a signed-in one. A record that holds product state, or something that lasts longer,
+  is kept for it. No session ends with the update: records already stored are read as before, and each gets its time with
+  its next write. A store of the product gets the same calls. See
+  [how long a record is kept](docs/content/session.md#how-long-a-record-is-kept).
+- The guide lists [the routes to limit](docs/content/session.md#limit-the-requests-of-a-client) in front of the app, on Node
+  as on Workers.
 
 ### @tasselli/sveltekit-presentation
 

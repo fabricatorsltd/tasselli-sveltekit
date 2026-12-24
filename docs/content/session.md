@@ -76,7 +76,9 @@ OIDC provider's `form_post`, reaches its flow through a separate short-lived flo
 
 `fileContextStore({ directory, pruneAfterMs, replaceStale })` (`/context/file-store`, Node only) keeps one sealed file
 per browser in a private directory (mode 0700, applied to an existing directory too) and deletes records not written
-for `pruneAfterMs` (31 days), walking the whole directory at most once an hour.
+for `pruneAfterMs` (31 days), and those of browsers without a session [sooner](#how-long-a-record-is-kept). A record past
+its time reads as absent at once. Its file goes with the next walk of the directory, which a request starts at most once
+an hour and does not wait for.
 
 It serves one process. `store.lock` in the directory holds the owner's process id and a random instance token:
 
@@ -97,6 +99,48 @@ file, which is safe to delete.
 Within one process a directory has one store, whatever path names it (symbolic links resolve to the same directory).
 `store.close()` stops pruning, releases the directory and deletes the lock if it is still this store's; call it from
 the host's shutdown path, or before opening the directory again in tests. A closed store refuses every call.
+
+### How long a record is kept
+
+Both stores of the Kit keep the record of a signed-in browser for `pruneAfterMs` (31 days) after its last write. They
+delete the record of a browser without a session 4 hours after its last write: a visitor who asked for a password reset
+or whose login was refused, a person who signed out or whose session expired. The person does not notice: the context
+cookie still names the id, so the token of a page left open stays good, and the next call binds the browser again.
+
+Such a record is kept longer when it holds something that lasts longer:
+
+| The record holds | It is kept |
+| --- | --- |
+| The client binding of the backend, the last `subject`, a pending login or second factor, an OIDC flow, an email code, a receipt. They last minutes, or the next call gets them again; a sign-in link by email, which only the browser that asked for it can use, lasts an hour at most | 4 hours |
+| A receipt, a held proof or a challenge that lasts longer than that (`receipts.lifetimeMs`), or another backend cookie | Until the last of them expires, at most `pruneAfterMs` |
+| Product state that differs from `initial()`, held or not; a backend cookie without an expiry; a field the Kit does not know | `pruneAfterMs` |
+
+- Product state is compared after `validate`, so return the same value from `initial()` for every new browser. A random
+  id or a date in it, or what a `noSession` hook adds for each visitor, counts as state and keeps the record.
+- Where the product keeps no state, the last `subject` goes with the record: a sign-in after that gets no
+  `previousUserId`.
+- The [remembered second factor](ceremonies.md#the-remembered-factor) is in a cookie of its own and does not depend on the
+  record.
+- A context layer without `createSession` or `createBff` cannot tell a session, and keeps every record for
+  `pruneAfterMs`. With a session strategy of your own, the cookie that binds the browser counts as any other cookie.
+- A store of your own gets the same calls as before and decides by itself how long it keeps a record. One that wraps a
+  store of the Kit and passes on the sealed bytes it gets, as `namespacedStore` does, keeps these times.
+
+### Limit the requests of a client
+
+The Kit has no rate limit of its own. Limit the requests of each client address in front of the app: at the reverse
+proxy on Node, with an edge rate limiting rule on Workers. The limits of the backend come after the work of the BFF and
+do not replace it. The rule belongs on every route a browser reaches without signing in, under the paths where the
+product [mounts them](ceremonies.md#mount-the-routes):
+
+- every operation (`bff.operation(...)`), reads included and whatever its `access`; one rule on their common prefix, such
+  as `/api`, covers them. Give `/login/*`, `/password-reset/*` and `/oidc/<provider>/begin` a lower limit;
+- the OIDC callbacks (`/auth/oidc/callback/<provider>` and `/auth/external/callback`), `GET` and `POST`;
+- the product's own routes that use the session functions (`ensureBinding`, `call`, `authenticatedUpstream`) or change the
+  product state of a visitor.
+
+Leave room for several people behind one address, and for the poll of an
+[approval with the device key](ceremonies.md#approval-with-the-device-key), which runs every few seconds.
 
 ### Parallel calls of one browser
 
@@ -168,8 +212,9 @@ sign-out, sign-in and a refused state; a sign-in of the same subject keeps `pref
 `defineProductContext({ initial, validate, on })` declares the product's slot. `on` holds one reducer per identity
 event (`signIn`, `signOut`, `revokeAll`, `sessionExpired`, `noSession`, `securityResetFinished`) that returns the
 state to keep; a missing reducer resets the state to `initial()`. The context remembers the subject of the last
-accepted state or grant (`subject`), across expiry and sign-out, and `signIn` receives it as `previousUserId` next to
-the new `userId`, so a reducer keeps state scoped to a person only when both match:
+accepted state or grant (`subject`), across expiry and sign-out for as long as
+[the record is kept](#how-long-a-record-is-kept), and `signIn` receives it as `previousUserId` next to the new
+`userId`, so a reducer keeps state scoped to a person only when both match:
 
 ```ts
 defineProductContext({

@@ -19,7 +19,10 @@ export interface BffOptions<Product, State = unknown> extends Omit<TransportOpti
   store: ContextStore;
   /** The product's slot in the context. */
   product?: Readonly<ProductContextDefinition<Product>>;
-  /** Lifetime of a context and of its cookie. Defaults to 30 days. */
+  /**
+   * Lifetime of a context and of its cookie. Defaults to 30 days. The Kit's stores delete the record of a browser without
+   * a session sooner, 4 hours after its last write.
+   */
   lifetimeMs?: number;
   /** The context cookie's `SameSite`, `lax` by default; `none` only for an app embedded in another site's frame. */
   contextCookie?: { sameSite?: 'lax' | 'none' };

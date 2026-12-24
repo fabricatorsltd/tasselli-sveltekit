@@ -163,6 +163,8 @@ const maxCookies = 40;
 // Only the sealed strategy identifies its access cookie for lapse replay, and its refresh cookie for single-flight.
 const accessCookieName = Symbol('accessCookieName');
 const refreshCookieName = Symbol('refreshCookieName');
+// And its client cookie, which binds the browser before a sign-in too.
+const clientCookieName = Symbol('clientCookieName');
 const prefixPattern = /^__Host-[A-Za-z0-9_.]{1,40}-$/;
 const pathPattern = /^\/[A-Za-z0-9._~/-]*$/;
 // RFC 6265 cookie-octet: no whitespace, double quote, comma, semicolon or backslash.
@@ -278,6 +280,7 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
   return Object.freeze({
     [accessCookieName]: names.access,
     [refreshCookieName]: names.refresh,
+    [clientCookieName]: names.client,
     paths,
     routes: Object.freeze(routes),
     requestHeaders(_event: RequestEvent, context: KitContext<unknown>, path: string) {
@@ -906,6 +909,13 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(clientCsrfHeader)) throw new TypeError(`"${clientCsrfHeader}" is not a valid header name.`);
   // The layer's per-browser lock; a layer of another make runs the section as it is.
   const lock = contextLocks.get(layer);
+  lock?.recognise({
+    signedIn: (event, context) => {
+      const facts = strategy.inspect(event, context);
+      return facts.refreshable || facts.accessExpiresAt !== null;
+    },
+    bindingCookie: (strategy as SessionStrategy & { [clientCookieName]?: string })[clientCookieName],
+  });
   const exclusive = <T>(event: RequestEvent, context: KitContext<Product>, section: () => Promise<T>): Promise<T> =>
     lock ? lock.exclusive(event, context as KitContext<unknown>, section) : section();
   // Every header the strategy sends to `path`, in one string: what a call to it carries for this session.

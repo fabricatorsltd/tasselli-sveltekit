@@ -170,6 +170,28 @@ test('pruning walks the whole directory, not only its first entries', async () =
   // Six thousand file operations, one after the other: a loaded machine takes longer than the default 5 seconds.
 }, 30_000);
 
+test('a record past its time reads as absent before the walk comes to it, and the walk never removes one written meanwhile', async () => {
+  directory = await mkdtemp(join(tmpdir(), 'kit-store-'));
+  const ids = Array.from({ length: 400 }, (_, index) => String(index).padStart(43, 'r'));
+  // A few rounds: a write and the removal of the file it replaces meet only now and then.
+  for (let round = 0; round < 5; round++) {
+    const old = new Date(Date.now() - 3_600_000);
+    for (const id of ids) {
+      const path = join(directory, `${createHash('sha256').update(id).digest('hex')}.sealed`);
+      await writeFile(path, 'old');
+      await utimes(path, old, old);
+    }
+    const store = fileContextStore({ directory, pruneAfterMs: 60_000 });
+    // The first read starts the walk, beside the writes.
+    assert.isNull(await store.read(ids[0]!));
+    const versions = await Promise.all(ids.map((id) => store.write(id, new Uint8Array([2]), null)));
+    assert.deepEqual([...new Set(versions)], [1], 'each is a new record');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    for (const id of ids) assert.deepEqual(await store.read(id), { sealed: new Uint8Array([2]), version: 1 });
+    await store.close();
+  }
+}, 30_000);
+
 test('close releases the directory and the lock, so a new store can open it; the closed store refuses calls', async () => {
   directory = await mkdtemp(join(tmpdir(), 'kit-store-'));
   const first = fileContextStore({ directory });

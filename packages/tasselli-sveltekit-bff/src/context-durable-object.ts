@@ -1,6 +1,7 @@
 // Workers only: sealed contexts in Cloudflare Durable Objects, one object per browser id. Imports nothing from
 // cloudflare:workers; the object speaks a small internal protocol over its fetch handler.
 import type { ContextStore, StoredContext } from './context.ts';
+import { recordLifetimes } from './internal/record-lifetime.ts';
 
 /** The part of `DurableObjectStorage` the context object uses (the key-value API of both storage backends). */
 export interface ContextObjectStorage {
@@ -25,7 +26,8 @@ export interface ContextObjectNamespace {
 export interface DurableObjectContextStoreOptions {
   /**
    * Records not written for this long are deleted by an alarm of their object, and read as absent once it passes.
-   * Keep it at least the context lifetime (30 days by default). Defaults to 31 days; at most 400 days.
+   * Keep it at least the context lifetime (30 days by default). Defaults to 31 days; at most 400 days. The record of a
+   * browser without a session goes 4 hours after its last write, unless it holds more.
    */
   pruneAfterMs?: number;
   /** The largest sealed record accepted, in bytes. Defaults to 131072 (128 KiB); at most 1048576. */
@@ -181,7 +183,7 @@ export function durableObjectContextStore(namespace: ContextObjectNamespace, opt
     const headers = new Headers({ [keyHeader]: encodeURIComponent(key) });
     if (init.expected !== undefined) headers.set(expectedHeader, String(init.expected));
     if (init.sealed) {
-      headers.set(pruneHeader, String(pruneAfter));
+      headers.set(pruneHeader, String(Math.min(pruneAfter, Math.ceil(recordLifetimes.get(init.sealed) ?? pruneAfter))));
       headers.set(limitHeader, String(maxBytes));
     }
     const stub = namespace.get(namespace.idFromName(key) as never);

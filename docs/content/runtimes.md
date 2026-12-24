@@ -27,6 +27,11 @@ Use `bffConfigFromEnv` from `/config/node`. Any SvelteKit Node adapter works; th
 `startNodeServer` from `/node-server` (`node server.js`) instead of `node build/index.js`, and develops it with
 `vite build` plus `node server.js`: `vite dev` does not serve upgrades in 0.4.0.
 
+`fileContextStore` deletes the record of a signed-in browser 31 days after its last write (`pruneAfterMs`) and that of a
+browser without a session after 4 hours, unless [it holds more](session.md#how-long-a-record-is-kept). It looks for them
+once an hour. Limit the requests of each client address at the reverse proxy, on
+[the routes a browser reaches without signing in](session.md#limit-the-requests-of-a-client).
+
 ### HTTPS without a proxy
 
 By default the server speaks plain HTTP, for a reverse proxy that ends TLS. Where no proxy does, or where the proxy
@@ -155,7 +160,7 @@ export const bff = createBff({ config, store: durableObjectContextStore(env.CONT
 
 | Option | Default | Purpose |
 | --- | --- | --- |
-| `pruneAfterMs` | 31 days | A record not written for this long reads as absent and its alarm deletes it; keep it at least the context lifetime (30 days by default); at most 400 days |
+| `pruneAfterMs` | 31 days | A record not written for this long reads as absent and its alarm deletes it; keep it at least the context lifetime (30 days by default); at most 400 days. The record of a browser without a session goes after 4 hours, unless [it holds more](session.md#how-long-a-record-is-kept) |
 | `maxRecordBytes` | 131072 | The largest sealed record; a larger one fails with `ESTORETOOLARGE` (503 `Bff.ContextUnavailable`) and changes nothing; at most 1048576 |
 
 The Worker that `@sveltejs/adapter-cloudflare` generates exports only its fetch handler, so host the
@@ -200,9 +205,11 @@ The class requires SQLite storage (`new_sqlite_classes` in the migration). The k
 stored value to 128 KiB, which a record at the default `maxRecordBytes` exceeds, and new key-value classes can no
 longer be created on most accounts.
 
-Each browser id that writes a record is a Durable Object that lives until `pruneAfterMs` passes; the context layer
-writes only when a context changes, but a client that asks for CSRF tokens on purpose can still create records.
-Rate limit at the edge.
+Each browser id that writes a record is a Durable Object that lives until its alarm: `pruneAfterMs` after the last write
+of a signed-in browser, 4 hours after that of a browser without a session. The store sends the time with each write, so
+the Worker that hosts `ContextStoreObject` needs no new deployment for it. Limit the requests of each client address with
+an edge rate limiting rule, on
+[the routes a browser reaches without signing in](session.md#limit-the-requests-of-a-client).
 
 ### A backend behind a binding
 

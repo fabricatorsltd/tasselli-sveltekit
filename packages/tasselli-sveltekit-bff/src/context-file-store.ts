@@ -2,14 +2,19 @@
 /// <reference types="node" />
 import { createHash } from 'node:crypto';
 import { readFileSync, unlinkSync } from 'node:fs';
-import { chmod, link, mkdir, opendir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { chmod, link, mkdir, open, opendir, readFile, realpath, rename, stat, unlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ContextStore, StoredContext } from './context.ts';
+import { recordLifetimes } from './internal/record-lifetime.ts';
 
 export interface FileContextStoreOptions {
   /** An absolute directory only this process uses; created with mode 0700. */
   directory: string;
-  /** Records not written for this long are deleted; the whole directory is checked at most once an hour. Defaults to 31 days. */
+  /**
+   * Records not written for this long read as absent and are deleted; the whole directory is checked at most once an
+   * hour. Defaults to 31 days. The record of a browser without a session goes 4 hours after its last write, unless it
+   * holds more.
+   */
   pruneAfterMs?: number;
   /**
    * Take over a lock whose process no longer runs. Off by default: a stale lock of another process id is reported,
@@ -140,31 +145,57 @@ export function fileContextStore(options: FileContextStoreOptions): FileContextS
     }));
   };
 
-  async function exists(path: string): Promise<boolean> {
+  // A record past its time is absent for every call, whether or not the walk has come to its file.
+  const overdue = (modified: number) => modified < Date.now() - pruneAfter;
+
+  async function modifiedAt(path: string): Promise<number | undefined> {
     try {
-      await stat(path);
-      return true;
+      return (await stat(path)).mtimeMs;
     } catch (error) {
-      if ((error as { code?: string }).code === 'ENOENT') return false;
+      if ((error as { code?: string }).code === 'ENOENT') return undefined;
       throw error;
     }
   }
 
-  async function current(browserId: string): Promise<number | null> {
+  // Whether the store holds what the writer names: the version it read, or null for no record. A record whose time ended
+  // after that read may still be named.
+  async function holds(browserId: string, expected: number | null): Promise<boolean> {
     const name = fileName(browserId);
-    if (!(await exists(join(directory, name)))) {
+    const modified = await modifiedAt(join(directory, name));
+    if (modified === undefined) {
       versions.delete(name);
-      return null;
+      return expected === null;
     }
-    return versions.get(name) ?? 0;
+    return expected === null ? overdue(modified) : expected === (versions.get(name) ?? 0);
   }
 
-  async function put(browserId: string, sealed: Uint8Array, version: number) {
-    const path = join(directory, fileName(browserId));
+  // The walk and a write never meet on one file: the walk leaves a file that is being written, and a write waits for the
+  // walk to remove the file it replaces.
+  const writing = new Set<string>();
+  let removing: { name: string; done: Promise<void> } | undefined;
+
+  async function put(browserId: string, sealed: Uint8Array): Promise<number> {
+    const name = fileName(browserId);
+    const path = join(directory, name);
     const temporary = `${path}.${crypto.randomUUID().replaceAll('-', '')}.tmp`;
-    await writeFile(temporary, sealed, { mode: 0o600 });
-    await rename(temporary, path);
-    versions.set(fileName(browserId), version);
+    const version = (versions.get(name) ?? 0) + 1;
+    writing.add(name);
+    try {
+      await writeFile(temporary, sealed, { mode: 0o600 });
+      const kept = recordLifetimes.get(sealed);
+      if (kept !== undefined && kept < pruneAfter) {
+        // Dated back, so it is `pruneAfter` old when its own time is over, also after a restart. A file system that
+        // refuses the date keeps the record for the usual time.
+        const date = Math.max(0, Date.now() - pruneAfter + kept) / 1000;
+        await utimes(temporary, date, date).catch(() => undefined);
+      }
+      if (removing?.name === name) await removing.done;
+      await rename(temporary, path);
+      versions.set(name, version);
+      return version;
+    } finally {
+      writing.delete(name);
+    }
   }
 
   let pruning: Promise<void> | undefined;
@@ -186,12 +217,17 @@ export function fileContextStore(options: FileContextStoreOptions): FileContextS
         if (!match) continue;
         const path = join(directory, entry.name);
         try {
-          if ((await stat(path)).mtimeMs < Date.now() - pruneAfter) {
-            await unlink(path);
-            if (entry.name === match[1]) versions.delete(match[1]!);
+          const name = match[1]!;
+          if (overdue((await stat(path)).mtimeMs) && !writing.has(name)) {
+            const removal = unlink(path);
+            removing = { name, done: removal.catch(() => undefined) };
+            await removal;
+            if (entry.name === name) versions.delete(name);
           }
         } catch (error) {
           if ((error as { code?: string }).code !== 'ENOENT') throw error;
+        } finally {
+          removing = undefined;
         }
         // The whole directory is walked, in batches that let requests run in between.
         if (++seen % pruneBatch === 0) await new Promise((resolve) => setImmediate(resolve));
@@ -221,7 +257,14 @@ export function fileContextStore(options: FileContextStoreOptions): FileContextS
       prune();
       try {
         const name = fileName(browserId);
-        const sealed = new Uint8Array(await readFile(join(directory, name)));
+        const file = await open(join(directory, name));
+        let sealed: Uint8Array;
+        try {
+          if (overdue((await file.stat()).mtimeMs)) return null;
+          sealed = new Uint8Array(await file.readFile());
+        } finally {
+          await file.close();
+        }
         const version = versions.get(name) ?? 0;
         versions.set(name, version);
         return { sealed, version };
@@ -235,20 +278,17 @@ export function fileContextStore(options: FileContextStoreOptions): FileContextS
     },
     async write(browserId, sealed, expectedVersion) {
       await prepare();
-      const version = await current(browserId);
-      if (version !== expectedVersion) return false;
-      await put(browserId, sealed, (version ?? 0) + 1);
-      return (version ?? 0) + 1;
+      return (await holds(browserId, expectedVersion)) && put(browserId, sealed);
     },
     async rotate(fromId, toId, sealed, expectedVersion) {
       await prepare();
-      if ((await current(fromId)) !== expectedVersion || (await current(toId)) !== null) return false;
-      await put(toId, sealed, 1);
+      if (!(await holds(fromId, expectedVersion)) || !(await holds(toId, null))) return false;
+      const version = await put(toId, sealed);
       await unlink(join(directory, fileName(fromId))).catch((error: { code?: string }) => {
         if (error.code !== 'ENOENT') throw error;
       });
       versions.delete(fileName(fromId));
-      return 1;
+      return version;
     },
     async remove(browserId) {
       await prepare();

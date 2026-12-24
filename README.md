@@ -63,9 +63,11 @@ subpath. See [runtimes](docs/content/runtimes.md) before choosing a deployment t
 
 Current limits:
 
-- The BFF has no per-browser rate limit: a client that reads the CSRF token on purpose can create context records,
-  which pruning removes: on Node the file store walks its directory hourly, on Workers each record is a billed
-  Durable Object that lives until `pruneAfterMs` (31 days by default). Rate limiting belongs to the host or the edge.
+- The BFF has no rate limit of its own: limit the requests of each client address at the reverse proxy or the edge, on
+  Node and on Workers, for
+  [the routes a browser reaches without signing in](docs/content/session.md#limit-the-requests-of-a-client).
+  The record of a browser without a session is deleted 4 hours after its last write, a signed-in one after
+  `pruneAfterMs` (31 days by default); on Workers each record is a billed Durable Object.
 
 ## Documentation
 
