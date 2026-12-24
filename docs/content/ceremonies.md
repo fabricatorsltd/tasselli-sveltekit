@@ -169,8 +169,9 @@ guesses), and lives 10 minutes (at most 32 per browser; `receipts: { lifetimeMs,
   a repeated key with its first outcome, which is what `retry: 'idempotent'` declares.
 - A write whose key the page chooses (`field.idempotencyKey()`) runs again too, under any request id, also with `stepUp`
   or `confirm`: see [a key the page chooses](#a-key-the-page-chooses).
-- A refusal below 500 removes the receipt, so the same id can run again. Only a refused repeat of a key the page chose
-  leaves it.
+- A refusal below 500 removes the receipt, so the same id can run again. A refused repeat of an idempotent write leaves it,
+  with its key: a 429 says nothing of the first send, and a new key would run the write a second time. The presentation
+  client keeps the request id of such a call too.
 - A success keeps the answer and the digest of the backend binding. A retry replays it without calling the backend;
   for a signed-in operation only while the person is still signed in (else 401 `Bff.SignInRequired`) and on the same
   binding (else 409 `Bff.BindingChanged`). The binding is the strategy's stable id, so a refresh that reseals the

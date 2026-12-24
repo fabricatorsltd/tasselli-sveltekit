@@ -50,6 +50,10 @@ code.
   or a lost answer, also with `stepUp` or `confirm`. The backend sees a key bound to the person and the operation, and a
   proof or a ticket that went out is never sent again. `stepUpWrite` takes `requireIdempotent`, as `upstream` does. See
   [a key the page chooses](docs/content/ceremonies.md#a-key-the-page-chooses).
+- Fixed: with `retry: 'idempotent'`, a repeat of a lost write that was refused (a 429 after a 503) dropped the key, so the
+  next try went with a new one and could run the write twice. The key now stays until the write has an answer. Update the
+  presentation package too: the browser must keep the request id. An anonymous write that was the browser's first call
+  answered its repeat with 409 `Bff.BindingChanged`; it now goes again with its key.
 - An observation names `Authentication.ApprovalRefused` and `Authentication.ApprovalExpired`.
 - `fabricators.tasselli` adds `deviceKeyApproval`, `>=0.39.0 <0.40.0`. Every other range (BFF and presentation) now ends
   before 0.40.0, with 0.39.x the verified line; the lower bounds stay. CI runs the contract test against 0.39.1 too, with the
@@ -58,6 +62,9 @@ code.
 ### @tasselli/sveltekit-presentation
 
 - `createClient` reads an action challenge that names `deviceKeyApproval`; it dropped the whole challenge before.
+- Fixed: `operation` and `post` keep the request id of a call whose outcome was lost (a network failure, a cut-off answer, a
+  5xx, 409 `Bff.ContextConflict`) when a later try is refused. A 4xx ended it before, and the next try could run the write
+  twice. A success, `Bff.OutcomeUnknown` and `Bff.OneTimeResponseAlreadyDelivered` end it.
 
 ### @tasselli/sveltekit-ui
 

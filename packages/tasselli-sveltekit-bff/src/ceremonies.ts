@@ -2791,6 +2791,9 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         // Nor does a poll of a QR approval: the host makes its repeat safe, and only the poll that ends it leaves a receipt.
         if (!repeatStep && !repeatWrite && value.kind !== 'sign-out' && value.approval !== 'poll') {
           if (value.retry === 'idempotent') idempotencyKey = randomToken();
+          // An anonymous write may be the browser's first call: bound before its receipt, or its repeat would read as one
+          // from another binding.
+          if (idempotencyKey && value.access === 'anonymous') await session.ensureBinding(event, context);
           const sentFrom = idempotencyKey ? await bindingDigest(event, context) : undefined;
           remember(context, {
             id,
@@ -2827,8 +2830,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           answer = await execute(event, context, target.key, target.value, target.fields, target.digest, idempotencyKey, target.confirmation);
         } catch (error) {
           // A refusal of a repeat (a missing step-up, a challenge, a limit) does not say what the first send did: the receipt
-          // of a page's key stays, and with it the body the key is for.
-          if (error instanceof AppError && error.status < 500 && !(repeatWrite && pageKey !== undefined)) context.receipts = (context.receipts ?? []).filter((item) => item.id !== id);
+          // stays, and with it the key and the body it is for.
+          if (error instanceof AppError && error.status < 500 && !repeatWrite) context.receipts = (context.receipts ?? []).filter((item) => item.id !== id);
           throw error;
         }
         if (answer instanceof ApprovalWaiting) return reply({ state: null, value: answer.value }, 202);
