@@ -1747,6 +1747,9 @@ test('a provider reauthentication refuses a return page that could leave the sit
     'javascript:alert(1)',
     'settings',
     `/settings?next=${'a'.repeat(512)}`,
+    // The longest page it reads, refused at its last character in one pass.
+    `/${'a'.repeat(510)}"`,
+    `/${'a/'.repeat(250)}x?next="`,
   ];
   const { op, withContext, calls } = setup({}, { table: reauthTable() });
   await withContext(signedIn);

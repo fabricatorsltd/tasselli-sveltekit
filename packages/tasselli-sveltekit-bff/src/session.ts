@@ -164,7 +164,7 @@ const maxCookies = 40;
 const accessCookieName = Symbol('accessCookieName');
 const refreshCookieName = Symbol('refreshCookieName');
 const prefixPattern = /^__Host-[A-Za-z0-9_.]{1,40}-$/;
-const pathPattern = /^\/(?:[A-Za-z0-9._~-]+\/?)*$/;
+const pathPattern = /^\/[A-Za-z0-9._~/-]*$/;
 // RFC 6265 cookie-octet: no whitespace, double quote, comma, semicolon or backslash.
 const cookieValue = /^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]{0,4096}$/;
 

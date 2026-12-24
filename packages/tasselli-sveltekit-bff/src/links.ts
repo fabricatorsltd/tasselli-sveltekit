@@ -26,7 +26,7 @@ export const linkPageHeaders: Readonly<Record<string, string>> = Object.freeze({
   'x-robots-tag': 'noindex',
 });
 
-const localPath = /^\/(?:[A-Za-z0-9._~-]+\/?)*$/;
+const localPath = /^\/[A-Za-z0-9._~/-]*$/;
 const tokenCharacters = /^[A-Za-z0-9._~-]{1,512}$/;
 const parameterName = /^[a-z][a-z0-9_-]{0,31}$/;
 

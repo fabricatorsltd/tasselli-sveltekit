@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import StackHost from '../test/StackHost.svelte';
 import StepUpHost from '../test/StepUpHost.svelte';
 import { authenticated, failure, fakeClient, type FakeClient } from '../test/fixtures.js';
+import { currentReturnPath } from './stepup.js';
 
 const ok = { state: null };
 const password = authenticated();
@@ -372,6 +373,17 @@ describe('StepUpDialog', () => {
         await userEvent.setup().click(await screen.findByRole('button', { name: 'Continue with google' }));
         await waitFor(() => expect(client.calls.at(-1)?.path).toBe('/product/google/begin'));
         expect(client.calls.at(-1)!.body).toEqual({});
+      } finally {
+        history.pushState(null, '', '/');
+      }
+    });
+
+    it('names no page to come back to when the address holds a character the BFF refuses, however long it is', () => {
+      try {
+        history.pushState(null, '', `/orders/${'a'.repeat(400)}?f=1`);
+        expect(currentReturnPath()).toBe(`/orders/${'a'.repeat(400)}?f=1`);
+        history.pushState(null, '', `/orders/${'a'.repeat(400)}?f=[1]`);
+        expect(currentReturnPath()).toBeUndefined();
       } finally {
         history.pushState(null, '', '/');
       }

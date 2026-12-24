@@ -114,13 +114,16 @@ import { errorResponse } from '@tasselli/sveltekit-bff/transport';
 
 export const GET: RequestHandler = async (event) => {
   try {
-    const result = await transport.upstream<OrderEnvelope>(event, `/orders/${event.params.id}`);
+    const result = await transport.upstream<OrderEnvelope>(event, `/orders/${encodeURIComponent(event.params.id)}`);
     return json(result.data.value);
   } catch (error) {
     return errorResponse(error, event);
   }
 };
 ```
+
+Encode every value that comes from the page's address, as above. A path with a character it may not hold, such as a
+space, a quote or an accented letter, is refused with 404 `Bff.RouteRejected`.
 
 `upstream(event, path, { method, query, body, rawBody, contentType, idempotencyKey, headers, onResponse, onError })`
 returns `{ status, data, headers, upstreamHeaders, location }`. `data` is the parsed JSON body (null when empty or not
