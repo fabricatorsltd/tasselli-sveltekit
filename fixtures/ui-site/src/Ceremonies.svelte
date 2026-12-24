@@ -22,6 +22,9 @@
   const notifications = createNotificationFeed(client, { scope: 'team:1', spreadMs: 0 });
   let result = $state('none');
   let panel = $state(true);
+  // `&hide=rotate&hide=deliveries` hides those actions; a `hide-action` event hides one more while the page is open.
+  let hidden = $state(params.getAll('hide') as WebhookAction[]);
+  addEventListener('hide-action', (event) => (hidden = [...hidden, (event as CustomEvent<WebhookAction>).detail]));
 </script>
 
 <UiProvider {client}>
@@ -66,8 +69,7 @@
       <header class="bar"><button type="button">Menu</button><NotificationBell feed={notifications} /></header>
       <NotificationPreferences scope="team:1" timeZone="Europe/Rome" />
     {:else if scene === 'webhooks'}
-      <!-- `&hide=rotate&hide=deliveries` hides those actions. -->
-      <WebhookSubscriptions hiddenActions={params.getAll('hide') as WebhookAction[]} />
+      <WebhookSubscriptions hiddenActions={hidden} />
     {:else if scene === 'link-password'}
       <LinkPassword onDone={() => (result = 'saved')} />
       <output data-testid="result">{result}</output>

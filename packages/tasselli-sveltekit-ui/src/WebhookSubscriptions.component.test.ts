@@ -1338,6 +1338,19 @@ describe('WebhookSubscriptions: hidden actions', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Signing secrets' })));
   });
 
+  it.each([
+    ['"Send again" of the log', 'Open the delivery log of', 'redeliver', () => screen.findByRole('button', { name: /^Send the delivery of/ })],
+    ['the address change of the recovery', 'Recover missed events for', 'recoverAcrossUrlChange', () => screen.findByRole('checkbox', { name: /Include events that failed/ })],
+  ] as const)('moves focus to the open dialog when %s is hidden', async (_, button, action, control) => {
+    const { user, client, rerender } = await show(undefined, [subscription(1)], undefined, { [logPath]: { items: [delivery(1)], nextAfter: null } });
+    await user.click(screen.getByRole('button', { name: `${button} ${isolate('Billing 1')}` }));
+    const focused = await control();
+    focused.focus();
+    await rerender({ config: {}, webhooks: { client, formatInstant, hiddenActions: [action] } });
+    expect(focused.isConnected).toBe(false);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('dialog')));
+  });
+
   it('leaves focus alone when another action is hidden', async () => {
     const { client, rerender } = await show(undefined, [subscription(1)]);
     for (const name of ['Before', `Edit ${isolate('Billing 1')}`]) {

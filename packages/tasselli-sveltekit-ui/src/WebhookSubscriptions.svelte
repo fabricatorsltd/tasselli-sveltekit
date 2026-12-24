@@ -1,6 +1,6 @@
 <script lang="ts">
   import './theme.css';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { runAction, type ActionCall } from './confirm.js';
   import type { CeremonyClient } from './ceremony.js';
   import { getUiContext, setUiContext } from './context.js';
@@ -181,15 +181,17 @@
   });
 
   // A row's action, or "End now", hidden while its button or its confirmation has focus takes both away: focus goes to the
-  // heading, or to the one of the secrets inside the edit dialog. Read before the page changes, moved after, and only when it was lost.
+  // heading, or to the one of the secrets inside the edit dialog. What goes inside the open log or recovery leaves focus on
+  // that dialog, since the page behind it is inert. Read before the page changes, moved after, and only when it was lost.
   $effect.pre(() => {
     void hiddenActions;
     const focused = document.activeElement;
     const inForm = document.getElementById(`${id}-form`)?.contains(focused);
-    if (!focused || !(inForm || root?.contains(focused))) return;
+    const dialog = untrack(() => logOpen || recoveryOpen) ? focused?.closest('dialog') : undefined;
+    if (!focused || !(inForm || dialog || root?.contains(focused))) return;
     void tick().then(() => {
       if (focused.isConnected || document.activeElement !== document.body) return;
-      ((inForm && document.getElementById(`${id}-secrets`)) || heading)?.focus();
+      (dialog || (inForm && document.getElementById(`${id}-secrets`)) || heading)?.focus();
     });
   });
 

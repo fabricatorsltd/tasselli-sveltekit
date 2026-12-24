@@ -268,7 +268,8 @@ actions column.
 When an action becomes hidden while its dialog is open, the dialog of "Add" and "Edit", of a signing secret, of the log and
 of the recovery stays until it closes, so a secret on screen is not lost. The confirmation of "Disable", "New secret",
 "Delete" or "End now" goes away with its button (with `confirm`, the one of "New secret" stays). Focus then goes to the
-heading, or for "End now" to the heading of the secrets.
+heading, or for "End now" to the heading of the secrets. When "Send again", or the option of the address change, goes from its
+open dialog, focus goes to the dialog.
 
 The texts follow what is left. With the log hidden, "Send a test" says that the message is queued and opens nothing, and a
 verification that did not finish does not point to the log; with "Enable" hidden, the confirmation of "Disable" says that the
