@@ -169,6 +169,13 @@
     visible = {};
   });
 
+  // The tick to remember the device is for one second step: it goes when that step starts or ends, however it ends.
+  const step = $derived(secondFactor && (secondFactor.flow ?? true));
+  $effect(() => {
+    void step;
+    remember = false;
+  });
+
   // The reset form states the password rule when the BFF reads it; without it the form still works, and the server decides.
   $effect(() => {
     if (screen !== 'reset-complete' || !api || rule) return;

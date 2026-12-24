@@ -1035,6 +1035,24 @@ describe('AuthFlow: remembering the device (Tasselli 0.34)', () => {
     expect(client.calls.at(-1)!.body).toEqual({ credential: { id: 'cred', clientExtensionResults: {} }, rememberFactor: true });
   });
 
+  it('asks the next sign-in of the same page to tick again, after a second step that ended elsewhere', async () => {
+    const client = fakeClient({
+      '/login/password': { state: offered('anyNetwork', ['totp']) },
+      '/login/second-factor/totp': (): never => {
+        client.setState(anonymous());
+        throw failure('Bff.FlowExpired', { status: 409 });
+      },
+    });
+    const user = mount(client);
+    await login(user);
+    await user.click(await screen.findByRole('checkbox'));
+    // The read after the refusal finds no pending step: the page is at the login again.
+    await user.type(screen.getByLabelText('Authenticator code'), '123456{Enter}');
+    await screen.findByLabelText('Username or email');
+    await login(user);
+    expect((await screen.findByRole('checkbox') as HTMLInputElement).checked).toBe(false);
+  });
+
   it('words the offer in Italian', async () => {
     const { kitMessagesIt } = await import('./messages-it.js');
     mount(fakeClient(), { initialState: offered('anyNetwork', ['totp']), rememberDays: 7 }, { config: { messages: kitMessagesIt } });
