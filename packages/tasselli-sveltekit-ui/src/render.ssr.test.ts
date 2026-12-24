@@ -5,6 +5,7 @@ import { createRawSnippet } from 'svelte';
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import ConfirmDialog from './ConfirmDialog.svelte';
+import CopyValue from './CopyValue.svelte';
 import DataTable from './DataTable.svelte';
 import AccessibilityPanel from './AccessibilityPanel.svelte';
 import AuthFlow from './AuthFlow.svelte';
@@ -62,6 +63,14 @@ describe('server rendering', () => {
     expect(table).toContain('role="table"');
     expect(table).toContain('role="columnheader"');
     expect(render(Notice, { props: { kind: 'error', text: 'Failed' } }).body).toContain('role="alert"');
+  });
+
+  it('renders CopyValue with its value, named buttons and an empty status region', () => {
+    const { body } = render(CopyValue, { props: { name: 'the key', value: 'JBSW', download: { filename: 'key.txt', content: () => 'JBSW' } } });
+    expect(body).toMatch(/<code[^>]*>JBSW<\/code>/);
+    expect(body).toContain('aria-label="Copy the key"');
+    expect(body).toContain('aria-label="Download .txt with the key"');
+    expect(body).toMatch(/<span[^>]*role="status"[^>]*><\/span>/);
   });
 
   it('renders the Toast live regions empty, whatever the toaster holds', () => {

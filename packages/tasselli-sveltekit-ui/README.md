@@ -1,7 +1,7 @@
 # @tasselli/sveltekit-ui
 
 Customizable Svelte 5 primitives and ceremony screens for SvelteKit products: `Dialog`, `ConfirmDialog` (with Shift to
-skip and a step-up hook), `Field`, `DataTable`, `Toast`, `Select` and `Notice`, and on the BFF ceremonies `StepUpDialog`,
+skip and a step-up hook), `Field`, `DataTable`, `Toast`, `Select`, `Notice` and `CopyValue`, and on the BFF ceremonies `StepUpDialog`,
 `AuthFlow`, `EmailConfirmation`, `LinkPassword`, `SecurityPanel` and `AccessibilityPanel`, and on the BFF's notification
 routes `NotificationBell`, `NotificationInbox` and `NotificationPreferences`, and on its webhook routes `WebhookSubscriptions`. Neutral by default: the theme is a table of `--kit-*` CSS
 custom properties, the copy is the reserved `kit` catalog namespace with product overrides, icons and error messages come
@@ -12,7 +12,7 @@ subpath. The ceremony screens call the operations of `@tasselli/sveltekit-bff` (
 `@tasselli/sveltekit-presentation/client`, passed as the `client` prop of `UiProvider`.
 
 - Components (each its own subpath): `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`,
-  `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`,
+  `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/CopyValue.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`,
   `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/EmailConfirmationCode.svelte`,
   `/EmailCodeInput.svelte`, `/LinkPassword.svelte`,
   `/NotificationBell.svelte`, `/NotificationInbox.svelte`, `/NotificationPreferences.svelte`, `/WebhookSubscriptions.svelte`, and `/UiProvider.svelte`, which passes copy, icons, the

@@ -141,6 +141,21 @@ export interface NoticeProps {
   class?: string;
 }
 
+export interface CopyValueProps {
+  /** What the value is, in words ("the key"). It is part of each button's accessible name, so never the value itself. */
+  name: string;
+  /** The text the copy button puts on the clipboard, and what is shown without `children`. */
+  value: string;
+  /** Adds a button that saves a text file. `content` is called on the press, and its answer is the whole file. */
+  download?: { filename: string; content: () => string };
+  /**
+   * Replaces how the value is shown, for example a list of codes. It must read as `value` does: when the clipboard is
+   * refused, what is shown is selected for a copy by hand.
+   */
+  children?: Snippet;
+  class?: string;
+}
+
 export interface ToastProps {
   /** The toaster to show. Default: the provider's. */
   toaster?: Toaster;

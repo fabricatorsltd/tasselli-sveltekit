@@ -2,6 +2,7 @@
 // `@ts-expect-error` is an error, so the directive must keep catching the mistake.
 import type { ComponentProps } from 'svelte';
 import type ConfirmDialog from '@tasselli/sveltekit-ui/ConfirmDialog.svelte';
+import type { CopyValueProps } from '@tasselli/sveltekit-ui/CopyValue.svelte';
 import type { DataTableProps } from '@tasselli/sveltekit-ui/DataTable.svelte';
 
 type Props = ComponentProps<typeof ConfirmDialog>;
@@ -19,3 +20,7 @@ export const labelled: TableProps = { ...table, label: 'People' };
 export const headed: TableProps = { ...table, labelledby: 'people-heading' };
 // @ts-expect-error a table needs a name: label or labelledby
 export const unnamed: TableProps = table;
+
+export const copied: CopyValueProps = { name: 'the key', value: 'JBSW', download: { filename: 'key.txt', content: () => 'JBSW' } };
+// @ts-expect-error the buttons need a name for the value
+export const nameless: CopyValueProps = { value: 'JBSW' };

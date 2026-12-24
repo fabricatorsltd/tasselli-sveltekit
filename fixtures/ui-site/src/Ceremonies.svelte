@@ -4,6 +4,7 @@
   import { createClient } from '@tasselli/sveltekit-presentation/client';
   import AuthFlow from '@tasselli/sveltekit-ui/AuthFlow.svelte';
   import ConfirmDialog from '@tasselli/sveltekit-ui/ConfirmDialog.svelte';
+  import CopyValue from '@tasselli/sveltekit-ui/CopyValue.svelte';
   import EmailConfirmation from '@tasselli/sveltekit-ui/EmailConfirmation.svelte';
   import LinkPassword from '@tasselli/sveltekit-ui/LinkPassword.svelte';
   import NotificationBell from '@tasselli/sveltekit-ui/NotificationBell.svelte';
@@ -51,6 +52,11 @@
     {:else if scene === 'recovery-codes'}
       <StepUpDialog />
       <SecurityPanel sessions={false} appName="Example" account="ada@example.com" recoveryCodesFilename="example-recovery-codes.txt" />
+    {:else if scene === 'copy-value'}
+      <CopyValue name="the key" value={'JBSW  Y3DP\nEHPK 3PXP'} />
+      <CopyValue name="the codes" value={'aaaa-1111\nbbbb-2222'} download={{ filename: 'codes.txt', content: () => 'aaaa-1111\nbbbb-2222\n' }}>
+        <ul aria-label="Codes"><li><code>aaaa-1111</code></li><li><code>bbbb-2222</code></li></ul>
+      </CopyValue>
     {:else if scene === 'notifications'}
       <header class="bar"><button type="button">Menu</button><NotificationBell feed={notifications} /></header>
       <NotificationPreferences scope="team:1" timeZone="Europe/Rome" />

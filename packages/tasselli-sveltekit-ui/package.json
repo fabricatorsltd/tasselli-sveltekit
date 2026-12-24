@@ -119,6 +119,11 @@
       "svelte": "./dist/Notice.svelte",
       "default": "./dist/Notice.svelte"
     },
+    "./CopyValue.svelte": {
+      "types": "./dist/CopyValue.svelte.d.ts",
+      "svelte": "./dist/CopyValue.svelte",
+      "default": "./dist/CopyValue.svelte"
+    },
     "./StepUpDialog.svelte": {
       "types": "./dist/StepUpDialog.svelte.d.ts",
       "svelte": "./dist/StepUpDialog.svelte",
@@ -222,6 +227,7 @@
       "./Toast.svelte": "workers-safe",
       "./Select.svelte": "workers-safe",
       "./Notice.svelte": "workers-safe",
+      "./CopyValue.svelte": "workers-safe",
       "./ceremony": "workers-safe",
       "./passkeys": "workers-safe",
       "./stepup": "workers-safe",

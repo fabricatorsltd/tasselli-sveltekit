@@ -906,13 +906,13 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.auth.finishing` | Finishing your sign-in | `AuthFlow` |
 | `kit.auth.retry` | Try again | `AuthFlow` |
 | `kit.passkey.unsupported` | Passkeys are not available in this browser. | `SecurityPanel` |
-| `kit.copy.copy` | Copy | `SecurityPanel` (copy buttons) |
-| `kit.copy.copy_label` | Copy {name} | `SecurityPanel` (copy buttons) |
-| `kit.copy.copied` | Copied | `SecurityPanel` (copy buttons) |
-| `kit.copy.failed` | Copy failed. Select the text and copy it by hand. | `SecurityPanel` (copy buttons) |
-| `kit.copy.download` | Download .txt | `SecurityPanel` (recovery codes) |
-| `kit.copy.download_label` | Download .txt with {name} | `SecurityPanel` (recovery codes) |
-| `kit.copy.downloaded` | Download started: {file} | `SecurityPanel` (recovery codes) |
+| `kit.copy.copy` | Copy | `CopyValue` |
+| `kit.copy.copy_label` | Copy {name} | `CopyValue` |
+| `kit.copy.copied` | Copied | `CopyValue` |
+| `kit.copy.failed` | Copy failed. Select the text and copy it by hand. | `CopyValue` |
+| `kit.copy.download` | Download .txt | `CopyValue` |
+| `kit.copy.download_label` | Download .txt with {name} | `CopyValue` |
+| `kit.copy.downloaded` | Download started: {file} | `CopyValue` |
 | `kit.security.methods_title` | Sign-in methods | `SecurityPanel` |
 | `kit.security.methods_text` | What you use to sign in and to confirm sensitive actions. | `SecurityPanel` |
 | `kit.security.summary_password` | Password | `SecurityPanel` |

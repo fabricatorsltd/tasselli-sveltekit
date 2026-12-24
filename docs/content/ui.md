@@ -1,7 +1,7 @@
 # Build screens with the UI primitives
 
 `@tasselli/sveltekit-ui` holds the Svelte 5 primitives every product screen needs: `Dialog`,
-`ConfirmDialog`, `Field`, `DataTable`, `Toast`, `Select` and `Notice`. They carry no product concept, no brand and no
+`ConfirmDialog`, `Field`, `DataTable`, `Toast`, `Select`, `Notice` and `CopyValue`. They carry no product concept, no brand and no
 copy of their own: the theme is a table of CSS custom properties with neutral defaults, the text is the reserved `kit`
 catalog namespace with product overrides, and icons and error messages come from callbacks the product passes. The
 ceremony screens (step-up, sign-in, security and accessibility panels) have [their own guide](ceremonies-ui.md);
@@ -456,6 +456,40 @@ For a message that appears after the page has loaded and is not an error, keep t
 text, or use the toaster. Changing `kind` on a mounted `Notice` changes its role, which assistive technology does not
 reliably follow either; replace the component instead.
 
+## CopyValue
+
+A value the person copies (a key, an address, a list of codes), with a copy button and, when asked, a download.
+
+```svelte
+<h3>API key</h3>
+<CopyValue name="the API key" value={apiKey} />
+
+<h3>Codes</h3>
+<CopyValue name="the codes" value={codes.join('\n')} download={{ filename: 'codes.txt', content: () => `${codes.join('\n')}\n` }}>
+  <ul>{#each codes as code (code)}<li><code>{code}</code></li>{/each}</ul>
+</CopyValue>
+```
+
+| Prop | Default | Purpose |
+| --- | --- | --- |
+| `name` | required | What the value is, in the person's language. It completes the accessible name of the buttons ("Copy the API key"), so never put the value in it. |
+| `value` | required | The text the copy button puts on the clipboard. Shown as text in a `<code>`, unless `children` draws it. |
+| `download` | none | `{ filename, content }`: a second button saves a UTF-8 text file. `content()` runs on the press and answers the whole file. Give a `.txt` name: the button says "Download .txt". |
+| `children` | none | Snippet that replaces how the value is shown. It must read as `value` does, since that is what the person selects when the clipboard is refused. |
+| `class` | none | On the root. |
+
+The component draws no label of its own, and `name` is heard but not seen: put a visible heading or label before it.
+
+A `role="status"` region, in the page from the start, says what each press came to. "Copied" shows for four seconds. When
+the browser refuses the clipboard, the shown text is selected and the advice to copy it by hand stays until the next press.
+Line breaks and repeated spaces of `value` show as they are, so a copy by hand is the same text. After a download it says
+that the download started, since the browser does not tell whether the file was kept. A new `value` clears the result of the
+one before. The texts are the `kit.copy.*` keys of [the ceremony screens' table](ceremonies-ui.md#catalog-keys).
+
+The component writes the value nowhere but on the clipboard and in the file, but the value is in the page for as long as the
+component is mounted, and the clipboard keeps it after that. For a secret, mount it only while the person needs it, and
+drop the value from your own state when they are done, as `SecurityPanel` and `WebhookSubscriptions` do.
+
 ## Toast
 
 The host of one transient message; mount `<Toast />` once near the root.
@@ -487,7 +521,7 @@ in the dialog itself (a `Notice`, or the `ConfirmDialog` error line), or raise t
 
 Every component accepts `class` on its root. The parts a product changes are snippets: `Dialog` (`children`, `footer`,
 `header`), `ConfirmDialog` (`trigger`, `children`), `Field` (`suffix`), `DataTable` (`cell`, `empty`), `Notice`
-(`children`, `actions`), and the password fields of `AuthFlow`, `StepUpDialog` and `LinkPassword` (`passwordSuffix`,
+(`children`, `actions`), `CopyValue` (`children`), and the password fields of `AuthFlow`, `StepUpDialog` and `LinkPassword` (`passwordSuffix`,
 0.3.2).
 Types are exported from each component's module:
 `import type { DataColumn } from '@tasselli/sveltekit-ui/DataTable.svelte'`,
@@ -497,7 +531,7 @@ Types are exported from each component's module:
 
 | Subpath | Runtime | Surface |
 | --- | --- | --- |
-| `/UiProvider.svelte`, `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/LinkPassword.svelte`, `/NotificationBell.svelte`, `/NotificationInbox.svelte`, `/NotificationPreferences.svelte`, `/WebhookSubscriptions.svelte`, `/CommandPalette.svelte` | Workers-safe (render on the server, behave in the browser) | the components |
+| `/UiProvider.svelte`, `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/CopyValue.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/LinkPassword.svelte`, `/NotificationBell.svelte`, `/NotificationInbox.svelte`, `/NotificationPreferences.svelte`, `/WebhookSubscriptions.svelte`, `/CommandPalette.svelte` | Workers-safe (render on the server, behave in the browser) | the components |
 | `/context` | Workers-safe | `setUiContext`, `getUiContext`, `isStepUpRequired`, `stepUpRequiredCode`, `kitErrorMessage`, and the `UiConfig`, `IconResolver`, `ErrorMessage`, `StepUpHandler` types |
 | `/messages` | Workers-safe | `kitMessages`, `kitMessageKeys`, `createTranslate`, `lookupMessage`, `formatMessage` |
 | `/messages/en.json` | file | the English `kit` catalog |

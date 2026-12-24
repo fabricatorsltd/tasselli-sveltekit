@@ -53,6 +53,10 @@ code.
 - `SecurityPanel` and the account change step-up count the app as a second factor when step-up lists it.
 - `/stepup` exports `beginApproval`, `watchApproval` and `approvalOperations`, for a product that builds its own screen.
 - A `qr` renderer that takes over three seconds counts as failed, in `SecurityPanel` too: the secret and the address show.
+- New component `/CopyValue.svelte` (workers-safe): a value with a copy button, whose result is announced, and optionally a
+  download as a text file. `SecurityPanel` and `WebhookSubscriptions` already used it; its `kit.copy.*` texts are the same. In
+  them too, the advice to copy by hand now stays until the next press. See
+  [CopyValue](docs/content/ui.md#copyvalue).
 - New messages `kit.auth.method_approval` and `kit.approval.*`, in English and Italian. A product with a catalog of its own in
   another language translates them.
 
