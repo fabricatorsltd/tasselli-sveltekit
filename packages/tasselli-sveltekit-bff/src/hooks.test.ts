@@ -3,7 +3,7 @@ import { defineRoutes } from '@tasselli/sveltekit-seo/policy';
 import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
 import { adoptAccountPresentation, createHandle, createHandleError, securityHeaders, type HandleLocals, type HandleOptions } from './hooks.ts';
-import { fillPlaceholders } from './internal/page-placeholders.ts';
+import { pageFiller } from './internal/page-placeholders.ts';
 import { requestEvent, type TestRequestEventInit } from './testing.ts';
 import type { Trace } from './trace.ts';
 
@@ -17,7 +17,7 @@ let settings: Record<string, unknown> = {
 const config = defineBffConfig(() => settings);
 const page = '<html lang="%kit.lang%" data-timezone="%kit.timezone%" %kit.attributes%><head>%kit.robots%%kit.head%</head></html>';
 
-function run(options: Partial<HandleOptions>, init: TestRequestEventInit, resolve?: (event: RequestEvent, transform: (html: string) => string) => Response | Promise<Response>) {
+function run(options: Partial<HandleOptions>, init: TestRequestEventInit, resolve?: (event: RequestEvent, transform: (html: string, done?: boolean) => string) => Response | Promise<Response>) {
   const handle = createHandle({ config, ...options });
   const event = requestEvent({ url: 'https://app.example/', ...init });
   let seen: RequestEvent | undefined;
@@ -25,7 +25,7 @@ function run(options: Partial<HandleOptions>, init: TestRequestEventInit, resolv
     event,
     resolve: async (inner, opts) => {
       seen = inner;
-      const transform = (html: string) => opts?.transformPageChunk?.({ html, done: true }) as string;
+      const transform = (html: string, done = true) => opts?.transformPageChunk?.({ html, done }) as string;
       return resolve ? resolve(inner, transform) : new Response(transform(page), { headers: { 'content-type': 'text/html' } });
     },
   });
@@ -50,45 +50,99 @@ test('pages get presentation, robots, security and trace headers, and the page p
   assert.deepEqual((event.locals as { presentation: unknown }).presentation, { locale: 'en', timeZone: 'Europe/Berlin', origin: { locale: 'fallback', timeZone: 'browser' } });
 });
 
-test('the placeholders are filled in one pass with the text five replacements give', async () => {
-  const names = ['lang', 'timezone', 'robots', 'attributes', 'head'];
-  const values = ['', 'data-a="1"', `x="&lt;&amp;'\u00e8\u{1f600}"`, "$& $1 $$ $` $' $<name>", '%kit.head%', '%kit.lang% %kit.attributes% %kit.head% %kit.head%', '%kit.robots%$&'];
-  const pieces = [...names.map((name) => `%kit.${name}%`), '<p>$&</p>', '%kit.other%', '%sveltekit.head%', '\u00e8 &amp; \u{1f600}', ' '];
+// The pages below are built as SvelteKit builds them from app.html: a template with the placeholders, or with the text
+// that belongs there, around what the app wrote, where a person's text is in a title, in attributes, in data and in the
+// body. Svelte escapes &, < and, in an attribute, the double quote: nothing else.
+const placeholderNames = ['lang', 'timezone', 'robots', 'attributes', 'head'] as const;
+type Slots = Record<(typeof placeholderNames)[number], string>;
+const slots = (value: (name: keyof Slots) => string) => Object.fromEntries(placeholderNames.map((name) => [name, value(name)])) as unknown as Slots;
+const appHead = (text: string) =>
+  `<link href="/a.css" rel="stylesheet"><!--1uha8ag--><title>${text}</title><meta name="description" content="${text}"/><script type="application/ld+json">{"name":"${text}"}</script><!----><style>.a>b{content:'${text}'}</style>`;
+const appBody = (text: string) => `<!--[--><p title="${text}">${text}</p><textarea>${text}</textarea><!--]--><script>const data = ["${text}"];</script>`;
+const templates: Array<(slot: Slots, text: string) => string> = [
+  (slot, text) => `<!doctype html>\n<html lang="${slot.lang}" data-timezone="${slot.timezone}" ${slot.attributes}>\n  <head>\n    <meta charset="utf-8" />\n    ${slot.robots}\n    ${slot.head}\n    ${appHead(text)}\n  </head>\n  <body data-sveltekit-preload-data="hover">\n    <div style="display: contents">${appBody(text)}</div>\n  </body>\n</html>\n`,
+  // After the app's head, with other quotes, comments and upper case.
+  (slot, text) => `<!DOCTYPE html><!-- it's > "one" --><HTML ${slot.attributes} data-a = 'x > "y' lang=${slot.lang} data-timezone='${slot.timezone}'><HEAD><!--> <title>App</title><script>if (a > b && c < d) e = "</p>";</script>${appHead(text)} ${slot.head}${slot.robots}</HEAD><BODY>${appBody(text)}</BODY></HTML>`,
+  // On the body, and in the template's own part of the head.
+  (slot, text) => `<html><head><meta name="zone" content="${slot.timezone}"><script>document.documentElement.lang = '${slot.lang}'</script>${slot.robots}${appHead(text)}${slot.head}</head>\n<body class="a" ${slot.attributes}>${appBody(text)}</body></html>`,
+];
+const markups = [
+  { attributes: '', head: '' },
+  { attributes: 'data-a="1"', head: '<style>:root{--a:"$&"}</style>' },
+  { attributes: `x="&lt;&amp;'\u00e8\u{1f600}" y="$& $1 $$ $\` $' $<name>"`, head: '<link rel="preload" href="/a"><meta name="b" content="%kit.lang% %kit.head%">' },
+];
+const texts = ['Ada', '%kit.lang% %kit.timezone% %kit.robots% %kit.attributes% %kit.head% data-mark=1', "> %kit.head% = ' %kit.robots% %kit.attributes%", '%kit.head%', '--> %kit.head%%kit.robots%'];
+const robotsTag = '<meta name="robots" content="noindex, nofollow">';
+
+test('each placeholder is filled at its place in the template, whole or in chunks, and never in what a person wrote', async () => {
   // A fixed sequence, so a failure repeats.
   let state = 7;
   const next = (bound: number) => (state = (state * 48_271) % 2_147_483_647) % bound;
-  for (let round = 0; round < 2 * values.length ** 2; round++) {
-    const markup = { attributes: values[round % values.length]!, head: values[Math.floor(round / values.length) % values.length]! };
-    // Three chunks of one page: each fills its own first placeholders.
-    const chunks = [page, '', ''].map((start) => start + Array.from({ length: next(14) }, () => pieces[next(pieces.length)]).join(''));
-    const expected = chunks.map((html) =>
-      html
-        .replace('%kit.lang%', () => 'de')
-        .replace('%kit.timezone%', () => 'Europe/Berlin')
-        .replace('%kit.robots%', () => '<meta name="robots" content="noindex, nofollow">')
-        .replace('%kit.attributes%', () => markup.attributes)
-        .replace('%kit.head%', () => markup.head),
-    );
-    const { response } = run({ pageMarkup: () => markup }, { cookies: { tz: 'Europe/Berlin', PARAGLIDE_LOCALE: 'de' } }, (_event, transform) => new Response(JSON.stringify(chunks.map(transform))));
-    assert.deepEqual(await (await response).json(), expected, JSON.stringify({ markup, chunks }));
+  const original = console.warn;
+  console.warn = () => undefined;
+  try {
+    for (const template of templates) for (const markup of markups) for (const text of texts) for (const without of [undefined, ...placeholderNames]) {
+      const value: Slots = { lang: 'de', timezone: 'Europe/Berlin', robots: robotsTag, ...markup };
+      const html = template(slots((name) => (name === without ? '' : `%kit.${name}%`)), text);
+      const expected = template(slots((name) => (name === without ? '' : value[name])), text);
+      const chunks: string[] = [];
+      for (let from = 0; from < html.length; ) {
+        const cut = html.indexOf('>', from + next(400));
+        chunks.push(html.slice(from, cut < 0 ? undefined : cut + 1));
+        from += chunks.at(-1)!.length;
+      }
+      const { response } = run({ pageMarkup: () => markup }, { cookies: { tz: 'Europe/Berlin', PARAGLIDE_LOCALE: 'de' } }, (_event, transform) =>
+        Response.json([transform(html), chunks.map((chunk, index) => transform(chunk, index === chunks.length - 1)).join('')]));
+      assert.deepEqual(await (await response).json(), [expected, expected], JSON.stringify({ without, markup, text, chunks }));
+    }
+  } finally {
+    console.warn = original;
   }
 });
 
-test('a page is read once, whatever placeholders it has', () => {
-  const original = String.prototype.replace;
-  let read = 0;
-  String.prototype.replace = function (this: string, ...args: Parameters<typeof original>) {
-    read += this.length;
-    return original.apply(this, args);
-  } as typeof original;
+test('a placeholder app.html lacks is named once in the log, when a page has a value for it', async () => {
+  const original = console.warn;
+  const logged: string[] = [];
+  console.warn = (message: string) => void logged.push(message);
+  const send = (template: string) => (_event: RequestEvent, transform: (html: string) => string) => new Response(transform(template));
   try {
-    const html = page.padEnd(10_000, 'x');
-    const filled = fillPlaceholders(html, () => ({ lang: 'en', timezone: 'UTC', robots: '', attributes: '', head: '' }));
-    assert.notInclude(filled, '%kit.');
-    assert.strictEqual(read, html.length);
+    const handle = createHandle({ config, pageMarkup: (event) => (event.url.pathname === '/plain' ? undefined : { attributes: 'data-a', head: '<style></style>' }) });
+    const visit = (path: string, template: string) =>
+      handle({ event: requestEvent({ url: `https://app.example${path}` }), resolve: async (event, opts) => send(template)(event, (html) => opts?.transformPageChunk?.({ html, done: true }) as string) });
+    await visit('/', page);
+    assert.deepEqual(logged, [], 'all five are there');
+    const partial = '<html lang="%kit.lang%" data-timezone="%kit.timezone%"><head>%kit.robots%</head><body title="x"></body></html>';
+    await visit('/plain', partial);
+    assert.deepEqual(logged, [], 'nothing to put there');
+    for (const path of ['/a', '/b', '/plain']) await visit(path, partial);
+    assert.deepEqual(logged, ['[page] app.html lacks %kit.attributes% on <html>, %kit.head% in <head>: pages are sent without it. Add it to src/app.html.']);
+    for (const path of ['/a', '/b']) await visit(path, partial.replace('%kit.robots%', ''));
+    assert.match(logged.slice(1).join('\n'), /^\[page\] app\.html lacks %kit\.robots% in <head>:.*$/);
   } finally {
-    String.prototype.replace = original;
+    console.warn = original;
   }
+});
+
+test('the head of a page is read once and its content not at all, whatever placeholders it has', () => {
+  const original = RegExp.prototype.exec;
+  let read = 0;
+  const top = '<html lang="%kit.lang%" data-timezone="%kit.timezone%" %kit.attributes%><head>%kit.robots%%kit.head%</head><body>';
+  const html = `${top.replace('</head>', () => `<title>${'%kit.head% <!-- = '.repeat(500)}</title></head>`)}${'<p>%kit.lang%</p>'.repeat(1_000)}`;
+  const fill = pageFiller(() => ({ lang: 'en', timezone: 'UTC', robots: '', attributes: '', head: '' }), () => undefined);
+  RegExp.prototype.exec = function (this: RegExp, text: string) {
+    const from = this.lastIndex;
+    const found = original.call(this, text);
+    read += (found ? found.index + found[0].length : text.length) - from;
+    return found;
+  };
+  let filled: string;
+  try {
+    filled = fill(html, true);
+  } finally {
+    RegExp.prototype.exec = original;
+  }
+  assert.include(filled, '<html lang="en" data-timezone="UTC" ><head>');
+  assert.strictEqual(read, html.indexOf('<body>') + '<body>'.length);
 });
 
 test('public routes carry no robots restriction and keep their own caching', async () => {

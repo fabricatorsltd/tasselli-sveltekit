@@ -77,6 +77,13 @@ Page placeholders for `src/app.html`:
   </head>
 ```
 
+Keep all five in `app.html`, where the example has them, also in an app that has no `pageMarkup` yet. The handle fills each one
+once per page and only at its place: `%kit.lang%`, `%kit.timezone%` and `%kit.attributes%` in the opening tag of `<html>` (or of
+`<body>`), `%kit.robots%` and `%kit.head%` in `<head>`, between its elements. `%kit.lang%` and `%kit.timezone%` may also
+stand in the head before `%sveltekit.head%`, for example in a `<meta>`. Anywhere else the text stays as it is: what a person
+wrote is never read as a placeholder. When a page has a value for a placeholder that `app.html` lacks, the server logs one
+`[page]` warning that names it, not one for each request.
+
 ## Options
 
 | Option | Default | Purpose |
