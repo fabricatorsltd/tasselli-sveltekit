@@ -284,6 +284,9 @@ and the end cause (`expiry`, `signOut`, `signIn`, `idle`, `limit`, `upstream`, `
 cookies, client address or user agent. `shutdown` is also the cause of a connection that the end of `SHUTDOWN_TIMEOUT` closed,
 [over HTTPS](runtimes.md#https-without-a-proxy).
 
+An unexpected failure of the gate, the relay or a prepare is one line with the trace id, the class of the error and where
+it was thrown, never its message.
+
 ## Test it
 
 See [Realtime](testing.md#realtime) in the testing guide.
