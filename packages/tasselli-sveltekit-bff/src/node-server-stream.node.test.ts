@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { createServer, type Server } from 'node:http';
+import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import { afterEach, assert, test } from 'vitest';
 import { nodeHubConnector, websocketAccept } from './node-server.ts';
@@ -115,4 +115,36 @@ test('a refused handshake answers its status and no socket', async () => {
   await once(server, 'listening');
   const answer = await nodeHubConnector()({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/hubs/notifications`, headers: {}, timeoutMs: 2_000 });
   assert.deepEqual(answer, { status: 401 });
+});
+
+test('a refused handshake answers the access policy code its body names, and its status whatever the body does', async () => {
+  const denied = '{"code":"Authentication.AccessDenied","traceId":"a"}';
+  const cases: Array<[string, number, (res: ServerResponse) => void, { status: number; code?: string }]> = [
+    ['flat', 403, (res) => res.end(denied), { status: 403, code: 'Authentication.AccessDenied' }],
+    ['envelope', 503, (res) => res.end('{"isSuccess":false,"error":{"code":"Authentication.AccessPolicyUnavailable"}}'), { status: 503, code: 'Authentication.AccessPolicyUnavailable' }],
+    ['split', 403, (res) => (res.write(denied.slice(0, 20)), setTimeout(() => res.end(denied.slice(20)), 30)), { status: 403, code: 'Authentication.AccessDenied' }],
+    ['another code', 403, (res) => res.end('{"code":"Authentication.SessionRestricted"}'), { status: 403 }],
+    ['the code of the other status', 503, (res) => res.end(denied), { status: 503 }],
+    ['a status whose body is not read', 401, (res) => res.end(denied), { status: 401 }],
+    ['no body', 403, (res) => res.end(), { status: 403 }],
+    ['not JSON', 403, (res) => res.end('<html>'), { status: 403 }],
+    ['too large', 403, (res) => res.end(`${denied}${' '.repeat(5_000)}`), { status: 403 }],
+    ['cut off', 403, (res) => (res.write(denied), setTimeout(() => res.destroy(), 30)), { status: 403 }],
+    // Past the handshake's own limit too: the status had arrived.
+    ['stalled', 403, (res) => res.write(denied), { status: 403 }],
+  ];
+  await Promise.all(
+    cases.map(async ([label, status, write, expected]) => {
+      const server = createServer((_req, res) => {
+        res.writeHead(status, { 'content-type': 'application/json' });
+        res.flushHeaders();
+        write(res);
+      });
+      server.listen(0, '127.0.0.1');
+      servers.push(server);
+      await once(server, 'listening');
+      const answer = await nodeHubConnector()({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/hubs/notifications`, headers: {}, timeoutMs: 1_000 });
+      assert.deepEqual(answer, expected, label);
+    }),
+  );
 });

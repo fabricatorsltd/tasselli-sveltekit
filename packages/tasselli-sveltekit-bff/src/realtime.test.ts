@@ -105,12 +105,13 @@ function bound(context: KitContext<null>) {
 interface Sink {
   admissions: RealtimeAdmission[];
   status: number;
+  code?: string;
   ends: Array<() => RealtimeEndCause>;
   during?: (admission: RealtimeAdmission) => Promise<void>;
 }
 
-function sink(status = 101): Sink {
-  return { admissions: [], status, ends: [] };
+function sink(status = 101, code?: string): Sink {
+  return { admissions: [], status, code, ends: [] };
 }
 
 function upgrade(id: string | undefined, init: { sink?: Sink; headers?: Record<string, string>; url?: string; method?: string; clientAddress?: string } = {}): TestRequestEvent {
@@ -125,7 +126,7 @@ function upgrade(id: string | undefined, init: { sink?: Sink; headers?: Record<s
               target.admissions.push(admission);
               await target.during?.(admission);
               if (target.status === 101) admission.opened((cause) => target.ends.push(() => cause) && admission.ended(cause));
-              return { status: target.status };
+              return { status: target.status, ...(target.code === undefined ? {} : { code: target.code }) };
             },
           },
         },
@@ -299,6 +300,23 @@ test('upstream answers other than 101 map to Kit codes and carry nothing of the 
     assert.isNull(response.headers.get('location'));
     assert.isNull(response.headers.get('set-cookie'));
     assert.match(response.headers.get('x-trace-id') ?? '', /^[0-9a-f]{32}$/);
+  }
+});
+
+test('a handshake the access policy refuses keeps its code and status; no other backend code passes', async () => {
+  const { bff, realtime } = setup();
+  const id = await browser(bff);
+  for (const [status, sent, code, mapped, source] of [
+    [403, 'Authentication.AccessDenied', 'Authentication.AccessDenied', 403, 'backend'],
+    [503, 'Authentication.AccessPolicyUnavailable', 'Authentication.AccessPolicyUnavailable', 503, 'backend'],
+    [403, 'Authentication.SessionRestricted', 'Bff.Forbidden', 403, 'bff'],
+    [403, 'Authentication.AccessPolicyUnavailable', 'Bff.Forbidden', 403, 'bff'],
+    [503, 'Backend.Internal', 'Bff.InvalidBackendResponse', 502, 'bff'],
+  ] as const) {
+    const response = await realtime.handle({ event: upgrade(id, { sink: sink(status, sent) }), resolve: resolved });
+    const body = (await response.json()) as { code: string; source: string };
+    assert.deepEqual([response.status, body.code, body.source], [mapped, code, source], `${status} ${sent}`);
+    assert.isNull(response.headers.get('set-cookie'));
   }
 });
 
@@ -505,6 +523,64 @@ test('a verified prepare reads the state once for a live session, and ends a ses
   assert.deepEqual(fake.calls.map((request) => new URL(request.url).pathname), ['/auth/identity/state'], 'one state read, no refresh');
   const seen = await answer(await realtime.prepare(prepareEvent(id, csrf, { verify: true }) as never));
   assert.deepEqual([seen.status, seen.code], [401, 'Bff.SessionExpired'], 'the access cookie had time left; the state read proved the session gone');
+});
+
+test('a verified prepare the access policy refuses answers its code, refreshes nothing and leaves the session working', async () => {
+  for (const [code, status] of [['Authentication.AccessDenied', 403], ['Authentication.AccessPolicyUnavailable', 503]] as const) {
+    const { bff, realtime, fake } = setup({ 'GET /auth/identity/state': [tasselliSessionErrorResponse(code, { status }), tasselliSuccessResponse(tasselliAuthenticationState())] });
+    const id = await browser(bff);
+    const csrf = await tokenOf(bff, id);
+    const refused = await answer(await realtime.prepare(prepareEvent(id, csrf, { verify: true }) as never));
+    assert.deepEqual([refused.status, refused.code], [status, code]);
+    assert.strictEqual((await realtime.prepare(prepareEvent(id, csrf, { verify: true }) as never)).status, 200);
+    assert.deepEqual(fake.calls.map((request) => new URL(request.url).pathname), ['/auth/identity/state', '/auth/identity/state']);
+  }
+});
+
+test('once the access policy refused the place, prepare answers its code instead of renewing the session, until the person renews it', async () => {
+  const refused = () => tasselliSessionErrorResponse('Authentication.AccessDenied', { status: 403 });
+  const grant = () => tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies() });
+  const age = (bff: Bff<null>, id: string, leftMs: number) =>
+    bff.layer.withContext(requestEvent({ method: 'POST', cookies: { '__Host-app-context': id } }), async (context) => {
+      context.cookies[`${prefix}access`]!.expiresAt = Date.now() + leftMs;
+    });
+  for (const by of ['prepare', 'gate'] as const) {
+    const { bff, realtime, fake } = setup({ 'GET /auth/identity/state': [...(by === 'prepare' ? [refused()] : []), tasselliSessionErrorResponse('Authentication.InvalidSession', { status: 401 }), tasselliSuccessResponse(tasselliAuthenticationState())], 'POST /auth/session/browser/refresh': [grant()] });
+    const id = await browser(bff);
+    const csrf = await tokenOf(bff, id);
+    if (by === 'prepare') assert.strictEqual((await realtime.prepare(prepareEvent(id, csrf, { verify: true }) as never)).status, 403);
+    else {
+      const event = upgrade(id, { sink: sink(403, 'Authentication.AccessDenied') });
+      assert.strictEqual((await realtime.handle({ event, resolve: resolved })).status, 403);
+      assert.deepEqual(event.cookieWrites, []);
+    }
+    const before = fake.calls.length;
+    for (const leftMs of [20_000, -1_000]) {
+      await age(bff, id, leftMs);
+      for (const body of [undefined, { verify: true }]) {
+        const seen = await answer(await realtime.prepare(prepareEvent(id, csrf, body) as never));
+        assert.deepEqual([seen.status, seen.code], [403, 'Authentication.AccessDenied'], `${by} ${leftMs}`);
+      }
+    }
+    assert.strictEqual(fake.calls.length, before, 'nothing sent');
+    const page = requestEvent({ url: 'https://app.example/page', cookies: { '__Host-app-context': id } });
+    await bff.layer.withContext(page, (context) => bff.session.currentAuth(page, context));
+    assert.strictEqual((await realtime.prepare(prepareEvent(id, csrf) as never)).status, 200, by);
+  }
+});
+
+test("a verified prepare with verify: 'refresh' holds back after a refused handshake, and a handshake that passes lets it renew again", async () => {
+  const { bff, realtime, fake } = setup({ 'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies() })] }, { verify: 'refresh' });
+  const id = await browser(bff);
+  const csrf = await tokenOf(bff, id);
+  const connect = async (target: Sink) => (await realtime.handle({ event: upgrade(id, { sink: target }), resolve: resolved })).status;
+  assert.strictEqual(await connect(sink(403, 'Authentication.AccessDenied')), 403);
+  assert.strictEqual((await answer(await realtime.prepare(prepareEvent(id, csrf, { verify: true }) as never))).code, 'Authentication.AccessDenied');
+  assert.strictEqual((await realtime.prepare(prepareEvent(id, csrf) as never)).status, 200, 'nothing to renew: the handshake asks the host');
+  assert.strictEqual(fake.calls.length, 0);
+  assert.strictEqual(await connect(sink()), 204);
+  assert.strictEqual((await realtime.prepare(prepareEvent(id, csrf, { verify: true }) as never)).status, 200);
+  assert.strictEqual(fake.calls.length, 1);
 });
 
 test("prepare with verify: 'refresh' ends a revoked session on a backend without the state route", async () => {

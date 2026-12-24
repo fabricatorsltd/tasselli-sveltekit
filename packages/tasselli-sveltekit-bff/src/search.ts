@@ -1,6 +1,7 @@
 import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
 import type { KitContext } from './context.ts';
 import type { Bff } from './index.ts';
+import { background } from './internal/access-refusal.ts';
 import { AppError } from './internal/app-error.ts';
 import { bffInternals } from './internal/bff-internals.ts';
 import { readJsonBody } from './internal/json-body.ts';
@@ -357,7 +358,7 @@ export function createSearch<Product, State = unknown>(bff: Bff<Product, State>,
     events: route(['POST'], 'events', async (event, context) => {
       const body = members(await readJsonBody(event.request, batchLimit), ['events']);
       const events = keyList(body.events, maximumBatch);
-      await session.authenticatedUpstream(event, context, `${usageUpstream}/events`, { method: 'POST', body: { events } });
+      await session.authenticatedUpstream(event, context, `${usageUpstream}/events`, { method: 'POST', body: { events }, ...background });
       return done();
     }, usageOn),
     frequent: usageRead('frequent', 'frequent'),
@@ -373,7 +374,7 @@ export function createSearch<Product, State = unknown>(bff: Bff<Product, State>,
       return done();
     }, usageOn),
     settings: route(['GET', 'POST'], 'settings', async (event, context, method) => {
-      if (method === 'GET') return reply((await session.call(event, context, `${usageUpstream}/settings`, { parse: settingsAnswer })).data);
+      if (method === 'GET') return reply((await session.call(event, context, `${usageUpstream}/settings`, { parse: settingsAnswer, ...background })).data);
       const body = members(await readJsonBody(event.request, settingsLimit), ['enabled']);
       if (typeof body.enabled !== 'boolean') badInput();
       await session.authenticatedUpstream(event, context, `${usageUpstream}/settings`, { method: 'POST', body: { enabled: body.enabled } });

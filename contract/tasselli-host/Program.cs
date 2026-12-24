@@ -119,7 +119,9 @@ services.AddInteractiveSessions(options =>
 {
     options.Authority = ContractDefaults.Authority;
     options.ApplicationId = ContractDefaults.ApplicationId;
-    options.AccessLifetime = TimeSpan.FromMinutes(1);
+    // With one minute the notification stream and prepare renew at every admission (below 90 seconds), which the access
+    // policy refuses from outside the zone: the run of that policy keeps Tasselli's own five.
+    options.AccessLifetime = TimeSpan.FromMinutes(Environment.GetEnvironmentVariable("CONTRACT_EVERY_REQUEST") == "1" ? 5 : 1);
     // The suite signs the same person in from many browsers; the default cap would refuse the later ones.
     options.MaximumSessions = 100;
 });

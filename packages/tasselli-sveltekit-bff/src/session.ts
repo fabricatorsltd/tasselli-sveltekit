@@ -1,6 +1,7 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import { identityContextFields, type BackendCookie, type ContextLayer, type IdentityEvent, type IdentityEventInfo, type KitContext } from './context.ts';
 import { tasselliSession, type CsrfStrategy } from './csrf.ts';
+import { accessRefusalError, background, holdRenewal, isPlaceRefusal, notePlace, withoutRenewal, type BackgroundCall } from './internal/access-refusal.ts';
 import { AppError } from './internal/app-error.ts';
 import { contextLocks } from './internal/context-lock.ts';
 import { identityListeners, type IdentityListener } from './internal/identity-listeners.ts';
@@ -821,7 +822,11 @@ export interface Session<Product, State = unknown> {
    * is sent.
    */
   readState(event: RequestEvent, context: KitContext<Product>, options?: StateReadOptions): Promise<SessionState<State>>;
-  /** The signed-in person, or 401 `Bff.SignInRequired` / `Bff.SessionExpired`, 429, or 503 `Bff.BackendUnavailable`. */
+  /**
+   * The signed-in person, or 401 `Bff.SignInRequired` / `Bff.SessionExpired`, 429, the access policy's refusal of this request
+   * (403 `Authentication.AccessDenied`, 503 `Authentication.AccessPolicyUnavailable`; the session is kept), or 503
+   * `Bff.BackendUnavailable`.
+   */
   currentAuth(event: RequestEvent, context: KitContext<Product>): Promise<AuthenticationState<State>>;
   signOut(event: RequestEvent, context: KitContext<Product>): Promise<void>;
   /**
@@ -938,6 +943,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
 
   const clearIdentity = (context: KitContext<Product>) => {
     for (const field of identityContextFields) delete context[field];
+    notePlace(context, false);
   };
 
   const listeners = new Set<IdentityListener>();
@@ -985,7 +991,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     [paths.revokeAll, 'sign_out'],
   ]);
 
-  async function upstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: SessionRequestOptions & ElevationRetry & ElevationReplayGuard & ElevationRecovery & ObservedOperation = {}, retried = false): Promise<UpstreamResult<T>> {
+  async function upstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: SessionRequestOptions & ElevationRetry & ElevationReplayGuard & ElevationRecovery & ObservedOperation & BackgroundCall = {}, retried = false): Promise<UpstreamResult<T>> {
     // A staged checkpoint is stored before anything reaches the backend.
     await lock?.flush(event, context as KitContext<unknown>);
     const write = (request.method ?? 'GET') !== 'GET';
@@ -1034,6 +1040,9 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       return await transport.upstream<T>(event, path, prepared);
     } catch (error) {
       if (write && issuesCredentials) wrote(event);
+      // Only the calls that are refused for the place alone: a host before 0.39 answers the same code to a step-up or a tenant
+      // entry, and any host to the state of a tenant the person is not in, and they go on serving and refreshing the session.
+      if ((request[withoutRenewal] || (path === paths.state && !request.query)) && error instanceof AppError && error.source === 'backend' && isPlaceRefusal(error.status, error.code)) notePlace(context, true);
       // A tenant that does not accept the remembered factor asks for a second factor at its entry: the next primary login
       // does not present it, or it would be admitted the same way again. A refused refresh or session login is a host
       // decision that a login with a good grant meets, and a grant that no longer holds the host ignores by itself.
@@ -1089,6 +1098,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       // The session already renewed: a missing token is only dropped, so the next call binds again.
       csrf.adopt(context, result.data, { required: false });
       delete context.refreshRetry;
+      notePlace(context, false);
       return result;
     });
   }
@@ -1117,8 +1127,10 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     return grant;
   }
 
-  async function authenticatedUpstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: SessionRequestOptions & ElevationRetry & ElevationReplayGuard & ElevationRecovery = {}): Promise<UpstreamResult<T>> {
+  async function authenticatedUpstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: SessionRequestOptions & ElevationRetry & ElevationReplayGuard & ElevationRecovery & BackgroundCall = {}): Promise<UpstreamResult<T>> {
     const { [retryLapsedElevation]: retryLapse, ...send } = request;
+    const unattended = send[withoutRenewal];
+    if (unattended) holdRenewal(context, strategy.inspect(event, context), 30_000);
     await ensureBinding(event, context);
     let renewed = false;
     const facts = strategy.inspect(event, context);
@@ -1127,9 +1139,12 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       renewed = (await renew(event, context)) !== undefined;
     }
     try {
-      return await upstream<T>(event, context, path, send);
+      const result = await upstream<T>(event, context, path, send);
+      if (unattended) notePlace(context, false);
+      return result;
     } catch (error) {
       if (renewed || send[singleElevationWrite] || !sessionLapsed(error) || !strategy.inspect(event, context).refreshable) throw error;
+      if (unattended) holdRenewal(context);
       const subject = context.subject;
       const binding = retryLapse && strategy.binding?.(event, context);
       const accessBefore = retryLapse && accessCookie ? context.cookies[accessCookie]?.value : undefined;
@@ -1161,13 +1176,18 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     }
   }
 
-  async function call<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: { query?: string; ifNoneMatch?: string; parse?: (data: unknown) => T } = {}): Promise<UpstreamResult<T>> {
+  async function call<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: { query?: string; ifNoneMatch?: string; parse?: (data: unknown) => T } & BackgroundCall = {}): Promise<UpstreamResult<T>> {
+    const unattended = request[withoutRenewal];
+    if (unattended) holdRenewal(context, strategy.inspect(event, context));
     await ensureBinding(event, context);
-    const read = { query: request.query, ...(request.ifNoneMatch === undefined ? {} : { ifNoneMatch: request.ifNoneMatch }), ...(request.parse ? { parse: request.parse } : {}) };
+    const read = { query: request.query, ...(request.ifNoneMatch === undefined ? {} : { ifNoneMatch: request.ifNoneMatch }), ...(request.parse ? { parse: request.parse } : {}), ...(unattended ? background : {}) };
     try {
-      return await upstream<T>(event, context, path, read);
+      const result = await upstream<T>(event, context, path, read);
+      if (unattended) notePlace(context, false);
+      return result;
     } catch (error) {
       if (!sessionLapsed(error) || !strategy.inspect(event, context).refreshable || context.pending?.kind === 'second-factor' || context.loginRetry) throw error;
+      if (unattended) holdRenewal(context);
       await renew(event, context);
       return upstream<T>(event, context, path, read);
     }
@@ -1319,6 +1339,8 @@ export function createSession<Product = null, State = unknown>(options: SessionO
 
   function checkedState(event: RequestEvent, context: KitContext<Product>, value: unknown): SessionState<State> {
     const parsed = parseState(value);
+    // The host answers the state to a session it lets through.
+    notePlace(context, false);
     let product: State | null = null;
     if (parsed.product !== null) {
       if (!options.stateProduct) product = parsed.product as State;
@@ -1445,7 +1467,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
         const wait = state.error.retryAt === undefined ? undefined : Math.min(300, Math.max(1, Math.ceil((state.error.retryAt - Date.now()) / 1000)));
         throw new AppError(state.error.code, 429, { source: 'backend', retryAfterSeconds: wait, retryAt: state.error.retryAt });
       }
-      throw new AppError('Bff.BackendUnavailable', 503);
+      throw accessRefusalError(state.error.status, state.error.code) ?? new AppError('Bff.BackendUnavailable', 503);
     }
     throw new AppError(state.status === 'anonymous' && state.sessionError ? 'Bff.SessionExpired' : 'Bff.SignInRequired', 401);
   }

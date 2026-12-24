@@ -22,7 +22,7 @@ const config = defineBffConfig(
 const prefix = '__Host-tasselli-';
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function setup(answer: 'socket' | 'protocol' | 'redirect' | number = 'socket') {
+function setup(answer: 'socket' | 'protocol' | 'redirect' | number | (() => Response) = 'socket') {
   const upstreamRequests: Request[] = [];
   const server: Socket[] = [];
   const binding = {
@@ -31,6 +31,7 @@ function setup(answer: 'socket' | 'protocol' | 'redirect' | number = 'socket') {
       if (new URL(request.url).pathname === '/auth/session/browser/logout') return tasselliSessionResponse(null);
       upstreamRequests.push(request);
       if (answer === 'redirect') return new Response(null, { status: 302, headers: { location: 'https://elsewhere.example/hubs/notices' } });
+      if (typeof answer === 'function') return answer();
       if (typeof answer === 'number') return new Response('Kestrel detail', { status: answer, headers: { server: 'Kestrel', 'set-cookie': 'leak=1', location: 'https://api.example/x' } });
       const pair = new Pair();
       pair[1].accept();
@@ -128,6 +129,37 @@ test('a refused upstream handshake on Workers answers the mapped code and nothin
   assert.strictEqual((JSON.parse(text) as { code: string }).code, 'Bff.Forbidden');
   assert.notInclude(text, 'Kestrel');
   for (const name of ['server', 'set-cookie', 'location']) assert.isNull(response.headers.get(name), name);
+});
+
+test('an upstream handshake the access policy refuses keeps its code on Workers, and a body that does not end is given up', async () => {
+  const endless = () => new Response(new ReadableStream({ start: (controller) => controller.enqueue(new TextEncoder().encode('{"code":"Authentication.AccessDenied"')) }), { status: 403 });
+  for (const [answer, status, code] of [
+    [() => tasselliSessionResponse({ code: 'Authentication.AccessDenied', traceId: 'a'.repeat(32) }, { status: 403 }), 403, 'Authentication.AccessDenied'],
+    [() => tasselliSessionResponse({ code: 'Authentication.AccessPolicyUnavailable' }, { status: 503 }), 503, 'Authentication.AccessPolicyUnavailable'],
+    [() => tasselliSessionResponse({ code: 'Authentication.SessionRestricted' }, { status: 403 }), 403, 'Bff.Forbidden'],
+    [endless, 403, 'Bff.Forbidden'],
+  ] as const) {
+    const { bff, realtime } = setup(answer);
+    const id = await signedInBrowser(bff);
+    const response = await realtime.handle({ event: upgrade(id), resolve: () => Promise.resolve(new Response('resolved')) });
+    assert.deepEqual([response.status, ((await response.json()) as { code: string }).code], [status, code]);
+  }
+});
+
+test('a refused handshake marks the place on Workers, and one that passes clears it', async () => {
+  let refused = true;
+  const { bff, realtime } = setup(() => {
+    if (refused) return tasselliSessionResponse({ code: 'Authentication.AccessDenied', traceId: 'a'.repeat(32) }, { status: 403 });
+    const pair = new Pair();
+    pair[1].accept();
+    return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit);
+  });
+  const id = await signedInBrowser(bff);
+  const connect = async () => (await realtime.handle({ event: upgrade(id), resolve: () => Promise.resolve(new Response('resolved')) })).status;
+  const marked = () => bff.layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => 'accessRefused' in context);
+  assert.deepEqual([await connect(), await marked()], [403, true]);
+  refused = false;
+  assert.deepEqual([await connect(), await marked()], [101, false]);
 });
 
 test('a hub 101 that names a subprotocol nobody asked for is refused', async () => {

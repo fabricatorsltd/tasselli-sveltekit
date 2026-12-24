@@ -5,6 +5,7 @@ import { csrfContextFields } from './csrf.ts';
 import { elevationContextFields } from './elevation.ts';
 import { ceremonyContextFields } from './ceremonies.ts';
 import { tasselliSession } from './csrf.ts';
+import { background } from './internal/access-refusal.ts';
 import { AppError } from './internal/app-error.ts';
 import { flowAccess } from './internal/flow-context.ts';
 import { identityListeners } from './internal/identity-listeners.ts';
@@ -929,6 +930,63 @@ test('a state read the access policy refuses is unavailable with its code, and t
     });
     assert.deepEqual(unauthorized, [], code);
     assert.deepEqual(calls(), ['GET /auth/identity/state', 'GET /auth/identity/state'], code);
+  }
+});
+
+test('currentAuth and the session revoke answer an access refusal as it is; any other unavailable state stays 503 Bff.BackendUnavailable', async () => {
+  const other = '22222222-2222-4222-8222-222222222222';
+  for (const { code, status, answer } of requestRefusals) {
+    const { session, run, calls, unauthorized } = setup({ 'GET /auth/identity/state': [answer(), answer(), stateAnswer()] });
+    await run(async (context, event) => {
+      signedInJar(context);
+      const held = structuredClone(context.cookies);
+      const refused = await rejected(session.currentAuth(event, context));
+      assert.deepEqual([refused.code, refused.status, refused.source], [code, status, 'backend']);
+      const revoke = await rejected(session.revokeSession!(later(event), context, other));
+      assert.deepEqual([revoke.code, revoke.status], [code, status]);
+      assert.deepEqual(context.cookies, held, code);
+      assert.strictEqual((await session.currentAuth(later(event), context)).userId, tasselliTestUserId, 'the same session, from an allowed place');
+    });
+    assert.deepEqual(unauthorized, [], code);
+    assert.notInclude(calls(), 'POST /auth/session/browser/refresh', code);
+  }
+  // Another refusal, and one of the two codes with the other's status.
+  for (const [code, status] of [['Authentication.SessionRestricted', 403], ['Authentication.AccessPolicyUnavailable', 403], ['Authentication.AccessDenied', 503]] as const) {
+    const { session, run } = setup({ 'GET /auth/identity/state': [tasselliSessionErrorResponse(code, { status })] });
+    await run(async (context, event) => {
+      signedInJar(context);
+      const failed = await rejected(session.currentAuth(event, context));
+      assert.deepEqual([failed.code, failed.status, failed.source], ['Bff.BackendUnavailable', 503, 'bff'], `${status} ${code}`);
+    });
+  }
+});
+
+test('only the state read and the calls a page makes on its own mark a refused place; any other call says nothing of it', async () => {
+  // A host before 0.39 answers the code to a step-up or a tenant entry, and any host to the state of a tenant the person is
+  // not in: it refreshes the session from there as before.
+  const tenant = '33333333-3333-4333-8333-333333333333';
+  const denied = () => tasselliErrorResponse('Authentication.AccessDenied', { status: 403 });
+  const routes = (by: string) => ({
+    'GET /auth/identity/state': [denied()],
+    [`GET /auth/identity/state?tenantId=${tenant}`]: [denied()],
+    'POST /orders': [...(by === 'tenant' ? [] : [denied()]), tasselliSuccessResponse({})],
+    'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies({ client: null }) })],
+  });
+  for (const [by, marked] of [['person', false], ['page', true], ['state', true], ['tenant', false]] as const) {
+    const { session, run, calls } = setup(routes(by));
+    await run(async (context, event) => {
+      signedInJar(context);
+      const send = (extra: object = {}) => session.authenticatedUpstream(event, context, '/orders', { method: 'POST', body: {}, ...extra });
+      if (by === 'state') await session.readState(event, context);
+      else if (by === 'tenant') await session.readState(event, context, { tenantId: tenant });
+      else assert.strictEqual((await rejected(send(by === 'page' ? background : {}))).code, 'Authentication.AccessDenied');
+      assert.strictEqual('accessRefused' in context, marked, by);
+      context.cookies[`${prefix}access`]!.expiresAt = Date.now() + 20_000;
+      const before = calls().length;
+      if (marked) assert.strictEqual((await rejected(send(background))).status, 403);
+      else await send(background);
+      assert.strictEqual(calls().slice(before).includes('POST /auth/session/browser/refresh'), !marked, by);
+    });
   }
 });
 

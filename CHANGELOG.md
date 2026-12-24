@@ -9,6 +9,11 @@ The QR approval with the device key of Tasselli 0.39 (RFC 0011): a person confir
 change or a product action in the app that holds their device key. Against a host that does not register it, the same
 requests are sent and the screens are unchanged.
 
+The Kit also follows a Tasselli 0.39 host that checks its access policy on every request (`EvaluateEveryRequest`): from a
+refused place the person sees why, the refusal does not end the session, and streams, connections and helpers wait and come
+back. A refresh from there still ends it, by the host's default rule, so after a refusal nothing a page sends on its own
+refreshes the session; a request of the person does. See [a refused place](docs/content/session.md#a-refused-place).
+
 **Migration:** update the Kit, the BFF first and then the screens, before the host lists `deviceKeyApproval` in a person's
 methods. An older Kit leaves the method out, so a person whose only factor is the app cannot finish a sign-in in the
 browser. Mount the four new operations (`/login/second-factor/device-key-approval`, `/step-up/device-key-approval` and
@@ -67,6 +72,16 @@ code.
 - `fabricators.tasselli` adds `deviceKeyApproval`, `>=0.39.0 <0.40.0`. Every other range (BFF and presentation) now ends
   before 0.40.0, with 0.39.x the verified line; the lower bounds stay. CI runs the contract test against 0.39.1 too, with the
   approval and the access policy on every request (`EvaluateEveryRequest`) each in a run of its own.
+- `currentAuth`, and `revokeSession` with it, throws the access policy's refusal as it is, 403 `Authentication.AccessDenied`
+  or 503 `Authentication.AccessPolicyUnavailable` with `source: 'backend'`. It was 503 `Bff.BackendUnavailable`: a page that
+  matched that code for a refused place matches these too.
+- The notification and presence streams answer the same refusal with a `retry` of 30 to 60 seconds; a 403 was `denied`, which
+  closed the stream. The realtime gate answers it with its code instead of `Bff.Forbidden` or
+  `Bff.InvalidBackendResponse`. Every other refusal is answered as before, and no other backend code reaches the browser.
+- Once a state read, a hub handshake or one of these got a 403 `Authentication.AccessDenied`, a presence beat, leave or read,
+  a usage batch or setting, an inbox read, a realtime prepare and a stream that would have to refresh the session answer that
+  403 without calling the host.
+- `HubConnectResult`, `RealtimeConnectResult` and `UpstreamSocketResult` gain the optional `code`, set for that refusal alone.
 - Fixed: a body over adapter-node's `BODY_SIZE_LIMIT` answers 413 `Bff.InputTooLarge`, with no log line; it was 500 `Bff.Unexpected`.
 
 ### @tasselli/sveltekit-presentation

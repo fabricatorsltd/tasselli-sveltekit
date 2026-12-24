@@ -6,6 +6,9 @@ import { afterEach, assert, test } from 'vitest';
 import { createBff } from '@tasselli/sveltekit-bff';
 import { ceremonyTable } from '@tasselli/sveltekit-bff/ceremonies';
 import { defineBffConfig } from '@tasselli/sveltekit-bff/config';
+import { nodeHubConnector, openUpstreamSocket } from '@tasselli/sveltekit-bff/node-server';
+import { createNotifications, notificationRoutes } from '@tasselli/sveltekit-bff/notifications';
+import { createRealtime, realtimeSinkKey, realtimeSinkVersion, type RealtimeAdmission } from '@tasselli/sveltekit-bff/realtime';
 import { memoryContextStore, requestEvent } from '@tasselli/sveltekit-bff/testing';
 
 function setting(name: string): string {
@@ -57,7 +60,18 @@ function browser() {
       },
     }),
     ceremonies: ceremonyTable(),
+    routes: notificationRoutes(),
   });
+  // The gate and the stream name the configured origin; the host listens on the loopback address behind it.
+  const upstreamHeaders = (headers: Readonly<Record<string, string>>) => (network.unreadable ? { ...headers, 'X-Original-For': inside } : headers);
+  const connect = nodeHubConnector();
+  const notifications = createNotifications(bff, {
+    scope: () => 'contract:inbox',
+    stream: { enabled: true, connect: (request) => connect({ ...request, headers: upstreamHeaders(request.headers), url: backend + new URL(request.url).pathname }) },
+  });
+  const realtime = createRealtime(bff, { hubs: [{ name: 'notices', path: '/hubs/notices' }] });
+  // A prepare that finds the access credential about to lapse, whatever is left of it.
+  const lapsing = createRealtime(bff, { hubs: [{ name: 'notices', path: '/hubs/notices' }], minAccessMs: 3_600_000 });
   let id: string | undefined;
   let csrf: string | undefined;
   async function send(handler: (event: any) => Response | Promise<Response>, init: { url?: string; method?: string; headers?: Record<string, string>; body?: string } = {}) {
@@ -83,7 +97,42 @@ function browser() {
     return answer;
   }
   const read = (path: string) => send(bff.operation(path), { url: `${publicOrigin}/api${path}` });
-  return { network, state, op, read, exchanges };
+  // The first line of the notification stream; an open stream is closed after it.
+  async function stream(): Promise<string> {
+    const response = await notifications.stream(requestEvent({ url: `${publicOrigin}/api/notifications/stream`, clientAddress: network.from, cookies: { [contextCookie]: id! } }) as never);
+    const reader = response.body!.getReader();
+    const first = await reader.read();
+    await reader.cancel();
+    return new TextDecoder().decode(first.value);
+  }
+  // One upgrade through the gate, as the Node server wrapper runs it; an admitted socket is closed at once.
+  async function hub() {
+    const sink = {
+      version: realtimeSinkVersion,
+      kind: 'upgrade' as const,
+      async connect(admission: RealtimeAdmission) {
+        const answer = await openUpstreamSocket({ url: backend + new URL(admission.url).pathname, headers: upstreamHeaders(admission.headers), timeoutMs: admission.handshakeTimeoutMs });
+        if (!('socket' in answer)) return answer;
+        answer.socket.destroy();
+        return { status: answer.status };
+      },
+    };
+    const response = await realtime.handle({
+      event: requestEvent({
+        url: `${publicOrigin}/realtime/notices`,
+        headers: { upgrade: 'websocket', 'sec-websocket-key': randomBytes(16).toString('base64'), 'sec-websocket-version': '13', origin: publicOrigin },
+        clientAddress: network.from,
+        cookies: { [contextCookie]: id! },
+        platform: { req: { [realtimeSinkKey]: sink } } as never,
+      }),
+      resolve: async () => new Response('resolved'),
+    });
+    const text = await response.text();
+    return { status: response.status, body: text === '' ? undefined : JSON.parse(text) };
+  }
+  // The prepare request of the browser's realtime helper after a connection that dropped.
+  const prepare = (from = realtime) => send(from.prepare, { method: 'POST', url: `${publicOrigin}/api/realtime/prepare`, headers: { origin: publicOrigin, 'content-type': 'application/json', 'x-app-csrf': csrf! }, body: '{"verify":true}' });
+  return { network, state, op, read, stream, hub, prepare, prepareLapsing: () => prepare(lapsing), exchanges };
 }
 
 test('a request the host refuses reaches the page with its code, and the same session works again', async () => {
@@ -108,6 +157,45 @@ test('a request the host refuses reaches the page with its code, and the same se
     assert.deepEqual([back.body.status, back.body.identity?.session.id], ['authenticated', session]);
     assert.strictEqual((await b.read('/factors')).status, 200);
   }
+});
+
+test.runIf(process.env.CONTRACT_NOTIFICATIONS === '1')('a hub handshake the host refuses answers a retry on the stream and the code at the gate and at prepare; the same session connects again', async () => {
+  for (const [change, code, status] of [
+    [{ from: outside }, 'Authentication.AccessDenied', 403],
+    [{ unreadable: true }, 'Authentication.AccessPolicyUnavailable', 503],
+  ] as const) {
+    const b = browser();
+    await b.op('/login/password', { login, password });
+    assert.strictEqual((await b.hub()).status, 204);
+    const before = b.exchanges.length;
+
+    Object.assign(b.network, change);
+    assert.match(await b.stream(), /^retry: [3-6]\d{4}\n\n$/, code);
+    for (const answer of [await b.hub(), await b.prepare()]) assert.deepEqual([answer.status, answer.body.code, answer.body.source], [status, code, 'backend']);
+    assert.isFalse(b.exchanges.slice(before).some((line) => line.includes('/refresh')));
+
+    Object.assign(b.network, { from: inside, unreadable: false });
+    assert.match(await b.stream(), /^retry: (?:[3-9]\d{3}|10000)\n\n$/, 'watching');
+    assert.strictEqual((await b.hub()).status, 204);
+    assert.strictEqual((await b.prepare()).status, 200);
+  }
+});
+
+test('after a refusal a prepare that would refresh the session answers it without a call, until a request of the person passes', async () => {
+  const b = browser();
+  const session = (await b.op('/login/password', { login, password })).body.state.identity.session.id;
+  b.network.from = outside;
+  assert.strictEqual((await b.state()).body.error.code, 'Authentication.AccessDenied');
+  const before = b.exchanges.length;
+  const refused = await b.prepareLapsing();
+  assert.deepEqual([refused.status, refused.body.code, refused.body.source], [403, 'Authentication.AccessDenied', 'backend']);
+  assert.strictEqual(b.exchanges.length, before, 'a refresh from outside would have ended the session');
+
+  b.network.from = inside;
+  assert.strictEqual((await b.prepareLapsing()).status, 403, 'the helper alone does not try');
+  assert.strictEqual((await b.state()).body.identity?.session.id, session);
+  assert.strictEqual((await b.prepareLapsing()).status, 200);
+  assert.include(b.exchanges.slice(before).join('\n'), 'POST /auth/session/browser/refresh 200');
 });
 
 test('a person the host refuses can still sign out', async () => {

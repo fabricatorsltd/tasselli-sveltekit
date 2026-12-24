@@ -5,7 +5,7 @@ import { createBff, type Bff } from './index.ts';
 import { hubClient, workersHubSocket, type HubSocket } from './internal/hub-protocol.ts';
 import { createRealtimeLimiter } from './internal/realtime-relay.ts';
 import { createNotifications, notificationRoutes, type NotificationHubConnector, type NotificationStreamOptions } from './notifications.ts';
-import { fakeSend, memoryContextStore, requestEvent, tasselliGrantCookies, tasselliSessionGrant, tasselliSessionResponse } from './testing.ts';
+import { fakeSend, memoryContextStore, requestEvent, tasselliAuthenticationState, tasselliGrantCookies, tasselliSessionErrorResponse, tasselliSessionGrant, tasselliSessionResponse, tasselliSuccessResponse } from './testing.ts';
 
 // The notification stream (NT 10.2) with a stand-in hub behind the connector option: the same code runs on Node and
 // in workerd, where only the default (send port) upstream differs.
@@ -63,7 +63,12 @@ function standIn(watch: (scope: string) => Record<string, unknown> | undefined =
 
 type Hub = ReturnType<typeof standIn>;
 
-function setup(answers: Array<Hub | number> = [], stream: Partial<NotificationStreamOptions> = {}, routes: Record<string, Response[]> = {}) {
+interface Refusal {
+  status: number;
+  code: string;
+}
+
+function setup(answers: Array<Hub | number | Refusal> = [], stream: Partial<NotificationStreamOptions> = {}, routes: Record<string, Response[]> = {}) {
   const fake = fakeSend(async (request) => {
     const url = new URL(request.url);
     const next = routes[`${request.method} ${url.pathname}`]?.shift();
@@ -75,7 +80,8 @@ function setup(answers: Array<Hub | number> = [], stream: Partial<NotificationSt
     requests.push(request);
     const next = answers.shift();
     if (next === undefined) throw new Error('no hub answer left');
-    return typeof next === 'number' ? { status: next } : { status: 101, socket: next.socket };
+    if (typeof next === 'number') return { status: next };
+    return 'code' in next ? next : { status: 101, socket: next.socket };
   };
   const bff = createBff<{ scope: string | null }>({
     config,
@@ -222,6 +228,87 @@ test('the handshake and Watch answers map to denied or a retry', async () => {
     if (outcome === 'denied') assert.strictEqual(text, 'event: denied\ndata: {}\n\n', String(typeof answer === 'number' ? answer : 'watch'));
     else assert.match(text, /^retry: \d+\n\n$/, String(typeof answer === 'number' ? answer : 'watch'));
     if (typeof answer !== 'number') assert.ok(answer.closed(), 'a refused watch closes the hub socket');
+  }
+});
+
+test('a handshake the access policy refuses answers a retry in 30 to 60 seconds; a code it does not know changes nothing', async () => {
+  for (const [answer, outcome] of [
+    [{ status: 403, code: 'Authentication.AccessDenied' }, 'wait'],
+    [{ status: 503, code: 'Authentication.AccessPolicyUnavailable' }, 'wait'],
+    [{ status: 403, code: 'Authentication.SessionRestricted' }, 'denied'],
+    [{ status: 403, code: 'Authentication.AccessPolicyUnavailable' }, 'denied'],
+    [{ status: 401, code: 'Authentication.AccessDenied' }, 'denied'],
+    [{ status: 503, code: 'Backend.Internal' }, 'retry'],
+  ] as const) {
+    const { bff, notifications, fake } = setup([answer, standIn()]);
+    const id = await browser(bff);
+    const text = await (await notifications.stream(streamEvent(id))).text();
+    const label = `${answer.status} ${answer.code}`;
+    const wait = Number(/^retry: (\d+)\n\n$/.exec(text)?.[1]);
+    if (outcome === 'denied') assert.strictEqual(text, 'event: denied\ndata: {}\n\n', label);
+    else assert.isTrue(outcome === 'wait' ? wait >= 30_000 && wait <= 60_000 : wait >= 3_000 && wait <= 10_000, `${label}: ${text}`);
+    assert.notInclude(text, answer.code, 'no code reaches the event stream');
+    // The session is as it was: the reconnect watches with it, and brings the short delay back.
+    const again = await read(await notifications.stream(streamEvent(id)), (seen) => seen !== '');
+    assert.isAtMost(Number(/^retry: (\d+)/.exec(again.text)?.[1]), 10_000, label);
+    await again.cancel();
+    assert.strictEqual(fake.calls.length, 0, 'no refresh');
+  }
+});
+
+test('a refused place waits whatever is left of the access credential, and an admission from there never renews the session', async () => {
+  const { bff, notifications, requests, fake } = setup([{ status: 403, code: 'Authentication.AccessDenied' }, standIn()], {}, {
+    'GET /auth/identity/state': [tasselliSessionErrorResponse('Authentication.InvalidSession', { status: 401 }), tasselliSuccessResponse(tasselliAuthenticationState())],
+    'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies({ client: null }) })],
+  });
+  // A scope callback that reads the state, which renews below 30 seconds.
+  const scoped = createNotifications(bff, { scope: async (event, context) => (await bff.session.currentAuth(event, context)).userId, stream: { enabled: true, connect: () => assert.fail('no hub connection') } });
+  const id = await browser(bff, signedIn(120_000));
+  const wait = /^retry: [3-6]\d{4}\n\n$/;
+  assert.match(await (await notifications.stream(streamEvent(id))).text(), wait);
+  // Below the 90 seconds under which an admission renews, and after the credential lapsed.
+  for (const leftMs of [60_000, -1_000]) {
+    await bff.layer.withContext(requestEvent({ method: 'POST', cookies: { '__Host-app-context': id } }), async (context) => {
+      context.cookies[`${prefix}access`]!.expiresAt = Date.now() + leftMs;
+    });
+    for (const inbox of [notifications, scoped]) assert.match(await (await inbox.stream(streamEvent(id))).text(), wait, String(leftMs));
+  }
+  assert.deepEqual([fake.calls.length, requests.length], [0, 1], 'no refresh and no second handshake');
+  // A request of the person renews the session: the stream opens again.
+  const page = requestEvent({ url: 'https://app.example/page', cookies: { '__Host-app-context': id } });
+  await bff.layer.withContext(page, (context) => bff.session.currentAuth(page, context));
+  const again = await read(await notifications.stream(streamEvent(id)), (seen) => seen !== '');
+  assert.isAtMost(Number(/^retry: (\d+)/.exec(again.text)?.[1]), 10_000);
+  await again.cancel();
+  assert.strictEqual(fake.calls.length, 3, 'one refresh, for the state the person read');
+});
+
+test('a handshake that passes from an allowed place lets the streams renew the session again', async () => {
+  const { bff, notifications, fake } = setup([{ status: 403, code: 'Authentication.AccessDenied' }, standIn(), standIn()], {}, { 'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies({ client: null }) })] });
+  const id = await browser(bff);
+  await (await notifications.stream(streamEvent(id))).text();
+  const back = await read(await notifications.stream(streamEvent(id)), (seen) => seen !== '');
+  await back.cancel();
+  await bff.layer.withContext(requestEvent({ method: 'POST', cookies: { '__Host-app-context': id } }), async (context) => {
+    context.cookies[`${prefix}access`]!.expiresAt = Date.now() + 60_000;
+  });
+  const renewed = await read(await notifications.stream(streamEvent(id)), (seen) => seen !== '');
+  assert.isAtMost(Number(/^retry: (\d+)/.exec(renewed.text)?.[1]), 10_000);
+  await renewed.cancel();
+  assert.strictEqual(fake.calls.length, 1);
+});
+
+test('an access refusal inside the scope callback answers a retry, not denied', async () => {
+  const refusal = () => tasselliSessionResponse({ code: 'Authentication.AccessDenied' }, { status: 403 });
+  const { bff } = setup([], {}, { 'GET /auth/identity/state': [refusal(), refusal()] });
+  const scopes: Array<Parameters<typeof createNotifications<{ scope: string | null }>>[1]['scope']> = [
+    async (event, context) => (await bff.session.currentAuth(event, context)).userId,
+    async (event, context) => void (await bff.session.call(event, context, '/auth/identity/state')),
+  ];
+  for (const scope of scopes) {
+    const notifications = createNotifications(bff, { scope, stream: { enabled: true, connect: () => assert.fail('no hub connection') } });
+    const text = await (await notifications.stream(streamEvent(await browser(bff)))).text();
+    assert.match(text, /^retry: [3-6]\d{4}\n\n$/);
   }
 });
 

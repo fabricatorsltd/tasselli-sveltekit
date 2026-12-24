@@ -11,8 +11,11 @@ export interface HubSocket {
   onClose(listener: () => void): void;
 }
 
-/** How the stream reached the hub: a 101 with its socket, or the status (0: no answer). */
-export type HubConnectResult = { status: 101; socket: HubSocket } | { status: number };
+/**
+ * How the stream reached the hub: a 101 with its socket, or the status (0: no answer), with the backend's `code` when a
+ * refused handshake named one. The stream acts on the access policy's codes only.
+ */
+export type HubConnectResult = { status: 101; socket: HubSocket } | { status: number; code?: string };
 
 export interface HubConnectRequest {
   /** The absolute hub URL. */

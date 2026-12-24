@@ -3,7 +3,7 @@ import { defineBffConfig } from './config.ts';
 import type { KitContext } from './context.ts';
 import { createBff, type Bff } from './index.ts';
 import { createNotifications, notificationRoutes, type NotificationsOptions } from './notifications.ts';
-import { fakeSend, memoryContextStore, requestEvent, tasselliErrorResponse, tasselliSuccessResponse, type TestRequestEvent } from './testing.ts';
+import { fakeSend, memoryContextStore, requestEvent, tasselliErrorResponse, tasselliGrantCookies, tasselliSessionErrorResponse, tasselliSessionGrant, tasselliSessionResponse, tasselliSuccessResponse, type TestRequestEvent } from './testing.ts';
 
 const config = defineBffConfig(
   () => ({
@@ -282,6 +282,53 @@ test('a browser without a session gets 401 before any backend call; backend refu
   assert.deepEqual([missing.status, missing.body.code, missing.body.source], [404, 'Notifications.NotFound', 'backend']);
   const mandatory = await answer(await notifications.setPreference(send(who, 'PUT', '/x', { channel: 'mail', setting: 'off' }, { params: { type: 'helpdesk.ticket.assigned' } }) as never));
   assert.deepEqual([mandatory.status, mandatory.body.code], [409, 'Notifications.Mandatory']);
+});
+
+// Leaves the access credential of the stored session `leftMs`, as the minutes that pass do.
+const age = (bff: Bff<{ scope?: string }>, who: { id: string }, leftMs: number) =>
+  bff.layer.withContext(requestEvent({ method: 'POST', cookies: { '__Host-app-context': who.id } }), async (context) => {
+    context.cookies[`${prefix}access`]!.expiresAt = Date.now() + leftMs;
+  });
+const refreshRoute = 'POST /auth/session/browser/refresh';
+const outside = () => tasselliErrorResponse('Authentication.AccessDenied', { status: 403 });
+const calledPaths = (calls: Request[]) => calls.map((request) => new URL(request.url).pathname);
+
+test('once the access policy refused the place, the inbox reads never renew the session, not even in the scope callback; a write still does', async () => {
+  let scopes = 0;
+  const { bff, notifications, fake } = setup(
+    {
+      'GET /notifications/unread?scope=company%3A42': [outside()],
+      'POST /notifications/read-all?scope=company%3A42': [new Response(null, { status: 204 })],
+      [refreshRoute]: [tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies({ client: null }) })],
+    },
+    { scope: () => (scopes++, 'company:42') },
+  );
+  const who = await browser(bff);
+  assert.strictEqual((await notifications.unread(get(who, '/notifications/unread') as never)).status, 403);
+  await age(bff, who, -1_000);
+  for (const response of [await notifications.unread(get(who, '/notifications/unread') as never), await notifications.list(get(who, '/notifications') as never)]) {
+    const seen = await answer(response);
+    assert.deepEqual([seen.status, seen.body.code], [403, 'Authentication.AccessDenied']);
+  }
+  assert.deepEqual([fake.calls.length, scopes], [1, 1]);
+  await notifications.readAll(send(who, 'POST', '/notifications/read-all', {}) as never);
+  assert.include(calledPaths(fake.calls), '/auth/session/browser/refresh', 'the person marks them as read');
+});
+
+test('once the access policy refused the place, a later page of the inbox is the request of the person and renews', async () => {
+  const { bff, notifications, fake } = setup({
+    'GET /notifications/unread?scope=company%3A42': [outside()],
+    'GET /notifications?scope=company%3A42&after=YWJj': [
+      tasselliSessionErrorResponse('Authentication.InvalidSession', { status: 401 }),
+      tasselliSuccessResponse({ items: [], unread: 0, unreadCapped: false, nextAfter: null }),
+    ],
+    [refreshRoute]: [tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies({ client: null }) })],
+  });
+  const who = await browser(bff);
+  assert.strictEqual((await notifications.unread(get(who, '/notifications/unread') as never)).status, 403);
+  await age(bff, who, -1_000);
+  assert.strictEqual((await notifications.list(get(who, '/notifications?after=YWJj') as never)).status, 200);
+  assert.include(calledPaths(fake.calls), '/auth/session/browser/refresh');
 });
 
 test('createNotifications checks its options and that the BFF accepts its upstream routes', () => {

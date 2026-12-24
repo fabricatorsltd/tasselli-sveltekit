@@ -1,6 +1,7 @@
 import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
 import type { KitContext } from './context.ts';
 import type { Bff } from './index.ts';
+import { background } from './internal/access-refusal.ts';
 import { AppError } from './internal/app-error.ts';
 import { bffInternals } from './internal/bff-internals.ts';
 import type { HubConnector } from './internal/hub-protocol.ts';
@@ -232,6 +233,7 @@ export function createPresence<Product, State = unknown>(bff: Bff<Product, State
         method: 'POST',
         body: { clientId, state: body.state },
         parse: snapshot,
+        ...background,
       });
       return reply(result.data);
     }),
@@ -239,7 +241,7 @@ export function createPresence<Product, State = unknown>(bff: Bff<Product, State
       const { type, id } = resourceOf(event);
       const body = exactMembers(await readJsonBody(event.request, bodyLimit), ['clientId']);
       const clientId = clientIdOf(body.clientId);
-      await session.authenticatedUpstream(event, context, `${upstream}/${type}/${id}/leave`, { method: 'POST', body: { clientId } });
+      await session.authenticatedUpstream(event, context, `${upstream}/${type}/${id}/leave`, { method: 'POST', body: { clientId }, ...background });
       return new Response(null, { status: 204, headers: { 'cache-control': 'private, no-store' } });
     }),
     read: route('GET', 'read', async (event, context) => {
@@ -247,7 +249,7 @@ export function createPresence<Product, State = unknown>(bff: Bff<Product, State
       const asked = event.url.searchParams.getAll('clientId');
       if (asked.length > 1 || [...event.url.searchParams.keys()].some((name) => name !== 'clientId')) badInput();
       const query = asked.length === 1 ? `?clientId=${clientIdOf(asked[0])}` : undefined;
-      const result = await session.call(event, context, `${upstream}/${type}/${id}`, { query, parse: snapshot });
+      const result = await session.call(event, context, `${upstream}/${type}/${id}`, { query, parse: snapshot, ...background });
       return reply(result.data);
     }),
   });

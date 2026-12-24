@@ -203,7 +203,7 @@ since `EventSource` gives up for good on any other status or content type. The b
 
 | Line | Meaning |
 | --- | --- |
-| `retry: <3000 to 10000>` | The first line of an open stream, and the whole body of a refusal that may pass later: `EventSource` reconnects after that many milliseconds and the route checks everything again |
+| `retry: <3000 to 10000>` | The first line of an open stream, and the whole body of a refusal that may pass later: `EventSource` reconnects after that many milliseconds and the route checks everything again. 30000 to 60000 when the host's access policy refused the person's place |
 | `event: inbox` with `data: {}` | The inbox of the scope changed: read the count (and the list, when shown) again. The notice's value never reaches the browser; a reader that falls behind gets one event for all the notices it missed |
 | `event: denied` with `data: {}` | Stop: the person has no session, the session ended, or the scope is not theirs. Close the `EventSource` and open it again only after a new sign-in or a page focus |
 | `:` (a comment) | Heartbeat, every 25 seconds |
@@ -217,7 +217,8 @@ on `open` misses no notice. A stream that ends without `event: denied` is reconn
 | Not a GET | 404 `Bff.RouteRejected` (JSON) |
 | `Origin` present and not the public origin, `Sec-Fetch-Site: cross-site`, `Sec-Fetch-Mode` present and not `cors`, or `Sec-Fetch-Dest` present and not `empty` (an `EventSource` sends `cors` and `empty`) | 403 `Bff.CsrfRejected` (JSON) |
 | No context cookie, no session, a refused renewal, a scope the callback refuses | `event: denied`, no hub connection |
-| Hub handshake answering 401, 403 or 404, or `Watch` failing with `Notifications.Denied` | `event: denied` |
+| The host's access policy refusing the state read or the handshake: 403 `Authentication.AccessDenied` or 503 `Authentication.AccessPolicyUnavailable` ([a refused place](session.md#a-refused-place)) | `retry` only, 30 to 60 seconds; the log line names the code. After the 403, a reconnect that would have to refresh the session answers the same without a call |
+| Hub handshake answering 401, any other 403 or 404, or `Watch` failing with `Notifications.Denied` | `event: denied` |
 | A cap, a version race (409), the hub answering 429 or 5xx or not at all, `Watch` failing with `Notifications.Unavailable` or anything else | `retry` only |
 | The hub closing or sending a close message, 45 seconds without a message from the hub, a message above 64 KiB, a newer stream of the browser at its cap | the open stream ends, `retry` only |
 | A close message from the hub naming `Notifications.Denied` | the open stream ends with `event: denied` |

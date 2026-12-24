@@ -3,7 +3,7 @@ import { defineBffConfig } from './config.ts';
 import type { KitContext } from './context.ts';
 import { createBff, type Bff } from './index.ts';
 import { createSearch, searchRoutes, usageRoutes } from './search.ts';
-import { fakeSend, memoryContextStore, requestEvent, tasselliErrorResponse, tasselliSuccessResponse, type TestRequestEvent } from './testing.ts';
+import { fakeSend, memoryContextStore, requestEvent, tasselliErrorResponse, tasselliGrantCookies, tasselliSessionGrant, tasselliSessionResponse, tasselliSuccessResponse, type TestRequestEvent } from './testing.ts';
 
 const config = defineBffConfig(
   () => ({
@@ -378,6 +378,34 @@ test('a HEAD on a read runs as its GET; a GET on a write route and a POST on a r
   assert.strictEqual((await search.recent(send(who, '/x', {}) as never)).status, 404);
   assert.strictEqual((await search.search(head as never)).status, 404);
   assert.strictEqual(fake.calls.length, 1);
+});
+
+// Leaves the access credential of the stored session `leftMs`, as the minutes that pass do.
+const age = (bff: Bff<Product>, who: { id: string }, leftMs: number) =>
+  bff.layer.withContext(requestEvent({ method: 'POST', cookies: { '__Host-app-context': who.id } }), async (context) => {
+    context.cookies[`${prefix}access`]!.expiresAt = Date.now() + leftMs;
+  });
+const refreshRoute = 'POST /auth/session/browser/refresh';
+const outside = () => tasselliErrorResponse('Authentication.AccessDenied', { status: 403 });
+const calledPaths = (calls: Request[]) => calls.map((request) => new URL(request.url).pathname);
+
+test('once the access policy refused the place, a usage batch and the setting never renew the session; a search still does', async () => {
+  const { bff, search, fake } = setup({
+    'POST /usage/events': [outside()],
+    'POST /search': [tasselliSuccessResponse(found())],
+    [refreshRoute]: [tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies({ client: null }) })],
+  });
+  const who = await browser(bff);
+  const batch = { events: [{ kind: 'page', id: 'orders.list' }] };
+  assert.strictEqual((await search.events(send(who, '/usage/events', batch) as never)).status, 403);
+  await age(bff, who, -1_000);
+  for (const response of [await search.events(send(who, '/usage/events', batch) as never), await search.settings(get(who, '/usage/settings') as never)]) {
+    const seen = await answer(response);
+    assert.deepEqual([seen.status, seen.body.code], [403, 'Authentication.AccessDenied']);
+  }
+  assert.strictEqual(fake.calls.length, 1);
+  assert.strictEqual((await search.search(send(who, '/search', { query: 'invoice' }) as never)).status, 200, 'the person searches');
+  assert.deepEqual(calledPaths(fake.calls), ['/usage/events', '/auth/session/browser/refresh', '/search']);
 });
 
 test('usage false leaves the usage handlers answering 404 and needs no usage routes', async () => {

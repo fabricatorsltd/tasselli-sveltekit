@@ -1,6 +1,7 @@
 import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
 import type { KitContext } from './context.ts';
 import type { Bff } from './index.ts';
+import { background, holdRenewal } from './internal/access-refusal.ts';
 import { AppError } from './internal/app-error.ts';
 import { bffInternals } from './internal/bff-internals.ts';
 import type { HubConnector } from './internal/hub-protocol.ts';
@@ -324,6 +325,13 @@ export function createNotifications<Product, State = unknown>(bff: Bff<Product, 
     return `?scope=${encodeURIComponent(checkedScope(await options.scope(event, context)))}`;
   }
 
+  // A page reads its count and the first page of its list on its own, after each reconnect of the stream; a later page is
+  // the person's request. Checked before the scope callback, which may read the state and renew.
+  const inboxQuery = (event: RequestEvent, context: KitContext<Product>) => {
+    holdRenewal(context, strategy.inspect(event, context));
+    return scopeQuery(event, context);
+  };
+
   function route(method: 'GET' | 'POST' | 'PUT', what: string, action: (event: RequestEvent, context: KitContext<Product>) => Promise<Response>): RequestHandler {
     return async (event) => {
       try {
@@ -371,15 +379,16 @@ export function createNotifications<Product, State = unknown>(bff: Bff<Product, 
       if (after.length > 1 || limit.length > 1) badInput();
       if (after[0] !== undefined && !cursorPattern.test(after[0])) badInput();
       if (limit[0] !== undefined && (!limitPattern.test(limit[0]) || Number(limit[0]) > 50)) badInput();
-      let query = await scopeQuery(event, context);
+      const more = after[0] !== undefined;
+      let query = await (more ? scopeQuery(event, context) : inboxQuery(event, context));
       if (after[0] !== undefined) query += `&after=${encodeURIComponent(after[0])}`;
       if (limit[0] !== undefined) query += `&limit=${limit[0]}`;
       const origin = publicOrigin(event);
-      const result = await session.call(event, context, upstream, { query, parse: (data) => page(data, origin, allowed) });
+      const result = await session.call(event, context, upstream, { query, parse: (data) => page(data, origin, allowed), ...(more ? {} : background) });
       return reply(result.data);
     }),
     unread: route('GET', 'unread count', async (event, context) => {
-      const result = await session.call(event, context, `${upstream}/unread`, { query: await scopeQuery(event, context), parse: unreadCount });
+      const result = await session.call(event, context, `${upstream}/unread`, { query: await inboxQuery(event, context), parse: unreadCount, ...background });
       return reply(result.data);
     }),
     scopes: route('GET', 'scope list', async (event, context) => {

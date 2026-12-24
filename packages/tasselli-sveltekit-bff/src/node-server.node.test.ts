@@ -65,7 +65,7 @@ export const handler = async (req, res) => {
     },
   });
   if (result.status === 101) return res.writeHead(204, { 'x-marker': '1' }).end('MARKER');
-  res.writeHead(401, { 'content-type': 'application/json', 'set-cookie': 'leak=1' }).end(JSON.stringify({ code: 'Bff.SessionExpired', upstream: result.status }));
+  res.writeHead(401, { 'content-type': 'application/json', 'set-cookie': 'leak=1' }).end(JSON.stringify({ code: 'Bff.SessionExpired', upstream: result.status, refusal: result.code }));
 };
 // Says what is still reachable once the hand-off is over and garbage was collected.
 async function held(refs) {
@@ -99,6 +99,7 @@ beforeAll(async () => {
   upstream.on('upgrade', (req, socket: Socket) => {
     seenUpstream.push(req.headers);
     if (req.url === '/hubs/deny') return socket.end('HTTP/1.1 401 Unauthorized\r\nSet-Cookie: backend=1\r\nLocation: https://api.internal/x\r\nServer: Kestrel\r\nContent-Length: 0\r\n\r\n');
+    if (req.url === '/hubs/outside') return socket.end('HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: 38\r\n\r\n{"code":"Authentication.AccessDenied"}');
     const accept = req.url === '/hubs/wrong-accept' ? websocketAccept('b3RoZXIga2V5IGF0IGFsbA==') : websocketAccept(String(req.headers['sec-websocket-key']));
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nServer: Kestrel\r\nSet-Cookie: backend=1\r\nLocation: https://api.internal/x\r\n\r\nHELLO`);
     socket.on('data', (chunk) => socket.write(`echo:${chunk}`));
@@ -215,8 +216,13 @@ test('an upstream refusal, a wrong accept or a backend header never reaches the 
       await browser.closed;
       assert.match(browser.received(), /^HTTP\/1\.1 401 /, path);
       assert.include(browser.received(), `"upstream":${status}`, path);
+      assert.notInclude(browser.received(), 'refusal', path);
       assert.notMatch(browser.received(), /Kestrel|backend=1|api\.internal/, path);
     }
+    // The gate learns the access policy's code, and decides what the browser gets.
+    const outside = raw(server.port, '/realtime/outside');
+    await outside.closed;
+    assert.include(outside.received(), '"upstream":403,"refusal":"Authentication.AccessDenied"');
   } finally {
     server.child.kill('SIGKILL');
   }

@@ -1,6 +1,7 @@
 import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
 import type { KitContext } from '../context.ts';
 import type { Bff } from '../index.ts';
+import { holdRenewal, isAccessRefusal, isPlaceRefusal, noteHandshake, placeRefused, readAccessRefusal } from './access-refusal.ts';
 import { AppError } from './app-error.ts';
 import { bffInternals } from './bff-internals.ts';
 import { flowAccess } from './flow-context.ts';
@@ -22,10 +23,16 @@ const browserIdPattern = /^[A-Za-z0-9_-]{43}$/;
 
 type Verdict = Exclude<HubOutcome, 'watching'>;
 
-// Refusals before or during the context work: 401, 403 and 404 are verdicts on the person or the scope; everything
-// else (a version race, a cap, an unreachable backend) may pass on a reconnect.
-function outcomeOf(error: unknown): Verdict {
-  return error instanceof AppError && (error.status === 401 || error.status === 403 || error.status === 404) ? 'denied' : 'retry';
+// An access refusal is about the place, and it lasts: the reconnect waits longer than after any other failure. A page also
+// reads its inbox on each reconnect.
+const refusedRetryMs = [30_000, 60_000] as const;
+
+// Refusals before or during the context work, and of the hub handshake: 401, 403 and 404 are verdicts on the person or the
+// scope; everything else (a version race, a cap, an unreachable backend) may pass on a reconnect. So may the access
+// policy's refusal, which keeps the session: the person may be back on an allowed network a minute later.
+function outcomeOf(status: number, code: string | undefined): Verdict | 'refused' {
+  if (isAccessRefusal(status, code)) return 'refused';
+  return status === 401 || status === 403 || status === 404 ? 'denied' : 'retry';
 }
 
 function positiveLimit(value: unknown, name: string): number {
@@ -192,14 +199,13 @@ export function hubStream<Product, State>(bff: Bff<Product, State>, options: Hub
   const { session, layer } = bff;
   const strategy = session.strategy;
   const names = internals.headers;
-  const retryDelay = () => {
-    const [low, high] = defaults.retryMs;
+  const retryDelay = ([low, high] = defaults.retryMs) => {
     return low + Math.floor(Math.random() * (high - low + 1));
   };
   // An answer that tells EventSource what to do and ends: any status but 200 or another content type would make it
   // give up for good, so every verdict after admission is a 200 event stream.
-  const verdictStream = (outcome: Verdict, traceId: string): Response => {
-    const text = outcome === 'denied' ? 'event: denied\ndata: {}\n\n' : `retry: ${retryDelay()}\n\n`;
+  const verdictStream = (outcome: Verdict | 'refused', traceId: string): Response => {
+    const text = outcome === 'denied' ? 'event: denied\ndata: {}\n\n' : `retry: ${retryDelay(outcome === 'refused' ? refusedRetryMs : undefined)}\n\n`;
     return new Response(text, { status: 200, headers: { ...streamHeaders, 'X-Trace-Id': traceId } });
   };
 
@@ -230,8 +236,8 @@ export function hubStream<Product, State>(bff: Bff<Product, State>, options: Hub
     const socket = (answer as Response & { webSocket?: WorkersHubSocketSource | null }).webSocket;
     if (answer.status !== 101 || !socket) {
       discardSocket(socket);
-      await answer.body?.cancel().catch(() => undefined);
-      return { status: answer.status === 101 ? 502 : answer.status };
+      const code = await readAccessRefusal(answer);
+      return { status: answer.status === 101 ? 502 : answer.status, ...(code === undefined ? {} : { code }) };
     }
     return { status: 101 as const, socket: workersHubSocket(socket) };
   }
@@ -458,6 +464,8 @@ export function hubStream<Product, State>(bff: Bff<Product, State>, options: Hub
       const admitted = await layer.withContext(event, async (context) => {
         const facts = strategy.inspect(event, context);
         if (facts.accessExpiresAt === null && !facts.refreshable) throw new AppError('Bff.SignInRequired', 401);
+        // Before the scope callback, which may read the state and renew.
+        holdRenewal(context, facts, defaults.minAccessMs);
         const watchArguments = await kind.watchArguments(event, context);
         // Renew before the first byte: no refresh happens inside a stream.
         if (facts.refreshable && (facts.accessExpiresAt === null || facts.accessExpiresAt - Date.now() < defaults.minAccessMs)) await session.renew!(event, context);
@@ -465,7 +473,7 @@ export function hubStream<Product, State>(bff: Bff<Product, State>, options: Hub
         if (accessExpiresAt === null || accessExpiresAt <= Date.now()) throw new AppError('Bff.SessionExpired', 401);
         const cookie = new Headers(strategy.requestHeaders(event, context, hub)).get('cookie');
         if (!cookie) throw new AppError('Bff.SignInRequired', 401);
-        return { watchArguments, cookie, accessExpiresAt };
+        return { watchArguments, cookie, accessExpiresAt, refusedBefore: placeRefused(context) };
       });
       const headers: Record<string, string> = { Upgrade: 'websocket', Origin: settings.publicOrigin, Cookie: admitted.cookie };
       headers[names.clientIp] = event.getClientAddress();
@@ -477,19 +485,23 @@ export function hubStream<Product, State>(bff: Bff<Product, State>, options: Hub
 
       const opened = await open(event, headers, settings.backend.kind === 'origin' ? settings.backend.origin : undefined);
       if (!('socket' in opened)) {
+        if (!admitted.refusedBefore && isPlaceRefusal(opened.status, opened.code)) await noteHandshake(bff, event, { hub, cookie: admitted.cookie }, true).catch(() => undefined);
         release();
-        // A refused handshake: 401 after a revocation, 403 or 404 for a hub the person may not open.
-        const outcome = opened.status === 401 || opened.status === 403 || opened.status === 404 ? 'denied' : 'retry';
-        log(traceId, `refused upstream=${opened.status} outcome=${outcome}`);
+        // A refused handshake: 401 after a revocation, 403 or 404 for a hub the person may not open, or the access policy.
+        const outcome = outcomeOf(opened.status, opened.code);
+        const code = isAccessRefusal(opened.status, opened.code) ? ` code=${opened.code}` : '';
+        log(traceId, `refused upstream=${opened.status}${code} outcome=${outcome === 'refused' ? 'retry' : outcome}`);
         return verdictStream(outcome, traceId);
       }
+
+      if (admitted.refusedBefore) await noteHandshake(bff, event, { hub, cookie: admitted.cookie }, false).catch(() => undefined);
 
       return await watchStream({ socket: opened.socket, watchArguments: admitted.watchArguments, accessExpiresAt: admitted.accessExpiresAt, browserId, address, traceId, started, signal: request.signal, reservation: 'release' in taken ? release : undefined });
     } catch (error) {
       release();
       if (!(error instanceof AppError)) console.error(`[trace ${traceId}] ${kind.label[0]!.toUpperCase()}${kind.label.slice(1)} stream failed: ${error instanceof Error ? error.name : 'unknown'}`);
       if (error instanceof AppError && error.status === 503 && error.code === 'Bff.InvalidConfiguration') return errorResponse(error, event);
-      return verdictStream(outcomeOf(error), traceId);
+      return verdictStream(error instanceof AppError ? outcomeOf(error.status, error.code) : 'retry', traceId);
     }
   };
 }

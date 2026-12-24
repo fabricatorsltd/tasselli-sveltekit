@@ -3,7 +3,7 @@ import { defineBffConfig } from './config.ts';
 import type { KitContext } from './context.ts';
 import { createBff, type Bff } from './index.ts';
 import { createPresence, presenceRoutes } from './presence.ts';
-import { fakeSend, memoryContextStore, requestEvent, tasselliErrorResponse, tasselliSuccessResponse, type TestRequestEvent } from './testing.ts';
+import { fakeSend, memoryContextStore, requestEvent, tasselliAuthenticationState, tasselliErrorResponse, tasselliGrantCookies, tasselliSessionErrorResponse, tasselliSessionGrant, tasselliSessionResponse, tasselliSuccessResponse, type TestRequestEvent } from './testing.ts';
 
 const config = defineBffConfig(
   () => ({
@@ -240,6 +240,92 @@ test('a browser without a session gets 401 before any backend call; the host cod
     [503, 'Presence.Unavailable', 'backend'],
   ]);
   assert.strictEqual((await presence.read(get(who, '/x') as never)).status, 429);
+});
+
+// Leaves the access credential of the stored session `leftMs`, as the minutes that pass do.
+const age = (bff: Bff<Product>, who: { id: string }, leftMs: number) =>
+  bff.layer.withContext(requestEvent({ method: 'POST', cookies: { '__Host-app-context': who.id } }), async (context) => {
+    context.cookies[`${prefix}access`]!.expiresAt = Date.now() + leftMs;
+  });
+const refreshRoute = 'POST /auth/session/browser/refresh';
+const outside = () => tasselliErrorResponse('Authentication.AccessDenied', { status: 403 });
+const calledPaths = (calls: Request[]) => calls.map((request) => new URL(request.url).pathname);
+
+const beatBody = { clientId: client, state: 'viewing' };
+const renewed = () => tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies({ client: null }) });
+
+test('once the access policy refused the place, a beat, a leave and a read never renew the session: they answer the refusal without a call', async () => {
+  const { bff, presence, fake } = setup({
+    'POST /presence/order/8812/beat': [outside(), tasselliSuccessResponse(snapshot())],
+    'GET /auth/identity/state': [tasselliSessionErrorResponse('Authentication.InvalidSession', { status: 401 }), tasselliSuccessResponse(tasselliAuthenticationState())],
+    [refreshRoute]: [renewed()],
+  });
+  const who = await browser(bff);
+  await age(bff, who, 80_000);
+  assert.strictEqual((await presence.beat(send(who, '/x', beatBody) as never)).status, 403);
+  for (const leftMs of [20_000, -1_000]) {
+    await age(bff, who, leftMs);
+    for (const response of [
+      await presence.beat(send(who, '/x', beatBody) as never),
+      await presence.leave(send(who, '/x', { clientId: client }) as never),
+      ...(leftMs < 0 ? [await presence.read(get(who, '/x') as never)] : []),
+    ]) {
+      const seen = await answer(response);
+      assert.deepEqual([seen.status, seen.body.code, seen.body.source], [403, 'Authentication.AccessDenied', 'backend'], String(leftMs));
+    }
+  }
+  assert.strictEqual(fake.calls.length, 1, 'the refused beat only: no refresh, which would end the session from there');
+  // A request of the person renews the session, from an allowed place again, and the helper goes on.
+  const event = get(who, '/page');
+  await bff.layer.withContext(event as never, (context) => bff.session.currentAuth(event as never, context));
+  assert.strictEqual((await presence.beat(send(who, '/x', beatBody) as never)).status, 200);
+  assert.deepEqual(calledPaths(fake.calls), ['/presence/order/8812/beat', '/auth/identity/state', '/auth/session/browser/refresh', '/auth/identity/state', '/presence/order/8812/beat']);
+});
+
+test('without a refusal, after a 503 of the policy, and after a beat that passed, a beat renews the session as before', async () => {
+  for (const first of [undefined, tasselliErrorResponse('Authentication.AccessPolicyUnavailable', { status: 503 })]) {
+    const { bff, presence, fake } = setup({ 'POST /presence/order/8812/beat': [...(first ? [first] : []), tasselliSuccessResponse(snapshot())], [refreshRoute]: [renewed()] });
+    const who = await browser(bff);
+    if (first) assert.strictEqual((await presence.beat(send(who, '/x', beatBody) as never)).status, 503);
+    await age(bff, who, 20_000);
+    assert.strictEqual((await presence.beat(send(who, '/x', beatBody) as never)).status, 200);
+    assert.include(calledPaths(fake.calls), '/auth/session/browser/refresh');
+  }
+  const { bff, presence, fake } = setup({ 'POST /presence/order/8812/beat': [outside(), tasselliSuccessResponse(snapshot()), tasselliSuccessResponse(snapshot())], [refreshRoute]: [renewed()] });
+  const who = await browser(bff);
+  for (const status of [403, 200]) assert.strictEqual((await presence.beat(send(who, '/x', beatBody) as never)).status, status);
+  await age(bff, who, 20_000);
+  assert.strictEqual((await presence.beat(send(who, '/x', beatBody) as never)).status, 200, 'back on an allowed network');
+  assert.strictEqual(fake.calls.length, 4);
+});
+
+test('a session the host finds lapsed before its cookie does is not renewed from a refused place either', async () => {
+  const lapsed = () => tasselliSessionErrorResponse('Authentication.InvalidSession', { status: 401 });
+  const { bff, presence, fake } = setup({ 'POST /presence/order/8812/beat': [outside(), lapsed()], 'GET /presence/order/8812': [lapsed()] });
+  const who = await browser(bff);
+  await presence.beat(send(who, '/x', beatBody) as never);
+  for (const response of [await presence.beat(send(who, '/x', beatBody) as never), await presence.read(get(who, '/x') as never)]) {
+    assert.deepEqual((await answer(response)).body.code, 'Authentication.AccessDenied');
+  }
+  assert.notInclude(calledPaths(fake.calls), '/auth/session/browser/refresh');
+});
+
+test('the refused place is forgotten when the session ends, by the refresh of the person or by a sign-out', async () => {
+  const lapsed = () => tasselliSessionErrorResponse('Authentication.InvalidSession', { status: 401 });
+  for (const by of ['refresh', 'sign-out'] as const) {
+    const { bff, presence } = setup({ 'POST /presence/order/8812/beat': [outside(), outside()], 'GET /auth/identity/state': [lapsed()], [refreshRoute]: [lapsed()], 'POST /auth/session/browser/logout': [tasselliSessionResponse(null)] });
+    const who = await browser(bff);
+    const marked = () => bff.layer.withContext(get(who, '/x') as never, async (context) => 'accessRefused' in context);
+    assert.isFalse(await marked());
+    for (let index = 0; index < 2; index++) {
+      await presence.beat(send(who, '/x', beatBody) as never);
+      assert.isTrue(await marked());
+    }
+    const event = send(who, '/x', undefined);
+    if (by === 'refresh') assert.strictEqual((await bff.layer.withContext(event as never, (context) => bff.session.readState(event as never, context))).status, 'anonymous');
+    else await bff.layer.withContext(event as never, (context) => bff.session.signOut(event as never, context));
+    assert.isFalse(await marked(), by);
+  }
 });
 
 test('presenceRoutes accept the host routes and no dot segment', () => {

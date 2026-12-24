@@ -345,7 +345,7 @@ function same(a: unknown, b: unknown): boolean {
 // (`cookies`, merged per cookie) and what is bound to it. Every exchange that issues them (bind, refresh, login,
 // logout) stores its outcome under the lock, so a stored change this call did not see answers a later exchange than
 // the one this call's credentials came from.
-const storedWins = new Set(['bindingId', 'backendCsrf', 'backendCsrfAt']);
+const storedWins = new Set(['bindingId', 'backendCsrf', 'backendCsrfAt', 'accessRefused']);
 
 /**
  * Three-way merge of a record: what this call changed since `base` is applied to what is stored now. A field only one

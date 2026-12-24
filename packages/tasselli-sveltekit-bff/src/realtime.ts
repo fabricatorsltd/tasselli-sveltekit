@@ -2,6 +2,7 @@ import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
 import type { Handle } from '@sveltejs/kit/hooks';
 import type { KitContext } from './context.ts';
 import type { Bff } from './index.ts';
+import { accessRefusalError, background, holdRenewal, isPlaceRefusal, noteHandshake, placeRefused, readAccessRefusal } from './internal/access-refusal.ts';
 import { AppError } from './internal/app-error.ts';
 import { bffInternals } from './internal/bff-internals.ts';
 import { flowAccess } from './internal/flow-context.ts';
@@ -98,6 +99,8 @@ export interface RealtimeAdmission {
 /** The answer of the Node server wrapper to an admission: 101 once it relays, else the upstream status (0: no answer). */
 export interface RealtimeConnectResult {
   status: number;
+  /** The access policy's code, when the refused handshake named it. */
+  code?: string;
 }
 
 /** What the start-up probe of the Node server wrapper learns from the realtime handle. */
@@ -153,8 +156,11 @@ function positive(value: unknown, name: string, minimum = 1): number {
   return value;
 }
 
-// The refusals of upstream answers (gate step 9): never the backend's own body or headers.
-function upstreamRefusal(status: number): AppError {
+// The refusals of upstream answers (gate step 9): never the backend's own body or headers, and of its codes only the access
+// policy's, which says the session is still good.
+function upstreamRefusal(status: number, code?: string): AppError {
+  const refused = accessRefusalError(status, code);
+  if (refused) return refused;
   if (status === 401) return new AppError('Bff.SessionExpired', 401);
   if (status === 403) return new AppError('Bff.Forbidden', 403);
   if (status === 404) return new AppError('Bff.RouteRejected', 404);
@@ -243,6 +249,8 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
   interface Admitted {
     admission: RealtimeAdmission;
     release: () => void;
+    /** Keeps what the hub's handshake said of the place, for prepare: whether the access policy refused it. */
+    note: (status: number, code: string | undefined) => Promise<void>;
   }
 
   // The callbacks live as long as the connection, and closures made in one scope share all of it: built here, from plain
@@ -313,7 +321,7 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
     try {
       // Step 6: the context opens read-only and is released before any socket work.
       const view = cookieless(event);
-      const { cookie, accessExpiresAt } = await bff.layer.withContext(view, async (context: KitContext<Product>) => {
+      const { cookie, accessExpiresAt, refusedBefore } = await bff.layer.withContext(view, async (context: KitContext<Product>) => {
         const facts = strategy.inspect(view, context);
         if (facts.accessExpiresAt === null && !facts.refreshable) throw new AppError('Bff.SignInRequired', 401);
         // The gate never refreshes: its answer cannot carry the context cookie, and a grant it could not store would be
@@ -322,7 +330,7 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
         if (facts.accessExpiresAt === null || facts.accessExpiresAt <= Date.now()) throw new AppError('Bff.RefreshRequired', 401);
         const cookie = new Headers(strategy.requestHeaders(view, context, hubPath)).get('cookie');
         if (!cookie) throw new AppError('Bff.SignInRequired', 401);
-        return { cookie, accessExpiresAt: facts.accessExpiresAt };
+        return { cookie, accessExpiresAt: facts.accessExpiresAt, refusedBefore: placeRefused(context) };
       }, { cookieless: true });
 
       // Step 8: the upstream handshake, built from scratch.
@@ -357,7 +365,13 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
         url = hubPath;
       }
       const admission = admissionFor({ hub: name, url, headers: Object.freeze(upstream), protocol, traceId, closeAt }, browserId, release);
-      return { admission, release };
+      const note = async (status: number, code: string | undefined) => {
+        const refused = isPlaceRefusal(status, code);
+        if (refused === refusedBefore || (status !== 101 && !refused)) return;
+        // The answer stands whatever becomes of the note.
+        await noteHandshake(bff, view, { hub: hubPath, cookie }, refused, { cookieless: true }).catch(() => undefined);
+      };
+      return { admission, release, note };
     } catch (error) {
       release();
       if (retryable(error)) throw retryLater(error as AppError);
@@ -367,7 +381,7 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
 
   // Gate steps 9 and 10 on Workers: fetch the upgrade through the send port, relay messages through a new pair.
   async function relayWorkers(event: RequestEvent, admitted: Admitted): Promise<Response> {
-    const { admission } = admitted;
+    const { admission, note } = admitted;
     const Pair = (globalThis as { WebSocketPair?: new () => Record<'0' | '1', WorkersSocket> }).WebSocketPair!;
     let answer: Response;
     try {
@@ -398,9 +412,11 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
       discard(upstream);
       admission.ended('upstream');
       // The answer's body and headers stay here; only the mapped code reaches the browser.
-      await answer.body?.cancel().catch(() => undefined);
-      throw upstreamRefusal(answer.status === 101 ? 502 : answer.status);
+      const code = await readAccessRefusal(answer);
+      await note(answer.status === 101 ? 502 : answer.status, code);
+      throw upstreamRefusal(answer.status === 101 ? 502 : answer.status, code);
     }
+    await note(101, undefined);
     const pair = new Pair();
     relayWorkersSockets(upstream, pair[1], admission, limits.messageBytes);
     const reply: Record<string, string> = { 'X-Trace-Id': admission.traceId };
@@ -451,9 +467,10 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
     try {
       if (sink?.kind === 'upgrade') {
         const result = await sink.connect(admitted.admission);
+        await admitted.note(result.status, result.code);
         if (result.status === 101) return new Response(null, { status: 204, headers: { 'X-Realtime-Relayed': '1' } });
         admitted.admission.ended('upstream');
-        return refuse(event, upstreamRefusal(result.status));
+        return refuse(event, upstreamRefusal(result.status, result.code));
       }
       return await relayWorkers(event, admitted);
     } catch (error) {
@@ -487,9 +504,10 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
         session.admitWrite(event, context);
         const facts = strategy.inspect(event, context);
         if (facts.accessExpiresAt === null && !facts.refreshable) throw new AppError('Bff.SignInRequired', 401);
+        holdRenewal(context, verified && verify === 'refresh' ? undefined : facts, minAccessMs);
         if (verified && verify === 'state') {
           // A bound GET that refreshes once on a lapsed session: a session revoked on the backend ends here.
-          await session.call(event, context, strategy.paths.state);
+          await session.call(event, context, strategy.paths.state, background as object);
         } else if (verified) {
           await session.renew!(event, context);
         }

@@ -8,6 +8,7 @@ import process from 'node:process';
 import { Duplex } from 'node:stream';
 import { createSecureContext, createServer as createTlsServer, DEFAULT_MIN_VERSION, type SecureContextOptions, type TLSSocket } from 'node:tls';
 import { pathToFileURL } from 'node:url';
+import { accessRefusalIn, mayRefuseAccess, refusalBodyBytes, refusalBodyMs } from './internal/access-refusal.ts';
 import { realtimeSinkKey, realtimeSinkVersion } from './internal/realtime-sink.ts';
 import type { BffConfig, BffSettings } from './internal/settings.ts';
 import {
@@ -63,8 +64,11 @@ export interface UpstreamSocketOptions {
   protocol?: string;
 }
 
-/** A 101 with a matching accept (the socket and the bytes that came with it), or the status (0: no answer). */
-export type UpstreamSocketResult = { status: 101; socket: Socket; head: Buffer; headers: IncomingHttpHeaders } | { status: number };
+/**
+ * A 101 with a matching accept (the socket and the bytes that came with it), or the status (0: no answer), with `code` when
+ * the refusal is the access policy's. Nothing else of a refused handshake's body is kept.
+ */
+export type UpstreamSocketResult = { status: 101; socket: Socket; head: Buffer; headers: IncomingHttpHeaders } | { status: number; code?: string };
 
 // Listeners that stay on a relayed socket are made here: one made inside a handshake would hold its request and headers.
 const ignore = () => undefined;
@@ -99,14 +103,33 @@ export function openUpstreamSocket(options: UpstreamSocketOptions): Promise<Upst
       resolve(result);
     };
     const request = send(url, { method: 'GET', headers, ...(agent ? { agent } : {}), ...(url.protocol === 'https:' ? tls : {}) });
-    const timer = setTimeout(() => {
+    let timer = setTimeout(() => {
       request.destroy();
       settle({ status: 0 });
     }, options.timeoutMs);
+    // The status of a refusal whose body is being read: it stands whatever becomes of the body.
+    let refused = 0;
     request.on('response', (answer) => {
-      answer.resume();
-      request.destroy();
-      settle({ status: answer.statusCode ?? 0 });
+      refused = answer.statusCode ?? 0;
+      const finish = (code?: string) => {
+        settle({ status: refused, ...(code === undefined ? {} : { code }) });
+        request.destroy();
+      };
+      answer.on('error', () => finish());
+      if (!mayRefuseAccess(refused)) {
+        answer.resume();
+        return finish();
+      }
+      clearTimeout(timer);
+      timer = setTimeout(finish, refusalBodyMs);
+      const chunks: Buffer[] = [];
+      let size = 0;
+      answer.on('data', (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > refusalBodyBytes) return finish();
+        chunks.push(chunk);
+      });
+      answer.on('end', () => finish(accessRefusalIn(refused, Buffer.concat(chunks).toString('utf8'))));
     });
     request.on('upgrade', (answer: IncomingMessage, socket: Socket, head: Buffer) => {
       socket.on('error', ignore);
@@ -124,7 +147,7 @@ export function openUpstreamSocket(options: UpstreamSocketOptions): Promise<Upst
       }
       settle({ status: 101, socket, head, headers: answer.headers });
     });
-    request.on('error', () => settle({ status: 0 }));
+    request.on('error', () => settle({ status: refused }));
     request.end();
   });
 }
@@ -137,7 +160,7 @@ export function openUpstreamSocket(options: UpstreamSocketOptions): Promise<Upst
 export function nodeHubConnector(options: { tls?: NodeRealtimeTls } = {}): NotificationHubConnector {
   return async (request) => {
     const answer = await openUpstreamSocket({ url: request.url, headers: request.headers, timeoutMs: request.timeoutMs, ...(options.tls ? { tls: options.tls } : {}) });
-    if (!('socket' in answer)) return { status: answer.status };
+    if (!('socket' in answer)) return answer;
     return { status: 101, socket: clientFrames(answer.socket, answer.head) };
   };
 }
@@ -491,7 +514,7 @@ export async function startNodeServer(options: NodeServerOptions): Promise<NodeS
           console.warn('[realtime] the BFF has its own send port, but the backend origin is http: realtime.tls is not used.');
         }
         const upstream = await openUpstreamSocket({ url: admission.url, headers: admission.headers, tls: realtimeOptions.tls, timeoutMs: admission.handshakeTimeoutMs, ...(admission.protocol === undefined ? {} : { protocol: admission.protocol }) });
-        if (!('socket' in upstream)) return { status: upstream.status };
+        if (!('socket' in upstream)) return upstream;
         if (socket.destroyed || closing) {
           upstream.socket.destroy();
           return { status: 0 };

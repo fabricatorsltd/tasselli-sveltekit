@@ -426,8 +426,43 @@ nothing changes. The refusal carries no detail; to log why the product refused a
 `stateCheck`, never the snapshot's secrets.
 
 `currentAuth` answers the `identity`, or throws 401 `Bff.SignInRequired` (no session), 401 `Bff.SessionExpired`
-(refresh refused), the 429 of the backend with `retryAfterSeconds`, or 503 `Bff.BackendUnavailable`. It applies no
-product policy: restrictions, recovery sessions and setup are the product's decision.
+(refresh refused), the 429 of the backend with `retryAfterSeconds`, the refusal of the host's access policy (below), or 503
+`Bff.BackendUnavailable`. It applies no product policy: restrictions, recovery sessions and setup are the product's decision.
+
+### A refused place
+
+A Tasselli 0.39 host with `EvaluateEveryRequest` checks its access policy on every signed-in request. From a refused place it
+answers 403 `Authentication.AccessDenied`, and 503 `Authentication.AccessPolicyUnavailable` when it cannot evaluate the
+policy. Neither ends the session or clears a cookie: the person goes on working once back on an allowed network. An older host
+(0.34 and later) sends them only at a sign-in, a step-up, a refresh or a tenant entry.
+
+- `currentAuth` throws the code with its status and `source: 'backend'`, and so does `revokeSession`. A route that answers
+  with `errorResponse` passes them to the browser. A page's `load` has to catch the error to say what happened, since
+  SvelteKit shows its error page with status 500 for any error a `load` throws:
+
+  ```ts
+  // import { AppError } from '@tasselli/sveltekit-bff/transport';
+  try {
+    return { person: await session.currentAuth(event, context) };
+  } catch (error) {
+    if (error instanceof AppError && error.code === 'Authentication.AccessDenied') return { refusedPlace: true };
+    throw error;
+  }
+  ```
+
+- `AuthFlow` says why, without naming the rule. The [notification and presence streams](notifications.md#what-the-browser-receives),
+  the [realtime helper](realtime.md#sign-out-expiry-and-revocation), the presence helper and the usage recorder wait and come back.
+- A refresh from a refused place is another matter: with the host's `ReevaluateOnRefresh`, on by default, it ends the session
+  (401 `Bff.SessionExpired`). So the requests a page makes on its own never refresh once one of them, the state read or a hub
+  handshake got the 403 `Authentication.AccessDenied`: the presence helper's, the usage recorder's, the unread count, the
+  first page of the inbox, the realtime prepare and the streams. Once the access credential is about to lapse, the BFF
+  answers them the same 403 without calling the host. They resume only after a request of the person refreshed the session: a
+  page load, an action. The state of a tenant (`tenantId`) does not count: the host answers the same code for a tenant the
+  person is not in, wherever they are.
+- A first request that already finds the access credential lapsed still refreshes it, and ends the session: nothing told the
+  BFF of the refused place before. For the realtime prepare and the streams that is the last 90 seconds of the credential.
+  That is the host's rule: see "A person who stays outside is still signed out by the refresh" in Tasselli's conditional
+  access guide.
 
 ## Strategies
 
@@ -586,6 +621,7 @@ opens the window directly and records its end in `elevatedUntil`, under the same
 | `Bff.CsrfRejected`, 403 | `admitWrite` refused the browser request |
 | `Bff.LoginExpired`, 409 | `completeSession` without a held proof |
 | `Bff.StepUpRequired`, 409 | The write needs a new verification |
+| `Authentication.AccessDenied`, 403, and `Authentication.AccessPolicyUnavailable`, 503 | The host's access policy refused the state read of `currentAuth`; the session stays |
 | `Bff.InvalidBackendResponse`, 502 | A cookie outside the contract, a binding answer without a token, a malformed login or state answer, an elevation answer without `elevatedUntil` |
 | `Bff.InvalidConfiguration`, 503 | A proof must go in a header and the strategy has none |
 

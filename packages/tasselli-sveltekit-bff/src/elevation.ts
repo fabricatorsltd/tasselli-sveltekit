@@ -1,5 +1,6 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import type { KitContext } from './context.ts';
+import { isAccessRefusal } from './internal/access-refusal.ts';
 import { AppError } from './internal/app-error.ts';
 import { strongEntityTag } from './internal/header-values.ts';
 import { checkElevationReplay, onAmbiguousElevation, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry } from './internal/send.ts';
@@ -158,8 +159,7 @@ const refusals = new Set(['Authentication.StepUpRequired', 'Authentication.Reaut
 // Tasselli 0.34's access policy refuses before it redeems a proof or runs the write: a Deny (403) and an unreadable
 // policy (503) leave the proof unspent, so the held proof stays good for the person's next attempt.
 const accessRefusal = (error: unknown): error is AppError =>
-  error instanceof AppError && error.source === 'backend' &&
-  ((error.status === 403 && error.code === 'Authentication.AccessDenied') || (error.status === 503 && error.code === 'Authentication.AccessPolicyUnavailable'));
+  error instanceof AppError && error.source === 'backend' && isAccessRefusal(error.status, error.code);
 
 export function createElevation<Product>(options: ElevationOptions<Product>): Elevation<Product> {
   const { session } = options;

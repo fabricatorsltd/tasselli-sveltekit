@@ -188,7 +188,7 @@ In this order; each refusal is a JSON error answer with the request's trace id a
 | A signed-in session | 401 `Bff.SignInRequired` |
 | An access credential that has not lapsed (the gate never refreshes: its answer cannot carry the context cookie, and a grant it could not store would be lost after the backend spent the refresh token) | 401 `Bff.RefreshRequired`: run prepare, then connect again (the helper's reconnect does) |
 | A version race with another tab | 409 `Bff.ContextConflict` with `Retry-After: 1`: retryable, the session stays (a refresh conflict can only come from prepare) |
-| The hub's handshake answer | 401 `Bff.SessionExpired`, 403 `Bff.Forbidden`, 404 `Bff.RouteRejected`, 502 `Bff.InvalidBackendResponse`, 503 `Bff.BackendUnavailable` (no answer) |
+| The hub's handshake answer | 401 `Bff.SessionExpired`, 403 `Bff.Forbidden`, 404 `Bff.RouteRejected`, 502 `Bff.InvalidBackendResponse`, 503 `Bff.BackendUnavailable` (no answer). A refusal of the host's access policy keeps its code: 403 `Authentication.AccessDenied`, 503 `Authentication.AccessPolicyUnavailable`; no other backend code passes |
 
 The context opens in the read-only mode (`withContext(event, action, { cookieless: true })`): an upgrade answer never
 carries cookies, so anything that would change the context cookie (a rotation, a browser-session flag change, a
