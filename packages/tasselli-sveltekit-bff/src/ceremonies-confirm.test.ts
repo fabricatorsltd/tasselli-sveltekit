@@ -763,6 +763,21 @@ test('a one-time answer the entry cannot read or shape reaches neither the brows
   assert.notInclude(lines.join('\n'), secret);
 });
 
+test('an unexpected failure of an entry leaves one line in the log', async () => {
+  const lines: string[] = [];
+  const { op, id } = await confirmedRotation([issued()], { shape: () => { throw new RangeError('private words'); } });
+  const original = console.error;
+  console.error = (...args: unknown[]) => void lines.push(args.map(String).join(' '));
+  try {
+    assert.strictEqual((await op('/keys/rotate', { id: projectId }, { requestId: id, headers: asked })).status, 500);
+  } finally {
+    console.error = original;
+  }
+  assert.lengthOf(lines, 1);
+  assert.include(lines[0]!, 'RangeError');
+  assert.notInclude(lines[0]!, 'private words');
+});
+
 test('a stateless one-time write answers its secret with no state read after it, resumed or not', async () => {
   for (const path of ['/keys/rotate', '/keys/rotate/resume']) {
     const { op, id, calls } = await confirmedRotation([issued()], { stateless: true });
