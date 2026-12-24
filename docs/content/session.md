@@ -62,7 +62,7 @@ the token against the one of the id the browser presented.
 The browser id is the value of the context cookie, and no store sees it. The layer names a record by the SHA-256 of the
 id, as 43 characters of base64url (the shape of an id): the name of a file, a Durable Object, a Redis key or a column. A
 name from the store or from a backup of it is no cookie and opens nothing. A store of your own needs no crypto: it keeps
-the sealed bytes under the name it gets.
+the bytes, sealed under a subkey of `STATE_KEY` for records alone, under the name it gets.
 
 On Workers, `durableObjectContextStore(namespace, { pruneAfterMs, maxRecordBytes })` (`/context/durable-object`)
 keeps each browser's record in its own Durable Object, shared by every instance; see

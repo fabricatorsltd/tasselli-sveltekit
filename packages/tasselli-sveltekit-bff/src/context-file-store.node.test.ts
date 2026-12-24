@@ -1,5 +1,5 @@
 /// <reference types="node" />
-import { createCipheriv, createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -111,6 +111,44 @@ test('the context layer reads files sealed in the earlier file layout (iv, tag, 
   const layer = createContextLayer({ config: configFor(directory), store: fileContextStore({ directory }) });
   const seen = await layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => ({ csrf: 'csrf' in context, binding: context.cookies['__Host-tasselli-client']?.value }));
   assert.deepEqual(seen, { csrf: false, binding: 'bind' }, 'the stored token of the earlier layout is dropped; the token now derives from the id');
+});
+
+test('a record is sealed under a subkey of its own; one sealed under the state key itself opens and moves to the subkey with its next write', async () => {
+  directory = await mkdtemp(join(tmpdir(), 'kit-store-'));
+  const id = 'e'.repeat(43);
+  const file = join(directory, `${createHash('sha256').update(id).digest('hex')}.sealed`);
+  const [stateKey, recordKey] = [Buffer.from(key, 'base64url'), createHmac('sha256', Buffer.from(key, 'base64url')).update('tasselli-sveltekit record v1').digest()];
+  const write = async (under: Buffer, theme: string) => {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', under, iv);
+    cipher.setAAD(Buffer.from(id));
+    const body = Buffer.concat([cipher.update(JSON.stringify({ schema: 1, expiresAt: Date.now() + 60_000, cookies: { access: { value: theme } }, product: null })), cipher.final()]);
+    await writeFile(file, Buffer.concat([iv, cipher.getAuthTag(), body]));
+  };
+  const opens = async (under: Buffer) => {
+    const sealed = await readFile(file);
+    const decipher = createDecipheriv('aes-256-gcm', under, sealed.subarray(0, 12));
+    decipher.setAAD(Buffer.from(id));
+    decipher.setAuthTag(sealed.subarray(12, 28));
+    try {
+      return JSON.parse(Buffer.concat([decipher.update(sealed.subarray(28)), decipher.final()]).toString()).cookies.access.value as string;
+    } catch {
+      return undefined;
+    }
+  };
+  const layer = createContextLayer({ config: configFor(directory), store: fileContextStore({ directory }) });
+  const open = (change = false) => layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => {
+    if (change) context.refreshRetry = randomBytes(4).toString('hex');
+    return context.cookies.access?.value;
+  });
+  await write(stateKey, 'earlier');
+  assert.strictEqual(await open(), 'earlier');
+  assert.strictEqual(await opens(stateKey), 'earlier', 'a read writes nothing');
+  await open(true);
+  assert.deepEqual([await opens(stateKey), await opens(recordKey)], [undefined, 'earlier']);
+  assert.strictEqual(await open(), 'earlier');
+  await write(randomBytes(32), 'another key');
+  assert.isUndefined(await open());
 });
 
 test('the sessions of the files written before the layer took the digest go on under the same names, also in a namespace, and no name opens one', async () => {

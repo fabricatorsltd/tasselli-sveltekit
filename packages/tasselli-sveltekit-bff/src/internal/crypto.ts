@@ -77,42 +77,14 @@ function aesKey(key: string): Promise<CryptoKey> {
   return pending;
 }
 
-/**
- * AES-256-GCM with the browser id as additional data, so a record cannot be replayed under another id. Layout:
- * iv (12 bytes), tag (16 bytes), ciphertext. `json` is the value as JSON text.
- */
-export async function seal(key: string, browserId: string, json: string): Promise<Uint8Array> {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const encrypted = new Uint8Array(
-    await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(browserId) }, await aesKey(key), encoder.encode(json)),
-  );
-  const tag = encrypted.subarray(encrypted.length - 16);
-  const ciphertext = encrypted.subarray(0, encrypted.length - 16);
-  const out = new Uint8Array(12 + 16 + ciphertext.length);
-  out.set(iv, 0);
-  out.set(tag, 12);
-  out.set(ciphertext, 28);
-  return out;
-}
-
-/** The value sealed under this key and browser id; throws when the bytes were changed or sealed otherwise. */
-export async function unseal(key: string, browserId: string, sealed: Uint8Array): Promise<unknown> {
-  if (sealed.length < 28) throw new TypeError('Sealed record too short.');
-  const iv = sealed.slice(0, 12);
-  const joined = new Uint8Array(sealed.length - 12);
-  joined.set(sealed.subarray(28), 0);
-  joined.set(sealed.subarray(12, 28), sealed.length - 28);
-  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(browserId) }, await aesKey(key), joined);
-  return JSON.parse(decoder.decode(plain));
-}
-
 const subKeys = new Map<string, Promise<CryptoKey>>();
 const flowLabel = encoder.encode('tasselli-sveltekit oidc flow v1');
 const rememberedLabel = encoder.encode('tasselli-sveltekit remembered factor v1');
+const recordLabel = encoder.encode('tasselli-sveltekit record v1');
 
-// AES-256-GCM under a subkey of the state key per label, for the cookies the browser holds as ciphertext only: the OIDC
-// flow cookie never shows the context id it names, and the remembered factor cookie never shows the secret. A label
-// seals only its own cookie: a value of one does not open as the other.
+// AES-256-GCM under a subkey of the state key per label, for the records of the store and for the cookies the browser holds
+// as ciphertext only: the OIDC flow cookie never shows the context id it names, and the remembered factor cookie never
+// shows the secret. A label seals only its own values: a value of one does not open as another.
 function subKey(stateKey: string, label: Uint8Array<ArrayBuffer>, name: string): Promise<CryptoKey> {
   const id = `${name}:${stateKey}`;
   let pending = subKeys.get(id);
@@ -124,6 +96,39 @@ function subKey(stateKey: string, label: Uint8Array<ArrayBuffer>, name: string):
     subKeys.set(id, pending);
   }
   return pending;
+}
+
+/**
+ * AES-256-GCM under the state key's subkey for records, with the browser id as additional data, so a record cannot be
+ * replayed under another id. Layout: iv (12 bytes), tag (16 bytes), ciphertext. `json` is the value as JSON text.
+ */
+export async function seal(key: string, browserId: string, json: string): Promise<Uint8Array> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = new Uint8Array(
+    await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(browserId) }, await subKey(key, recordLabel, 'record'), encoder.encode(json)),
+  );
+  const tag = encrypted.subarray(encrypted.length - 16);
+  const ciphertext = encrypted.subarray(0, encrypted.length - 16);
+  const out = new Uint8Array(12 + 16 + ciphertext.length);
+  out.set(iv, 0);
+  out.set(tag, 12);
+  out.set(ciphertext, 28);
+  return out;
+}
+
+/**
+ * The value sealed under this key and browser id; throws when the bytes were changed or sealed otherwise. A record sealed
+ * under the state key itself (0.9.2 and before) opens too, and gets the subkey with its next write.
+ */
+export async function unseal(key: string, browserId: string, sealed: Uint8Array): Promise<unknown> {
+  if (sealed.length < 28) throw new TypeError('Sealed record too short.');
+  const iv = sealed.slice(0, 12);
+  const joined = new Uint8Array(sealed.length - 12);
+  joined.set(sealed.subarray(28), 0);
+  joined.set(sealed.subarray(12, 28), sealed.length - 28);
+  const open = (opener: CryptoKey) => crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(browserId) }, opener, joined);
+  const plain = await open(await subKey(key, recordLabel, 'record')).catch(async () => open(await aesKey(key)));
+  return JSON.parse(decoder.decode(plain));
 }
 
 async function sealWith(stateKey: string, label: Uint8Array<ArrayBuffer>, name: string, value: unknown): Promise<string> {
