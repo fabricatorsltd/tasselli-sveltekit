@@ -1043,7 +1043,7 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.security.session_meta` | Signed in {created}, last active {active} | `SecurityPanel` |
 | `kit.security.session_revoke_label` | Sign out {name}, signed in {date} | `SecurityPanel` |
 | `kit.security.session_revoke_title` | Sign out {name}? | `SecurityPanel` |
-| `kit.security.session_revoke_text` | That session ends, and signing in there again needs your sign-in methods. | `SecurityPanel` |
+| `kit.security.session_revoke_text` | That session ends. Signing in there again needs your sign-in methods; on a trusted device the password may be enough. | `SecurityPanel` |
 | `kit.security.session_revoked` | The session was signed out. | `SecurityPanel` |
 | `kit.security.session_current_label` | Sign out on this device | `SecurityPanel` |
 | `kit.security.session_current_title` | Sign out on this device? | `SecurityPanel` |

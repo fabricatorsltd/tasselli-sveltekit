@@ -261,7 +261,7 @@
   "kit.security.session_meta": "Accesso {created}, ultima attività {active}",
   "kit.security.session_revoke_label": "Esci da {name}, accesso del {date}",
   "kit.security.session_revoke_title": "Uscire da {name}?",
-  "kit.security.session_revoke_text": "Quella sessione termina e per accedere di nuovo lì servono i tuoi metodi di accesso.",
+  "kit.security.session_revoke_text": "Quella sessione termina. Per accedere di nuovo lì servono i tuoi metodi di accesso; su un dispositivo attendibile può bastare la password.",
   "kit.security.session_revoked": "La sessione è stata chiusa.",
   "kit.security.session_current_label": "Esci su questo dispositivo",
   "kit.security.session_current_title": "Uscire su questo dispositivo?",
