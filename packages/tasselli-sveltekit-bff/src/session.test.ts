@@ -1086,6 +1086,45 @@ test('a throwing signIn hook leaves nothing under the pre-login context id', asy
   assert.isTrue(store.records.has(await recordName(after)));
 });
 
+test('a product hook that throws keeps no state of the previous person, and the listeners are told', async () => {
+  const theirs = () => ({ mine: [{ userId: tasselliTestUserId, text: 'note' }], theme: 'dark' });
+  const broken = () => { throw new Error('product bug'); };
+  const failing = defineProductContext<Drafts>({ ...drafts, on: { signIn: broken, signOut: broken, revokeAll: broken, sessionExpired: broken, noSession: broken } });
+  const other = '0198c0de-0000-7000-8000-00000000beef';
+  const anonymousError = () => tasselliSessionErrorResponse('Authentication.InvalidSession', { status: 401 });
+  type Case = [name: string, event: string, routes: Record<string, Handler[]>, act: (session: ReturnType<typeof setup>['session'], event: TestRequestEvent, context: Ctx) => Promise<unknown>, prepare?: (context: Ctx) => void];
+  const cases: Case[] = [
+    ['a sign-in', 'signIn', {}, (session, event, context) => session.establishSession(event, context, tasselliLoginSignedIn())],
+    ['a sign-out', 'signOut', { 'POST /auth/session/browser/logout': [tasselliSessionResponse(null, {})] }, (session, event, context) => session.signOut(event, context)],
+    ['a revoke-all', 'revokeAll', { 'POST /auth/session/browser/revoke-all': [tasselliSessionResponse(null, {})] }, (session, event, context) => session.revokeAll(event, context)],
+    ['an expiry', 'sessionExpired', { 'GET /auth/identity/state': [anonymousError()], 'POST /auth/session/browser/refresh': [anonymousError()] }, (session, event, context) => session.readState(event, context)],
+    ['a state without a session', 'noSession', {}, (session, event, context) => session.readState(event, context), (context) => void (context.cookies = {})],
+    ['a state of another person', 'sessionExpired', { 'GET /auth/identity/state': [stateAnswer({ userId: other })] }, (session, event, context) => session.readState(event, context)],
+    ['a refused state', 'sessionExpired', { 'GET /auth/identity/state': [tasselliSuccessResponse({ status: 'odd' })] }, (session, event, context) => session.readState(event, context)],
+  ];
+  for (const [name, told, routes, act, prepare] of cases) {
+    const { session, run, unauthorized } = setup({ 'GET /auth/session/browser/context': [contextAnswer()], ...routes }, { product: failing });
+    const heard: string[] = [];
+    identityListeners.get(session)!.add((_event, context, event) => void heard.push(`${event} ${(context as Ctx).product.theme}`));
+    await run(async (context) => {
+      signedInJar(context);
+      prepare?.(context);
+      context.subject = tasselliTestUserId;
+      context.product = theirs();
+    });
+    let failure: unknown;
+    await run((context, event) => act(session, event, context)).catch((error: unknown) => (failure = error));
+    assert.match(String(failure), /product bug/, `${name}: the failure still reaches the caller`);
+    assert.deepEqual(heard, [`${told} null`], `${name}: told once, with nothing of the previous person`);
+    const kept = await run(async (context) => ({ product: context.product, held: context.heldProduct, subject: context.subject }));
+    assert.deepEqual(kept.product, { mine: [], theme: null }, name);
+    assert.notInclude(JSON.stringify(kept.held ?? null), 'note', name);
+    if (name === 'a state of another person') assert.strictEqual(kept.subject, other);
+    if (name === 'a refused state') assert.isUndefined(kept.subject);
+    if (name === 'an expiry') assert.deepEqual(unauthorized, ['none'], 'the product still hears of the expiry');
+  }
+});
+
 test('admitWrite takes only same-origin writes that carry the context CSRF token', async () => {
   const { session, layer, store } = setup({});
   const first = requestEvent();

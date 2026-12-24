@@ -361,6 +361,27 @@ test('product state is validated and the identity hooks decide what survives', a
   assert.deepEqual(context.product, { mine: [], theme: null }, 'an event without a hook resets the state');
 });
 
+test('an identity event leaves an empty slot when the product cannot make its initial state', async () => {
+  let broken = false;
+  const initial = () => {
+    if (broken) throw new Error('product bug');
+    return { mine: [], theme: null };
+  };
+  const layer = createContextLayer<Drafts>({ config, store: memoryContextStore(), product: defineProductContext<Drafts>({ ...drafts, initial, on: {} }) });
+  const id = await storedBrowser(layer, (context) => void (context.product.theme = 'dark'));
+  const open = <T>(action: (context: KitContext<Drafts>) => T) => layer.withContext(requestEvent({ cookies: { '__Host-app-context': id }, method: 'POST' }), async (context) => action(context));
+  const failure = await open((context) => {
+    broken = true;
+    try {
+      layer.identityEvent(context, 'signOut');
+    } finally {
+      broken = false;
+    }
+  }).then(() => undefined, (error: unknown) => error);
+  assert.match(String(failure), /product bug/);
+  assert.deepEqual(await open((context) => context.product), { mine: [], theme: null });
+});
+
 test('without the store settings the context layer answers 503 Bff.InvalidConfiguration', async () => {
   const plain = defineBffConfig(() => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en' }));
   const error = await rejected(createContextLayer({ config: plain, store: memoryContextStore() }).withContext(requestEvent(), async () => undefined));
