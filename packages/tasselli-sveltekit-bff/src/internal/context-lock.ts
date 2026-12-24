@@ -22,6 +22,11 @@ export interface ContextLock {
   flush(event: RequestEvent, context: KitContext<unknown>): Promise<void>;
   /** Mints the id of the next rotation and warms its store beside the backend call that may lead to it. */
   prepareRotation(context: KitContext<unknown>): void;
+  /**
+   * Runs `task` once this call has stored its context and released the lock, before the caller gets its result. A call
+   * whose context is not stored runs none. The task answers for its own failures.
+   */
+  afterStored(context: KitContext<unknown>, task: () => Promise<void>): void;
   /** Marks the session ended in this call: its rotation is stored even when another process wrote the record meanwhile. */
   end(context: KitContext<unknown>): void;
 }

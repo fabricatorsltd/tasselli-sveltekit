@@ -2066,6 +2066,117 @@ test('the refresh cookie goes to the refresh and logout routes alone, also under
   assert.deepEqual(carried, [['/orders', undefined], ['/auth/session/browser/refresh', 'r1'], ['/orders', undefined], ['/auth/session/browser/logout', 'r2']]);
 });
 
+test('a sign-in over a session logs the replaced one out at the host, once the new one is stored, and never fails for it', async () => {
+  const next = '0198c0de-0000-7000-8000-00000000beef';
+  const inner = memoryContextStore();
+  let log: string[] = [];
+  let broken = false;
+  const store: ContextStore = {
+    ...inner,
+    rotate: async (...args) => {
+      if (broken) throw new Error('disk');
+      log.push('stored');
+      return inner.rotate(...args);
+    },
+  };
+  const taken = () => tasselliSessionResponse(null, { cookies: ['access', 'refresh', 'client'].map((name) => tasselliCookieDeletion(prefix + name)) });
+  const grant = (session: Record<string, unknown> = {}) => tasselliSessionResponse(tasselliSessionGrant({ csrfToken: 'csrf-2', session: { userId: next, ...session } }), { cookies: tasselliGrantCookies({ access: 'a2', refresh: 'r2', client: 'binding-2' }) });
+  const signIn = async (options: { login?: Response; logout?: Handler; over?: boolean; product?: typeof drafts } = {}) => {
+    log = [];
+    const harness = setup({
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /auth/session/browser/login': [options.login ?? grant()],
+      'POST /auth/session/browser/logout': [(request) => (log.push('logout'), typeof options.logout === 'function' ? options.logout(request) : (options.logout ?? taken()))],
+    }, { store, ...(options.product ? { product: options.product } : {}) });
+    if (options.over !== false) await harness.run(async (context) => signedInJar(context));
+    let failure: unknown;
+    const outcome = await harness.run((context, event) => harness.session.establishSession(event, context, { userId: next, proof: 'login-proof' })).catch((error: unknown) => void (failure = error));
+    const jar = await harness.run(async (context) => ['access', 'refresh', 'client'].map((name) => context.cookies[prefix + name]?.value));
+    return { outcome, failure, jar, log, last: harness.requests.at(-1)! };
+  };
+  const original = console.error;
+  const logged: string[] = [];
+  console.error = (line: string) => void logged.push(line);
+  try {
+    const signedIn = await signIn();
+    assert.strictEqual(signedIn.outcome?.status, 'signedIn');
+    assert.deepEqual(signedIn.log, ['stored', 'logout']);
+    assert.deepEqual([signedIn.last.headers.get('cookie'), signedIn.last.headers.get('x-session-csrf')], [`${prefix}access=a1; ${prefix}refresh=r1; ${prefix}client=binding-1`, 'csrf-1'], 'under the binding and the token of the old session');
+    assert.deepEqual(signedIn.jar, ['a2', 'r2', 'binding-2'], 'the cookies the host deletes are those of the old session');
+
+    // Whatever the logout answers, the person is signed in.
+    const refusals: [Handler, number][] = [[tasselliSessionErrorResponse('Authentication.InvalidSession', { status: 401 }), 0], [new Response('down', { status: 500 }), 1], [() => { throw new Error('no answer'); }, 1]];
+    for (const [logout, reported] of refusals) {
+      logged.length = 0;
+      const answer = await signIn({ logout });
+      assert.deepEqual([answer.outcome?.status, answer.log, answer.jar], ['signedIn', ['stored', 'logout'], ['a2', 'r2', 'binding-2']]);
+      assert.lengthOf(logged, reported);
+      if (reported) assert.match(logged[0]!, /Logout of the replaced session failed: /);
+    }
+
+    // The new session is not stored: the old one is all the browser has, and it stays.
+    broken = true;
+    const unstored = await signIn();
+    broken = false;
+    assert.strictEqual((unstored.failure as AppError).code, 'Bff.ContextUnavailable');
+    assert.deepEqual([unstored.log, unstored.jar], [[], ['a1', 'r1', 'binding-1']]);
+
+    // A hook that throws leaves the new session stored, so the old one ends.
+    const hook = await signIn({ product: defineProductContext<Drafts>({ ...drafts, on: { signIn: () => { throw new Error('product bug'); } } }) });
+    assert.match(String(hook.failure), /product bug/);
+    assert.deepEqual(hook.log, ['stored', 'logout']);
+
+    assert.deepEqual((await signIn({ over: false })).log.filter((line) => line === 'logout'), [], 'nothing to end at a first sign-in');
+    assert.deepEqual((await signIn({ login: grant({ actor: { userId: tasselliTestUserId } }) })).log, ['stored'], 'the host ends the session an impersonation starts from');
+  } finally {
+    console.error = original;
+  }
+});
+
+test('the answer of a sign-in keeps its own trace id when the logout of the replaced session is refused', async () => {
+  const refusal = new Response(JSON.stringify({ code: 'Host.Down' }), { status: 500, headers: { 'content-type': 'application/json', 'x-tasselli-traceid': '0af7651916cd43dd8448eb211c80319c' } });
+  const { session, run } = setup({
+    'POST /auth/session/browser/login': [tasselliSessionResponse(tasselliSessionGrant({ csrfToken: 'csrf-2' }), { cookies: tasselliGrantCookies({ client: 'binding-2' }) })],
+    'POST /auth/session/browser/logout': [refusal],
+  });
+  await run(async (context) => signedInJar(context));
+  const trace = { traceId: '4bf92f3577b34da6a3ce929d0e0e4736', spanId: '00f067aa0ba902b7' };
+  const original = console.error;
+  console.error = () => undefined;
+  try {
+    await run((context, event) => {
+      (event.locals as { trace?: unknown }).trace = trace;
+      return session.establishSession(event, context, { userId: tasselliTestUserId, proof: 'login-proof' });
+    });
+  } finally {
+    console.error = original;
+  }
+  assert.deepEqual(trace, { traceId: '4bf92f3577b34da6a3ce929d0e0e4736', spanId: '00f067aa0ba902b7' });
+});
+
+test('the logout of a replaced session holds a sign-in back for 5 seconds at most', async () => {
+  let asked!: () => void;
+  const sent = new Promise<void>((resolve) => (asked = resolve));
+  const { session, run } = setup({
+    'POST /auth/session/browser/login': [tasselliSessionResponse(tasselliSessionGrant({ csrfToken: 'csrf-2' }), { cookies: tasselliGrantCookies({ client: 'binding-2' }) })],
+    'POST /auth/session/browser/logout': [() => (asked(), new Promise<Response>(() => undefined))],
+  });
+  await run(async (context) => signedInJar(context));
+  const [timer, original] = [globalThis.setTimeout, console.error];
+  const logged: string[] = [];
+  console.error = (line: string) => void logged.push(line);
+  // The five seconds pass once the host has the logout, which it never answers.
+  globalThis.setTimeout = ((action: () => void, ms?: number) => (ms === 5_000 ? void sent.then(action) : timer(action, ms))) as typeof setTimeout;
+  try {
+    const answer = await run((context, event) => session.establishSession(event, context, { userId: tasselliTestUserId, proof: 'login-proof' }));
+    assert.strictEqual(answer.status, 'signedIn');
+    assert.match(logged[0] ?? '', /Logout of the replaced session failed: Bff\.BackendUnavailable$/);
+  } finally {
+    globalThis.setTimeout = timer;
+    console.error = original;
+  }
+});
+
 test('a render that refreshes reads the renewed state once: the loads after the refresh share it', async () => {
   const { session, layer, run, loads, calls } = parallelSetup({
     'GET /auth/identity/state': [tasselliSessionErrorResponse('Authentication.InvalidSession'), stateAnswer(), stateAnswer()],
