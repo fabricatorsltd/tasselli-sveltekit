@@ -477,3 +477,62 @@ describe('ConfirmDialog: typed confirmations', () => {
     expect((within(screen.getByRole('alertdialog')).getByLabelText('Type Acme to confirm') as HTMLInputElement).value).toBe('');
   });
 });
+
+describe('ConfirmDialog: what was confirmed', () => {
+  // A step-up that waits until the test answers, over one dialog whose props the test changes meanwhile.
+  function waiting(props: Partial<ConfirmDialogProps> = {}) {
+    let answer!: (verified: boolean) => void;
+    const stepUp = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    const sent: string[] = [];
+    let target = 'A';
+    const confirm = {
+      title: 'Delete invoice A?',
+      label: 'Delete',
+      typed: { phrase: 'delete' },
+      action: async () => {
+        if (sent.length === 0 && stepUp.mock.calls.length === 0) throw refusal;
+        sent.push(target);
+      },
+      ...props,
+    } as ConfirmDialogProps;
+    const view = render(Host, { props: { confirm, config: { stepUp } } });
+    return {
+      sent,
+      stepUp,
+      user: userEvent.setup(),
+      trigger: screen.getByRole('button', { name: 'Delete' }),
+      answer: (verified = true) => answer(verified),
+      move: (next: string) => {
+        target = next;
+        return view.rerender({ confirm: { ...confirm, title: `Delete invoice ${next}?` }, config: { stepUp } });
+      },
+    };
+  }
+  const typeAndConfirm = async (user: ReturnType<typeof userEvent.setup>, trigger: HTMLElement) => {
+    await user.click(trigger);
+    await user.keyboard('delete{Enter}');
+  };
+
+  it('runs nothing when the dialog moved to another item during the step-up, and asks again', async () => {
+    const view = waiting();
+    await typeAndConfirm(view.user, view.trigger);
+    await waitFor(() => expect(view.stepUp).toHaveBeenCalled());
+    await view.move('B');
+    view.answer();
+    const dialog = screen.getByRole('alertdialog', { name: 'Delete invoice B?' });
+    await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toBe('This changed while you were confirming. Check it and confirm again.'));
+    expect(view.sent).toEqual([]);
+    expect((within(dialog).getByRole('textbox') as HTMLInputElement).value).toBe('');
+    await view.user.type(within(dialog).getByRole('textbox'), 'delete{Enter}');
+    await waitFor(() => expect(view.sent).toEqual(['B']));
+  });
+
+  it('runs the action again after the step-up while the question is the same', async () => {
+    const view = waiting();
+    await typeAndConfirm(view.user, view.trigger);
+    await waitFor(() => expect(view.stepUp).toHaveBeenCalled());
+    view.answer();
+    await waitFor(() => expect(view.sent).toEqual(['A']));
+    await waitFor(() => expect(dialogOf()).toBeNull());
+  });
+});
