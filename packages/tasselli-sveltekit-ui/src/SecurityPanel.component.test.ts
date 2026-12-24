@@ -1036,6 +1036,19 @@ describe('SecurityPanel: sessions', () => {
     expect(client.count('/session/revoke-all')).toBe(1);
   });
 
+  it.each([
+    ['the anonymous state', { state: { status: 'anonymous' as const, csrf: 'csrf-2' } }],
+    ['no state', { state: null }],
+  ])('shows nothing of the account after signing out everywhere answered %s, with no callback', async (_, answer) => {
+    const { user } = mount({ handlers: { '/session/revoke-all': answer }, factors: [{ id: 'f1', name: 'Laptop key', method: 'passkey', createdAt: '2026-10-01T00:00:00Z' }] });
+    await screen.findByText('Laptop key');
+    await user.click(screen.getByRole('button', { name: 'Sign out everywhere' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Sign out' }));
+    await waitFor(() => expect(statusText()).toBe('Sign in to continue.'));
+    expect(screen.queryByText('Laptop key')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Sign out everywhere' })).toBeNull();
+  });
+
   const live = (id: string, extra: Record<string, unknown> = {}) => ({
     id,
     profile: 'browser',
