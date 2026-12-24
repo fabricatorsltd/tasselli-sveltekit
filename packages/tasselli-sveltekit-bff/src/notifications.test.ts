@@ -106,7 +106,7 @@ test('the list reads the product scope with the sealed session and answers check
   assert.strictEqual(response.headers.get('cache-control'), 'private, no-store');
   assert.deepEqual(await response.json(), { items: [sample()], unread: 3, unreadCapped: false, nextAfter: 'ZGVm' });
   const request = fake.calls[0]!;
-  assert.strictEqual(request.headers.get('cookie'), `${prefix}access=a1; ${prefix}refresh=r1; ${prefix}client=binding-1`);
+  assert.strictEqual(request.headers.get('cookie'), `${prefix}access=a1; ${prefix}client=binding-1`);
   assert.strictEqual(request.headers.get('x-bff-secret'), 's'.repeat(40));
 });
 

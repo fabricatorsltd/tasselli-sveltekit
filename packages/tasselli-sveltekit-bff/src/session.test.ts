@@ -2041,6 +2041,31 @@ for (const [login, persistent] of [['a remembered login', true], ['a login for t
   });
 }
 
+test('the refresh cookie goes to the refresh and logout routes alone, also under paths of the product', async () => {
+  const jar = () => Object.fromEntries(['access', 'refresh', 'client'].map((name) => [prefix + name, { value: name[0]!, path: '/' }]));
+  const sent = (strategy: ReturnType<typeof sealedContext>, path: string) =>
+    new Headers(strategy.requestHeaders(requestEvent(), { cookies: jar(), product: null } as unknown as KitContext<unknown>, path)).get('cookie');
+  const [without, whole] = [`${prefix}access=a; ${prefix}client=c`, `${prefix}access=a; ${prefix}refresh=r; ${prefix}client=c`];
+  const usual = sealedContext();
+  for (const [name, path] of Object.entries(usual.paths)) if (path) assert.strictEqual(sent(usual, path), ['refresh', 'logout'].includes(name) ? whole : without, name);
+  for (const path of ['/orders', '/auth/session/browser/refresh/x', '/auth/identity/login/browser/password', '/auth/session/refresh']) assert.strictEqual(sent(usual, path), without, path);
+  const moved = sealedContext({ paths: { refresh: '/gate/renew', logout: '/gate/leave' } });
+  assert.deepEqual(['/gate/renew', '/gate/leave', '/auth/session/browser/refresh'].map((path) => sent(moved, path)), [whole, whole, without]);
+
+  const { session, run, requests } = setup({
+    'POST /orders': [tasselliSessionErrorResponse('Authentication.InvalidSession'), tasselliSessionResponse({ ok: true })],
+    'POST /auth/session/browser/refresh': [tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies({ access: 'a2', refresh: 'r2', client: 'binding-1' }) })],
+    'POST /auth/session/browser/logout': [tasselliSessionResponse(null, {})],
+  });
+  await run(async (context, event) => {
+    signedInJar(context);
+    await session.authenticatedUpstream(event, context, '/orders', { method: 'POST', body: {} });
+    await session.signOut(event, context);
+  });
+  const carried = requests.map((request) => [new URL(request.url).pathname, /refresh=([^;]*)/.exec(request.headers.get('cookie') ?? '')?.[1]]);
+  assert.deepEqual(carried, [['/orders', undefined], ['/auth/session/browser/refresh', 'r1'], ['/orders', undefined], ['/auth/session/browser/logout', 'r2']]);
+});
+
 test('a render that refreshes reads the renewed state once: the loads after the refresh share it', async () => {
   const { session, layer, run, loads, calls } = parallelSetup({
     'GET /auth/identity/state': [tasselliSessionErrorResponse('Authentication.InvalidSession'), stateAnswer(), stateAnswer()],

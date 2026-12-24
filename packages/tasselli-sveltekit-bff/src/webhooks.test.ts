@@ -144,7 +144,7 @@ test('the list reads the product scope with the sealed session and answers check
   assert.deepEqual(await (await webhooks.types(get(who, '/webhooks/types') as never)).json(), { types: [{ key: 'invoice.paid', description: 'Paid.', example: { amount: 5 }, deprecated: false, replacedBy: null }] });
   assert.deepEqual(await (await webhooks.get(get(who, `/webhooks/subscriptions/${id}`, { params: { id } }) as never)).json(), sample());
   const request = fake.calls[0]!;
-  assert.strictEqual(request.headers.get('cookie'), `${prefix}access=a1; ${prefix}refresh=r1; ${prefix}client=binding-1`);
+  assert.strictEqual(request.headers.get('cookie'), `${prefix}access=a1; ${prefix}client=binding-1`);
   assert.strictEqual(request.headers.get('x-bff-secret'), 's'.repeat(40));
 });
 

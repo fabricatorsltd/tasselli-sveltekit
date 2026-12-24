@@ -290,6 +290,8 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
       const value = Object.entries(context.cookies)
         .filter(([name, cookie]) => {
           if (!allowed(name) || (cookie.expiresAt !== undefined && cookie.expiresAt <= now)) return false;
+          // What renews the session goes only where the host reads it: no other route, and no log on its way, holds it.
+          if (name === names.refresh && path !== paths.refresh && path !== paths.logout) return false;
           const scope = cookie.path ?? '/';
           return scope === '/' || path === scope || path.startsWith(`${scope.replace(/\/$/, '')}/`);
         })
