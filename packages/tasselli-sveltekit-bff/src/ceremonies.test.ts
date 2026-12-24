@@ -2063,17 +2063,17 @@ test('an identifier-selected passkey sign-in sends the identifier to the product
     },
     { table: identifierTable() },
   );
-  const begin = await op('/login/passkey/identifier', { login: 'ada' }, { requestId: 'identifier-begin-0001' });
+  const begin = await op('/login/passkey/identifier', { login: 'ada@example.com' }, { requestId: 'identifier-begin-0001' });
   assert.strictEqual(begin.status, 200, JSON.stringify(begin.body));
   assert.deepEqual(begin.body, { state: null, value: { publicKey: allowList, expiresAt: begin.body.value.expiresAt } }, 'the allow-list reaches the browser as the product made it');
   assert.notInclude(JSON.stringify(begin.body), productContinuation);
   assert.notInclude(JSON.stringify(begin.body), 'ch-id-1');
-  assert.deepEqual(await json(requests[1]!), { username: 'ada' });
+  assert.deepEqual(await json(requests[1]!), { username: 'ada@example.com' });
   const stored = await withContext((context) => ({ enrollment: context.enrollment, receipts: JSON.stringify(context.receipts) }));
   assert.deepEqual([stored.enrollment?.kind, stored.enrollment?.challengeId, stored.enrollment?.continuation], ['passkey-identifier-login', 'ch-id-1', productContinuation]);
   assert.notInclude(stored.receipts, productContinuation, 'no receipt keeps the continuation');
-  assert.notInclude(stored.receipts, 'ada', 'nor the identifier');
-  const replay = await op('/login/passkey/identifier', { login: 'ada' }, { requestId: 'identifier-begin-0001' });
+  assert.notInclude(stored.receipts, 'ada@example.com', 'nor the identifier');
+  const replay = await op('/login/passkey/identifier', { login: 'ada@example.com' }, { requestId: 'identifier-begin-0001' });
   assert.deepEqual(replay.body.value, begin.body.value, 'a replay answers the same options');
 
   const done = await op('/login/passkey/identifier/complete', { credential: { id: 'Y3JlZC0x', response: { signature: 's' } } });
