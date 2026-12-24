@@ -553,6 +553,39 @@ test('a public response with a CSP nonce is never shared-cacheable, and the down
   }
 });
 
+test('an answer that must not be stored carries no header a CDN or an old cache reads instead of Cache-Control', async () => {
+  const routes = defineRoutes({ public: ['/'] });
+  const targeted = { 'CDN-Cache-Control': 'max-age=600', 'Cloudflare-CDN-Cache-Control': 'max-age=600', 'Surrogate-Control': 'max-age=600', 'X-Accel-Expires': '600', 'Edge-Control': 'max-age=600', 'X-LiteSpeed-Cache-Control': 'public,max-age=600', Expires: 'Wed, 21 Oct 2099 07:28:00 GMT' };
+  const names = Object.keys(targeted);
+  const original = console.error;
+  const logged: string[] = [];
+  console.error = (message: string) => void logged.push(String(message));
+  const left = async (routeId: string, headers: Record<string, string>, status = 200) => {
+    const answer = await run({ routes }, { routeId, url: `https://app.example${routeId}` }, () => new Response('x', { status, headers })).response;
+    return { cache: answer.headers.get('cache-control'), kept: names.filter((name) => answer.headers.has(name)) };
+  };
+  try {
+    const never = { cache: 'private, no-store', kept: [] };
+    assert.deepEqual(await left('/orders', targeted), never, 'a private page');
+    assert.deepEqual(await left('/', targeted, 404), never, 'an error');
+    assert.deepEqual(await left('/', { ...targeted, 'set-cookie': 'a=1' }), never, 'an answer that sets a cookie');
+    assert.deepEqual(await left('/', { ...targeted, 'cache-control': 'public, max-age=60' }), { cache: 'public, max-age=60', kept: names }, 'a public page keeps its own');
+
+    logged.length = 0;
+    const nonce = { 'content-security-policy': "script-src 'nonce-abc'" };
+    for (const name of names.filter((candidate) => candidate !== 'Expires')) {
+      assert.deepEqual(await left('/', { ...nonce, [name]: targeted[name as keyof typeof targeted] }), never, name);
+      assert.include(logged.pop()!, `shared-cacheable (${name.toLowerCase()}: ${targeted[name as keyof typeof targeted]})`);
+    }
+    for (const [name, value] of [['CDN-Cache-Control', 'no-store'], ['X-Accel-Expires', '0'], ['Surrogate-Control', 'private']] as const) {
+      assert.deepEqual(await left('/', { ...nonce, [name]: value }), { cache: 'private, max-age=60', kept: [name] });
+    }
+    assert.deepEqual(logged, []);
+  } finally {
+    console.error = original;
+  }
+});
+
 test('the account language found while the page loads decides the same render, and a parallel render keeps its own', async () => {
   const browserGerman = { cookies: { PARAGLIDE_LOCALE: 'de', tz: 'Europe/Berlin' }, headers: { 'accept-language': 'de' } };
   const message = (event: RequestEvent) => ((event.locals as HandleLocals).presentation!.locale === 'en' ? 'Orders' : 'Bestellungen');

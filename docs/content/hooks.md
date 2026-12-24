@@ -56,8 +56,10 @@ For every request, in order:
    `Cache-Control: private, no-store` for a private route; for a public route the `Cache-Control` it set, else
    `publicCacheControl`, except that a public error or a public response that sets a cookie is `private, no-store`;
    `Content-Language`, `x-resolved-locale` and `x-resolved-timezone`; and `Vary: Cookie, Accept-Language` on private
-   routes only. A public response with a CSP nonce and a shared-cacheable `Cache-Control` is sent `private, no-store`
-   and logged. Answers the Paraglide middleware gives itself (a locale redirect) get the same headers, without the
+   routes only. A public response with a CSP nonce that a shared cache could store is sent `private, no-store`
+   and logged. An answer sent `private, no-store` loses the headers a CDN or an older cache reads first: `Expires`,
+   `CDN-Cache-Control` and its vendor forms, `Surrogate-Control`, `X-Accel-Expires`, `Edge-Control`,
+   `X-LiteSpeed-Cache-Control`. Answers the Paraglide middleware gives itself (a locale redirect) get the same headers, without the
    presentation ones, and are `private, no-store` with `Vary: Cookie, Accept-Language` on any path.
 
 Page placeholders for `src/app.html`:
