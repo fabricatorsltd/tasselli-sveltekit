@@ -524,6 +524,30 @@ test('prepare needs the CSRF token and answers the access expiry, refreshing onl
   assert.strictEqual((await realtime.prepare(prepareEvent(id, csrf, { verify: 'yes' }) as never)).status, 400);
 });
 
+test('prepare reads its body only for an admitted write, and at most 1 KiB of it', async () => {
+  const { bff, realtime } = setup();
+  const id = await browser(bff, (context) => signedIn(context, Date.now() + 300_000));
+  const csrf = await tokenOf(bff, id);
+  const send = async (token: string | undefined, { chunks = 100_000, headers = {} }: { chunks?: number; headers?: Record<string, string> } = {}) => {
+    let read = 0;
+    const body = new ReadableStream<Uint8Array>({ pull: (controller) => (read++ < chunks ? controller.enqueue(new TextEncoder().encode(' '.repeat(64))) : controller.close()) }, { highWaterMark: 0 });
+    const event = prepareEvent(id, token);
+    const request = new Request(event.request.url, { method: 'POST', headers: { ...Object.fromEntries(event.request.headers), ...headers }, body, duplex: 'half' } as RequestInit);
+    const { status, code } = await answer(await realtime.prepare({ ...event, request } as never));
+    return { status, code, read };
+  };
+  assert.deepEqual(await send(undefined), { status: 403, code: 'Bff.CsrfRejected', read: 0 });
+  assert.deepEqual(await send(csrf, { headers: { origin: 'https://other.example' } }), { status: 403, code: 'Bff.CsrfRejected', read: 0 });
+  assert.deepEqual(await send(csrf), { status: 413, code: 'Bff.InputTooLarge', read: 17 });
+  assert.deepEqual(await send(csrf, { headers: { 'content-length': '6400000' } }), { status: 413, code: 'Bff.InputTooLarge', read: 0 });
+  // No content type is asked of it, as before.
+  const plain = prepareEvent(id, csrf);
+  const headers = new Headers(plain.request.headers);
+  headers.set('content-type', 'text/plain');
+  const ok = await realtime.prepare({ ...plain, request: new Request(plain.request.url, { method: 'POST', headers, body: '{"verify":false}' }) } as never);
+  assert.strictEqual(ok.status, 200);
+});
+
 test('a verified prepare reads the state once for a live session, and ends a session revoked on the backend', async () => {
   const revoked = () => tasselliErrorResponse('Authentication.InvalidSession', { status: 401 });
   const { bff, realtime, fake } = setup({

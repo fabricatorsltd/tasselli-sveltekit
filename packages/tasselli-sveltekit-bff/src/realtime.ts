@@ -8,6 +8,7 @@ import { clientAddressReader } from './internal/client-address.ts';
 import { flowAccess } from './internal/flow-context.ts';
 import { headersFrom } from './internal/header-values.ts';
 import { identityListeners } from './internal/identity-listeners.ts';
+import { readText } from './internal/json-body.ts';
 import { createRealtimeLimiter, discard, relayWorkersSockets, type WorkersSocket } from './internal/realtime-relay.ts';
 import { realtimeSinkKey, realtimeSinkVersion } from './internal/realtime-sink.ts';
 import { BffConfigurationError, type BffSettings } from './internal/settings.ts';
@@ -148,6 +149,8 @@ const tokenPattern = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$/;
 const browserIdPattern = /^[A-Za-z0-9_-]{43}$/;
 // SignalR's default keep-alive is 15 seconds; an idle timeout must let at least two pings through.
 const minIdleMs = 30_000;
+// The bytes of a prepare request's body, which holds `{ verify }` at most.
+const prepareBodyLimit = 1024;
 
 function positive(value: unknown, name: string, minimum = 1): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < minimum) throw new TypeError(`realtime ${name} must be a whole number of at least ${minimum}.`);
@@ -466,26 +469,29 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
     }
   };
 
+  // The body of a prepare: none, or `{ verify }`.
+  async function asksVerified(request: Request): Promise<boolean> {
+    const text = await readText(request, prepareBodyLimit);
+    if (text === '') return false;
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      throw new AppError('Bff.InvalidInput', 400);
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new AppError('Bff.InvalidInput', 400);
+    const value = (body as { verify?: unknown }).verify;
+    if (value !== undefined && typeof value !== 'boolean') throw new AppError('Bff.InvalidInput', 400);
+    return value === true;
+  }
+
   const prepare: RequestHandler = async (event) => {
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json', 'cache-control': 'private, no-store' } });
     try {
       if (event.request.method !== 'POST') throw new AppError('Bff.RouteRejected', 404);
-      let verified = false;
-      const text = await event.request.text();
-      if (text !== '') {
-        let body: unknown;
-        try {
-          body = JSON.parse(text);
-        } catch {
-          throw new AppError('Bff.InvalidInput', 400);
-        }
-        if (!body || typeof body !== 'object' || Array.isArray(body)) throw new AppError('Bff.InvalidInput', 400);
-        const value = (body as { verify?: unknown }).verify;
-        if (value !== undefined && typeof value !== 'boolean') throw new AppError('Bff.InvalidInput', 400);
-        verified = value === true;
-      }
       const expiresAt = await bff.layer.withContext(event, async (context) => {
         session.admitWrite(event, context);
+        const verified = await asksVerified(event.request);
         const facts = strategy.inspect(event, context);
         if (facts.accessExpiresAt === null && !facts.refreshable) throw new AppError('Bff.SignInRequired', 401);
         if (verified && verify === 'state') {
