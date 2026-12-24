@@ -20,6 +20,7 @@ test('buildLink refuses an origin, a path, a token or a parameter that could sen
     ['backslash', () => buildLink(settings, '/\\evil.example', token)],
     ['query in the path', () => buildLink(settings, '/x?token=1', token)],
     ['fragment in the path', () => buildLink(settings, '/x#a', token)],
+    ['a long path with a space at its end', () => buildLink(settings, `/${'a'.repeat(20_000)} `, token)],
     ['empty token', () => buildLink(settings, '/x', '')],
     ['token that needs encoding', () => buildLink(settings, '/x', 'a b&c=d')],
     ['upper-case parameter', () => buildLink(settings, '/x', token, { parameter: 'Token' })],

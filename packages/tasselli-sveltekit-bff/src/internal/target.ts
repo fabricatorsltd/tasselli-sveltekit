@@ -7,7 +7,9 @@ import { visibleTraceId, type TraceLocals } from '../trace.ts';
 // Where a backend request goes, shared by the transport and the realtime gate: the path check and the default send
 // port. Kept off the public subpaths.
 
-const pathPattern = /^\/(?:[A-Za-z0-9._~!$&'()*+,;=:@%-]+\/?)*$/;
+// One repetition, never one inside another: a refused path costs one pass over it. The same holds for every path pattern
+// of the Kit; empty segments are a check of their own.
+const pathPattern = /^\/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$/;
 
 /**
  * Whether a path is safe to append to the backend origin: absolute, no empty or dot segments, no query, and no

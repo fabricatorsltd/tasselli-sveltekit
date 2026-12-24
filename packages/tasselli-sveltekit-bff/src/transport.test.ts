@@ -109,9 +109,12 @@ test('only registered method, path and query combinations reach the backend', as
     ['/orders/a%5Cb', {}],
     ['/orders/a%00', {}],
     ['/orders/%252e%252e', {}],
+    // One pass over a long path: a check that tries it again for each character would never end here.
+    [`/orders/${'a'.repeat(20_000)}"`, {}],
+    [`/orders/${'a/'.repeat(10_000)} `, {}],
   ] as const) {
     const error = await rejected(transport.upstream(event, path, options as never));
-    assert.strictEqual(error.code, 'Bff.RouteRejected', `${path} ${JSON.stringify(options)}`);
+    assert.strictEqual(error.code, 'Bff.RouteRejected', `${path.slice(0, 40)} ${JSON.stringify(options)}`);
     assert.strictEqual(error.status, 404);
   }
   assert.strictEqual(calls.length, 0, 'nothing was sent');

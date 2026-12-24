@@ -3,6 +3,21 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## 0.9.2 (2026-12-24)
+
+One security fix in the server package and the screens. No API, message or markup hook changes: update the packages of
+the Kit together.
+
+- Security: the check of a path took twice as long for each character in front of one that a path may not hold, such as a
+  quote, a space or an accented letter. A single short address could keep a Node server busy for hours and stop it for
+  everybody. The check now reads a path once and accepts the same paths as before.
+  - `@tasselli/sveltekit-bff`: the path of every backend request, in every earlier version. An app is exposed where it
+    puts a value from the address in that path, as the guide's example did. Until you update, encode it with
+    `encodeURIComponent`.
+  - `@tasselli/sveltekit-bff` and `@tasselli/sveltekit-ui`: the `returnPath` of a provider reauthentication, since 0.4.3.
+    Until you update, turn `providerReauthentication` off.
+- The transport guide encodes the id that its example takes from the address.
+
 ## 0.9.1 (2026-12-23)
 
 One security fix in the screens. No API, message or markup hook changes: update `@tasselli/sveltekit-ui` with the other

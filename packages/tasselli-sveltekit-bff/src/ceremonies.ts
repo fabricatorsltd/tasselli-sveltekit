@@ -361,7 +361,7 @@ const entry = (value: CeremonyEntry): CeremonyEntry => Object.freeze({ ...value,
 // A provider reauthentication's return page: a local path, at most 512 characters, with an optional query of RFC 3986
 // query characters. No `//` anywhere, no backslash, no fragment, no control character, and no percent-encoding of a
 // slash, a backslash, a percent sign or a control character. Tasselli 0.33.1 checks the same rule again.
-const returnPathPattern = /^\/(?:[A-Za-z0-9._~-]+\/?)*(?:\?(?:[A-Za-z0-9._~!$&'()*+,;=:@/?-]|%[0-9A-Fa-f]{2})*)?$/;
+const returnPathPattern = /^\/[A-Za-z0-9._~/-]*(?:\?(?:[A-Za-z0-9._~!$&'()*+,;=:@/?-]|%[0-9A-Fa-f]{2})*)?$/;
 const refusedEncoding = /%(?:[01][0-9A-Fa-f]|7[Ff]|2[Ff]|5[Cc]|25)/;
 const returnPathMax = 512;
 
@@ -1114,7 +1114,7 @@ function checkEntry(key: string, value: CeremonyEntry) {
     const complete = value.kind === 'write' && value.method === 'POST' && value.proof === true && !value.uses && !value.retry;
     if (value.handoff !== true || value.access !== 'session' || (!begin && !complete)) fail('handoff belongs to a signed-in reauthenticate oidc-begin entry without prepare or step-up, or to the proof write that completes it');
   }
-  if (value.returnPath !== undefined && (value.kind !== 'oidc-begin' || typeof value.returnPath !== 'string' || !(value.handoff ? isReturnPath(value.returnPath) : /^\/(?:[A-Za-z0-9._~-]+\/?)*$/.test(value.returnPath) && !value.returnPath.includes('//')))) {
+  if (value.returnPath !== undefined && (value.kind !== 'oidc-begin' || typeof value.returnPath !== 'string' || !(value.handoff ? isReturnPath(value.returnPath) : /^\/[A-Za-z0-9._~/-]*$/.test(value.returnPath) && !value.returnPath.includes('//')))) {
     fail('returnPath belongs to an oidc-begin entry and is a local path');
   }
   if (value.refusal !== undefined && (value.kind !== 'write' || value.proof || typeof value.refusal !== 'string' || !codePattern.test(value.refusal))) fail('refusal belongs to a write and is a code');
@@ -1364,7 +1364,7 @@ const loopLimit = 2;
 const challengeReasons = new Set(['required', 'expired', 'changed', 'stale']);
 const challengeMethods = new Set(['primary', 'totp', 'passkey']);
 const headerName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
-const localPath = /^\/(?:[A-Za-z0-9._~-]+\/?)*$/;
+const localPath = /^\/[A-Za-z0-9._~/-]*$/;
 const instantPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 // An external registration handle: `<base64url guid>.<base64url 32-byte secret>`.
 const handlePattern = /^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/;

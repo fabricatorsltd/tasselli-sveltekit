@@ -126,7 +126,7 @@ export function accountChangeRequest(state: CeremonyAuthState | undefined, level
 
 // The page a provider verification comes back to: this one, query included, when it is a plain local path the BFF
 // takes (the BFF and Tasselli check it again).
-const returnPathPattern = /^\/(?:[A-Za-z0-9._~-]+\/?)*(?:\?(?:[A-Za-z0-9._~!$&'()*+,;=:@/?-]|%[0-9A-Fa-f]{2})*)?$/;
+const returnPathPattern = /^\/[A-Za-z0-9._~/-]*(?:\?(?:[A-Za-z0-9._~!$&'()*+,;=:@/?-]|%[0-9A-Fa-f]{2})*)?$/;
 const refusedEncoding = /%(?:[01][0-9A-Fa-f]|7[Ff]|2[Ff]|5[Cc]|25)/;
 
 /** This page as a provider verification's return path, or undefined when the BFF would refuse it. */
