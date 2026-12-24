@@ -824,3 +824,55 @@ describe('StepUpDialog for an account change (Tasselli 0.36)', () => {
     expect(await asked).toBe(false);
   });
 });
+
+describe('StepUpDialog: an answer of an earlier opening', () => {
+  it('leaves no return marker and no navigation when closed while a provider verification with a resume begins', async () => {
+    sessionStorage.clear();
+    let answer!: () => void;
+    const client = fakeClient(
+      { '/reauthentication/external/google/begin': () => new Promise((resolve) => (answer = () => resolve({ state: null, value: { navigate: '/api/oidc/navigate' } }))) },
+      authenticated({ reauthentication: { password: false, providers: ['google'] }, stepUp: { assurance: 'primary', methods: [] } }),
+    );
+    const navigate = vi.fn();
+    const { component } = render(StepUpHost, { props: { config: { client }, dialog: { reauthenticationProviders: ['google'], navigate }, open: false } });
+    void component.run({ factor: 'primary', resume: { enrollment: 'totp', name: 'Phone' } });
+    await userEvent.setup().click(await screen.findByRole('button', { name: /google/i }));
+    await waitFor(() => expect(client.count('/reauthentication/external/google/begin')).toBe(1));
+    component.close();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    answer();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sessionStorage.length).toBe(0);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it.each(['a verification', 'a refusal'])('ignores %s that arrives after the dialog was closed and asked again', async (kind) => {
+    let settle!: () => void;
+    const client = fakeClient(
+      {
+        '/reauthentication/password': () =>
+          new Promise((resolve, reject) => (settle = () => (kind === 'a refusal' ? reject(failure('Authentication.InvalidProof')) : resolve(ok)))),
+      },
+      password,
+    );
+    const onVerified = vi.fn();
+    const { component } = render(StepUpHost, { props: { config: { client }, dialog: { onVerified }, open: false } });
+    const user = userEvent.setup();
+    const first = component.run();
+    await user.type(await screen.findByLabelText(/^Password/), 'pw{Enter}');
+    await waitFor(() => expect(client.count('/reauthentication/password')).toBe(1));
+    // The product closes it while the password is checked, then another action asks.
+    component.close();
+    expect(await first).toBe(false);
+    let answered: boolean | undefined;
+    void component.run().then((value) => (answered = value));
+    await user.type(await screen.findByLabelText(/^Password/), 'new');
+    settle();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect((screen.getByLabelText(/^Password/) as HTMLInputElement).value).toBe('new');
+    expect(within(dialog()).getByRole('alert').textContent).toBe('');
+    expect(answered).toBeUndefined();
+    expect(onVerified).not.toHaveBeenCalled();
+  });
+});
