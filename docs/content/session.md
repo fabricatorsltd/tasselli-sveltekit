@@ -159,6 +159,12 @@ reads of 150 ms take one round trip, not seven. The lock is taken only for what 
 | A `checkpoint` | Stored before the upstream call it protects, as a claim (below) |
 | Every ceremony (`operation`, `getState`, `cancel`, `navigate`, `oidcCallback`), every request that is not GET or HEAD (form actions, POST endpoints), a new browser (its first cookie and record) and an unreadable record | Held for the whole call, so these run one after the other as before: a flow, an OIDC outcome or a receipt is found by one request only, and a rotation is followed by the calls that come after it |
 
+A call that waits for the lock gives up when the call that holds it keeps it for 3 minutes, or for longer when a route's
+`timeoutMs` allows a longer call: it answers 503 `Bff.ContextUnavailable` and logs `Context lock failed: ELOCKWAIT`. The
+other call keeps the lock until it ends, so its writes stay in order. Each call the lock passes to has its own time, so a
+long queue of slow calls does not end this way. To keep the lock free, give every call of your own inside `withContext` a
+time limit, and never call a write route of your own app from there: it would wait for the lock its caller holds.
+
 Within one request the context layer reads a browser's record once: the parallel loads of a render start from the
 same read, and a load after a write of the request starts from the record it stored. A merge under the lock always
 reads the store again, so a write of another request or process is never missed. A request without a context cookie

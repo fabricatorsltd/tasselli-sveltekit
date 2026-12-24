@@ -6,6 +6,8 @@ import type { KitContext } from '../context.ts';
 export interface ContextLock {
   /** Tells the layer how to find a session in a context, so the record of a browser without one is kept for hours only. */
   recognise(view: SessionView): void;
+  /** Tells the layer how long one call may hold the lock, so that a call waiting for it does not give up before. */
+  waitAtLeast(milliseconds: number): void;
   /**
    * Runs `section` holding the browser's lock: first the context takes what other calls stored since it was opened,
    * and what the section changed is stored before the lock is released. Inside a call that already holds the lock,
