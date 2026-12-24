@@ -616,6 +616,28 @@ function fakeSocket() {
   return socket;
 }
 
+test('Workers relay: what waits for a reader that does not keep up is bounded in each direction, a message for an idle one never', () => {
+  for (const direction of ['up', 'down'] as const) {
+    const [upstream, browser] = [fakeSocket(), fakeSocket()];
+    const [from, to] = direction === 'up' ? [browser, upstream] : [upstream, browser];
+    const ended: RealtimeEndCause[] = [];
+    relayWorkersSockets(upstream, browser, { closeAt: Date.now() + 60_000, opened: () => undefined, ended: (cause) => void ended.push(cause) }, 16, 20);
+    const queue = (bytes: number | undefined) => Object.assign(to, { bufferedAmount: bytes });
+    queue(0);
+    from.emit('message', { data: 'x'.repeat(16) });
+    queue(10);
+    from.emit('message', { data: 'x'.repeat(10) });
+    from.emit('message', { data: '' });
+    assert.deepEqual([to.sent.length, ended], [2, []], 'up to the bound, and an empty message is left out');
+    from.emit('message', { data: 'x'.repeat(11) });
+    assert.deepEqual([to.sent.length, ended, browser.closed, upstream.closed], [2, ['limit'], [1013, 'Bff.ReaderTooSlow'], [1013, 'Bff.ReaderTooSlow']]);
+  }
+  // A runtime that does not count: as before.
+  const { upstream, browser, ended } = relayed();
+  for (let n = 0; n < 100; n++) browser.emit('message', { data: 'x'.repeat(16) });
+  assert.deepEqual([upstream.sent.length, ended], [100, []]);
+});
+
 function relayed(closeAt = Date.now() + 60_000) {
   const upstream = fakeSocket();
   const browser = fakeSocket();

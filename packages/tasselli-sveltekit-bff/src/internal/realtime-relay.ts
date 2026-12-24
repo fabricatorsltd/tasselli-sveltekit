@@ -67,6 +67,8 @@ export function createRealtimeLimiter(limits: { perContext: number; perClientIp:
 
 export interface WorkersSocket {
   readonly readyState: number;
+  /** The bytes sent and not yet taken by the other end. Older runtimes do not have it. */
+  readonly bufferedAmount?: number;
   accept(): void;
   send(data: string | ArrayBuffer | ArrayBufferView): void;
   close(code?: number, reason?: string): void;
@@ -95,17 +97,23 @@ function sendableCode(code: number): number {
   return code === 1000 || (code >= 1001 && code <= 1014 && code !== 1005 && code !== 1006) || (code >= 3000 && code <= 4999) ? code : 1000;
 }
 
+/**
+ * The bytes a Workers relay lets wait in one direction, when `limits.bufferedBytes` is not larger. Workers cannot slow the
+ * sender down as Node does, so a burst waits in memory: above the default of Node, for one that a slow reader still takes.
+ */
+export const workersQueuedBytes = 4 << 20;
+
 /** How often a Workers relay checks, in its own request context, for a sign-out or its close time. */
 const workersCheckMs = 1_000;
 
 /**
  * The Workers relay: accepts the upstream socket, pairs it with a new one for the browser and relays messages both
- * ways with a size cap. Every send and close is guarded by the socket state: a message that arrives after the other
+ * ways with a size cap and a bound on what waits for a reader slower than the sender. Every send and close is guarded by the socket state: a message that arrives after the other
  * side closed is dropped. Workers allow I/O on a socket only from the request that opened it, so a sign-out (which
  * arrives in another request) only marks the connection; the relay closes it at its next check or message.
  */
 /** The Workers relay; internal, tested through the handle and directly. */
-export function relayWorkersSockets(upstream: WorkersSocket, browser: WorkersSocket, admission: Pick<RealtimeAdmission, 'closeAt' | 'opened' | 'ended'>, messageBytes: number): void {
+export function relayWorkersSockets(upstream: WorkersSocket, browser: WorkersSocket, admission: Pick<RealtimeAdmission, 'closeAt' | 'opened' | 'ended'>, messageBytes: number, queuedBytes = workersQueuedBytes): void {
   // Taken apart, so the relay does not hold the handshake headers of the admission.
   const { closeAt, opened, ended } = admission;
   let finished = false;
@@ -149,6 +157,10 @@ export function relayWorkersSockets(upstream: WorkersSocket, browser: WorkersSoc
     if (from === 'up' && typeof data !== 'string') return end('limit', 1003, 'Bff.BinaryRefused');
     const size = sizeOf(data);
     if (size > messageBytes) return end('limit', 1009, 'Bff.MessageTooBig');
+    // Nothing for the hub, and nothing the bound below could count.
+    if (size === 0) return;
+    const queued = target.readyState === open ? (target.bufferedAmount ?? 0) : 0;
+    if (queued > 0 && queued + size > queuedBytes) return end('limit', 1013, 'Bff.ReaderTooSlow');
     bytes[from] += size;
     if (target.readyState === open) target.send(data as string | ArrayBuffer);
   };
