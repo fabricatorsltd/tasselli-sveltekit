@@ -450,6 +450,57 @@ test('a resume that finished a challenged write ends its request id, so the same
   }
 });
 
+test('a repeat still in flight when the resume finishes its write keeps the id when its outcome is unknown, and never touches the id of a later write', async () => {
+  const refusal = (status: number, code: string) => () => Response.json({ code }, { status });
+  const done = () => Response.json({ state: null, value: { done: true } });
+  const write = '/projects/delete';
+  const setup = async () => {
+    const sends: { id: string | null; answer: (value: Response | Error) => void }[] = [];
+    const fetch = ((url: string, init: RequestInit) =>
+      url === '/api/state'
+        ? Promise.resolve(Response.json(anonymous('t')))
+        : new Promise<Response>((resolve, reject) => sends.push({ id: new Headers(init.headers).get('x-app-request-id'), answer: (value) => (value instanceof Error ? reject(value) : resolve(value)) }))) as typeof globalThis.fetch;
+    const client = createClient({ fetch });
+    // The settled outcome, so that a refusal nobody awaits yet is not an unhandled one.
+    const send = async (path: string, body: unknown = { id: 'p1' }) => {
+      const at = sends.length;
+      const outcome = client.operation(path, body).then(() => undefined, (error: unknown) => error);
+      while (sends.length === at) await new Promise((resolve) => setTimeout(resolve));
+      return { ...sends[at]!, outcome };
+    };
+    const first = await send(write);
+    first.answer(Response.json(challengeBody(), { status: 403 }));
+    await first.outcome;
+    const repeat = await send(write);
+    assert.strictEqual(repeat.id, first.id);
+    const resume = await send(`${write}/resume`, { originalRequestId: first.id });
+    resume.answer(done());
+    await resume.outcome;
+    return { send, repeat };
+  };
+  for (const [label, answer, kept] of [
+    ['a network failure', () => new Error('offline'), true],
+    ['a 5xx', refusal(503, 'Bff.BackendUnavailable'), true],
+    ['a lost store race', refusal(409, 'Bff.ContextConflict'), true],
+    ['a cut-off answer', () => new Response('{"state":', { status: 200 }), true],
+    ['a success', done, false],
+    ['a refusal', refusal(409, 'Projects.Changed'), false],
+  ] as const) {
+    const { send, repeat } = await setup();
+    repeat.answer(answer());
+    await repeat.outcome;
+    assert.strictEqual((await send(write)).id === repeat.id, kept, label);
+
+    const later = await setup();
+    const second = await later.send(write);
+    assert.notStrictEqual(second.id, later.repeat.id, label);
+    later.repeat.answer(answer());
+    await later.repeat.outcome;
+    // The later write is still in flight: a call that joins it finds its id.
+    assert.strictEqual((await later.send(write)).id, second.id, `${label}: the later write keeps its own id`);
+  }
+});
+
 test('a challenge may name every step-up method the Kit speaks, the approval in the app included', async () => {
   const methods = ['deviceKeyApproval', 'totp', 'passkey', 'primary'];
   for (const [named, read] of [[methods, methods], [[...methods, 'totp'], undefined], [['deviceKey'], undefined]] as const) {

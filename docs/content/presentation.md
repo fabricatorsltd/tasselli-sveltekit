@@ -151,7 +151,8 @@ await client.operation('/factors/remove', { factorId }, { method: 'DELETE' });
   `ActionChallenge` (`originalRequestId`, `action`, `reason`, `resource`, `count`, `phrase`, `assurance`, `methods`,
   `attemptsLeft`, `expiresAt`; never the host's challenge id), or undefined when the member is not the BFF's shape.
   The verification itself is an ordinary operation: `operation('/action-confirmations/verify', { originalRequestId, phrase })`.
-  A `<operation>/resume` that answers the write is done ends that id too: the same write sent again is a new one.
+  A `<operation>/resume` that answers the write is done ends that id too: the same write sent again is a new one, unless its
+  body carries the [idempotency key the page chose](ceremonies.md#receipts), which the BFF answers from its receipt.
 - `operation(path, body, { ephemeral: true })` is for a POST whose route reads no request id, such as a search or a usage batch: each call sends a new
   request id and the client keeps none, so an aborted or failed call holds no receipt. The client keeps at most 32 ids
   and drops the oldest, so a stream of searches that kept theirs could push out the id of a challenged or

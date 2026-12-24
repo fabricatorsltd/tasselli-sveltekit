@@ -498,13 +498,17 @@ export function createClient(options: ClientOptions = {}): Client {
     for (const [entry, value] of pending) if (value.expiresAt <= now) pending.delete(entry);
     const fresh = { id: crypto.randomUUID().replaceAll('-', ''), expiresAt: now + lifetime };
     const held: PendingCall = request.ephemeral ? fresh : (pending.get(key) ?? fresh);
+    // Another call may have ended the entry of this one meanwhile (the resume of its write): a send whose outcome is unknown
+    // takes it back, and never the entry of a later write.
     const release = () => {
-      if (!request.ephemeral) pending.delete(key);
+      if (pending.get(key) === held) pending.delete(key);
     };
-    if (!request.ephemeral) {
+    const keep = () => {
+      if (request.ephemeral || pending.has(key)) return;
       pending.set(key, held);
       if (pending.size > 32) pending.delete(pending.keys().next().value!);
-    }
+    };
+    keep();
     // A write that its resume finished ends here too: the same write sent again is a new one, not a repeat the BFF answers
     // from the receipt. The verification names the same id, but the write is still to be sent.
     const releaseOriginal = () => {
@@ -531,6 +535,7 @@ export function createClient(options: ClientOptions = {}): Client {
         });
       } catch (error) {
         held.lost = true;
+        keep();
         // Cancelled: the id stays with the call, so its receipt settles the outcome when the same call is sent again.
         if (signal?.aborted) throw signal.reason instanceof DOMException ? signal.reason : new DOMException('The operation was cancelled.', 'AbortError');
         throw new AppRequestError('Bff.NetworkFailure', 'bff', 0, { outcomeUnknown: true });
@@ -551,7 +556,8 @@ export function createClient(options: ClientOptions = {}): Client {
         // with its held step id, an idempotent write with its key; any other write answers OutcomeUnknown once). Any other
         // 4xx ends it, except a challenge: the BFF holds the write under this id, and the same call after the verification
         // is its resume.
-        if (!keepsId(held, response.status, error.code) && error.code !== 'Bff.ActionConfirmationRequired') release();
+        if (keepsId(held, response.status, error.code) || error.code === 'Bff.ActionConfirmationRequired') keep();
+        else release();
         if (finished.has(error.code)) releaseOriginal();
         // The held write waits for the person for as long as the challenge lives, which may outlast the request id's own
         // lifetime: a verification completed after it still resumes this write instead of starting a new challenge.
@@ -566,6 +572,7 @@ export function createClient(options: ClientOptions = {}): Client {
         answer = (await readBody(response)) as OperationAnswer<V, P>;
       } catch {
         held.lost = true;
+        keep();
         throw new AppRequestError('Bff.ResponseInterrupted', 'bff', response.status, { outcomeUnknown: true });
       }
       release();
