@@ -6,6 +6,7 @@ import { constantTimeEqual, hmacSha256, randomToken, sealFlow, unsealFlow } from
 import { confirmedWrites, type ConfirmedWrite } from './internal/confirmed-write.ts';
 import { contextLocks } from './internal/context-lock.ts';
 import { continuationCookieName } from './internal/continuation-cookie.ts';
+import { answerError } from './internal/error-response.ts';
 import { flowAccess } from './internal/flow-context.ts';
 import { observedOperation, type ObservedOperation } from './internal/send.ts';
 import { dropRememberedFactor, holdRememberedFactor, readRememberedFactor } from './internal/remembered.ts';
@@ -14,7 +15,7 @@ import { linkPageHeaders, tasselliLinkToken } from './links.ts';
 import type { ProviderRegistry } from './providers.ts';
 import { envelopeValue, parseSessionList, tasselliBridgeCookies, tasselliSessionPaths, type AuthenticationState, type SecondFactorMethod, type SecondFactorPending, type Session, type SessionRequestOptions, type SessionState, type StateReadOptions } from './session.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
-import { errorResponse, type HttpMethod, type RouteMatcher, type UpstreamOptions, type UpstreamResult } from './transport.ts';
+import { type HttpMethod, type RouteMatcher, type UpstreamOptions, type UpstreamResult } from './transport.ts';
 
 // Authentication ceremonies as BFF operations. A table maps each browser operation to an upstream route with the
 // fields the browser may send; the Kit adds what it holds itself (request ids, the login continuation, challenge
@@ -1650,7 +1651,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       return await lockedContext(event, action);
     } catch (error) {
       logUnexpected(event, what, error);
-      return errorResponse(error, event);
+      return answerError(error, event);
     }
   }
 

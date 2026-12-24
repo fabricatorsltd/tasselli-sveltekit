@@ -582,6 +582,26 @@ test('a confirmable write with a body sends it as it does any write, and answers
   assert.strictEqual(sent[1]!.headers.get('x-tasselli-action-ticket'), ticket);
 });
 
+test('an unexpected failure of an entry leaves one line in the log', async () => {
+  const lines: string[] = [];
+  const entry: CeremonyEntry = { ...confirmable['/projects/rename']!, shape: () => { throw new RangeError('private words'); } };
+  const { op, withContext } = setup(
+    { 'GET /auth/identity/state': states(3), [`POST /projects/${projectId}/rename`]: [tasselliSuccessResponse({ name: 'New' })] },
+    { table: ceremonyTable({ enable: [], entries: { ...actionConfirmation(), '/projects/rename': entry } }) },
+  );
+  await withContext(signedIn);
+  const original = console.error;
+  console.error = (...args: unknown[]) => void lines.push(args.map(String).join(' '));
+  try {
+    assert.strictEqual((await op('/projects/rename', { id: projectId, name: 'New' })).status, 500);
+  } finally {
+    console.error = original;
+  }
+  assert.lengthOf(lines, 1);
+  assert.include(lines[0]!, 'RangeError');
+  assert.notInclude(lines[0]!, 'private words');
+});
+
 test('the table refuses a confirm entry that sends a step-up, a proof or a retry, and one without the verification entry', () => {
   const base = { kind: 'write', access: 'session', method: 'POST', path: '/x', fields: {}, confirm: true } as const;
   const make = (extra: Partial<CeremonyEntry>) => () => ceremonyTable({ enable: [], entries: { ...actionConfirmation(), '/x': { ...base, ...extra } as CeremonyEntry } });
