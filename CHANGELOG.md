@@ -57,6 +57,9 @@ code.
   download as a text file. `SecurityPanel` and `WebhookSubscriptions` already used it; its `kit.copy.*` texts are the same. In
   them too, the advice to copy by hand now stays until the next press. See
   [CopyValue](docs/content/ui.md#copyvalue).
+- `SecurityPanel` takes `recoveryCodes` (default `true`): `false` leaves out the recovery codes section and its row in the
+  summary, for a product that does not offer them. It only hides them: codes a person already has stay valid. New message
+  `kit.security.degraded_recovery_no_codes`, in English and Italian, read only then.
 - New messages `kit.auth.method_approval` and `kit.approval.*`, in English and Italian. A product with a catalog of its own in
   another language translates them.
 

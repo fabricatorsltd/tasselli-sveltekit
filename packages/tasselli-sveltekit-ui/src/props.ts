@@ -444,6 +444,11 @@ export interface SecurityPanelProps {
    */
   sessions?: boolean;
   /**
+   * Show the recovery codes section and its row in the summary. `false` is for a product that does not offer the codes:
+   * it only hides them. Codes a person already has keep working where the host accepts them. Default true.
+   */
+  recoveryCodes?: boolean;
+  /**
    * Tasselli 0.32 and later: before an enrollment begins on a Primary session whose person can reauthenticate with a
    * password, ask the provider's step-up handler for that password (`factor: 'primary'`). The BFF sends the proof with
    * the begin, and Tasselli then raises the session to MultiFactor when the enrollment completes, so the person need

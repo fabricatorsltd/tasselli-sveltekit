@@ -22,7 +22,7 @@
   // When the BFF refuses one with 409 `Bff.StepUpRequired`, the provider's step-up handler (a mounted `StepUpDialog`)
   // verifies the person and the write runs again once. Secrets the BFF delivers once (the authenticator key, the
   // recovery codes) live in this component only until the person is done with them.
-  let { client, initialState, qr, onSignedOut, onChanged, sessions = true, primaryProof = false, reauthenticationProviders = [], renameFactors = false, formatInstant, headingLevel = 2, recoveryCodesFilename, appName, account, empty, factorRow, actions, extra, class: className }: SecurityPanelProps = $props();
+  let { client, initialState, qr, onSignedOut, onChanged, sessions = true, recoveryCodes = true, primaryProof = false, reauthenticationProviders = [], renameFactors = false, formatInstant, headingLevel = 2, recoveryCodesFilename, appName, account, empty, factorRow, actions, extra, class: className }: SecurityPanelProps = $props();
 
   const ui = getUiContext();
   const id = $props.id();
@@ -613,7 +613,8 @@
   function savedCodes() {
     codes = undefined;
     codesAt = '';
-    void focusAfter(() => codesHeading);
+    // Without `recoveryCodes` the section goes with the codes.
+    void focusAfter(() => (recoveryCodes ? codesHeading : listHeading));
     void changed();
   }
 
@@ -708,7 +709,7 @@
   {:else if identity?.mfa.setupRequired}
     <p class="kit-security__notice" role="note">{ui.t('kit.security.setup_required')}</p>
   {:else if identity?.degradedRecovery}
-    <p class="kit-security__notice" role="note">{ui.t('kit.security.degraded_recovery')}</p>
+    <p class="kit-security__notice" role="note">{ui.t(recoveryCodes ? 'kit.security.degraded_recovery' : 'kit.security.degraded_recovery_no_codes')}</p>
   {/if}
   {#if signInAgain}<p class="kit-security__notice" role="note">{ui.t('kit.security.sign_in_again')}</p>{/if}
 
@@ -721,7 +722,7 @@
         <div><dt>{ui.t('kit.security.summary_password')}</dt><dd>{identity.factors.password ? ui.t('kit.security.on') : ui.t('kit.security.off')}</dd></div>
         <div><dt>{ui.t('kit.security.summary_totp')}</dt><dd>{identity.factors.totp ? ui.t('kit.security.on') : ui.t('kit.security.off')}</dd></div>
         <div><dt>{ui.t('kit.security.summary_passkeys')}</dt><dd>{identity.factors.passkeys > 0 ? ui.t('kit.security.passkey_count', { count: identity.factors.passkeys }) : ui.t('kit.security.off')}</dd></div>
-        <div><dt>{ui.t('kit.security.summary_codes')}</dt><dd>{identity.factors.recoveryCodes ? ui.t('kit.security.on') : ui.t('kit.security.off')}</dd></div>
+        {#if recoveryCodes}<div><dt>{ui.t('kit.security.summary_codes')}</dt><dd>{identity.factors.recoveryCodes ? ui.t('kit.security.on') : ui.t('kit.security.off')}</dd></div>{/if}
       </dl>
       {#if identity.access}
         <p class="kit-security__text kit-security__network">{identity.access.zone ? ui.t('kit.security.network_recognized', { name: isolate(identity.access.zone.displayName) }) : ui.t('kit.security.network_outside')}</p>
@@ -853,39 +854,42 @@
     </section>
   {/if}
 
-  <section class="kit-security__section" aria-labelledby="{id}-codes">
-    <svelte:element this={Heading} id="{id}-codes" bind:this={codesHeading} tabindex="-1" class="kit-security__title">{ui.t('kit.security.codes_title')}</svelte:element>
-    <p class="kit-security__text">{ui.t('kit.security.codes_text')}</p>
-    {#if codes}
-      <p class="kit-security__text"><strong>{ui.t('kit.security.codes_shown')}</strong></p>
-      {@const list = codes}
-      <CopyValue class="kit-security__codebox" name={ui.t('kit.security.codes_name')} value={codesText(list)} download={{ filename: codesFilename, content: () => codesFile(list) }}>
-        <ul class="kit-security__codes" aria-label={ui.t('kit.security.codes_list')}>
-          {#each list as item, index (index)}<li><code>{#each grouped(item).split(' ') as part, at (at)}{#if at > 0}{' '}{/if}<span class="kit-security__group">{part}</span>{/each}</code></li>{/each}
-        </ul>
-      </CopyValue>
-      <div class="kit-security__actions"><Button tone="primary" onclick={savedCodes}>{ui.t('kit.security.codes_saved')}</Button></div>
-    {:else if hasSecondFactor}
-      <ConfirmDialog
-        title={ui.t('kit.security.codes_confirm_title')}
-        description={identity?.factors.recoveryCodes ? ui.t('kit.security.codes_confirm_text') : undefined}
-        label={ui.t('kit.security.codes_generate')}
-        confirmLabel={ui.t('kit.security.codes_confirm')}
-        requiresStepUp
-        isStepUp={changeRefusal}
-        stepUp={changeStepUp}
-        action={generateCodes}
-        onDone={(value) => {
-          codes = value as string[];
-          codesAt = new Date().toISOString();
-          void focusAfter(() => codesHeading);
-        }}
-        returnFocus={() => codesHeading}
-      />
-    {:else if identity}
-      <p class="kit-security__text">{ui.t('kit.security.codes_need_factor')}</p>
-    {/if}
-  </section>
+  <!-- New codes on screen stay until they are saved: the old ones are gone already. -->
+  {#if recoveryCodes || codes}
+    <section class="kit-security__section" aria-labelledby="{id}-codes">
+      <svelte:element this={Heading} id="{id}-codes" bind:this={codesHeading} tabindex="-1" class="kit-security__title">{ui.t('kit.security.codes_title')}</svelte:element>
+      <p class="kit-security__text">{ui.t('kit.security.codes_text')}</p>
+      {#if codes}
+        <p class="kit-security__text"><strong>{ui.t('kit.security.codes_shown')}</strong></p>
+        {@const list = codes}
+        <CopyValue class="kit-security__codebox" name={ui.t('kit.security.codes_name')} value={codesText(list)} download={{ filename: codesFilename, content: () => codesFile(list) }}>
+          <ul class="kit-security__codes" aria-label={ui.t('kit.security.codes_list')}>
+            {#each list as item, index (index)}<li><code>{#each grouped(item).split(' ') as part, at (at)}{#if at > 0}{' '}{/if}<span class="kit-security__group">{part}</span>{/each}</code></li>{/each}
+          </ul>
+        </CopyValue>
+        <div class="kit-security__actions"><Button tone="primary" onclick={savedCodes}>{ui.t('kit.security.codes_saved')}</Button></div>
+      {:else if hasSecondFactor}
+        <ConfirmDialog
+          title={ui.t('kit.security.codes_confirm_title')}
+          description={identity?.factors.recoveryCodes ? ui.t('kit.security.codes_confirm_text') : undefined}
+          label={ui.t('kit.security.codes_generate')}
+          confirmLabel={ui.t('kit.security.codes_confirm')}
+          requiresStepUp
+          isStepUp={changeRefusal}
+          stepUp={changeStepUp}
+          action={generateCodes}
+          onDone={(value) => {
+            codes = value as string[];
+            codesAt = new Date().toISOString();
+            void focusAfter(() => codesHeading);
+          }}
+          returnFocus={() => codesHeading}
+        />
+      {:else if identity}
+        <p class="kit-security__text">{ui.t('kit.security.codes_need_factor')}</p>
+      {/if}
+    </section>
+  {/if}
 
   {#if identity?.access?.rememberedFactor}
     {@const remembered = identity.access.rememberedFactor}

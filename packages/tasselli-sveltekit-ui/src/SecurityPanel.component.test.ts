@@ -947,6 +947,77 @@ describe('SecurityPanel: recovery codes', () => {
   });
 });
 
+describe('SecurityPanel: a product without recovery codes', () => {
+  // A person who made codes before, signed in with one of them: every text that could name the codes has its chance.
+  const holder = withFactors({ degradedRecovery: true, factors: { password: true, totp: true, passkeys: 1, recoveryCodes: true } });
+  const regions = () => screen.getAllByRole('region').map((region) => document.getElementById(region.getAttribute('aria-labelledby')!)?.textContent);
+  const headings = () => screen.getAllByRole('heading').map((heading) => heading.textContent);
+
+  it('leaves out the section and the summary row, and gives no advice about codes to a person who has some', async () => {
+    const { client } = mount({ state: holder, factors: factorList, panel: { recoveryCodes: false } });
+    await screen.findByText('Phone');
+    await waitFor(() => expect(client.reads).toContain('/api/sessions'));
+    expect(screen.getByRole('note').textContent).toBe('You signed in with a recovery code. Add a method.');
+    expect([...document.querySelectorAll('dl dt')].map((term) => term.textContent)).toEqual(['Password', 'Authenticator app', 'Passkeys']);
+    expect(document.querySelectorAll('dl > div')).toHaveLength(3);
+    expect(regions()).toEqual(['Sign-in methods', 'Sessions']);
+    expect(headings()).toEqual(['Sign-in methods', 'Sessions']);
+    // Nothing else in the markup, closed dialogs and accessible names included, says a word about codes.
+    screen.getByRole('note').remove();
+    expect(document.querySelector('.kit-security')!.outerHTML).not.toMatch(/recovery|codes/i);
+  });
+
+  it('says it in Italian too', async () => {
+    mount({ state: holder, factors: factorList, panel: { recoveryCodes: false }, config: { messages: kitMessagesIt } });
+    await screen.findByText('Phone');
+    expect(screen.getByRole('note').textContent).toBe("Hai effettuato l'accesso con un codice di recupero. Aggiungi un metodo.");
+    screen.getByRole('note').remove();
+    expect(document.querySelector('.kit-security')!.outerHTML).not.toMatch(/recuper|codic/i);
+  });
+
+  it('goes by keyboard from the last method to the sessions, with nothing between', async () => {
+    const { user } = mount({ state: holder, factors: factorList, panel: { recoveryCodes: false } });
+    await screen.findByText('Phone');
+    screen.getByRole('button', { name: 'Remove \u2068Passkey\u2069' }).focus();
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Sign out other sessions' }));
+  });
+
+  it('keeps new codes on screen when they are hidden meanwhile, and goes to the methods once they are saved', async () => {
+    const client = fakeClient({ '/factors/recovery-codes': { state: null, value: { codes: ['aaaa-1111'] } } }, holder, { '/api/factors': { state: null, value: factorList } });
+    const { rerender } = render(SecurityHost, { props: { config: { client } } });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Generate recovery codes' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Generate' }));
+    const list = await screen.findByRole('list', { name: 'Your recovery codes' });
+    await rerender({ config: { client }, panel: { recoveryCodes: false } });
+    expect(list.isConnected).toBe(true);
+    await user.click(screen.getByRole('button', { name: 'I saved them' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Sign-in methods' })));
+    expect(regions()).toEqual(['Sign-in methods', 'Sessions']);
+  });
+
+  it('still says what changed', async () => {
+    const { user, client } = mount({ state: holder, factors: factorList, handlers: { '/factors/remove': { state: null, value: undefined } }, panel: { recoveryCodes: false } });
+    await user.click(await screen.findByRole('button', { name: 'Remove \u2068Phone\u2069' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(statusText()).toBe('The method was removed.'));
+    expect(client.count('/factors/remove')).toBe(1);
+  });
+
+  it.each([
+    ['by default', {}],
+    ['when true', { recoveryCodes: true }],
+  ])('shows both %s, with the advice to make new codes', async (_, panel) => {
+    mount({ state: holder, factors: factorList, panel });
+    await screen.findByText('Phone');
+    expect(screen.getByRole('note').textContent).toBe('You signed in with a recovery code. Add a method and new recovery codes.');
+    expect([...document.querySelectorAll('dl dt')].map((term) => term.textContent)).toEqual(['Password', 'Authenticator app', 'Passkeys', 'Recovery codes']);
+    expect(regions()).toEqual(['Sign-in methods', 'Recovery codes', 'Sessions']);
+    expect(screen.getByRole('button', { name: 'Generate recovery codes' })).toBeTruthy();
+  });
+});
+
 describe('SecurityPanel: sessions', () => {
   it('signs out the other sessions and says so', async () => {
     const { client, user } = mount({ handlers: { '/session/revoke-others': { state: null } } });

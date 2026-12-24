@@ -158,6 +158,8 @@ describe('server rendering', () => {
     expect(body).toContain('Loading your methods');
     expect(body).not.toContain('Add a passkey');
     expect(body).toContain('role="alert"');
+    expect(body.match(/Recovery codes/g)).toHaveLength(2);
+    expect(render(SecurityPanel, { props: { recoveryCodes: false, initialState: { status: 'authenticated', csrf: 'c', identity: identity as never } } }).body).not.toContain('ecovery');
   });
 
   it('renders AccessibilityPanel for the server with the preferences the server rendered', () => {

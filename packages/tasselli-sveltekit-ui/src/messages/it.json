@@ -163,6 +163,7 @@
   "kit.security.setup_required": "Il tuo account richiede un secondo metodo di accesso. Aggiungine uno qui sotto.",
   "kit.security.factor_elsewhere": "Il tuo secondo metodo di accesso è nell'app sul tuo dispositivo e qui non è possibile aggiungerne uno. Completa la configurazione dell'account nell'app.",
   "kit.security.degraded_recovery": "Hai effettuato l'accesso con un codice di recupero. Aggiungi un metodo e nuovi codici di recupero.",
+  "kit.security.degraded_recovery_no_codes": "Hai effettuato l'accesso con un codice di recupero. Aggiungi un metodo.",
   "kit.security.network_recognized": "Rete riconosciuta: {name}",
   "kit.security.network_outside": "Fuori dalle reti della tua organizzazione",
   "kit.auth.remember_any": "Considera attendibile questo browser",

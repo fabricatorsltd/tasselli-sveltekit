@@ -52,6 +52,9 @@
     {:else if scene === 'recovery-codes'}
       <StepUpDialog />
       <SecurityPanel sessions={false} appName="Example" account="ada@example.com" recoveryCodesFilename="example-recovery-codes.txt" />
+    {:else if scene === 'no-recovery-codes'}
+      <StepUpDialog />
+      <SecurityPanel recoveryCodes={false} />
     {:else if scene === 'copy-value'}
       <CopyValue name="the key" value={'JBSW  Y3DP\nEHPK 3PXP'} />
       <CopyValue name="the codes" value={'aaaa-1111\nbbbb-2222'} download={{ filename: 'codes.txt', content: () => 'aaaa-1111\nbbbb-2222\n' }}>

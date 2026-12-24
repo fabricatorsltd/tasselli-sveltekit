@@ -643,6 +643,15 @@ one. Its object URL exists from the press to the next task, and one still pendin
 the codes do not outlive the panel through it. The browser does not tell whether the file was kept, so the status
 says the download started (`kit.copy.downloaded`).
 
+**Without recovery codes.** A product that does not offer them passes `recoveryCodes={false}`. The section and its row
+in the summary are then not in the page, and the note shown to a person who signed in with a code asks for a new method
+only (`kit.security.degraded_recovery_no_codes`). `recoveryCodesFilename`, `appName` and `account` have nothing left to
+name. If the prop becomes `false` while new codes are on screen, they stay until the person presses "I saved them": the old
+ones are already replaced. The prop only hides: it turns nothing off. Codes a person already has stay valid, and `AuthFlow`
+offers "Recovery code" for as long as the host lists `recovery` in the methods of a login. To withdraw them, set
+`AllowRecoverySessions` to false on the host, and do not mount `/factors/recovery-codes` in the product's routes, so that no
+new ones are made.
+
 **The QR code.** The spec named the `qrcode` package; the Kit adds no dependency. `qr` (a prop, or `UiProvider`'s) is
 `(uri) => string | Promise<string>` answering a `data:image/(png|gif|jpeg|webp|svg+xml)` URL, which `QRCode.toDataURL`
 does; any other answer, or a throw, falls back to the text. The image is an `<img>` with a text alternative, never
@@ -671,6 +680,7 @@ its dialog has closed (the panel is inert while a modal is open).
 | `onSignedOut()` | none | Every session, this one included, was ended. |
 | `onChanged(state)` | none | A factor was added, renamed or removed, or codes were replaced; the state after it. |
 | `sessions` | `true` | Show the sessions section. |
+| `recoveryCodes` | `true` | Show the recovery codes section and its row in the summary (see above, "Without recovery codes"). |
 | `primaryProof` | `false` | Tasselli 0.32 and later: ask for the password before an enrollment begins on a Primary session, so the completion raises the session to MultiFactor (see above) (0.4.0). |
 | `reauthenticationProviders` | none | Tasselli 0.33, with `primaryProof`: the providers whose reauthentication the BFF serves, as given to `StepUpDialog`; a provider-only person proves the first factor there and the enrollment resumes on return (see above) (0.4.2). |
 | `renameFactors` | `false` | Tasselli 0.34: offer to rename a method. The product serves `/factors/rename` with its own `+server.ts`, as [each operation](ceremonies.md). |
@@ -925,6 +935,7 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.security.setup_required` | Your account needs a second sign-in method. Add one below. | `SecurityPanel` |
 | `kit.security.factor_elsewhere` | Your second sign-in method is in the app on your device, and a method cannot be added here. Finish setting up your account in the app. | `SecurityPanel` |
 | `kit.security.degraded_recovery` | You signed in with a recovery code. Add a method and new recovery codes. | `SecurityPanel` |
+| `kit.security.degraded_recovery_no_codes` | You signed in with a recovery code. Add a method. | `SecurityPanel` with `recoveryCodes={false}` |
 | `kit.security.network_recognized` | Recognized network: {name} | `SecurityPanel` (Tasselli 0.34) |
 | `kit.security.network_outside` | Outside your organization's networks | `SecurityPanel` (Tasselli 0.34) |
 | `kit.security.remembered_title` | Remembered devices | `SecurityPanel` (Tasselli 0.34) |
