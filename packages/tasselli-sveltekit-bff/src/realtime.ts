@@ -6,6 +6,7 @@ import { accessRefusalError, background, holdRenewal, isPlaceRefusal, noteHandsh
 import { AppError } from './internal/app-error.ts';
 import { bffInternals } from './internal/bff-internals.ts';
 import { clientAddressReader } from './internal/client-address.ts';
+import { answerError } from './internal/error-response.ts';
 import { flowAccess } from './internal/flow-context.ts';
 import { headersFrom } from './internal/header-values.ts';
 import { identityListeners } from './internal/identity-listeners.ts';
@@ -15,7 +16,7 @@ import { realtimeSinkKey, realtimeSinkVersion } from './internal/realtime-sink.t
 import { BffConfigurationError, type BffSettings } from './internal/settings.ts';
 import { defaultSend, safePath } from './internal/target.ts';
 import { childTraceparent, traceFromRequest, visibleTraceId, type TraceLocals, type TraceTrust } from './trace.ts';
-import { errorResponse, forwardedUserAgent } from './transport.ts';
+import { forwardedUserAgent } from './transport.ts';
 
 // Realtime (ASP.NET Core SignalR over WebSockets) through the BFF. The gate holds all policy and runs on the real
 // SvelteKit request on both runtimes; the Workers relay below and the Node server wrapper (/node-server) only move
@@ -431,7 +432,7 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
   }
 
   const refuse = (event: RequestEvent, error: unknown) => {
-    const response = errorResponse(error, event);
+    const response = answerError(error, event);
     response.headers.set('X-Trace-Id', visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown');
     return response;
   };
@@ -529,9 +530,9 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
       // A transient session's access credential carries no expiry: JSON cannot carry Infinity.
       return json({ expiresAt: Number.isFinite(expiresAt) ? expiresAt : null });
     } catch (error) {
-      if (retryable(error)) return errorResponse(retryLater(error as AppError), event);
+      if (retryable(error)) return answerError(retryLater(error as AppError), event);
       if (!(error instanceof AppError)) console.error(`[trace ${visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown'}] Realtime prepare failed`, error);
-      return errorResponse(error, event);
+      return answerError(error, event);
     }
   };
 

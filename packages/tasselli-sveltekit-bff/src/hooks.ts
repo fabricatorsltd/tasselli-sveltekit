@@ -3,10 +3,10 @@ import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
 import { presentationFor, type PresentationSource, type ResolvedPresentation } from '@tasselli/sveltekit-presentation/presentation';
 import { defineRoutes, publicRedirect, robotsHeaders, robotsMeta, routePolicy, type RoutePolicy, type RouteTable, type Visibility } from '@tasselli/sveltekit-seo/policy';
 import { AppError } from './internal/app-error.ts';
+import { answerError } from './internal/error-response.ts';
 import { pageFiller } from './internal/page-placeholders.ts';
 import { BffConfigurationError, type BffConfig, type BffSettings } from './internal/settings.ts';
 import { traceFromRequest, visibleTraceId, type TraceLocals, type TraceTrust } from './trace.ts';
-import { errorResponse } from './transport.ts';
 
 /** Headers set on every response the handle produces. */
 export const securityHeaders: Readonly<Record<string, string>> = Object.freeze({
@@ -274,7 +274,7 @@ export function createHandle(options: HandleOptions): Handle {
       const traceId = visibleTraceId(locals.trace) ?? 'unknown';
       console.error(`[trace ${traceId}] Invalid configuration: ${failure.issues.join('; ')}`);
       const answer = isApi(event.url.pathname)
-        ? errorResponse(new AppError(failure.code, failure.status), event)
+        ? answerError(new AppError(failure.code, failure.status), event)
         : new Response(errorPage(503, traceId), { status: 503, headers: { 'content-type': 'text/html; charset=utf-8' } });
       return finish(event, refusalPolicy, answer);
     }
@@ -313,7 +313,7 @@ export function createHandle(options: HandleOptions): Handle {
         const traceId = visibleTraceId(locals.trace) ?? 'unknown';
         console.error(`[trace ${traceId}] Presentation failed`, failure);
         const answer = isApi(event.url.pathname)
-          ? errorResponse(failure, event)
+          ? answerError(failure, event)
           : new Response(errorPage(500, traceId), { status: 500, headers: { 'content-type': 'text/html; charset=utf-8' } });
         return finish(event, refusalPolicy, answer);
       }
@@ -363,7 +363,7 @@ export function createHandle(options: HandleOptions): Handle {
         const traceId = visibleTraceId(locals.trace) ?? 'unknown';
         console.error(`[trace ${traceId}] Locale middleware failed`, failure);
         const answer = isApi(event.url.pathname)
-          ? errorResponse(failure, event)
+          ? answerError(failure, event)
           : new Response(errorPage(500, traceId), { status: 500, headers: { 'content-type': 'text/html; charset=utf-8' } });
         return finish(event, refusalPolicy, answer);
       }

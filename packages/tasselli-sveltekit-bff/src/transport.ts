@@ -3,6 +3,7 @@ import { chosenLocale } from '@tasselli/sveltekit-presentation/locale';
 import { AppError } from './internal/app-error.ts';
 import { callLimit, type CallLimit } from './internal/call-limit.ts';
 import { clientAddressReader } from './internal/client-address.ts';
+import { answerError, canonicalGuid, errorOrigin } from './internal/error-response.ts';
 import { entityTag, headersFrom, idempotencyKeyPattern, strongEntityTag } from './internal/header-values.ts';
 import { bodyError } from './internal/json-body.ts';
 import type { BffConfig, BffSettings } from './internal/settings.ts';
@@ -289,7 +290,6 @@ const zonePattern = /^[A-Za-z0-9_+\-/]{1,64}$/;
 const actionTicketPattern = /^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/;
 // A remembered factor secret: 32 random bytes as unpadded base64url.
 const rememberedFactorPattern = /^[A-Za-z0-9_-]{43}$/;
-const canonicalGuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const routeName = /^[a-z][a-z0-9._-]{0,63}$/;
 // The backend codes an observation may carry (Bff.* codes are the Kit's own, never a backend's): a closed list, so a metric label stays bounded whatever a backend answers.
 const observedBackendCodes = new Set(
@@ -713,19 +713,10 @@ export function createTransport(options: TransportOptions): Transport {
  * The JSON answer for an error: `{ code, source, status, traceId }`, plus `retryAfterSeconds` (capped at 300),
  * `retryAt` (the exact deadline, ms since the epoch), `params`, `userId` and `challenge` (a held action confirmation challenge) when set, with Retry-After.
  * A body the runtime stopped at its own limit (adapter-node's `BODY_SIZE_LIMIT`) answers 413 `Bff.InputTooLarge`. Unknown
- * errors answer 500 `Bff.Unexpected` without detail.
+ * errors answer 500 `Bff.Unexpected` without detail, and one line in the log gives the trace id, the error's class and
+ * where it was thrown, never its message.
  */
 export function errorResponse(error: unknown, event: Pick<RequestEvent, 'locals'>): Response {
-  const failure = bodyError(error);
-  const known = failure instanceof AppError ? failure : new AppError('Bff.Unexpected', 500);
-  const traceId = visibleTraceId((event.locals as TraceLocals).trace);
-  const body: Record<string, unknown> = { code: known.code, source: known.source, status: known.status, traceId };
-  if (known.retryAfterSeconds !== undefined) body.retryAfterSeconds = known.retryAfterSeconds;
-  if (known.retryAt !== undefined) body.retryAt = known.retryAt;
-  if (known.params) body.params = known.params;
-  if (known.userId !== undefined && canonicalGuid.test(known.userId)) body.userId = known.userId;
-  if (known.challenge !== undefined) body.challenge = known.challenge;
-  const headers = new Headers({ 'content-type': 'application/json', 'cache-control': 'private, no-store' });
-  if (known.retryAfterSeconds !== undefined) headers.set('retry-after', String(known.retryAfterSeconds));
-  return new Response(JSON.stringify(body), { status: known.status, headers });
+  if (!(bodyError(error) instanceof AppError)) console.error(`[trace ${visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown'}] Unexpected error: ${errorOrigin(error)}`);
+  return answerError(error, event);
 }

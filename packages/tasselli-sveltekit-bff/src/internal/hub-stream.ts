@@ -5,6 +5,7 @@ import { holdRenewal, isAccessRefusal, isPlaceRefusal, noteHandshake, placeRefus
 import { AppError } from './app-error.ts';
 import { bffInternals } from './bff-internals.ts';
 import { clientAddressReader } from './client-address.ts';
+import { answerError } from './error-response.ts';
 import { flowAccess } from './flow-context.ts';
 import { headersFrom } from './header-values.ts';
 import { hubClient, workersHubSocket, type HubConnector, type HubOutcome, type HubSocket, type WorkersHubSocketSource } from './hub-protocol.ts';
@@ -13,7 +14,7 @@ import { createRealtimeLimiter } from './realtime-relay.ts';
 import { BffConfigurationError } from './settings.ts';
 import { defaultSend, safePath } from './target.ts';
 import { childTraceparent, visibleTraceId, type TraceLocals } from '../trace.ts';
-import { errorResponse, forwardedUserAgent } from '../transport.ts';
+import { forwardedUserAgent } from '../transport.ts';
 
 // The server-sent event fallback of a hub that pushes content-free notices, shared by the notification stream and the
 // presence stream: admission checks, caps, eviction, lifetime and the `retry` and `denied` rules are one piece of code,
@@ -184,7 +185,7 @@ function sharedStreams<Product, State>(
 /** The server-sent event fallback (NT 10.2, RT 2.3): one upstream hub connection per browser stream. */
 export function hubStream<Product, State>(bff: Bff<Product, State>, options: HubStreamOptions | undefined, kind: HubStreamKind<Product>): RequestHandler {
   if (options !== undefined && (typeof options !== 'object' || options === null)) throw new TypeError('stream must be an object.');
-  if (!options?.enabled) return async (event) => errorResponse(new AppError('Bff.RouteRejected', 404), event);
+  if (!options?.enabled) return async (event) => answerError(new AppError('Bff.RouteRejected', 404), event);
   const defaults = kind.defaults;
   const hub = options.hub ?? defaults.hub;
   if (typeof hub !== 'string' || !safePath(hub) || hub.includes('?')) throw new TypeError('stream.hub must be an absolute, safe backend path.');
@@ -424,13 +425,13 @@ export function hubStream<Product, State>(bff: Bff<Product, State>, options: Hub
     const locals = event.locals as TraceLocals;
     const traceId = visibleTraceId(locals.trace) ?? 'unknown';
     const request = event.request;
-    if (request.method !== 'GET') return errorResponse(new AppError('Bff.RouteRejected', 404), event);
+    if (request.method !== 'GET') return answerError(new AppError('Bff.RouteRejected', 404), event);
     let settings;
     try {
       settings = bff.config(event);
     } catch (failure) {
       if (!(failure instanceof BffConfigurationError)) throw failure;
-      return errorResponse(new AppError(failure.code, failure.status), event);
+      return answerError(new AppError(failure.code, failure.status), event);
     }
     // A GET outside SvelteKit's form check: Origin, when the browser sends one, and Sec-Fetch-Site guard it.
     const origin = request.headers.get('origin');
@@ -443,15 +444,15 @@ export function hubStream<Product, State>(bff: Bff<Product, State>, options: Hub
       (mode !== null && mode !== 'cors') ||
       (destination !== null && destination !== 'empty')
     ) {
-      return errorResponse(new AppError('Bff.CsrfRejected', 403), event);
+      return answerError(new AppError('Bff.CsrfRejected', 403), event);
     }
     if (!connect && typeof (globalThis as { WebSocketPair?: unknown }).WebSocketPair !== 'function') {
       console.error(`[trace ${traceId}] Invalid configuration: the ${kind.label} stream on Node needs stream.connect (nodeHubConnector from /node-server)`);
-      return errorResponse(new AppError('Bff.InvalidConfiguration', 503), event);
+      return answerError(new AppError('Bff.InvalidConfiguration', 503), event);
     }
     if (connect && settings.backend.kind !== 'origin') {
       console.error(`[trace ${traceId}] Invalid configuration: the ${kind.label} stream connector needs a backend origin`);
-      return errorResponse(new AppError('Bff.InvalidConfiguration', 503), event);
+      return answerError(new AppError('Bff.InvalidConfiguration', 503), event);
     }
     // No context cookie: no context work at all, and nothing to watch.
     const browserId = settings.store ? event.cookies.get(settings.store.contextCookie) : undefined;
@@ -504,7 +505,7 @@ export function hubStream<Product, State>(bff: Bff<Product, State>, options: Hub
     } catch (error) {
       release();
       if (!(error instanceof AppError)) console.error(`[trace ${traceId}] ${kind.label[0]!.toUpperCase()}${kind.label.slice(1)} stream failed: ${error instanceof Error ? error.name : 'unknown'}`);
-      if (error instanceof AppError && error.status === 503 && error.code === 'Bff.InvalidConfiguration') return errorResponse(error, event);
+      if (error instanceof AppError && error.status === 503 && error.code === 'Bff.InvalidConfiguration') return answerError(error, event);
       return verdictStream(error instanceof AppError ? outcomeOf(error.status, error.code) : 'retry', traceId);
     }
   };
