@@ -399,6 +399,24 @@ function refusedState(value: unknown): Extract<AuthState, { status: 'unavailable
   return { status: 'unavailable', error: { code, status: 502 }, csrf: body.csrf };
 }
 
+/** A call whose request id is kept; `lost` once it may have run without an answer. */
+interface PendingCall {
+  id: string;
+  expiresAt: number;
+  lost?: boolean;
+}
+
+// The BFF's last word on a lost call: its receipt answers nothing else under this id, so the next try is a new call.
+const settling = new Set(['Bff.OutcomeUnknown', 'Bff.OneTimeResponseAlreadyDelivered']);
+
+// Whether a refused call keeps its id. A 5xx, or a store race the BFF lost after the send, may have applied the write, and
+// a later refusal of the same call (a limit, a missing step-up) says nothing of that send: under a new id the BFF would
+// take the next try for a second write.
+function keepsId(held: PendingCall, status: number, code: string): boolean {
+  if (status >= 500 || code === 'Bff.ContextConflict') held.lost = true;
+  return held.lost === true && !settling.has(code);
+}
+
 export function createClient(options: ClientOptions = {}): Client {
   const apiBase = options.apiBase ?? '/api';
   const csrfHeader = options.headers?.csrf ?? 'X-App-CSRF';
@@ -406,7 +424,7 @@ export function createClient(options: ClientOptions = {}): Client {
   const actionExpectedHeader = options.headers?.actionExpected ?? 'X-App-Action-Expected';
   const lifetime = options.requestIdLifetimeMs ?? 5 * 60_000;
   const call = (input: string, init: RequestInit) => (options.fetch ?? globalThis.fetch)(input, init); // kit-allow-global-fetch: browser calls to the BFF
-  const pending = new Map<string, { id: string; expiresAt: number }>();
+  const pending = new Map<string, PendingCall>();
 
   async function read<T>(path: string, signal?: AbortSignal): Promise<T> {
     let response: Response;
@@ -496,7 +514,7 @@ export function createClient(options: ClientOptions = {}): Client {
     const now = Date.now();
     for (const [entry, value] of pending) if (value.expiresAt <= now) pending.delete(entry);
     const fresh = { id: crypto.randomUUID().replaceAll('-', ''), expiresAt: now + lifetime };
-    const held = request.ephemeral ? fresh : (pending.get(key) ?? fresh);
+    const held: PendingCall = request.ephemeral ? fresh : (pending.get(key) ?? fresh);
     const release = () => {
       if (!request.ephemeral) pending.delete(key);
     };
@@ -523,6 +541,7 @@ export function createClient(options: ClientOptions = {}): Client {
           signal,
         });
       } catch (error) {
+        held.lost = true;
         // Cancelled: the id stays with the call, so its receipt settles the outcome when the same call is sent again.
         if (signal?.aborted) throw signal.reason instanceof DOMException ? signal.reason : new DOMException('The operation was cancelled.', 'AbortError');
         throw new AppRequestError('Bff.NetworkFailure', 'bff', 0, { outcomeUnknown: true });
@@ -539,10 +558,11 @@ export function createClient(options: ClientOptions = {}): Client {
           csrf = undefined;
           continue;
         }
-        // A 5xx keeps the id: the BFF holds an unknown receipt and answers the retry from it (a login step runs again
-        // with its held step id; any other write answers OutcomeUnknown once). A 4xx, OutcomeUnknown included, ends it,
-        // except a challenge: the BFF holds the write under this id, and the same call after the verification is its resume.
-        if (response.status < 500 && error.code !== 'Bff.ActionConfirmationRequired') release();
+        // A lost call keeps the id: the BFF holds an unknown receipt and answers the retry from it (a login step runs again
+        // with its held step id, an idempotent write with its key; any other write answers OutcomeUnknown once). Any other
+        // 4xx ends it, except a challenge: the BFF holds the write under this id, and the same call after the verification
+        // is its resume.
+        if (!keepsId(held, response.status, error.code) && error.code !== 'Bff.ActionConfirmationRequired') release();
         // The held write waits for the person for as long as the challenge lives, which may outlast the request id's own
         // lifetime: a verification completed after it still resumes this write instead of starting a new challenge.
         if (error.code === 'Bff.ActionConfirmationRequired' && error.challenge) {
@@ -555,6 +575,7 @@ export function createClient(options: ClientOptions = {}): Client {
       try {
         answer = (await readBody(response)) as OperationAnswer<V, P>;
       } catch {
+        held.lost = true;
         throw new AppRequestError('Bff.ResponseInterrupted', 'bff', response.status, { outcomeUnknown: true });
       }
       release();
@@ -630,7 +651,7 @@ export function createClient(options: ClientOptions = {}): Client {
       const key = `${path}:${await sha256(serialized)}`;
       const now = Date.now();
       for (const [entry, value] of pending) if (value.expiresAt <= now) pending.delete(entry);
-      const request = pending.get(key) ?? { id: crypto.randomUUID().replaceAll('-', ''), expiresAt: now + lifetime };
+      const request: PendingCall = pending.get(key) ?? { id: crypto.randomUUID().replaceAll('-', ''), expiresAt: now + lifetime };
       pending.set(key, request);
       if (pending.size > 32) pending.delete(pending.keys().next().value!);
       let response: Response;
@@ -643,12 +664,12 @@ export function createClient(options: ClientOptions = {}): Client {
           body: serialized,
         });
       } catch {
+        request.lost = true;
         throw new AppRequestError('Bff.NetworkFailure', 'bff', 0, { outcomeUnknown: true });
       }
       if (!response.ok) {
         const error = await requestError(response);
-        // A refusal is definitive; a 5xx may have applied the write, so a retry keeps the same id.
-        if (response.status < 500) pending.delete(key);
+        if (!keepsId(request, response.status, error.code)) pending.delete(key);
         throw error;
       }
       try {
@@ -656,6 +677,7 @@ export function createClient(options: ClientOptions = {}): Client {
         pending.delete(key);
         return result;
       } catch {
+        request.lost = true;
         throw new AppRequestError('Bff.ResponseInterrupted', 'bff', response.status, { outcomeUnknown: true });
       }
     },

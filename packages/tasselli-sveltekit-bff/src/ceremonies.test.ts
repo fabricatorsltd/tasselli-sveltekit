@@ -2582,6 +2582,22 @@ test('a certified idempotent write whose answer was lost runs again with the sam
   assert.deepEqual([other.status, other.body.code], [409, 'Bff.RequestConflict']);
 });
 
+test('a repeat of a lost idempotent write that is refused keeps its key: the 429 says nothing of the first send', async () => {
+  const { op, withContext, requests } = setup(
+    { 'POST /notes': [new Response(null, { status: 503 }), new Response(null, { status: 429 }), tasselliSuccessResponse({ id: 'n1' })], 'GET /auth/identity/state': [stateAnswer()] },
+    { table: notes() },
+  );
+  await withContext((context) => signedIn(context));
+  const add = (text: string) => op('/notes/add', { text }, { requestId: 'browser-request-0103' });
+  assert.strictEqual((await add('hello')).status, 503);
+  assert.strictEqual((await add('hello')).status, 429);
+  const changed = await add('another');
+  assert.deepEqual([changed.status, changed.body.code], [409, 'Bff.RequestConflict']);
+  assert.deepEqual((await add('hello')).body.value, { id: 'n1' });
+  const keys = requests.filter((request) => new URL(request.url).pathname === '/notes').map((request) => request.headers.get('idempotency-key'));
+  assert.deepEqual([keys.length, new Set(keys).size], [3, 1]);
+});
+
 test('a lost idempotent write is not sent again from another binding', async () => {
   const { op, withContext, calls } = setup({ 'POST /notes': [new Response(null, { status: 503 })] }, { table: notes() });
   await withContext((context) => signedIn(context));

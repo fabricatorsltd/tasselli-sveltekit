@@ -2476,8 +2476,11 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         // A sign-out stores nothing before its send: sending it again is harmless, and its only write is the ended
         // context, which another process's write cannot refuse.
         if (!repeatStep && !repeatWrite && value.kind !== 'sign-out') {
-          const sentFrom = value.retry === 'idempotent' ? await bindingDigest(event, context) : undefined;
           if (value.retry === 'idempotent') idempotencyKey = randomToken();
+          // An anonymous write may be the browser's first call: bound before its receipt, or its repeat would read as one
+          // from another binding.
+          if (idempotencyKey && value.access === 'anonymous') await session.ensureBinding(event, context);
+          const sentFrom = idempotencyKey ? await bindingDigest(event, context) : undefined;
           remember(context, {
             id,
             path: key,
@@ -2509,7 +2512,9 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           }
           answer = await execute(event, context, target.key, target.value, target.fields, target.digest, idempotencyKey, target.confirmation);
         } catch (error) {
-          if (error instanceof AppError && error.status < 500) context.receipts = (context.receipts ?? []).filter((item) => item.id !== id);
+          // A refusal of a repeat (a missing step-up, a challenge, a limit) does not say what the first send did: the receipt
+          // stays, and with it the key and the body it is for.
+          if (error instanceof AppError && error.status < 500 && !repeatWrite) context.receipts = (context.receipts ?? []).filter((item) => item.id !== id);
           throw error;
         }
         // A sign-in or a sign-out rotated the context and its salt: the receipt is keyed under the new one.

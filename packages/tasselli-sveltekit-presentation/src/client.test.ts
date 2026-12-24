@@ -165,6 +165,32 @@ test('operation keeps its request id across a network failure, a cut-off answer 
   assert.notStrictEqual(ids[5], ids[4], 'the refusal ended it');
 });
 
+test('a call whose outcome was lost keeps its request id across a refusal, until an answer settles it', async () => {
+  const error = (status: number, code: string) => () => Response.json({ code }, { status });
+  const offline = () => new Error('offline');
+  const cut = () => new Response('{"state":', { status: 200 });
+  const done = () => Response.json({ state: null, value: {} });
+  const limited = error(429, 'Orders.Busy');
+  const idsOf = async (answers: (() => Response | Error)[], send: 'operation' | 'post') => {
+    const { calls, fetch } = recorder([Response.json(anonymous('t')), ...answers.map((answer) => answer())]);
+    const client = createClient({ fetch });
+    await client.state();
+    calls.length = 0;
+    for (const _ of answers) await (send === 'operation' ? client.operation('/orders/add', { item: 1 }) : client.post('/api/orders/add', 't', { item: 1 })).catch(() => undefined);
+    const ids = calls.map((call) => new Headers(call.init.headers).get('x-app-request-id'));
+    return ids.map((id) => ids.indexOf(id));
+  };
+  for (const send of ['operation', 'post'] as const) {
+    for (const [label, lost] of [['a network failure', offline], ['a cut-off answer', cut], ['a 5xx', error(503, 'Bff.BackendUnavailable')], ['a lost store race', error(409, 'Bff.ContextConflict')]] as const) {
+      assert.deepEqual(await idsOf([lost, limited, limited, done, done], send), [0, 0, 0, 0, 4], `${send}: ${label}, then refusals: one id until the success`);
+    }
+    for (const code of ['Bff.OutcomeUnknown', 'Bff.OneTimeResponseAlreadyDelivered']) {
+      assert.deepEqual(await idsOf([offline, error(409, code), done], send), [0, 0, 2], `${send}: ${code} is the last word on the lost call`);
+    }
+    assert.deepEqual(await idsOf([limited, limited, done], send), [0, 1, 2], `${send}: a refusal of a call that was not lost ends its id`);
+  }
+});
+
 test('a stale token is read again and the same call sent once more', async () => {
   const { calls, fetch } = recorder([
     Response.json(anonymous('old')),

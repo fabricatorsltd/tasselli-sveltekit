@@ -48,7 +48,10 @@ function harness(backend: (path: string, request: Request) => Promise<Response |
   });
   const table = ceremonyTable({
     enable: ['/login/password'],
-    entries: { '/orders/create': { kind: 'write', access: 'anonymous', method: 'POST', path: '/orders', fields: { item: field.text(64) }, answer: 'value' } },
+    entries: {
+      '/orders/create': { kind: 'write', access: 'anonymous', method: 'POST', path: '/orders', fields: { item: field.text(64) }, answer: 'value' },
+      '/orders/add': { kind: 'write', access: 'anonymous', method: 'POST', path: '/orders/add', fields: { item: field.text(64) }, answer: 'value', retry: 'idempotent' },
+    },
   });
   const layer = createContextLayer({ config, store: memoryContextStore() });
   const session = createSession({ layer, transport: { config, send: fake.send, routes: table.routes } });
@@ -57,6 +60,7 @@ function harness(backend: (path: string, request: Request) => Promise<Response |
     '/api/state': ceremonies.getState,
     '/api/login/password': ceremonies.operation('/login/password'),
     '/api/orders/create': ceremonies.operation('/orders/create'),
+    '/api/orders/add': ceremonies.operation('/orders/add'),
   };
   const jar = new Map<string, string>();
   const browserIds: (string | null)[] = [];
@@ -111,4 +115,20 @@ test('a product write that met a 5xx is never sent again by a retry: one Outcome
   assert.deepEqual((await client.operation('/orders/create', { item: 'book' })).value, { id: 'o-2' });
   assert.notStrictEqual(browserIds[2], browserIds[0], 'after OutcomeUnknown the next click is a new call');
   assert.strictEqual(sends, 2);
+});
+
+test('an idempotent write, a browser\'s first call, that met a 5xx and then a 429 keeps one key until it has an answer', async () => {
+  const keys: (string | null)[] = [];
+  const { client, browserIds } = harness(async (path, request) => {
+    if (path !== '/orders/add') return undefined;
+    keys.push(request.headers.get('idempotency-key'));
+    return [new Response(null, { status: 503 }), new Response(null, { status: 429 })][keys.length - 1] ?? tasselliSuccessResponse({ id: 'o-1' });
+  });
+  const add = () => client.operation('/orders/add', { item: 'book' });
+  assert.deepEqual(await failure(add()), ['Backend.RequestFailed', 503]);
+  assert.deepEqual(await failure(add()), ['Backend.RateLimited', 429]);
+  assert.deepEqual((await add()).value, { id: 'o-1' });
+  assert.deepEqual([keys.length, new Set(keys).size, new Set(browserIds).size], [3, 1, 1], 'the backend can tell the repeats from a second order');
+  await add();
+  assert.strictEqual(new Set(keys).size, 2, 'after the answer the next click is a new order');
 });

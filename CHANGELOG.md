@@ -38,7 +38,7 @@ Kit together. Most products change nothing; read this list first.
 - **Theme values** with an image of another host are dropped, and so is an `image()`, `image-set()`, `src()` or `cross-fade()`
   that takes a `var()`. Serve theme images from the site, with their address in the value.
 - **Sitemap entries** that depend on a cookie or a header of the request are no longer supported.
-- **`pruneAfterMs: NaN`** meant "never" and is now refused at the start: use `Infinity`.
+- **`pruneAfterMs: NaN`** in `fileContextStore` meant "never" and is now refused at the start: use `Infinity`.
 - **Tests:** `memoryContextStore().records` is no longer found by the cookie; a double click confirms nothing in
   `ConfirmDialog`, so send a single one; the field of a typed phrase that is not plain ASCII has U+2068 and U+2069 around the
   phrase in its label.
@@ -77,6 +77,11 @@ Kit together. Most products change nothing; read this list first.
 - Every `fabricators.tasselli` range (BFF and presentation) now ends before 0.40.0, with 0.39.x the verified line; the lower
   bounds stay. Two options of a 0.39 host need the next minor version of the Kit, so leave them off until then:
   `AddTasselliDeviceKeyApprovals`, and the access policy on every request (`EvaluateEveryRequest`).
+- Fixed: with `retry: 'idempotent'`, a repeat of a lost write that was refused (a 429 after a 503) dropped the key, so the
+  next try went with a new one and could run the write twice. The key now stays until the write has an answer, for as long
+  as the browser keeps the request id (5 minutes) and the BFF the receipt (10). Update the presentation package too: the
+  browser must keep the request id. An anonymous write that was the browser's first call answered its repeat with 409
+  `Bff.BindingChanged`; it now goes again with its key.
 - Plain form posts work without JavaScript: the handle sends `Referrer-Policy: same-origin` instead of `no-referrer`, with which
   a browser sends `Origin: null` and SvelteKit refuses the post. A page that sets `no-referrer` itself, and a product
   that sets another policy in `securityHeaders`, keep it.
@@ -111,6 +116,9 @@ Kit together. Most products change nothing; read this list first.
 
 ### @tasselli/sveltekit-presentation
 
+- Fixed: `operation` and `post` keep the request id of a call whose outcome was lost (a network failure, a cut-off answer, a
+  5xx, 409 `Bff.ContextConflict`) when a later try is refused. A 4xx ended it before, and the next try could run the write
+  twice. A success, `Bff.OutcomeUnknown` and `Bff.OneTimeResponseAlreadyDelivered` end it.
 - Security: a theme value that would fetch from another host is dropped.
 
 ### Documentation

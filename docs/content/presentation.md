@@ -97,7 +97,10 @@ const saved = await client.post<Order>('/api/orders', state.csrf, { item: 1 });
 
 - `post(path, csrf, body)` sends the CSRF token in `X-App-CSRF` and a request id in `X-App-Request-ID`. Retrying the
   same path and body within five minutes reuses the id until the BFF gives a definitive answer, so the BFF can tell a
-  retry from a second write. A refusal (4xx) or a success ends the id; a 5xx keeps it.
+  retry from a second write. A success ends the id, and so does a refusal (4xx) of a call that was not lost: a call is
+  lost after a network failure, a cut-off answer, a 5xx or 409 `Bff.ContextConflict`. A lost call keeps its id across later
+  refusals, which say nothing of the first send, until a success, 409 `Bff.OutcomeUnknown` or 409
+  `Bff.OneTimeResponseAlreadyDelivered`.
 - An empty answer (204 or an empty body) resolves to `undefined`.
 - `post` uses Web Crypto (`crypto.subtle`, `crypto.randomUUID`), which browsers expose only in secure contexts:
   HTTPS or `localhost`.
@@ -133,8 +136,8 @@ await client.operation('/factors/remove', { factorId }, { method: 'DELETE' });
   none is kept) and keeps the token of the answer's state, which changes on every sign-in and sign-out. The request
   id stays the same while the same call (method, path and body) is retried after a network failure, a cut-off answer
   or a 5xx, so the BFF answers the retry from its receipt: a login step runs again with its held backend id and
-  Tasselli replays the first outcome; any other write answers 409 `Bff.OutcomeUnknown` once. A 4xx (that 409
-  included) or a success ends the id, so the next try is a new call. A 403 `Bff.CsrfRejected` (another tab signed in)
+  Tasselli replays the first outcome, an idempotent write goes with its key, and any other write answers 409
+  `Bff.OutcomeUnknown` once. The id ends as for `post`, and the next try is then a new call. A 403 `Bff.CsrfRejected` (another tab signed in)
   reads the state again and sends the same call once more.
 - `operation(path, body, { signal })` takes an `AbortSignal` for a superseded call (a closed dialog, a newer
   request). A cancelled call rejects with `AbortError` and keeps its request id, so the logical receipt is not lost:
