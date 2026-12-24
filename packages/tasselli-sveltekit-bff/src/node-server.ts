@@ -608,6 +608,15 @@ export async function startNodeServer(options: NodeServerOptions): Promise<NodeS
   };
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
+  // Over HTTPS the end of adapter-node's shutdown timeout destroys the browser sockets of the relays too: they end for the
+  // shutdown, not because the browser left.
+  if (secure) {
+    const closeAll = server.closeAllConnections;
+    server.closeAllConnections = () => {
+      for (const entry of relays) entry.end('shutdown');
+      closeAll.call(server);
+    };
+  }
 
   return Object.freeze({ server, realtime: answer, connections: () => relays.size });
 }

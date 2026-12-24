@@ -272,7 +272,8 @@ null for a login without "remember me"). With `{ verify: true }` it proves the s
 
 One line when a connection opens and one when it closes, with the trace id, the hub, the duration, the bytes each way
 and the end cause (`expiry`, `signOut`, `signIn`, `idle`, `limit`, `upstream`, `browser`, `shutdown`). Never the context id,
-cookies, client address or user agent.
+cookies, client address or user agent. `shutdown` is also the cause of a connection that the end of `SHUTDOWN_TIMEOUT` closed,
+[over HTTPS](runtimes.md#https-without-a-proxy).
 
 ## Test it
 

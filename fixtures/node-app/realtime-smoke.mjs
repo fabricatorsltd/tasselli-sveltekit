@@ -291,6 +291,20 @@ try {
   } finally {
     direct.child.kill('SIGKILL');
   }
+
+  // A shutdown timeout that ends within the spread: the first relay ends with the signal, the timeout ends the second.
+  const cut = start('server.js', { ...valid, FIXTURE_HTTPS_CERT: certFile, FIXTURE_HTTPS_KEY: keyFile, SHUTDOWN_TIMEOUT: '1', FIXTURE_SHUTDOWN_SPREAD_MS: '3000' });
+  try {
+    const cutBase = (await cut.ready).replace('http:', 'https:');
+    const { cookie } = await signIn(cutBase);
+    const relays = [1, 2].map(() => upgrade(cutBase, '/realtime/notices', { Cookie: cookie }));
+    for (const relay of relays) assert.ok(await until(() => relay.received().includes('HELLO')), relay.received() + cut.output());
+    cut.child.kill('SIGTERM');
+    assert.equal(await Promise.race([cut.exit, sleep(10_000).then(() => 'still running')]), 0, cut.output());
+    assert.deepEqual(cut.output().match(/cause=\w+/g), ['cause=shutdown', 'cause=shutdown'], cut.output());
+  } finally {
+    cut.child.kill('SIGKILL');
+  }
   console.log('realtime smoke: passed');
 } finally {
   agent.destroy();
