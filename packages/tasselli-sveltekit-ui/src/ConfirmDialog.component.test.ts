@@ -583,3 +583,28 @@ describe('ConfirmDialog: a double click', () => {
     await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
   });
 });
+
+describe('ConfirmDialog: names inside the question', () => {
+  const override = '\u202e';
+
+  it('shows no override from the title or the description, and isolates a phrase that carries one', async () => {
+    const { user, trigger, action } = mount({ title: `Delete ${override}tcejorp?`, description: `All of \u202btcejorp goes.`, typed: { phrase: `${override}Acme` } });
+    await user.click(trigger);
+    const dialog = screen.getByRole('alertdialog', { name: 'Delete tcejorp?' });
+    expect(dialog.textContent).not.toMatch(/[\u202a-\u202e]/);
+    await user.type(within(dialog).getByLabelText('Type \u2068Acme\u2069 to confirm'), 'acme{Enter}');
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+  });
+
+  it('isolates a right-to-left phrase that carries no control', async () => {
+    const { user, trigger } = mount({ typed: { phrase: '\u05e9\u05dc\u05d5\u05dd' } });
+    await user.click(trigger);
+    expect(within(screen.getByRole('alertdialog')).getByLabelText('Type \u2068\u05e9\u05dc\u05d5\u05dd\u2069 to confirm')).toBeTruthy();
+  });
+
+  it('leaves a sentence with the product own isolates as it is', async () => {
+    const { user, trigger } = mount({ title: 'Delete \u2068Acme\u2069?' });
+    await user.click(trigger);
+    expect(screen.getByRole('alertdialog', { name: 'Delete \u2068Acme\u2069?' })).toBeTruthy();
+  });
+});
