@@ -73,6 +73,10 @@ Kit together. Most products change nothing; read this list first.
 - The record of a browser without a session is deleted 4 hours after its last write, in the file store and in the Durable
   Object store; `pruneAfterMs` (31 days) is for a signed-in one. A record that holds product state, or something that
   lasts longer, is kept for it. See [how long a record is kept](docs/content/session.md#how-long-a-record-is-kept).
+  `fileContextStore` gives such a file an earlier date, so do not select its files by date in a cleanup or a backup.
+- Every `fabricators.tasselli` range (BFF and presentation) now ends before 0.40.0, with 0.39.x the verified line; the lower
+  bounds stay. Two options of a 0.39 host need the next minor version of the Kit, so leave them off until then:
+  `AddTasselliDeviceKeyApprovals`, and the access policy on every request (`EvaluateEveryRequest`).
 - Plain form posts work without JavaScript: the handle sends `Referrer-Policy: same-origin` instead of `no-referrer`, with which
   a browser sends `Origin: null` and SvelteKit refuses the post. A page that sets `no-referrer` itself, and a product
   that sets another policy in `securityHeaders`, keep it.

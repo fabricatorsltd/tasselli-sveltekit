@@ -148,3 +148,7 @@ jobs:
         run: npm run test:contract
         env:
           TASSELLI_VERSION: 0.38.0
+      - name: Contract test against Tasselli 0.39.2
+        run: npm run test:contract
+        env:
+          TASSELLI_VERSION: 0.39.2
