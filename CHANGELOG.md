@@ -55,11 +55,6 @@ code.
   or a lost answer, also with `stepUp` or `confirm`. The backend sees a key bound to the person and the operation, and a
   proof or a ticket that went out is never sent again. `stepUpWrite` takes `requireIdempotent`, as `upstream` does. See
   [a key the page chooses](docs/content/ceremonies.md#a-key-the-page-chooses).
-- Fixed: with `retry: 'idempotent'`, a repeat of a lost write that was refused (a 429 after a 503) dropped the key, so the
-  next try went with a new one and could run the write twice. The key now stays until the write has an answer, for as long
-  as the browser keeps the request id (5 minutes) and the BFF the receipt (10); for later repeats use
-  `field.idempotencyKey()`. Update the presentation package too: the browser must keep the request id. An anonymous write that was the browser's first call
-  answered its repeat with 409 `Bff.BindingChanged`; it now goes again with its key.
 - An observation names `Authentication.ApprovalRefused` and `Authentication.ApprovalExpired`.
 - `startNodeServer({ https: { certFile, keyFile } })`, or `{ cert, key }` as values, serves HTTPS on adapter-node's own
   address, TLS 1.2 or later, for a deployment without a proxy that ends TLS. `SIGHUP` reads renewed files again. Without
@@ -69,8 +64,7 @@ code.
   same variable with the suffix `_FILE`, such as `APP_BFF_SECRET_FILE=/run/secrets/bff_secret`. A file is read once, at the
   start. Without the option a `_FILE` variable is not read. See
   [secrets from files](docs/content/configuration.md#secrets-from-files).
-- `fabricators.tasselli` adds `deviceKeyApproval`, `>=0.39.0 <0.40.0`. Every other range (BFF and presentation) now ends
-  before 0.40.0, with 0.39.x the verified line; the lower bounds stay. CI runs the contract test against 0.39.1 too, with the
+- `fabricators.tasselli` adds `deviceKeyApproval`, `>=0.39.0 <0.40.0`. CI runs the contract test against 0.39.1 too, with the
   approval and the access policy on every request (`EvaluateEveryRequest`) each in a run of its own.
 - `currentAuth`, and `revokeSession` with it, throws the access policy's refusal as it is, 403 `Authentication.AccessDenied`
   or 503 `Authentication.AccessPolicyUnavailable` with `source: 'backend'`. It was 503 `Bff.BackendUnavailable`: a page that
@@ -88,20 +82,12 @@ code.
   new confirmation when the refusal came before the endpoint. A product's `consume` completion keeps its challenge in the same
   case. See [confirm a product write](docs/content/ceremonies.md#confirm-a-product-write).
 - Fixed: a body over adapter-node's `BODY_SIZE_LIMIT` answers 413 `Bff.InputTooLarge`, with no log line; it was 500 `Bff.Unexpected`.
-- The file store and the Durable Object store delete the record of a browser without a session 4 hours after its last
-  write; `pruneAfterMs` (31 days) is for a signed-in one. A record that holds product state, or something that lasts longer,
-  is kept for it. No session ends with the update: records already stored are read as before, and each gets its time with
-  its next write. A store of the product gets the same calls. See
-  [how long a record is kept](docs/content/session.md#how-long-a-record-is-kept).
-- The guide lists [the routes to limit](docs/content/session.md#limit-the-requests-of-a-client) in front of the app, on Node
-  as on Workers.
+- Stored contexts are sealed under a subkey of `STATE_KEY`, and records sealed before still open. **Migration:** after a
+  rollback to an earlier version people sign in again and the product state in the context starts over.
 
 ### @tasselli/sveltekit-presentation
 
 - `createClient` reads an action challenge that names `deviceKeyApproval`; it dropped the whole challenge before.
-- Fixed: `operation` and `post` keep the request id of a call whose outcome was lost (a network failure, a cut-off answer, a
-  5xx, 409 `Bff.ContextConflict`) when a later try is refused. A 4xx ended it before, and the next try could run the write
-  twice. A success, `Bff.OutcomeUnknown` and `Bff.OneTimeResponseAlreadyDelivered` end it.
 - `operation` ends the request id of a `confirm` write once its `/resume` says the write is done, so the same write sent
   again on purpose is a new one. Update it with the BFF, whose new receipt of that write would answer it otherwise.
 - A 403 `Authentication.AccessDenied` no longer stops `trackPresence` or `createUsageRecorder`. Presence backs off as after a
@@ -139,6 +125,130 @@ code.
   another language translates them.
 - Fixed: in the delivery log of `WebhookSubscriptions`, keyboard focus stays in the dialog after "Send again", whose button goes
   away; it fell to the page behind.
+
+## 0.9.3 (2026-12-24)
+
+Security fixes in the server package and the screens. No type, message key or markup hook changes: update the packages of the
+Kit together. Most products change nothing; read this list first.
+
+**Before you update**
+
+- **Durable Objects, or a context store of your own:** everybody signs in once more, and what your product keeps in the
+  context (drafts, a basket) starts over, also for visitors. `fileContextStore` keeps its sessions, unless your own code
+  wraps it. Going back to 0.9.2 does the same once more.
+  - The sessions from before the update stay open at the host until they expire (14 days by default) and count in its
+    `MaximumSessions`. With a low limit people could not sign in (`Authentication.SessionLimit`): end them at the host, or
+    raise the limit for that time.
+  - In a store of your own without an expiry, delete the old records: their names are cookie values, which 0.9.2 opens.
+- **`fileContextStore` during a rolling update:** the old container stops writing once the new one takes the lock. Stop the old
+  one first.
+- **A backend route of your own that reads the refresh cookie:** the cookie goes only to the refresh and logout routes, so your
+  route works only as one of the two, in `paths`.
+- **A page of your own that asks something before `/login/oidc/complete`:** it has 5 minutes from the return.
+- **`ConfirmDialog` with a step-up handler of your own:** a handler that closes the dialog before it answers `true` no longer
+  gets the action run. Close it after the answer.
+- **`app.html`:** keep the five `%kit.*%` placeholders where the guide puts them: `%kit.lang%`, `%kit.timezone%` and
+  `%kit.attributes%` on `<html>` or `<body>`, `%kit.head%` and `%kit.robots%` in `<head>`. One anywhere else, a second copy, or one
+  inside a value such as `attributes`, is no longer filled.
+- **Route patterns** with a `|` outside parentheses, such as `/^\/orders|\/invoices$/`, now admit whole paths only; a longer
+  path answers 404 `Bff.RouteRejected`. Write the longer paths in the pattern.
+- **Pages of your own whose address holds a secret:** set `setHeaders(linkPageHeaders)`, since the default
+  `Referrer-Policy` is now `same-origin`.
+- **`ADDRESS_HEADER`:** if the log shows an `[address]` warning, correct the header or `XFF_DEPTH`.
+- **IPv6:** people in one /64 network share the caps of `limits.perClientIp` (30 connections by default).
+- **New refusals:** 503 `Bff.ContextUnavailable` for a call that waited over 3 minutes for another one of the same browser, and,
+  on Workers, a close with 1013 `Bff.ReaderTooSlow` for a realtime connection whose reader stopped.
+- **Theme values** with an image of another host are dropped, and so is an `image()`, `image-set()`, `src()` or `cross-fade()`
+  that takes a `var()`. Serve theme images from the site, with their address in the value.
+- **Sitemap entries** that depend on a cookie or a header of the request are no longer supported.
+- **`pruneAfterMs: NaN`** in `fileContextStore` meant "never" and is now refused at the start: use `Infinity`.
+- **Tests:** `memoryContextStore().records` is no longer found by the cookie; a double click confirms nothing in
+  `ConfirmDialog`, so send a single one; the field of a typed phrase that is not plain ASCII has U+2068 and U+2069 around the
+  phrase in its label.
+
+### @tasselli/sveltekit-bff
+
+- Security: a context store no longer sees the value of the context cookie. Every store gets a digest of it as the name of the
+  record, so a name from a store, its log or a backup opens no session. After a suspected leak of an earlier store, changing
+  `CONTEXT_COOKIE` gives every browser a new id.
+- Security: the page placeholders are filled only at their place in `app.html`, never in the text of a page, where a name or a
+  title written by a person could hold one. A missing placeholder the app has a value for leaves one `[page]` warning.
+- Security: a route of the transport must match the whole path and the whole query.
+- Security: a provider sign-in can be cancelled until it ends, and lapses 5 minutes after the return.
+- Security: a hook of `defineProductContext` that throws leaves no state of the previous person, and the browser's realtime
+  connections end.
+- Security: the refresh cookie goes only to the refresh and logout routes.
+- Security: a request that stays open sees a sign-out within 5 seconds when it calls `currentAuth` again.
+- Security: a sign-in over a session logs the replaced one out at the host, with one more logout call.
+- Security: an error about a header or a secret names it and never quotes its value. A `BFF_SECRET` or `TRACE_SECRET` that no
+  request could carry is an invalid configuration (503) that names the variable.
+- Security: `X-Bff-Client-IP` is one IP address or is not sent. A port, brackets or a zone are left out; a list or a name
+  leaves one `[address]` warning, and the backend counts those visitors together, as it already did. The Kit's own
+  caps (`limits.perClientIp`) count an IPv6 client by its /64 network. `startNodeServer` also warns about a missing
+  `ADDRESS_HEADER` when the proxy runs on the same machine.
+- Security: an answer the handle sends `private, no-store` loses the headers that tell a CDN to keep it. A public error page
+  is no longer kept through them.
+- Security: `realtime.prepare` reads its body after its checks and up to 1 KiB, and the email confirmation forms without
+  JavaScript take 64 KiB at most (413 `Bff.InputTooLarge`).
+- Security: on Workers a realtime connection ends with 1013 `Bff.ReaderTooSlow` when more than 4 MiB wait for a side that does
+  not read, or more than `limits.bufferedBytes` when that is larger, where the runtime reports the waiting bytes.
+- Security: the honeypot matches a path of any length in one pass, and its forward keeps the trace id of the visitor's answer.
+- The record of a browser without a session is deleted 4 hours after its last write, in the file store and in the Durable
+  Object store; `pruneAfterMs` (31 days) is for a signed-in one. A record that holds product state, or something that
+  lasts longer, is kept for it. See [how long a record is kept](docs/content/session.md#how-long-a-record-is-kept).
+  `fileContextStore` gives such a file an earlier date, so do not select its files by date in a cleanup or a backup.
+- Every `fabricators.tasselli` range (BFF and presentation) now ends before 0.40.0, with 0.39.x the verified line; the lower
+  bounds stay. Two options of a 0.39 host need the next minor version of the Kit, so leave them off until then:
+  `AddTasselliDeviceKeyApprovals`, and the access policy on every request (`EvaluateEveryRequest`).
+- Fixed: with `retry: 'idempotent'`, a repeat of a lost write that was refused (a 429 after a 503) dropped the key, so the
+  next try went with a new one and could run the write twice. The key now stays until the write has an answer, for as long
+  as the browser keeps the request id (5 minutes) and the BFF the receipt (10). Update the presentation package too: the
+  browser must keep the request id. An anonymous write that was the browser's first call answered its repeat with 409
+  `Bff.BindingChanged`; it now goes again with its key.
+- Plain form posts work without JavaScript: the handle sends `Referrer-Policy: same-origin` instead of `no-referrer`, with which
+  a browser sends `Origin: null` and SvelteKit refuses the post. A page that sets `no-referrer` itself, and a product
+  that sets another policy in `securityHeaders`, keep it.
+- An unexpected error answered by `errorResponse` leaves one line in the log: the trace id, the class of the error and
+  where it was thrown, never its message. The realtime failures are logged the same way.
+- A call that waits over 3 minutes for another call of the same browser answers 503 `Bff.ContextUnavailable`.
+- `fileContextStore` stops writing once another process took its lock.
+- `lifetimeMs` and `pruneAfterMs` that are no duration throw at the start.
+
+### @tasselli/sveltekit-ui
+
+- Security: the notification inbox belongs to one person. The list and the count go when a read or a mark answers 401, and
+  when the presentation client sees that the person signed out or changed. Give the feed and the ceremony components one
+  client; where a sign-out happens outside it, create the feed and the bell inside `{#key userId}`.
+- Security: `ConfirmDialog` runs the action after a step-up only for the question the person confirmed; when the title, the
+  description, the typed phrase or the `resumeKey` changed, it says so and waits for a new Confirm. It forgets the typed
+  phrase and the failure when it closes, and ignores the second click of a double click on Confirm.
+- Security: names inside a confirmation can no longer reorder its words.
+- Security: `AuthFlow` clears the tick to remember the device whenever the second step starts or ends, and empties the password
+  field before it leaves for a provider.
+- Security: `SecurityPanel` shows nothing of the account after it signed this browser out.
+- `StepUpDialog` ignores the answer of an earlier opening.
+- `WebhookSubscriptions` and `NotificationPreferences` read again when their `scope` changes. Open dialogs and confirmations of
+  the webhook screen close, late answers are dropped, and a write that waits for a verification is not sent.
+- The text of the sign-out of another session says that a trusted device may need only the password. A product that
+  overrides `kit.security.session_revoke_text` keeps its own words.
+
+### @tasselli/sveltekit-seo
+
+- `sitemapHandler` keeps the sitemap for one minute per address and computes one at a time, so a page added or removed shows
+  within a minute. Of a sitemap above 8 MiB it keeps only some parts and computes the others when they are asked.
+
+### @tasselli/sveltekit-presentation
+
+- Fixed: `operation` and `post` keep the request id of a call whose outcome was lost (a network failure, a cut-off answer, a
+  5xx, 409 `Bff.ContextConflict`) when a later try is refused. A 4xx ended it before, and the next try could run the write
+  twice. A success, `Bff.OutcomeUnknown` and `Bff.OneTimeResponseAlreadyDelivered` end it.
+- Security: a theme value that would fetch from another host is dropped.
+
+### Documentation
+
+- The guides say how to set CSP and HSTS, keep the visitor's cookies out of calls to other hosts, close the Node port to
+  everybody but the proxy, serve the provider reauthentication from a fixed list, and
+  [which routes to limit](docs/content/session.md#limit-the-requests-of-a-client) in front of the app.
 
 ## 0.9.2 (2026-12-24)
 
