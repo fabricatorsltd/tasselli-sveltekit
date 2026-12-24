@@ -75,12 +75,15 @@ export const POST = bff.oidcCallback('apple');
 export const GET = bff.oidcCallback();
 export const POST = bff.oidcCallback();
 // src/routes/api/reauthentication/external/[provider]/begin/+server.ts: Tasselli 0.33 provider reauthentication
-export const POST: RequestHandler = (event) => bff.operation(`/reauthentication/external/${event.params.provider}/begin`)(event);
+const begins = new Map(['google', 'microsoft'].map((provider) => [provider, bff.operation(`/reauthentication/external/${provider}/begin`)]));
+export const POST: RequestHandler = (event) => begins.get(event.params.provider!)?.(event) ?? error(404);
 // src/routes/api/reauthentication/external/complete/+server.ts
 export const POST = bff.operation('/reauthentication/external/complete');
 ```
 
-`operation(path)` throws `TypeError` for a path the table does not hold.
+`operation(path)` throws `TypeError` for a path the table does not hold. Call it once, when the route module loads, and
+never with a value from the URL: a route with a parameter picks its handler from a `Map` of the names it serves and
+answers 404 (`error` of `@sveltejs/kit`) to any other.
 
 `cancel` (POST) answers `{ state }`. A signed-in page scopes it with
 `{ "session": "<identity.session.id>", "binding": "<state binding>" }`, both from the state it held before its begin.
