@@ -235,7 +235,13 @@ page wins: a static route, then the first dynamic entry with the same route and 
 `hreflang` set as `xhtml:link` elements (`xmlns:xhtml` is declared). Above 50,000 URLs or 50 MB uncompressed
 (`maxUrls`, `maxBytes` lower the limits) the same URL serves a `sitemapindex` and the parts at `?part=1`, `?part=2`;
 a part out of range answers 404. Parts are cut by counting entries, so the callback must return the same list while
-one sitemap is read; cache the response at the edge, because every request reads the entries again.
+one sitemap is read.
+
+The handler keeps what it computed in memory for one minute per address (the request's origin, the configured origin and
+the path) and computes one sitemap at a time, so a page added or removed shows within a minute. Query parameters other
+than `part` change nothing. The entries must therefore depend on nothing else of the request, such as a cookie or a
+header. It keeps at most four addresses. For each it keeps the part asked for and, up to 8 MiB of text, the others: a part
+that is not kept is computed again when it is asked for, so a very large sitemap is still computed often. Cache the response at the edge as well.
 
 ## robots.txt and the AI crawler policy
 
