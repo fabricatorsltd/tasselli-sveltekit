@@ -242,11 +242,18 @@ alone: the state's `accountChange`, a first factor enrolled on the fresh sign-in
 serves one change, a plain proof that serves none, and an account change proof that an unlink leaves held for the
 password change after it. Every other run keeps the default `Session` mode.
 
-From 0.39 the script builds the host with `TasselliDeviceKeyApproval=true` and, last, starts one more host with the QR
+From 0.39 the script builds the host with `TasselliDeviceKeyApproval=true` and starts one more host with the QR
 approval registered (`CONTRACT_DEVICE_KEY_APPROVAL=1`, `contract/tasselli-host/DeviceKeyApproval.cs`) for
 `contract/device-key-approval.contract.test.ts` alone. The test is the phone too, a native session with a P-256 key of its
 own: a sign-in and an account change approved, a step-up refused, one request id for every poll of a sign-in code. The
 approval of an action is proven against the fake backend only.
+
+From 0.39 the script also builds the host with `TasselliEveryRequest=true` and, last, starts one more host with
+`EvaluateEveryRequest` and a rule that refuses a session outside the host's zone (`CONTRACT_EVERY_REQUEST=1`) for
+`contract/every-request.contract.test.ts` alone. The browser changes network between two requests: the state, two reads and a
+write answer 403 `Authentication.AccessDenied` outside the zone, and 503 `Authentication.AccessPolicyUnavailable` when the
+host cannot judge the request, without a refresh; back inside, the same session works. A person outside the zone can still
+sign out. `CONTRACT_ACCESS=off` leaves this run out.
 
 From 0.37 the host also registers outbound webhooks (`AddTasselliWebhooks`, `AddTasselliWebhookStore` over its SQLite
 database, `MapTasselliWebhooks`; `contract/tasselli-host/Webhooks.cs`, compiled only then): two declared types, two scopes a
