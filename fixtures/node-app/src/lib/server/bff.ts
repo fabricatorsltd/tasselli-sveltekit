@@ -14,6 +14,7 @@ export const config = bffConfigFromEnv({
   defaults: { locales: ['en', 'de'], baseLocale: 'en' },
   knownProviders: providers.ids,
   sealedContext: true,
+  secretFiles: true,
 });
 
 // The store opens its directory on first use; the configuration check answers 503 before that when it is unset.

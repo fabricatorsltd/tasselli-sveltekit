@@ -7,7 +7,7 @@ Every Kit module receives its settings through one function of the request, `con
 
 | Factory | Subpath | Runtime | Reads |
 | --- | --- | --- | --- |
-| `bffConfigFromEnv(options)` | `@tasselli/sveltekit-bff/config/node` | Node only | `process.env`, on every call |
+| `bffConfigFromEnv(options)` | `@tasselli/sveltekit-bff/config/node` | Node only | `process.env`, on every call; with `secretFiles` also [secrets from files](#secrets-from-files), once |
 | `bffConfigFromBindings(options)` | `@tasselli/sveltekit-bff/config` | Workers-safe | the object `options.bindings(event)` returns |
 | `defineBffConfig(read, options)` | `@tasselli/sveltekit-bff/config` | Workers-safe | any source: `read(event)` returns the raw settings |
 
@@ -70,6 +70,29 @@ store (503 `Bff.InvalidConfiguration`).
 
 A list with no entries (an empty or blank value) counts as absent.
 
+### Secrets from files
+
+With `bffConfigFromEnv({ secretFiles: true })`, `BFF_SECRET`, `TRACE_SECRET` and `STATE_KEY` can each come from a file, as
+container platforms mount secrets: set the variable with the suffix `_FILE` to the path instead. Without the option a
+`_FILE` variable is not read.
+
+```sh
+APP_BFF_SECRET_FILE=/run/secrets/bff_secret
+APP_STATE_KEY_FILE=/run/secrets/state_key
+```
+
+- One newline at the end of the file is removed and nothing else; the value then passes the same checks as the variable.
+- A variable and its `_FILE` both set are an [invalid configuration](#handle-an-invalid-configuration): neither wins, so a
+  start script that exports the variable from the file itself keeps the option off or unsets one of the two. An empty
+  variable counts as unset.
+- A file that cannot be read, is empty or is not UTF-8 text is an invalid configuration too, and no default replaces it.
+  These issues are reported before the other settings are checked, and name the variable, never the path or the content.
+- Each file is read once, when `bffConfigFromEnv` is called at the start of the server. The Kit holds one value of each
+  secret and no previous one, so a rotated secret needs a restart. After a change of `STATE_KEY` the stored contexts cannot
+  be opened any more and everyone signs in again.
+- `STATE_KEY_FILE` is read only with `sealedContext: true`, as `STATE_KEY`. No other variable takes the suffix, and
+  `bffConfigFromBindings` reads no file: on Workers a secret is a binding.
+
 ## Options
 
 | Option | Effect |
@@ -81,6 +104,7 @@ A list with no entries (an empty or blank value) counts as absent.
 | `contextStore` | With `sealedContext`: `'file'` (default) or `'shared'`. `'shared'` stops reading `STATE_DIRECTORY` and `SINGLE_NODE`. Any other value, or `contextStore` without `sealedContext`, throws `TypeError`. |
 | `bindings` | `bffConfigFromBindings` only, required: returns the bindings for a request. |
 | `env` | `bffConfigFromEnv` only: a record to read instead of `process.env`, for tests. |
+| `secretFiles` | `bffConfigFromEnv` only: take each secret from the file its `_FILE` variable names ([secrets from files](#secrets-from-files)). |
 
 ## Handle an invalid configuration
 

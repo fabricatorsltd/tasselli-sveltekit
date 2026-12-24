@@ -13,5 +13,5 @@ await startNodeServer({
   build: process.env.FIXTURE_BUILD ?? new URL('./build/', import.meta.url),
   ...(certFile ? { https: { certFile, keyFile } } : {}),
   realtime: { ...(ca ? { tls: { ca: readFileSync(ca) } } : {}), shutdownSpreadMs: Number(process.env.FIXTURE_SHUTDOWN_SPREAD_MS ?? 5_000) },
-  unsubscribe: { config: bffConfigFromEnv({ envPrefix: 'FIXTURE_', defaults: { locales: ['en', 'de'], baseLocale: 'en' } }) },
+  unsubscribe: { config: bffConfigFromEnv({ envPrefix: 'FIXTURE_', secretFiles: true, defaults: { locales: ['en', 'de'], baseLocale: 'en' } }) },
 });

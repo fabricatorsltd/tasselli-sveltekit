@@ -60,6 +60,10 @@ code.
   address, TLS 1.2 or later, for a deployment without a proxy that ends TLS. `SIGHUP` reads renewed files again. Without
   the option the server speaks plain HTTP as before. See
   [HTTPS without a proxy](docs/content/runtimes.md#https-without-a-proxy).
+- `bffConfigFromEnv({ secretFiles: true })` takes `BFF_SECRET`, `TRACE_SECRET` and `STATE_KEY` from a file named by the
+  same variable with the suffix `_FILE`, such as `APP_BFF_SECRET_FILE=/run/secrets/bff_secret`. A file is read once, at the
+  start. Without the option a `_FILE` variable is not read. See
+  [secrets from files](docs/content/configuration.md#secrets-from-files).
 - `fabricators.tasselli` adds `deviceKeyApproval`, `>=0.39.0 <0.40.0`. Every other range (BFF and presentation) now ends
   before 0.40.0, with 0.39.x the verified line; the lower bounds stay. CI runs the contract test against 0.39.1 too, with the
   approval and the access policy on every request (`EvaluateEveryRequest`) each in a run of its own.

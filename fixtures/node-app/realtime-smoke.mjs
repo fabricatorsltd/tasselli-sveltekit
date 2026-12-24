@@ -259,7 +259,12 @@ try {
 
   // The HTTPS listener, without ORIGIN or a proxy header: the request origin is https, so the Kit's and SvelteKit's origin
   // checks pass, and adapter-node's limits and shutdown apply. The two timeouts are longer than the wait for the exit.
-  const direct = start('server.js', { ...valid, ORIGIN: undefined, FIXTURE_HTTPS_CERT: certFile, FIXTURE_HTTPS_KEY: keyFile, BODY_SIZE_LIMIT: '1K', KEEP_ALIVE_TIMEOUT: '60', SHUTDOWN_TIMEOUT: '60' });
+  // The secrets come from files here.
+  const [secretFile, stateKeyFile] = [join(directory, 'bff-secret'), join(directory, 'state-key')];
+  writeFileSync(secretFile, `${valid.FIXTURE_BFF_SECRET}\n`);
+  writeFileSync(stateKeyFile, `${valid.FIXTURE_STATE_KEY}\n`);
+  const secrets = { FIXTURE_BFF_SECRET: undefined, FIXTURE_BFF_SECRET_FILE: secretFile, FIXTURE_STATE_KEY: undefined, FIXTURE_STATE_KEY_FILE: stateKeyFile };
+  const direct = start('server.js', { ...valid, ...secrets, ORIGIN: undefined, FIXTURE_HTTPS_CERT: certFile, FIXTURE_HTTPS_KEY: keyFile, BODY_SIZE_LIMIT: '1K', KEEP_ALIVE_TIMEOUT: '60', SHUTDOWN_TIMEOUT: '60' });
   try {
     const directBase = (await direct.ready).replace('http:', 'https:');
     const { cookie, csrf } = await signIn(directBase);
@@ -273,6 +278,7 @@ try {
     const relayed = upgrade(directBase, '/realtime/notices', { Cookie: cookie }, 'PING');
     assert.ok(await until(() => relayed.received().includes('echo:PING')), relayed.received() + direct.output());
     assert.equal(seen.at(-1)['x-bff-client-ip'], '127.0.0.1');
+    assert.equal(seen.at(-1)['x-bff-secret'], valid.FIXTURE_BFF_SECRET);
     // Open at the signal: the relay, the idle connections of the requests above and one that never starts its handshake.
     const silent = connect(Number(new URL(directBase).port), '127.0.0.1');
     silent.on('error', () => undefined);

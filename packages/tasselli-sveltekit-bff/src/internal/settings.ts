@@ -287,10 +287,11 @@ export interface EnvironmentConfigOptions extends Omit<BffConfigOptions, 'labels
 
 const prefixPattern = /^[A-Z][A-Z0-9_]*_$/;
 
-/** Shared by the platform and the Node adapters. */
+/** Shared by the platform and the Node adapters. `variable` reads one variable; on Node a secret can come from a file. */
 export function environmentConfig(
   environment: (event: Pick<RequestEvent, 'platform'>) => Record<string, unknown> | undefined,
   options: EnvironmentConfigOptions,
+  variable: (env: Record<string, unknown>, name: string) => unknown = (env, name) => env[name],
 ): BffConfig {
   const { envPrefix = 'APP_', ...rest } = options;
   if (!prefixPattern.test(envPrefix)) throw new TypeError('envPrefix must be upper case and end with an underscore.');
@@ -300,7 +301,7 @@ export function environmentConfig(
   const labels = Object.fromEntries(fields.map((field) => [field, envPrefix + environmentNames[field]]));
   return defineBffConfig((event) => {
     const env = environment(event) ?? {};
-    return Object.fromEntries(fields.map((field) => [field, env[envPrefix + environmentNames[field]]]));
+    return Object.fromEntries(fields.map((field) => [field, variable(env, envPrefix + environmentNames[field])]));
   }, { ...rest, labels });
 }
 

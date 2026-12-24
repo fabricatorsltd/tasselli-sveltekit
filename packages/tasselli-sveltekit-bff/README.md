@@ -57,7 +57,8 @@ export const config = bffConfigFromBindings({ envPrefix: 'APP_', bindings: () =>
 Variables (after the prefix, `APP_` by default): `PUBLIC_ORIGIN`, `BACKEND_ORIGIN` or `BACKEND_BINDING` (at least
 one), `BFF_SECRET`, `TRACE_SECRET`, `SUPPORTED_LOCALES`, `DEFAULT_LOCALE`, `SUPPORTED_TIMEZONES`, `DEFAULT_TIMEZONE`,
 `PROVIDERS`; with `sealedContext: true` also `STATE_KEY`, `CONTEXT_COOKIE` (default `__Host-app-context`) and, unless
-`contextStore: 'shared'`, `STATE_DIRECTORY` and `SINGLE_NODE`.
+`contextStore: 'shared'`, `STATE_DIRECTORY` and `SINGLE_NODE`. On Node, with `secretFiles: true`,
+`BFF_SECRET`, `TRACE_SECRET` and `STATE_KEY` can come from a file named by the same variable with the suffix `_FILE`.
 
 Checks: HTTPS origins without path or credentials (a backend origin next to a binding may be HTTP), a backend
 origin or binding name, public and backend origins distinct, secrets of 32 to 4096
