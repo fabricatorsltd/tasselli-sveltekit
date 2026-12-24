@@ -131,6 +131,38 @@ secret, in the path, the query or the fragment, asks for no referrer at all with
 Compression is not part of the handle: Cloudflare compresses at the edge, and a Node deployment compresses at its
 proxy.
 
+### Content-Security-Policy and HSTS
+
+The handle sets neither: both depend on what the product loads and on its domains, so the product sets them.
+
+A policy on scripts belongs to SvelteKit, which adds the nonce or the hash of its own inline script to every page:
+
+```ts
+// vite.config.ts
+sveltekit({
+  adapter: adapter(),
+  csp: {
+    mode: 'auto',
+    directives: { 'script-src': ['self'], 'object-src': ['none'], 'base-uri': ['self'] },
+  },
+});
+```
+
+An inline script of the product in `app.html` needs `nonce="%sveltekit.nonce%"`, and a script from another host needs that
+host in `script-src`. A `style-src` without `'unsafe-inline'` blocks the inline styles `pageMarkup` adds
+([why](accessibility.md)). Test a stricter policy first with `reportOnly`, which takes the same directives and a
+`report-uri`.
+
+HSTS tells the browser to use HTTPS alone for the host, from its first visit on. Add it when the site and what it links to on
+that host answer over HTTPS, also when the Kit's own server [serves HTTPS](runtimes.md#https-without-a-proxy). Start with a short
+`max-age`, a day here, and raise it to a year (31536000) when nothing broke: a browser that has read it cannot go back to HTTP
+before it ends. `includeSubDomains` covers every subdomain, those
+of others too:
+
+```ts
+createHandle({ config, routes, securityHeaders: { 'Strict-Transport-Security': 'max-age=86400' } });
+```
+
 ## The error hook
 
 `createHandleError({ extend })` gives every error the request's trace id as `traceId`; the other fields of an
