@@ -624,10 +624,36 @@
     void changed();
   }
 
+  // This browser's session ended: what the BFF answered, for the panel to show once the dialog has closed.
+  let left: CeremonyAuthState | undefined;
+
+  function signingOut(answer: CeremonyAnswer) {
+    left = answer.state && answer.state.status !== 'authenticated' ? answer.state : { status: 'anonymous', csrf: current?.csrf ?? '' };
+    onSignedOut?.();
+  }
+
+  // Shows nothing of the account any more, whether or not the product goes to another page, and says why.
+  async function signedOut() {
+    const state = left;
+    if (!state) return false;
+    left = undefined;
+    await tick();
+    read = state;
+    enrolment = undefined;
+    renaming = undefined;
+    codes = undefined;
+    signInAgain = false;
+    factors = null;
+    live = null;
+    say(ui.t('kit.error.sign_in_required'));
+    await focusAfter(() => listHeading);
+    return true;
+  }
+
   async function revoke(path: '/session/revoke-others' | '/session/revoke-all') {
     const answer: CeremonyAnswer = await api!.operation(path);
     if (path === '/session/revoke-all') {
-      onSignedOut?.();
+      signingOut(answer);
       return;
     }
     if (answer.state) read = answer.state;
@@ -645,7 +671,7 @@
   async function endSession(entry: SecuritySession) {
     const answer: CeremonyAnswer = await api!.operation('/session/revoke', { sessionId: entry.id });
     if (entry.current || (answer.state && answer.state.status !== 'authenticated')) {
-      onSignedOut?.();
+      signingOut(answer);
       return;
     }
     if (answer.state) read = answer.state;
@@ -967,6 +993,7 @@
                   description={ui.t('kit.security.session_current_text')}
                   confirmLabel={ui.t('kit.security.revoke_confirm')}
                   action={() => endSession(entry)}
+                  onDone={signedOut}
                 >
                   {#snippet trigger(props)}
                     <Button small {...props} aria-label={ui.t('kit.security.session_current_label')}>{ui.t('kit.security.revoke_confirm')}</Button>
@@ -979,7 +1006,7 @@
                   confirmLabel={ui.t('kit.security.revoke_confirm')}
                   requiresStepUp
                   action={() => endSession(entry)}
-                  onDone={() => saidAfterClose(ui.t('kit.security.session_revoked'))}
+                  onDone={async () => !(await signedOut()) && saidAfterClose(ui.t('kit.security.session_revoked'))}
                   returnFocus={() => sessionsHeading}
                 >
                   {#snippet trigger(props)}
@@ -1010,6 +1037,7 @@
           tone="danger"
           requiresStepUp
           action={() => revoke('/session/revoke-all')}
+          onDone={signedOut}
         />
       </div>
     </section>
