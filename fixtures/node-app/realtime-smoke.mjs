@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { request as httpRequest } from 'node:http';
 import { Agent, createServer, request as httpsRequest } from 'node:https';
-import { connect } from 'node:net';
+import { connect, createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { connect as tlsConnect } from 'node:tls';
@@ -48,18 +48,22 @@ const valid = {
 };
 
 // Each server gets its own context directory: the file store of a killed one leaves its lock behind.
+// `inherited` is a listening socket the server takes over as fd 3 (socket activation), once its stdin ends.
 let servers = 0;
-function start(entry, env) {
+function start(entry, env, inherited) {
   // An undefined value leaves the variable out.
   const merged = Object.fromEntries(Object.entries({ ...process.env, HOST: '127.0.0.1', PORT: '0', ORIGIN: 'https://app.example', ...env, FIXTURE_STATE_DIRECTORY: join(directory, `contexts-${++servers}`) }).filter(([, value]) => value !== undefined));
-  const child = spawn(process.execPath, [entry], { env: merged, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child =
+    inherited === undefined
+      ? spawn(process.execPath, [entry], { env: merged, stdio: ['ignore', 'pipe', 'pipe'] })
+      : spawn('sh', ['-c', 'read go; LISTEN_PID=$$ LISTEN_FDS=1 exec "$0" "$1"', process.execPath, entry], { env: merged, stdio: ['pipe', 'pipe', 'pipe', inherited] });
   let output = '';
   child.stdout.on('data', (chunk) => (output += chunk));
   child.stderr.on('data', (chunk) => (output += chunk));
   const exit = new Promise((resolve) => child.once('exit', (code) => resolve(code)));
   const ready = new Promise((resolve, reject) => {
     const timer = setInterval(() => {
-      const match = /Listening on (http:\/\/\S+)/.exec(output);
+      const match = /Listening on (http:\/\/\S+|file descriptor 3)/.exec(output);
       // server.js is ready once the probe answered: give it a moment after the listen line.
       if (match) {
         clearInterval(timer);
@@ -304,6 +308,27 @@ try {
     assert.deepEqual(cut.output().match(/cause=\w+/g), ['cause=shutdown', 'cause=shutdown'], cut.output());
   } finally {
     cut.child.kill('SIGKILL');
+  }
+
+  // A plain GET that waits on an inherited socket before the build listens gets no answer, and HTTPS is served on it.
+  const listener = createNetServer().listen(0, '127.0.0.1');
+  await once(listener, 'listening');
+  const { port } = listener.address();
+  const activated = start('server.js', { ...valid, FIXTURE_HTTPS_CERT: certFile, FIXTURE_HTTPS_KEY: keyFile }, listener._handle.fd);
+  // Only the child holds the socket now, and it accepts nothing yet.
+  listener.close();
+  try {
+    let received = '';
+    const waiting = connect(port, '127.0.0.1', () => waiting.write('GET /api/state HTTP/1.1\r\nHost: app.example\r\nConnection: close\r\n\r\n', () => activated.child.stdin.end()));
+    waiting.on('data', (chunk) => (received += chunk.toString('latin1')));
+    waiting.on('error', () => undefined);
+    const closed = new Promise((resolve) => waiting.once('close', resolve));
+    await activated.ready;
+    await closed;
+    assert.doesNotMatch(received, /HTTP\/1\.1/, activated.output());
+    assert.equal((await http(`https://127.0.0.1:${port}`, '/api/state')).status, 200, activated.output());
+  } finally {
+    activated.child.kill('SIGKILL');
   }
   console.log('realtime smoke: passed');
 } finally {
