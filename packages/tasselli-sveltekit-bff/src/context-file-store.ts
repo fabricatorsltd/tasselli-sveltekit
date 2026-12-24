@@ -43,6 +43,8 @@ const pruneBatch = 500;
 const heldKey = Symbol.for('tasselli.contextStore.held');
 const heldDirectories: Set<string> = ((globalThis as Record<symbol, unknown>)[heldKey] ??= new Set<string>()) as Set<string>;
 const unreadableLockAgeMs = 10_000;
+// How long a write trusts the last look at the lock file.
+const ownerCheckMs = 1_000;
 
 function refusal(code: 'ESTORELOCKED' | 'ESTORESTALE', message: string): Error {
   return Object.assign(new Error(message), { code });
@@ -148,6 +150,37 @@ export function fileContextStore(options: FileContextStoreOptions): FileContextS
     }));
   };
 
+  // Whether the directory is still this store's. Another container on the volume can run under the same process id: it
+  // takes the lock over as after a restart, while this process still serves. From then on this store writes and removes
+  // nothing, whatever the lock says later: its versions count only its own writes. A lock file that is missing names
+  // nobody else.
+  let checkedAt = 0;
+  let checking: Promise<void> | undefined;
+  let lost = false;
+
+  async function look() {
+    if (!held) return;
+    const { path, own } = held;
+    const at = Date.now();
+    const holder = await readFile(path, 'utf8').catch((error: { code?: string }) => {
+      if (error.code !== 'ENOENT') throw error;
+      return own;
+    });
+    lost = holder !== own;
+    checkedAt = at;
+  }
+
+  async function prepareWrite() {
+    await prepare();
+    const age = Date.now() - checkedAt;
+    if (!lost && (age < 0 || age >= ownerCheckMs)) {
+      await (checking ??= look().finally(() => {
+        checking = undefined;
+      }));
+    }
+    if (lost) throw refusal('ESTORELOCKED', `Another process took the context store ${directory}.`);
+  }
+
   // A record past its time is absent for every call, whether or not the walk has come to its file.
   const overdue = (modified: number) => modified < Date.now() - pruneAfter;
 
@@ -202,7 +235,7 @@ export function fileContextStore(options: FileContextStoreOptions): FileContextS
   let pruning: Promise<void> | undefined;
 
   function prune() {
-    if (closed || pruning || nextPrune > Date.now()) return;
+    if (closed || lost || pruning || nextPrune > Date.now()) return;
     nextPrune = Date.now() + 3_600_000;
     pruning = walk().finally(() => {
       pruning = undefined;
@@ -212,8 +245,9 @@ export function fileContextStore(options: FileContextStoreOptions): FileContextS
   async function walk() {
     try {
       let seen = 0;
+      await prepareWrite();
       for await (const entry of await opendir(directory)) {
-        if (closed) break;
+        if (closed || lost) break;
         const match = recordPattern.exec(entry.name);
         if (!match) continue;
         const path = join(directory, entry.name);
@@ -231,7 +265,10 @@ export function fileContextStore(options: FileContextStoreOptions): FileContextS
           removing = undefined;
         }
         // The whole directory is walked, in batches that let requests run in between.
-        if (++seen % pruneBatch === 0) await new Promise((resolve) => setImmediate(resolve));
+        if (++seen % pruneBatch === 0) {
+          await new Promise((resolve) => setImmediate(resolve));
+          await prepareWrite();
+        }
       }
     } catch {
       // Housekeeping never fails a request.
@@ -279,12 +316,12 @@ export function fileContextStore(options: FileContextStoreOptions): FileContextS
       }
     },
     async write(key, sealed, expectedVersion) {
-      await prepare();
+      await prepareWrite();
       const name = fileOf(key);
       return (await holds(name, expectedVersion)) && put(name, sealed);
     },
     async rotate(fromKey, toKey, sealed, expectedVersion) {
-      await prepare();
+      await prepareWrite();
       const [from, to] = [fileOf(fromKey), fileOf(toKey)];
       if (!(await holds(from, expectedVersion)) || !(await holds(to, null))) return false;
       const version = await put(to, sealed);
@@ -295,7 +332,7 @@ export function fileContextStore(options: FileContextStoreOptions): FileContextS
       return version;
     },
     async remove(key) {
-      await prepare();
+      await prepareWrite();
       const name = fileOf(key);
       await unlink(join(directory, name)).catch((error: { code?: string }) => {
         if (error.code !== 'ENOENT') throw error;
