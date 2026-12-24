@@ -65,10 +65,11 @@ il deploy.
 
 Limiti attuali:
 
-- Il BFF non limita le richieste per browser: un client che legge di proposito il token CSRF può creare record di
-  contesto, che la pulizia rimuove: su Node l'archivio su file scorre la cartella ogni ora, su Workers ogni record è
-  un Durable Object a pagamento che resta fino a `pruneAfterMs` (31 giorni di default). Il rate limiting spetta
-  all'host o all'edge.
+- Il BFF non ha un rate limiting proprio: limita le richieste di ogni indirizzo client sul reverse proxy o sull'edge,
+  su Node e su Workers, per
+  [le route raggiungibili senza accesso](docs/content/session.md#limit-the-requests-of-a-client).
+  Il record di un browser senza sessione viene eliminato 4 ore dopo l'ultima scrittura, quello di un browser autenticato
+  dopo `pruneAfterMs` (31 giorni di default); su Workers ogni record è un Durable Object a pagamento.
 
 ## Documentazione
 

@@ -1,8 +1,9 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import { AppError } from './internal/app-error.ts';
 import { constantTimeEqual, csrfTokenFor, randomToken, seal, unseal } from './internal/crypto.ts';
-import { contextLocks } from './internal/context-lock.ts';
+import { contextLocks, type SessionView } from './internal/context-lock.ts';
 import { flowAccess } from './internal/flow-context.ts';
+import { recordLifetimes } from './internal/record-lifetime.ts';
 import type { BffConfig } from './internal/settings.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 
@@ -210,7 +211,10 @@ export interface ContextOptions<Product> {
   config: BffConfig;
   store: ContextStore;
   product?: Readonly<ProductContextDefinition<Product>>;
-  /** Lifetime of a context and of its cookie. Defaults to 30 days. */
+  /**
+   * Lifetime of a context and of its cookie. Defaults to 30 days. The Kit's stores delete the record of a browser without
+   * a session sooner, 4 hours after its last write.
+   */
   lifetimeMs?: number;
   /**
    * The context cookie's `SameSite`: `lax` (default) or `none`. `none` lets cross-site frames and requests carry the
@@ -314,6 +318,14 @@ function failure(event: RequestEvent, operation: string, error: unknown): never 
 // A backend cookie without an expiry lives for the browser session (a login without "remember me"); the context
 // cookie that leads to it must not outlive that session either.
 const transientJar = (context: KitContext<unknown>) => Object.values(context.cookies).some((cookie) => cookie.expiresAt === undefined);
+
+// How long the store keeps the record of a browser without a session after its last write. Every flow the Kit holds for
+// one lasts minutes, and what the backend ties to its binding an hour at most (a sign-in link by email).
+const withoutSessionMs = 4 * 3_600_000;
+// What such a record may lose: what the next call makes anew, what is of use only with a session or a flow, why the last
+// flow failed, and the last subject, which a product needs for state it kept (and that state keeps the record). Any other
+// field keeps the record until its own end; without one, or when this layer does not know it, for the store's usual time.
+const replaceable = new Set(['schema', 'expiresAt', 'bindingId', 'backendCsrf', 'backendCsrfAt', 'requestSalt', 'refreshRetry', 'elevatedUntil', 'freshProof', 'preferredLocale', 'subject', 'flowError', 'flowErrorReason', 'authReturnExpiresAt', 'rotation']);
 
 const conflict = () => new AppError('Bff.ContextConflict', 409);
 // A cookieless open cannot set a cookie, so a write that needs one is refused as a missing sign-in.
@@ -577,6 +589,41 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   };
   const textOf = (context: KitContext<Product>) => JSON.stringify(recordOf(context));
 
+  // How the session functions on this layer find a session. Without them the layer cannot tell, and no record is short.
+  const views: SessionView[] = [];
+
+  // Whether a new browser would read the same product state, so that nothing is lost with it.
+  const asRead = (state: unknown) => validated((JSON.parse(JSON.stringify({ state })) as { state?: unknown }).state);
+  const untouched = (state: unknown) => same(asRead(state), asRead(product.initial()));
+
+  // How long the store must keep the record as it is now, or undefined for the store's usual time: that is for a session,
+  // for product state and for anything without an end of its own. Any other record is kept for hours, and longer when
+  // something in it lasts longer.
+  function lifetimeOf(event: RequestEvent, context: KitContext<Product>): number | undefined {
+    if (!views.length || views.some((view) => view.signedIn(event, context as KitContext<unknown>))) return undefined;
+    const now = Date.now();
+    let until = now + withoutSessionMs;
+    const lasts = (expiresAt: unknown) => void (until = Math.max(until, typeof expiresAt === 'number' ? expiresAt : Infinity));
+    for (const [name, value] of Object.entries(context)) {
+      if (value === undefined || replaceable.has(name)) continue;
+      if (name === 'product' || name === 'heldProduct') {
+        if (!untouched(value)) return undefined;
+      } else if (name === 'authReturn') lasts(context.authReturnExpiresAt);
+      else if (name === 'cookies') {
+        for (const [cookie, { expiresAt }] of Object.entries(context.cookies)) if (!views.some((view) => view.bindingCookie === cookie)) lasts(expiresAt);
+      } else for (const item of Array.isArray(value) ? value : [value]) lasts((item as { expiresAt?: unknown } | null)?.expiresAt);
+    }
+    return Number.isFinite(until) ? until - now : undefined;
+  }
+
+  // Seals the record for `id`, with a note of how long the store keeps it when that is not its usual time.
+  async function sealRecord(event: RequestEvent, context: KitContext<Product>, id: string, text: string): Promise<Uint8Array> {
+    const kept = lifetimeOf(event, context);
+    const sealed = await seal(storeSettings(event).key, id, text);
+    if (kept !== undefined) recordLifetimes.set(sealed, kept);
+    return sealed;
+  }
+
   // A record is written only when it changed, so requests that only look (crawlers, health checks, a state read)
   // leave no record behind. Answers the text to store, or undefined when nothing changed.
   const changed = (context: KitContext<Product>, state: OpenContext): string | undefined => {
@@ -659,7 +706,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     let version: number | false;
     let sealed: Uint8Array;
     try {
-      sealed = await seal(storeSettings(event).key, target, snapshot);
+      sealed = await sealRecord(event, context, target, snapshot);
       version = target === state.id ? await options.store.write(target, sealed, state.version) : await options.store.rotate(state.id, target, sealed, state.version);
     } catch (error) {
       failure(event, 'write', error);
@@ -697,7 +744,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     let sealed: Uint8Array;
     try {
       await options.store.remove(state.id);
-      sealed = await seal(storeSettings(event).key, target, snapshot);
+      sealed = await sealRecord(event, context, target, snapshot);
       version = await options.store.write(target, sealed, null);
       // A record of this rotation the lost write left behind (its withdrawal failed): only this call knows the id.
       if (version === false) version = await options.store.write(target, sealed, (await options.store.read(target))?.version ?? null);
@@ -877,6 +924,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     open: (event, id, admit, action) => openContext(event, action as (context: KitContext<Product>) => Promise<never>, { id, admit: admit as (context: KitContext<Product>) => boolean }),
   });
   contextLocks.set(layer, {
+    recognise: (view) => void views.push(view),
     exclusive: (event, context, section) => exclusive(event, context as KitContext<Product>, section),
     withContext: (event, action) => openContext(event, action as (context: KitContext<Product>) => Promise<never>, undefined, true),
     stage: (event, context) => stage(event, context as KitContext<Product>),

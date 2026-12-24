@@ -120,6 +120,8 @@ Hosts add `TraceLocals` to `App.Locals`.
 - `durableObjectContextStore(namespace, { pruneAfterMs, maxRecordBytes })` and `ContextStoreObject`
   (`/context/durable-object`, Workers only): one Durable Object per browser id, shared by every instance, with
   compare-and-swap writes and rotations and alarm-based pruning. Use it with `contextStore: 'shared'`.
+- Both stores keep the record of a signed-in browser for `pruneAfterMs` (31 days) and that of a browser without a session
+  for 4 hours after its last write.
 
 `/transport` exports `Dispatch` and `NotDispatched`. The optional, reserved send-target field `dispatch` handles
 every request to a target that sets it. A trusted adapter must send the request unchanged or return the exact

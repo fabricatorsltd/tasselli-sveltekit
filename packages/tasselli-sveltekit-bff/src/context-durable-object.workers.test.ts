@@ -3,6 +3,7 @@ import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
 import { createContextLayer, namespacedStore } from './context.ts';
 import { durableObjectContextStore, type ContextObjectNamespace } from './context-durable-object.ts';
+import { recordLifetimes } from './internal/record-lifetime.ts';
 import { requestEvent } from './testing.ts';
 
 const namespace = () => (globalThis as { __kitWorkersEnv?: { CONTEXT_STORE: ContextObjectNamespace } }).__kitWorkersEnv!.CONTEXT_STORE;
@@ -129,6 +130,32 @@ test('a record not written for the prune period reads as absent, and its alarm d
     status = (await direct(pruned, 'read', { 'x-context-key': 'someone-else' })).status;
   }
   assert.strictEqual(status, 404, 'the alarm deleted the record without a read');
+});
+
+test('a record with a time of its own reads as absent after it, and its alarm deletes the object storage', async () => {
+  const store = durableObjectContextStore(namespace());
+  const short = (...values: number[]) => {
+    const sealed = bytes(...values);
+    recordLifetimes.set(sealed, 1000);
+    return sealed;
+  };
+  const [key, renewed, from, moved] = [id(), id(), id(), id()];
+  await store.write(key, short(1), null);
+  await store.write(renewed, short(1), null);
+  await store.write(renewed, bytes(2), 1);
+  await store.write(from, bytes(1), null);
+  assert.strictEqual(await store.rotate(from, moved, short(3), 1), 1);
+  assert.deepEqual(await store.read(key), { sealed: bytes(1), version: 1 });
+  // The object refuses a foreign key while it holds a record; once the alarm cleared it, it holds none.
+  for (const name of [key, moved]) {
+    let status = 403;
+    for (let attempt = 0; attempt < 80 && status === 403; attempt++) {
+      await sleep(100);
+      status = (await direct(name, 'read', { 'x-context-key': 'someone-else' })).status;
+    }
+    assert.strictEqual(status, 404, 'the alarm deleted the record without a read');
+  }
+  assert.deepEqual(await store.read(renewed), { sealed: bytes(2), version: 2 }, 'a later write without one gets the time of the store');
 });
 
 test('size limits are enforced by the store and by the object; a refused write changes nothing', async () => {
