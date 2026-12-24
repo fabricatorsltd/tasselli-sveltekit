@@ -165,9 +165,10 @@ test('pruning walks the whole directory, not only its first entries', async () =
     await utimes(path, old, old);
   }
   await store.read(live);
-  for (let attempt = 0; attempt < 200 && (await readdir(directory)).length > 2; attempt++) await new Promise((resolve) => setTimeout(resolve, 20));
+  for (let attempt = 0; attempt < 750 && (await readdir(directory)).length > 2; attempt++) await new Promise((resolve) => setTimeout(resolve, 20));
   assert.deepEqual((await readdir(directory)).sort(), [`${createHash('sha256').update(live).digest('hex')}.sealed`, 'store.lock'].sort());
-});
+  // Six thousand file operations, one after the other: a loaded machine takes longer than the default 5 seconds.
+}, 30_000);
 
 test('close releases the directory and the lock, so a new store can open it; the closed store refuses calls', async () => {
   directory = await mkdtemp(join(tmpdir(), 'kit-store-'));
