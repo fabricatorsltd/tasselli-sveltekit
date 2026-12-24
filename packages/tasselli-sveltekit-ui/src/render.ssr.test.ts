@@ -23,6 +23,7 @@ import Select from './Select.svelte';
 import StepUpDialog from './StepUpDialog.svelte';
 import Toast from './Toast.svelte';
 import UiProvider from './UiProvider.svelte';
+import WebhookSubscriptions from './WebhookSubscriptions.svelte';
 import { createNotificationFeed } from './notifications.js';
 import { createToaster } from './toast.js';
 
@@ -160,6 +161,15 @@ describe('server rendering', () => {
     expect(body).toContain('role="alert"');
     expect(body.match(/Recovery codes/g)).toHaveLength(2);
     expect(render(SecurityPanel, { props: { recoveryCodes: false, initialState: { status: 'authenticated', csrf: 'c', identity: identity as never } } }).body).not.toContain('ecovery');
+  });
+
+  it('renders WebhookSubscriptions for the server without the hidden actions, their dialogs included', () => {
+    const { body } = render(WebhookSubscriptions, { props: {} });
+    expect(body).toContain('Add an endpoint');
+    expect(body.match(/<dialog/g)).toHaveLength(4);
+    const less = render(WebhookSubscriptions, { props: { hiddenActions: ['create', 'update', 'rotate', 'deliveries', 'recover'] } }).body;
+    expect(less).toContain('Webhooks');
+    expect(less).not.toMatch(/<dialog|Add an endpoint/);
   });
 
   it('renders AccessibilityPanel for the server with the preferences the server rendered', () => {

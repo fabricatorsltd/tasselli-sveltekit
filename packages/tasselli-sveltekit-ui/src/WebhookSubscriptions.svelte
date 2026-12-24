@@ -3,11 +3,12 @@
   import { onMount, tick } from 'svelte';
   import { runAction, type ActionCall } from './confirm.js';
   import type { CeremonyClient } from './ceremony.js';
-  import { getUiContext } from './context.js';
+  import { getUiContext, setUiContext } from './context.js';
   import { isolate } from './isolate.js';
   import {
     webhookQuery,
     webhookRecoveryPeriods,
+    type WebhookAction,
     type WebhookAttempt,
     type WebhookClient,
     type WebhookDelivery,
@@ -35,14 +36,30 @@
   // through a confirmable ConfirmDialog instead, which shows the host's challenge and sends the write again once verified.
   // A host that verifies endpoints (`verifiedAt` in its answers) gets a "Verify" action on an address without a proof: the
   // challenge's result comes later, so the page reads its delivery until it ended and says what it found.
-  let { client, scope, typeLabel, formatInstant, headingLevel = 2, onChange, confirm = false, class: className }: WebhookSubscriptionsProps = $props();
+  let { client, scope, typeLabel, formatInstant, headingLevel = 2, onChange, confirm = false, hiddenActions = [], class: className }: WebhookSubscriptionsProps = $props();
 
-  const ui = getUiContext();
+  const outer = getUiContext();
+  // The provider's context with one text of this screen, for the dialogs below too.
+  const ui = setUiContext(() => ({ errorMessage: limitReached }));
   const id = $props.id();
   const api = $derived(client ?? (ui.client as unknown as WebhookClient | undefined));
   const formatter = $derived(formatInstant ?? ui.formatInstant);
   const Heading = $derived(`h${headingLevel}` as 'h2');
   const SubHeading = $derived(`h${Math.min(headingLevel + 1, 6)}` as 'h3');
+
+  // A hidden action is not in the page, and no text points to it. One inside a dialog goes with the action that opens it:
+  // `expireSecret` with `update`, `redeliver` with `deliveries`, `recoverAcrossUrlChange` with `recover`. The dialog of the
+  // form, of a secret (which holds what is shown only once), of the log and of the recovery stays, when its action is hidden
+  // while it is open, until it closes. The confirmation of a row's button, or of "End now", goes with its button.
+  const offers = (action: WebhookAction) => !hiddenActions.includes(action);
+
+  // "Remove an endpoint, or a secret, first" is right advice only where both can be done: the limit reached may be either
+  // one. The application's own words stay.
+  function limitReached(error: unknown): string | undefined {
+    if ((error as { code?: unknown } | undefined)?.code !== 'Webhooks.LimitReached' || (offers('remove') && offers('update') && offers('expireSecret'))) return undefined;
+    if (outer.known(error) !== undefined) return undefined;
+    return outer.lookup('kit.webhooks.error_limit_no_remove') ?? outer.lookup('kit.webhooks.error_limit') ?? outer.t('kit.webhooks.error_limit_no_remove');
+  }
 
   let list = $state<WebhookSubscription[] | 'failed' | undefined>();
   let types = $state<WebhookType[]>([]);
@@ -51,6 +68,7 @@
   // `load`: the list could not be read, so the next read that works ends it.
   let failure = $state<{ error: unknown; load?: boolean } | undefined>();
   let heading = $state<HTMLElement>();
+  let root = $state<HTMLElement>();
   // Every read counts: an answer for an older one is dropped.
   let generation = 0;
   // The challenge of each subscription (by id) while it waits for the endpoint, and what became of one that did not confirm.
@@ -116,6 +134,8 @@
   const subscriptions = $derived(Array.isArray(list) ? list : []);
   const subscriptionOf = (subscriptionId: string | undefined) => subscriptions.find((item) => item.id === subscriptionId);
   const editing = $derived(form?.mode === 'edit' ? subscriptionOf(form.id) : undefined);
+  // The words of the form's dialog, which is in the page while closed too: they never name a hidden "Add".
+  const editTexts = $derived(form ? form.mode === 'edit' : !offers('create'));
   const logged = $derived(subscriptionOf(log?.id));
   const recovered = $derived(subscriptionOf(recovery?.id));
 
@@ -158,6 +178,19 @@
       for (const timer of polls.values()) clearTimeout(timer);
       polls.clear();
     };
+  });
+
+  // A row's action, or "End now", hidden while its button or its confirmation has focus takes both away: focus goes to the
+  // heading, or to the one of the secrets inside the edit dialog. Read before the page changes, moved after, and only when it was lost.
+  $effect.pre(() => {
+    void hiddenActions;
+    const focused = document.activeElement;
+    const inForm = document.getElementById(`${id}-form`)?.contains(focused);
+    if (!focused || !(inForm || root?.contains(focused))) return;
+    void tick().then(() => {
+      if (focused.isConnected || document.activeElement !== document.body) return;
+      ((inForm && document.getElementById(`${id}-secrets`)) || heading)?.focus();
+    });
   });
 
   // `quiet` is a read nobody asked for: it leaves the error on the page alone, and one that fails keeps the list.
@@ -249,7 +282,7 @@
   async function unknownOutcome() {
     formOpen = false;
     await read();
-    await said(ui.t('kit.webhooks.confirm_unknown'));
+    await said(ui.t(offers('rotate') ? 'kit.webhooks.confirm_unknown' : 'kit.webhooks.confirm_unknown_no_rotate'));
   }
 
   // The list again after a check or a refusal: when that takes away the button or the dialog of the row that had focus,
@@ -384,11 +417,12 @@
 
   const setEnabled = (entry: WebhookSubscription, enabled: boolean) => send(`${subscriptionPath(entry)}/${enabled ? 'enable' : 'disable'}`, { version: entry.version }, 'POST') as Promise<WebhookSubscription>;
 
-  // The control that was pressed goes with the change of state: focus moves to its counterpart, once the row has changed.
+  // The control that was pressed goes with the change of state: focus moves to its counterpart, once the row has changed,
+  // or to the heading when that one is hidden.
   async function switched(answer: WebhookSubscription, counterpart: 'enable' | 'disable') {
     replace(answer);
     await tick();
-    document.querySelector<HTMLElement>(`[data-kit-webhook-${counterpart}="${answer.id}"]`)?.focus();
+    (offers(counterpart) ? document.querySelector<HTMLElement>(`[data-kit-webhook-${counterpart}="${answer.id}"]`) : heading)?.focus();
   }
 
   async function enable(entry: WebhookSubscription) {
@@ -466,8 +500,8 @@
     failure = undefined;
     try {
       await send(`${subscriptionPath(entry)}/test`, {}, 'POST');
-      await said(ui.t('kit.webhooks.test_started'));
-      void openLog(entry);
+      await said(ui.t(offers('deliveries') ? 'kit.webhooks.test_started' : 'kit.webhooks.test_started_no_log'));
+      if (offers('deliveries')) void openLog(entry);
     } catch (error) {
       failure = { error };
     }
@@ -529,8 +563,9 @@
         if (found?.delivery.state === 'delivered') return void verified(subscriptionId);
         if (found?.delivery.state === 'failed') return void notVerified(subscriptionId, found.delivery);
         if (round >= pollRounds) {
-          challenges[subscriptionId] = { ...challenges[subscriptionId]!, phase: 'long', text: ui.t('kit.webhooks.verify_waiting_long') };
-          return void announce(ui.t('kit.webhooks.verify_waiting_long'));
+          const text = ui.t(offers('deliveries') ? 'kit.webhooks.verify_waiting_long' : 'kit.webhooks.verify_waiting_no_log');
+          challenges[subscriptionId] = { ...challenges[subscriptionId]!, phase: 'long', text };
+          return void announce(text);
         }
         waitFor(subscriptionId, deliveryId, round + 1);
       }, pollEveryMs),
@@ -554,7 +589,8 @@
 
   // `attempted` with no attempt is a check of the host that failed before anything was sent: not the endpoint's fault.
   async function notVerified(subscriptionId: string, delivery?: WebhookDelivery) {
-    const text = ui.t(delivery?.endReason === 'unconfirmed' ? 'kit.webhooks.verify_failed_unconfirmed' : delivery?.endReason === 'attempted' && delivery.attempts > 0 ? 'kit.webhooks.verify_failed_attempted' : 'kit.webhooks.verify_failed_other');
+    const other = offers('deliveries') ? 'kit.webhooks.verify_failed_other' : 'kit.webhooks.verify_failed_no_log';
+    const text = ui.t(delivery?.endReason === 'unconfirmed' ? 'kit.webhooks.verify_failed_unconfirmed' : delivery?.endReason === 'attempted' && delivery.attempts > 0 ? 'kit.webhooks.verify_failed_attempted' : other);
     const current = challenges[subscriptionId];
     if (current) challenges[subscriptionId] = { ...current, phase: 'failed', text };
     await announce(text);
@@ -659,7 +695,7 @@
     return ui.t('kit.webhooks.result_unreachable');
   }
 
-  const canRedeliver = (delivery: WebhookDelivery) => (delivery.state === 'delivered' || delivery.state === 'failed') && delivery.type !== 'tasselli.webhook.ping' && delivery.type !== 'tasselli.webhook.challenge' && logged?.state === 'enabled';
+  const canRedeliver = (delivery: WebhookDelivery) => offers('redeliver') && (delivery.state === 'delivered' || delivery.state === 'failed') && delivery.type !== 'tasselli.webhook.ping' && delivery.type !== 'tasselli.webhook.challenge' && logged?.state === 'enabled';
 
   // ---- recovery --------------------------------------------------------------------------------------------------
 
@@ -705,15 +741,29 @@
     }
   }
 
+  // Why this endpoint is not recovered, with what to do about it when the screen offers that.
+  const notRecovered = (entry: WebhookSubscription) =>
+    ui.t(entry.state === 'unverified' ? (offers('verify') ? 'kit.webhooks.recover_unverified' : 'kit.webhooks.recover_not_active') : offers('enable') ? 'kit.webhooks.recover_disabled' : 'kit.webhooks.recover_not_active');
+
   const periodOptions = $derived(webhookRecoveryPeriods.map((item) => ({ value: item.id, label: ui.t(item.key) })));
 
   // ---- the table -------------------------------------------------------------------------------------------------
 
+  // The actions that only some rows have; "Edit", the log, a new secret and "Delete" are for every row.
+  const enableable = (entry: WebhookSubscription) => entry.state === 'disabled' || left(entry);
+  const disableable = (entry: WebhookSubscription) => entry.state === 'enabled' || (entry.state === 'unverified' && !left(entry));
+  const recoverable = (entry: WebhookSubscription) => entry.state !== 'unknown';
+  // With no button left in any row the table has no column for them, header included.
+  const hasRowActions = $derived(
+    offers('update') || offers('deliveries') || offers('rotate') || offers('remove') ||
+      subscriptions.some((row) => (offers('enable') && enableable(row)) || (offers('disable') && disableable(row)) || (offers('test') && testable(row)) || (offers('verify') && verifiable(row)) || (offers('recover') && recoverable(row))),
+  );
+  const actionsColumn = $derived<DataColumn[]>(hasRowActions ? [{ id: 'actions', header: '', srHeader: ui.t('kit.webhooks.column_actions'), mobile: 'line' }] : []);
   const columns = $derived<DataColumn[]>([
     { id: 'endpoint', header: ui.t('kit.webhooks.column_endpoint'), rowHeader: true, mobile: 'line' },
     { id: 'types', header: ui.t('kit.webhooks.column_types') },
     { id: 'status', header: ui.t('kit.webhooks.column_status') },
-    { id: 'actions', header: '', srHeader: ui.t('kit.webhooks.column_actions'), mobile: 'line' },
+    ...actionsColumn,
   ]);
   const logColumns = $derived<DataColumn[]>([
     { id: 'type', header: ui.t('kit.webhooks.column_event'), rowHeader: true },
@@ -744,10 +794,10 @@
   const stateText = (entry: WebhookSubscription) => ui.t(entry.state === 'enabled' ? 'kit.webhooks.state_enabled' : entry.state === 'disabled' ? 'kit.webhooks.state_disabled' : entry.state === 'unverified' ? 'kit.webhooks.state_unverified' : 'kit.webhooks.state_unknown');
 </script>
 
-<div class={['kit-webhooks', className]}>
+<div bind:this={root} class={['kit-webhooks', className]}>
   <div class="kit-webhooks__head">
     <svelte:element this={Heading} id="{id}-title" bind:this={heading} tabindex="-1" class="kit-webhooks__title">{ui.t('kit.webhooks.title')}</svelte:element>
-    <Button tone="primary" disabled={!api || list === undefined || list === 'failed'} onclick={openCreate}>{ui.t('kit.webhooks.add')}</Button>
+    {#if offers('create')}<Button tone="primary" disabled={!api || list === undefined || list === 'failed'} onclick={openCreate}>{ui.t('kit.webhooks.add')}</Button>{/if}
   </div>
   <p class="kit-webhooks__text">{ui.t('kit.webhooks.intro')}</p>
   <Feedback error={errorText} code={failure ? traceOf(failure.error) : undefined} {status} />
@@ -756,7 +806,7 @@
     <p class="kit-webhooks__text">{ui.t('kit.webhooks.failed')}</p>
     <div><Button small onclick={() => void read()}>{ui.t('kit.webhooks.retry')}</Button></div>
   {:else}
-    <DataTable {columns} rows={subscriptions} key={(row) => row.id} loading={list === undefined} labelledby="{id}-title" template="minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 2.6fr)">
+    <DataTable {columns} rows={subscriptions} key={(row) => row.id} loading={list === undefined} labelledby="{id}-title" template="minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1.4fr){hasRowActions ? ' minmax(0, 2.6fr)' : ''}">
       {#snippet cell(row, column)}
         {@const name = isolate(nameOf(row))}
         {#if column.id === 'endpoint'}
@@ -767,18 +817,20 @@
         {:else if column.id === 'status'}
           <span class={['kit-webhooks__mark', row.state !== 'enabled' && 'kit-webhooks__mark--off']}>{stateText(row)}</span>
           {#if row.state === 'disabled'}<span class="kit-webhooks__meta">{reasonText(row)}</span>{/if}
-          {#if row.state === 'unverified' && !left(row)}<span class="kit-webhooks__meta">{ui.t('kit.webhooks.unverified_hint')}</span>{/if}
+          {#if row.state === 'unverified' && !left(row)}<span class="kit-webhooks__meta">{ui.t(offers('verify') ? 'kit.webhooks.unverified_hint' : 'kit.webhooks.unverified_hint_no_verify')}</span>{/if}
           {#if verifiable(row) && challenges[row.id]?.phase === 'pending'}<span class="kit-webhooks__meta">{ui.t('kit.webhooks.verify_pending')}</span>{/if}
           {#if verifiable(row) && challenges[row.id]?.text}<span class="kit-webhooks__meta">{challenges[row.id]?.text}</span>{/if}
           {#if row.state === 'enabled' && row.failingSince}<span class="kit-webhooks__meta">{ui.t('kit.webhooks.failing_since', { date: instantText(row.failingSince) })}</span>{/if}
           {#if row.state === 'enabled' && row.pausedUntil}<span class="kit-webhooks__meta">{ui.t('kit.webhooks.paused_until', { date: instantText(row.pausedUntil) })}</span>{/if}
         {:else}
           <div class="kit-webhooks__actions">
-            <Button small aria-label={ui.t('kit.webhooks.edit_label', { name })} onclick={() => openEdit(row)}>{ui.t('kit.webhooks.edit')}</Button>
-            {#if row.state === 'enabled' || (row.state === 'unverified' && !left(row))}
+            {#if offers('update')}
+              <Button small aria-label={ui.t('kit.webhooks.edit_label', { name })} onclick={() => openEdit(row)}>{ui.t('kit.webhooks.edit')}</Button>
+            {/if}
+            {#if offers('disable') && disableable(row)}
               <ConfirmDialog
                 title={ui.t('kit.webhooks.disable_title', { name })}
-                description={ui.t('kit.webhooks.disable_text')}
+                description={ui.t(offers('enable') ? 'kit.webhooks.disable_text' : 'kit.webhooks.disable_text_no_enable')}
                 confirmLabel={ui.t('kit.webhooks.disable')}
                 action={() => setEnabled(row, false)}
                 onDone={async (answer) => {
@@ -792,22 +844,24 @@
                   <Button small {...props} data-kit-webhook-disable={row.id} aria-label={ui.t('kit.webhooks.disable_label', { name })}>{ui.t('kit.webhooks.disable')}</Button>
                 {/snippet}
               </ConfirmDialog>
-            {:else if row.state === 'disabled' || left(row)}
+            {:else if offers('enable') && enableable(row)}
               <Button small data-kit-webhook-enable={row.id} aria-label={ui.t('kit.webhooks.enable_label', { name })} onclick={() => void enable(row)}>{ui.t('kit.webhooks.enable')}</Button>
             {/if}
-            {#if testable(row)}
+            {#if offers('test') && testable(row)}
               <Button small aria-label={ui.t('kit.webhooks.test_label', { name })} onclick={() => void test(row)}>{ui.t('kit.webhooks.test')}</Button>
             {/if}
-            {#if verifiable(row)}
+            {#if offers('verify') && verifiable(row)}
               <Button small data-kit-webhook-verify={row.id} aria-disabled={challenges[row.id]?.phase === 'pending'} aria-label={ui.t('kit.webhooks.verify_label', { name })} onclick={() => void verify(row)}>{ui.t('kit.webhooks.verify')}</Button>
             {/if}
-            <Button small aria-label={ui.t('kit.webhooks.log_label', { name })} onclick={() => void openLog(row)}>{ui.t('kit.webhooks.log')}</Button>
-            {#if row.state !== 'unknown'}
+            {#if offers('deliveries')}
+              <Button small aria-label={ui.t('kit.webhooks.log_label', { name })} onclick={() => void openLog(row)}>{ui.t('kit.webhooks.log')}</Button>
+            {/if}
+            {#if offers('recover') && recoverable(row)}
               <Button small aria-label={ui.t('kit.webhooks.recover_label', { name })} onclick={() => openRecovery(row)}>{ui.t('kit.webhooks.recover')}</Button>
             {/if}
-            {#if confirm}
+            {#if offers('rotate') && confirm}
               <Button small aria-haspopup="dialog" aria-label={ui.t('kit.webhooks.rotate_label', { name })} onclick={() => confirmRotation(row)}>{ui.t('kit.webhooks.rotate')}</Button>
-            {:else}
+            {:else if offers('rotate')}
               <ConfirmDialog
                 title={ui.t('kit.webhooks.rotate_title', { name })}
                 description={ui.t('kit.webhooks.rotate_text')}
@@ -820,19 +874,21 @@
                 {/snippet}
               </ConfirmDialog>
             {/if}
-            <ConfirmDialog
-              title={ui.t('kit.webhooks.delete_title', { name })}
-              description={ui.t('kit.webhooks.delete_text')}
-              confirmLabel={ui.t('kit.webhooks.delete')}
-              tone="danger"
-              action={() => remove(row)}
-              onDone={() => deleted(row)}
-              returnFocus={() => heading}
-            >
-              {#snippet trigger(props)}
-                <Button small {...props} tone="danger" aria-label={ui.t('kit.webhooks.delete_label', { name })}>{ui.t('kit.webhooks.delete')}</Button>
-              {/snippet}
-            </ConfirmDialog>
+            {#if offers('remove')}
+              <ConfirmDialog
+                title={ui.t('kit.webhooks.delete_title', { name })}
+                description={ui.t('kit.webhooks.delete_text')}
+                confirmLabel={ui.t('kit.webhooks.delete')}
+                tone="danger"
+                action={() => remove(row)}
+                onDone={() => deleted(row)}
+                returnFocus={() => heading}
+              >
+                {#snippet trigger(props)}
+                  <Button small {...props} tone="danger" aria-label={ui.t('kit.webhooks.delete_label', { name })}>{ui.t('kit.webhooks.delete')}</Button>
+                {/snippet}
+              </ConfirmDialog>
+            {/if}
           </div>
         {/if}
       {/snippet}
@@ -841,175 +897,185 @@
   {/if}
 </div>
 
-<Dialog bind:open={formOpen} title={form?.mode === 'edit' ? ui.t('kit.webhooks.edit_title') : ui.t('kit.webhooks.add_title')} description={form?.mode === 'edit' ? ui.t('kit.webhooks.edit_text') : ui.t('kit.webhooks.add_text')} onclose={() => (form = undefined)}>
-  {#if form}
-    <form class="kit-webhooks__form" method="POST" novalidate onsubmit={submit} id="{id}-form">
-      <Field label={ui.t('kit.webhooks.url')} name="{id}-url" type="url" bind:value={form.url} hint={ui.t('kit.webhooks.url_hint')} error={form.urlError} required autocomplete="off" maxlength={2048} />
-      <Field label={ui.t('kit.webhooks.description')} name="{id}-description" bind:value={form.description} hint={ui.t('kit.webhooks.description_hint')} maxlength={200} />
-      <fieldset class="kit-webhooks__types" aria-describedby="{id}-types-error">
-        <legend>{ui.t('kit.webhooks.types_legend')}</legend>
-        <label class="kit-webhooks__option">
-          <input type="checkbox" checked={form.all} onchange={(event) => ((form!.all = event.currentTarget.checked), (form!.typesError = undefined))} />
-          <span>{ui.t('kit.webhooks.all_types_option')}</span>
-        </label>
-        {#if typesFailed}<p class="kit-webhooks__meta">{ui.t('kit.webhooks.types_failed')}</p>{/if}
-        {#each form.selected.filter((key) => !types.some((type) => type.key === key)) as key (key)}
+{#if form || offers('create') || offers('update')}
+  <Dialog bind:open={formOpen} title={editTexts ? ui.t('kit.webhooks.edit_title') : ui.t('kit.webhooks.add_title')} description={editTexts ? ui.t('kit.webhooks.edit_text') : ui.t('kit.webhooks.add_text')} onclose={() => (form = undefined)} returnFocus={() => heading}>
+    {#if form}
+      <form class="kit-webhooks__form" method="POST" novalidate onsubmit={submit} id="{id}-form">
+        <Field label={ui.t('kit.webhooks.url')} name="{id}-url" type="url" bind:value={form.url} hint={ui.t('kit.webhooks.url_hint')} error={form.urlError} required autocomplete="off" maxlength={2048} />
+        <Field label={ui.t('kit.webhooks.description')} name="{id}-description" bind:value={form.description} hint={ui.t('kit.webhooks.description_hint')} maxlength={200} />
+        <fieldset class="kit-webhooks__types" aria-describedby="{id}-types-error">
+          <legend>{ui.t('kit.webhooks.types_legend')}</legend>
           <label class="kit-webhooks__option">
-            <input type="checkbox" disabled={form.all} checked={!form.all} onchange={(event) => toggleType(key, event.currentTarget.checked)} />
-            <span><bdi>{key}</bdi></span>
+            <input type="checkbox" checked={form.all} onchange={(event) => ((form!.all = event.currentTarget.checked), (form!.typesError = undefined))} />
+            <span>{ui.t('kit.webhooks.all_types_option')}</span>
           </label>
-        {/each}
-        {#each types as type (type.key)}
-          <label class="kit-webhooks__option">
-            <input type="checkbox" disabled={form.all} checked={form.all || form.selected.includes(type.key)} onchange={(event) => toggleType(type.key, event.currentTarget.checked)} />
-            <span>
-              <bdi>{labelOf(type)}</bdi>
-              {#if type.deprecated}<span class="kit-webhooks__meta">{type.replacedBy ? ui.t('kit.webhooks.type_replaced', { name: type.replacedBy }) : ui.t('kit.webhooks.type_deprecated')}</span>{/if}
-              <span class="kit-webhooks__meta">{type.description}</span>
-            </span>
-          </label>
-        {/each}
-        <p id="{id}-types-error" class="kit-webhooks__error" aria-live="polite">{form.typesError ?? ''}</p>
-      </fieldset>
-      {#if form.mode === 'edit' && editing && form.url.trim() !== editing.url}
-        <p class="kit-webhooks__text">{ui.t('kit.webhooks.url_change_text')}</p>
-        {#if editing.verifiedAt !== undefined}<p class="kit-webhooks__text">{ui.t('kit.webhooks.url_change_unverified')}</p>{/if}
-      {/if}
-      {#if form.mode === 'edit' && editing}
-        <section class="kit-webhooks__secrets" aria-labelledby="{id}-secrets">
-          <svelte:element this={SubHeading} id="{id}-secrets" tabindex="-1" class="kit-webhooks__subtitle">{ui.t('kit.webhooks.secrets_title')}</svelte:element>
-          <p class="kit-webhooks__text">{ui.t('kit.webhooks.secrets_text')}</p>
-          <ul class="kit-webhooks__list">
-            {#each editing.secrets as entry, index (entry.id)}
-              {@const label = ui.t('kit.webhooks.secret_name', { number: index + 1 })}
-              <li>
-                <span>{label}</span>
-                <span class="kit-webhooks__meta">{ui.t('kit.webhooks.secret_created', { date: instantText(entry.createdAt) })}{entry.expiresAt ? ` ${ui.t('kit.webhooks.secret_expires', { date: instantText(entry.expiresAt) })}` : ''}</span>
-                {#if editing.secrets.length > 1}
-                  <ConfirmDialog
-                    title={ui.t('kit.webhooks.secret_end_title', { name: label })}
-                    description={ui.t('kit.webhooks.secret_end_text')}
-                    confirmLabel={ui.t('kit.webhooks.secret_end')}
-                    tone="danger"
-                    action={() => endSecret(editing, entry.id)}
-                    onDone={secretEnded}
-                  >
-                    {#snippet trigger(props)}
-                      <Button small {...props} aria-label={ui.t('kit.webhooks.secret_end_label', { name: label })}>{ui.t('kit.webhooks.secret_end')}</Button>
-                    {/snippet}
-                  </ConfirmDialog>
-                {/if}
-              </li>
-            {/each}
-          </ul>
-        </section>
-      {/if}
-      <Feedback error={form.error ? messageOf(form.error.error) : undefined} code={form.error ? traceOf(form.error.error) : undefined} />
-    </form>
-  {/if}
-  {#snippet footer()}
-    <Button onclick={() => (formOpen = false)}>{ui.t('kit.webhooks.cancel')}</Button>
-    <Button type="submit" form="{id}-form" tone="primary" aria-disabled={form?.busy}>{form?.mode === 'edit' ? ui.t('kit.webhooks.save') : ui.t('kit.webhooks.create')}</Button>
-  {/snippet}
-</Dialog>
-
-{#if confirmation}
-  <ConfirmDialog bind:open={confirmationOpen} title={confirmation.title} description={confirmation.description} confirmLabel={confirmation.confirmLabel} confirmable client={client as unknown as CeremonyClient | undefined} action={confirmation.action} onDone={confirmation.onDone} onError={staleCheck} />
+          {#if typesFailed}<p class="kit-webhooks__meta">{ui.t('kit.webhooks.types_failed')}</p>{/if}
+          {#each form.selected.filter((key) => !types.some((type) => type.key === key)) as key (key)}
+            <label class="kit-webhooks__option">
+              <input type="checkbox" disabled={form.all} checked={!form.all} onchange={(event) => toggleType(key, event.currentTarget.checked)} />
+              <span><bdi>{key}</bdi></span>
+            </label>
+          {/each}
+          {#each types as type (type.key)}
+            <label class="kit-webhooks__option">
+              <input type="checkbox" disabled={form.all} checked={form.all || form.selected.includes(type.key)} onchange={(event) => toggleType(type.key, event.currentTarget.checked)} />
+              <span>
+                <bdi>{labelOf(type)}</bdi>
+                {#if type.deprecated}<span class="kit-webhooks__meta">{type.replacedBy ? ui.t('kit.webhooks.type_replaced', { name: type.replacedBy }) : ui.t('kit.webhooks.type_deprecated')}</span>{/if}
+                <span class="kit-webhooks__meta">{type.description}</span>
+              </span>
+            </label>
+          {/each}
+          <p id="{id}-types-error" class="kit-webhooks__error" aria-live="polite">{form.typesError ?? ''}</p>
+        </fieldset>
+        {#if form.mode === 'edit' && editing && form.url.trim() !== editing.url}
+          <p class="kit-webhooks__text">{ui.t('kit.webhooks.url_change_text')}</p>
+          {#if editing.verifiedAt !== undefined}<p class="kit-webhooks__text">{ui.t('kit.webhooks.url_change_unverified')}</p>{/if}
+        {/if}
+        {#if form.mode === 'edit' && editing}
+          <section class="kit-webhooks__secrets" aria-labelledby="{id}-secrets">
+            <svelte:element this={SubHeading} id="{id}-secrets" tabindex="-1" class="kit-webhooks__subtitle">{ui.t('kit.webhooks.secrets_title')}</svelte:element>
+            <p class="kit-webhooks__text">{ui.t('kit.webhooks.secrets_text')}</p>
+            <ul class="kit-webhooks__list">
+              {#each editing.secrets as entry, index (entry.id)}
+                {@const label = ui.t('kit.webhooks.secret_name', { number: index + 1 })}
+                <li>
+                  <span>{label}</span>
+                  <span class="kit-webhooks__meta">{ui.t('kit.webhooks.secret_created', { date: instantText(entry.createdAt) })}{entry.expiresAt ? ` ${ui.t('kit.webhooks.secret_expires', { date: instantText(entry.expiresAt) })}` : ''}</span>
+                  {#if offers('expireSecret') && editing.secrets.length > 1}
+                    <ConfirmDialog
+                      title={ui.t('kit.webhooks.secret_end_title', { name: label })}
+                      description={ui.t('kit.webhooks.secret_end_text')}
+                      confirmLabel={ui.t('kit.webhooks.secret_end')}
+                      tone="danger"
+                      action={() => endSecret(editing, entry.id)}
+                      onDone={secretEnded}
+                    >
+                      {#snippet trigger(props)}
+                        <Button small {...props} aria-label={ui.t('kit.webhooks.secret_end_label', { name: label })}>{ui.t('kit.webhooks.secret_end')}</Button>
+                      {/snippet}
+                    </ConfirmDialog>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          </section>
+        {/if}
+        <Feedback error={form.error ? messageOf(form.error.error) : undefined} code={form.error ? traceOf(form.error.error) : undefined} />
+      </form>
+    {/if}
+    {#snippet footer()}
+      <Button onclick={() => (formOpen = false)}>{ui.t('kit.webhooks.cancel')}</Button>
+      <Button type="submit" form="{id}-form" tone="primary" aria-disabled={form?.busy}>{editTexts ? ui.t('kit.webhooks.save') : ui.t('kit.webhooks.create')}</Button>
+    {/snippet}
+  </Dialog>
 {/if}
 
-<Dialog bind:open={secretOpen} title={secret?.fresh ? ui.t('kit.webhooks.secret_title') : ui.t('kit.webhooks.secret_new_title')} description={ui.t('kit.webhooks.secret_text')} dismissible={false} closeButton={false} onclose={forgetSecret}>
-  {#if secret}
-    <CopyValue name={ui.t('kit.webhooks.secret_value')} value={secret.value} />
-    <p class="kit-webhooks__text">{secret.fresh ? ui.t('kit.webhooks.secret_use') : ui.t('kit.webhooks.secret_use_rotated')}</p>
-  {/if}
-  {#snippet footer()}
-    <Button tone="primary" onclick={() => (secretOpen = false)}>{ui.t('kit.webhooks.secret_done')}</Button>
-  {/snippet}
-</Dialog>
+{#if confirmation}
+  <ConfirmDialog bind:open={confirmationOpen} title={confirmation.title} description={confirmation.description} confirmLabel={confirmation.confirmLabel} confirmable client={client as unknown as CeremonyClient | undefined} action={confirmation.action} onDone={confirmation.onDone} onError={staleCheck} returnFocus={() => heading} />
+{/if}
 
-<Dialog bind:open={logOpen} title={ui.t('kit.webhooks.log_title', { name: logged ? isolate(nameOf(logged)) : '' })} description={ui.t('kit.webhooks.log_text')} onclose={() => ((log = undefined), logGeneration++)}>
-  {#if log}
-    <div class="kit-webhooks__toolbar">
-      <Select label={ui.t('kit.webhooks.filter')} size="small" options={filterOptions} value={log.filter} onchange={pickFilter} />
-      <Button small onclick={() => void readLog()}>{ui.t('kit.webhooks.refresh')}</Button>
-    </div>
-    <Feedback error={log.failed ? messageOf(log.failed.error) : undefined} code={log.failed ? traceOf(log.failed.error) : undefined} status={log.note} />
-    <DataTable columns={logColumns} rows={log.items} key={(row) => row.id} loading={log.loading && log.items.length === 0} label={ui.t('kit.webhooks.log_table')} template="minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1.4fr) minmax(0, 1.6fr)">
-      {#snippet cell(row, column)}
-        {#if column.id === 'type'}
-          <bdi>{row.type}</bdi>
-        {:else if column.id === 'state'}
-          {stateNames[row.state]}
-          {#if row.endReason}<span class="kit-webhooks__meta">{endNames[row.endReason]}</span>{/if}
-        {:else if column.id === 'result'}
-          {row.attempts === 0 && (row.state === 'delivered' || row.state === 'failed') ? ui.t('kit.webhooks.attempts_none') : resultOf(row.lastClass, row.lastStatusCode)}
-          <span class="kit-webhooks__meta">{ui.t(row.attempts === 1 ? 'kit.webhooks.attempts_one' : 'kit.webhooks.attempts_other', { count: row.attempts })}</span>
-          {#if row.nextDue && row.state !== 'delivered' && row.state !== 'failed'}<span class="kit-webhooks__meta">{ui.t('kit.webhooks.next_attempt', { date: instantText(row.nextDue) })}</span>{/if}
-        {:else if column.id === 'time'}
-          {instantText(row.createdAt)}
-        {:else}
-          <div class="kit-webhooks__actions">
-            <Button small aria-label={ui.t('kit.webhooks.details_label', { date: instantText(row.createdAt) })} onclick={() => void showDetail(row)}>{ui.t('kit.webhooks.details')}</Button>
-            {#if canRedeliver(row)}
-              <Button small aria-disabled={log?.sending === row.id} aria-label={ui.t('kit.webhooks.redeliver_label', { date: instantText(row.createdAt) })} onclick={() => log?.sending === undefined && void redeliver(row)}>{ui.t('kit.webhooks.redeliver')}</Button>
-            {/if}
-          </div>
-        {/if}
-      {/snippet}
-      {#snippet empty()}{ui.t('kit.webhooks.log_empty')}{/snippet}
-    </DataTable>
-    {#if log.next}<div><Button small onclick={() => void readLog(true)}>{ui.t('kit.webhooks.load_more')}</Button></div>{/if}
-    {#if log.detail === 'loading'}
-      <p class="kit-webhooks__text" role="status">{ui.t('kit.webhooks.details_loading')}</p>
-    {:else if log.detail === 'failed'}
-      <p class="kit-webhooks__text" role="status">{ui.t('kit.webhooks.details_failed')}</p>
-    {:else if log.detail}
-      <section aria-labelledby="{id}-attempts">
-        <svelte:element this={SubHeading} id="{id}-attempts" class="kit-webhooks__subtitle">{ui.t('kit.webhooks.attempts_title')}</svelte:element>
-        <p class="kit-webhooks__meta">{ui.t('kit.webhooks.message_id', { id: log.detail.delivery.messageId })}</p>
-        <DataTable columns={attemptColumns} rows={log.detail.attempts} key={(row) => String(row.number)} label={ui.t('kit.webhooks.attempts_title')}>
-          {#snippet cell(row, column)}
-            {#if column.id === 'number'}
-              {row.number}
-            {:else if column.id === 'time'}
-              {instantText(row.at)}
-            {:else if column.id === 'result'}
-              {resultOf(row.class, row.statusCode)}
-              {#if row.excerpt}<span class="kit-webhooks__meta"><bdi>{row.excerpt}</bdi></span>{/if}
-            {:else}
-              {row.durationMilliseconds === null ? ui.t('kit.webhooks.duration_none') : ui.t('kit.webhooks.duration', { ms: row.durationMilliseconds })}
-            {/if}
-          {/snippet}
-          {#snippet empty()}{ui.t('kit.webhooks.attempts_none')}{/snippet}
-        </DataTable>
-      </section>
+{#if secret || offers('create') || offers('rotate')}
+  <Dialog bind:open={secretOpen} title={secret?.fresh ? ui.t('kit.webhooks.secret_title') : ui.t('kit.webhooks.secret_new_title')} description={ui.t('kit.webhooks.secret_text')} dismissible={false} closeButton={false} onclose={forgetSecret} returnFocus={() => heading}>
+    {#if secret}
+      <CopyValue name={ui.t('kit.webhooks.secret_value')} value={secret.value} />
+      <p class="kit-webhooks__text">{secret.fresh ? ui.t('kit.webhooks.secret_use') : ui.t('kit.webhooks.secret_use_rotated')}</p>
     {/if}
-  {/if}
-  {#snippet footer()}
-    <Button onclick={() => (logOpen = false)}>{ui.t('kit.webhooks.close')}</Button>
-  {/snippet}
-</Dialog>
+    {#snippet footer()}
+      <Button tone="primary" onclick={() => (secretOpen = false)}>{ui.t('kit.webhooks.secret_done')}</Button>
+    {/snippet}
+  </Dialog>
+{/if}
 
-<Dialog bind:open={recoveryOpen} title={ui.t('kit.webhooks.recover_title', { name: recovered ? isolate(nameOf(recovered)) : '' })} description={ui.t('kit.webhooks.recover_text')} onclose={() => (recovery = undefined)}>
-  {#if recovery && recovered}
-    <form class="kit-webhooks__form" method="POST" onsubmit={recover} id="{id}-recover">
-      {#if recovered.state !== 'enabled'}
-        <p class="kit-webhooks__text">{recovered.state === 'unverified' ? ui.t('kit.webhooks.recover_unverified') : ui.t('kit.webhooks.recover_disabled')}</p>
-      {:else}
-        <Select label={ui.t('kit.webhooks.recover_since')} options={periodOptions} value={recovery.period} onchange={(value) => recovery && (recovery.period = value)} />
-        <label class="kit-webhooks__option">
-          <input type="checkbox" checked={recovery.across} onchange={(event) => recovery && (recovery.across = event.currentTarget.checked)} />
-          <span>{ui.t('kit.webhooks.recover_across')}<span class="kit-webhooks__meta">{ui.t('kit.webhooks.recover_across_hint')}</span></span>
-        </label>
+{#if log || offers('deliveries')}
+  <Dialog bind:open={logOpen} title={ui.t('kit.webhooks.log_title', { name: logged ? isolate(nameOf(logged)) : '' })} description={ui.t('kit.webhooks.log_text')} onclose={() => ((log = undefined), logGeneration++)} returnFocus={() => heading}>
+    {#if log}
+      <div class="kit-webhooks__toolbar">
+        <Select label={ui.t('kit.webhooks.filter')} size="small" options={filterOptions} value={log.filter} onchange={pickFilter} />
+        <Button small onclick={() => void readLog()}>{ui.t('kit.webhooks.refresh')}</Button>
+      </div>
+      <Feedback error={log.failed ? messageOf(log.failed.error) : undefined} code={log.failed ? traceOf(log.failed.error) : undefined} status={log.note} />
+      <DataTable columns={logColumns} rows={log.items} key={(row) => row.id} loading={log.loading && log.items.length === 0} label={ui.t('kit.webhooks.log_table')} template="minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1.4fr) minmax(0, 1.6fr)">
+        {#snippet cell(row, column)}
+          {#if column.id === 'type'}
+            <bdi>{row.type}</bdi>
+          {:else if column.id === 'state'}
+            {stateNames[row.state]}
+            {#if row.endReason}<span class="kit-webhooks__meta">{endNames[row.endReason]}</span>{/if}
+          {:else if column.id === 'result'}
+            {row.attempts === 0 && (row.state === 'delivered' || row.state === 'failed') ? ui.t('kit.webhooks.attempts_none') : resultOf(row.lastClass, row.lastStatusCode)}
+            <span class="kit-webhooks__meta">{ui.t(row.attempts === 1 ? 'kit.webhooks.attempts_one' : 'kit.webhooks.attempts_other', { count: row.attempts })}</span>
+            {#if row.nextDue && row.state !== 'delivered' && row.state !== 'failed'}<span class="kit-webhooks__meta">{ui.t('kit.webhooks.next_attempt', { date: instantText(row.nextDue) })}</span>{/if}
+          {:else if column.id === 'time'}
+            {instantText(row.createdAt)}
+          {:else}
+            <div class="kit-webhooks__actions">
+              <Button small aria-label={ui.t('kit.webhooks.details_label', { date: instantText(row.createdAt) })} onclick={() => void showDetail(row)}>{ui.t('kit.webhooks.details')}</Button>
+              {#if canRedeliver(row)}
+                <Button small aria-disabled={log?.sending === row.id} aria-label={ui.t('kit.webhooks.redeliver_label', { date: instantText(row.createdAt) })} onclick={() => log?.sending === undefined && void redeliver(row)}>{ui.t('kit.webhooks.redeliver')}</Button>
+              {/if}
+            </div>
+          {/if}
+        {/snippet}
+        {#snippet empty()}{ui.t('kit.webhooks.log_empty')}{/snippet}
+      </DataTable>
+      {#if log.next}<div><Button small onclick={() => void readLog(true)}>{ui.t('kit.webhooks.load_more')}</Button></div>{/if}
+      {#if log.detail === 'loading'}
+        <p class="kit-webhooks__text" role="status">{ui.t('kit.webhooks.details_loading')}</p>
+      {:else if log.detail === 'failed'}
+        <p class="kit-webhooks__text" role="status">{ui.t('kit.webhooks.details_failed')}</p>
+      {:else if log.detail}
+        <section aria-labelledby="{id}-attempts">
+          <svelte:element this={SubHeading} id="{id}-attempts" class="kit-webhooks__subtitle">{ui.t('kit.webhooks.attempts_title')}</svelte:element>
+          <p class="kit-webhooks__meta">{ui.t('kit.webhooks.message_id', { id: log.detail.delivery.messageId })}</p>
+          <DataTable columns={attemptColumns} rows={log.detail.attempts} key={(row) => String(row.number)} label={ui.t('kit.webhooks.attempts_title')}>
+            {#snippet cell(row, column)}
+              {#if column.id === 'number'}
+                {row.number}
+              {:else if column.id === 'time'}
+                {instantText(row.at)}
+              {:else if column.id === 'result'}
+                {resultOf(row.class, row.statusCode)}
+                {#if row.excerpt}<span class="kit-webhooks__meta"><bdi>{row.excerpt}</bdi></span>{/if}
+              {:else}
+                {row.durationMilliseconds === null ? ui.t('kit.webhooks.duration_none') : ui.t('kit.webhooks.duration', { ms: row.durationMilliseconds })}
+              {/if}
+            {/snippet}
+            {#snippet empty()}{ui.t('kit.webhooks.attempts_none')}{/snippet}
+          </DataTable>
+        </section>
       {/if}
-      <Feedback error={recovery.error ? messageOf(recovery.error.error) : undefined} code={recovery.error ? traceOf(recovery.error.error) : undefined} status={recovery.result ? ui.t('kit.webhooks.recover_result', { inserted: recovery.result.inserted, reset: recovery.result.reset, skipped: recovery.result.skipped }) + (recovery.result.hasMore ? ` ${ui.t('kit.webhooks.recover_more')}` : '') : undefined} />
-    </form>
-  {/if}
-  {#snippet footer()}
-    <Button onclick={() => (recoveryOpen = false)}>{ui.t('kit.webhooks.close')}</Button>
-    {#if recovered?.state === 'enabled'}<Button type="submit" form="{id}-recover" tone="primary" aria-disabled={recovery?.busy}>{ui.t('kit.webhooks.recover_run')}</Button>{/if}
-  {/snippet}
-</Dialog>
+    {/if}
+    {#snippet footer()}
+      <Button onclick={() => (logOpen = false)}>{ui.t('kit.webhooks.close')}</Button>
+    {/snippet}
+  </Dialog>
+{/if}
+
+{#if recovery || offers('recover')}
+  <Dialog bind:open={recoveryOpen} title={ui.t('kit.webhooks.recover_title', { name: recovered ? isolate(nameOf(recovered)) : '' })} description={ui.t('kit.webhooks.recover_text')} onclose={() => (recovery = undefined)} returnFocus={() => heading}>
+    {#if recovery && recovered}
+      <form class="kit-webhooks__form" method="POST" onsubmit={recover} id="{id}-recover">
+        {#if recovered.state !== 'enabled'}
+          <p class="kit-webhooks__text">{notRecovered(recovered)}</p>
+        {:else}
+          <Select label={ui.t('kit.webhooks.recover_since')} options={periodOptions} value={recovery.period} onchange={(value) => recovery && (recovery.period = value)} />
+          {#if offers('recoverAcrossUrlChange')}
+            <label class="kit-webhooks__option">
+              <input type="checkbox" checked={recovery.across} onchange={(event) => recovery && (recovery.across = event.currentTarget.checked)} />
+              <span>{ui.t('kit.webhooks.recover_across')}<span class="kit-webhooks__meta">{ui.t('kit.webhooks.recover_across_hint')}</span></span>
+            </label>
+          {/if}
+        {/if}
+        <Feedback error={recovery.error ? messageOf(recovery.error.error) : undefined} code={recovery.error ? traceOf(recovery.error.error) : undefined} status={recovery.result ? ui.t('kit.webhooks.recover_result', { inserted: recovery.result.inserted, reset: recovery.result.reset, skipped: recovery.result.skipped }) + (recovery.result.hasMore ? ` ${ui.t('kit.webhooks.recover_more')}` : '') : undefined} />
+      </form>
+    {/if}
+    {#snippet footer()}
+      <Button onclick={() => (recoveryOpen = false)}>{ui.t('kit.webhooks.close')}</Button>
+      {#if recovered?.state === 'enabled'}<Button type="submit" form="{id}-recover" tone="primary" aria-disabled={recovery?.busy}>{ui.t('kit.webhooks.recover_run')}</Button>{/if}
+    {/snippet}
+  </Dialog>
+{/if}
 
 <style>
   .kit-webhooks {

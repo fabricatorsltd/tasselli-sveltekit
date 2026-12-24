@@ -1,8 +1,8 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { kitMessagesIt } from './messages-it.js';
-import type { WebhookAttempt, WebhookClient, WebhookDelivery, WebhookSubscription, WebhookType } from './webhooks.js';
+import type { WebhookAction, WebhookAttempt, WebhookClient, WebhookDelivery, WebhookSubscription, WebhookType } from './webhooks.js';
 import WebhookHost from '../test/WebhookHost.svelte';
 
 const guid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -185,7 +185,7 @@ describe('WebhookSubscriptions: a host that confirms its changes', () => {
   }
 
   // The BFF of a confirming host: every change is challenged until a verification, then answered with `then`.
-  function confirming(list: WebhookSubscription[], then: (call: Sent) => unknown, capable = true, scope?: string) {
+  function confirming(list: WebhookSubscription[], then: (call: Sent) => unknown, capable = true, scope?: string, hiddenActions?: WebhookAction[]) {
     const sent: Sent[] = [];
     const verified: unknown[] = [];
     let open = true;
@@ -214,7 +214,7 @@ describe('WebhookSubscriptions: a host that confirms its changes', () => {
       },
     };
     const fake = client as unknown as WebhookClient;
-    const result = render(WebhookHost, { props: { config: {}, webhooks: { client: fake, formatInstant, confirm: true, ...(scope === undefined ? {} : { scope }) } } });
+    const result = render(WebhookHost, { props: { config: {}, webhooks: { client: fake, formatInstant, confirm: true, ...(scope === undefined ? {} : { scope }), ...(hiddenActions ? { hiddenActions } : {}) } } });
     return { ...result, sent, verified, client: fake, user: userEvent.setup() };
   }
 
@@ -290,6 +290,28 @@ describe('WebhookSubscriptions: a host that confirms its changes', () => {
     expect(await screen.findByText('The screen could not tell whether the change was made, so the list was read again. If you need the signing secret, make a new one.')).toBeTruthy();
     expect(screen.queryByRole('dialog', { name: 'Your signing secret' })).toBeNull();
     expect(screen.queryByRole('dialog', { name: 'Add an endpoint' })).toBeNull();
+  });
+
+  it('gives no advice to make a new secret, and no button for one, when that is hidden', async () => {
+    const { user } = confirming([], () => refused('Bff.ActionAlreadyCompleted', 409), true, undefined, ['rotate']);
+    await fillCreate(user);
+    await confirmIn(user, 'Add');
+    expect(await screen.findByText('The screen could not tell whether the change was made, so the list was read again. If you were adding an endpoint, its signing secret can no longer be shown.')).toBeTruthy();
+    cleanup();
+    confirming([subscription(1)], () => ({}), true, undefined, ['rotate']);
+    await screen.findByRole('row', { name: /Billing 1/ });
+    expect(screen.queryByRole('button', { name: /signing secret/ })).toBeNull();
+  });
+
+  it('keeps the confirmation of a new secret when that is hidden meanwhile, and goes to the heading when it is cancelled', async () => {
+    const { user, client, rerender } = confirming([subscription(1)], () => ({}));
+    await user.click(await screen.findByRole('button', { name: `Create a new signing secret for ${isolate('Billing 1')}` }));
+    const dialog = await screen.findByRole('alertdialog');
+    await within(dialog).findByText(`Affects: ${isolate('hooks.example')}`);
+    await rerender({ config: {}, webhooks: { client, formatInstant, confirm: true, hiddenActions: ['rotate'] } });
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Webhooks' })));
   });
 
   it('reads a repeat the BFF already answered once as an unknown outcome too', async () => {
@@ -1081,6 +1103,303 @@ describe('WebhookSubscriptions: endpoint verification', () => {
     const row = await screen.findByRole('row', { name: /Billing 1/ });
     expect(within(row).getByText('Non verificato')).toBeTruthy();
     expect(within(row).getByRole('button', { name: `Verifica ${isolate('Billing 1')}` })).toBeTruthy();
+  });
+});
+
+describe('WebhookSubscriptions: hidden actions', () => {
+  const logPath = `/api/webhooks/subscriptions/${guid(1)}/deliveries`;
+  const challengePath = `/api/webhooks/deliveries/${guid(260)}`;
+  const settle = (milliseconds = 0) => act(() => vi.advanceTimersByTimeAsync(milliseconds));
+  const statuses = () => screen.getAllByRole('status').map((element) => element.textContent);
+  const heading = () => screen.getByRole('heading', { name: 'Webhooks' });
+
+  // One row of each state that decides which buttons it has.
+  const rows = () => [subscription(1), subscription(2, { state: 'disabled', disabledReason: 'person' }), subscription(3, { state: 'unverified', verifiedAt: null })];
+  const show = async (hiddenActions?: WebhookAction[], list = rows(), write?: (call: Call) => unknown, more: Record<string, unknown> = {}) => {
+    const result = mount(list, write, more, hiddenActions ? { hiddenActions } : {});
+    await screen.findByRole('row', { name: /Billing 1/ });
+    return result;
+  };
+  const shown = () => screen.getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent!.trim());
+  // Every word of the markup, closed dialogs and accessible names included.
+  const markup = () => document.querySelector('.kit-webhooks')!.parentElement!.innerHTML.replace(/<!--.*?-->/g, '');
+
+  afterEach(() => vi.useRealTimers());
+
+  // The name of the button, and what no markup may hold once it is hidden.
+  const cases: Record<Exclude<WebhookAction, 'expireSecret' | 'recoverAcrossUrlChange' | 'redeliver'>, [button: RegExp, words: RegExp]> = {
+    create: [/^Add an endpoint$/, /Add an endpoint|>\s*Add\s*</],
+    update: [/^Edit /, /Edit \u2068|Edit the endpoint|>\s*(Edit|Save)\s*</],
+    enable: [/^Enable /, /Enable \u2068|enable it|>\s*Enable\s*</],
+    disable: [/^Disable /, /Disable \u2068|>\s*Disable\s*</],
+    remove: [/^Delete /, /Delete \u2068|>\s*Delete\s*</],
+    rotate: [/^Create a new signing secret/, /new signing secret for|>\s*New secret\s*</],
+    test: [/^Send a test message/, /Send a test/],
+    verify: [/^Verify /, /Verify/],
+    recover: [/^Recover /, /Recover/],
+    deliveries: [/^Open the delivery log/, /delivery log of|>\s*Log\s*</i],
+  };
+
+  it.each(Object.entries(cases) as [WebhookAction, [RegExp, RegExp]][])('leaves "%s" out of the markup, and every other button where it was', async (action, [button, words]) => {
+    await show();
+    const all = shown();
+    expect(all.some((name) => button.test(name))).toBe(true);
+    expect(markup()).toMatch(words);
+    cleanup();
+    await show([action]);
+    expect(shown()).toEqual(all.filter((name) => !button.test(name)));
+    expect(markup()).not.toMatch(words);
+    expect(screen.getAllByRole('columnheader')).toHaveLength(4);
+  });
+
+  it('shows the same buttons without the prop, with none hidden and with a name it does not know', async () => {
+    await show();
+    const all = shown();
+    for (const hidden of [[], ['archive', 'Delete', ''] as unknown as WebhookAction[]]) {
+      cleanup();
+      await show(hidden);
+      expect(shown()).toEqual(all);
+    }
+  });
+
+  it('goes by keyboard through the buttons that are left, in their order', async () => {
+    const { user } = await show(['test', 'recover', 'rotate'], [subscription(1)]);
+    screen.getByRole('button', { name: 'Add an endpoint' }).focus();
+    const order: (string | null)[] = [];
+    for (let press = 0; press < 4; press++) {
+      await user.tab();
+      order.push(document.activeElement!.getAttribute('aria-label'));
+    }
+    expect(order).toEqual([`Edit ${isolate('Billing 1')}`, `Disable ${isolate('Billing 1')}`, `Open the delivery log of ${isolate('Billing 1')}`, `Delete ${isolate('Billing 1')}`]);
+  });
+
+  it('with every action hidden is a list to read: no button, no dialog, no empty column', async () => {
+    await show(Object.keys(cases) as WebhookAction[]);
+    expect(screen.queryAllByRole('button').map((button) => button.textContent)).toEqual(['Before']);
+    expect(document.querySelector('dialog')).toBeNull();
+    expect(screen.getAllByRole('columnheader').map((header) => header.textContent?.trim())).toEqual(['Endpoint', 'Events', 'Status']);
+    expect(within(rowOf('Billing 1')).getAllByRole('cell')).toHaveLength(2);
+    expect((document.querySelector('.kit-table') as HTMLElement).style.getPropertyValue('--kit-table-columns')).toBe('minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1.4fr)');
+    expect(screen.getAllByRole('heading').map((element) => element.textContent)).toEqual(['Webhooks']);
+    expect(screen.getByRole('table', { name: 'Webhooks' })).toBeTruthy();
+    expect(document.querySelector('.kit-webhooks > .kit-feedback [role="alert"]')).not.toBeNull();
+    expect(document.querySelector('.kit-webhooks > .kit-feedback [role="status"]')).not.toBeNull();
+  });
+
+  it('has no column for "Verify" alone where no row can be verified', async () => {
+    const others = (Object.keys(cases) as WebhookAction[]).filter((action) => action !== 'verify');
+    await show(others, [subscription(1)]);
+    expect(screen.getAllByRole('columnheader')).toHaveLength(3);
+    cleanup();
+    await show(others);
+    expect(screen.getAllByRole('columnheader')).toHaveLength(4);
+    expect(shown()).toEqual(['Before', `Verify ${isolate('Billing 3')}`]);
+  });
+
+  it('with the log hidden, says a test is queued without naming the log, opens nothing and keeps focus', async () => {
+    const { user, calls, got } = await show(['deliveries'], [subscription(1)], () => ({ deliveryId: guid(250) }));
+    const button = screen.getByRole('button', { name: `Send a test message to ${isolate('Billing 1')}` });
+    await user.click(button);
+    await waitFor(() => expect(statuses()).toContain('Test message queued.'));
+    expect(calls).toHaveLength(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(got.some((path) => path.includes('/deliveries'))).toBe(false);
+    expect(document.activeElement).toBe(button);
+  });
+
+  it.each([
+    ['ended without a result', { state: 'failed', endReason: 'expired' }, 1, 'Verification did not finish. Verify again.'],
+    ['still waits after a minute', { state: 'pending', endReason: null }, 30, 'No answer yet. Reload the page later to see whether the endpoint was verified.'],
+  ] as const)('with the log hidden, a verification that %s does not point to it', async (_, extra, rounds, text) => {
+    await show(['deliveries'], [subscription(1, { state: 'unverified', verifiedAt: null })], () => ({ deliveryId: guid(260) }), { [challengePath]: { delivery: delivery(5, { id: guid(260), type: 'tasselli.webhook.challenge', ...extra }), attempts: [] } });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await act(() => fireEvent.click(screen.getByRole('button', { name: `Verify ${isolate('Billing 1')}` })));
+    for (let round = 0; round < rounds; round++) await settle(2000);
+    await settle();
+    expect(statuses()).toContain(text);
+    expect(within(rowOf('Billing 1')).getByText(text)).toBeTruthy();
+  });
+
+  it('puts focus on the heading when a verification takes its button away and "Enable" and "Disable" are hidden', async () => {
+    let verifiedAt: string | null = null;
+    await show(['enable', 'disable'], [], () => ({ deliveryId: guid(260) }), {
+      '/api/webhooks/subscriptions': () => ({ subscriptions: [subscription(1, { state: verifiedAt ? 'enabled' : 'unverified', verifiedAt })] }),
+      [challengePath]: () => ((verifiedAt = '2026-12-02T08:00:00Z'), { delivery: delivery(5, { id: guid(260), state: 'delivered', endReason: null }), attempts: [] }),
+    });
+    const button = screen.getByRole('button', { name: `Verify ${isolate('Billing 1')}` });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    button.focus();
+    await act(() => fireEvent.click(button));
+    await settle(2000);
+    await settle();
+    expect(statuses()).toContain('Endpoint verified.');
+    expect(document.activeElement).toBe(heading());
+  });
+
+  it('with "Enable" hidden, says that a disabled endpoint stays so and puts focus on the heading', async () => {
+    const { user } = await show(['enable'], [subscription(1)], () => subscription(1, { state: 'disabled', disabledReason: 'person', version: 4 }));
+    await user.click(screen.getByRole('button', { name: `Disable ${isolate('Billing 1')}` }));
+    const dialog = screen.getByRole('alertdialog');
+    expect(within(dialog).getByText('No events are sent to it any more, and it cannot be enabled again on this page. Messages waiting for it are not sent.')).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: 'Disable' }));
+    await waitFor(() => expect(statuses()).toContain('Endpoint disabled.'));
+    await waitFor(() => expect(document.activeElement).toBe(heading()));
+  });
+
+  it('with "Disable" hidden, puts focus on the heading after "Enable"', async () => {
+    const { user } = await show(['disable'], [subscription(1, { state: 'disabled', disabledReason: 'person' })], () => subscription(1, { version: 4 }));
+    await user.click(screen.getByRole('button', { name: `Enable ${isolate('Billing 1')}` }));
+    await waitFor(() => expect(statuses()).toContain('Endpoint enabled.'));
+    expect(document.activeElement).toBe(heading());
+  });
+
+  it.each([
+    ['verify', 'Billing 3'],
+    ['enable', 'Billing 2'],
+  ] as const)('with "%s" hidden, does not ask for it before a recovery', async (action, name) => {
+    const { user } = await show([action]);
+    await user.click(screen.getByRole('button', { name: `Recover missed events for ${isolate(name)}` }));
+    expect(within(screen.getByRole('dialog')).getByText('Events are recovered only for an active endpoint.')).toBeTruthy();
+  });
+
+  it('with "verify" hidden, still says why an endpoint receives nothing', async () => {
+    await show(['verify']);
+    expect(within(rowOf('Billing 3')).getByText('Receives no events until it is verified.')).toBeTruthy();
+  });
+
+  it('hides the actions inside a dialog and keeps the rest of it', async () => {
+    const secrets = [{ id: guid(101), createdAt: '2026-12-01T08:00:00Z', expiresAt: null }, { id: guid(102), createdAt: '2026-12-02T08:00:00Z', expiresAt: null }];
+    const { user, calls } = await show(['expireSecret', 'redeliver', 'recoverAcrossUrlChange'], [subscription(1, { secrets })], () => ({ inserted: 1, reset: 0, skipped: 0, hasMore: false }), { [logPath]: { items: [delivery(3)], nextAfter: null } });
+    await user.click(screen.getByRole('button', { name: `Edit ${isolate('Billing 1')}` }));
+    const edit = screen.getByRole('dialog', { name: 'Edit the endpoint' });
+    expect(within(edit).getByRole('region', { name: 'Signing secrets' })).toBeTruthy();
+    expect(within(edit).getByText('Secret 2')).toBeTruthy();
+    expect(markup()).not.toContain('End now');
+    await user.click(within(edit).getByRole('button', { name: 'Cancel' }));
+    await user.click(screen.getByRole('button', { name: `Open the delivery log of ${isolate('Billing 1')}` }));
+    const log = screen.getByRole('dialog');
+    expect(await within(log).findByRole('button', { name: /^Details of the delivery/ })).toBeTruthy();
+    expect(markup()).not.toContain('Send again');
+    await user.click(within(log).getAllByRole('button', { name: 'Close' }).at(-1)!);
+    await user.click(screen.getByRole('button', { name: `Recover missed events for ${isolate('Billing 1')}` }));
+    const recover = screen.getByRole('dialog');
+    expect(within(recover).queryByRole('checkbox')).toBeNull();
+    await user.click(within(recover).getByRole('button', { name: 'Recover' }));
+    await waitFor(() => expect(calls.map((call) => call.path)).toEqual([`/webhooks/subscriptions/${guid(1)}/recover`]));
+  });
+
+  it('keeps an open secret in the page when its actions are hidden meanwhile, and drops it when it closes', async () => {
+    const { user, client, rerender } = await show(undefined, [subscription(1)], () => ({ secret: { id: guid(301), value: otherSecret } }));
+    await user.click(screen.getByRole('button', { name: `Create a new signing secret for ${isolate('Billing 1')}` }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'New secret' }));
+    await screen.findByRole('dialog', { name: 'Your new signing secret' });
+    await rerender({ config: {}, webhooks: { client, formatInstant, hiddenActions: ['create', 'rotate'] } });
+    const dialog = screen.getByRole('dialog', { name: 'Your new signing secret' });
+    expect(within(dialog).getByText(otherSecret)).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: 'I have copied it' }));
+    await waitFor(() => expect(markup()).not.toMatch(/whsec_|signing secret</));
+    expect(document.activeElement).toBe(heading());
+  });
+
+  it.each([
+    ['the form', 'Edit', 'update', 'Cancel'],
+    ['the log', 'Open the delivery log of', 'deliveries', 'Close'],
+    ['the recovery', 'Recover missed events for', 'recover', 'Close'],
+  ] as const)('keeps %s open when its action is hidden meanwhile, and goes to the heading when it closes', async (_, button, action, close) => {
+    const { user, client, rerender } = await show(undefined, [subscription(1)], undefined, { [logPath]: { items: [], nextAfter: null } });
+    await user.click(screen.getByRole('button', { name: `${button} ${isolate('Billing 1')}` }));
+    await rerender({ config: {}, webhooks: { client, formatInstant, hiddenActions: ['create', action] } });
+    await user.click(within(screen.getByRole('dialog')).getAllByRole('button', { name: close }).at(-1)!);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(heading()));
+  });
+
+  it.each([
+    ['disable', 'Disable'],
+    ['rotate', 'Create a new signing secret for'],
+    ['remove', 'Delete'],
+  ] as const)('moves focus to the heading when the open confirmation of "%s" goes with its button', async (action, button) => {
+    const { user, calls, client, rerender } = await show(undefined, [subscription(1)]);
+    await user.click(screen.getByRole('button', { name: `${button} ${isolate('Billing 1')}` }));
+    expect(screen.getByRole('alertdialog').contains(document.activeElement)).toBe(true);
+    await rerender({ config: {}, webhooks: { client, formatInstant, hiddenActions: [action] } });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(heading()));
+    expect(calls).toEqual([]);
+  });
+
+  it('moves focus to the secrets of the edit dialog when the open confirmation of "End now" goes', async () => {
+    const secrets = [{ id: guid(101), createdAt: '2026-12-01T08:00:00Z', expiresAt: null }, { id: guid(102), createdAt: '2026-12-02T08:00:00Z', expiresAt: null }];
+    const { user, client, rerender } = await show(undefined, [subscription(1, { secrets })]);
+    await user.click(screen.getByRole('button', { name: `Edit ${isolate('Billing 1')}` }));
+    await user.click(screen.getByRole('button', { name: 'End Secret 1 now' }));
+    await rerender({ config: {}, webhooks: { client, formatInstant, hiddenActions: ['expireSecret'] } });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Signing secrets' })));
+  });
+
+  it('leaves focus alone when another action is hidden', async () => {
+    const { client, rerender } = await show(undefined, [subscription(1)]);
+    for (const name of ['Before', `Edit ${isolate('Billing 1')}`]) {
+      screen.getByRole('button', { name }).focus();
+      await rerender({ config: {}, webhooks: { client, formatInstant, hiddenActions: name === 'Before' ? ['test'] : ['rotate'] } });
+      await act(() => {});
+      expect(document.activeElement).toBe(screen.getByRole('button', { name }));
+    }
+  });
+
+  it('has no column for an action that no row can take', async () => {
+    const only = (action: WebhookAction) => (Object.keys(cases) as WebhookAction[]).filter((other) => other !== action);
+    const active = [subscription(1)];
+    const waiting = [subscription(1, { state: 'unverified', verifiedAt: null })];
+    const off = [subscription(1, { state: 'disabled', disabledReason: 'person' })];
+    const unknown = [subscription(1, { state: 'unknown' as WebhookSubscription['state'] })];
+    for (const [action, without, having] of [['enable', active, off], ['disable', off, active], ['test', waiting, active], ['recover', unknown, active]] as const) {
+      await show(only(action), without);
+      expect(screen.getAllByRole('columnheader'), action).toHaveLength(3);
+      cleanup();
+      await show(only(action), having);
+      expect(screen.getAllByRole('columnheader'), action).toHaveLength(4);
+      expect(shown(), action).toHaveLength(2);
+      cleanup();
+    }
+  });
+
+  describe('the limit reached', () => {
+    const advice = 'You have reached the limit. Remove an endpoint, or a secret, first.';
+    const adding = async (hiddenActions: WebhookAction[], config: Record<string, unknown>) => {
+      const italian = config.messages === kitMessagesIt;
+      const { user } = mount([subscription(1)], () => refused('Webhooks.LimitReached', 409), {}, { hiddenActions }, config);
+      await screen.findByRole('row', { name: /Billing 1/ });
+      await user.click(screen.getByRole('button', { name: italian ? 'Aggiungi un endpoint' : 'Add an endpoint' }));
+      const dialog = screen.getByRole('dialog');
+      await user.type(within(dialog).getAllByRole('textbox')[0]!, 'https://hooks.example/in');
+      await user.click(within(dialog).getAllByRole('checkbox')[0]!);
+      await user.click(within(dialog).getByRole('button', { name: italian ? 'Aggiungi' : 'Add' }));
+      return { dialog };
+    };
+
+    it.each([
+      ['both hidden', 'You have reached the limit.', ['remove', 'expireSecret'], {}],
+      ['no edit dialog to end a secret in', 'You have reached the limit.', ['remove', 'update'], {}],
+      ['only "Delete" left', 'You have reached the limit.', ['expireSecret'], {}],
+      ['only "End now" left', 'You have reached the limit.', ['remove'], {}],
+      ['another action hidden', advice, ['test'], {}],
+      ['the Italian catalog', 'Hai raggiunto il limite.', ['remove', 'expireSecret'], { messages: kitMessagesIt }],
+      ['a text of the application', 'Ask us for more.', ['remove', 'expireSecret'], { messages: { 'kit.webhooks.error_limit': 'Ask us for more.' } }],
+      ['an errorMessage of the application', 'Write to support.', ['remove', 'expireSecret'], { errorMessage: () => 'Write to support.' }],
+    ] as [string, string, WebhookAction[], Record<string, unknown>][])('with %s, says "%s"', async (_, text, hiddenActions, config) => {
+      const { dialog } = await adding(hiddenActions, config);
+      expect(await within(dialog).findByText(text)).toBeTruthy();
+    });
+
+    it('gives no advice in a confirmation either', async () => {
+      const { user } = await show(['remove', 'expireSecret'], [subscription(1)], () => refused('Webhooks.LimitReached', 409));
+      await user.click(screen.getByRole('button', { name: `Create a new signing secret for ${isolate('Billing 1')}` }));
+      const dialog = screen.getByRole('alertdialog');
+      await user.click(within(dialog).getByRole('button', { name: 'New secret' }));
+      expect(await within(dialog).findByText('You have reached the limit.')).toBeTruthy();
+    });
   });
 });
 

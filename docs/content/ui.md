@@ -546,7 +546,7 @@ Types are exported from each component's module:
 | `/link` | Workers-safe | `captureLinkToken`, `takeLinkToken`; see [confirm an email address](email-confirmation.md) |
 | `/preferences` | Workers-safe | `AccessibilityEditor`: the account, device and conflict logic behind `AccessibilityPanel` |
 | `/notifications` | Workers-safe | `createNotificationFeed`, `signalrLive`, `eventSourceLive`, `checkedNotificationLink`, `notificationErrorKey`, `backoff`, the item, page, preference and client types; see [show the notification inbox](notifications-ui.md) |
-| `/webhooks` | Workers-safe | `webhookQuery`, `webhookRecoveryPeriods`, the subscription, delivery, attempt, recovery and client types; see [let tenants manage their outbound webhooks](webhooks.md) |
+| `/webhooks` | Workers-safe | `webhookQuery`, `webhookRecoveryPeriods`, the subscription, delivery, attempt, recovery, action and client types; see [let tenants manage their outbound webhooks](webhooks.md) |
 | `/shortcuts` | Workers-safe | `createShortcuts`, `defaultOpenKeys`, `describeKeys`, `ariaKeys`, `parseKeys`, `isCharacterShortcut`, `isMacPlatform`, `sequenceGapMs`, `paletteDialogClass`; see [the command palette](search-ui.md) |
 | `/theme.css` | file | the default theme |
 

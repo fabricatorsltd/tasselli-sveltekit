@@ -215,6 +215,69 @@ writes through the client's `operation`, which sends the CSRF token and the meth
 | `headingLevel` | `2` | Level of the heading (2 to 5); the dialogs' sections are one below. |
 | `onChange()` | none | Called after a write succeeded: an endpoint added, saved, switched, deleted or recovered, a test, a verification sent or confirmed, a secret made or ended. |
 | `confirm` | `false` | The BFF confirms the changes (`confirm: true`, see [Action confirmation on the changes](#action-confirmation-on-the-changes)): add, edit, a new secret and a recovery across an address change go through a confirmable `ConfirmDialog`. |
+| `hiddenActions` | none | The actions the screen leaves out, by the name of their handler: see [Hide actions](#hide-actions). |
+
+## Hide actions
+
+A host may not offer every action, or a product may offer some of them only to some people. `hiddenActions` names the ones
+the screen leaves out:
+
+```svelte
+<WebhookSubscriptions hiddenActions={['recoverAcrossUrlChange', 'rotate', 'expireSecret']} />
+<!-- A list to read, with its log. -->
+<WebhookSubscriptions
+  hiddenActions={['create', 'update', 'enable', 'disable', 'remove', 'rotate', 'test', 'verify', 'recover', 'redeliver']}
+/>
+```
+
+The list names what to hide, not what to show: an action that a later version of the Kit adds is shown until you list it
+too, so read the changelog when you update a screen that should stay a list to read.
+
+**Hiding a button is not an authorization check.** It changes what the page draws, nothing else: whoever may use the
+webhook routes can still send the request without the button. Who may do what is the host's decision (`IWebhookAccess`, and the
+policies on the route groups). To withdraw an action from everybody, also leave its handler out of the product's
+`+server.ts` files; `webhookRoutes()` stays whole, since `createWebhooks` requires it. Two things to watch there:
+
+- an action that goes with another one has a route of its own: without "Edit" there is no "End now" either, but
+  `expireSecret` still answers until its handler is left out too (`recoverAcrossUrlChange` with `recover`, and `redeliver`
+  with `deliveries`, likewise);
+- "Verify" reads its result through the `delivery` handler. Keep that one while `verify` is offered, also with the log
+  hidden, or the screen waits a minute and never says that the endpoint was verified.
+
+An action has the name of the `createWebhooks` handler that serves it (the type `WebhookAction`):
+
+| Name | What is left out |
+| --- | --- |
+| `create` | "Add an endpoint" |
+| `update` | "Edit", with its dialog, and so the list of secrets and "End now" |
+| `enable`, `disable` | "Enable", "Disable" |
+| `remove` | "Delete" |
+| `rotate` | "New secret" |
+| `expireSecret` | "End now" of each secret in the edit dialog |
+| `test` | "Send a test" |
+| `verify` | "Verify", which a host that does not verify endpoints never shows anyway |
+| `recover` | "Recover", with its dialog, across an address change too |
+| `recoverAcrossUrlChange` | "Include events that failed when the address changed" in that dialog |
+| `deliveries` | "Log", with its dialog, and so the details and "Send again" |
+| `redeliver` | "Send again" in the log |
+
+Any other name is a type error, and hides nothing at run time. A hidden action is absent from the markup, not disabled, and so
+is a dialog that nothing opens any more; the other buttons keep their order. With no button left in any row the table has no
+actions column.
+
+When an action becomes hidden while its dialog is open, the dialog of "Add" and "Edit", of a signing secret, of the log and
+of the recovery stays until it closes, so a secret on screen is not lost. The confirmation of "Disable", "New secret",
+"Delete" or "End now" goes away with its button (with `confirm`, the one of "New secret" stays). Focus then goes to the
+heading, or for "End now" to the heading of the secrets.
+
+The texts follow what is left. With the log hidden, "Send a test" says that the message is queued and opens nothing, and a
+verification that did not finish does not point to the log; with "Enable" hidden, the confirmation of "Disable" says that the
+endpoint cannot be enabled again on this page; with "Verify" or "New secret" hidden, nothing asks for them. When the button
+that takes focus after "Enable" or "Disable" is hidden, focus goes to the heading. The words for a refusal of the host
+(`kit.webhooks.error_*`) stay the same, except `error_limit`: without both "Delete" and "End now" on the page
+`error_limit_no_remove` takes its place, which gives no advice. A text of your own for `error_limit` stays, but
+`kitMessagesIt` has both keys: over that catalog, replace both. Two more ask for an action: `error_last_secret` (a new
+secret) and `error_not_verified` (the verification). Give your own through `errorMessage` if they do not fit.
 
 ## A step-up on the changes group
 
@@ -376,6 +439,7 @@ the dialog (`state`, and `operation` for the verification), as the presentation 
 | `kit.webhooks.reason_rejected` | Disabled: the endpoint answered with a refusal that does not change. | `WebhookSubscriptions` |
 | `kit.webhooks.reason_unknown` | Disabled for a reason this page does not show. | `WebhookSubscriptions` |
 | `kit.webhooks.unverified_hint` | Receives no events until it is verified. Add the signing secret at the endpoint, then press Verify. | `WebhookSubscriptions` |
+| `kit.webhooks.unverified_hint_no_verify` | Receives no events until it is verified. | `WebhookSubscriptions` with `verify` hidden |
 | `kit.webhooks.failing_since` | Failing since {date}. | `WebhookSubscriptions` |
 | `kit.webhooks.paused_until` | Paused until {date}. | `WebhookSubscriptions` |
 | `kit.webhooks.edit` | Edit | `WebhookSubscriptions` |
@@ -394,7 +458,9 @@ the dialog (`state`, and `operation` for the verification), as the presentation 
 | `kit.webhooks.verify_failed_unconfirmed` | Verification failed: the endpoint answered, but did not send the challenge back. It must answer 200 with the same value in a "challenge" member. Then verify again. | `WebhookSubscriptions` |
 | `kit.webhooks.verify_failed_attempted` | Verification failed: the endpoint did not accept the message. Check the address and the signing secret, then verify again. | `WebhookSubscriptions` |
 | `kit.webhooks.verify_failed_other` | Verification did not finish. The log shows why. Then verify again. | `WebhookSubscriptions` |
+| `kit.webhooks.verify_failed_no_log` | Verification did not finish. Verify again. | `WebhookSubscriptions` with `deliveries` hidden |
 | `kit.webhooks.verify_waiting_long` | No answer yet. The log shows the result when it arrives. | `WebhookSubscriptions` |
+| `kit.webhooks.verify_waiting_no_log` | No answer yet. Reload the page later to see whether the endpoint was verified. | `WebhookSubscriptions` with `deliveries` hidden |
 | `kit.webhooks.log` | Log | `WebhookSubscriptions` |
 | `kit.webhooks.log_label` | Open the delivery log of {name} | `WebhookSubscriptions` |
 | `kit.webhooks.recover` | Recover | `WebhookSubscriptions` |
@@ -431,12 +497,14 @@ the dialog (`state`, and `operation` for the verification), as the presentation 
 | `kit.webhooks.deleted` | Endpoint deleted. | `WebhookSubscriptions` |
 | `kit.webhooks.disable_title` | Disable {name}? | `WebhookSubscriptions` |
 | `kit.webhooks.disable_text` | No events are sent to it until you enable it again. Messages waiting for it are not sent. | `WebhookSubscriptions` |
+| `kit.webhooks.disable_text_no_enable` | No events are sent to it any more, and it cannot be enabled again on this page. Messages waiting for it are not sent. | `WebhookSubscriptions` with `enable` hidden |
 | `kit.webhooks.delete_title` | Delete {name}? | `WebhookSubscriptions` |
 | `kit.webhooks.delete_text` | The endpoint is removed with its secrets and its delivery log. This cannot be undone. | `WebhookSubscriptions` |
 | `kit.webhooks.rotate_title` | Create a new signing secret for {name}? | `WebhookSubscriptions` |
 | `kit.webhooks.rotate_text` | You will see the new secret once. The older secrets keep signing for a while, so the receiver can switch without missing a message. | `WebhookSubscriptions` |
 | `kit.webhooks.rotated` | New signing secret created. | `WebhookSubscriptions` |
 | `kit.webhooks.confirm_unknown` | The screen could not tell whether the change was made, so the list was read again. If you need the signing secret, make a new one. | `WebhookSubscriptions` |
+| `kit.webhooks.confirm_unknown_no_rotate` | The screen could not tell whether the change was made, so the list was read again. If you were adding an endpoint, its signing secret can no longer be shown. | `WebhookSubscriptions` with `rotate` hidden |
 | `kit.webhooks.secret_title` | Your signing secret | `WebhookSubscriptions` |
 | `kit.webhooks.secret_new_title` | Your new signing secret | `WebhookSubscriptions` |
 | `kit.webhooks.secret_text` | Copy it now. It is shown once and cannot be read again. | `WebhookSubscriptions` |
@@ -455,6 +523,7 @@ the dialog (`state`, and `operation` for the verification), as the presentation 
 | `kit.webhooks.secret_end_text` | Messages stop being signed with it at once. Do this when a secret leaked. | `WebhookSubscriptions` |
 | `kit.webhooks.secret_ended` | Secret ended. | `WebhookSubscriptions` |
 | `kit.webhooks.test_started` | Test message queued. Its result is in the log. | `WebhookSubscriptions` |
+| `kit.webhooks.test_started_no_log` | Test message queued. | `WebhookSubscriptions` with `deliveries` hidden |
 | `kit.webhooks.log_title` | Delivery log of {name} | `WebhookSubscriptions` |
 | `kit.webhooks.log_text` | The latest messages sent to this endpoint, newest first, and what the receiver answered. | `WebhookSubscriptions` |
 | `kit.webhooks.log_table` | Deliveries | `WebhookSubscriptions` |
@@ -508,12 +577,14 @@ the dialog (`state`, and `operation` for the verification), as the presentation 
 | `kit.webhooks.recover_across_hint` | Use it after you fixed a broken endpoint by moving to a new address. They are sent to the current address. | `WebhookSubscriptions` |
 | `kit.webhooks.recover_disabled` | Enable the endpoint to recover events. | `WebhookSubscriptions` |
 | `kit.webhooks.recover_unverified` | Verify the endpoint to recover events. | `WebhookSubscriptions` |
+| `kit.webhooks.recover_not_active` | Events are recovered only for an active endpoint. | `WebhookSubscriptions` with `enable` or `verify` hidden |
 | `kit.webhooks.recover_run` | Recover | `WebhookSubscriptions` |
 | `kit.webhooks.recover_result` | {inserted} queued, {reset} sent again, {skipped} left as they were. | `WebhookSubscriptions` |
 | `kit.webhooks.recover_more` | More events are left. Run it again. | `WebhookSubscriptions` |
 | `kit.webhooks.error_invalid_url` | This address was refused. Use a public https address that accepts POST requests. | `WebhookSubscriptions`, every `ui.errorMessage` |
 | `kit.webhooks.error_unknown_type` | One of the events is not available. Reload the page and choose again. | `WebhookSubscriptions`, every `ui.errorMessage` |
 | `kit.webhooks.error_limit` | You have reached the limit. Remove an endpoint, or a secret, first. | `WebhookSubscriptions`, every `ui.errorMessage` |
+| `kit.webhooks.error_limit_no_remove` | You have reached the limit. | `WebhookSubscriptions` with `remove`, `update` or `expireSecret` hidden |
 | `kit.webhooks.error_invalid` | The request was not valid. Check what you entered. | `WebhookSubscriptions`, every `ui.errorMessage` |
 | `kit.webhooks.error_conflict` | This endpoint was changed meanwhile, is disabled, or is already verified. Reload the page and try again. | `WebhookSubscriptions`, every `ui.errorMessage` |
 | `kit.webhooks.error_test_pending` | A test or verification message is still waiting, or was sent less than a minute ago. Try again in a minute. | `WebhookSubscriptions`, every `ui.errorMessage` |

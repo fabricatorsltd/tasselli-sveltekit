@@ -12,6 +12,22 @@ export type WebhookDeliveryState = 'pending' | 'leased' | 'delivered' | 'failed'
 export type WebhookDeliveryEndReason = 'expired' | 'disabled' | 'urlChanged' | 'attempted' | 'unreadable' | 'refused' | 'unconfirmed' | 'collapsed' | 'unknown';
 export type WebhookAttemptClass = 'delivered' | 'gone' | 'status' | 'timeout' | 'unreachable';
 
+/** An action of the webhook screen, named as the handler of `createWebhooks` that serves it. `deliveries` is the log, with the details of a delivery. */
+export type WebhookAction =
+  | 'create'
+  | 'update'
+  | 'enable'
+  | 'disable'
+  | 'remove'
+  | 'rotate'
+  | 'expireSecret'
+  | 'test'
+  | 'verify'
+  | 'recover'
+  | 'recoverAcrossUrlChange'
+  | 'deliveries'
+  | 'redeliver';
+
 /** An event type a subscription can select. */
 export interface WebhookType {
   key: string;

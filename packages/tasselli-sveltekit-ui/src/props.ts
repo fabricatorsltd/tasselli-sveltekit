@@ -5,7 +5,7 @@ import type { InstantFormatter, QrRenderer, StepUpRequest, UiConfig } from './co
 import type { CeremonyAuthState, CeremonyClient } from './ceremony.js';
 import type { EmailCodeFormat } from './email-code.js';
 import type { NotificationClient, NotificationFeed, NotificationItem, NotificationScopeChoice, NotificationTypePreference } from './notifications.js';
-import type { WebhookClient, WebhookType } from './webhooks.js';
+import type { WebhookAction, WebhookClient, WebhookType } from './webhooks.js';
 
 export interface UiProviderProps extends UiConfig {
   children: Snippet;
@@ -642,6 +642,12 @@ export interface WebhookSubscriptionsProps {
    * dialog (`state`, and `operation` for the verification), as the presentation client is. Default false.
    */
   confirm?: boolean;
+  /**
+   * The actions the screen leaves out, for a host or a product that does not offer them to this person. It is not an
+   * authorization check: the BFF and the host answer a request for a hidden action as before. An action that a later
+   * version adds shows until it is listed here. Default none.
+   */
+  hiddenActions?: readonly WebhookAction[];
   class?: string;
 }
 

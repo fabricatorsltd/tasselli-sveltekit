@@ -13,8 +13,10 @@
   import SecurityPanel from '@tasselli/sveltekit-ui/SecurityPanel.svelte';
   import StepUpDialog from '@tasselli/sveltekit-ui/StepUpDialog.svelte';
   import UiProvider from '@tasselli/sveltekit-ui/UiProvider.svelte';
+  import WebhookSubscriptions, { type WebhookAction } from '@tasselli/sveltekit-ui/WebhookSubscriptions.svelte';
 
-  const scene = new URLSearchParams(location.search).get('scene') ?? 'stepup';
+  const params = new URLSearchParams(location.search);
+  const scene = params.get('scene') ?? 'stepup';
   const client = createClient();
   // The presentation client is the notification client as it is: svelte-check proves the structural fit.
   const notifications = createNotificationFeed(client, { scope: 'team:1', spreadMs: 0 });
@@ -63,6 +65,9 @@
     {:else if scene === 'notifications'}
       <header class="bar"><button type="button">Menu</button><NotificationBell feed={notifications} /></header>
       <NotificationPreferences scope="team:1" timeZone="Europe/Rome" />
+    {:else if scene === 'webhooks'}
+      <!-- `&hide=rotate&hide=deliveries` hides those actions. -->
+      <WebhookSubscriptions hiddenActions={params.getAll('hide') as WebhookAction[]} />
     {:else if scene === 'link-password'}
       <LinkPassword onDone={() => (result = 'saved')} />
       <output data-testid="result">{result}</output>

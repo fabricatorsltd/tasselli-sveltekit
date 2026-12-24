@@ -60,6 +60,12 @@ code.
 - `SecurityPanel` takes `recoveryCodes` (default `true`): `false` leaves out the recovery codes section and its row in the
   summary, for a product that does not offer them. It only hides them: codes a person already has stay valid. New message
   `kit.security.degraded_recovery_no_codes`, in English and Italian, read only then.
+- `WebhookSubscriptions` takes `hiddenActions`, the actions to leave out of the screen by the name of their `createWebhooks`
+  handler (type `WebhookAction`, also in `/webhooks`). It is not an authorization check: the BFF and the host answer the
+  requests as before. See [hide actions](docs/content/webhooks.md#hide-actions). Eight new `kit.webhooks.*` messages, in
+  English and Italian, are read only with an action hidden: `unverified_hint_no_verify`, `verify_failed_no_log`,
+  `verify_waiting_no_log`, `disable_text_no_enable`, `confirm_unknown_no_rotate`, `test_started_no_log`, `recover_not_active`
+  and `error_limit_no_remove`.
 - New messages `kit.auth.method_approval` and `kit.approval.*`, in English and Italian. A product with a catalog of its own in
   another language translates them.
 
