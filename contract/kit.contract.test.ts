@@ -738,7 +738,7 @@ test('a sign-out drops the backend cookies, reads anonymous and rotates the cont
   assert.equal(answer.body.state.status, 'anonymous');
   assert.notEqual(b.id(), before, 'the context moves to a new id');
   assert.notEqual(answer.body.state.csrf, csrf);
-  assert.isFalse(b.store.records.has(before!), 'the old context id holds no record');
+  assert.isFalse(b.store.records.has(createHash('sha256').update(before!).digest('base64url')), 'the old context id holds no record');
 
   const after = await b.context();
   assert.deepEqual(Object.keys(after.cookies), [], 'every backend cookie is dropped');

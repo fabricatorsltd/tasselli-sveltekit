@@ -142,8 +142,8 @@ presence stream ends on that cancel, and an aborted `request.signal` alone may n
 ### The context store on Workers
 
 `sealedContext()`, `/context`, `elevation()`, `/ceremonies` and `createBff` need a context store. On Workers use
-`durableObjectContextStore` from `/context/durable-object`: one Durable Object per browser id, shared by every
-Worker instance, with the version checks of the port (a stale write loses with `false`, a rotation moves the record
+`durableObjectContextStore` from `/context/durable-object`: one Durable Object per browser, named by
+[a digest of its id](session.md#the-context-store) and shared by every Worker instance, with the version checks of the port (a stale write loses with `false`, a rotation moves the record
 only from the version it read) and an alarm that deletes a record not written for `pruneAfterMs`. KV cannot serve:
 it has no compare-and-swap. Declare the shared store in the configuration, so `STATE_DIRECTORY` and `SINGLE_NODE`
 are not needed:
@@ -189,7 +189,7 @@ export default { fetch: () => new Response(null, { status: 404 }) };
 }
 ```
 
-The object keeps the key it was created for and refuses any request naming another one. A rotation creates the new
+The object keeps the name it was created for and refuses any request naming another one. A rotation creates the new
 record, then removes the old one only if it still holds the version read; if that loses, the new record is removed
 again. A rotation interrupted between the two steps leaves a record under an id no browser holds, which its alarm
 deletes.
@@ -205,7 +205,7 @@ The class requires SQLite storage (`new_sqlite_classes` in the migration). The k
 stored value to 128 KiB, which a record at the default `maxRecordBytes` exceeds, and new key-value classes can no
 longer be created on most accounts.
 
-Each browser id that writes a record is a Durable Object that lives until its alarm: `pruneAfterMs` after the last write
+Each browser that writes a record is a Durable Object that lives until its alarm: `pruneAfterMs` after the last write
 of a signed-in browser, 4 hours after that of a browser without a session. The store sends the time with each write, so
 the Worker that hosts `ContextStoreObject` needs no new deployment for it. Limit the requests of each client address with
 an edge rate limiting rule, on

@@ -2,6 +2,9 @@ import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
 import { createContextLayer, defineProductContext, namespacedStore, type ContextStore, type KitContext } from './context.ts';
 import { AppError } from './internal/app-error.ts';
+import { contextLocks } from './internal/context-lock.ts';
+import { seal } from './internal/crypto.ts';
+import { recordName } from './internal/record-name.ts';
 import { memoryContextStore, requestEvent, type TestRequestEvent } from './testing.ts';
 
 const config = defineBffConfig(
@@ -55,7 +58,7 @@ test('a new browser gets an opaque HttpOnly id and a sealed context; the next re
   const cookie = cookieOf(first)!;
   assert.match(cookie.value!, /^[A-Za-z0-9_-]{43}$/);
   assert.deepEqual(cookie.options, { path: '/', secure: true, httpOnly: true, sameSite: 'lax', maxAge: 2_592_000 });
-  const record = (store as ReturnType<typeof memoryContextStore>).records.get(cookie.value!)!;
+  const record = (store as ReturnType<typeof memoryContextStore>).records.get(await recordName(cookie.value!))!;
   assert.notInclude(new TextDecoder().decode(record.sealed), csrf, 'nothing readable in the stored bytes');
   assert.notInclude(new TextDecoder().decode(record.sealed), 'dark');
   const second = requestEvent({ cookies: { '__Host-app-context': cookie.value! } });
@@ -89,7 +92,7 @@ test('a record sealed for another id, or changed, is discarded and the browser m
   });
   const victim = cookieOf(first)!.value!;
   const attacker = 'a'.repeat(43);
-  await store.write(attacker, store.records.get(victim)!.sealed, null);
+  await store.write(await recordName(attacker), store.records.get(await recordName(victim))!.sealed, null);
   const original = console.warn;
   console.warn = () => undefined;
   try {
@@ -97,8 +100,8 @@ test('a record sealed for another id, or changed, is discarded and the browser m
     assert.strictEqual(await layer.withContext(replayed, async (context) => context.product.theme), null, 'the copy does not open under another id');
     const moved = cookieOf(replayed)!.value!;
     assert.notStrictEqual(moved, attacker);
-    assert.isFalse(store.records.has(attacker), 'the unreadable record is replaced');
-    const record = store.records.get(victim)!;
+    assert.isFalse(store.records.has(await recordName(attacker)), 'the unreadable record is replaced');
+    const record = store.records.get(await recordName(victim))!;
     record.sealed[40] = (record.sealed[40] ?? 0) ^ 1;
     const tampered = requestEvent({ cookies: { '__Host-app-context': victim } });
     assert.strictEqual(await layer.withContext(tampered, async (context) => context.product.theme), null);
@@ -151,7 +154,7 @@ test('rotation moves the context to a new id and a new CSRF token; the old id op
   assert.notStrictEqual(rotatedToken, before);
   const rotated = cookieOf(event)!.value!;
   assert.notStrictEqual(rotated, old);
-  assert.isFalse(store.records.has(old));
+  assert.isFalse(store.records.has(await recordName(old)));
   const next = requestEvent({ cookies: { '__Host-app-context': rotated } });
   const after = await layer.withContext(next, async (context) => ({
     csrf: await layer.csrfToken(next, context),
@@ -172,7 +175,7 @@ test('a checkpoint stores the context before the action ends', async () => {
     assert.strictEqual(store.records.size, 1, 'written mid-action');
     context.refreshRetry = undefined;
   });
-  const record = store.records.get(cookieOf(event)!.value!)!;
+  const record = store.records.get(await recordName(cookieOf(event)!.value!))!;
   assert.strictEqual(record.version, 2, 'the final write follows the checkpoint');
 });
 
@@ -244,7 +247,7 @@ test('parallel loads of one request from a new browser run one after the other a
   assert.deepEqual(seen.map(([before]) => before), [null, 'load-0']);
   assert.strictEqual(seen[0]![1], seen[1]![1]);
   assert.strictEqual(store.records.size, 1);
-  assert.isTrue(store.records.has(cookieOf(event)!.value!), 'the record lives under the id the cookie names');
+  assert.isTrue(store.records.has(await recordName(cookieOf(event)!.value!)), 'the record is the one of the id the cookie names');
 });
 
 test('a load that waited behind a rotation of the same request follows the rotated id', async () => {
@@ -262,7 +265,7 @@ test('a load that waited behind a rotation of the same request follows the rotat
   assert.strictEqual(rotatedToken, laterToken);
   assert.strictEqual(theme, 'dark', 'the waiting load opens the rotated record');
   const id = cookieOf(event)!.value!;
-  assert.deepEqual([...store.records.keys()], [id], 'the last cookie write names the stored record');
+  assert.deepEqual([...store.records.keys()], [await recordName(id)], 'the last cookie write names the stored record');
   const next = requestEvent({ cookies: { '__Host-app-context': id } });
   assert.isTrue(await layer.withContext(next, async (context) => layer.matchesCsrf(context, rotatedToken!)));
 });
@@ -291,7 +294,7 @@ test('a load that waited behind a rotation of a request that carries the cookie 
   assert.isFalse(oldAccepted, 'after following, a token for the pre-rotation id is refused');
   const id = cookieOf(event)!.value!;
   assert.notStrictEqual(id, known);
-  assert.deepEqual([...store.records.keys()], [id]);
+  assert.deepEqual([...store.records.keys()], [await recordName(id)]);
 });
 
 test('parallel loads of a request that carries the cookie keep its id and set no cookie', async () => {
@@ -321,16 +324,16 @@ test('a write that loses to another writer answers 409; a failing store answers 
   const conflict = await rejected(
     layer.withContext(requestEvent({ cookies: { '__Host-app-context': id }, method: 'POST' }), async (context) => {
       context.product.theme = 'changed';
-      const record = store.records.get(id)!;
-      await store.write(id, record.sealed, record.version);
+      const record = store.records.get(await recordName(id))!;
+      await store.write(await recordName(id), record.sealed, record.version);
     }),
   );
   assert.deepEqual([conflict.code, conflict.status], ['Bff.ContextConflict', 409]);
   // A read opened side by side merges over a write that changed nothing it changed.
   await layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => {
     context.product.theme = 'merged';
-    const record = store.records.get(id)!;
-    await store.write(id, record.sealed, record.version);
+    const record = store.records.get(await recordName(id))!;
+    await store.write(await recordName(id), record.sealed, record.version);
   });
   assert.strictEqual(await layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => context.product.theme), 'merged');
   const broken: ContextStore = { ...store, read: () => Promise.reject(Object.assign(new Error('disk on fire /var/secret'), { code: 'EIO' })) };
@@ -388,9 +391,9 @@ test('a new browser that only looks gets no record; a handed-out CSRF token sets
   assert.strictEqual(store.records.size, 0);
   await layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => void (context.product.theme = 'dark'));
   assert.strictEqual(store.records.size, 1, 'a real change stores the record under the same id');
-  const version = store.records.get(id)!.version;
+  const version = store.records.get(await recordName(id))!.version;
   await layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => context.product.theme);
-  assert.strictEqual(store.records.get(id)!.version, version, 'an unchanged context is not written again');
+  assert.strictEqual(store.records.get(await recordName(id))!.version, version, 'an unchanged context is not written again');
   const fresh = await layer.withContext(requestEvent(), async (context) => layer.matchesCsrf(context, csrf));
   assert.isFalse(fresh, 'a browser without the id has no token to match');
 });
@@ -452,7 +455,7 @@ test('namespaced stores share one store and never see or replace each other\'s r
   const first = requestEvent();
   await appA.withContext(first, async (context) => void (context.product.theme = 'app-a'));
   const id = cookieOf(first)!.value!;
-  assert.deepEqual([...shared.records.keys()], [`app-a:${id}`]);
+  assert.deepEqual([...shared.records.keys()], [`app-a:${await recordName(id)}`]);
   // The same browser id under the other namespace is a new browser, and its write does not touch the first record.
   const other = requestEvent({ cookies: { '__Host-app-context': id } });
   const seen = await site.withContext(other, async (context) => {
@@ -461,14 +464,63 @@ test('namespaced stores share one store and never see or replace each other\'s r
     return theme;
   });
   assert.isNull(seen);
-  assert.sameMembers([...shared.records.keys()], [`app-a:${id}`, `site:${id}`]);
+  assert.sameMembers([...shared.records.keys()], [`app-a:${await recordName(id)}`, `site:${await recordName(id)}`]);
   const again = requestEvent({ cookies: { '__Host-app-context': id } });
   assert.strictEqual(await appA.withContext(again, async (context) => context.product.theme), 'app-a');
   // Rotation moves the record inside its namespace.
   const rotate = requestEvent({ cookies: { '__Host-app-context': id } });
   await appA.withContext(rotate, async (context) => appA.rotateContext(rotate, context));
   const moved = cookieOf(rotate)!.value!;
-  assert.sameMembers([...shared.records.keys()], [`app-a:${moved}`, `site:${id}`]);
+  assert.sameMembers([...shared.records.keys()], [`app-a:${await recordName(moved)}`, `site:${await recordName(id)}`]);
+});
+
+for (const [what, over] of [['a store', (store: ContextStore) => store], ['a namespace', (store: ContextStore) => namespacedStore(store, 'app-a')]] as const) {
+  test(`no name ${what} gets is the value of a cookie, and none opens a record`, async () => {
+    const inner = memoryContextStore();
+    const names = new Set<string>();
+    const see = (...seen: string[]) => seen.forEach((name) => names.add(name));
+    const watched: ContextStore = {
+      read: (name) => (see(name), inner.read(name)),
+      write: (name, sealed, version) => (see(name), inner.write(name, sealed, version)),
+      rotate: (from, to, sealed, version) => (see(from, to), inner.rotate(from, to, sealed, version)),
+      remove: (name) => (see(name), inner.remove(name)),
+    };
+    const { layer } = setup(over(watched));
+    const first = await storedBrowser(layer, (context) => void (context.product.theme = 'dark'));
+    const event = requestEvent({ cookies: { '__Host-app-context': first }, method: 'POST' });
+    await layer.withContext(event, async (context) => {
+      // The next id is known to the store before the rotation, and the ended record is removed by hand.
+      contextLocks.get(layer)!.prepareRotation(context as KitContext<unknown>);
+      layer.rotateContext(event, context);
+      contextLocks.get(layer)!.end(context as KitContext<unknown>);
+      const [name, record] = [...inner.records][0]!;
+      await inner.write(name, record.sealed, record.version);
+    });
+    const rotated = cookieOf(event)!.value!;
+    assert.strictEqual(names.size, 2, 'the two records');
+    assert.isTrue([...inner.records.keys()].every((name) => names.has(name)));
+    for (const name of [...names]) {
+      assert.isFalse(name.includes(first) || name.includes(rotated));
+      const copied = name.slice(-43);
+      assert.match(copied, /^[A-Za-z0-9_-]{43}$/, 'the shape a store got before');
+      assert.isNull(await layer.withContext(requestEvent({ cookies: { '__Host-app-context': copied } }), async (context) => context.product.theme));
+    }
+    assert.strictEqual(await layer.withContext(requestEvent({ cookies: { '__Host-app-context': rotated } }), async (context) => context.product.theme), 'dark');
+  });
+}
+
+test('a record stored under the id itself, as before, is not opened by that id', async () => {
+  const store = memoryContextStore();
+  const { layer } = setup(store);
+  const id = 'o'.repeat(43);
+  const record = JSON.stringify({ schema: 1, expiresAt: Date.now() + 86_400_000, cookies: { access: { value: 'a1' } }, product: { mine: [], theme: 'dark' } });
+  await store.write(id, await seal('q'.repeat(43), id, record), null);
+  for (const method of ['GET', 'POST']) {
+    const event = requestEvent({ cookies: { '__Host-app-context': id }, method });
+    const seen = await layer.withContext(event, async (context) => ({ cookies: context.cookies, theme: context.product.theme }));
+    assert.deepEqual(seen, { cookies: {}, theme: null }, method);
+  }
+  assert.strictEqual(store.records.get(id)!.version, 1, 'it is left to the time of the store');
 });
 
 test('settings that declare a shared store refuse a single-node store, also behind a namespace', async () => {
@@ -526,7 +578,7 @@ test('GET calls of one browser run side by side; changes to different fields mer
   // Either may open first; both opened before either ended.
   assert.sameMembers(order.slice(0, 2), ['a-start', 'b-start'], 'the second opened while the first was running');
   assert.deepEqual(await layer.withContext(requestEvent({ cookies }), async (context) => context.product), { mine: [{ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 'b' }], theme: 'dark' });
-  assert.strictEqual(store.records.get(id)!.version, 3, 'each change stored once');
+  assert.strictEqual(store.records.get(await recordName(id))!.version, 3, 'each change stored once');
 });
 
 test('GET calls that change one field to different values: the later write answers 409; the same value merges', async () => {
@@ -652,12 +704,12 @@ test('a GET write that loses to another process merges and retries; a record rem
   assert.strictEqual(await layer.withContext(requestEvent({ cookies }), async (context) => context.product.theme), 'retried');
   const removed = await rejected(
     layer.withContext(requestEvent({ cookies }), async (context) => {
-      await inner.remove(id);
+      await inner.remove(await recordName(id));
       context.product.theme = 'resurrected';
     }),
   );
   assert.deepEqual([removed.code, removed.status], ['Bff.ContextConflict', 409]);
-  assert.isFalse(inner.records.has(id), 'the removed record stays removed');
+  assert.isFalse(inner.records.has(await recordName(id)), 'the removed record stays removed');
 });
 
 test('a GET call that overlaps a rotation of its request stores its change under the rotated id; a call that opens after follows it', async () => {
@@ -688,7 +740,7 @@ test('a GET call that overlaps a rotation of its request stores its change under
   assert.strictEqual(overlapToken, rotatedToken, 'once the rotation is stored, the token names the new id');
   const id = cookieOf(event)!.value!;
   assert.notStrictEqual(id, known);
-  assert.deepEqual([...store.records.keys()], [id], 'the old id is gone and nothing wrote it again');
+  assert.deepEqual([...store.records.keys()], [await recordName(id)], 'the old id is gone and nothing wrote it again');
   const after = await layer.withContext({ ...event } as TestRequestEvent, async (context) => [await layer.csrfToken(event, context), context.product] as const);
   assert.deepEqual(after, [rotatedToken, { mine: [{ userId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: 'overlap' }], theme: 'dark' }]);
   assert.strictEqual(cookieOf(event)!.value, id, 'the browser stays on the rotated id');
@@ -778,7 +830,7 @@ test('a cookieless open refuses a rotation, a transient flag change and a never-
   const id = await storedForCookieless(layer, (context) => {
     context.cookies.access = { value: 'a', expiresAt: Date.now() + 60_000 };
   });
-  const before = store.records.get(id)!.version;
+  const before = store.records.get(await recordName(id))!.version;
   store.writes.length = 0;
   const open = (cookies: Record<string, string>, action: (context: KitContext<Drafts>, event: TestRequestEvent) => void) => {
     const event = requestEvent({ cookies });
@@ -799,7 +851,7 @@ test('a cookieless open refuses a rotation, a transient flag change and a never-
   await looked.run;
 
   assert.deepEqual(store.writes, [], 'no write and no rotation reached the store');
-  assert.strictEqual(store.records.get(id)!.version, before);
+  assert.strictEqual(store.records.get(await recordName(id))!.version, before);
   for (const event of [rotated.event, transient.event, unknown.event, looked.event]) assert.deepEqual(event.cookieWrites, []);
 });
 
@@ -807,7 +859,7 @@ test('a cookieless open refuses a discarded record before replacing it', async (
   const store = countingStore();
   const { layer } = setup(store);
   const id = await storedForCookieless(layer);
-  const damaged = store.records.get(id)!.sealed;
+  const damaged = store.records.get(await recordName(id))!.sealed;
   damaged[40] = (damaged[40] ?? 0) ^ 1;
   store.writes.length = 0;
   const event = requestEvent({ cookies: { '__Host-app-context': id } });
@@ -837,7 +889,7 @@ test('a cookieless open stores a change under the same id and flag, also through
     context.cookies.access = { value: 'b', expiresAt: Date.now() + 120_000 };
     delete context.refreshRetry;
   }, { cookieless: true });
-  assert.deepEqual(store.writes, [`write ${id}`, `write ${id}`]);
+  assert.deepEqual(store.writes, Array(2).fill(`write ${await recordName(id)}`));
   assert.deepEqual(event.cookieWrites, []);
   const seen = await layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => context.cookies.access?.value);
   assert.strictEqual(seen, 'b');
@@ -908,8 +960,8 @@ test('the parallel loads of one request read the store once and see what an earl
   assert.strictEqual(await layer.withContext({ ...event } as TestRequestEvent, async (context) => context.product.theme), 'y');
   assert.deepEqual(calls, ['read', 'read', 'write'], 'a later load of the request starts from the record it stored');
   // Another process stores meanwhile: the next write of the request still merges over it.
-  const record = inner.records.get(id)!;
-  await inner.write(id, record.sealed, record.version);
+  const record = inner.records.get(await recordName(id))!;
+  await inner.write(await recordName(id), record.sealed, record.version);
   await layer.withContext({ ...event } as TestRequestEvent, async (context) => void (context.product.theme = 'z'));
   assert.strictEqual(await layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => context.product.theme), 'z');
 });

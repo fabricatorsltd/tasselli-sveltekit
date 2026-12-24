@@ -6,8 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
-import { createContextLayer } from './context.ts';
+import { createContextLayer, namespacedStore } from './context.ts';
 import { fileContextStore } from './context-file-store.ts';
+import { seal } from './internal/crypto.ts';
 import { requestEvent } from './testing.ts';
 
 let directory: string | undefined;
@@ -110,6 +111,28 @@ test('the context layer reads files sealed in the earlier file layout (iv, tag, 
   const layer = createContextLayer({ config: configFor(directory), store: fileContextStore({ directory }) });
   const seen = await layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => ({ csrf: 'csrf' in context, binding: context.cookies['__Host-tasselli-client']?.value }));
   assert.deepEqual(seen, { csrf: false, binding: 'bind' }, 'the stored token of the earlier layout is dropped; the token now derives from the id');
+});
+
+test('the sessions of the files written before the layer took the digest go on under the same names, also in a namespace, and no name opens one', async () => {
+  directory = await mkdtemp(join(tmpdir(), 'kit-store-'));
+  const files = fileContextStore({ directory });
+  const hex = (value: string) => createHash('sha256').update(value).digest('hex');
+  const record = (theme: string) => JSON.stringify({ schema: 1, expiresAt: Date.now() + 86_400_000, cookies: { access: { value: theme } }, product: null });
+  for (const [store, before] of [[files, ''], [namespacedStore(files, 'shop'), 'shop:'], [namespacedStore(namespacedStore(files, 'shop'), 'test'), 'shop:test:']] as const) {
+    const id = randomBytes(32).toString('base64url');
+    // As the store itself names a file: by the digest of the key it is given.
+    await files.write(`${before}${id}`, await seal(key, id, record(before)), null);
+    const name = `${hex(`${before}${id}`)}.sealed`;
+    assert.include(await readdir(directory), name);
+    const layer = createContextLayer({ config: configFor(directory), store });
+    const open = (cookie: string) => layer.withContext(requestEvent({ cookies: { '__Host-app-context': cookie } }), async (context) => context.cookies.access?.value);
+    assert.strictEqual(await open(id), before);
+    await layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => void (context.refreshRetry = 'r'));
+    assert.strictEqual((await files.read(`${before}${id}`))?.version, 2, 'written again under the same name');
+    for (const copied of [Buffer.from(hex(`${before}${id}`), 'hex').toString('base64url'), name.slice(0, 43)]) assert.isUndefined(await open(copied), 'a file name is no cookie');
+  }
+  assert.lengthOf((await readdir(directory)).filter((name) => name.endsWith('.sealed')), 3);
+  await files.close();
 });
 
 test('a restart after a crash takes over the lock of its own process id, as process 1 in a container does', async () => {

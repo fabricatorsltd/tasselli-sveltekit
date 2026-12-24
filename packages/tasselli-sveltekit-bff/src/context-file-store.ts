@@ -6,6 +6,7 @@ import { chmod, link, mkdir, open, opendir, readFile, realpath, rename, stat, un
 import { join } from 'node:path';
 import type { ContextStore, StoredContext } from './context.ts';
 import { recordLifetimes } from './internal/record-lifetime.ts';
+import { digestStores } from './internal/record-name.ts';
 
 export interface FileContextStoreOptions {
   /** An absolute directory only this process uses; created with mode 0700. */
@@ -33,7 +34,9 @@ export interface FileContextStore extends ContextStore {
   close(): Promise<void>;
 }
 
-const fileName = (browserId: string) => `${createHash('sha256').update(browserId).digest('hex')}.sealed`;
+const fileName = (key: string) => `${createHash('sha256').update(key).digest('hex')}.sealed`;
+// The file of a key whose SHA-256 the caller already took, as base64url.
+const digestFileName = (digest: string) => `${Buffer.from(digest, 'base64url').toString('hex')}.sealed`;
 const recordPattern = /^([a-f0-9]{64}\.sealed)(?:\.[A-Za-z0-9_-]{16,}\.tmp)?$/;
 const pruneBatch = 500;
 // Directories held in this process, by real path, shared by every copy of this module.
@@ -159,8 +162,7 @@ export function fileContextStore(options: FileContextStoreOptions): FileContextS
 
   // Whether the store holds what the writer names: the version it read, or null for no record. A record whose time ended
   // after that read may still be named.
-  async function holds(browserId: string, expected: number | null): Promise<boolean> {
-    const name = fileName(browserId);
+  async function holds(name: string, expected: number | null): Promise<boolean> {
     const modified = await modifiedAt(join(directory, name));
     if (modified === undefined) {
       versions.delete(name);
@@ -174,8 +176,7 @@ export function fileContextStore(options: FileContextStoreOptions): FileContextS
   const writing = new Set<string>();
   let removing: { name: string; done: Promise<void> } | undefined;
 
-  async function put(browserId: string, sealed: Uint8Array): Promise<number> {
-    const name = fileName(browserId);
+  async function put(name: string, sealed: Uint8Array): Promise<number> {
     const path = join(directory, name);
     const temporary = `${path}.${crypto.randomUUID().replaceAll('-', '')}.tmp`;
     const version = (versions.get(name) ?? 0) + 1;
@@ -250,13 +251,14 @@ export function fileContextStore(options: FileContextStoreOptions): FileContextS
     heldDirectories.delete(real);
   }
 
-  return {
+  // The store over its files, by the way a key names its file.
+  const records = (fileOf: (key: string) => string): ContextStore => ({
     singleNode: true,
-    async read(browserId): Promise<StoredContext | null> {
+    async read(key): Promise<StoredContext | null> {
+      const name = fileOf(key);
       await prepare();
       prune();
       try {
-        const name = fileName(browserId);
         const file = await open(join(directory, name));
         let sealed: Uint8Array;
         try {
@@ -270,33 +272,39 @@ export function fileContextStore(options: FileContextStoreOptions): FileContextS
         return { sealed, version };
       } catch (error) {
         if ((error as { code?: string }).code === 'ENOENT') {
-          versions.delete(fileName(browserId));
+          versions.delete(name);
           return null;
         }
         throw error;
       }
     },
-    async write(browserId, sealed, expectedVersion) {
+    async write(key, sealed, expectedVersion) {
       await prepare();
-      return (await holds(browserId, expectedVersion)) && put(browserId, sealed);
+      const name = fileOf(key);
+      return (await holds(name, expectedVersion)) && put(name, sealed);
     },
-    async rotate(fromId, toId, sealed, expectedVersion) {
+    async rotate(fromKey, toKey, sealed, expectedVersion) {
       await prepare();
-      if (!(await holds(fromId, expectedVersion)) || !(await holds(toId, null))) return false;
-      const version = await put(toId, sealed);
-      await unlink(join(directory, fileName(fromId))).catch((error: { code?: string }) => {
+      const [from, to] = [fileOf(fromKey), fileOf(toKey)];
+      if (!(await holds(from, expectedVersion)) || !(await holds(to, null))) return false;
+      const version = await put(to, sealed);
+      await unlink(join(directory, from)).catch((error: { code?: string }) => {
         if (error.code !== 'ENOENT') throw error;
       });
-      versions.delete(fileName(fromId));
+      versions.delete(from);
       return version;
     },
-    async remove(browserId) {
+    async remove(key) {
       await prepare();
-      await unlink(join(directory, fileName(browserId))).catch((error: { code?: string }) => {
+      const name = fileOf(key);
+      await unlink(join(directory, name)).catch((error: { code?: string }) => {
         if (error.code !== 'ENOENT') throw error;
       });
-      versions.delete(fileName(browserId));
+      versions.delete(name);
     },
-    close,
-  };
+  });
+
+  const store: FileContextStore = { ...records(fileName), close };
+  digestStores.set(store, { store: records(digestFileName), prefix: '' });
+  return store;
 }
