@@ -39,7 +39,11 @@
   });
 
   $effect(() => {
-    if (!current.counted) return;
+    // With no count there is nothing to say, and what was said may be another person's.
+    if (!current.counted) {
+      announced = '';
+      return;
+    }
     const text =
       current.unread === 0
         ? ui.t('kit.notifications.announce_none')

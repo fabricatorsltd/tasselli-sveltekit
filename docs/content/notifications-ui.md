@@ -16,6 +16,7 @@ feed per page and hand it to the components:
   import { createClient } from '@tasselli/sveltekit-presentation/client';
   import { realtimeConnectionOptions } from '@tasselli/sveltekit-presentation/realtime-client';
   import { HubConnectionBuilder } from '@microsoft/signalr';
+  import UiProvider from '@tasselli/sveltekit-ui/UiProvider.svelte';
   import NotificationBell from '@tasselli/sveltekit-ui/NotificationBell.svelte';
   import { createNotificationFeed, signalrLive } from '@tasselli/sveltekit-ui/notifications';
 
@@ -33,9 +34,18 @@ feed per page and hand it to the components:
   const feed = createNotificationFeed(client, { live, scope: data.scope });
 </script>
 
-<header><NotificationBell {feed} /></header>
-{@render children()}
+<!-- The sign-in and security screens below use the client the feed reads with. -->
+<UiProvider {client}>
+  <header><NotificationBell {feed} /></header>
+  {@render children()}
+</UiProvider>
 ```
+
+Give the feed and the ceremony components one client, as above. The feed then empties the inbox as soon as that client
+sees that the person signed out or changed. A feed also empties when a read or a mark answers 401, and keeps what it
+holds on any other failure. A sign-out the client does not see (another tab, a session that expired, a product that
+signs out with its own call) is known only at the next read: in such a product create the feed and the bell inside
+`{#key userId}`.
 
 The bell starts the feed when it mounts and stops it when it goes; a page without a bell calls `feed.start()` in
 `onMount` and releases it with the function it answers.

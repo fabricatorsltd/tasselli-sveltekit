@@ -1,3 +1,4 @@
+import { createClient } from '@tasselli/sveltekit-presentation/client';
 import { realtimeConnectionOptions } from '@tasselli/sveltekit-presentation/realtime-client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -774,5 +775,141 @@ describe('backoff and failures', () => {
     expect(notificationErrorKey({ code: 'Bff.SignInRequired' })).toBe('kit.notifications.sign_in');
     expect(notificationErrorKey({ code: 'Other' })).toBeUndefined();
     expect(notificationErrorKey(new Error('x'))).toBeUndefined();
+  });
+});
+
+describe('the inbox of one person', () => {
+  const firstPerson = '11111111-1111-4111-8111-111111111111';
+  const nextPerson = '22222222-2222-4222-8222-222222222222';
+  const signInRequired = () => Object.assign(new Error('401'), { code: 'Bff.SignInRequired', status: 401 });
+  const first = (items: NotificationItem[], nextAfter: string | null = null): NotificationPage => ({ items, unread: items.length, unreadCapped: false, nextAfter });
+  const titles = (feed: ReturnType<typeof createNotificationFeed>) => feed.current().items.map((item) => item.title);
+
+  // The presentation client over a BFF whose person the test changes. `held` keeps reads waiting until `answer`.
+  function bff(pages: Record<string, NotificationPage>) {
+    let person: string | null = firstPerson;
+    let waiting: Array<() => void> = [];
+    const switches = { held: false };
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    const state = () => (person ? { status: 'authenticated', identity: { userId: person }, csrf: 't' } : { status: 'anonymous', csrf: 't' });
+    const client = createClient({
+      fetch: async (input, init) => {
+        const path = String(input);
+        if (path === '/api/state') return json(state());
+        if (init?.method === 'POST') {
+          person = path === '/api/logout' ? null : nextPerson;
+          return json({ state: state() });
+        }
+        if (!person) return json({ code: 'Bff.SignInRequired', source: 'bff' }, 401);
+        const page = pages[person];
+        const body = path.includes('/unread') ? { unread: page!.unread, capped: false } : path.includes('after=') ? first([entry(1)]) : page;
+        if (switches.held) await new Promise<void>((resolve) => waiting.push(resolve));
+        return json(body);
+      },
+    });
+    return {
+      client,
+      switches,
+      become: (next: string | null) => (person = next),
+      answer: () => {
+        switches.held = false;
+        for (const resolve of waiting.splice(0)) resolve();
+      },
+    };
+  }
+  const settle = async () => {
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+
+  it('empties the list and the count as soon as the client signs the person out, pages loaded with load more included', async () => {
+    const { client } = bff({ [firstPerson]: first([entry(3), entry(2)], 'c1') });
+    const feed = createNotificationFeed(client, { page: fakePage() });
+    const stop = feed.start();
+    feed.showList();
+    await settle();
+    await feed.loadMore();
+    expect(titles(feed)).toEqual(['Notice 3', 'Notice 2', 'Notice 1']);
+    await client.operation('/logout');
+    expect(feed.current()).toMatchObject({ items: [], unread: 0, counted: false, listed: false, more: false });
+    stop();
+  });
+
+  it('shows the next person none of the previous items, a late answer included', async () => {
+    const { client, switches, answer } = bff({ [firstPerson]: first([entry(3), entry(2)], 'c1'), [nextPerson]: first([entry(9)], 'c9') });
+    const feed = createNotificationFeed(client, { page: fakePage() });
+    await client.state();
+    const stop = feed.start();
+    feed.showList();
+    await settle();
+    await feed.loadMore();
+    switches.held = true;
+    const late = feed.refresh();
+    await settle();
+    await client.operation('/logout');
+    switches.held = false;
+    await client.operation('/login/password');
+    await settle();
+    answer();
+    await late;
+    await settle();
+    expect(titles(feed)).toEqual(['Notice 9']);
+    stop();
+  });
+
+  it('catches up with a change of person it had nobody watching for', async () => {
+    const { client } = bff({ [firstPerson]: first([entry(3)]) });
+    const feed = createNotificationFeed(client, { page: fakePage() });
+    await client.state();
+    await feed.refresh();
+    expect(feed.current()).toMatchObject({ unread: 1, counted: true });
+    await client.operation('/logout');
+    expect(feed.current()).toMatchObject({ unread: 0, counted: false });
+  });
+
+  it('empties on a 401 read, for a sign-out the client did not see', async () => {
+    const { client, become } = bff({ [firstPerson]: first([entry(3)]) });
+    const feed = createNotificationFeed(client, { page: fakePage() });
+    feed.showList();
+    await settle();
+    become(null);
+    await feed.refresh();
+    expect(feed.current()).toMatchObject({ items: [], unread: 0, counted: false, listed: false });
+    expect(notificationErrorKey(feed.current().error)).toBe('kit.notifications.sign_in');
+  });
+
+  it('keeps no older page under a first page that shares nothing with what is shown', async () => {
+    const { client, become } = bff({ [firstPerson]: first([entry(3), entry(2)], 'c1'), [nextPerson]: first([entry(9)], 'c9') });
+    const feed = createNotificationFeed(client, { page: fakePage() });
+    feed.showList();
+    await settle();
+    await feed.loadMore();
+    become(nextPerson);
+    await feed.refresh();
+    expect(titles(feed)).toEqual(['Notice 9']);
+  });
+
+  it('empties on a mark that answers 401', async () => {
+    const { client, fail } = fakeClient({ '/api/notifications': first([entry(2), entry(1)]) });
+    const feed = createNotificationFeed(client, { page: fakePage() });
+    feed.showList();
+    await settle();
+    const refused = signInRequired();
+    fail.set(`/notifications/${guid(2)}/read`, refused);
+    await expect(feed.markRead(guid(2))).rejects.toBe(refused);
+    expect(feed.current()).toMatchObject({ items: [], unread: 0, counted: false });
+  });
+
+  it.each([
+    ['an access policy refusal', Object.assign(new Error('403'), { code: 'Authentication.AccessDenied', status: 403 })],
+    ['a network failure', Object.assign(new Error('offline'), { code: 'Bff.NetworkFailure', status: 0 })],
+  ])('keeps the items of the same person on %s', async (_, error) => {
+    const { client, fail } = fakeClient({ '/api/notifications': first([entry(2), entry(1)]) });
+    const feed = createNotificationFeed(client, { page: fakePage() });
+    feed.showList();
+    await settle();
+    fail.set('/api/notifications', error);
+    await feed.refresh();
+    expect(feed.current()).toMatchObject({ unread: 2, listed: true, error });
+    expect(titles(feed)).toEqual(['Notice 2', 'Notice 1']);
   });
 });
