@@ -565,6 +565,26 @@ describe('WebhookSubscriptions: test, log, redelivery and recovery', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('dialog')));
   });
 
+  it.each([['accepted', () => ({})], ['refused', () => refused('Webhooks.NotRedeliverable', 409)]] as const)('keeps focus in the log when a refresh takes the button before the delivery sent again is %s', async (_, answer) => {
+    let state: WebhookDelivery['state'] = 'failed';
+    let settle = () => {};
+    const { client, calls } = fakeClient({ '/api/webhooks/subscriptions': { subscriptions: [subscription(1)] }, '/api/webhooks/types': { types }, [logPath]: () => ({ items: [delivery(3, state === 'failed' ? {} : { state, endReason: null })], nextAfter: null }) }, answer);
+    const held: WebhookClient = { ...client, operation: async (...call) => (await new Promise<void>((resolve) => (settle = resolve)), client.operation(...call)) };
+    render(WebhookHost, { props: { config: {}, webhooks: { client: held, formatInstant } } });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: `Open the delivery log of ${isolate('Billing 1')}` }));
+    const again = await screen.findByRole('button', { name: /^Send the delivery of/ });
+    await user.click(again);
+    state = 'pending';
+    // The click of a refresh already under way, without the focus a click takes.
+    screen.getByRole('button', { name: 'Refresh' }).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await waitFor(() => expect(again.isConnected).toBe(false));
+    expect(document.activeElement).toBe(document.body);
+    settle();
+    await waitFor(() => expect(calls).toHaveLength(1));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('dialog')));
+  });
+
   it('explains a delivery that cannot be sent again', async () => {
     const { user } = mount([subscription(1)], () => refused('Webhooks.NotRedeliverable', 409), { [logPath]: { items: [delivery(3)], nextAfter: null } });
     await user.click(await screen.findByRole('button', { name: `Open the delivery log of ${isolate('Billing 1')}` }));

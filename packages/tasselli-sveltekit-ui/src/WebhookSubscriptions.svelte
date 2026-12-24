@@ -652,20 +652,20 @@
     current.note = '';
     current.failed = undefined;
     current.sending = delivery.id;
+    const dialog = document.activeElement?.closest('dialog');
     try {
       await send(`/webhooks/deliveries/${encodeURIComponent(delivery.id)}/redeliver`, {}, 'POST');
       current.note = ui.t('kit.webhooks.redelivered');
       current.detail = undefined;
-      const dialog = document.activeElement?.closest('dialog');
       await readLog();
-      await tick();
-      // The delivery waits to be sent now, so its button is gone, and the focus with it.
-      if (log === current && document.activeElement === document.body) dialog?.focus();
     } catch (error) {
       current.failed = { error };
     } finally {
       current.sending = undefined;
     }
+    // The button goes once the log shows the delivery waiting to be sent, and the focus with it.
+    await tick();
+    if (log === current && document.activeElement === document.body) dialog?.focus();
   }
 
   const stateNames = $derived<Record<WebhookDelivery['state'], string>>({
