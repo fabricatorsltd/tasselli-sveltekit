@@ -3,6 +3,7 @@ import type { Handle } from '@sveltejs/kit/hooks';
 import { honeypotSource, plainAddress } from './internal/client-address.ts';
 import type { BffConfig } from './internal/settings.ts';
 import type { Send } from './internal/send.ts';
+import type { TraceLocals } from './trace.ts';
 import { createTransport, type TransportHeaderNames } from './transport.ts';
 
 // A Tasselli host records honeypot hits in UseTasselliHoneypots, keyed by the client address UseBffClientIp
@@ -185,7 +186,9 @@ export function createHoneypotHandle(options: HoneypotOptions): Handle {
     inFlight.add(slot);
     let sent: Promise<unknown>;
     try {
-      sent = transport.upstream(event, entry.forward, { method: 'GET' });
+      // On a copy of the trace: the host's answer names its own, which the visitor's page and headers must not show.
+      const { trace, ...locals } = event.locals as TraceLocals;
+      sent = transport.upstream({ ...event, locals: { ...locals, ...(trace ? { trace: { ...trace } } : {}) } } as RequestEvent, entry.forward, { method: 'GET' });
     } catch (error) {
       sent = Promise.reject(error);
     }
