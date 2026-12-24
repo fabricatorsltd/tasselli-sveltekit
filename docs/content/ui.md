@@ -288,6 +288,11 @@ trigger or on a dialog button is ignored, and Confirm ignores the keyboard click
 so holding Enter opens the dialog once and neither confirms nor reopens it. The error line is part of the dialog's
 description, so the message of a failed skip is read when the dialog opens.
 
+`action` reads the page when it runs. In a list, give each row its own dialog with a keyed `{#each}`, so a dialog never
+moves to another row. When `title`, `description`, `typed.phrase` or `resumeKey` change while the person verifies their
+identity, the action does not run: the dialog says that it changed (`kit.confirm.action_notice_changed`), empties the
+typed phrase and waits for a new Confirm. A dialog closed during the verification runs nothing.
+
 ### Shift to skip
 
 `shiftSkip` is off by default. With it on:

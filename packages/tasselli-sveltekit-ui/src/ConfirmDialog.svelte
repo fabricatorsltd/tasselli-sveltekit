@@ -56,6 +56,10 @@
   let pending = $state(false);
   let failure = $state<{ error: unknown } | undefined>();
   let phrase = $state('');
+  // Set when what the dialog asks changed while the person verified: nothing ran, and they are asked again.
+  let moved = $state(false);
+  // Counts the closings, so a verification that outlives its opening runs nothing.
+  let closings = 0;
   let hintHidden = $state(false);
   let pointerType: string | undefined;
   let consumedKey: string | undefined;
@@ -79,7 +83,9 @@
   const hintShown = $derived(skipping && !requiresStepUp);
   const hintText = $derived(hint ?? ui.t('kit.confirm.shift_skip'));
   const typedOk = $derived(mode === 'challenge' ? !challenge?.phrase || phraseMatches({ phrase: challenge.phrase.text, caseSensitive: challenge.phrase.caseSensitive }, phrase) : !typed || phraseMatches(typed, phrase));
-  const errorText = $derived(failure ? ceremonyErrorMessage(ui, failure.error) : '');
+  const errorText = $derived(moved ? ui.t('kit.confirm.action_notice_changed') : failure ? ceremonyErrorMessage(ui, failure.error) : '');
+  // What the person was asked. The action reads the page when it runs, so after a wait it runs only for the same question.
+  const question = () => JSON.stringify([title, description, typed?.phrase, resumeKey]);
   // The resource's name comes from the host and may carry bidi controls: it is isolated, and a blank one is left out.
   const targetText = $derived.by(() => {
     if (!challenge) return '';
@@ -95,6 +101,7 @@
   function begin() {
     consumedKey = undefined;
     failure = undefined;
+    moved = false;
     phrase = '';
     open = true;
   }
@@ -110,9 +117,32 @@
     if (pending) return;
     pending = true;
     failure = undefined;
+    moved = false;
+    const asked = question();
+    const opening = closings;
+    let changed = false;
+    let closed = false;
+    const handler: StepUpHandler | undefined = stepUp ?? ui.stepUp;
+    // The action runs again after a step-up only for what the person confirmed, in the dialog they confirmed it in.
+    const again: StepUpHandler | undefined =
+      handler &&
+      (async (request) => {
+        const verified = await handler(request);
+        if (verified !== true) return verified;
+        closed = fromDialog && closings !== opening;
+        changed = !closed && question() !== asked;
+        return !closed && !changed;
+      });
     // A classic call passes no argument: it is the write the page sends after its own confirmation.
-    const outcome = await runAction(() => action(), { isStepUp, stepUp: stepUp ?? ui.stepUp });
+    const outcome = await runAction(() => action(), { isStepUp, stepUp: again });
     pending = false;
+    if (closed) return;
+    if (changed) {
+      phrase = '';
+      moved = true;
+      open = true;
+      return;
+    }
     if (outcome.status === 'done') {
       open = false;
       onDone?.(outcome.value);
@@ -231,11 +261,13 @@
   // closing puts the dialog back to its classic state.
   $effect(() => {
     if (!open) {
+      closings += 1;
       asked = false;
       untrack(() => {
         mode = 'classic';
         challenge = undefined;
         notice = '';
+        moved = false;
         resumedFrom = undefined;
       });
       return;
