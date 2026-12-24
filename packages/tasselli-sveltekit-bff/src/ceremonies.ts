@@ -749,8 +749,11 @@ export function emailConfirmationForm<Product>(
   async function submit(event: RequestEvent, step: 'request' | 'code'): Promise<EmailConfirmationFormResult> {
     let form: FormData;
     try {
-      form = await event.request.formData();
-    } catch {
+      // The size is checked before the form is read, as for every other body.
+      const raw = await readLimited(event.request, bodyLimit);
+      form = await new Response(raw, { headers: { 'content-type': event.request.headers.get('content-type') ?? '' } }).formData();
+    } catch (error) {
+      if (error instanceof AppError && error.status === 413) return { step, error: { code: error.code, status: 413 } };
       return { step, error: { code: 'Bff.InvalidInput', status: 400 } };
     }
     const text = (name: string) => {

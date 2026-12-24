@@ -4374,6 +4374,23 @@ test('normalizeEmailCode strips the separators Tasselli strips, upper-cases, and
   }
 });
 
+test('a form without JavaScript over 64 KiB is refused while it is read, declared or not', async () => {
+  const { ceremonies, calls } = setup({}, { table: codeTable() });
+  const forms = emailConfirmationForm({ layer: createContextLayer({ config: withGoogle, store: memoryContextStore() }), operation: ceremonies.operation });
+  const refused = { step: 'code' as const, error: { code: 'Bff.InputTooLarge', status: 413 } };
+  const event = (body: BodyInit, headers: Record<string, string> = {}) => {
+    const request = new Request('https://app.example/settings/email', { method: 'POST', headers: { origin: 'https://app.example', 'content-type': 'application/x-www-form-urlencoded', ...headers }, body, duplex: 'half' } as RequestInit);
+    return { ...requestEvent(), request } as unknown as Parameters<typeof forms.actions.code>[0];
+  };
+  let read = 0;
+  const endless = new ReadableStream<Uint8Array>({ pull: (controller) => (++read > 100 ? controller.close() : controller.enqueue(new Uint8Array(16_384).fill(97))) });
+  assert.deepEqual(await forms.actions.code(event(endless)), refused);
+  assert.isBelow(read, 10, 'the rest is not read');
+  assert.deepEqual(await forms.actions.code(event('code=1', { 'content-length': '65537' })), refused);
+  assert.deepEqual(await forms.actions.code(event('code=1', { 'content-type': 'text/plain' })), { step: 'code', error: { code: 'Bff.InvalidInput', status: 400 } });
+  assert.deepEqual(calls(), []);
+});
+
 test('the forms without JavaScript run the same operations: load hands the token and the held format, actions answer the page', async () => {
   const table = codeTable();
   const store = memoryContextStore();
@@ -4381,7 +4398,7 @@ test('the forms without JavaScript run the same operations: load hands the token
     {
       'POST /auth/identity/email-confirmation/request': [requested(1, 'alphanumeric')],
       'POST /auth/identity/email-confirmation/code': [tasselliErrorResponse('Authentication.EmailConfirmationWrongCode'), confirmed()],
-      'GET /auth/identity/state': states(3),
+      'GET /auth/identity/state': states(4),
     },
     { table, store },
   );
@@ -4408,6 +4425,11 @@ test('the forms without JavaScript run the same operations: load hands the token
   assert.deepEqual(await post(forms.actions.code, { csrf: page.csrf, requestId: 'form-request-000000000003', code: 'abc-123' }, { origin: 'https://evil.example' }), { step: 'code', error: { code: 'Bff.CsrfRejected', status: 403 } });
   assert.deepEqual(await post(forms.actions.code, { csrf: page.csrf, requestId: 'form-request-000000000004', code: 'ABC123' }), { step: 'code', value: { confirmed: true, address: 'person@example.test' } });
   assert.deepEqual(await post(forms.actions.code, { csrf: page.csrf, requestId: 'form-request-000000000004', code: 'ABC123' }), { step: 'code', value: { confirmed: true, address: 'person@example.test' } }, 'a resubmitted form replays its receipt');
+  const multipart = new FormData();
+  for (const [name, value] of Object.entries({ csrf: page.csrf, requestId: 'form-request-000000000004', code: 'ABC123' })) multipart.set(name, value);
+  const whole = new Response(multipart);
+  const sent = { method: 'POST', url: 'https://app.example/settings/email', headers: { origin: 'https://app.example', 'content-type': whole.headers.get('content-type')! }, body: await whole.text() };
+  assert.deepEqual(await send(async (event) => Response.json(await forms.actions.code(event)), sent).then((response) => response.json()), { step: 'code', value: { confirmed: true, address: 'person@example.test' } }, 'a multipart form too');
   assert.strictEqual((await forms.load(requestEvent({ cookies: { '__Host-app-context': browser()! } }))).confirmation, null);
   assert.deepEqual(await post(forms.actions.request, { csrf: page.csrf, requestId: 'bad' }), { step: 'request', error: { code: 'Bff.InvalidRequestId', status: 400 } });
 });
