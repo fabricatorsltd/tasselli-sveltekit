@@ -13,6 +13,10 @@
   export function run(request?: { factor?: 'primary'; resume?: Record<string, string>; methods?: ('primary' | 'totp' | 'passkey')[]; purpose?: 'accountChange'; accountChange?: { level?: string; methods?: string[] } }): Promise<boolean> {
     return api!.run(request);
   }
+
+  export function close(): void {
+    api!.close();
+  }
 </script>
 
 <UiProvider {...config}>

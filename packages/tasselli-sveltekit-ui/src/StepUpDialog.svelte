@@ -293,23 +293,33 @@
     visible = false;
     pending = true;
     failure = undefined;
+    // What this opening asked for: an answer that arrives after the dialog closed or opened again says nothing of it.
+    const mine = generation;
+    const current = () => mine === generation;
+    const asked = { session, resume };
     try {
       if (method === 'totp') {
+        const entered = code;
         await startTotp();
-        await completeTotp(api, code);
-        finish();
+        if (!current()) return;
+        await completeTotp(api, entered);
+        if (current()) finish();
       } else if (method === 'password') {
         await verifyWithPassword(api, password, change ? 'accountChange' : undefined);
-        finish();
+        if (current()) finish();
       } else if (method === 'passkey') {
         await verifyWithPasskey(api, change ? { purpose: 'accountChange' } : {});
-        finish();
+        if (current()) finish();
       } else if (pickedProvider !== undefined) {
         if (session === undefined) throw new TypeError('A provider verification needs a signed-in session.');
         // The Kit's own begin comes back to this page, query included; a product's own begin keeps its return page.
         const path = providerPath(pickedProvider);
         const here = path === providerVerificationPath(pickedProvider) ? currentReturnPath() : undefined;
         const target = await beginProviderVerification(api, pickedProvider, { session, path, ...(resume ? { resume } : {}), ...(here ? { returnPath: here } : {}), ...(change ? { purpose: 'accountChange' as const } : {}) });
+        if (!current()) {
+          takeProviderReturn(asked.session, asked.resume ? 'resume' : 'plain');
+          return;
+        }
         // The page is about to leave: the controls stay locked, so the person cannot start it twice. A navigation that
         // throws leaves nothing locked and no marker behind.
         leaving = true;
@@ -322,6 +332,7 @@
         }
       }
     } catch (error) {
+      if (!current()) return;
       failure = { error };
       if (method === 'password') {
         password = '';
@@ -333,7 +344,7 @@
         code = '';
       }
     } finally {
-      pending = false;
+      if (current()) pending = false;
     }
   }
 
