@@ -172,7 +172,7 @@ export const GET = notifications.stream;
 | `enabled` | `false` | Off, `stream` answers 404 `Bff.RouteRejected` |
 | `hub` | `/hubs/notifications` | The backend path of `MapTasselliNotificationHub` |
 | `connect` | the send port | Opens the upstream hub WebSocket. On Workers the default is an `Upgrade` fetch through the send port (the backend origin or the service binding). Node's `fetch` cannot upgrade: pass `nodeHubConnector()` from `/node-server`, which reaches the configured backend origin; without it the stream answers 503 `Bff.InvalidConfiguration` |
-| `limits` | 6, 30, 5000 | Open streams per browser context (`perContext`), per client address (`perClientIp`) and per process or isolate (`perProcess`). At the per-context cap a new stream that passed every check and watches takes the place of the browser's oldest, which ends (`retry` only), at most once per browser per minute; otherwise, and at the other two caps, the new stream gets a `retry` |
+| `limits` | 6, 30, 5000 | Open streams per browser context (`perContext`), per client address (`perClientIp`, for IPv6 its /64 network) and per process or isolate (`perProcess`). At the per-context cap a new stream that passed every check and watches takes the place of the browser's oldest, which ends (`retry` only), at most once per browser per minute; otherwise, and at the other two caps, the new stream gets a `retry` |
 
 The stream is an ordinary streaming answer: on Node it runs under plain `node build/index.js` as well as under
 `startNodeServer`, and needs no upgrade listener. On Workers the isolate stays alive for as long as a stream is open
@@ -286,7 +286,8 @@ await startNodeServer({
 
 The client address follows adapter-node's rules: the socket address, or `ADDRESS_HEADER` with `XFF_DEPTH` for
 `X-Forwarded-For`. When the header is missing, or holds fewer addresses than `XFF_DEPTH`, the request is not forwarded
-and gets the uniform answer. Behind a reverse proxy set `ADDRESS_HEADER`: without it every client has the proxy's
+and gets the uniform answer. A value that is not [one IP address](transport.md#client-address) is not sent: the request is
+forwarded without it, and logged. Behind a reverse proxy set `ADDRESS_HEADER`: without it every client has the proxy's
 address, and one sender can spend the backend's per-client unsubscribe limit for everybody. `realtime: false` turns
 the realtime part of the wrapper off; without it the wrapper still requires a realtime handle to answer its start-up
 probe, and `startNodeServer` is typed with a defined `realtime` answer.

@@ -1,5 +1,6 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import type { Handle } from '@sveltejs/kit/hooks';
+import { honeypotSource, plainAddress } from './internal/client-address.ts';
 import type { BffConfig } from './internal/settings.ts';
 import type { Send } from './internal/send.ts';
 import { createTransport, type TransportHeaderNames } from './transport.ts';
@@ -9,6 +10,8 @@ import { createTransport, type TransportHeaderNames } from './transport.ts';
 // repeats a hit to the host: a GET of the configured entry (never the requested path or query) through the transport,
 // which sends the BFF secret and the client address the platform resolved. The forward is fire-and-forget, bounded and
 // rate limited; the decoy answer never waits for it and never depends on it.
+
+export { honeypotSource } from './internal/client-address.ts';
 
 /** The paths `UseTasselliHoneypots` watches by default (Tasselli 0.29 and later). */
 export const defaultHoneypotPaths: readonly string[] = Object.freeze([
@@ -88,41 +91,6 @@ function parseEntry(raw: string): Entry {
 
 function escape(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-const ipv4 = /^(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}$/;
-
-/**
- * The address as one plain IPv4 or IPv6 literal (lowercase, IPv4-mapped IPv6 unwrapped), or undefined for anything the
- * host's `UseBffClientIp` would not take: a list, a zone id, a name, more than 45 characters.
- */
-function plainAddress(address: string): string | undefined {
-  if (address.length === 0 || address.length > 45 || /[%,\s/[\]]/.test(address)) return undefined;
-  if (ipv4.test(address)) return address;
-  if (!address.includes(':')) return undefined;
-  let host: string;
-  try {
-    host = new URL(`http://[${address}]/`).hostname.slice(1, -1);
-  } catch {
-    return undefined;
-  }
-  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host);
-  if (!mapped) return host;
-  const [high, low] = [parseInt(mapped[1]!, 16), parseInt(mapped[2]!, 16)];
-  return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
-}
-
-/** The network a source counts under: an IPv4 address, or the /64 of an IPv6 address, the same networks the host counts. */
-export function honeypotSource(address: string): string {
-  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(address);
-  if (mapped) return mapped[1]!;
-  if (!address.includes(':')) return address;
-  const [head = '', tail] = address.split('%')[0]!.toLowerCase().split('::');
-  const left = head ? head.split(':') : [];
-  const right = tail === undefined ? [] : tail ? tail.split(':') : [];
-  const groups = tail === undefined ? left : [...left, ...Array<string>(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right];
-  if (groups.length !== 8 || groups.some((group) => !/^[0-9a-f]{1,4}$/.test(group))) return address;
-  return `${groups.slice(0, 4).map((group) => group.replace(/^0+(?=.)/, '')).join(':')}::/64`;
 }
 
 /**

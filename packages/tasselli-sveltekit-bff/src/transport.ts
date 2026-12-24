@@ -2,6 +2,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { chosenLocale } from '@tasselli/sveltekit-presentation/locale';
 import { AppError } from './internal/app-error.ts';
 import { callLimit, type CallLimit } from './internal/call-limit.ts';
+import { clientAddressReader } from './internal/client-address.ts';
 import { entityTag, idempotencyKeyPattern, strongEntityTag } from './internal/header-values.ts';
 import { bodyError } from './internal/json-body.ts';
 import type { BffConfig, BffSettings } from './internal/settings.ts';
@@ -415,6 +416,8 @@ export function createTransport(options: TransportOptions): Transport {
       timeZone: (event.locals as { presentation?: { timeZone?: string } }).presentation?.timeZone ?? settings.presentation.defaultTimeZone,
     }));
 
+  const readAddress = clientAddressReader();
+
   type CallOptions = UpstreamOptions & ElevationRetry & Pick<ElevationRecovery, typeof onAmbiguousElevation> & ObservedOperation;
   const observe = options.observe;
   if (observe !== undefined && typeof observe !== 'function') throw new TypeError('observe must be a function.');
@@ -487,7 +490,8 @@ export function createTransport(options: TransportOptions): Transport {
     const trace: Trace = locals?.trace ?? (await traceFromRequest(new Headers()));
 
     const headers = new Headers({ Accept: 'application/json', Origin: settings.publicOrigin });
-    headers.set(names.clientIp, event.getClientAddress());
+    const { address } = readAddress(event);
+    if (address !== undefined) headers.set(names.clientIp, address);
     headers.set(names.bffSecret, settings.bffSecret);
     const traceparent = childTraceparent(trace);
     headers.set(names.traceparent, traceparent);

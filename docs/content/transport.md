@@ -186,7 +186,7 @@ Every request carries these headers, plus the headers of Kit strategies (cookies
 | Header | Value |
 | --- | --- |
 | `Accept`, `Origin` | `application/json`, the configured public origin |
-| `X-Bff-Client-IP` | `event.getClientAddress()` |
+| `X-Bff-Client-IP` | `event.getClientAddress()` when it is [one IP address](#client-address) |
 | `X-Bff-Secret` | the BFF secret |
 | `traceparent` | the request's trace with a new span |
 | `X-Tasselli-Trace-Secret` | the trace secret, when configured |
@@ -197,6 +197,12 @@ Every request carries these headers, plus the headers of Kit strategies (cookies
 | `If-None-Match`, `If-Match` | on a conditional read or write, when the call gives a tag |
 | `X-Tasselli-Action-Expected`, `X-Tasselli-Action-Ticket` | on a confirmable route, when the call asks for the guard or carries a ticket |
 | `User-Agent` | only with `forwardUserAgent: true`: the browser's, as `forwardedUserAgent` cleans it |
+
+<a id="client-address"></a>The client address is what the platform gives. A port, brackets or a zone some proxies and
+sockets add are left out (`198.51.100.7:50123` is sent as `198.51.100.7`). When the platform gives a list, a name or
+nothing, the header is not sent, and the backend counts every such client under the BFF's own address, in one rate limit:
+the server logs one `[address]` warning the first time. On Node `ADDRESS_HEADER` must then name a header in which the proxy
+writes one address, or `X-Forwarded-For`, where `XFF_DEPTH` says which entry to take.
 
 Nothing is copied from the browser request, apart from its `User-Agent` on a call that asks for it.
 `forwardUserAgent: true` (an `UpstreamOptions` member) sends the browser's `User-Agent` as the backend request's own,

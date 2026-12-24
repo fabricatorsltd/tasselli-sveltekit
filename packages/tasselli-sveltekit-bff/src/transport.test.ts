@@ -63,6 +63,43 @@ test('requests are built from scratch: provenance, trace and presentation header
   assert.strictEqual(headers['x-timezone'], 'Europe/Berlin', 'the resolved zone');
 });
 
+test('the client address reaches the backend as one IP address or not at all, and the log says once that it is missing', async () => {
+  const original = console.warn;
+  const logged: string[] = [];
+  console.warn = (message: string) => void logged.push(message);
+  try {
+    const send = async (transport: ReturnType<typeof createTransport>, clientAddress: unknown) =>
+      transport.upstream({ ...requestEvent({ locals: { trace: { ...trace } } }), getClientAddress: () => clientAddress as string }, '/orders/0000abcd');
+    const sent: Array<[unknown, string | null]> = [
+      // As the platform wrote it.
+      ['198.51.100.7', '198.51.100.7'],
+      ['2001:DB8::1', '2001:DB8::1'],
+      ['::ffff:198.51.100.7', '::ffff:198.51.100.7'],
+      // The address alone, without what a proxy or a socket adds.
+      ['198.51.100.7:50123', '198.51.100.7'],
+      ['[2001:db8::1]:443', '2001:db8::1'],
+      ['[2001:db8::1]', '2001:db8::1'],
+      ['fe80::1%eth0', 'fe80::1'],
+    ];
+    const fine = fakeSend(() => tasselliSuccessResponse({}));
+    const transport = createTransport({ config, send: fine.send, routes });
+    for (const [given] of sent) await send(transport, given);
+    assert.deepEqual(fine.calls.map((request) => request.headers.get('x-bff-client-ip')), sent.map(([, header]) => header));
+    assert.deepEqual(logged, []);
+
+    const none = ['198.51.100.7, 192.0.2.1', '198.51.100.7:50123, 192.0.2.1', 'client.example', '256.1.1.1:80', '1:2:3', '3325256711', '', undefined, `[${'1:'.repeat(60)}]`];
+    const left = fakeSend(() => tasselliSuccessResponse({}));
+    const other = createTransport({ config, send: left.send, routes });
+    for (const given of none) await send(other, given);
+    assert.deepEqual(left.calls.map((request) => [request.headers.has('x-bff-client-ip'), request.headers.get('x-bff-secret')]), none.map(() => [false, 's'.repeat(40)]));
+    assert.strictEqual(logged.length, 1);
+    assert.match(logged[0]!, /^\[address\] the client address the platform gives is not one IP address .*ADDRESS_HEADER/);
+    assert.notMatch(logged[0]!, /198\.51|192\.0|client\.example/, 'the log names no address');
+  } finally {
+    console.warn = original;
+  }
+});
+
 test('the browser user agent is forwarded only when asked, as printable ASCII of at most 512 characters', async () => {
   const fake = fakeSend([tasselliSuccessResponse({}), tasselliSuccessResponse({}), tasselliSuccessResponse({}), tasselliSuccessResponse({})]);
   const transport = createTransport({ config, send: fake.send, routes });

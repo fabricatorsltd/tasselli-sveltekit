@@ -738,18 +738,30 @@ function isLoopbackAddress(address: string | undefined): boolean {
   return bare === '::1' || /^127(?:\.\d{1,3}){3}$/.test(bare);
 }
 
+const forwardingHeaders = ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-real-ip'];
+
+// Whether a request from this machine came through a proxy on it: it carries a header only a proxy adds, or it asks over
+// plain HTTP for a host that is not this machine.
+function throughLocalProxy(req: IncomingMessage, https: boolean): boolean {
+  if (forwardingHeaders.some((name) => req.headers[name] !== undefined)) return true;
+  const host = (req.headers.host ?? '').toLowerCase().replace(/:\d{1,5}$/, '');
+  return !https && host !== '' && host !== '[::1]' && !/(?:^|\.)localhost$/.test(host) && !isLoopbackAddress(host);
+}
+
 // Behind a reverse proxy every client reaches adapter-node from the proxy's address unless ADDRESS_HEADER names the
 // header that carries the client's. Tasselli's access policy, rate limits and honeypot read that address. The Kit cannot
 // tell a proxy from a direct connection, so it does not refuse: the first request from a peer that is not this machine,
-// while ADDRESS_HEADER is unset, logs one warning. Over HTTPS the peer may well be the browser, which could send that
-// header itself.
+// or from a proxy on it, while ADDRESS_HEADER is unset, logs one warning. Over HTTPS the peer may well be the browser,
+// which could send that header itself.
 function warnWithoutAddressHeader(server: Server, env: (name: string) => string | undefined, envPrefix: string, https: boolean) {
   if ((env('ADDRESS_HEADER') ?? '') !== '') return;
   const check = (req: IncomingMessage) => {
-    if (!req.socket?.remoteAddress || isLoopbackAddress(req.socket.remoteAddress)) return;
+    if (!req.socket?.remoteAddress) return;
+    const local = isLoopbackAddress(req.socket.remoteAddress);
+    if (local && !throughLocalProxy(req, https)) return;
     server.off('request', check);
     console.warn(
-      `[address] a request came from a peer that is not this machine and ${envPrefix}ADDRESS_HEADER is not set: behind a reverse proxy every client has the proxy's address, and the backend's access policy, rate limits and honeypot see that one. Set ${envPrefix}ADDRESS_HEADER (and ${envPrefix}XFF_DEPTH for X-Forwarded-For) to the header your proxy sets${https ? '. Without a proxy leave it unset, since a client could then forge its address' : ''}.`,
+      `[address] a request came ${local ? 'through a proxy on this machine' : 'from a peer that is not this machine'} and ${envPrefix}ADDRESS_HEADER is not set: behind a reverse proxy every client has the proxy's address, and the backend's access policy, rate limits and honeypot see that one. Set ${envPrefix}ADDRESS_HEADER (and ${envPrefix}XFF_DEPTH for X-Forwarded-For) to the header your proxy sets${https ? '. Without a proxy leave it unset, since a client could then forge its address' : ''}.`,
     );
   };
   server.on('request', check);

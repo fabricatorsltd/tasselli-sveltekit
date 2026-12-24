@@ -5,6 +5,7 @@ import type { Bff } from './index.ts';
 import { accessRefusalError, background, holdRenewal, isPlaceRefusal, noteHandshake, placeRefused, readAccessRefusal } from './internal/access-refusal.ts';
 import { AppError } from './internal/app-error.ts';
 import { bffInternals } from './internal/bff-internals.ts';
+import { clientAddressReader } from './internal/client-address.ts';
 import { flowAccess } from './internal/flow-context.ts';
 import { identityListeners } from './internal/identity-listeners.ts';
 import { bodyError } from './internal/json-body.ts';
@@ -31,7 +32,7 @@ export interface RealtimeHub {
 export interface RealtimeLimits {
   /** Open connections per browser context. Default 6. */
   perContext?: number;
-  /** Open connections per client address. Default 30. */
+  /** Open connections per client address, which for IPv6 is the /64 network. Default 30. */
   perClientIp?: number;
   /** Open connections per process (per isolate on Workers). Default 5000. */
   perProcess?: number;
@@ -217,6 +218,7 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
   if (options.customSend !== undefined && options.customSend !== customSend) throw new TypeError(`realtime customSend is ${customSend}: createBff ${customSend ? 'got' : 'did not get'} a send port.`);
   const names = internals.headers;
   const limiter = createRealtimeLimiter(limits);
+  const readAddress = clientAddressReader();
   const send = internals.send ?? defaultSend(bff.config, internals.bindings);
   const session = bff.session;
   const strategy = session.strategy;
@@ -316,7 +318,8 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
     const browserId = event.cookies.get(store.contextCookie);
     if (!browserId || !browserIdPattern.test(browserId)) throw new AppError('Bff.SignInRequired', 401);
     // Step 5: the caps, reserved here and released on every later refusal.
-    const release = limiter.reserve(browserId, event.getClientAddress());
+    const { address, network } = readAddress(event);
+    const release = limiter.reserve(browserId, network);
     if (!release) throw new AppError('Bff.RateLimited', 429, { retryAfterSeconds: 10 });
     try {
       // Step 6: the context opens read-only and is released before any socket work.
@@ -337,7 +340,7 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
       const trace = (event.locals as TraceLocals).trace!;
       const traceId = visibleTraceId(trace) ?? 'unknown';
       const upstream: Record<string, string> = { Upgrade: 'websocket', Origin: settings.publicOrigin, Cookie: cookie };
-      upstream[names.clientIp] = event.getClientAddress();
+      if (address !== undefined) upstream[names.clientIp] = address;
       upstream[names.bffSecret] = settings.bffSecret;
       upstream[names.traceparent] = childTraceparent(trace);
       if (settings.traceSecret) upstream[names.traceSecret] = settings.traceSecret;

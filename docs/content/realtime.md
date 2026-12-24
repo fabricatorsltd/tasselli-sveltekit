@@ -164,7 +164,7 @@ upgrades through a VPC binding, and whether Cloudflare bills a relaying Worker's
 | `handshakeTimeoutMs` | 10 000 | The upstream handshake must answer within this |
 | `idleTimeoutMs` | 45 000 | Node: no byte either way for this long ends the connection (three missed SignalR pings); above 30 000 |
 | `limits.perContext` | 6 | Open connections per browser |
-| `limits.perClientIp` | 30 | Open connections per client address |
+| `limits.perClientIp` | 30 | Open connections per client address: one IPv4 address, or the /64 network of an IPv6 address |
 | `limits.perProcess` | 5 000 | Open connections per process (per isolate on Workers) |
 | `limits.bufferedBytes` | 1 MiB | Node: bytes buffered per direction before the connection ends |
 | `limits.messageBytes` | 65 536 | Workers: the largest message relayed either way |
@@ -196,7 +196,7 @@ record not stored before) answers 401 `Bff.SignInRequired` and nothing is writte
 connection.
 
 The upstream handshake is built from scratch: `Upgrade`, the session cookies for the hub path, `Origin` set to the
-public origin, `X-Bff-Client-IP`, `X-Bff-Secret`, a child `traceparent`, the trace secret when set and the browser's
+public origin, `X-Bff-Client-IP` ([when it is one IP address](transport.md#client-address)), `X-Bff-Secret`, a child `traceparent`, the trace secret when set and the browser's
 `User-Agent`; on Node also the browser's `Sec-WebSocket-Key` and version (the bytes are relayed as they are). Never
 the browser's cookies, `Authorization`, `Sec-WebSocket-Extensions`, forwarding headers, method overrides or a query
 string. The browser's 101 carries only `Upgrade`, `Connection`, `Sec-WebSocket-Accept`, an accepted subprotocol and

@@ -1,3 +1,4 @@
+import { oneAddress } from './client-address.ts';
 import { safePath } from './target.ts';
 
 // The one-click unsubscribe forwarder (RFC 8058) shared by the Node server wrapper and the unsubscribe Worker. A
@@ -110,7 +111,11 @@ export async function answerUnsubscribe(request: UnsubscribeRequest, target: Uns
     console.error('[unsubscribe] no client address: the request was not forwarded');
     return quiet();
   }
-  const headers: Record<string, string> = { [target.headers.bffSecret]: target.bffSecret, [target.headers.clientIp]: request.clientAddress };
+  const headers: Record<string, string> = { [target.headers.bffSecret]: target.bffSecret };
+  // Forwarded all the same: a person who unsubscribes must not be kept on the list by a proxy's setting.
+  const address = oneAddress(request.clientAddress);
+  if (address !== undefined) headers[target.headers.clientIp] = address;
+  else console.warn("[unsubscribe] the client address is not one IP address: it is not sent, and the backend counts the request under the BFF's own address");
   let body: Uint8Array<ArrayBuffer> | undefined;
   if (post) {
     const type = request.contentType;

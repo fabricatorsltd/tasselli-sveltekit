@@ -55,6 +55,26 @@ test('a one-click POST without Origin is forwarded with the secret and the clien
   assert.strictEqual(request.headers['content-type'], 'application/x-www-form-urlencoded');
 });
 
+test('a client address with a port is sent as the address, and a list is not sent: the request still reaches the backend', async () => {
+  const original = console.warn;
+  const logged: string[] = [];
+  console.warn = (message: string) => void logged.push(message);
+  try {
+    const { env, seen: requests } = backend();
+    const worker = createUnsubscribeWorker({ config });
+    for (const address of ['198.51.100.7:50123', '198.51.100.7,192.0.2.1']) {
+      const answer = await worker.fetch(new Request(`https://app.example/notifications/unsubscribe/${token}`, form(undefined, { 'cf-connecting-ip': address })), env);
+      assert.strictEqual(answer.status, 200);
+    }
+    assert.deepEqual(requests.map((request) => request.headers['x-bff-client-ip']), ['198.51.100.7', undefined]);
+    assert.strictEqual(logged.length, 1);
+    assert.match(logged[0]!, /^\[unsubscribe\] the client address is not one IP address/);
+    assert.notInclude(logged[0]!, '198.51.100.7');
+  } finally {
+    console.warn = original;
+  }
+});
+
 test('a multipart body passes with its boundary; other types, large bodies, bad tokens and queries get the same 200 and reach nothing', async () => {
   const { env, seen: requests } = backend();
   const worker = createUnsubscribeWorker({ config });
