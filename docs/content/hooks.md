@@ -116,8 +116,15 @@ example `overwriteGetLocale(() => getRequestEvent().locals.presentation?.locale 
 format dates with `locals.presentation.timeZone`. The Paraglide middleware's own locale (the cookie or the URL) still
 decides the request until an adoption.
 
-`securityHeaders` (exported) are `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
+`securityHeaders` (exported) are `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`,
 `X-Frame-Options: DENY` and `Permissions-Policy: camera=(), microphone=(), geolocation=()`.
+
+With `same-origin` a page's address goes to the product's own origin and to no other site. It is also what makes a plain
+form post work without JavaScript: from a page with `no-referrer` the browser sends `Origin: null`, and SvelteKit refuses
+the post (403). Do not add `'null'` to `csrf.trustedOrigins` for that: any site can send it. A page whose address holds a
+secret, in the path, the query or the fragment, asks for no referrer at all with
+`event.setHeaders(linkPageHeaders)` (from `@tasselli/sveltekit-bff/links`) in its load; the handle keeps a route's own
+`no-referrer` whatever `securityHeaders` says, unless `null` removes the header. Such a page has no plain form post.
 
 Compression is not part of the handle: Cloudflare compresses at the edge, and a Node deployment compresses at its
 proxy.

@@ -188,9 +188,9 @@ Without `captureLinkToken` the component takes the token when it mounts, which a
 keeps the fragment in memory until the next navigation.
 
 With the Kit's `createHandle`, keep the route private in `defineRoutes` (the default): the handle then sends
-`Cache-Control: private, no-store` and the robots headers itself, and `Referrer-Policy: no-referrer` is in its
-`securityHeaders`. Do not loosen `Referrer-Policy` for this route through `securityHeaders`: the handle's value wins
-over `setHeaders`. The component's `<meta name="referrer">` applies whatever the headers say. The Kit's
+`Cache-Control: private, no-store` and the robots headers itself. The `Referrer-Policy: no-referrer` of
+`linkPageHeaders` stays on this route: the handle sends `same-origin` elsewhere, and keeps a route's own `no-referrer`.
+The component's `<meta name="referrer">` applies whatever the headers say. The Kit's
 `fixtures/node-app` serves exactly these files.
 
 ### The mail and its link
