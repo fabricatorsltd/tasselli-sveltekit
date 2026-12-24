@@ -518,6 +518,16 @@ test('the held write is sent again from its held body, with a ticket or without 
   assert.deepEqual([gone.status, gone.body.code], [409, 'Bff.ChallengeExpired']);
 });
 
+test('a resume settles the write it finished: its own request id is replayed, never sent or confirmed again', async () => {
+  const { op, requests, id } = await challenged({ [`DELETE /projects/${projectId}`]: [new Response(null, { status: 204 })] });
+  assert.strictEqual((await op('/projects/delete/resume', { originalRequestId: id })).status, 200);
+  const again = await op('/projects/delete', { id: projectId }, del(id));
+  assert.deepEqual([again.status, again.body.state.status], [200, 'authenticated']);
+  const changed = await op('/projects/delete', { id: projectId.replace(/^./, 'f') }, del(id));
+  assert.deepEqual([changed.status, changed.body.code], [409, 'Bff.RequestConflict']);
+  assert.lengthOf(requests.filter((request) => request.method === 'DELETE'), 2, 'the challenged send and the resume');
+});
+
 test('a resume with no ticket yet answers the host\'s fresh challenge for the same request id', async () => {
   const { op, withContext, requests } = setup({
     'GET /auth/identity/state': states(8),
@@ -582,6 +592,113 @@ test('a confirmable write with a body sends it as it does any write, and answers
   assert.strictEqual(sent[1]!.headers.get('x-tasselli-action-ticket'), ticket);
 });
 
+// ---------------------------------------------------------------------------------------------------------------------
+// A confirmed write whose answer carries a secret (`oneTime`)
+
+const secret = 'key_live_9f8e7d6c5b4a';
+const rotation: CeremonyEntry = { kind: 'write', access: 'session', method: 'POST', path: '/keys/{id}/rotate', fields: { id: dropRule }, confirm: true, oneTime: true, answer: ['secret'] };
+const keys = (extra: Partial<CeremonyEntry> = {}) => ceremonyTable({ enable: [], entries: { ...actionConfirmation(), '/keys/rotate': { ...rotation, ...extra } } });
+const rotate = `POST /keys/${projectId}/rotate`;
+const issued = () => tasselliSuccessResponse({ secret, internal: 'not for the browser' });
+
+// Challenged and verified, with the answers of the sends that follow.
+async function confirmedRotation(answers: Handler[], extra: Partial<CeremonyEntry> = {}) {
+  const harness = setup({ 'GET /auth/identity/state': states(24), [rotate]: [challenge({ action: 'key.rotate' }), ...answers], 'POST /auth/identity/action-confirmations/verify': [verified()] }, { table: keys(extra) });
+  await harness.withContext(signedIn);
+  const id = newId();
+  const first = await harness.op('/keys/rotate', { id: projectId }, { requestId: id, headers: asked });
+  assert.strictEqual(first.body.code, 'Bff.ActionConfirmationRequired');
+  await harness.op(actionConfirmationOperations.verify, { originalRequestId: id, phrase: 'Billing API' });
+  const sends = () => harness.calls().filter((call) => call === rotate).length;
+  return { ...harness, id, sends };
+}
+
+test('the secret of a confirmed one-time write is delivered once: never stored, never repeated', async () => {
+  const { op, withContext, id, sends } = await confirmedRotation([issued()]);
+  const done = await op('/keys/rotate', { id: projectId }, { requestId: id, headers: asked });
+  assert.deepEqual([done.status, done.body.value, done.body.state.status], [200, { secret }, 'authenticated']);
+  assert.strictEqual(done.response.headers.get('cache-control'), 'private, no-store');
+  assert.notInclude(await withContext((context) => JSON.stringify(context)), secret, 'nothing of the answer is kept');
+  const receipt = await withContext((context) => context.receipts!.find((item) => item.id === id)!);
+  assert.deepEqual([receipt.outcome, Object.hasOwn(receipt, 'value')], ['once', false]);
+  assert.isUndefined(await withContext((context) => context.actionChallenges));
+  const again = await op('/keys/rotate', { id: projectId }, { requestId: id, headers: asked });
+  assert.deepEqual([again.status, again.body.code], [409, 'Bff.OneTimeResponseAlreadyDelivered']);
+  assert.notInclude(JSON.stringify(again.body), secret);
+  assert.strictEqual(sends(), 2, 'the challenged send and the confirmed one');
+});
+
+test('the resume of a one-time write delivers the secret once too', async () => {
+  const { op, withContext, id, sends } = await confirmedRotation([issued()]);
+  const resumeId = newId();
+  const done = await op('/keys/rotate/resume', { originalRequestId: id }, { requestId: resumeId });
+  assert.deepEqual([done.status, done.body.value], [200, { secret }]);
+  assert.notInclude(await withContext((context) => JSON.stringify(context)), secret);
+  const again = await op('/keys/rotate/resume', { originalRequestId: id }, { requestId: resumeId });
+  assert.deepEqual([again.status, again.body.code], [409, 'Bff.OneTimeResponseAlreadyDelivered']);
+  const original = await op('/keys/rotate', { id: projectId }, { requestId: id, headers: asked });
+  assert.deepEqual([original.status, original.body.code], [409, 'Bff.OneTimeResponseAlreadyDelivered'], 'one confirmation never rotates twice');
+  assert.strictEqual(sends(), 2);
+});
+
+test('a host that does not challenge answers the secret of a one-time write once', async () => {
+  const { op, withContext, calls } = setup({ 'GET /auth/identity/state': states(6), [rotate]: [issued()] }, { table: keys() });
+  await withContext(signedIn);
+  const id = newId();
+  assert.deepEqual((await op('/keys/rotate', { id: projectId }, { requestId: id })).body.value, { secret });
+  assert.strictEqual((await op('/keys/rotate', { id: projectId }, { requestId: id })).body.code, 'Bff.OneTimeResponseAlreadyDelivered');
+  assert.deepEqual(upstream(calls()), [rotate]);
+});
+
+test('a lost answer of a confirmed one-time write stays unknown and is never asked again', async () => {
+  const { op, withContext, id, sends } = await confirmedRotation([new Response(null, { status: 503 })]);
+  assert.strictEqual((await op('/keys/rotate', { id: projectId }, { requestId: id, headers: asked })).status, 503);
+  const again = await op('/keys/rotate', { id: projectId }, { requestId: id, headers: asked });
+  assert.deepEqual([again.status, again.body.code], [409, 'Bff.OutcomeUnknown']);
+  assert.strictEqual(sends(), 2);
+  assert.isUndefined(await withContext((context) => context.actionChallenges), 'the ticket went out once and is gone');
+});
+
+test('a one-time answer the entry cannot read or shape reaches neither the browser nor the log', async () => {
+  const lines: string[] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => void lines.push(args.map(String).join(' '));
+  try {
+    for (const [extra, status] of [
+      [{ output: (answer: unknown) => { throw new Error(JSON.stringify(answer)); } }, 502],
+      [{ shape: (reply: unknown) => { throw new Error(JSON.stringify(reply)); } }, 500],
+    ] as [Partial<CeremonyEntry>, number][]) {
+      const { op, withContext, id } = await confirmedRotation([issued()], extra);
+      const answer = await op('/keys/rotate', { id: projectId }, { requestId: id, headers: asked });
+      assert.strictEqual(answer.status, status);
+      assert.notInclude(JSON.stringify(answer.body), secret);
+      assert.notInclude(await withContext((context) => JSON.stringify(context)), secret);
+      assert.strictEqual((await op('/keys/rotate', { id: projectId }, { requestId: id, headers: asked })).status, 409, 'and it is not asked again');
+    }
+  } finally {
+    console.error = original;
+  }
+  assert.notInclude(lines.join('\n'), secret);
+});
+
+test('a stateless one-time write answers its secret with no state read after it, resumed or not', async () => {
+  for (const path of ['/keys/rotate', '/keys/rotate/resume']) {
+    const { op, id, calls } = await confirmedRotation([issued()], { stateless: true });
+    const before = calls().length;
+    const resumed = path.endsWith('/resume');
+    const done = await op(path, resumed ? { originalRequestId: id } : { id: projectId }, { requestId: resumed ? newId() : id });
+    assert.deepEqual([done.status, done.body], [200, { state: null, value: { secret } }], path);
+    assert.deepEqual(calls().slice(before), [rotate], path);
+  }
+});
+
+test('the resume of a confirm entry is one-time only when its write is', () => {
+  const resumeOf = (extra: Partial<CeremonyEntry>) => keys(extra).entries['/keys/rotate/resume']!;
+  assert.deepEqual([resumeOf({}).oneTime, resumeOf({}).stateless, resumeOf({ stateless: true }).stateless], [true, undefined, true]);
+  assert.notProperty(resumeOf({ oneTime: undefined }), 'oneTime');
+  assert.notProperty(table().entries['/projects/rename/resume']!, 'oneTime');
+});
+
 test('the table refuses a confirm entry that sends a step-up, a proof or a retry, and one without the verification entry', () => {
   const base = { kind: 'write', access: 'session', method: 'POST', path: '/x', fields: {}, confirm: true } as const;
   const make = (extra: Partial<CeremonyEntry>) => () => ceremonyTable({ enable: [], entries: { ...actionConfirmation(), '/x': { ...base, ...extra } as CeremonyEntry } });
@@ -589,7 +706,6 @@ test('the table refuses a confirm entry that sends a step-up, a proof or a retry
     ['stepUp', { stepUp: 'proof' }],
     ['proof', { proof: true }],
     ['retry', { retry: 'idempotent' }],
-    ['oneTime', { oneTime: true }],
     ['uses', { uses: 'x' }],
     ['refusal', { refusal: 'Authentication.InvalidProof' }],
     ['an anonymous entry', { access: 'anonymous' }],

@@ -172,10 +172,10 @@ guesses), and lives 10 minutes (at most 32 per browser; `receipts: { lifetimeMs,
   for a signed-in operation only while the person is still signed in (else 401 `Bff.SignInRequired`) and on the same
   binding (else 409 `Bff.BindingChanged`). The binding is the strategy's stable id, so a refresh that reseals the
   client cookie does not count as a change.
-- One-time answers (TOTP enrollment secrets, recovery codes) are never stored; a retry answers 409
-  `Bff.OneTimeResponseAlreadyDelivered`. A signed-in one-time write with `stateless: true` answers `state: null`, so
-  its committed value reaches the browser without a state read after the send; the checks before the send and the
-  value-less receipt stay.
+- One-time answers (TOTP enrollment secrets, recovery codes, a product write with `oneTime`) are never stored; a
+  retry answers 409 `Bff.OneTimeResponseAlreadyDelivered`. A signed-in one-time write with `stateless: true` answers
+  `state: null`, so its committed value reaches the browser without a state read after the send; the checks before the
+  send and the value-less receipt stay.
 - Sign-in and every end of a session clear the receipts.
 
 ### Answers
@@ -578,7 +578,7 @@ const ceremonies = ceremonyTable({
 });
 ```
 
-`confirm: true` marks a signed-in `write`. It excludes `stepUp`, `proof`, `retry`, `oneTime`, `uses`, `endsSession` and
+`confirm: true` marks a signed-in `write`. It excludes `stepUp`, `proof`, `retry`, `uses`, `endsSession` and
 `refusal`, so no step-up header and no held proof is ever sent with a confirmable write, and the table refuses the
 entry otherwise. The table sets `confirmable: true` on its [route](transport.md); a product route listed first for the
 same path without it makes `createBff` throw. The table also serves `<operation>/resume` for it (`/projects/delete/resume`
@@ -592,7 +592,23 @@ answers 404 to the verification, and the capability gate below keeps a confirmab
 | `/action-confirmations/verify` | `{ originalRequestId, phrase? }`: the request id names the held challenge, and the BFF adds its id. `phrase` goes only when the challenge asks for one, and the BFF sends the member as `null` otherwise (Tasselli 0.34 reads it as required): a missing or an extra one is 400 `Bff.InvalidInput` before any call. A held step-up proof goes in the step-up header, and an unmet assurance is 409 `Bff.StepUpRequired`. A mismatch answers 400 `Authentication.ActionPhraseMismatch` with `params.attemptsLeft`; a mismatch, a cooldown (429 `Authentication.ActionConfirmationLimit`) or an expired challenge leave a held proof unspent. The ticket is held like a proof: never in an answer, a receipt or a log. An unknown, expired or other-binding request id is 409 `Bff.ChallengeExpired` or `Bff.BindingChanged`. |
 | Resume | The browser repeats the write under the same request id and body. The BFF checks the operation, the method, the body digest and the binding (`Bff.RequestConflict` or `Bff.BindingChanged` otherwise, nothing sent), takes the ticket out of the context, stores that, and sends the write with the ticket and the key of the first send. The ticket goes at most once: it is never repeated after a refresh, a CSRF recovery or a binding change (then 409 `Bff.ChallengeExpired`, and the person confirms again), and the BFF never resends a write by itself. A ticket that lapsed locally is not sent: the write goes without one and the host challenges again. |
 | After the send | Success ends the held write. A fresh challenge (`changed`, `stale`, `expired`) replaces it and is shown; the third in a row on a resume that carried a ticket is 409 `Bff.ConfirmationLoop`, and ends the held write. `Authentication.ActionAlreadyCompleted` counts as committed: 409 `Bff.ActionAlreadyCompleted`, with no member of the host's, and the held write ends. Any other refusal after a ticket went out ends it too. A lost answer stays 409 `Bff.OutcomeUnknown` for the same request id. |
-| `<operation>/resume` | `{ originalRequestId }`: sends the held write again from the held body, with its ticket when it has one, else without (the host answers a fresh challenge for the same request id and key). For a page that a provider verification took away and brought back with no state. |
+| `<operation>/resume` | `{ originalRequestId }`: sends the held write again from the held body, with its ticket when it has one, else without (the host answers a fresh challenge for the same request id and key). For a page that a provider verification took away and brought back with no state. Its success settles the write too: the original request id is answered from the receipt, with nothing sent. |
+
+With `oneTime: true` the answer of the confirmed write carries a secret, such as a new API key, and the browser gets it
+once:
+
+```ts
+'/keys/rotate': {
+  kind: 'write', access: 'session', method: 'POST', path: '/keys/{id}/rotate',
+  fields: { id: field.text(36, { pattern: /^[0-9a-f-]{36}$/ }) },
+  confirm: true, oneTime: true, stateless: true, answer: ['secret'],
+},
+```
+
+The BFF holds only the request of a confirmable write, never its answer, and the receipt says only that the answer went
+out: the same request id again, on the write or on its `/resume`, answers 409 `Bff.OneTimeResponseAlreadyDelivered`. A
+lost answer is 409 `Bff.OutcomeUnknown`, and the secret in it is lost with it: the person runs the write again and
+confirms it again. `stateless: true` answers without a state read after the commit.
 
 The BFF checks the host's guard with the capability, not by trusting the page: `features.actionConfirmation` is true
 only when the host registered action confirmation and its guard middleware is in the pipeline. A confirmable first call

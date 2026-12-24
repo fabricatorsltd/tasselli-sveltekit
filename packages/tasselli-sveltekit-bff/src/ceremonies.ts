@@ -309,7 +309,8 @@ export interface CeremonyEntry {
    * also serves `<operation>/resume` for it, which sends the held body again (after a provider verification took the
    * page away). A confirmable first call (the browser asks with `confirmable`) needs the host's `features` flag: without
    * it the answer is 409 `Bff.ActionConfirmationUnavailable` and nothing is sent. Excludes `stepUp`, `proof`, `retry`,
-   * `oneTime`, `uses` and `endsSession`: no step-up header and no held proof goes with a confirmable write.
+   * `uses` and `endsSession`: no step-up header and no held proof goes with a confirmable write. With `oneTime` the
+   * secret of the confirmed answer is delivered once, by the repeated write or by its resume, whichever sent it.
    */
   readonly confirm?: true;
   /** The verification of an action confirmation (`actionConfirmation()`); not for a product entry. */
@@ -1226,8 +1227,8 @@ function checkEntry(key: string, value: CeremonyEntry) {
     fail('retry belongs to a write with a body, no one-time answer, proof, step-up or challenge');
   }
   if (value.confirm !== undefined) {
-    if (value.confirm !== true || value.kind !== 'write' || value.access !== 'session' || value.stepUp || value.proof || value.retry || value.oneTime || value.uses || value.endsSession || value.refusal || value.emailChallenge || value.handoff || value.confirmVerify || value.resumes) {
-      fail('confirm belongs to a signed-in product write and excludes stepUp, proof, retry, oneTime, uses, endsSession and refusal');
+    if (value.confirm !== true || value.kind !== 'write' || value.access !== 'session' || value.stepUp || value.proof || value.retry || value.uses || value.endsSession || value.refusal || value.emailChallenge || value.handoff || value.confirmVerify || value.resumes) {
+      fail('confirm belongs to a signed-in product write and excludes stepUp, proof, retry, uses, endsSession and refusal');
     }
   }
   const sole = (name: string, ...optional: string[]) => Object.keys(value.fields).every((field) => field === name || optional.includes(field)) && value.fields[name]?.type === 'text' && value.fields[name].optional !== true;
@@ -1291,6 +1292,9 @@ export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable
       ...(value.restrictions ? { restrictions: value.restrictions } : {}),
       ...(value.allow ? { allow: value.allow } : {}),
       ...(value.answer === undefined ? {} : { answer: value.answer }),
+      // The resume writes the receipt of the write it sends, so a one-time answer is one there too.
+      ...(value.oneTime ? { oneTime: true } : {}),
+      ...(value.stateless ? { stateless: true } : {}),
       ...(value.envelope === undefined ? {} : { envelope: value.envelope }),
       ...(value.output ? { output: value.output } : {}),
       ...(value.shape ? { shape: value.shape } : {}),
@@ -2179,6 +2183,14 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return (state.identity as AuthenticationState<unknown>).features?.actionConfirmation === true;
   }
 
+  // The browser's side of a confirmable send: the request id the write is held under, whether it asks for the guard, and
+  // whether the held write is sent again by its resume.
+  interface Confirmation {
+    requestId: string;
+    asked: boolean;
+    resumed: boolean;
+  }
+
   interface ConfirmedSend {
     key: string;
     ticket: string | undefined;
@@ -2189,7 +2201,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   // Everything a confirmable write settles before its send: the held write of its request id (the same operation,
   // method, body and binding), the capability for a first call that asks for the guard, the operation key and the
   // ticket, which leaves the context before the send so it goes out at most once.
-  async function beginConfirmed(event: RequestEvent, context: KitContext<Product>, key: string, fields: Record<string, unknown>, digest: string, requestId: string, asked: boolean, resumed: boolean): Promise<ConfirmedSend> {
+  async function beginConfirmed(event: RequestEvent, context: KitContext<Product>, key: string, fields: Record<string, unknown>, digest: string, { requestId, asked, resumed }: Confirmation): Promise<ConfirmedSend> {
     const held = heldUnder(event, context, requestId);
     if (held) {
       if (held.operation !== key || (!resumed && held.method !== event.request.method) || held.digest !== digest) throw new AppError('Bff.RequestConflict', 409);
@@ -2250,6 +2262,25 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       if (error.source === 'bff' && error.code === 'Bff.StepUpRequired') throw new AppError('Bff.ChallengeExpired', 409);
     }
     throw error;
+  }
+
+  // One send of a confirmable write, for an entry of the table and for a product route outside it (`ConfirmedWrite`):
+  // everything is settled and stored before it, `send` makes the call, and its refusal is read. Only the request is ever
+  // held: the answer goes back to the caller and nowhere else, so a secret in it is for that one answer.
+  async function sendConfirmed(event: RequestEvent, context: KitContext<Product>, key: string, fields: Record<string, unknown>, digest: string, confirmation: Confirmation, send: (confirmed: ConfirmedSend, onError: NonNullable<UpstreamOptions['onError']>) => Promise<UpstreamResult>): Promise<UpstreamResult> {
+    const confirmed = await beginConfirmed(event, context, key, fields, digest, confirmation);
+    // The ticket is out of the context from here.
+    await layer.checkpoint(event, context);
+    let raw: { data: unknown; status: number } | undefined;
+    let result: UpstreamResult;
+    try {
+      result = await send(confirmed, (data, status) => void (raw = { data, status }));
+    } catch (error) {
+      return settleConfirmed(event, context, key, fields, digest, confirmation.requestId, confirmed, error, raw);
+    }
+    // Committed: nothing of the held write is kept.
+    dropHeld(context, confirmation.requestId);
+    return result;
   }
 
   // The verification: the held challenge, the phrase it asks for and the step-up proof the assurance needs; the ticket
@@ -2382,7 +2413,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return undefined;
   }
 
-  async function execute(event: RequestEvent, context: KitContext<Product>, key: string, value: CeremonyEntry, fields: Record<string, unknown>, digest: string, idempotencyKey?: string, confirmation?: { requestId: string; asked: boolean; resumed: boolean }): Promise<unknown> {
+  async function execute(event: RequestEvent, context: KitContext<Product>, key: string, value: CeremonyEntry, fields: Record<string, unknown>, digest: string, idempotencyKey?: string, confirmation?: Confirmation): Promise<unknown> {
     if (value.kind === 'sign-out') return void (await session.signOut(event, context));
     if (value.kind === 'refresh') return void (await (session.renew ?? session.refresh)(event, context));
     if (value.kind === 'revoke-all') return void (await elevation.revokeAll(event, context));
@@ -2427,10 +2458,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       delete context.flowError;
       delete context.flowErrorReason;
     }
-    // A confirmable write settles its held challenge, key and ticket first; the ticket is out of the context from here.
-    const confirmed = value.confirm && confirmation ? await beginConfirmed(event, context, key, fields, digest, confirmation.requestId, confirmation.asked, confirmation.resumed) : undefined;
     // Stored before the send: a held request id or a spent challenge must survive a crash during the call.
-    if (value.requestId || spendFirst || value.handoff || confirmed) await layer.checkpoint(event, context);
+    if (value.requestId || spendFirst || value.handoff) await layer.checkpoint(event, context);
     // A login step may sign in: the context's next id gets its store ready during the backend call.
     if (value.kind === 'login') contextLocks.get(layer)?.prepareRotation(context as KitContext<unknown>);
 
@@ -2455,13 +2484,14 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           : undefined;
     };
 
-    let raw: { data: unknown; status: number } | undefined;
-    const keepRaw = (data: unknown, status: number) => void (raw = { data, status });
+    const extra = { ...(present ? { presentRememberedFactor: true } : {}), ...(take ? { onResponse: take } : {}) };
     let result: UpstreamResult;
     try {
-      result = await call(event, context, value, path, body, value.kind === 'login' ? onError : confirmed ? keepRaw : undefined, confirmed?.key ?? idempotencyKey, { ...confirmed?.extra, ...(present ? { presentRememberedFactor: true } : {}), ...(take ? { onResponse: take } : {}) });
+      result =
+        value.confirm && confirmation
+          ? await sendConfirmed(event, context, key, fields, digest, confirmation, (confirmed, keep) => call(event, context, value, path, body, keep, confirmed.key, { ...confirmed.extra, ...extra }))
+          : await call(event, context, value, path, body, value.kind === 'login' ? onError : undefined, idempotencyKey, extra);
     } catch (error) {
-      if (confirmed) settleConfirmed(event, context, key, fields, digest, confirmation!.requestId, confirmed, error, raw);
       // A refusal ends the step; a lost answer, a 5xx or a request still in flight keep its request id and challenge.
       const refused = error instanceof AppError && error.status >= 400 && error.status < 500 && error.code !== 'Authentication.Conflict';
       if (refused && value.consume && context.enrollment?.kind === value.uses) delete context.enrollment;
@@ -2488,8 +2518,6 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       }
       throw error;
     }
-    // Committed: nothing of the held write is kept.
-    if (confirmed) dropHeld(context, confirmation!.requestId);
     const answer = answerOf(value, result);
     if (value.uses && context.enrollment?.kind === value.uses) delete context.enrollment;
 
@@ -2596,30 +2624,24 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     const fields = JSON.parse(write.body) as Record<string, unknown>;
     let result: UpstreamResult;
     try {
-      const confirmed = await beginConfirmed(event, context, key, fields, digest, id, event.request.headers.get(actionExpectedHeader) === '1', false);
-      await layer.checkpoint(event, context);
-      let raw: { data: unknown; status: number } | undefined;
-      try {
-        result = await session.authenticatedUpstream(event, context, write.path, {
+      result = await sendConfirmed(event, context, key, fields, digest, { requestId: id, asked: event.request.headers.get(actionExpectedHeader) === '1', resumed: false }, (confirmed, onError) =>
+        session.authenticatedUpstream(event, context, write.path, {
           method: write.method,
           query: write.query,
           rawBody: write.body,
           contentType: 'application/json',
-          onError: (data, status) => void (raw = { data, status }),
+          onError,
           idempotencyKey: confirmed.key,
           requireIdempotent: true,
           ...confirmed.extra,
-        });
-      } catch (error) {
-        settleConfirmed(event, context, key, fields, digest, id, confirmed, error, raw);
-      }
-      dropHeld(context, id);
+        }),
+      );
     } catch (error) {
       if (error instanceof AppError && error.status < 500) context.receipts = (context.receipts ?? []).filter((item) => item.id !== id);
       throw error;
     }
     remember(context, { id, path: key, digest, outcome: 'once', expiresAt: Date.now() + receiptLifetime });
-    return result!;
+    return result;
   }
 
   function operation(key: string): RequestHandler {
@@ -2719,9 +2741,10 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           else await layer.checkpoint(event, context);
         }
         let answer: unknown;
+        let resumed: Pick<Receipt, 'id' | 'path' | 'digest'> | undefined;
         try {
           // The held write of a resume: its operation, its checked fields and its digest, as the first send had them.
-          let target: { key: string; value: CeremonyEntry; fields: Record<string, unknown>; digest: string; confirmation?: { requestId: string; asked: boolean; resumed: boolean } } = {
+          let target: { key: string; value: CeremonyEntry; fields: Record<string, unknown>; digest: string; confirmation?: Confirmation } = {
             key,
             value,
             fields,
@@ -2731,6 +2754,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           if (value.resumes) {
             const held = heldUnder(event, context, fields.originalRequestId as string);
             if (!held || held.operation !== value.resumes) throw new AppError('Bff.ChallengeExpired', 409);
+            resumed = { id: held.requestId, path: held.operation, digest: held.digest };
             target = { key: held.operation, value: table.entries[held.operation]!, fields: JSON.parse(held.body) as Record<string, unknown>, digest: held.digest, confirmation: { requestId: held.requestId, asked: true, resumed: true } };
           }
           answer = await execute(event, context, target.key, target.value, target.fields, target.digest, idempotencyKey, target.confirmation);
@@ -2741,14 +2765,15 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         if (answer instanceof ApprovalWaiting) return reply({ state: null, value: answer.value }, 202);
         // A sign-in or a sign-out rotated the context and its salt: the receipt is keyed under the new one.
         const binding = await bindingDigest(event, context);
-        remember(context, {
-          id,
-          path: key,
-          digest: await digestOf(context, raw),
+        const settled: Pick<Receipt, 'expiresAt' | 'outcome' | 'value' | 'binding'> = {
           expiresAt: Date.now() + receiptLifetime,
           ...(value.oneTime ? { outcome: 'once' } : { outcome: 'done', ...(answer === undefined ? {} : { value: answer }) }),
           ...(binding ? { binding } : {}),
-        });
+        };
+        // A resume settles the write it finished too: sent again under its own request id, that write is answered from
+        // the receipt instead of being challenged, confirmed and run a second time.
+        if (resumed) remember(context, { ...resumed, ...settled });
+        remember(context, { id, path: key, digest: await digestOf(context, raw), ...settled });
         // A stateless one-time answer goes out as committed, with no state read after it.
         return shaped(value.shape, { state: startsCeremony || value.stateless ? null : await readState(event, context), ...(answer === undefined ? {} : { value: answer }), replayed: false, requestId: id });
       });

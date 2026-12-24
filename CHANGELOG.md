@@ -37,6 +37,11 @@ code.
 - A table without the two sign-in operations drops the method from a login that offers another one.
 - `field.texts(max, { maxItems, minItems, pattern, optional })`: a table entry takes a list of texts, with bounds on the number
   of items and on each item. A list that does not fit answers 400 `Bff.InvalidInput`, as any other field.
+- A `confirm` entry may be `oneTime`: the secret in the answer of a confirmed write reaches the browser once, from the
+  repeated write or from its resume, and is in no receipt, context or log. See
+  [confirm a product write](docs/content/ceremonies.md#confirm-a-product-write).
+- A `confirm` write finished by its `/resume` is settled: sent again under its own request id it is answered from the
+  receipt. Before, the host challenged it again and a second confirmation ran it twice.
 - An observation names `Authentication.ApprovalRefused` and `Authentication.ApprovalExpired`.
 - `fabricators.tasselli` adds `deviceKeyApproval`, `>=0.39.0 <0.40.0`. Every other range (BFF and presentation) now ends
   before 0.40.0, with 0.39.x the verified line; the lower bounds stay. CI runs the contract test against 0.39.1 too, with the
