@@ -46,6 +46,10 @@ code.
   `authenticatedUpstream` and `stepUpWrite`, and a table entry takes the tag from the page with `field.ifMatch()`. The
   backend's 412 reaches the caller with its code, and the session goes on. A route that does not declare it still refuses a
   tag. See [a write on a known version](docs/content/ceremonies.md#a-write-on-a-known-version).
+- `field.idempotencyKey()`: the page chooses the idempotency key of a table entry and sends the same write again after a 503
+  or a lost answer, also with `stepUp` or `confirm`. The backend sees a key bound to the person and the operation, and a
+  proof or a ticket that went out is never sent again. `stepUpWrite` takes `requireIdempotent`, as `upstream` does. See
+  [a key the page chooses](docs/content/ceremonies.md#a-key-the-page-chooses).
 - An observation names `Authentication.ApprovalRefused` and `Authentication.ApprovalExpired`.
 - `fabricators.tasselli` adds `deviceKeyApproval`, `>=0.39.0 <0.40.0`. Every other range (BFF and presentation) now ends
   before 0.40.0, with 0.39.x the verified line; the lower bounds stay. CI runs the contract test against 0.39.1 too, with the

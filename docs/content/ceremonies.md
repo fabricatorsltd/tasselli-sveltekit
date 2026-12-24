@@ -167,7 +167,10 @@ guesses), and lives 10 minutes (at most 32 per browser; `receipts: { lifetimeMs,
   whose matched route is not idempotent answers 503 `Bff.InvalidConfiguration` and sends nothing. Two processes that
   repeat the same request id at once may both send the key; that is safe only because the route is certified to answer
   a repeated key with its first outcome, which is what `retry: 'idempotent'` declares.
-- A refusal below 500 removes the receipt, so the same id can run again.
+- A write whose key the page chooses (`field.idempotencyKey()`) runs again too, under any request id, also with `stepUp`
+  or `confirm`: see [a key the page chooses](#a-key-the-page-chooses).
+- A refusal below 500 removes the receipt, so the same id can run again. Only a refused repeat of a key the page chose
+  leaves it.
 - A success keeps the answer and the digest of the backend binding. A retry replays it without calling the backend;
   for a signed-in operation only while the person is still signed in (else 401 `Bff.SignInRequired`) and on the same
   binding (else 409 `Bff.BindingChanged`). The binding is the strategy's stable id, so a refresh that reseals the
@@ -469,7 +472,7 @@ malformed one throws `TypeError`.
 | `kind` | `login`, `start`, `write`, `read`, `oidc-begin`, `sign-out`, `revoke-all`, `revoke-others`, `revoke-session`, `refresh`; a `revoke-session` entry has no path and one required `sessionId` text field with a pattern |
 | `access` | `anonymous` (bound first, no session needed) or `session` (refreshes as `authenticatedUpstream` does) |
 | `method`, `path` | the upstream route; a `{name}` segment takes the field `name`, which needs a `pattern`; a DELETE sends no body |
-| `fields` | `field.text(max, { pattern, optional })`, `field.texts(max, { maxItems, minItems, pattern, optional })` (a list of up to `maxItems` texts, each of 1 to `max` characters and matching `pattern`; `minItems` is 1 by default and 0 accepts an empty list; a list of lists or of objects is not offered), `field.flag({ optional })`, `field.object(maxBytes, { optional })`, `field.ifMatch()` (the entity tag of [a write on a known version](#a-write-on-a-known-version)), `field.password(maxBytes = 4096)` (a new password: over its JSON-encoded UTF-8 size it answers 422 `Bff.PasswordTooLong`; used by `/password-reset/complete`, `/password/change` and `emailConfirmation({ password })`) |
+| `fields` | `field.text(max, { pattern, optional })`, `field.texts(max, { maxItems, minItems, pattern, optional })` (a list of up to `maxItems` texts, each of 1 to `max` characters and matching `pattern`; `minItems` is 1 by default and 0 accepts an empty list; a list of lists or of objects is not offered), `field.flag({ optional })`, `field.object(maxBytes, { optional })`, `field.ifMatch()` (the entity tag of [a write on a known version](#a-write-on-a-known-version)), `field.idempotencyKey()` ([a key the page chooses](#a-key-the-page-chooses)), `field.password(maxBytes = 4096)` (a new password: over its JSON-encoded UTF-8 size it answers 422 `Bff.PasswordTooLong`; used by `/password-reset/complete`, `/password/change` and `emailConfirmation({ password })`) |
 | `requestId` | `step` or `once`, for login steps |
 | `continuation`, `holds`, `uses`, `consume` | the pending continuation; keep, send or spend a challenge |
 | `alternatives` | on a completion: the challenges of its step's other methods; a live one under the current binding answers 400 `Bff.ChallengeMethodMismatch` and stays held ([challenges and proofs](#challenges-and-proofs)) |
@@ -482,9 +485,9 @@ malformed one throws `TypeError`.
 | `stateless` | on a signed-in one-time write: answers `state: null`, with no state read after the send ([receipts](#receipts)) |
 | `refusal` | a `write` whose refusals must read the same: every upstream 400, 409, 410 or 422, and a field that fails its pattern, answer this code with status 400 and no params; 401, 403, 404, 429 and 5xx pass unchanged, and so do `Authentication.Conflict`, `Authentication.PasswordWriteRefused` and `Authentication.PasswordPolicy` |
 | `methods` | the browser methods of a write (`POST`, `PUT`, `PATCH`, `DELETE`); defaults to POST and the upstream method, which may be `PUT` or `PATCH` too |
-| `input` | the product's input adapter: checked fields (path parameters and `field.ifMatch()` excluded) to the upstream body, for example `({ response }) => ({ code: response })`. The Kit adds `requestId`, `continuation` and `challengeId` after it and refuses a body that names them; an `AppError` it throws answers as it is, any other throw 400 `Bff.InvalidInput` |
+| `input` | the product's input adapter: checked fields (path parameters, `field.ifMatch()` and `field.idempotencyKey()` excluded) to the upstream body, for example `({ response }) => ({ code: response })`. The Kit adds `requestId`, `continuation` and `challengeId` after it and refuses a body that names them; an `AppError` it throws answers as it is, any other throw 400 `Bff.InvalidInput` |
 | `output` | the product's output adapter: what `answer` lets through (the whole answer without `answer`) to the browser `value`; not for login steps, proofs or OIDC begins; a throw answers 502. A one-time answer stays unstored |
-| `retry` | `idempotent`: the upstream route answers a repeated idempotency key with its first outcome ([receipts](#receipts)); not with `oneTime`, `proof`, `stepUp`, `uses` or DELETE |
+| `retry` | `idempotent`: the upstream route answers a repeated idempotency key with its first outcome ([receipts](#receipts)); not with `oneTime`, `proof`, `stepUp`, `uses` or DELETE. For a page that chooses the key, see [below](#a-key-the-page-chooses) |
 | `restrictions` | the restricted sessions a signed-in operation may run in: `setupRequired`, `enrollmentOnly`, `passwordChangeRequired`, `recovery` (signed in with a recovery code). Any other restriction answers 403 `Bff.SessionRestricted` with `params.restriction`; unset, the backend decides |
 | `allow` | the product's policy, from the checked state; anything but `true`, or a throw, answers 403 `Bff.OperationRefused` |
 | `endsSession` | `securityResetFinished`: after the backend's success, and only then, the session ends as `endSession(..., 'securityResetFinished')` does (credentials, CSRF token and flow state dropped, the product hook run, the context rotated) |
@@ -549,6 +552,70 @@ await client.operation('/orders/save', { id, note, etag: data.etag });
   `createBff` throws when it finds one that is not, trying the path with `x` in place of each parameter. A route whose
   pattern refuses `x` (an id of 36 characters, say) is found only by the write: 503 `Bff.InvalidConfiguration`, with
   nothing sent.
+
+### A key the page chooses
+
+A lost answer leaves a write in doubt: a payment, an order, an export that costs. When the backend route answers a
+repeated idempotency key with its first outcome, the page can choose the key and send the same write again until it has
+an answer:
+
+```ts
+'/orders/add': {
+  kind: 'write', access: 'session', method: 'POST', path: '/orders',
+  fields: { item: field.text(80), key: field.idempotencyKey() },
+},
+```
+
+```ts
+const key = crypto.randomUUID(); // one per write the person means, kept with the form
+await client.operation('/orders/add', { item, key }); // after a 503 or no answer: the same body and key again
+```
+
+- The key is a required field with a name you choose: 16 to 128 characters of `A-Z a-z 0-9 _ -`, anything else 400
+  `Bff.InvalidInput`. It never goes in the upstream body, or to `input`.
+- Pick it at random, one per write. A key built from an order number, a date or the content comes back for a later write,
+  and that write is answered with the outcome of the first instead of running.
+- The backend receives a key derived from the person, the operation and the page's key (SHA-256, 64 hexadecimal characters)
+  in the idempotency header. The same key from another person, or on another operation, is another write, whatever the
+  backend keys its answers by. A new sign-in, another tab or another browser of the same person derives the same one. A
+  backend that needs the page's own value takes it as an ordinary field too.
+- After a 5xx or a lost answer the same body and key go upstream again, under any request id, instead of 409
+  `Bff.OutcomeUnknown`. After a success they are answered from the receipt.
+- When the application runs in more than one process, a write that ran can answer 409 `Bff.ContextConflict`: another call
+  of the browser stored the context first. Send it again with the same key.
+- After a change of binding a repeat is 409 `Bff.BindingChanged` until the receipt lapses. Keep the key, and send it again
+  after that or read the record: a new key would run the write a second time if the first one ran.
+- The same key with another body is 409 `Bff.RequestConflict` while the BFF has the receipt (10 minutes, the same browser
+  and sign-in). After that the BFF does not know the first body, and the write goes upstream.
+- A first send the backend refused (below 500) frees the key, so a corrected body may use it. A refused repeat does not: a
+  429 or a missing step-up says nothing of the first send.
+- With `stepUp`, a proof goes out once. The repeat carries a new one, or none: 409 `Bff.StepUpRequired`, the person
+  verifies, and the page sends the same key again.
+- With `confirm`, a ticket goes out once. After a lost answer the repeat has no ticket, so the host asks for a new
+  confirmation (403 `Bff.ActionConfirmationRequired`), and the new ticket goes with the same key. A resource the first send
+  deleted may answer 404. `<operation>/resume` sends the page's key too, and its success settles the key. If its answer is
+  lost, repeat the write, not the resume.
+- It belongs to a signed-in `write` that answers no proof, completes no challenge, is no account change and does not end the
+  session, and it excludes `retry`. It excludes `oneTime` too: the key outlives the receipt that says a secret was delivered,
+  and after that the backend's first outcome would show the secret again. Only the backend can prevent that.
+- The table marks the entry's route `idempotent`. A product route listed first for the same path must be marked too, and is
+  checked as for [a tag](#a-write-on-a-known-version): by `createBff` when its pattern accepts `x` for each parameter, else
+  at the write, which answers 503 `Bff.InvalidConfiguration` and sends nothing.
+
+The BFF only sends the key again. That the write runs once is the work of the backend route, which must:
+
+- **Claim the key in the transaction of the write.** The first send may still be running when the repeat arrives. Insert the
+  key under a unique constraint and commit it with the effect; a route that looks for the key and records it afterwards
+  runs both. While the first one runs, make the repeat wait or refuse it: the page sends it again.
+- **Keep the key longer than any page may retry.** The receipt of the BFF lasts 10 minutes, and a page may keep its form for
+  days. A key the backend forgot runs the write again.
+- **Refuse a known key with another body, path or tenant.** The derived key holds no tenant and no resource, so the same key
+  for two orders, or in two tenants, is one key there.
+- Keep an outcome under the key only once the write ran. A missing step-up, a challenge or a limit stored as the outcome
+  would come back forever.
+- With `field.ifMatch()`, look the key up before comparing the tag.
+- With `confirm`, consume the new ticket also when it returns the stored outcome, or the host reports an action that was
+  not consumed.
 
 ### Passkey sign-in for a named person
 
@@ -627,11 +694,11 @@ answers 404 to the verification, and the capability gate below keeps a confirmab
 
 | Step | What the BFF does |
 | --- | --- |
-| First call | The browser asks for it with `X-App-Action-Expected: 1` (`client.operation(path, body, { confirmable: true })`). The BFF reads the checked state: without `features.actionConfirmation` it answers 409 `Bff.ActionConfirmationUnavailable` and sends nothing. Otherwise it mints a random operation key, sends the write with `Idempotency-Key` and `X-Tasselli-Action-Expected: 1`, and no ticket. A call that does not ask for it (the write a page sends after its own classic confirmation) goes without the guard and proceeds as usual on a host that does not challenge. |
+| First call | The browser asks for it with `X-App-Action-Expected: 1` (`client.operation(path, body, { confirmable: true })`). The BFF reads the checked state: without `features.actionConfirmation` it answers 409 `Bff.ActionConfirmationUnavailable` and sends nothing. Otherwise it mints a random operation key (or takes [the page's](#a-key-the-page-chooses)), sends the write with `Idempotency-Key` and `X-Tasselli-Action-Expected: 1`, and no ticket. A call that does not ask for it (the write a page sends after its own classic confirmation) goes without the guard and proceeds as usual on a host that does not challenge. |
 | The challenge | A validated 403 `Authentication.ActionConfirmationRequired` is held under the browser's binding: the request id, the method, the digest and the checked fields of the body (at most 8 KiB, else 413 `Bff.InputTooLarge`), the key and the challenge id. At most 4 are held per binding, the oldest dropped, and a held write lapses with its challenge (or its ticket). The BFF answers 403 `Bff.ActionConfirmationRequired` with `challenge`: every member of the host's challenge except its id, and `originalRequestId`. A malformed challenge is 502 `Bff.InvalidBackendResponse` and holds nothing. A method of `methods` the Kit does not speak (Tasselli 0.35's `deviceKey`, offered only to a native client) is left out; a list of nothing else is malformed. The answer leaves no receipt, so the repeat is sent upstream, not replayed. |
 | `/action-confirmations/verify` | `{ originalRequestId, phrase? }`: the request id names the held challenge, and the BFF adds its id. `phrase` goes only when the challenge asks for one, and the BFF sends the member as `null` otherwise (Tasselli 0.34 reads it as required): a missing or an extra one is 400 `Bff.InvalidInput` before any call. A held step-up proof goes in the step-up header, and an unmet assurance is 409 `Bff.StepUpRequired`. A mismatch answers 400 `Authentication.ActionPhraseMismatch` with `params.attemptsLeft`; a mismatch, a cooldown (429 `Authentication.ActionConfirmationLimit`) or an expired challenge leave a held proof unspent. The ticket is held like a proof: never in an answer, a receipt or a log. An unknown, expired or other-binding request id is 409 `Bff.ChallengeExpired` or `Bff.BindingChanged`. |
 | Resume | The browser repeats the write under the same request id and body. The BFF checks the operation, the method, the body digest and the binding (`Bff.RequestConflict` or `Bff.BindingChanged` otherwise, nothing sent), takes the ticket out of the context, stores that, and sends the write with the ticket and the key of the first send. The ticket goes at most once: it is never repeated after a refresh, a CSRF recovery or a binding change (then 409 `Bff.ChallengeExpired`, and the person confirms again), and the BFF never resends a write by itself. A ticket that lapsed locally is not sent: the write goes without one and the host challenges again. |
-| After the send | Success ends the held write. A fresh challenge (`changed`, `stale`, `expired`) replaces it and is shown; the third in a row on a resume that carried a ticket is 409 `Bff.ConfirmationLoop`, and ends the held write. `Authentication.ActionAlreadyCompleted` counts as committed: 409 `Bff.ActionAlreadyCompleted`, with no member of the host's, and the held write ends. Any other refusal after a ticket went out ends it too. A lost answer stays 409 `Bff.OutcomeUnknown` for the same request id. |
+| After the send | Success ends the held write. A fresh challenge (`changed`, `stale`, `expired`) replaces it and is shown; the third in a row on a resume that carried a ticket is 409 `Bff.ConfirmationLoop`, and ends the held write. `Authentication.ActionAlreadyCompleted` counts as committed: 409 `Bff.ActionAlreadyCompleted`, with no member of the host's, and the held write ends. Any other refusal after a ticket went out ends it too. A lost answer stays 409 `Bff.OutcomeUnknown` for the same request id, unless the page chose the key: the write then goes again without a ticket, for a new confirmation. |
 | `<operation>/resume` | `{ originalRequestId }`: sends the held write again from the held body, with its ticket when it has one, else without (the host answers a fresh challenge for the same request id and key). For a page that a provider verification took away and brought back with no state. Its success settles the write too: the original request id is answered from the receipt, with nothing sent. |
 
 With `oneTime: true` the answer of the confirmed write carries a secret, such as a new API key, and the browser gets it
@@ -939,8 +1006,8 @@ continuation is refused as an unknown field; another browser has no flow.
 | `Bff.SessionRestricted`, 403 | A restricted session the entry's `restrictions` do not list |
 | `Bff.OperationRefused`, 403 | The entry's `allow` refused |
 | `Bff.MethodNotAllowed`, 405 | A method the operation does not take |
-| `Bff.RequestConflict`, 409 | A request id reused with another path or body |
-| `Bff.OutcomeUnknown`, 409 | A retry of a write whose outcome is unknown |
+| `Bff.RequestConflict`, 409 | A request id, or a key the page chose, reused with another path or body |
+| `Bff.OutcomeUnknown`, 409 | A retry of a write whose outcome is unknown, without `retry` or a key the page chose |
 | `Bff.OneTimeResponseAlreadyDelivered`, 409 | A retry of a one-time answer |
 | `Bff.BindingChanged`, 409 | A replay under another backend binding; a bridge continuation used under another binding; a provider reauthentication completed under another binding than its callback's |
 | `Bff.FlowExpired`, 409 | A second factor or an OIDC callback without its flow; a bridge entry without a returned flow; a provider reauthentication completion without its flow back from the provider |

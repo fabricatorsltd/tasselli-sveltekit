@@ -171,7 +171,10 @@ In the ceremony table the page sends the tag as a field, `field.ifMatch()`; see
 [a write on a known version](ceremonies.md#a-write-on-a-known-version).
 
 A GET with a body throws `TypeError` before anything is sent. A JSON `body` is serialized; `rawBody` is sent as is with `contentType`. An
-`idempotencyKey` (16 to 128 characters of `A-Z a-z 0-9 _ -`) is sent only to routes marked `idempotent` or `confirmable`.
+`idempotencyKey` (16 to 128 characters of `A-Z a-z 0-9 _ -`) is sent only to routes marked `idempotent` or `confirmable`, and left out on
+any other: `requireIdempotent: true` makes such a call fail with 503 `Bff.InvalidConfiguration` and send nothing instead.
+In the ceremony table a page may choose the key itself, `field.idempotencyKey()`; see
+[a key the page chooses](ceremonies.md#a-key-the-page-chooses).
 `confirmable` is Tasselli 0.34's [confirmable product write](ceremonies.md#confirm-a-product-write): the `ceremonyTable` sets it on the route of a `confirm` entry, and only such a route may carry `actionExpected: true` (`X-Tasselli-Action-Expected: 1`, the host's guard for a first call that has no ticket yet) and `actionTicket` (`X-Tasselli-Action-Ticket`, one verified ticket of 22 characters, a dot and 43). On any other route either one fails the call with 503 `Bff.InvalidConfiguration` and sends nothing, and neither header can be set by `extraHeaders` or a strategy.
 
 Every request carries these headers, plus the headers of Kit strategies (cookies, CSRF, step-up proof) and of

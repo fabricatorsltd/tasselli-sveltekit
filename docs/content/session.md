@@ -528,13 +528,16 @@ An expired or replaced window and a different binding cannot recover the origina
 `/elevate` only. The replay does not repeat the protected write and does not apply to bare `elevate()`, header
 proofs, `fresh` writes or ordinary upstream calls. The trusted pre-dispatch retry is a separate budget.
 
-`stepUpWrite(event, context, path, input, { method, query, returnView, fresh, idempotencyKey, ifMatch, keepInvalidProof, keepInvalidElevationProof })`:
+`stepUpWrite(event, context, path, input, { method, query, returnView, fresh, idempotencyKey, requireIdempotent, ifMatch, keepInvalidProof, keepInvalidElevationProof })`:
 
 - `query` is the write's query string with its leading `?`, as `UpstreamOptions.query`, for example
   `'?tenantId=' + encodeURIComponent(id)` for a write a tenant's access rules judge. It goes on the write and on its
   repeat after a lapsed session, never on the `/elevate` exchange. The product's route matcher must accept it
   (`query: /^\?tenantId=[A-Za-z0-9%._~-]{1,384}$/`), or the write answers 404 `Bff.RouteRejected`; a query that does
   not start with `?` or holds `#` or a space answers that before the held proof is touched.
+- `idempotencyKey` goes on the write only, on a route marked `idempotent`. With `requireIdempotent: true` a route
+  that is not marked refuses the write, as for `ifMatch` below, instead of leaving the key out. Repeat a write with the
+  same key and a new proof: the used one never goes again.
 - `ifMatch` is the entity tag of what the write changes ([write preconditions](transport.md#write-preconditions)): on
   the write and on its repeat after a lapsed session, never on the `/elevate` exchange. A malformed tag answers 400
   `Bff.InvalidInput` before the held proof is touched. A 412 passes with its code, and a proof that went out stays spent.

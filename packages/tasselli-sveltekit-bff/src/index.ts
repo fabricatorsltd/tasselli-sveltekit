@@ -4,6 +4,7 @@ import { createContextLayer, type ContextLayer, type ContextStore, type ProductC
 import type { CsrfStrategy } from './csrf.ts';
 import { createElevation, type Elevation, type ElevationOptions } from './elevation.ts';
 import { bffInternals } from './internal/bff-internals.ts';
+import { headerField } from './internal/header-values.ts';
 import type { BffConfig } from './internal/settings.ts';
 import { providerRegistry, type Provider, type ProviderRegistry } from './providers.ts';
 import { createSession, type Session, type SessionOptions, type SessionStrategy } from './session.ts';
@@ -101,14 +102,14 @@ export function createBff<Product = null, State = unknown>(options: BffOptions<P
     if (!first?.confirmable) throw new TypeError(`Ceremony ${key}: a product route for ${entry.method} ${entry.path} is listed first without confirmable: true.`);
   }
   for (const [key, entry] of Object.entries(ceremonyRoutes.entries)) {
-    if (entry.retry !== 'idempotent') continue;
+    if (entry.retry !== 'idempotent' && headerField(entry.fields, 'idempotencyKey') === undefined) continue;
     const sample = entry.path.replace(/\{[A-Za-z0-9]+\}/g, 'x');
     const first = allRoutes.find((route) => route.method === entry.method && route.path.test(sample));
     if (!first?.idempotent) throw new TypeError(`Ceremony ${key}: a product route for ${entry.method} ${entry.path} is listed first without idempotent: true.`);
   }
   // And a write with a precondition: its tag goes only to a route marked `conditional`.
   for (const [key, entry] of Object.entries(ceremonyRoutes.entries)) {
-    if (!Object.values(entry.fields).some((rule) => rule.type === 'ifMatch')) continue;
+    if (headerField(entry.fields, 'ifMatch') === undefined) continue;
     const sample = entry.path.replace(/\{[A-Za-z0-9]+\}/g, 'x');
     const first = allRoutes.find((route) => route.method === entry.method && route.path.test(sample));
     if (!first?.conditional) throw new TypeError(`Ceremony ${key}: a product route for ${entry.method} ${entry.path} is listed first without conditional: true.`);

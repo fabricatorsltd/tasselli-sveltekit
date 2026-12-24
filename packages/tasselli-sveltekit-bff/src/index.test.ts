@@ -83,6 +83,16 @@ test('createBff refuses an idempotent ceremony whose path a product route claims
   assert.deepEqual(await (await bff.getState(requestEvent())).json(), { shaped: 'anonymous' });
 });
 
+test('createBff refuses a ceremony with the page\'s own key whose path a product route claims first without idempotent', () => {
+  const ceremonies = ceremonyTable({
+    enable: [],
+    entries: { '/notes/add': { kind: 'write', access: 'session', method: 'POST', path: '/notes/{list}', fields: { list: field.text(10, { pattern: /^[a-z]+$/ }), key: field.idempotencyKey() } } },
+  });
+  assert.throws(() => createBff({ config, store: memoryContextStore(), routes: [{ method: 'POST', path: /^\/notes\/[a-z]+$/ }], ceremonies }), /idempotent: true/);
+  createBff({ config, store: memoryContextStore(), routes: [{ method: 'POST', path: /^\/notes\/[a-z]+$/, idempotent: true }], ceremonies });
+  createBff({ config, store: memoryContextStore(), ceremonies });
+});
+
 test('createBff refuses a ceremony with a precondition whose path a product route claims first without conditional', () => {
   const ceremonies = ceremonyTable({
     enable: [],

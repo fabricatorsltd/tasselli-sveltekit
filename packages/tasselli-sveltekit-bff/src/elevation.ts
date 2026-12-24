@@ -77,6 +77,8 @@ export interface StepUpWriteOptions {
   /** The route never accepts an elevation window: a proof goes in the header. */
   fresh?: boolean;
   idempotencyKey?: string;
+  /** The key must travel (as `UpstreamOptions.requireIdempotent`): on a route that is not marked idempotent the write is not sent. */
+  requireIdempotent?: boolean;
   /**
    * The write's precondition (as `UpstreamOptions.ifMatch`): sent as `If-Match` on the write, and on its repeat after a
    * lapsed session, never on the elevation exchange. A malformed tag answers 400 `Bff.InvalidInput` before the held proof
@@ -319,6 +321,7 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
         ...(write.query ? { query: write.query } : {}),
         body: input,
         idempotencyKey: write.idempotencyKey,
+        ...(write.requireIdempotent ? { requireIdempotent: true } : {}),
         ...(write.ifMatch === undefined ? {} : { ifMatch: write.ifMatch }),
         ...(write.onError ? { onError: write.onError } : {}),
         ...(write.presentRememberedFactor ? { presentRememberedFactor: true } : {}),

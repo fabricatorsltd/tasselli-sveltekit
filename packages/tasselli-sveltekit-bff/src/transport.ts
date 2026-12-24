@@ -2,7 +2,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { chosenLocale } from '@tasselli/sveltekit-presentation/locale';
 import { AppError } from './internal/app-error.ts';
 import { callLimit, type CallLimit } from './internal/call-limit.ts';
-import { entityTag, strongEntityTag } from './internal/header-values.ts';
+import { entityTag, idempotencyKeyPattern, strongEntityTag } from './internal/header-values.ts';
 import type { BffConfig, BffSettings } from './internal/settings.ts';
 import { observedOperation, onAmbiguousElevation, retryUndispatchedElevation, type ElevationRecovery, type ElevationRetry, type NotDispatched, type ObservedOperation, type Send, type Upstream, type UpstreamOperation } from './internal/send.ts';
 import { defaultSend, safePath } from './internal/target.ts';
@@ -283,7 +283,6 @@ const headerName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const codePattern = /^[A-Za-z][A-Za-z0-9]*\.[A-Za-z][A-Za-z0-9]*$/;
 const localePattern = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,4}$/;
 const zonePattern = /^[A-Za-z0-9_+\-/]{1,64}$/;
-const idempotencyKeyPattern = /^[A-Za-z0-9_-]{16,128}$/;
 // An action ticket: the 22-character selector (the challenge id), a dot and the 43-character secret.
 const actionTicketPattern = /^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/;
 // A remembered factor secret: 32 random bytes as unpadded base64url.

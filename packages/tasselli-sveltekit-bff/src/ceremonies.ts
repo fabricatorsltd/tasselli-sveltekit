@@ -2,11 +2,11 @@ import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
 import type { ContextLayer, HeldAction, KitContext } from './context.ts';
 import type { Elevation } from './elevation.ts';
 import { AppError, type ActionChallengeView } from './internal/app-error.ts';
-import { constantTimeEqual, hmacSha256, randomToken, sealFlow, unsealFlow } from './internal/crypto.ts';
+import { constantTimeEqual, hmacSha256, randomToken, sealFlow, sha256Hex, unsealFlow } from './internal/crypto.ts';
 import { confirmedWrites, type ConfirmedWrite } from './internal/confirmed-write.ts';
 import { contextLocks } from './internal/context-lock.ts';
 import { flowAccess } from './internal/flow-context.ts';
-import { strongEntityTag } from './internal/header-values.ts';
+import { headerField, idempotencyKeyPattern, strongEntityTag } from './internal/header-values.ts';
 import { observedOperation, type ObservedOperation } from './internal/send.ts';
 import { dropRememberedFactor, holdRememberedFactor, readRememberedFactor } from './internal/remembered.ts';
 import type { BffConfig } from './internal/settings.ts';
@@ -26,7 +26,7 @@ import { errorResponse, type HttpMethod, type RouteMatcher, type UpstreamOptions
 
 /**
  * A browser field: a string, a list of strings, a boolean, or a JSON object (a WebAuthn credential, login information);
- * `ifMatch` is a value the Kit sends in a header instead of the upstream body.
+ * `ifMatch` and `idempotencyKey` are values the Kit sends in a header instead of the upstream body.
  */
 export type FieldRule =
   | {
@@ -48,7 +48,8 @@ export type FieldRule =
     }
   | { readonly type: 'flag'; readonly optional?: boolean }
   | { readonly type: 'object'; readonly maxBytes: number; readonly optional?: boolean }
-  | { readonly type: 'ifMatch'; readonly optional?: never };
+  | { readonly type: 'ifMatch'; readonly optional?: never }
+  | { readonly type: 'idempotencyKey'; readonly optional?: never };
 
 export const field = Object.freeze({
   text: (max: number, options: { pattern?: RegExp; optional?: boolean } = {}): FieldRule => Object.freeze({ type: 'text', max, ...options }),
@@ -72,6 +73,22 @@ export const field = Object.freeze({
    * held write of a `confirm` entry, go with the tag they were first sent with. The entry's route is `conditional`.
    */
   ifMatch: (): FieldRule => Object.freeze({ type: 'ifMatch' }),
+  /**
+   * The page's own idempotency key of a signed-in write: 16 to 128 characters of `A-Z a-z 0-9 _ -`, always required, for a
+   * route that answers a repeated key with its first outcome. After a 503 or a lost answer the page sends the same body
+   * with the same key, under any request id, and the write goes upstream again under the key it went out with, so the
+   * backend answers its first outcome instead of running it twice. The backend sees a key derived from the page's, the
+   * operation and the person, so a key chosen by one person never meets another's. While the BFF holds a receipt of the
+   * key, the same key with another body answers 409 `Bff.RequestConflict`; after that the backend decides.
+   *
+   * The page picks it at random, one per write. The backend claims it in the transaction of the write, keeps it longer than
+   * any page may retry, and refuses it with another body, path or tenant, since it names only the person and the operation.
+   *
+   * Goes with `stepUp` and `confirm`: a proof or a ticket that went out is never sent again, so a repeat carries a new one
+   * or none, and the host may ask the person to verify or confirm once more before it answers. Not with `oneTime`: the
+   * key outlives the receipt that says a secret was delivered, and only the backend could then refuse to repeat it.
+   */
+  idempotencyKey: (): FieldRule => Object.freeze({ type: 'idempotencyKey' }),
 });
 
 /**
@@ -248,14 +265,16 @@ export interface CeremonyEntry {
    * `idempotent`: the upstream route is certified to answer a repeated idempotency key with the first outcome. A write
    * whose answer was lost (receipt outcome unknown) then runs again when the browser repeats the same request id and
    * body, with the same Kit-random key in the idempotency header, under the same binding only. Without it a lost answer
-   * stays 409 `Bff.OutcomeUnknown`. Not for one-time answers, proofs or step-up writes, which stay strictly once.
+   * stays 409 `Bff.OutcomeUnknown`. Not for one-time answers, proofs or step-up writes, which stay strictly once; for a
+   * page that chooses the key, a step-up or a `confirm` write included, see `field.idempotencyKey()` instead.
    */
   readonly retry?: 'idempotent';
   /**
-   * The product's input adapter: takes the checked browser fields (path parameters and `field.ifMatch()` excluded) and
-   * returns the upstream body, for example `({ response }) => ({ code: response })`. The Kit adds `requestId`,
-   * `continuation` and `challengeId` after it, and refuses an adapter body that names them. An `AppError` it throws
-   * answers as it is; any other throw answers 400 `Bff.InvalidInput`. The receipt digest stays over the raw browser body.
+   * The product's input adapter: takes the checked browser fields (path parameters, `field.ifMatch()` and
+   * `field.idempotencyKey()` excluded) and returns the upstream body, for example `({ response }) => ({ code: response })`.
+   * The Kit adds `requestId`, `continuation` and `challengeId` after it, and refuses an adapter body that names them. An
+   * `AppError` it throws answers as it is; any other throw answers 400 `Bff.InvalidInput`. The receipt digest stays over
+   * the raw browser body.
    */
   readonly input?: (fields: Readonly<Record<string, unknown>>) => Record<string, unknown>;
   /**
@@ -1113,9 +1132,6 @@ const parameters = (path: string) => [...path.matchAll(/\{([A-Za-z0-9]+)\}/g)].m
 const callbackTemplate = (path: unknown) => typeof path === 'string' && templatePattern.test(path) && ['', 'provider'].includes(parameters(path).join());
 const routeOf = (path: string) => new RegExp(`^${path.split(/(\{[A-Za-z0-9]+\})/).map((part) => (part.startsWith('{') ? '[A-Za-z0-9._~-]{1,512}' : escape(part))).join('')}$`);
 
-// A field whose value goes in a header of the upstream call, never in its body.
-const inHeader = (value: CeremonyEntry, name: string) => value.fields[name]?.type === 'ifMatch';
-
 function checkEntry(key: string, value: CeremonyEntry) {
   const fail = (reason: string): never => {
     throw new TypeError(`Ceremony ${key}: ${reason}.`);
@@ -1147,6 +1163,7 @@ function checkEntry(key: string, value: CeremonyEntry) {
       (rule.type === 'texts' && [rule.minItems, rule.maxItems, rule.max].every(Number.isSafeInteger) && rule.minItems >= 0 && rule.maxItems > 0 && rule.minItems <= rule.maxItems && rule.max > 0 && !rule.pattern?.global && !rule.pattern?.sticky) ||
       rule.type === 'flag' ||
       rule.type === 'ifMatch' ||
+      rule.type === 'idempotencyKey' ||
       (rule.type === 'object' && Number.isSafeInteger(rule.maxBytes) && rule.maxBytes > 0);
     if (!valid) fail(`field ${name} has an invalid rule`);
   }
@@ -1158,11 +1175,16 @@ function checkEntry(key: string, value: CeremonyEntry) {
       if (!rule || rule.type !== 'text' || !rule.pattern || rule.optional) fail(`path parameter ${name} needs a required text field with a pattern`);
     }
   }
-  if (value.method === 'DELETE' && Object.keys(value.fields).some((name) => !params.includes(name) && !inHeader(value, name))) fail('a DELETE sends no body, so every field is a path parameter or travels in a header');
-  const tags = Object.keys(value.fields).filter((name) => inHeader(value, name)).length;
-  if (tags && (tags > 1 || value.kind !== 'write' || value.access !== 'session' || value.proof || value.uses || value.accountChange || value.endsSession || value.rememberedFactor)) {
-    fail('ifMatch is one field of a signed-in product write, with no proof answer, challenge, account change or end of the session');
+  const tag = headerField(value.fields, 'ifMatch');
+  const pageKey = headerField(value.fields, 'idempotencyKey');
+  if (value.method === 'DELETE' && Object.keys(value.fields).some((name) => !params.includes(name) && name !== tag && name !== pageKey)) fail('a DELETE sends no body, so every field is a path parameter or travels in a header');
+  if (tag !== undefined || pageKey !== undefined) {
+    const twice = Object.entries(value.fields).some(([name, rule]) => (rule.type === 'ifMatch' && name !== tag) || (rule.type === 'idempotencyKey' && name !== pageKey));
+    if (twice || value.kind !== 'write' || value.access !== 'session' || value.proof || value.uses || value.accountChange || value.endsSession || value.rememberedFactor) {
+      fail('ifMatch and idempotencyKey are one field each of a signed-in product write, with no proof answer, challenge, account change or end of the session');
+    }
   }
+  if (pageKey !== undefined && (value.retry || value.oneTime)) fail('idempotencyKey excludes retry, whose key the Kit chooses, and oneTime, since the key outlives the receipt of a delivered secret');
   if (value.rememberedFactor !== undefined) {
     const login = value.rememberedFactor === 'login' && value.kind === 'login' && value.access === 'anonymous' && !value.continuation;
     const forget = (value.rememberedFactor === 'forget' || value.rememberedFactor === 'forgetAll') && value.kind === 'write' && value.access === 'session' && value.method === 'DELETE';
@@ -1360,9 +1382,9 @@ export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable
       ...(value.method === 'DELETE' ? { bodyless: true } : {}),
       ...(value.confirm ? { confirmable: true } : {}),
       ...(value.kind === 'oidc-begin' ? { redirect: true } : {}),
-      ...(value.retry === 'idempotent' ? { idempotent: true } : {}),
+      ...(value.retry === 'idempotent' || headerField(value.fields, 'idempotencyKey') !== undefined ? { idempotent: true } : {}),
       ...(value.errorUserId ? { errorUserId: true } : {}),
-      ...(Object.values(value.fields).some((rule) => rule.type === 'ifMatch') ? { conditional: true } : {}),
+      ...(headerField(value.fields, 'ifMatch') !== undefined ? { conditional: true } : {}),
     });
     if (value.prepare) add({ method: 'POST', path: routeOf(value.prepare.path) });
     if (value.kind === 'oidc-begin') {
@@ -1473,7 +1495,10 @@ interface Receipt {
   outcome: 'unknown' | 'once' | 'done';
   value?: unknown;
   binding?: string;
-  /** The idempotency key of a `retry: 'idempotent'` write, random, kept while the outcome is unknown. */
+  /**
+   * The idempotency key a write went upstream with: the Kit's random one of a `retry: 'idempotent'` write, kept while the
+   * outcome is unknown, or the one derived from the page's (`field.idempotencyKey()`), kept as long as the receipt.
+   */
   key?: string;
 }
 
@@ -1573,6 +1598,8 @@ function checkedFields(rules: Readonly<Record<string, FieldRule>>, body: Record<
       if (typeof value !== 'boolean') badInput();
     } else if (rule.type === 'ifMatch') {
       if (typeof value !== 'string' || !strongEntityTag.test(value)) badInput();
+    } else if (rule.type === 'idempotencyKey') {
+      if (typeof value !== 'string' || !idempotencyKeyPattern.test(value)) badInput();
     } else if (!isObject(value) || encoder.encode(JSON.stringify(value)).byteLength > rule.maxBytes) badInput();
     out[name] = value;
   }
@@ -1988,7 +2015,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       const request: SessionRequestOptions & ObservedOperation = { method, body: sent, onError, ...(signsIn ? { forwardUserAgent: true } : {}), ...(signsIn && value.approval !== 'poll' ? { [observedOperation]: 'sign_in' as const } : {}), ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}), ...(extra.presentRememberedFactor ? { presentRememberedFactor: true } : {}), ...(extra.onResponse ? { onResponse: extra.onResponse } : {}) };
       return session.upstream(event, context, path, request);
     }
-    if (value.stepUp) return elevation.stepUpWrite(event, context, path, sent, { method: method as Exclude<HttpMethod, 'GET'>, fresh: true, ...(value.keepInvalidProof === true ? { keepInvalidProof: true } : {}), ...(value.confirmVerify ? { unspentOn: verifyUnspent, ...(onError ? { onError } : {}), ...(extra.action === undefined ? {} : { action: extra.action }) } : {}), ...(extra.ifMatch === undefined ? {} : { ifMatch: extra.ifMatch }), ...(extra.presentRememberedFactor ? { presentRememberedFactor: true } : {}), ...(value.accountChange ? { accountChange: true } : {}) });
+    if (value.stepUp) return elevation.stepUpWrite(event, context, path, sent, { method: method as Exclude<HttpMethod, 'GET'>, fresh: true, ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}), ...(value.keepInvalidProof === true ? { keepInvalidProof: true } : {}), ...(value.confirmVerify ? { unspentOn: verifyUnspent, ...(onError ? { onError } : {}), ...(extra.action === undefined ? {} : { action: extra.action }) } : {}), ...(extra.ifMatch === undefined ? {} : { ifMatch: extra.ifMatch }), ...(extra.presentRememberedFactor ? { presentRememberedFactor: true } : {}), ...(value.accountChange ? { accountChange: true } : {}) });
     if (method === 'GET') return session.call(event, context, path);
     if (value.accountChange) {
       // An account change without step-up of its own (the password change): only a held account change proof goes with
@@ -2206,12 +2233,13 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return (state.identity as AuthenticationState<unknown>).features?.actionConfirmation === true;
   }
 
-  // The browser's side of a confirmable send: the request id the write is held under, whether it asks for the guard, and
-  // whether the held write is sent again by its resume.
+  // The browser's side of a confirmable send: the request id the write is held under, whether it asks for the guard,
+  // whether the held write is sent again by its resume, and the operation key when the page chose it.
   interface Confirmation {
     requestId: string;
     asked: boolean;
     resumed: boolean;
+    key?: string | undefined;
   }
 
   interface ConfirmedSend {
@@ -2224,7 +2252,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   // Everything a confirmable write settles before its send: the held write of its request id (the same operation,
   // method, body and binding), the capability for a first call that asks for the guard, the operation key and the
   // ticket, which leaves the context before the send so it goes out at most once.
-  async function beginConfirmed(event: RequestEvent, context: KitContext<Product>, key: string, fields: Record<string, unknown>, digest: string, { requestId, asked, resumed }: Confirmation): Promise<ConfirmedSend> {
+  async function beginConfirmed(event: RequestEvent, context: KitContext<Product>, key: string, fields: Record<string, unknown>, digest: string, { requestId, asked, resumed, key: chosen }: Confirmation): Promise<ConfirmedSend> {
     const held = heldUnder(event, context, requestId);
     if (held) {
       if (held.operation !== key || (!resumed && held.method !== event.request.method) || held.digest !== digest) throw new AppError('Bff.RequestConflict', 409);
@@ -2240,7 +2268,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       delete held.ticket;
     }
     return {
-      key: held?.key ?? randomToken(),
+      key: held?.key ?? chosen ?? randomToken(),
       ticket,
       held,
       extra: ticket !== undefined ? { actionTicket: ticket, proof: { value: ticket, binding } } : asked ? { actionExpected: true } : {},
@@ -2456,11 +2484,9 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     if (value.approval === 'begin') return approvalBegin(event, context, value, path, fields);
     if (value.approval === 'poll') return approvalPoll(event, context, key, value, path, fields, digest);
     let body: Record<string, unknown> = {};
-    let ifMatch: string | undefined;
-    for (const [name, item] of Object.entries(fields)) {
-      if (inHeader(value, name)) ifMatch = item as string;
-      else if (!params.includes(name)) body[name] = item;
-    }
+    const tag = headerField(value.fields, 'ifMatch');
+    const pageKey = headerField(value.fields, 'idempotencyKey');
+    for (const [name, item] of Object.entries(fields)) if (!params.includes(name) && name !== tag && name !== pageKey) body[name] = item;
     if (value.input) body = adapted(value.input, body);
     if (value.continuation) body.continuation = continuationOf(context);
     // Remembering the device is asked of the host only when the person ticked it and this login offered it; anything else
@@ -2511,12 +2537,12 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           : undefined;
     };
 
-    const extra = { ...(present ? { presentRememberedFactor: true } : {}), ...(take ? { onResponse: take } : {}), ...(ifMatch === undefined ? {} : { ifMatch }) };
+    const extra = { ...(present ? { presentRememberedFactor: true } : {}), ...(take ? { onResponse: take } : {}), ...(tag === undefined ? {} : { ifMatch: fields[tag] as string }) };
     let result: UpstreamResult;
     try {
       result =
         value.confirm && confirmation
-          ? await sendConfirmed(event, context, key, fields, digest, confirmation, (confirmed, keep) => call(event, context, value, path, body, keep, confirmed.key, { ...confirmed.extra, ...extra }))
+          ? await sendConfirmed(event, context, key, fields, digest, { ...confirmation, key: idempotencyKey }, (confirmed, keep) => call(event, context, value, path, body, keep, confirmed.key, { ...confirmed.extra, ...extra }))
           : await call(event, context, value, path, body, value.kind === 'login' ? onError : undefined, idempotencyKey, extra);
     } catch (error) {
       // A refusal ends the step; a lost answer, a 5xx or a request still in flight keep its request id and challenge.
@@ -2624,8 +2650,16 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return expiresInSeconds > 0 ? { ...receipt, value: { ...code, expiresInSeconds } } : undefined;
   }
 
+  // The key a page chose, as the backend sees it: bound to the person and the operation, so a key another person chose, or
+  // the same one on another operation, is another write there whatever the backend keys its answers by. It holds no salt of
+  // the context: the same key names the same write after a new sign-in, in another tab or on another process.
+  async function boundKey(event: RequestEvent, context: KitContext<Product>, operation: string, chosen: string): Promise<string> {
+    const person = context.subject ?? (await session.currentAuth(event, context)).userId;
+    return sha256Hex(`idempotency-key:${person}:${operation}:${chosen}`);
+  }
+
   function remember(context: KitContext<Product>, receipt: Receipt) {
-    const kept = (context.receipts ?? []).filter((item) => item.expiresAt > Date.now() && item.id !== receipt.id);
+    const kept = (context.receipts ?? []).filter((item) => item.expiresAt > Date.now() && item.id !== receipt.id && (receipt.key === undefined || item.key !== receipt.key));
     kept.push(receipt);
     context.receipts = kept.slice(-receiptMax);
   }
@@ -2675,6 +2709,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     const value = table.entries[key];
     if (!value) throw new TypeError(`Ceremony ${key} is not in the table.`);
     const startsCeremony = value.kind === 'start' || value.kind === 'oidc-begin';
+    const keyField = headerField(value.fields, 'idempotencyKey');
 
     return (event) =>
       respond(event, `Ceremony ${key}`, async (context) => {
@@ -2709,8 +2744,12 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           throw error;
         }
         const digest = await digestOf(context, raw);
+        const pageKey = keyField === undefined ? undefined : await boundKey(event, context, key, fields[keyField] as string);
         const now = Date.now();
-        const stored = (context.receipts ?? []).find((item) => item.id === id && item.expiresAt > now) as Receipt | undefined;
+        const live = (context.receipts ?? []).filter((item) => item.expiresAt > now) as Receipt[];
+        // A write the page named with its own key is found by the key too: the page repeats it under a new request id after
+        // a step-up, a reload or an answer that ended the first id.
+        const stored = live.find((item) => item.id === id) ?? (pageKey === undefined ? undefined : live.find((item) => item.key === pageKey));
         // The code of a QR approval replayed after a lost answer has less time left; one that expired is asked for again.
         const prior = value.approval === 'begin' && stored?.outcome === 'done' && stored.path === key && stored.digest === digest ? replayedApproval(stored) : stored;
         // A signed-in completion is refused for its held challenge (another method's, missing, expired or under
@@ -2729,7 +2768,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         const repeatStep = prior?.outcome === 'unknown' && prior.path === key && prior.digest === digest && value.requestId === 'step' && context.loginStep?.key === (await stepOf(context, key, value, digest));
         // A certified idempotent write whose outcome is unknown runs again with the key it was first sent with, but
         // only under the binding it was sent from: a stale repeat from another binding never reaches the backend.
-        const repeatWrite = prior?.outcome === 'unknown' && prior.path === key && prior.digest === digest && value.retry === 'idempotent' && typeof prior.key === 'string';
+        const repeatWrite = prior?.outcome === 'unknown' && prior.path === key && prior.digest === digest && typeof prior.key === 'string' && (pageKey === undefined ? value.retry === 'idempotent' : prior.key === pageKey);
         if (repeatWrite && prior.binding !== (await bindingDigest(event, context))) throw new AppError('Bff.BindingChanged', 409);
         if (prior && !repeatStep && !repeatWrite) {
           if (prior.path !== key || prior.digest !== digest) throw new AppError('Bff.RequestConflict', 409);
@@ -2746,13 +2785,13 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
 
         admitFactor(context, value);
         await admitChallenge(event, context, value);
-        let idempotencyKey = repeatWrite ? prior.key : undefined;
+        let idempotencyKey = repeatWrite ? prior.key : pageKey;
         // A sign-out stores nothing before its send: sending it again is harmless, and its only write is the ended
         // context, which another process's write cannot refuse.
         // Nor does a poll of a QR approval: the host makes its repeat safe, and only the poll that ends it leaves a receipt.
         if (!repeatStep && !repeatWrite && value.kind !== 'sign-out' && value.approval !== 'poll') {
-          const sentFrom = value.retry === 'idempotent' ? await bindingDigest(event, context) : undefined;
           if (value.retry === 'idempotent') idempotencyKey = randomToken();
+          const sentFrom = idempotencyKey ? await bindingDigest(event, context) : undefined;
           remember(context, {
             id,
             path: key,
@@ -2768,7 +2807,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           else await layer.checkpoint(event, context);
         }
         let answer: unknown;
-        let resumed: Pick<Receipt, 'id' | 'path' | 'digest'> | undefined;
+        let resumed: Pick<Receipt, 'id' | 'path' | 'digest' | 'key'> | undefined;
         try {
           // The held write of a resume: its operation, its checked fields and its digest, as the first send had them.
           let target: { key: string; value: CeremonyEntry; fields: Record<string, unknown>; digest: string; confirmation?: Confirmation } = {
@@ -2781,20 +2820,24 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           if (value.resumes) {
             const held = heldUnder(event, context, fields.originalRequestId as string);
             if (!held || held.operation !== value.resumes) throw new AppError('Bff.ChallengeExpired', 409);
-            resumed = { id: held.requestId, path: held.operation, digest: held.digest };
-            target = { key: held.operation, value: table.entries[held.operation]!, fields: JSON.parse(held.body) as Record<string, unknown>, digest: held.digest, confirmation: { requestId: held.requestId, asked: true, resumed: true } };
+            const write = table.entries[held.operation]!;
+            resumed = { id: held.requestId, path: held.operation, digest: held.digest, ...(headerField(write.fields, 'idempotencyKey') === undefined ? {} : { key: held.key }) };
+            target = { key: held.operation, value: write, fields: JSON.parse(held.body) as Record<string, unknown>, digest: held.digest, confirmation: { requestId: held.requestId, asked: true, resumed: true } };
           }
           answer = await execute(event, context, target.key, target.value, target.fields, target.digest, idempotencyKey, target.confirmation);
         } catch (error) {
-          if (error instanceof AppError && error.status < 500) context.receipts = (context.receipts ?? []).filter((item) => item.id !== id);
+          // A refusal of a repeat (a missing step-up, a challenge, a limit) does not say what the first send did: the receipt
+          // of a page's key stays, and with it the body the key is for.
+          if (error instanceof AppError && error.status < 500 && !(repeatWrite && pageKey !== undefined)) context.receipts = (context.receipts ?? []).filter((item) => item.id !== id);
           throw error;
         }
         if (answer instanceof ApprovalWaiting) return reply({ state: null, value: answer.value }, 202);
         // A sign-in or a sign-out rotated the context and its salt: the receipt is keyed under the new one.
         const binding = await bindingDigest(event, context);
-        const settled: Pick<Receipt, 'expiresAt' | 'outcome' | 'value' | 'binding'> = {
+        const settled: Pick<Receipt, 'expiresAt' | 'outcome' | 'value' | 'key' | 'binding'> = {
           expiresAt: Date.now() + receiptLifetime,
           ...(value.oneTime ? { outcome: 'once' } : { outcome: 'done', ...(answer === undefined ? {} : { value: answer }) }),
+          ...(pageKey === undefined ? {} : { key: pageKey }),
           ...(binding ? { binding } : {}),
         };
         // A resume settles the write it finished too: sent again under its own request id, that write is answered from

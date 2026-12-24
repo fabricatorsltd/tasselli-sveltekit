@@ -637,6 +637,19 @@ test('a step-up write whose tag the route does not declare is never sent, and it
   assert.deepEqual(opened.calls(), [elevatePath]);
 });
 
+test('a step-up write whose key must travel sends nothing to a route that is not idempotent', async () => {
+  const { steps, run, requests } = setup({ 'PUT /settings': [ok()] });
+  await run(async (context, event) => {
+    signedIn(context, 'proof-1');
+    const write = (extra: { requireIdempotent?: boolean }) => steps.stepUpWrite(event, context, '/settings', { a: 1 }, { method: 'PUT', fresh: true, idempotencyKey: 'k'.repeat(24), ...extra });
+    const refused = await rejected(write({ requireIdempotent: true }));
+    assert.deepEqual([refused.code, refused.status, requests.length, context.stepUp?.used], ['Bff.InvalidConfiguration', 503, 0, false]);
+    await write({});
+    assert.isNull(requests[0]!.headers.get('idempotency-key'), 'without it the key is left out, as before');
+    assert.strictEqual(requests[0]!.headers.get('x-tasselli-step-up'), 'proof-1', 'the refused write spent no proof');
+  });
+});
+
 test('a 412 of a step-up write passes with its code and the proof that went out is not sent again; a malformed tag leaves it unspent', async () => {
   const { steps, run, requests } = setup({ 'PUT /document': [new Response(null, { status: 412 }), tasselliErrorResponse('Authentication.StepUpRequired', { status: 401 })] });
   await run(async (context, event) => {
