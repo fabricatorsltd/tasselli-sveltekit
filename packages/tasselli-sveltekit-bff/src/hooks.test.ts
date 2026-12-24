@@ -4,6 +4,7 @@ import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
 import { adoptAccountPresentation, createHandle, createHandleError, securityHeaders, type HandleLocals, type HandleOptions } from './hooks.ts';
 import { pageFiller } from './internal/page-placeholders.ts';
+import { linkPageHeaders } from './links.ts';
 import { requestEvent, type TestRequestEventInit } from './testing.ts';
 import type { Trace } from './trace.ts';
 
@@ -143,6 +144,17 @@ test('the head of a page is read once and its content not at all, whatever place
   }
   assert.include(filled, '<html lang="en" data-timezone="UTC" ><head>');
   assert.strictEqual(read, html.indexOf('<body>') + '<body>'.length);
+});
+
+test('a page names its address to its own origin alone, and a page that asks for no referrer keeps that', async () => {
+  const policy = async (options: Partial<HandleOptions>, own?: string) =>
+    (await run(options, {}, () => new Response('', { headers: own ? { 'Referrer-Policy': own } : {} })).response).headers.get('Referrer-Policy');
+  assert.strictEqual(await policy({}), 'same-origin');
+  assert.strictEqual(await policy({}, linkPageHeaders['referrer-policy']), 'no-referrer');
+  assert.strictEqual(await policy({}, 'unsafe-url'), 'same-origin', 'nothing looser');
+  assert.strictEqual(await policy({ securityHeaders: { 'Referrer-Policy': 'no-referrer' } }), 'no-referrer');
+  assert.strictEqual(await policy({ securityHeaders: { 'Referrer-Policy': 'strict-origin' } }, 'no-referrer'), 'no-referrer');
+  assert.isNull(await policy({ securityHeaders: { 'Referrer-Policy': null } }, 'no-referrer'), 'null removes it');
 });
 
 test('public routes carry no robots restriction and keep their own caching', async () => {

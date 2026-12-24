@@ -11,7 +11,7 @@ import { errorResponse } from './transport.ts';
 /** Headers set on every response the handle produces. */
 export const securityHeaders: Readonly<Record<string, string>> = Object.freeze({
   'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'no-referrer',
+  'Referrer-Policy': 'same-origin',
   'X-Frame-Options': 'DENY',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
 });
@@ -223,8 +223,11 @@ export function createHandle(options: HandleOptions): Handle {
     }
     const headers = response.headers;
     headers.set('X-Trace-Id', traceId);
+    // A page that carries a secret in its address asks for no referrer at all (`linkPageHeaders`), and keeps it.
+    const unreferred = headers.get('Referrer-Policy') === 'no-referrer';
     for (const [name, value] of security) {
       if (value === null) headers.delete(name);
+      else if (unreferred && name.toLowerCase() === 'referrer-policy') continue;
       else headers.set(name, value);
     }
     for (const [name, value] of Object.entries(robotsHeaders(policy))) headers.set(name, value);

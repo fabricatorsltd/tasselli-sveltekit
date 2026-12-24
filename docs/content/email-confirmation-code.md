@@ -162,14 +162,16 @@ With JavaScript the forms go through the presentation client. Without it they po
 run the same operations: the same admission and CSRF check (the token comes back in a hidden field), the same receipts
 (a resubmitted form repeats its request id: after a success it gets that answer back, after a refusal it runs again,
 so a wrong code resubmitted spends another attempt) and the same refusals. SvelteKit refuses a
-cross-site form post before the action. The page renders the browser's synchronizer token, so `load` sets
+cross-site form post before the action, and a post from a page sent with `Referrer-Policy: no-referrer`, whose `Origin` is
+`null`: keep the handle's `same-origin` on this page. The page renders the browser's synchronizer token, so `load` sets
 `Cache-Control: private, no-store` itself, which the Kit's handle keeps even on a route declared public; the page's own
 loads must not set `cache-control` again (SvelteKit refuses a header set twice). Keep the route private in
 `defineRoutes` all the same (the default). The screen, its props and its catalog keys are in
 [the ceremony screens](ceremonies-ui.md#emailconfirmationcode).
 
 In Link mode the confirmation page is the [`EmailConfirmation`](ceremonies-ui.md#emailconfirmation) component with
-`operation="/email-confirmation/link"`, on a signed-in page; a reader who is not signed in gets 401.
+`operation="/email-confirmation/link"`, on a signed-in page; a reader who is not signed in gets 401. Give the page the
+[link headers](email-confirmation.md): `setHeaders(linkPageHeaders)` in its load.
 
 ## What each answer means
 

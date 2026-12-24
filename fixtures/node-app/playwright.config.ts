@@ -41,12 +41,12 @@ export default defineConfig({
   projects: [
     {
       name: 'http',
-      testIgnore: /(?:sign-in|realtime)\.spec\.ts/,
+      testIgnore: /(?:sign-in|forms|realtime)\.spec\.ts/,
       use: { baseURL: 'http://app.example', launchOptions: { args: [`--host-resolver-rules=MAP app.example 127.0.0.1:${port}`] } },
     },
     {
       name: 'https',
-      testMatch: /(?:sign-in|realtime)\.spec\.ts/,
+      testMatch: /(?:sign-in|forms|realtime)\.spec\.ts/,
       use: { baseURL: 'https://app.example', ignoreHTTPSErrors: true, launchOptions: { args: [`--host-resolver-rules=MAP app.example 127.0.0.1:${frontPort}, MAP evil.example 127.0.0.1:${frontPort}`] } },
     },
   ],
