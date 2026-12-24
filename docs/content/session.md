@@ -166,8 +166,8 @@ other call keeps the lock until it ends, so its writes stay in order. Each call 
 long queue of slow calls does not end this way. To keep the lock free, give every call of your own inside `withContext` a
 time limit, and never call a write route of your own app from there: it would wait for the lock its caller holds.
 
-Within one request the context layer reads a browser's record once: the parallel loads of a render start from the
-same read, and a load after a write of the request starts from the record it stored. A merge under the lock always
+Within one request the context layer reads a browser's record once in 5 seconds: the parallel loads of a render start
+from the same read, and a load after a write of the request starts from the record it stored. A merge under the lock always
 reads the store again, so a write of another request or process is never missed. A request without a context cookie
 reads nothing: its new id has no record until the request stores one.
 
@@ -421,7 +421,9 @@ cookie.
 
 One request reads the state once per backend credentials: the reads of a hook and of the loads of one render (calls
 with the same `event.cookies`) share one answer, and a read that starts while another is in flight waits for it. Each
-caller gets its own copy and runs every check on it. Only a 200 answer that set no cookie is shared. Once the request
+caller gets its own copy and runs every check on it. Only a 200 answer that set no cookie is shared, for 5 seconds, so a
+request that stays open (a stream of your own) can check again and again whether the person is still signed in: open the
+context for each check (`withContext`, then `currentAuth`) and end the stream when it throws. Once the request
 sends a backend write through the session functions (any method but GET), every later read asks the backend again,
 since a write, even one whose answer was lost, may change the state. A refresh or a sign-in that succeeds is not such
 a write: its grant replaces the credentials, so the reads after it share one answer for the new ones (a page that

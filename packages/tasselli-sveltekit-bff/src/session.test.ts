@@ -2077,6 +2077,89 @@ test('one request reads the authentication state once: the hook, its parallel lo
   assert.deepEqual(calls(), ['GET /auth/identity/state', 'POST /orders', 'GET /auth/identity/state', 'GET /auth/identity/state']);
 });
 
+test('a request that stays open sees a sign-out of another request within seconds, and asks nothing before', async () => {
+  const inner = memoryContextStore();
+  let storeReads = 0;
+  const store: ContextStore = { ...inner, read: (name) => (storeReads++, inner.read(name)) };
+  let revoked = false;
+  const state = () => (revoked ? tasselliSessionErrorResponse('Authentication.InvalidSession') : stateAnswer());
+  const harness = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'GET /auth/identity/state': [state, state, state, state, state, state],
+    'POST /auth/session/browser/logout': [() => ((revoked = true), tasselliSessionResponse(null, { cookies: [tasselliCookieDeletion(`${prefix}access`), tasselliCookieDeletion(`${prefix}refresh`)] }))],
+    'POST /auth/session/browser/refresh': [tasselliSessionErrorResponse('Authentication.InvalidSession'), tasselliSessionErrorResponse('Authentication.InvalidSession')],
+  }, { store });
+  const { session, layer, run, calls } = harness;
+  await run(async (context) => signedInJar(context));
+  await run((context, event) => session.currentAuth(event, context));
+  const id = harness.browserId()!;
+  const stream = requestEvent({ url: 'https://app.example/api/stream', cookies: { '__Host-app-context': id } });
+  const check = () => layer.withContext(stream, (context) => session.currentAuth(stream, context));
+  const held = requestEvent({ url: 'https://app.example/api/other', cookies: { '__Host-app-context': id } });
+  const now = Date.now;
+  let passed = 0;
+  Date.now = () => now() + passed;
+  try {
+    await layer.withContext(held, async (context) => {
+      await session.currentAuth(held, context);
+      storeReads = 0;
+      const before = calls().length;
+      for (let index = 0; index < 20; index++) {
+        assert.strictEqual((await check()).userId, tasselliTestUserId);
+        passed += 200;
+      }
+      assert.deepEqual([storeReads, calls().length - before], [1, 1], 'many checks, one read of each');
+      await run((other, event) => session.signOut(event, other));
+      passed += 1_000;
+      assert.strictEqual((await rejected(check())).status, 401, 'each check opens the context');
+      passed += 5_000;
+      assert.include([401, 503], (await rejected(session.currentAuth(held, context))).status, 'the context stays open');
+    });
+  } finally {
+    Date.now = now;
+  }
+  assert.deepEqual(stream.cookieWrites.filter((write) => write.value), []);
+});
+
+for (const [login, persistent] of [['a remembered login', true], ['a login for the browser session', false]] as const) {
+  test(`a request that stays open renews a lapsed session after its answer went out, when no cookie can be set any more: ${login}`, async () => {
+    // The host gives the three cookies of a login an expiry, or none of them, and a refresh keeps that choice.
+    const cookies = (index: number) => [['access', 300], ['refresh', 86_400], ['client', 86_400]].map(([name, seconds]) =>
+      tasselliCookie(`${prefix}${name}`, name === 'client' ? 'binding-1' : `${String(name)[0]}${index}`, persistent ? { expires: new Date(Date.now() + Number(seconds) * 1000) } : {}));
+    let passed = 0;
+    const state = (request: Request) => (request.headers.get('cookie')?.includes(`${prefix}access=a${passed ? 2 : 1}`) ? stateAnswer() : tasselliSessionErrorResponse('Authentication.InvalidSession'));
+    const harness = setup({
+      'GET /auth/identity/state': [state, state, state, state, state],
+      'POST /auth/session/browser/refresh': [() => tasselliSessionResponse(tasselliSessionGrant(), { cookies: cookies(2) })],
+    });
+    const { session, layer, run, calls } = harness;
+    await run(async (context, event) => {
+      signedInJar(context);
+      context.cookies = {};
+      session.strategy.acceptResponse(event, context, new Headers(cookies(1).map((line) => ['set-cookie', line] as [string, string])), session.strategy.paths.login);
+    });
+    await run((context, event) => session.currentAuth(event, context));
+    const stream = requestEvent({ url: 'https://app.example/api/stream', cookies: { '__Host-app-context': harness.browserId()! } });
+    const check = () => layer.withContext(stream, (context) => session.currentAuth(stream, context));
+    const now = Date.now;
+    Date.now = () => now() + passed;
+    try {
+      assert.strictEqual((await check()).userId, tasselliTestUserId);
+      // As SvelteKit does once the answer is made.
+      stream.cookies.set = () => {
+        throw new Error('cookies after the response');
+      };
+      passed = 301_000;
+      assert.strictEqual((await check()).userId, tasselliTestUserId, 'the stream goes on');
+      const kept = await run(async (context) => ['access', 'refresh'].map((name) => context.cookies[prefix + name]?.value));
+      assert.deepEqual(kept, ['a2', 'r2'], 'the renewed session is stored for the other requests');
+    } finally {
+      Date.now = now;
+    }
+    assert.lengthOf(calls().filter((call) => call.endsWith('/refresh')), 1);
+  });
+}
+
 test('a render that refreshes reads the renewed state once: the loads after the refresh share it', async () => {
   const { session, layer, run, loads, calls } = parallelSetup({
     'GET /auth/identity/state': [tasselliSessionErrorResponse('Authentication.InvalidSession'), stateAnswer(), stateAnswer()],

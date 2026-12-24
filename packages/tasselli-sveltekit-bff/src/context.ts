@@ -5,6 +5,7 @@ import { contextLocks, type SessionView } from './internal/context-lock.ts';
 import { flowAccess } from './internal/flow-context.ts';
 import { recordLifetimes } from './internal/record-lifetime.ts';
 import { digestStores, recordName } from './internal/record-name.ts';
+import { shareable, type SharedRead } from './internal/shared-read.ts';
 import type { BffConfig } from './internal/settings.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 
@@ -482,9 +483,10 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   const minted = new WeakMap<RequestEvent['cookies'], string>();
 
   // The records this layer read or stored during one request (per `event.cookies` object), by id: the parallel loads
-  // of one render read the store once. A shared open (a GET or HEAD read) starts from it; a locked open reads the store
-  // again unless the id was minted by this request, which no other request can know; a merge always reads the store.
-  const seen = new WeakMap<RequestEvent['cookies'], Map<string, Promise<StoredContext | null>>>();
+  // of one render read the store once. A shared open (a GET or HEAD read) starts from it for a few seconds; a locked open
+  // reads the store again unless the id was minted by this request, which no other request knows yet; a merge always reads
+  // the store.
+  const seen = new WeakMap<RequestEvent['cookies'], Map<string, SharedRead<StoredContext | null>>>();
   const recordsOf = (event: RequestEvent) => {
     let records = seen.get(event.cookies);
     if (!records) seen.set(event.cookies, (records = new Map()));
@@ -500,7 +502,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     if (!token) known.set(`${id} ${key}`, (token = csrfTokenFor(key, id)));
     return token;
   };
-  const remember = (event: RequestEvent, id: string, stored: StoredContext | null) => void recordsOf(event).set(id, Promise.resolve(stored));
+  const remember = (event: RequestEvent, id: string, stored: StoredContext | null) => void recordsOf(event).set(id, { answer: Promise.resolve(stored), at: Date.now() });
 
   const browserId = (event: RequestEvent): { id: string; known: boolean } => {
     const current = event.cookies.get(storeSettings(event).contextCookie);
@@ -549,17 +551,18 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     return stored;
   }
 
-  // The record this request last read or stored under `id`, or one read now, shared by the calls that ask meanwhile.
+  // The record this request last read or stored under `id` a few seconds ago at most, or one read now, shared by the calls
+  // that ask meanwhile.
   function cachedRead(event: RequestEvent, id: string): Promise<StoredContext | null> {
     const records = recordsOf(event);
     const known = records.get(id);
-    if (known) return known;
-    const reading = read(event, id);
+    if (known && shareable(known)) return known.answer;
+    const reading = { answer: read(event, id) };
     records.set(id, reading);
-    reading.catch(() => {
+    reading.answer.catch(() => {
       if (records.get(id) === reading) records.delete(id);
     });
-    return reading;
+    return reading.answer;
   }
 
   async function load(event: RequestEvent, id: string, stored?: StoredContext | null): Promise<{ context: KitContext<Product>; version: number | null; discarded: boolean; stored: boolean }> {
