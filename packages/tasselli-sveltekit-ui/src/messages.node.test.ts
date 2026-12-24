@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { kitMessagesIt } from './messages-it.js';
 import { createTranslate, formatMessage } from './messages.js';
 
 describe('translations', () => {
@@ -24,5 +25,12 @@ describe('translations', () => {
     expect(t('kit.dialog.close')).toBe('Close');
     current = { 'kit.dialog.close': 'Fermer' };
     expect(t('kit.dialog.close')).toBe('Fermer');
+  });
+});
+
+describe('the sign-out of another session', () => {
+  it('says a trusted device may ask only for the password', () => {
+    expect(createTranslate()('kit.security.session_revoke_text')).toContain('trusted device');
+    expect(createTranslate(() => kitMessagesIt)('kit.security.session_revoke_text')).toContain('dispositivo attendibile');
   });
 });
