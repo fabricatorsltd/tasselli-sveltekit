@@ -6,6 +6,7 @@ import { AppError } from './internal/app-error.ts';
 import { bffInternals } from './internal/bff-internals.ts';
 import { clientAddressReader } from './internal/client-address.ts';
 import { flowAccess } from './internal/flow-context.ts';
+import { headersFrom } from './internal/header-values.ts';
 import { identityListeners } from './internal/identity-listeners.ts';
 import { createRealtimeLimiter, discard, relayWorkersSockets, type WorkersSocket } from './internal/realtime-relay.ts';
 import { realtimeSinkKey, realtimeSinkVersion } from './internal/realtime-sink.ts';
@@ -322,7 +323,7 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
         // lost while the backend already spent the refresh token. The prepare request refreshes first; a lapsed
         // credential here asks the client to run it (the helper's reconnect does).
         if (facts.accessExpiresAt === null || facts.accessExpiresAt <= Date.now()) throw new AppError('Bff.RefreshRequired', 401);
-        const cookie = new Headers(strategy.requestHeaders(view, context, hubPath)).get('cookie');
+        const cookie = headersFrom(strategy.requestHeaders(view, context, hubPath)).get('cookie');
         if (!cookie) throw new AppError('Bff.SignInRequired', 401);
         return { cookie, accessExpiresAt: facts.accessExpiresAt };
       }, { cookieless: true });

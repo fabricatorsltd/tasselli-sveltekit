@@ -41,8 +41,8 @@ Names below follow the prefix, `APP_` by default (`envPrefix` must be upper case
 | `PUBLIC_ORIGIN` | `publicOrigin` | yes | HTTPS origin, no path, no credentials |
 | `BACKEND_ORIGIN` | `backend.origin` | without `BACKEND_BINDING` | HTTPS origin, different from the public origin; with `BACKEND_BINDING`, HTTP or HTTPS |
 | `BACKEND_BINDING` | `backend.binding` | without `BACKEND_ORIGIN` | the name of the platform binding that reaches the backend: a letter or `_`, then up to 63 letters, digits or `_` |
-| `BFF_SECRET` | `bffSecret` | yes | 32 to 4096 characters, surrounding spaces not counted |
-| `TRACE_SECRET` | `traceSecret` | no | same length rule, different from the BFF secret |
+| `BFF_SECRET` | `bffSecret` | yes | 32 to 4096 characters, surrounding spaces not counted, that a request header can carry: no line break or null character inside (one at the end is fine); plain ASCII is safest |
+| `TRACE_SECRET` | `traceSecret` | no | same rules, different from the BFF secret |
 | `SUPPORTED_LOCALES` | `presentation.locales` | yes | comma-separated, at most 100, no duplicates |
 | `DEFAULT_LOCALE` | `presentation.baseLocale` | yes | one of the locales |
 | `SUPPORTED_TIMEZONES` | `presentation.timeZones` | no | comma-separated IANA zones, at most 500; absent allows every zone |

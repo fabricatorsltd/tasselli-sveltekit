@@ -5,6 +5,7 @@ import { AppError } from './app-error.ts';
 import { bffInternals } from './bff-internals.ts';
 import { clientAddressReader } from './client-address.ts';
 import { flowAccess } from './flow-context.ts';
+import { headersFrom } from './header-values.ts';
 import { hubClient, workersHubSocket, type HubConnector, type HubOutcome, type HubSocket, type WorkersHubSocketSource } from './hub-protocol.ts';
 import { identityListeners } from './identity-listeners.ts';
 import { createRealtimeLimiter } from './realtime-relay.ts';
@@ -466,7 +467,7 @@ export function hubStream<Product, State>(bff: Bff<Product, State>, options: Hub
         if (facts.refreshable && (facts.accessExpiresAt === null || facts.accessExpiresAt - Date.now() < defaults.minAccessMs)) await session.renew!(event, context);
         const accessExpiresAt = strategy.inspect(event, context).accessExpiresAt;
         if (accessExpiresAt === null || accessExpiresAt <= Date.now()) throw new AppError('Bff.SessionExpired', 401);
-        const cookie = new Headers(strategy.requestHeaders(event, context, hub)).get('cookie');
+        const cookie = headersFrom(strategy.requestHeaders(event, context, hub)).get('cookie');
         if (!cookie) throw new AppError('Bff.SignInRequired', 401);
         return { watchArguments, cookie, accessExpiresAt };
       });
