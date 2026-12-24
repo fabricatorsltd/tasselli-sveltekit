@@ -163,6 +163,26 @@ of others too:
 createHandle({ config, routes, securityHeaders: { 'Strict-Transport-Security': 'max-age=86400' } });
 ```
 
+### Calls to other hosts with `event.fetch`
+
+SvelteKit's `event.fetch` sends the visitor's cookies to the app's own host and to every host under it: an app on
+`example.com` that calls `files.example.com` from a load sends it the context cookie too, which is a session. The `__Host-`
+prefix of the cookie binds browsers, not a server. The Kit's own calls to the backend never go through `event.fetch`. For
+a host that must not get the cookies, call the global `fetch`, or keep them at home for the whole app:
+
+```ts
+// src/hooks.server.ts
+import type { HandleFetch } from '@sveltejs/kit/hooks';
+
+// The visitor's cookies go to the app itself only.
+export const handleFetch: HandleFetch = ({ event, request, fetch }) =>
+  new URL(request.url).origin === event.url.origin ? fetch(request) : globalThis.fetch(request);
+```
+
+Headers the caller sets itself are sent as they are. Deleting the `cookie` header of `request` does nothing: SvelteKit adds the cookies
+after `handleFetch`, in the `fetch` it hands over. An API of the product on a subdomain that reads the visitor's cookies needs an exception for
+its origin.
+
 ## The error hook
 
 `createHandleError({ extend })` gives every error the request's trace id as `traceId`; the other fields of an
