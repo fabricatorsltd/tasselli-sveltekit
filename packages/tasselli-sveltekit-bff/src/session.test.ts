@@ -886,6 +886,52 @@ test('a refresh the access policy cannot judge (503) keeps the credentials and t
   assert.deepEqual(calls(), ['POST /orders', 'POST /auth/session/browser/refresh']);
 });
 
+// Tasselli 0.39's `EvaluateEveryRequest`: any signed-in request can be refused without the session being over. The session
+// scheme writes the flat body, a route with Tasselli's denials the envelope.
+const requestRefusals = [
+  ['Authentication.AccessDenied', 403],
+  ['Authentication.AccessPolicyUnavailable', 503],
+].flatMap(([code, status]) => [tasselliSessionErrorResponse, tasselliErrorResponse].map((body) => ({ code: code as string, status: status as number, answer: () => body(code as string, { status: status as number }) })));
+
+test('a request the access policy refuses passes with its code, refreshes nothing and leaves the session working', async () => {
+  for (const { code, status, answer } of requestRefusals) {
+    const { session, run, calls, unauthorized } = setup({
+      'POST /orders': [answer(), tasselliSuccessResponse({ id: 1 })],
+      'GET /orders': [answer(), tasselliSuccessResponse([])],
+    });
+    await run(async (context, event) => {
+      signedInJar(context);
+      const held = structuredClone(context.cookies);
+      const write = await rejected(session.authenticatedUpstream(event, context, '/orders', { method: 'POST', body: {} }));
+      assert.deepEqual([write.code, write.status, write.source], [code, status, 'backend']);
+      const read = await rejected(session.call(event, context, '/orders'));
+      assert.deepEqual([read.code, read.status, read.source], [code, status, 'backend']);
+      assert.deepEqual(context.cookies, held, code);
+      assert.strictEqual((await session.authenticatedUpstream(event, context, '/orders', { method: 'POST', body: {} })).status, 200);
+      assert.strictEqual((await session.call(event, context, '/orders')).status, 200);
+    });
+    assert.deepEqual(unauthorized, [], code);
+    assert.deepEqual(calls(), ['POST /orders', 'GET /orders', 'POST /orders', 'GET /orders'], code);
+  }
+});
+
+test('a state read the access policy refuses is unavailable with its code, and the next one finds the same session', async () => {
+  for (const { code, status, answer } of requestRefusals) {
+    const { session, run, calls, unauthorized } = setup({ 'GET /auth/identity/state': [answer(), stateAnswer()] });
+    await run(async (context, event) => {
+      signedInJar(context);
+      context.subject = tasselliTestUserId;
+      context.product = { mine: [], theme: 'dark' };
+      const held = structuredClone(context.cookies);
+      assert.deepEqual(await session.readState(event, context), { status: 'unavailable', error: { code, status } });
+      assert.deepEqual([context.cookies, context.subject, context.product.theme], [held, tasselliTestUserId, 'dark'], code);
+      assert.strictEqual((await session.readState(later(event), context)).status, 'authenticated');
+    });
+    assert.deepEqual(unauthorized, [], code);
+    assert.deepEqual(calls(), ['GET /auth/identity/state', 'GET /auth/identity/state'], code);
+  }
+});
+
 test('signOut logs out upstream, forgets the session and keeps only person-scoped product state', async () => {
   const { session, layer, run, calls, requests } = setup({
     'POST /auth/session/browser/logout': [tasselliSessionResponse(null, { cookies: [tasselliCookieDeletion(`${prefix}access`), tasselliCookieDeletion(`${prefix}refresh`), tasselliCookieDeletion(`${prefix}client`)] })],
