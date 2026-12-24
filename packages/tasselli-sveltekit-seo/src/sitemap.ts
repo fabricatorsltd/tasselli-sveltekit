@@ -21,7 +21,8 @@ export interface SitemapOptions<E extends UrlEvent = UrlEvent> {
   /** The configured public origin, or a function of the request that reads it from the configuration. */
   origin: string | ((event: E) => string);
   /**
-   * Dynamic entries. The list must not change between the requests that serve one sitemap (the index and its parts),
+   * Dynamic entries. The handler keeps the sitemap for a minute per address, so the list must depend on nothing else of
+   * the request (no cookie, no header). It must not change between the requests that serve one sitemap (the index and its parts),
    * because parts are cut by counting.
    */
   entries?: (event: E) => AsyncIterable<SitemapEntry> | Iterable<SitemapEntry>;
@@ -100,8 +101,26 @@ function staticPaths(routes: RouteTable): string[] {
 
 interface Built {
   total: number;
-  /** The text of the requested part, when it exists. */
-  part: string | undefined;
+  /** The text of the parts kept, by number: the requested one and as many others as fit `keptCharacters`. */
+  parts: Map<number, string>;
+}
+
+// The handler keeps what it computed, so that requests cannot make it read every entry again at will: for this long,
+// for this many addresses, this much text each.
+const keptMs = 60_000;
+const keptAddresses = 4;
+const keptCharacters = 8 * 1024 * 1024;
+// A calculation that has not ended after this long no longer holds the others back.
+const waitMs = 30_000;
+
+async function settles(work: Promise<unknown>): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), waitMs)));
+  try {
+    return await Promise.race([work.then(() => true), late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function limitsOf(options: SitemapOptions<never>) {
@@ -119,16 +138,19 @@ async function build<E extends UrlEvent>(options: SitemapOptions<E>, event: E, o
   let count = 0;
   let size = 0;
   let chunks: string[] = [];
+  const parts = new Map<number, string>();
+  let kept = 0;
   const close = () => {
-    if (index === wanted) return chunks.join('');
-    return undefined;
+    const text = `${header}${chunks.join('')}${footer}`;
+    if (index !== wanted && kept + text.length > keptCharacters) return;
+    kept += text.length;
+    parts.set(index, text);
   };
-  let part: string | undefined;
   const add = (block: string) => {
     const length = bytesOf(block);
     if (overhead + length > maxBytes) throw new TypeError('A single sitemap entry is larger than maxBytes.');
     if (index === 0 || count >= maxUrls || size + length > maxBytes) {
-      if (index > 0) part ??= close();
+      if (index > 0) close();
       index++;
       count = 0;
       size = overhead;
@@ -136,7 +158,7 @@ async function build<E extends UrlEvent>(options: SitemapOptions<E>, event: E, o
     }
     count++;
     size += length;
-    if (index === wanted) chunks.push(block);
+    chunks.push(block);
   };
   // The first entry for a page wins: a static route, then the first dynamic entry with the same route and path.
   const seen = new Set<string>();
@@ -152,8 +174,8 @@ async function build<E extends UrlEvent>(options: SitemapOptions<E>, event: E, o
   };
   for (const path of staticPaths(options.routes)) emit({ path });
   if (options.entries) for await (const entry of options.entries(event)) emit(entry);
-  if (index > 0) part ??= close();
-  return { total: index, part: part === undefined ? undefined : `${header}${part}${footer}` };
+  if (index > 0) close();
+  return { total: index, parts };
 }
 
 const xmlHeaders = { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'public, max-age=3600, stale-while-revalidate=86400' };
@@ -161,18 +183,50 @@ const xmlHeaders = { 'content-type': 'application/xml; charset=utf-8', 'cache-co
 /**
  * A SvelteKit GET handler for `src/routes/sitemap.xml/+server.ts`. Serves one `urlset` while the entries fit the
  * limits. Above 50,000 URLs or 50 MB uncompressed it serves a `sitemapindex` at the same URL and the parts at
- * `?part=1`, `?part=2` and so on; a part out of range answers 404. Entries are re-read per request, so cache the
- * response at the edge. Add the path to `defineRoutes({ assets })` so it carries no `X-Robots-Tag`.
+ * `?part=1`, `?part=2` and so on; a part out of range answers 404. The handler keeps the result for a minute per
+ * address and computes one at a time, so entries changed now show within a minute; other query parameters change
+ * nothing. Add the path to `defineRoutes({ assets })` so it carries no `X-Robots-Tag`.
  */
 export function sitemapHandler<E extends UrlEvent = UrlEvent>(options: SitemapOptions<E>): (event: E) => Promise<Response> {
   if (!options.routes.public.length && !options.entries) throw new TypeError('A sitemap needs public routes or entries.');
   limitsOf(options);
+  const held = new Map<string, Built & { until: number }>();
+  let running: Promise<unknown> | undefined;
+
+  // The sitemap of an address, from what is held or computed now; a failure is not held.
+  async function sitemapOf(event: E, origin: string, wanted: number): Promise<Built> {
+    const key = `${event.url.origin}\n${origin}\n${event.url.pathname}`;
+    for (;;) {
+      const found = held.get(key);
+      if (found && found.until > Date.now() && (wanted > found.total || found.parts.has(wanted))) return found;
+      const other = running;
+      if (!other) break;
+      if (!(await settles(other)) && running === other) running = undefined;
+    }
+    const work = build(options, event, origin, wanted);
+    const done = work.then(
+      () => {},
+      () => {},
+    );
+    running = done;
+    try {
+      const built = await work;
+      held.delete(key);
+      held.set(key, { ...built, until: Date.now() + keptMs });
+      if (held.size > keptAddresses) held.delete(held.keys().next().value!);
+      return built;
+    } finally {
+      if (running === done) running = undefined;
+    }
+  }
+
   return async (event) => {
     const origin = assertOrigin(typeof options.origin === 'function' ? options.origin(event) : options.origin);
     const raw = event.url.searchParams.get('part');
     const requested = raw === null ? null : /^[1-9][0-9]{0,6}$/.test(raw) ? Number(raw) : 0;
     if (requested === 0) return new Response(null, { status: 404 });
-    const { total, part } = await build(options, event, origin, requested ?? 1);
+    const { total, parts: texts } = await sitemapOf(event, origin, requested ?? 1);
+    const part = texts.get(requested ?? 1);
     if (requested === null && total > 1) {
       const base = new URL(event.url.pathname, origin).href;
       const parts = Array.from({ length: total }, (_value, index) => `<sitemap><loc>${escapeXml(`${base}?part=${index + 1}`)}</loc></sitemap>\n`);

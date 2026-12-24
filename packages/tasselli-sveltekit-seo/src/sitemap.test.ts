@@ -136,3 +136,36 @@ test('an entry a more specific private route serves is dropped with the reserved
   const without = await (await sitemapHandler({ routes, origin, entries })(event())).text();
   assert.include(locs(without), 'https://app.example/en/blog/new', 'without the list the pattern alone decides');
 });
+
+test('many requests read the entries once, whatever the other parameters and the part asked', async () => {
+  let reads = 0;
+  async function* entries(): AsyncGenerator<SitemapEntry> {
+    reads++;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    yield { path: '/blog/first' };
+  }
+  const handler = sitemapHandler({ routes, origin, entries });
+  const paths = ['/sitemap.xml', '/sitemap.xml?x=1', '/sitemap.xml?x=2', '/sitemap.xml?part=1', '/sitemap.xml?part=9999999'];
+  const answers = await Promise.all(paths.map((path) => handler(event(path))));
+  assert.deepEqual(answers.map((answer) => answer.status), [200, 200, 200, 200, 404]);
+  assert.strictEqual((await handler(event('/sitemap.xml?part=2'))).status, 404);
+  assert.strictEqual(reads, 1);
+});
+
+test('a failed read is not kept, and does not fail the request that waited for it', async () => {
+  let reads = 0;
+  async function* entries(): AsyncGenerator<SitemapEntry> {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    if (++reads === 1) throw new Error('database down');
+    yield { path: '/blog/first' };
+  }
+  const handler = sitemapHandler({ routes, origin, entries });
+  const first = handler(event());
+  const second = handler(event());
+  await first.then(
+    () => assert.fail('the first read fails'),
+    (error) => assert.strictEqual((error as Error).message, 'database down'),
+  );
+  assert.strictEqual((await second).status, 200);
+  assert.strictEqual(reads, 2);
+});
