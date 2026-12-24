@@ -1,16 +1,17 @@
 // The realtime relay on the real adapter-node build: node server.js (startNodeServer) hands each upgrade to
 // adapter-node's handler, the realtime handle runs the gate, and the wrapper relays bytes to a stand-in hub over TLS.
-// Raw sockets on both sides, so every byte of the handshakes is visible.
+// Raw sockets on both sides, so every byte of the handshakes is visible. The last run serves the same app over HTTPS.
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { request as httpRequest } from 'node:http';
-import { createServer } from 'node:https';
+import { Agent, createServer, request as httpsRequest } from 'node:https';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { connect as tlsConnect } from 'node:tls';
 import assert from 'node:assert/strict';
 
 const directory = mkdtempSync(join(tmpdir(), 'fixture-node-realtime-'));
@@ -74,9 +75,13 @@ function start(entry, env) {
   return { child, ready, exit, output: () => output };
 }
 
+// An https base is the server's own listener, with the certificate made above. Its connections stay open between requests.
+const agent = new Agent({ keepAlive: true, ca: readFileSync(certFile), servername: '' });
+
 function http(base, path, headers = {}, method = 'GET', body = undefined) {
   return new Promise((resolve, reject) => {
-    const request = httpRequest(new URL(path, base), { method, headers: { host: 'app.example', ...headers } }, (response) => {
+    const [send, options] = base.startsWith('https:') ? [httpsRequest, { agent }] : [httpRequest, {}];
+    const request = send(new URL(path, base), { ...options, method, headers: { host: 'app.example', ...headers } }, (response) => {
       let text = '';
       response.setEncoding('utf8');
       response.on('data', (chunk) => (text += chunk));
@@ -89,7 +94,7 @@ function http(base, path, headers = {}, method = 'GET', body = undefined) {
 
 function upgrade(base, path, headers = {}, firstBytes = '') {
   const url = new URL(base);
-  const socket = connect(Number(url.port), url.hostname);
+  const socket = url.protocol === 'https:' ? tlsConnect({ port: Number(url.port), host: url.hostname, ca: readFileSync(certFile) }) : connect(Number(url.port), url.hostname);
   let received = '';
   socket.on('data', (chunk) => (received += chunk));
   socket.on('error', () => undefined);
@@ -251,8 +256,37 @@ try {
   } finally {
     traced.child.kill('SIGKILL');
   }
+
+  // The HTTPS listener, without ORIGIN or a proxy header: the request origin is https, so the Kit's and SvelteKit's origin
+  // checks pass, and adapter-node's limits and shutdown apply. The two timeouts are longer than the wait for the exit.
+  const direct = start('server.js', { ...valid, ORIGIN: undefined, FIXTURE_HTTPS_CERT: certFile, FIXTURE_HTTPS_KEY: keyFile, BODY_SIZE_LIMIT: '1K', KEEP_ALIVE_TIMEOUT: '60', SHUTDOWN_TIMEOUT: '60' });
+  try {
+    const directBase = (await direct.ready).replace('http:', 'https:');
+    const { cookie, csrf } = await signIn(directBase);
+    const state = await http(directBase, '/api/state');
+    assert.match(state.headers['set-cookie'].find((line) => line.startsWith('__Host-app-context=')), /; Secure/i);
+    const form = (origin, body) => http(directBase, '/settings/email?/request', { cookie, origin, accept: 'text/html', 'content-type': 'application/x-www-form-urlencoded' }, 'POST', body);
+    assert.notEqual((await form('https://app.example', 'a=1')).status, 403);
+    assert.equal((await form('http://app.example', 'a=1')).status, 403, 'the same host over http is another origin');
+    await http(directBase, '/api/realtime/prepare', { cookie, origin: 'https://app.example', 'content-type': 'application/json', 'x-app-csrf': csrf }, 'POST', JSON.stringify({ pad: 'x'.repeat(2_000) }));
+    assert.ok(await until(() => /exceeds limit of 1024 bytes/.test(direct.output())), direct.output());
+    const relayed = upgrade(directBase, '/realtime/notices', { Cookie: cookie }, 'PING');
+    assert.ok(await until(() => relayed.received().includes('echo:PING')), relayed.received() + direct.output());
+    assert.equal(seen.at(-1)['x-bff-client-ip'], '127.0.0.1');
+    // Open at the signal: the relay, the idle connections of the requests above and one that never starts its handshake.
+    const silent = connect(Number(new URL(directBase).port), '127.0.0.1');
+    silent.on('error', () => undefined);
+    await once(silent, 'connect');
+    direct.child.kill('SIGTERM');
+    await relayed.closed;
+    assert.equal(await Promise.race([direct.exit, sleep(20_000).then(() => 'still running')]), 0, direct.output());
+    assert.match(direct.output(), /Realtime closed hub=notices cause=shutdown/);
+  } finally {
+    direct.child.kill('SIGKILL');
+  }
   console.log('realtime smoke: passed');
 } finally {
+  agent.destroy();
   hub.close();
   rmSync(directory, { recursive: true, force: true });
 }

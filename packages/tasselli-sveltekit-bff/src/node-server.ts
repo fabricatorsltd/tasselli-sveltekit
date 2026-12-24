@@ -1,10 +1,12 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { request as httpRequest, IncomingMessage, ServerResponse, type Agent as HttpAgent, type IncomingHttpHeaders, type Server } from 'node:http';
 import { request as httpsRequest, type Agent as HttpsAgent } from 'node:https';
 import type { Socket } from 'node:net';
 import { resolve as resolvePath } from 'node:path';
 import process from 'node:process';
 import { Duplex } from 'node:stream';
+import { createSecureContext, createServer as createTlsServer, DEFAULT_MIN_VERSION, type SecureContextOptions, type TLSSocket } from 'node:tls';
 import { pathToFileURL } from 'node:url';
 import { realtimeSinkKey, realtimeSinkVersion } from './internal/realtime-sink.ts';
 import type { BffConfig, BffSettings } from './internal/settings.ts';
@@ -26,7 +28,8 @@ import type { RealtimeAdmission, RealtimeConnectResult, RealtimeEndCause, Realti
 // handler with a sink on the request, so the realtime handle runs the gate on the real SvelteKit request; once the
 // gate admits it, this module opens the upstream socket and relays bytes. No WebSocket library: a byte relay. With
 // `unsubscribe`, requests under the one-click unsubscribe prefix are answered before adapter-node's handler, since
-// SvelteKit refuses a cross-site form POST without Origin, and forwarded to the backend.
+// SvelteKit refuses a cross-site form POST without Origin, and forwarded to the backend. With `https`, each connection
+// adapter-node's server accepts goes through a TLS handshake before that server reads it.
 
 /** The GUID of RFC 6455 section 1.3, appended to the key for `Sec-WebSocket-Accept`. */
 export const websocketGuid = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -283,9 +286,19 @@ export interface NodeUnsubscribeOptions {
   headers?: { bffSecret?: string; clientIp?: string };
 }
 
+/**
+ * The certificate of the HTTPS listener, in PEM: the values, or the files that hold them. `cert` is the server's
+ * certificate followed by its intermediates. Files are read at the start and again on SIGHUP.
+ */
+export type NodeHttpsOptions =
+  | { cert: string | Buffer; key: string | Buffer; certFile?: undefined; keyFile?: undefined }
+  | { certFile: string | URL; keyFile: string | URL; cert?: undefined; key?: undefined };
+
 export interface NodeServerOptions {
   /** The adapter-node output directory (with `index.js` and `handler.js`): a path, or a file URL such as `new URL('./build/', import.meta.url)`. */
   build: string | URL;
+  /** Serves HTTPS only (TLS 1.2 or later) on adapter-node's own address. Default: plain HTTP, for a proxy that ends TLS. */
+  https?: NodeHttpsOptions;
   /** Forwards one-click unsubscribe requests to the backend before SvelteKit sees them. */
   unsubscribe?: NodeUnsubscribeOptions;
   /** `false` when the build serves no realtime hub: no upgrade listener and no start-up probe. */
@@ -314,9 +327,11 @@ const probePath = '/__tasselli_realtime_probe';
 // The longest an upgrade may wait for the gate and the upstream handshake before its socket is dropped.
 const handOffLimitMs = 30_000;
 const maxTimer = 2 ** 31 - 1;
+// How long a TLS handshake may take; Node's own limit is 120 seconds.
+const tlsHandshakeLimitMs = 10_000;
 
-function fatal(reason: string): never {
-  console.error(`[realtime] ${reason}`);
+function fatal(reason: string, area = 'realtime'): never {
+  console.error(`[${area}] ${reason}`);
   process.exit(1);
 }
 
@@ -381,8 +396,9 @@ interface Relay {
 /**
  * Starts the product's adapter-node build with the realtime upgrade listener: `node server.js` instead of
  * `node build/index.js`. Exits the process with code 1, after logging why, when no realtime handle answers the start-up
- * probe, when the handle speaks another sink version, when the BFF declares `customSend` without `realtime.tls`, or
- * when `IDLE_TIMEOUT` is set with socket activation (adapter-node's idle shutdown does not see relayed connections).
+ * probe, when the handle speaks another sink version, when the BFF declares `customSend` without `realtime.tls`,
+ * when `IDLE_TIMEOUT` is set with socket activation (adapter-node's idle shutdown does not see relayed connections), or
+ * when the certificate or the key of `https` cannot be read or used.
  */
 export function startNodeServer(options: NodeServerOptions & { realtime: false }): Promise<NodeServer<undefined>>;
 export function startNodeServer(options: NodeServerOptions): Promise<NodeServer>;
@@ -396,6 +412,7 @@ export async function startNodeServer(options: NodeServerOptions): Promise<NodeS
   const spreadMs = realtimeOptions.shutdownSpreadMs ?? 5_000;
   const unsubscribe = options.unsubscribe === undefined ? undefined : unsubscribeOptions(options.unsubscribe);
   if (!Number.isSafeInteger(spreadMs) || spreadMs < 0) throw new TypeError('realtime.shutdownSpreadMs must be a whole number of milliseconds.');
+  const secure = options.https === undefined ? undefined : httpsFront(options.https);
   let directory = typeof options.build !== 'string' ? options.build.href : options.build.startsWith('file:') ? options.build : pathToFileURL(resolvePath(options.build)).href;
   if (!directory.endsWith('/')) directory += '/';
 
@@ -406,6 +423,7 @@ export async function startNodeServer(options: NodeServerOptions): Promise<NodeS
   const { server } = (await import(new URL('index.js', directory).href)) as { server?: Server };
   if (!server || typeof server.on !== 'function') fatal(`${directory}index.js exports no server: is this an adapter-node 6 build?`);
   // Before anything else can await: index.js listens as soon as it is imported, and no request is read before then.
+  secure?.(server);
   // Requests under the prefix never reach adapter-node's listener, so its request count (idle and shutdown handling)
   // does not see them; each answer closes its connection, so none outlives a shutdown. A listener added after this
   // one also runs for them.
@@ -419,7 +437,7 @@ export async function startNodeServer(options: NodeServerOptions): Promise<NodeS
       for (const listener of others) listener.call(server, req, res);
     });
   }
-  warnWithoutAddressHeader(server, env, envPrefix);
+  warnWithoutAddressHeader(server, env, envPrefix, secure !== undefined);
   if (!realtimeOn) return Object.freeze({ server, realtime: undefined, connections: () => 0 });
 
   let ready: RealtimeProbeAnswer | undefined;
@@ -571,6 +589,92 @@ export async function startNodeServer(options: NodeServerOptions): Promise<NodeS
   return Object.freeze({ server, realtime: answer, connections: () => relays.size });
 }
 
+// Node's flags can raise the minimum of the HTTPS listener, not lower it.
+const minVersion = DEFAULT_MIN_VERSION === 'TLSv1.3' ? 'TLSv1.3' : 'TLSv1.2';
+
+// Reads and checks the certificate. The errors name the option and a code, never a path or the message of the cause: a
+// key passed where its path belongs would be printed with either.
+function httpsCertificate(options: NodeHttpsOptions): () => SecureContextOptions {
+  const { cert, key, certFile, keyFile } = options ?? {};
+  const values = cert !== undefined || key !== undefined;
+  const usable = (item: unknown) => (typeof item === 'string' ? item !== '' : values ? Buffer.isBuffer(item) : item instanceof URL);
+  if (values === (certFile !== undefined || keyFile !== undefined) || !(values ? [cert, key] : [certFile, keyFile]).every(usable)) {
+    throw new TypeError('https needs cert and key, or certFile and keyFile.');
+  }
+  const code = (error: unknown) => (error as NodeJS.ErrnoException | undefined)?.code ?? 'unknown error';
+  const read = (name: 'certFile' | 'keyFile') => {
+    try {
+      return readFileSync(options[name]!);
+    } catch (error) {
+      throw new Error(`https.${name} cannot be read (${code(error)})`);
+    }
+  };
+  return () => {
+    const context: SecureContextOptions = { cert: cert ?? read('certFile'), key: key ?? read('keyFile'), minVersion };
+    try {
+      createSecureContext(context);
+    } catch (error) {
+      throw new Error(`the certificate and key of https cannot be used (${code(error)})`);
+    }
+    return context;
+  };
+}
+
+// adapter-node 6 makes a plain http server and listens at import, so there is no https server to hand it. Its server
+// stays the listener, with its port, socket activation, timeouts, connection tracking and shutdown. The TLS server made
+// here never listens: it takes each accepted connection, and the decrypted socket goes to the listeners the connection
+// was for, which is how node:https feeds the same http code. The certificate is checked before the build is imported.
+function httpsFront(options: NodeHttpsOptions): (server: Server) => void {
+  const certificate = httpsCertificate(options);
+  let context: SecureContextOptions;
+  try {
+    context = certificate();
+  } catch (error) {
+    fatal((error as Error).message, 'https');
+  }
+  const front = createTlsServer({ ...context, ALPNProtocols: ['http/1.1'], handshakeTimeout: tlsHandshakeLimitMs });
+  // As node:https does it: a handshake that takes too long leaves the connection open otherwise.
+  front.on('tlsClientError', (_error, socket) => socket.destroy());
+  if (options.certFile !== undefined) {
+    // Before the build is imported: a renewal during the start would end the process. Open connections keep the
+    // certificate they started with. The options are passed whole: setSecureContext resets each one it does not get, the
+    // minimum version included.
+    process.on('SIGHUP', () => {
+      try {
+        front.setSecureContext(certificate());
+        console.log('[https] the certificate was read again.');
+      } catch (error) {
+        console.error(`[https] ${(error as Error).message}: the certificate in use stays.`);
+      }
+    });
+  }
+  return (server) => {
+    const others = server.listeners('connection') as Array<(socket: Socket) => void>;
+    if (!others.length) fatal("adapter-node's server has no connection listener to hand a decrypted connection to: is this an adapter-node 6 build?", 'https');
+    server.removeAllListeners('connection');
+    // The http code knows a connection only after its handshake, so its closeAllConnections, the end of adapter-node's
+    // shutdown, would leave one still in it to finish later and keep the process alive.
+    const open = new Set<Socket>();
+    const closeAll = server.closeAllConnections;
+    server.closeAllConnections = () => {
+      closeAll.call(server);
+      for (const socket of open) socket.destroy();
+    };
+    server.on('connection', (socket: Socket) => {
+      open.add(socket);
+      socket.once('close', () => open.delete(socket));
+      // A node:http server accepts half-open connections, a node:https one does not: a peer that leaves during the
+      // handshake ends the connection.
+      socket.allowHalfOpen = false;
+      front.emit('connection', socket);
+    });
+    front.on('secureConnection', (socket: TLSSocket) => {
+      for (const listener of others) listener.call(server, socket);
+    });
+    console.log("[https] serving HTTPS only; adapter-node's listening line still says http.");
+  };
+}
+
 interface UnsubscribeSettings extends NodeUnsubscribeOptions {
   prefix: string;
   upstream: string;
@@ -605,14 +709,15 @@ function isLoopbackAddress(address: string | undefined): boolean {
 // Behind a reverse proxy every client reaches adapter-node from the proxy's address unless ADDRESS_HEADER names the
 // header that carries the client's. Tasselli's access policy, rate limits and honeypot read that address. The Kit cannot
 // tell a proxy from a direct connection, so it does not refuse: the first request from a peer that is not this machine,
-// while ADDRESS_HEADER is unset, logs one warning.
-function warnWithoutAddressHeader(server: Server, env: (name: string) => string | undefined, envPrefix: string) {
+// while ADDRESS_HEADER is unset, logs one warning. Over HTTPS the peer may well be the browser, which could send that
+// header itself.
+function warnWithoutAddressHeader(server: Server, env: (name: string) => string | undefined, envPrefix: string, https: boolean) {
   if ((env('ADDRESS_HEADER') ?? '') !== '') return;
   const check = (req: IncomingMessage) => {
     if (!req.socket?.remoteAddress || isLoopbackAddress(req.socket.remoteAddress)) return;
     server.off('request', check);
     console.warn(
-      `[address] a request came from a peer that is not this machine and ${envPrefix}ADDRESS_HEADER is not set: behind a reverse proxy every client has the proxy's address, and the backend's access policy, rate limits and honeypot see that one. Set ${envPrefix}ADDRESS_HEADER (and ${envPrefix}XFF_DEPTH for X-Forwarded-For) to the header your proxy sets.`,
+      `[address] a request came from a peer that is not this machine and ${envPrefix}ADDRESS_HEADER is not set: behind a reverse proxy every client has the proxy's address, and the backend's access policy, rate limits and honeypot see that one. Set ${envPrefix}ADDRESS_HEADER (and ${envPrefix}XFF_DEPTH for X-Forwarded-For) to the header your proxy sets${https ? '. Without a proxy leave it unset, since a client could then forge its address' : ''}.`,
     );
   };
   server.on('request', check);

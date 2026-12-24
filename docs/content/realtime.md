@@ -116,7 +116,7 @@ global `fetch` cannot open an upgrade, so there is nothing to relay.
 
 The same wrapper serves the [one-click unsubscribe forwarder](notifications.md#node) (`unsubscribe`). A build without
 a realtime hub passes `realtime: false`: no upgrade listener, no probe, and upgrades are served as plain adapter-node
-serves them.
+serves them. With `https` it serves the app and the hub over [HTTPS without a proxy](runtimes.md#https-without-a-proxy).
 
 **Local development (limitation of 0.4.0):** `vite dev` has no adapter build, so the wrapper is not in the path and
 upgrades under `vite dev` are not served. Develop realtime with `vite build` and `node server.js`. A Vite plugin for

@@ -103,6 +103,7 @@ test.skipIf(external === undefined)('the first request from another peer without
     assert.strictEqual(server.output().match(/\[address\] /g)?.length, 1);
     assert.match(server.output(), warning);
     assert.notInclude(server.output(), external!, 'the warning names no address');
+    assert.notInclude(server.output(), 'Without a proxy', 'said over HTTPS only');
   } finally {
     server.child.kill('SIGKILL');
   }

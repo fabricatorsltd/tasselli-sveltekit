@@ -14,7 +14,7 @@ never call the global `fetch` and read configuration per request. Each `package.
 | `@tasselli/sveltekit-seo/policy`, `/head`, `/schema`, `/sitemap`, `/robots`, `/llms`, `/vitals`, `/Seo.svelte` | Workers-safe (`/vitals` runs in the browser) |
 | `@tasselli/sveltekit-bff/config/node` | Node only (`process.env`) |
 | `@tasselli/sveltekit-bff/context/file-store` | Node only (sealed files) |
-| `@tasselli/sveltekit-bff/node-server` | Node only: `startNodeServer`, the entry around adapter-node's build with the realtime upgrade listener and byte relay and the [one-click unsubscribe forwarder](notifications.md#node), `openUpstreamSocket` ([realtime](realtime.md#node)) and `nodeHubConnector`, the upstream of the [notification stream](notifications.md#the-stream) |
+| `@tasselli/sveltekit-bff/node-server` | Node only: `startNodeServer`, the entry around adapter-node's build with the realtime upgrade listener and byte relay, the [one-click unsubscribe forwarder](notifications.md#node) and an optional [HTTPS listener](#https-without-a-proxy), `openUpstreamSocket` ([realtime](realtime.md#node)) and `nodeHubConnector`, the upstream of the [notification stream](notifications.md#the-stream) |
 | `@tasselli/sveltekit-bff/unsubscribe-worker` | Workers only: `createUnsubscribeWorker`, the [one-click unsubscribe forwarder](notifications.md#cloudflare-workers) as a Worker module of its own |
 | `@tasselli/sveltekit-bff/context/durable-object` | Workers only (Durable Objects); imports nothing from Node or `cloudflare:workers` |
 | `@tasselli/sveltekit-ui` (every subpath) | Workers-safe: components render on the server and behave in the browser |
@@ -26,6 +26,43 @@ Use `bffConfigFromEnv` from `/config/node`. Any SvelteKit Node adapter works; th
 `@sveltejs/adapter-node` 6. A product that serves a [realtime hub](realtime.md) starts adapter-node's build with
 `startNodeServer` from `/node-server` (`node server.js`) instead of `node build/index.js`, and develops it with
 `vite build` plus `node server.js`: `vite dev` does not serve upgrades in 0.4.0.
+
+### HTTPS without a proxy
+
+By default the server speaks plain HTTP, for a reverse proxy that ends TLS. Where no proxy does, or where the proxy
+encrypts again toward the app, `startNodeServer` serves HTTPS with a certificate and its key:
+
+```js
+// server.js
+import { startNodeServer } from '@tasselli/sveltekit-bff/node-server';
+
+await startNodeServer({
+  build: new URL('./build/', import.meta.url),
+  https: { certFile: '/etc/app/tls/fullchain.pem', keyFile: '/etc/app/tls/privkey.pem' },
+});
+```
+
+- Both files are PEM: the server's certificate followed by its intermediates, and its private key without a
+  passphrase. `https: { cert, key }` takes the same content as strings or buffers instead.
+- TLS 1.2 is the oldest version served (`node --tls-min-v1.3` raises that, and no flag lowers it), over HTTP/1.1. The
+  address answers HTTPS only: a plain HTTP request gets no HTTP answer and no redirect.
+- adapter-node's server still does the listening, so `HOST`, `PORT`, `SOCKET_PATH`, socket activation, the timeouts,
+  `BODY_SIZE_LIMIT`, `SHUTDOWN_TIMEOUT` and the realtime upgrades work as over HTTP. The line it logs at the start still
+  says `http://`; the wrapper logs one of its own. A TLS handshake that takes over 10 seconds ends the connection. The
+  end of `SHUTDOWN_TIMEOUT` closes the realtime connections too, so keep `shutdownSpreadMs` below it.
+- No header has to say `https`: without `PROTOCOL_HEADER` adapter-node takes the request origin as https, which the
+  origin checks and the `Secure` cookies need. When browsers connect directly, set `ORIGIN` to the public origin, or
+  adapter-node takes the host from each request, and leave `PROTOCOL_HEADER`, `HOST_HEADER`, `PORT_HEADER` and
+  `ADDRESS_HEADER` unset, since a browser could send those headers itself. The warning about `ADDRESS_HEADER` is still
+  logged once, and does not apply without a proxy.
+- A file that is missing or cannot be read, or a key that does not belong to the certificate, ends the process with code
+  1 before anything listens. The message names the option and an error code, never the path or the content.
+
+**A renewed certificate:** on `SIGHUP` the server reads both files again (`kill -HUP <pid>`, for example from the hook of
+the tool that renews them). Open connections keep the certificate they started with. When the new files cannot be used,
+the server logs why and keeps the certificate it has. Closing the terminal sends `SIGHUP` as well, so with files it no
+longer ends the server. With `cert` and `key` nothing is read again: `SIGHUP` ends the process, as it does by default, and
+a new certificate needs a restart. On Windows every new certificate needs one.
 
 ## Cloudflare Workers
 

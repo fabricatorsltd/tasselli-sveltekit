@@ -172,7 +172,8 @@ when another process changes the session.
 - `startNodeServer({ build, realtime: { tls } })`: the Node entry around adapter-node's build (`node server.js`
   instead of `node build/index.js`) that serves the upgrades; `realtime: false` starts a build without a hub.
   `nodeHubConnector({ tls })` is the upstream of the notification stream on Node. `unsubscribe: { config }` adds the
-  one-click unsubscribe forwarder.
+  one-click unsubscribe forwarder. `https: { certFile, keyFile }` serves HTTPS without a proxy in front; see
+  [HTTPS without a proxy](../../docs/content/runtimes.md#https-without-a-proxy).
 
 ## `/presence` (Workers-safe)
 

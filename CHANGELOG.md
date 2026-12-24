@@ -56,6 +56,10 @@ code.
   `field.idempotencyKey()`. Update the presentation package too: the browser must keep the request id. An anonymous write that was the browser's first call
   answered its repeat with 409 `Bff.BindingChanged`; it now goes again with its key.
 - An observation names `Authentication.ApprovalRefused` and `Authentication.ApprovalExpired`.
+- `startNodeServer({ https: { certFile, keyFile } })`, or `{ cert, key }` as values, serves HTTPS on adapter-node's own
+  address, TLS 1.2 or later, for a deployment without a proxy that ends TLS. `SIGHUP` reads renewed files again. Without
+  the option the server speaks plain HTTP as before. See
+  [HTTPS without a proxy](docs/content/runtimes.md#https-without-a-proxy).
 - `fabricators.tasselli` adds `deviceKeyApproval`, `>=0.39.0 <0.40.0`. Every other range (BFF and presentation) now ends
   before 0.40.0, with 0.39.x the verified line; the lower bounds stay. CI runs the contract test against 0.39.1 too, with the
   approval and the access policy on every request (`EvaluateEveryRequest`) each in a run of its own.
