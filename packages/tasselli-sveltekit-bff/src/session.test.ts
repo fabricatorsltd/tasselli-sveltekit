@@ -10,7 +10,7 @@ import { AppError } from './internal/app-error.ts';
 import { flowAccess } from './internal/flow-context.ts';
 import { identityListeners } from './internal/identity-listeners.ts';
 import { recordName } from './internal/record-name.ts';
-import { createSession, parseAuthenticationState, sealedContext, sessionContextFields, type AuthenticationState, type SessionOptions } from './session.ts';
+import { createSession, parseAuthenticationState, sealedContext, sessionContextFields, type AuthenticationState, type SessionOptions, type SessionRequestOptions } from './session.ts';
 import {
   fakeSend,
   tasselliAuthenticationState,
@@ -2293,6 +2293,29 @@ test('the logout of a replaced session holds a sign-in back for 5 seconds at mos
   } finally {
     globalThis.setTimeout = timer;
     console.error = original;
+  }
+});
+
+test('a header the session cannot send is named in the error, never quoted, whoever gave it', async () => {
+  const value = 'credential-of-the-session\nsecond-line';
+  const usual = sealedContext();
+  const csrf = { writeHeaders: () => ({ 'X-Own-CSRF': value }), current: () => true, adopt: () => undefined, rejected: () => false, forget: () => undefined };
+  const cases: [string, Partial<SessionOptions<Drafts>>, SessionRequestOptions][] = [
+    ['X-Page', {}, { headers: { 'X-Page': value } }],
+    ['Cookie', { session: { ...usual, requestHeaders: () => ({ Cookie: value }) } }, {}],
+    ['X-Own-CSRF', { csrf }, {}],
+    ['X-Step-Up', {}, { proof: { header: 'X-Step-Up', value } as SessionRequestOptions['proof'] }],
+  ];
+  for (const [name, options, request] of cases) {
+    const { session, run, calls } = setup({}, options);
+    const error = await run(async (context, event) => {
+      signedInJar(context);
+      return session.upstream(event, context, '/orders', { method: 'POST', body: {}, ...request });
+    }).then(() => assert.fail('must throw'), (reason: unknown) => reason as Error);
+    assert.instanceOf(error, TypeError, name);
+    assert.strictEqual(error.message, `The header "${name}" has a value that HTTP does not allow.`);
+    assert.notMatch(`${error.stack} ${String(error.cause)}`, /credential|second-line/, name);
+    assert.deepEqual(calls(), [], name);
   }
 });
 
