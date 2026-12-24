@@ -119,7 +119,9 @@ Theme output is written into a `style` attribute and a `<style>` element, so it 
 1 to 500 characters without `;`, `{`, `}`, `<`, `>`, `\`, control characters or `/*`, and with balanced `'`, `"`, `(`
 and `[`, so it cannot swallow the block after it (a double quote is escaped as `&quot;` in the attribute); a font
 stack such as `"Product Sans", system-ui, sans-serif` and a `colorSelector` follow the same rule; a preload must be a
-plain path or an `https:` URL. Anything else is dropped (use `safeCustomProperties` to
+plain path or an `https:` URL. In a value that uses `url()`, `src()`, `image()`, `image-set()` or `cross-fade()`, no
+address (a quoted text, or what an unquoted `url()` holds) may start with `//` or with a scheme other than `data:`, and a
+value that uses one of the last four takes no `var()`, so a theme value cannot make the browser call another site. Anything else is dropped (use `safeCustomProperties` to
 check a table). A failure inside `accessibilityMarkup` (invalid overrides, a bad `colorSelector`) never fails the page:
 the markup is empty, `onError` hears about it, and the browser applies the same presentation after hydration.
 
