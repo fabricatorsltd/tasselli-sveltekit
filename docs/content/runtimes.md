@@ -32,6 +32,12 @@ browser without a session after 4 hours, unless [it holds more](session.md#how-l
 once an hour. Limit the requests of each client address at the reverse proxy, on
 [the routes a browser reaches without signing in](session.md#limit-the-requests-of-a-client).
 
+Behind a reverse proxy set `ADDRESS_HEADER` (and `XFF_DEPTH` for `X-Forwarded-For`) and let nobody reach the Node port but
+the proxy: listen on `127.0.0.1` when the proxy is on the same machine (`HOST=127.0.0.1`), or close the port in the
+firewall. Whoever reaches it directly writes the header, and so their address, themselves. The header must hold one IP
+address: the Kit leaves out a port, brackets and a zone, and does not send a list or a name to the backend
+([the client address](transport.md#client-address)). The Kit's own caps count an IPv6 client by its /64 network.
+
 ## Cloudflare Workers
 
 Use `bffConfigFromBindings` with the `env` from `cloudflare:workers`. With SvelteKit 3 and
