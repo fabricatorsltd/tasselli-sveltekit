@@ -11,7 +11,7 @@ import { flowAccess } from './internal/flow-context.ts';
 import { headersFrom } from './internal/header-values.ts';
 import { identityListeners } from './internal/identity-listeners.ts';
 import { readText } from './internal/json-body.ts';
-import { createRealtimeLimiter, discard, relayWorkersSockets, type WorkersSocket } from './internal/realtime-relay.ts';
+import { createRealtimeLimiter, discard, relayWorkersSockets, workersQueuedBytes, type WorkersSocket } from './internal/realtime-relay.ts';
 import { realtimeSinkKey, realtimeSinkVersion } from './internal/realtime-sink.ts';
 import { BffConfigurationError, type BffSettings } from './internal/settings.ts';
 import { defaultSend, safePath } from './internal/target.ts';
@@ -38,7 +38,7 @@ export interface RealtimeLimits {
   perClientIp?: number;
   /** Open connections per process (per isolate on Workers). Default 5000. */
   perProcess?: number;
-  /** Node: bytes buffered per direction before the connection ends. Default 1 MiB. */
+  /** Node: bytes buffered per direction before the connection ends. Default 1 MiB. On Workers the bound is 4 MiB, or this value when it is larger. */
   bufferedBytes?: number;
   /** Workers: the largest message relayed either way; a larger one closes with 1009. Default 65536. */
   messageBytes?: number;
@@ -425,7 +425,7 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
     }
     await note(101, undefined);
     const pair = new Pair();
-    relayWorkersSockets(upstream, pair[1], admission, limits.messageBytes);
+    relayWorkersSockets(upstream, pair[1], admission, limits.messageBytes, Math.max(workersQueuedBytes, limits.bufferedBytes));
     const reply: Record<string, string> = { 'X-Trace-Id': admission.traceId };
     if (admission.protocol !== undefined) reply['Sec-WebSocket-Protocol'] = admission.protocol;
     return new Response(null, { status: 101, webSocket: pair[0], headers: reply } as ResponseInit);

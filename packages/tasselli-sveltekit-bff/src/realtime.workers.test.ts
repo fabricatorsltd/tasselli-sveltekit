@@ -3,6 +3,7 @@
 import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
 import { createBff } from './index.ts';
+import { relayWorkersSockets, workersQueuedBytes, type WorkersSocket } from './internal/realtime-relay.ts';
 import { createRealtime, realtimeSignedOutReason } from './realtime.ts';
 import { memoryContextStore, requestEvent, tasselliSessionResponse } from './testing.ts';
 
@@ -179,4 +180,31 @@ test('a redirect from the backend is never followed: the handshake carries the B
   assert.isNull(response.headers.get('location'));
   assert.strictEqual(upstreamRequests.length, 1, 'one request, to the backend only');
   assert.strictEqual(upstreamRequests[0]!.redirect, 'manual');
+});
+
+test('the Workers relay carries any amount to a reader that keeps up, and ends a connection whose reader stopped', async () => {
+  const message = 'x'.repeat(60_000);
+  const relay = () => {
+    const [hub, page] = [new Pair(), new Pair()];
+    const ended: string[] = [];
+    relayWorkersSockets(hub[0] as unknown as WorkersSocket, page[1] as unknown as WorkersSocket, { closeAt: Date.now() + 60_000, opened: () => undefined, ended: (cause) => void ended.push(cause) }, 65_536);
+    hub[1].accept();
+    return { hub: hub[1], page: page[0], ended };
+  };
+  // Three times the bound, in one burst.
+  const count = Math.ceil((3 * workersQueuedBytes) / message.length);
+  const reading = relay();
+  const seen = collect(reading.page);
+  reading.page.accept();
+  for (let n = 0; n < count; n++) reading.hub.send(message);
+  for (let turn = 0; turn < 100 && seen.messages.length < count; turn++) await sleep(10);
+  assert.deepEqual([seen.messages.length, reading.ended], [count, []]);
+  reading.page.close(1000, '');
+
+  // Never accepted: nothing takes what the relay sends.
+  const stopped = relay();
+  const hub = collect(stopped.hub);
+  for (let n = 0; n < count; n++) stopped.hub.send(message);
+  for (let turn = 0; turn < 100 && !hub.closed; turn++) await sleep(10);
+  assert.deepEqual([stopped.ended, hub.closed], [['limit'], [1013, 'Bff.ReaderTooSlow']]);
 });

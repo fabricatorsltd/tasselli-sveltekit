@@ -144,13 +144,21 @@ A backend that is itself a Worker on the same account must be reached through a 
 fetch another `workers.dev` Worker of the same account by its public URL. A backend outside Cloudflare is reached by
 its origin, as for every other call.
 
+<a id="a-reader-slower-than-the-sender"></a>A reader slower than the sender is handled otherwise than on Node. There the relay
+stops reading from the faster side, so little waits in memory. A Worker cannot slow a WebSocket down: what the reader has
+not taken yet waits in the isolate, whose memory every connection shares. The relay adds up those bytes in each direction
+(`bufferedAmount`) and closes both sides with 1013 and `Bff.ReaderTooSlow` when a message would bring them above 4 MiB, or
+above `limits.bufferedBytes` when that is larger; the log cause is `limit`, and SignalR's automatic reconnect starts again.
+A message for a reader with nothing waiting always passes. There is no limit on messages per second: put one in the hub
+(for example with a hub filter) when a person's messages cost work. A runtime without `bufferedAmount` on its sockets has no such bound.
+
 Workers allow I/O on a socket only from the request that opened it (closing it from another request fails with
 "Cannot perform I/O on behalf of a different request"). A sign-out, which arrives in another request, therefore marks
 the connection, and the relay closes it at its next message or its next check, which runs every second in the
 relay's own context. A hub 101 that names a subprotocol the gate did not ask for is refused with 502.
 
 Not verified for 0.4.0: a custom domain or route in front of the relay Worker (only `workers.dev` was exercised),
-upgrades through a VPC binding, and whether Cloudflare bills a relaying Worker's duration for the connection's life.
+upgrades through a VPC binding, the bytes `bufferedAmount` counts on Cloudflare's network (tested in workerd), and whether Cloudflare bills a relaying Worker's duration for the connection's life.
 
 ## Options
 
@@ -166,7 +174,7 @@ upgrades through a VPC binding, and whether Cloudflare bills a relaying Worker's
 | `limits.perContext` | 6 | Open connections per browser |
 | `limits.perClientIp` | 30 | Open connections per client address: one IPv4 address, or the /64 network of an IPv6 address |
 | `limits.perProcess` | 5 000 | Open connections per process (per isolate on Workers) |
-| `limits.bufferedBytes` | 1 MiB | Node: bytes buffered per direction before the connection ends |
+| `limits.bufferedBytes` | 1 MiB | Node: bytes buffered per direction before the connection ends. On Workers the bound is 4 MiB, or this value when it is larger ([why](#a-reader-slower-than-the-sender)) |
 | `limits.messageBytes` | 65 536 | Workers: the largest message relayed either way |
 | `customSend` | what `createBff` got | Optional statement that `createBff` got a `send` port; a contradiction throws |
 | `verify` | `'state'` | How a verified prepare proves the session is alive: `'state'` reads `/auth/identity/state` (needs `MapTasselliIdentity`), `'refresh'` renews the session |
