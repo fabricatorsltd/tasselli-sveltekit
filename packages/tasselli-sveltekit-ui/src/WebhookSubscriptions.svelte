@@ -656,7 +656,11 @@
       await send(`/webhooks/deliveries/${encodeURIComponent(delivery.id)}/redeliver`, {}, 'POST');
       current.note = ui.t('kit.webhooks.redelivered');
       current.detail = undefined;
+      const dialog = document.activeElement?.closest('dialog');
       await readLog();
+      await tick();
+      // The delivery waits to be sent now, so its button is gone, and the focus with it.
+      if (log === current && document.activeElement === document.body) dialog?.focus();
     } catch (error) {
       current.failed = { error };
     } finally {
@@ -711,13 +715,15 @@
     if (!recovery || recovery.busy || !recovered) return;
     const current = recovery;
     const period = webhookRecoveryPeriods.find((item) => item.id === current.period) ?? webhookRecoveryPeriods[1]!;
+    // Ticked before the host hid it: what the person no longer sees is not sent.
+    const across = current.across && offers('recoverAcrossUrlChange');
     current.busy = true;
     current.error = undefined;
     current.result = undefined;
     try {
       const since = new Date(Date.now() - period.milliseconds).toISOString();
-      const path = `${subscriptionPath(recovered)}/${current.across ? 'recover-across-url-change' : 'recover'}`;
-      if (current.across && confirm) {
+      const path = `${subscriptionPath(recovered)}/${across ? 'recover-across-url-change' : 'recover'}`;
+      if (across && confirm) {
         current.busy = false;
         confirmChange({
           title: ui.t('kit.webhooks.recover_title', { name: isolate(nameOf(recovered)) }),
@@ -734,7 +740,7 @@
         });
         return;
       }
-      current.result = (await (current.across ? change(path, { since }, 'POST') : send(path, { since }, 'POST'))) as WebhookRecovery;
+      current.result = (await (across ? change(path, { since }, 'POST') : send(path, { since }, 'POST'))) as WebhookRecovery;
       onChange?.();
     } catch (error) {
       current.error = { error };

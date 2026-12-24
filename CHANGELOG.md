@@ -130,6 +130,8 @@ code.
   and `error_limit_no_remove`.
 - New messages `kit.auth.method_approval` and `kit.approval.*`, in English and Italian. A product with a catalog of its own in
   another language translates them.
+- Fixed: in the delivery log of `WebhookSubscriptions`, keyboard focus stays in the dialog after "Send again", whose button goes
+  away; it fell to the page behind.
 
 ## 0.9.1 (2026-12-23)
 

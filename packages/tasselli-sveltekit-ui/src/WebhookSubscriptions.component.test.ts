@@ -556,6 +556,15 @@ describe('WebhookSubscriptions: test, log, redelivery and recovery', () => {
     await waitFor(() => expect(got.some((path) => path.includes('state=failed'))).toBe(true));
   });
 
+  it('keeps focus in the log when the button of a delivery sent again goes', async () => {
+    let state: WebhookDelivery['state'] = 'failed';
+    const { user } = mount([subscription(1)], () => ((state = 'pending'), {}), { [logPath]: () => ({ items: [delivery(3, state === 'failed' ? {} : { state, endReason: null })], nextAfter: null }) });
+    await user.click(await screen.findByRole('button', { name: `Open the delivery log of ${isolate('Billing 1')}` }));
+    await user.click(await screen.findByRole('button', { name: /^Send the delivery of/ }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Send the delivery of/ })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('dialog')));
+  });
+
   it('explains a delivery that cannot be sent again', async () => {
     const { user } = mount([subscription(1)], () => refused('Webhooks.NotRedeliverable', 409), { [logPath]: { items: [delivery(3)], nextAfter: null } });
     await user.click(await screen.findByRole('button', { name: `Open the delivery log of ${isolate('Billing 1')}` }));
@@ -1349,6 +1358,15 @@ describe('WebhookSubscriptions: hidden actions', () => {
     await rerender({ config: {}, webhooks: { client, formatInstant, hiddenActions: [action] } });
     expect(focused.isConnected).toBe(false);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('dialog')));
+  });
+
+  it('does not send the address change that was ticked before it was hidden', async () => {
+    const { user, client, calls, rerender } = await show(undefined, [subscription(1)], () => ({ inserted: 1, reset: 0, skipped: 0, hasMore: false }));
+    await user.click(screen.getByRole('button', { name: `Recover missed events for ${isolate('Billing 1')}` }));
+    await user.click(screen.getByRole('checkbox', { name: /Include events that failed/ }));
+    await rerender({ config: {}, webhooks: { client, formatInstant, hiddenActions: ['recoverAcrossUrlChange'] } });
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Recover' }));
+    await waitFor(() => expect(calls.map((call) => call.path)).toEqual([`/webhooks/subscriptions/${guid(1)}/recover`]));
   });
 
   it('leaves focus alone when another action is hidden', async () => {
