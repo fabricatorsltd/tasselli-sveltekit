@@ -1050,6 +1050,6 @@ continuation is refused as an unknown field; another browser has no flow.
 | `Bff.MethodNotOffered`, 400 | A second-factor step whose `factor` the pending login does not offer (a stable code; map it where a product used its own) |
 | `Bff.ProviderUnavailable`, 409 | An OIDC begin for a provider the configuration does not enable |
 | `Bff.PasswordTooLong`, 422 | A `field.password()` over its size; `params.field` names it |
-| `Bff.InputTooLarge`, 413 | A body over 65536 bytes (32 KB for a callback), or a confirmable write whose checked body is over 8192 bytes |
+| `Bff.InputTooLarge`, 413 | A body over 65536 bytes (32 KB for a callback), also of a form without JavaScript, or a confirmable write whose checked body is over 8192 bytes |
 | `Bff.JsonRequired`, 415 | A write that is not `application/json` |
 | `Bff.OidcCallbackRejected`, 502 | The callback answer was not a redirect to a local path (kept as `flowError`) |
