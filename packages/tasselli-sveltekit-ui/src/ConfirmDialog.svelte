@@ -94,6 +94,12 @@
     return challenge.count > 1 ? ui.t('kit.confirm.action_target_more', { name, count: challenge.count - 1 }) : ui.t('kit.confirm.action_target', { name });
   });
 
+  // A name inside the product's sentence may come from anyone. An embedding or an override there would reorder the words
+  // around it: they go from the title, the description and the label, while the product's own isolates stay. The phrase is
+  // wholly from outside, so it is shown isolated unless it is plain printable ASCII, which cannot reorder anything.
+  const sentence = (text: string) => text.replace(/[\u202a-\u202e]/g, '');
+  const phraseShown = (text: string) => (/^[\x20-\x7e]*$/.test(text) ? text : isolate(text));
+
   export function show() {
     begin();
   }
@@ -395,7 +401,7 @@
   });
 
   const initial = $derived(typed ? undefined : tone === 'danger' ? '[data-kit-cancel]' : '[data-kit-confirm]');
-  const typedField = $derived(mode === 'challenge' ? (challenge?.phrase ? { label: ui.t('kit.confirm.typed_label', { phrase: isolate(challenge.phrase.text) }) } : undefined) : typed ? { label: typed.label ?? ui.t('kit.confirm.typed_label', { phrase: typed.phrase }) } : undefined);
+  const typedField = $derived(mode === 'challenge' ? (challenge?.phrase ? { label: ui.t('kit.confirm.typed_label', { phrase: isolate(challenge.phrase.text) }) } : undefined) : typed ? { label: typed.label === undefined ? ui.t('kit.confirm.typed_label', { phrase: phraseShown(typed.phrase) }) : sentence(typed.label) } : undefined);
   // The error is described first, as before; in a confirmable challenge the target and a fresh-challenge notice follow, so a
   // screen reader announces what the action affects and why it asks again when the dialog speaks.
   const describedby = $derived([`${id}-error`, ...(mode === 'challenge' && challenge ? [targetText ? `${id}-target` : undefined, notice ? `${id}-notice` : undefined] : [])].filter(Boolean).join(' '));
@@ -441,7 +447,7 @@
   onblur={() => (heldKey = undefined)}
 />
 
-<Dialog bind:open {title} {description} {describedby} role="alertdialog" dismissible={!pending} closeButton={!pending} initialFocus={initial} {returnFocus} class={dialogClass}>
+<Dialog bind:open title={sentence(title)} description={description === undefined ? undefined : sentence(description)} {describedby} role="alertdialog" dismissible={!pending} closeButton={!pending} initialFocus={initial} {returnFocus} class={dialogClass}>
   <div bind:this={body}>
     {#if mode === 'challenge' && challenge}
       {#if targetText}<p id="{id}-target" class="kit-confirm__target">{targetText}</p>{/if}

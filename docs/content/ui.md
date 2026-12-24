@@ -294,6 +294,12 @@ moves to another row. When `title`, `description`, `typed.phrase` or `resumeKey`
 identity, the action does not run: the dialog says that it changed (`kit.confirm.action_notice_changed`), empties the
 typed phrase and waits for a new Confirm. A dialog closed during the verification runs nothing.
 
+A name inside `title`, `description` or `typed` may be written by someone else. The dialog removes the bidirectional
+embeddings and overrides (U+202A to U+202E) from the title, the description and the label, and shows a phrase that is
+not plain printable ASCII isolated, without its controls. It cannot tell where a name starts inside your sentence: to keep a
+right-to-left name from moving the punctuation around it, put U+2068 before the name and U+2069 after it, and remove
+those characters from the name itself first.
+
 ### Shift to skip
 
 `shiftSkip` is off by default. With it on:
