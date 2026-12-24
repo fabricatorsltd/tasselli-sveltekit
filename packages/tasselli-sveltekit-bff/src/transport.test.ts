@@ -224,6 +224,23 @@ test('product headers come after the Kit headers and cannot replace them', async
   assert.strictEqual(hostile.calls.length, 0);
 });
 
+test('an error about a header value names the header and never the value', async () => {
+  const value = 'credential-of-the-session\nsecond-line';
+  const refused = async (extra: Partial<TransportOptions>, request: { headers?: HeadersInit } = {}) => {
+    const { transport, event, calls } = setup(() => new Response(null, { status: 204 }), extra);
+    const error = await transport.upstream(event, '/orders/0123abcd', request).then(() => assert.fail('must throw'), (reason: unknown) => reason as Error);
+    assert.instanceOf(error, TypeError);
+    assert.strictEqual(calls.length, 0);
+    assert.isUndefined(error.cause);
+    assert.notMatch(`${error.message} ${error.stack}`, /credential|second-line/);
+    return error.message;
+  };
+  assert.strictEqual(await refused({}, { headers: { Accept: 'a/b', Cookie: value } }), 'The header "Cookie" has a value that HTTP does not allow.');
+  assert.strictEqual(await refused({}, { headers: [['X-Session', value]] }), 'The header "X-Session" has a value that HTTP does not allow.');
+  assert.strictEqual(await refused({ extraHeaders: () => ({ 'X-Team-Key': value }) }), 'The header "X-Team-Key" has a value that HTTP does not allow.');
+  assert.strictEqual(await refused({ extraHeaders: () => ({ [value]: 'red' }) }), 'A header has a name or a value that HTTP does not allow.');
+});
+
 test('product headers cannot set Kit-owned, authority or hop-by-hop headers, even when the Kit leaves them unset', async () => {
   for (const name of ['Idempotency-Key', 'x-locale', 'X-Tasselli-Trace-Secret', 'Content-Type', 'Cookie', 'Authorization', 'Host', 'X-Forwarded-For', 'X-Original-For', 'Forwarded', 'Transfer-Encoding', 'Connection', 'X-HTTP-Method-Override', 'X-Original-URL']) {
     const { transport, event, calls } = setup(() => new Response(null, { status: 204 }), { extraHeaders: () => ({ [name]: 'x' }) });

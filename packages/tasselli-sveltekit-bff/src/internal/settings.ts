@@ -1,5 +1,6 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import { AppError } from './app-error.ts';
+import { headerCarries } from './header-values.ts';
 import {
   presentationSettingsIssues,
   type PresentationSettings,
@@ -153,9 +154,12 @@ function validate(input: BffSettingsInput, options: BffConfigOptions): BffSettin
   const traceSecret = value('traceSecret');
   const secretValid = (secret: unknown) =>
     typeof secret === 'string' && secret.trim().length >= secretLength.min && secret.length <= secretLength.max;
+  const notCarried = 'must be text a request header can carry: no line break or null character inside, plain ASCII is safest';
   if (!secretValid(bffSecret)) issues.push(`${name('bffSecret')} must be ${secretLength.min} to ${secretLength.max} characters, not counting surrounding spaces`);
+  else if (!headerCarries(bffSecret as string)) issues.push(`${name('bffSecret')} ${notCarried}`);
   if (traceSecret !== undefined) {
     if (!secretValid(traceSecret)) issues.push(`${name('traceSecret')} must be ${secretLength.min} to ${secretLength.max} characters, not counting surrounding spaces`);
+    else if (!headerCarries(traceSecret as string)) issues.push(`${name('traceSecret')} ${notCarried}`);
     else if (traceSecret === bffSecret) issues.push(`${name('traceSecret')} must differ from ${name('bffSecret')}`);
   }
 

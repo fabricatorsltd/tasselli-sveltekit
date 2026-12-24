@@ -42,6 +42,19 @@ test('platform bindings with the default APP_ prefix produce frozen settings wit
   assert.isTrue(Object.isFrozen(settings) && Object.isFrozen(settings.presentation));
 });
 
+test('a secret no header can carry is refused by name, never quoted; one that ends with a line break stays valid', () => {
+  for (const split of ['\n', '\r\n', '\0']) {
+    const secret = `first-half-of-the-secret${split}second-half-of-the-secret`;
+    const found = issues(fromBindings(), { ...valid, APP_BFF_SECRET: secret, APP_TRACE_SECRET: `t${secret}` });
+    assert.deepEqual(found.map((issue) => issue.split(' ')[0]), ['APP_BFF_SECRET', 'APP_TRACE_SECRET']);
+    assert.match(found[0]!, /must be text a request header can carry/);
+    assert.notMatch(found.join('\n'), /half-of/);
+  }
+  for (const secret of ['b'.repeat(32) + '\n', ` ${'b'.repeat(32)}\r\n`, 'b'.repeat(32) + ' and \u00e9\t!']) {
+    assert.deepEqual(issues(fromBindings(), { ...valid, APP_BFF_SECRET: secret, APP_TRACE_SECRET: 't'.repeat(32) + '\n' }), []);
+  }
+});
+
 test('the same values validate once: every request gets the same settings object', () => {
   const config = fromBindings();
   const first = config(onPlatform(valid));
