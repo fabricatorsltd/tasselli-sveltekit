@@ -317,6 +317,8 @@ interface OpenContext {
   due: boolean;
   /** The session ended in this call (a sign-out): its rotation is stored even when another process wrote meanwhile. */
   ended: boolean;
+  /** What runs once the context is stored and the lock released. */
+  after: (() => Promise<void>)[];
   /** The id the next rotation moves to, minted ahead so its store could start; never disclosed before the rotation. */
   next?: string;
 }
@@ -847,7 +849,12 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     try {
       return await action(context);
     } finally {
-      await persist(event, context, state);
+      try {
+        await persist(event, context, state);
+      } catch (error) {
+        state.after.length = 0;
+        throw error;
+      }
       open.delete(context);
     }
   }
@@ -856,6 +863,15 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   // only an existing record `admit` accepts, as the browser that holds its cookie. `locked` holds the lock for the
   // whole action whatever the request method.
   async function openContext<T>(event: RequestEvent, action: (context: KitContext<Product>) => Promise<T>, presented?: { id: string; admit: (context: KitContext<Product>) => boolean }, locked = false, cookieless = false): Promise<T> {
+    const after: (() => Promise<void>)[] = [];
+    try {
+      return await openStored(event, action, after, presented, locked, cookieless);
+    } finally {
+      for (const task of after) await task();
+    }
+  }
+
+  async function openStored<T>(event: RequestEvent, action: (context: KitContext<Product>) => Promise<T>, after: (() => Promise<void>)[], presented: { id: string; admit: (context: KitContext<Product>) => boolean } | undefined, locked: boolean, cookieless: boolean): Promise<T> {
     const { id, known } = presented ? { id: presented.id, known: true } : browserId(event);
     const method = event.request.method;
     // A read of a stored context opens without the lock: the record is merged under the lock only if the call changed
@@ -864,7 +880,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
       const loaded = await load(event, id, await cachedRead(event, id));
       if (loaded.stored && !loaded.discarded) {
         const presentedCsrf = await csrfOf(event, id);
-        const state: OpenContext = { id, version: loaded.version, known, stored: true, transient: transientJar(loaded.context), snapshot: JSON.stringify(loaded.context), presentedCsrf, presented: false, shared: true, holding: false, moved: false, cookieless, opened: id, due: false, ended: false };
+        const state: OpenContext = { id, version: loaded.version, known, stored: true, transient: transientJar(loaded.context), snapshot: JSON.stringify(loaded.context), presentedCsrf, presented: false, shared: true, holding: false, moved: false, cookieless, opened: id, due: false, ended: false, after };
         return run(event, loaded.context, state, action);
       }
     }
@@ -886,7 +902,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
       if (presented && (!loaded.stored || loaded.discarded || !presented.admit(loaded.context))) throw new AppError('Bff.FlowExpired', 409);
       const context = loaded.context;
       const presentedCsrf = known ? await csrfOf(event, id) : undefined;
-      const state: OpenContext = { id, version: loaded.version, known, stored: loaded.stored, transient: transientJar(context), snapshot: JSON.stringify(context), presentedCsrf, presented: !!presented, shared: false, holding: true, moved: false, cookieless, opened: id, due: false, ended: false };
+      const state: OpenContext = { id, version: loaded.version, known, stored: loaded.stored, transient: transientJar(context), snapshot: JSON.stringify(context), presentedCsrf, presented: !!presented, shared: false, holding: true, moved: false, cookieless, opened: id, due: false, ended: false, after };
       if (loaded.discarded) rotateContext(event, context);
       return await run(event, context, state, action);
     } finally {
@@ -996,6 +1012,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     stage: (event, context) => stage(event, context as KitContext<Product>),
     flush: (event, context) => flush(event, context as KitContext<Product>),
     prepareRotation: (context) => prepareRotation(context as KitContext<Product>),
+    afterStored: (context, task) => void open.get(context as KitContext<Product>)?.after.push(task),
     end: (context) => {
       const state = open.get(context as KitContext<Product>);
       if (state) state.ended = true;

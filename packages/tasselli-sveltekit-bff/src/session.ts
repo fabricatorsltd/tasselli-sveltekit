@@ -1018,6 +1018,31 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     [paths.revokeAll, 'sign_out'],
   ]);
 
+  // The session a sign-in in the same browser replaced, as the headers that log it out: in memory only, for the call that
+  // signed in.
+  const replaced = new WeakMap<KitContext<Product>, Headers>();
+  const replacedLogoutMs = 5_000;
+
+  // Logs the replaced session out at the host, which would keep it until it expires. The new session is stored by then and
+  // nothing here can touch it: the answer's cookies are not read, and a failure is reported and changes nothing.
+  async function endReplaced(event: RequestEvent, headers: Headers) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_resolve, reject) => (timer = setTimeout(() => reject(new AppError('Bff.BackendUnavailable', 503)), replacedLogoutMs)));
+    try {
+      const request: UpstreamOptions & ObservedOperation = { method: 'POST', headers, [observedOperation]: 'sign_out' };
+      // On a copy of the trace: the answer of the sign-in names the host's trace of the sign-in, not of this call.
+      const { trace, ...locals } = event.locals as TraceLocals;
+      await Promise.race([transport.upstream({ ...event, locals: { ...locals, ...(trace ? { trace: { ...trace } } : {}) } } as RequestEvent, paths.logout, request), late]);
+    } catch (error) {
+      // 401 and 403: the host ended it by itself.
+      if (error instanceof AppError && (error.status === 401 || error.status === 403)) return;
+      const name = (error as { code?: unknown })?.code ?? (error instanceof Error ? error.name : 'unknown');
+      console.error(`[trace ${visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown'}] Logout of the replaced session failed: ${String(name)}`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function upstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: SessionRequestOptions & ElevationRetry & ElevationReplayGuard & ElevationRecovery & ObservedOperation & BackgroundCall = {}, retried = false): Promise<UpstreamResult<T>> {
     // A staged checkpoint is stored before anything reaches the backend.
     await lock?.flush(event, context as KitContext<unknown>);
@@ -1034,7 +1059,14 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       if (proof.header) headers.set(proof.header, proof.value);
     }
     const onResponse = (answer: Headers, status: number) => {
+      const before = refreshCookie ? context.cookies[refreshCookie]?.value : undefined;
+      const leaving = before === undefined ? undefined : new Headers(strategy.requestHeaders(event, context, paths.logout));
       if (strategy.acceptResponse(event, context, answer, path).bindingChanged) {
+        const now = refreshCookie ? context.cookies[refreshCookie]?.value : undefined;
+        if (leaving && now !== undefined && now !== before) {
+          for (const [name, value] of new Headers(csrf.writeHeaders(context))) leaving.set(name, value);
+          replaced.set(context, leaving);
+        }
         csrf.forget(context);
         delete context.stepUp;
         // A held email challenge belongs to the binding it was requested under.
@@ -1223,7 +1255,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     }
   }
 
-  function signedIn(event: RequestEvent, context: KitContext<Product>, userId: string | undefined): LoginOutcome {
+  function signedIn(event: RequestEvent, context: KitContext<Product>, userId: string | undefined, impersonation: boolean): LoginOutcome {
     // A signed-in answer that left no session credential behind signed nobody in.
     if (!strategy.inspect(event, context).refreshable) invalid();
     delete context.loginRetry;
@@ -1237,6 +1269,10 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     if (locale !== undefined) context.preferredLocale = locale;
     if (userId === undefined) delete context.subject;
     else context.subject = userId;
+    const leaving = replaced.get(context);
+    replaced.delete(context);
+    // An impersonation ends the session it starts from by itself.
+    if (leaving && !impersonation) lock?.afterStored(context as KitContext<unknown>, () => endReplaced(event, leaving));
     // Rotated first: whatever a product hook does, the new session is never stored under the pre-login id.
     layer.rotateContext(event, context);
     emit(event, context, 'signIn', { ...(userId === undefined ? {} : { userId }), ...(previousUserId === undefined ? {} : { previousUserId }) });
@@ -1255,6 +1291,8 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     invalid();
   };
 
+  const impersonates = (grant: unknown) => isObject(grant) && isObject(grant.session) && isObject(grant.session.actor);
+
   async function completeSession(event: RequestEvent, context: KitContext<Product>): Promise<LoginOutcome> {
     const retry = context.loginRetry;
     if (!retry || typeof retry.userId !== 'string' || typeof retry.proof !== 'string' || typeof retry.requestId !== 'string') throw new AppError('Bff.LoginExpired', 409);
@@ -1271,7 +1309,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       throw error;
     }
     csrf.adopt(context, result.data, { required: false });
-    return signedIn(event, context, isObject(result.data) ? (grantUser(event, context, result.data) ?? retry.userId) : retry.userId);
+    return signedIn(event, context, isObject(result.data) ? (grantUser(event, context, result.data) ?? retry.userId) : retry.userId, impersonates(result.data));
   }
 
   async function establishSession(event: RequestEvent, context: KitContext<Product>, login: unknown): Promise<LoginOutcome> {
@@ -1279,7 +1317,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     // The grant's cookies are already applied: a signed-in answer completes the sign-in, even when its body is thin.
     if (login.status === 'signedIn' || (login.status === undefined && isObject(login.session))) {
       csrf.adopt(context, login, { required: false });
-      return signedIn(event, context, grantUser(event, context, login));
+      return signedIn(event, context, grantUser(event, context, login), impersonates(login));
     }
     if (login.status === 'secondFactorRequired') {
       // A method the Kit does not speak (Tasselli 0.35's `deviceKey`, which a host offers only to a native client) is

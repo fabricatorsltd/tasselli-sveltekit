@@ -380,6 +380,10 @@ const outcome = await session.establishSession(event, context, value);
   then runs the product's `signIn` hook with `userId` and `previousUserId`. `authReturn` stays, and `preferredLocale`
   stays only when the grant names the subject last accepted. A signed-in answer that left no refresh cookie signs
   nobody in and answers 502 `Bff.InvalidBackendResponse`.
+- A sign-in over a session of the same browser, of the same person or another, ends the replaced session at the host too:
+  once the new one is stored the Kit sends the logout of the old one and waits for it 5 seconds at most. A logout that
+  fails is logged (`Logout of the replaced session failed`) and changes nothing for the person; the old session then ends
+  with its own time. An impersonation is left out, since the host ends the session it starts from.
 - A grant's `session.userId`, and the `userId` of a `{ userId, proof }` answer, must be a lowercase Guid. Any other
   value answers 502 `Bff.InvalidBackendResponse`; the grant's cookies are dropped first, so no session stays under the
   pre-login context id.
