@@ -167,9 +167,11 @@ The helper:
   stream is closed on `pagehide` and opened again on a return from the back-forward cache; a `denied` event closes it for
   good and the beats go on;
 - stops by itself on 400, 401, 403 and 404 (the record is gone, the person signed out, or the host does not offer
-  presence), without a leave, and calls `onError(error, true)`. Any other failure, 409 `Presence.TooManyResources`, 429,
-  503 and a network failure included, calls `onError(error, false)` and tries again after a growing wait with jitter
-  (twice the interval, then four times, up to 5 minutes), longer when the answer says `Retry-After`;
+  presence), without a leave, and calls `onError(error, true)`. A 403 `Authentication.AccessDenied`, the host's access
+  policy refusing [the person's place](session.md#a-refused-place), does not stop it. That and any other failure, 409
+  `Presence.TooManyResources`, 429, 503 and a network failure included, calls `onError(error, false)` and tries again after
+  a growing wait with jitter (twice the interval, then four times, up to 5 minutes), longer when the answer says
+  `Retry-After`. After the access policy's refusal it reads nothing after a stream event until a beat passes;
 - renders nothing and returns the function that stops it.
 
 A host before 0.35.0 answers 404, so the helper stops after its first beat.

@@ -238,6 +238,12 @@ SignalR's automatic reconnect runs after any close, so the client helper decides
   again after the last entry (three rounds by default: one per entry), the helper stops the connection, stops itself
   and calls `onFailed`; build a new connection and helper to try again. So a server that closes every connection at
   once costs three starts per tab, not a tight loop.
+- while the host's access policy refuses the verified prepare (403 `Authentication.AccessDenied` or 503
+  `Authentication.AccessPolicyUnavailable`, see [a refused place](session.md#a-refused-place)) the helper does not give up:
+  it waits 30 seconds, doubling up to 5 minutes, with the same random factor, uses no entry of the ladder and reconnects
+  once the policy allows it. An empty `restartDelaysMs` still gives up at once. The browser cannot read why an upgrade
+  failed, so a refusal that only the handshake meets (with `verify: 'refresh'`, or a policy on the hub alone) counts as any
+  failed start.
 
 `realtimeConnectionOptions` returns the `withUrl` options plus `url`, `attach(connection)` and `stop()`: the helper
 needs the built connection to stop and restart it.

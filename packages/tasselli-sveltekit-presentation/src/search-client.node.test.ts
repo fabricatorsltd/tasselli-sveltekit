@@ -393,6 +393,103 @@ test('a 400 is dropped without a retry, and a 401, 403 or 404 stops the recorder
   }
 });
 
+test('a batch the access policy refuses is dropped, never sent again, and the recorder pauses longer each time', async () => {
+  const denied = failure(403, 'Authentication.AccessDenied');
+  const { usage, calls, gets } = recorder([denied, denied, undefined, denied, undefined], undefined, { maxBatch: 2 });
+  usage.record('page', 'a');
+  await vi.advanceTimersByTimeAsync(10_000);
+  assert.deepEqual(events(calls), [['page:a']]);
+  // Paused for 20 seconds (twice the interval at the jitter's middle): neither the size, a hidden page nor flush() sends.
+  usage.record('page', 'b');
+  usage.record('page', 'c');
+  usage.record('page', 'd');
+  await usage.flush();
+  await vi.advanceTimersByTimeAsync(19_999);
+  assert.strictEqual(calls.length, 1);
+  await vi.advanceTimersByTimeAsync(1);
+  assert.deepEqual(events(calls).slice(1), [['page:b', 'page:c']], 'the queue goes on, without the refused batch; one refusal ends the round');
+  await vi.advanceTimersByTimeAsync(39_999);
+  assert.strictEqual(calls.length, 2, 'then four times');
+  await vi.advanceTimersByTimeAsync(1);
+  assert.deepEqual(events(calls).slice(2), [['page:d']]);
+  // A batch that passed starts the pauses over.
+  usage.record('page', 'e');
+  await vi.advanceTimersByTimeAsync(10_000);
+  usage.record('page', 'f');
+  await vi.advanceTimersByTimeAsync(19_999);
+  assert.strictEqual(calls.length, 4);
+  await vi.advanceTimersByTimeAsync(1);
+  assert.deepEqual(events(calls).slice(3), [['page:e'], ['page:f']]);
+  assert.strictEqual(gets.length, 1, 'the setting is not read again');
+});
+
+test('a batch that waits for its retry when a pause begins is dropped with the refused one', async () => {
+  const { usage, calls } = recorder([failure(502), failure(403, 'Authentication.AccessDenied'), undefined], undefined, { maxBatch: 1, flushInterval: 60_000 });
+  usage.record('page', 'a');
+  await vi.advanceTimersByTimeAsync(1_000);
+  usage.record('page', 'b');
+  await vi.advanceTimersByTimeAsync(60_000);
+  assert.deepEqual(events(calls), [['page:a'], ['page:b']], 'no retry inside the pause');
+  usage.record('page', 'c');
+  await vi.advanceTimersByTimeAsync(120_000);
+  assert.deepEqual(events(calls), [['page:a'], ['page:b'], ['page:c']]);
+});
+
+test('a policy the host cannot read pauses the recorder as a refused place does; any other 503 is retried once', async () => {
+  const { usage, calls } = recorder([failure(503, 'Authentication.AccessPolicyUnavailable'), undefined]);
+  usage.record('page', 'a');
+  await vi.advanceTimersByTimeAsync(10_000);
+  usage.record('page', 'b');
+  await vi.advanceTimersByTimeAsync(19_999);
+  assert.deepEqual(events(calls), [['page:a']]);
+  await vi.advanceTimersByTimeAsync(1);
+  assert.deepEqual(events(calls), [['page:a'], ['page:b']]);
+  const other = recorder([failure(503, 'Usage.Unavailable'), undefined]);
+  other.usage.record('page', 'a');
+  await vi.advanceTimersByTimeAsync(20_000);
+  assert.deepEqual(events(other.calls), [['page:a'], ['page:a']]);
+});
+
+test('a pause is jittered and never longer than five minutes', async () => {
+  vi.spyOn(Math, 'random').mockReturnValue(0.999);
+  const { usage, calls } = recorder([failure(403, 'Authentication.AccessDenied')], undefined, { flushInterval: 60_000 });
+  for (let index = 0; index < 8; index++) usage.record('page', `p${index}`);
+  await vi.advanceTimersByTimeAsync(60_000);
+  for (let round = 1; round < 6; round++) {
+    usage.record('page', `r${round}`);
+    const sent = calls.length;
+    await vi.advanceTimersByTimeAsync(300_000);
+    assert.strictEqual(calls.length, sent + 1, `round ${round}: once, within five minutes`);
+  }
+  usage.stop();
+});
+
+test('a setting the access policy refuses is read again after the pause, and nothing is sent before it answers', async () => {
+  const { usage, calls, gets } = recorder(undefined, [failure(403, 'Authentication.AccessDenied'), { enabled: true }]);
+  usage.record('page', 'a');
+  await vi.advanceTimersByTimeAsync(0);
+  usage.record('page', 'b');
+  await vi.advanceTimersByTimeAsync(19_999);
+  assert.deepEqual([calls.length, gets.length], [0, 1], 'one read, whatever is recorded meanwhile');
+  await vi.advanceTimersByTimeAsync(10_000);
+  assert.deepEqual([events(calls), gets.length], [[['page:a', 'page:b']], 2]);
+
+  const optedOut = recorder(undefined, [failure(403, 'Authentication.AccessDenied'), { enabled: false }]);
+  optedOut.usage.record('page', 'a');
+  await vi.advanceTimersByTimeAsync(60_000);
+  assert.deepEqual([optedOut.calls.length, optedOut.gets.length], [0, 2], 'the person had turned it off');
+});
+
+test('another person signed in during a pause starts without it', async () => {
+  const { usage, calls, person } = recorder([failure(403, 'Authentication.AccessDenied'), undefined]);
+  usage.record('page', 'a');
+  await vi.advanceTimersByTimeAsync(10_000);
+  person.id = 'person-b';
+  usage.record('page', 'b');
+  await vi.advanceTimersByTimeAsync(10_000);
+  assert.deepEqual(events(calls), [['page:a'], ['page:b']]);
+});
+
 test('pagehide sends the rest with keepalive, at most 32 events and 8 KiB, and never retries', async () => {
   const { usage, calls, kept, window } = recorder(undefined, undefined, { maxBatch: 32, flushInterval: 60_000 });
   for (let index = 0; index < 40; index++) usage.record('record', `r${index}`);

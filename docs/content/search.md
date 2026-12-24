@@ -129,6 +129,10 @@ stops asking and `unavailable.search` is true. A search is an ephemeral operatio
   waited, and when the page becomes hidden;
 - a failed batch is retried once after 2 to 10 seconds, with jitter, and then dropped; a 400 is dropped at once; a 401, 403
   or 404 stops the recorder;
+- a refusal of the host's access policy (403 `Authentication.AccessDenied`, 503 `Authentication.AccessPolicyUnavailable`, see
+  [a refused place](session.md#a-refused-place)) drops that batch and any that waits for its retry, and pauses the recorder
+  instead: twice `flushInterval`, then four times, up to 5 minutes, with jitter. Nothing goes out during a pause except the
+  last batch of a page that closes, and later events wait in the queue;
 - on `pagehide` the rest goes out with `client.keepalive('/usage/events', ...)`, at most 32 events and 8 KiB, and is never
   retried: usage memory is a convenience, and losing a few uses is accepted;
 - the person's setting is read once, at the first `record`; a person who opted out, or a session of staff acting as the

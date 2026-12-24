@@ -114,6 +114,8 @@ const kinds = new Set<string>(['page', 'action', 'record']);
 
 const statusOf = (error: unknown) => (error && typeof error === 'object' ? (error as { status?: unknown }).status : undefined);
 const codeOf = (error: unknown) => (error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined);
+const accessRefused = (error: unknown) =>
+  (statusOf(error) === 403 && codeOf(error) === 'Authentication.AccessDenied') || (statusOf(error) === 503 && codeOf(error) === 'Authentication.AccessPolicyUnavailable');
 const isAbort = (error: unknown) => error instanceof Error && error.name === 'AbortError';
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const malformed = () => Object.assign(new Error('Bff.InvalidResponse'), { status: 502, code: 'Bff.InvalidResponse' });
@@ -327,6 +329,7 @@ const keepaliveEvents = 32;
 const keepaliveBytes = 8 * 1024;
 const retryFloorMs = 2_000;
 const retrySpanMs = 8_000;
+const maxPauseMs = 5 * 60_000;
 
 /**
  * Batches the person's uses into the host's usage memory:
@@ -336,6 +339,9 @@ const retrySpanMs = 8_000;
  *   becomes hidden;
  * - a failed batch is retried once after 2 to 10 seconds (with jitter) and then dropped; 400 is dropped at once, and
  *   401, 403 and 404 stop the recorder (the person is signed out, has no scope, or the host has no usage memory);
+ * - the access policy's refusal (403 `Authentication.AccessDenied`, 503 `Authentication.AccessPolicyUnavailable`: the session
+ *   is kept) drops the batch and any that waits for its retry, sends them no second time and pauses the recorder: twice
+ *   `flushInterval`, then four times, up to 5 minutes, with jitter. Events recorded meanwhile wait in the queue;
  * - on `pagehide` the rest goes out with `keepalive`, at most 32 events and 8 KiB, and is never retried;
  * - the person's setting is read once, before the first batch: a person who opted out (or whose session is staff acting as
  *   them, which answers 409) records nothing;
@@ -372,6 +378,9 @@ export function createUsageRecorder(client: SearchHttp, options: UsageRecorderOp
   let stopped = false;
   let ended = false;
   let sending: Promise<void> | undefined;
+  // The access policy's refusals in a row, and when the pause after the last one ends.
+  let refusals = 0;
+  let resumeAt = 0;
 
   const keyOf = (item: UsageKey) => `${item.kind}\u0000${item.id}`;
 
@@ -402,6 +411,7 @@ export function createUsageRecorder(client: SearchHttp, options: UsageRecorderOp
     generation += 1;
     discard();
     setting = undefined;
+    refusals = resumeAt = 0;
     if (refusedByHost) {
       refusedByHost = false;
       enabled = true;
@@ -417,13 +427,21 @@ export function createUsageRecorder(client: SearchHttp, options: UsageRecorderOp
     dropRetries();
   }
 
-  // 401 (signed out), 403 (no scope) and 404 (no usage memory) will not change by sending again.
-  const fatal = (error: unknown) => [401, 403, 404].includes(statusOf(error) as number);
+  // 401 (signed out), 403 (no scope) and 404 (no usage memory) will not change by sending again. The access policy's refusal
+  // will, once the person is back on an allowed network.
+  const fatal = (error: unknown) => [401, 403, 404].includes(statusOf(error) as number) && !accessRefused(error);
+
+  const paused = () => Date.now() < resumeAt;
+  function pause() {
+    refusals += 1;
+    resumeAt = Date.now() + Math.min(maxPauseMs, flushInterval * 2 ** Math.min(refusals, 6) * (0.5 + Math.random()));
+  }
 
   // The person's switch, read once. A 409 is staff acting as the person: nothing is recorded. Another failure leaves
   // the host to decide, which ignores the writes of a person who opted out.
   function allowed(): Promise<boolean> {
     if (setting) return setting;
+    if (paused()) return Promise.resolve(false);
     const asked = generation;
     setting = client.get<unknown>(`${apiBase}/usage/settings`).then(
       (answer) => {
@@ -437,6 +455,12 @@ export function createUsageRecorder(client: SearchHttp, options: UsageRecorderOp
         return on;
       },
       (error: unknown) => {
+        if (generation === asked && accessRefused(error)) {
+          // Not an answer about the person: it is read again after the pause, before anything is sent.
+          setting = undefined;
+          pause();
+          return false;
+        }
         if (generation === asked && (statusOf(error) === 409 || fatal(error))) end();
         return !stopped;
       },
@@ -456,7 +480,7 @@ export function createUsageRecorder(client: SearchHttp, options: UsageRecorderOp
     timer = setTimeout(() => {
       timer = undefined;
       void flush();
-    }, flushInterval);
+    }, Math.max(flushInterval, resumeAt - Date.now()));
   }
 
   function take(): UsageKey[] {
@@ -470,8 +494,10 @@ export function createUsageRecorder(client: SearchHttp, options: UsageRecorderOp
     try {
       // The events route reads no request id, so a batch holds none in the client's shared map.
       await client.operation('/usage/events', { events }, { ephemeral: true });
+      refusals = 0;
     } catch (error) {
       if (fatal(error)) return end();
+      if (accessRefused(error)) return pause();
       // The person changed while the batch was out: it and everything else held were the previous person's.
       if (codeOf(error) === 'Bff.StaleResponse') return discard();
       // A 400 is a batch the host refuses: sending it again would be refused again.
@@ -479,7 +505,8 @@ export function createUsageRecorder(client: SearchHttp, options: UsageRecorderOp
       // Once, 2 to 10 seconds later; a second failure drops the batch.
       const held: ReturnType<typeof setTimeout> = setTimeout(() => {
         retries.delete(held);
-        if (!stopped && enabled) void transmit(events, true);
+        // A pause that began meanwhile drops the batch, as it drops the refused one.
+        if (!stopped && enabled && !paused()) void transmit(events, true);
       }, retryFloorMs + Math.random() * retrySpanMs);
       retries.set(held, events);
     }
@@ -492,14 +519,15 @@ export function createUsageRecorder(client: SearchHttp, options: UsageRecorderOp
     timer = undefined;
     // One send at a time, so a batch never overtakes an earlier one.
     while (sending) await sending.catch(() => undefined);
-    const due = () => queue.size >= (full ? maxBatch : 1);
-    if (stopped || !enabled || !due()) return;
-    if (!(await allowed()) || stopped || !enabled) return;
+    const due = () => queue.size >= (full ? maxBatch : 1) && !paused();
+    if (stopped || !enabled) return;
+    if (!due() || !(await allowed()) || stopped || !enabled) return schedule();
     // Another flush may have started while the setting was read: it goes first. (Read through a function: the compiler
     // takes `sending` as still unset after the loop above.)
     const inFlight = (): Promise<void> | undefined => sending;
     for (let held = inFlight(); held; held = inFlight()) await held.catch(() => undefined);
-    if (stopped || !enabled || !due()) return;
+    if (stopped || !enabled) return;
+    if (!due()) return schedule();
     const run = (async () => {
       while (due() && !stopped && enabled) await transmit(take(), false);
     })();

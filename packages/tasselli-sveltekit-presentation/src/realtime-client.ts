@@ -40,13 +40,17 @@ export interface RealtimeHelperOptions {
   /**
    * The helper gave up: after a final close (or a failed restart) it started the connection again once per entry of
    * `restartDelaysMs`, and each attempt failed or closed again before `stableAfterMs`. The connection and the helper
-   * are stopped; build a new pair to try again later (for example on the next user action).
+   * are stopped; build a new pair to try again later (for example on the next user action). A round whose prepare the
+   * host's access policy refused does not count: see `restartDelaysMs`.
    */
   onFailed?: (error: unknown) => void;
   /**
    * The wait before each start after a final close or a failed restart, each with a random jitter (half to one and a
    * half times), growing on consecutive closes; its length is how many rounds run before `onFailed`. Default 2, 10
-   * and 30 seconds: three rounds.
+   * and 30 seconds: three rounds. While the access policy refuses the prepare (403 `Authentication.AccessDenied`, 503
+   * `Authentication.AccessPolicyUnavailable`: the session is kept, and the person may be back on an allowed network a minute
+   * later) the helper uses no round and goes on, after 30 seconds, then 60, up to 5 minutes, each with the same jitter. An
+   * empty list still gives up at once.
    */
   restartDelaysMs?: readonly number[];
   /** A connection that stayed open this long resets the wait to the first entry. Default 30 seconds. */
@@ -79,6 +83,8 @@ export const realtimeSessionRevokedReason = 'Authentication.SessionRevoked';
 const lockName = 'tasselli-realtime-prepare';
 const hubPattern = /^[a-z][a-z0-9-]{0,31}$/;
 const maxConflictRetries = 2;
+const refusedWaitMs = 30_000;
+const maxRefusedWaitMs = 5 * 60_000;
 
 // One prepare at a time within the tab, when the browser has no Web Locks.
 function tabLocks(): RealtimeLocks {
@@ -98,6 +104,11 @@ function defaultLocks(): RealtimeLocks {
 }
 
 const statusOf = (error: unknown) => (error && typeof error === 'object' ? (error as { status?: unknown }).status : undefined);
+const accessRefusals: Readonly<Record<string, number>> = { 'Authentication.AccessDenied': 403, 'Authentication.AccessPolicyUnavailable': 503 };
+const accessRefused = (error: unknown) => {
+  const status = statusOf(error);
+  return status !== undefined && accessRefusals[String((error as { code?: unknown }).code)] === status;
+};
 
 /** What a SignalR close or reconnect error says: the WebSocket close code and reason, or a server close message. */
 function closeOf(error: Error | undefined): { code?: number; reason: string } {
@@ -130,7 +141,13 @@ export function realtimeConnectionOptions(hub: string, options: RealtimeHelperOp
   // Set after any close the helper did not cause: the next prepare proves the session is still alive.
   let verify = false;
   let restarting = false;
+  // The access policy refused the last prepare, and the waits it cost since one passed. Read here, not from the error of
+  // a close: SignalR's own reconnects end with one that no longer says why.
+  let refused = false;
+  let refusedWaits = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // Ends the wait before a start, which finds the helper stopped.
+  let endWait: (() => void) | undefined;
 
   const signedOut = () => {
     if (stopped) return;
@@ -170,12 +187,14 @@ export function realtimeConnectionOptions(hub: string, options: RealtimeHelperOp
 
   // Starts the connection again after a final close (Tasselli ends a revoked session's connection with a plain
   // Close, which SignalR never reconnects by itself) or a failed start: after a growing, jittered wait, with a
-  // verified prepare, at most one round per `restartDelaysMs` entry unless the connection stayed open in between.
+  // verified prepare, at most one round per `restartDelaysMs` entry unless the connection stayed open in between. A prepare
+  // the access policy refused costs no round.
   async function revive(failure: unknown) {
     if (!connection || stopped || restarting) return;
     if (openedAt !== undefined && Date.now() - openedAt >= stableAfterMs) round = 0;
     openedAt = undefined;
-    if (round >= restartDelaysMs.length) {
+    const waits = refused && restartDelaysMs.length > 0;
+    if (!waits && round >= restartDelaysMs.length) {
       // Given up: the helper is stopped for good, so the stop's own close starts nothing again.
       stopped = true;
       if (timer !== undefined) clearTimeout(timer);
@@ -183,11 +202,18 @@ export function realtimeConnectionOptions(hub: string, options: RealtimeHelperOp
       options.onFailed?.(failure);
       return;
     }
-    const wait = restartDelaysMs[round++]! * (0.5 + Math.random());
+    const wait = (waits ? Math.min(maxRefusedWaitMs, refusedWaitMs * 2 ** refusedWaits++) : restartDelaysMs[round++]!) * (0.5 + Math.random());
     restarting = true;
     let failed: { error: unknown } | undefined;
     try {
-      await new Promise((resolve) => setTimeout(resolve, wait));
+      await new Promise<void>((resolve) => {
+        const held = setTimeout(resolve, wait);
+        endWait = () => {
+          clearTimeout(held);
+          resolve();
+        };
+      });
+      endWait = undefined;
       if (stopped) return;
       verify = true;
       await connection.start();
@@ -208,7 +234,8 @@ export function realtimeConnectionOptions(hub: string, options: RealtimeHelperOp
     for (let attempt = 0; ; attempt++) {
       try {
         const answer = await locks.request(lockName, () => options.prepare(body));
-        verify = false;
+        verify = refused = false;
+        refusedWaits = 0;
         return answer;
       } catch (error) {
         // A version race or a refresh conflict: another tab refreshed at the same moment.
@@ -216,6 +243,7 @@ export function realtimeConnectionOptions(hub: string, options: RealtimeHelperOp
           await new Promise((resolve) => setTimeout(resolve, 100 + Math.random() * 400));
           continue;
         }
+        refused = accessRefused(error);
         if (statusOf(error) === 401) signedOut();
         throw error;
       }
@@ -261,6 +289,7 @@ export function realtimeConnectionOptions(hub: string, options: RealtimeHelperOp
     async stop() {
       stopped = true;
       if (timer !== undefined) clearTimeout(timer);
+      endWait?.();
       await connection?.stop();
     },
   });

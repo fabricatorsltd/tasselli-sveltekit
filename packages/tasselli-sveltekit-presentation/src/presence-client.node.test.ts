@@ -230,6 +230,91 @@ test('404, 401, 400 and 403 stop the helper without a leave; each reaches onErro
   }
 });
 
+test('a 403 of the access policy backs off and comes back with the same beat; the page keeps its presence', async () => {
+  const denied = failure(403, 'Authentication.AccessDenied');
+  const { client, beats, leaves } = fakeClient([snapshot(), denied, denied, snapshot({ viewers: [viewer('u1')] })]);
+  const { errors, changes, document, stop } = track(client);
+  await seconds(0);
+  await seconds(20);
+  assert.deepEqual(errors, [[denied, false]], 'told, and not stopped');
+  await seconds(39);
+  // Shown again inside the wait: the wait stands.
+  document.set('hidden');
+  document.set('visible');
+  await seconds(0);
+  assert.strictEqual(beats.length, 2, 'twice the interval at the jitter\'s middle');
+  await seconds(1);
+  assert.strictEqual(beats.length, 3);
+  await seconds(79);
+  assert.strictEqual(beats.length, 3, 'then four times');
+  await seconds(1);
+  assert.strictEqual(beats.length, 4);
+  assert.strictEqual(changes.length, 2, 'back');
+  await seconds(20);
+  assert.strictEqual(beats.length, 5, 'the regular interval again');
+  assert.strictEqual(leaves.length, 0);
+  stop();
+});
+
+test('a read the access policy refuses reaches onError and the beats go on; the code with another status stops as before', async () => {
+  const source = fakeSource();
+  const { client, beats } = fakeClient([snapshot()], [failure(403, 'Authentication.AccessDenied')]);
+  const { errors, stop } = track(client, { stream: true, eventSource: () => source });
+  await seconds(0);
+  source.emit('presence');
+  await seconds(20);
+  assert.deepEqual([errors.map(([, stopped]) => stopped), beats.length, source.closed], [[false], 2, false]);
+  stop();
+  const other = fakeClient([failure(401, 'Authentication.AccessDenied')]);
+  const signedOut = track(other.client);
+  await seconds(120);
+  assert.deepEqual([signedOut.errors.map(([, stopped]) => stopped), other.beats.length], [[true], 1]);
+});
+
+test('while the beats wait after a refusal, or a read was refused, stream events read nothing until a beat passes', async () => {
+  const denied = failure(403, 'Authentication.AccessDenied');
+  const source = fakeSource();
+  const { client, beats, gets } = fakeClient([snapshot(), denied, snapshot()], [denied, snapshot()]);
+  const { stop } = track(client, { stream: true, eventSource: () => source });
+  const busy = async (span: number) => {
+    for (let second = 0; second < span; second++) {
+      source.emit('presence');
+      await seconds(1);
+    }
+  };
+  await seconds(0);
+  await busy(19);
+  assert.strictEqual(gets.length, 1, 'one refused read, then none');
+  await busy(40);
+  assert.deepEqual([beats.length, gets.length], [2, 1], 'the refused beat waits 40 seconds, and the reads with it');
+  await busy(3);
+  assert.strictEqual(beats.length, 3);
+  assert.isAtLeast(gets.length, 2, 'the beat passed: events read again');
+  stop();
+  // A refused beat stops them with no refused read before.
+  const other = fakeSource();
+  const beat = fakeClient([denied], [snapshot()]);
+  const outside = track(beat.client, { stream: true, eventSource: () => other });
+  await seconds(0);
+  other.emit('presence');
+  await seconds(5);
+  assert.deepEqual([beat.beats.length, beat.gets.length], [1, 0]);
+  outside.stop();
+});
+
+test('while the beats back off after any other failure, stream events still read the viewers', async () => {
+  for (const error of [failure(409, 'Presence.TooManyResources'), failure(429, 'Bff.RateLimited'), failure(503)]) {
+    const source = fakeSource();
+    const { client, beats, gets } = fakeClient([error, snapshot()], [snapshot({ viewers: [viewer('u1')] })]);
+    const { changes, stop } = track(client, { stream: true, eventSource: () => source });
+    await seconds(0);
+    source.emit('presence');
+    await seconds(0);
+    assert.deepEqual([beats.length, gets.length, changes.length], [1, 1, 1], String(error.status));
+    stop();
+  }
+});
+
 test('409, 429, 503 and a network failure back off with jitter, honor Retry-After and recover', async () => {
   for (const error of [failure(409, 'Presence.TooManyResources'), failure(429, 'Bff.RateLimited'), failure(503), failure(0, 'Bff.NetworkFailure')]) {
     const { client, beats } = fakeClient([error, error, snapshot()]);

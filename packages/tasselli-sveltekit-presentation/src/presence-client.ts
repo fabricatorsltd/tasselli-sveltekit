@@ -64,8 +64,9 @@ export interface TrackPresenceOptions {
   onChange: (snapshot: PresenceSnapshot) => void;
   /**
    * A beat or a read failed. `stopped` is true when the helper ended itself: 400 (a request the BFF refused as
-   * malformed), 401 (signed out), 403 or 404 (the record is gone, or the host does not offer presence). Otherwise the
-   * helper tries again after a growing, jittered wait.
+   * malformed), 401 (signed out), 403 or 404 (the record is gone, or the host does not offer presence). Otherwise, and for
+   * the 403 `Authentication.AccessDenied` of the access policy (the person is where the host does not allow them; the
+   * session is kept), the helper tries again after a growing, jittered wait.
    */
   onError?: (error: unknown, stopped: boolean) => void;
   /** The BFF API base of the client. Default `/api`; the routes are `<apiBase>/presence/<type>/<id>`. */
@@ -101,6 +102,7 @@ const maxBackoffMs = 5 * 60_000;
 const writeMarginMs = 1_000;
 
 const statusOf = (error: unknown) => (error && typeof error === 'object' ? (error as { status?: unknown }).status : undefined);
+const accessDenied = (error: unknown) => statusOf(error) === 403 && (error as { code?: unknown }).code === 'Authentication.AccessDenied';
 
 function isSnapshot(value: unknown): value is PresenceSnapshot {
   if (!value || typeof value !== 'object') return false;
@@ -118,7 +120,8 @@ function isSnapshot(value: unknown): value is PresenceSnapshot {
  *   beat, and sends a change to `viewing` even from a hidden page so the others stop seeing unsaved changes;
  * - leaves with `keepalive` on `pagehide` and on `stop`, and joins again when the page returns from the back-forward cache;
  * - with `stream`, reads after each event of the BFF's stream (not while hidden: the next visible beat answers);
- * - stops by itself on 400, 401, 403 and 404, and backs off with jitter on 409, 429, 503 and any other failure.
+ * - stops by itself on 400, 401, 403 and 404, and backs off with jitter on 409, 429, 503, any other failure and the access
+ *   policy's 403 `Authentication.AccessDenied`.
  *
  * `minimumWriteMs` must be at least the host's `MinimumWriteInterval`: the host drops a write inside that window and still
  * answers 200. Throws `TypeError` for a type, an id or a client id outside the host's grammar, and for a
@@ -164,6 +167,8 @@ export function trackPresence(client: PresenceClient, options: TrackPresenceOpti
   // The earliest time a read the stream asked for may run, and the timer that waits for it.
   let lastReadAt = Number.NEGATIVE_INFINITY;
   let readTimer: ReturnType<typeof setTimeout> | undefined;
+  // The access policy refused a read: the next beat that passes answers the snapshot, and lets reads go again.
+  let readRefused = false;
   let source: PresenceEventSource | undefined;
 
   const visible = () => doc?.visibilityState !== 'hidden';
@@ -177,11 +182,12 @@ export function trackPresence(client: PresenceClient, options: TrackPresenceOpti
     options.onChange({ viewers: snapshot.viewers, truncated: snapshot.truncated, beatIntervalSeconds: snapshot.beatIntervalSeconds });
   }
 
-  // 400, 401, 403 and 404 end the helper: nothing a later beat sends would be answered differently.
+  // 400, 401, 403 and 404 end the helper: nothing a later beat sends would be answered differently. The access policy's
+  // refusal is about the place: the same beat passes once the person is back on an allowed network.
   function failed(error: unknown, backoff = true) {
     if (stopped) return;
     const status = statusOf(error);
-    if (status === 400 || status === 401 || status === 403 || status === 404) {
+    if (status === 400 || status === 401 || (status === 403 && !accessDenied(error)) || status === 404) {
       end(false);
       options.onError?.(error, true);
       return;
@@ -240,10 +246,13 @@ export function trackPresence(client: PresenceClient, options: TrackPresenceOpti
       if (!failure) client.keepalive(`${path}/leave`, { clientId });
       return;
     }
-    if (failure) failed(failure.error);
-    else {
+    if (failure) {
+      if (accessDenied(failure.error)) readRefused = true;
+      failed(failure.error);
+    } else {
       failures = 0;
       retryAt = 0;
+      readRefused = false;
       joined = true;
       lastBeatAt = Date.now();
       answers++;
@@ -255,7 +264,7 @@ export function trackPresence(client: PresenceClient, options: TrackPresenceOpti
 
   async function read() {
     readTimer = undefined;
-    if (stopped || paused) return;
+    if (stopped || paused || readRefused) return;
     lastReadAt = Date.now();
     const before = answers;
     try {
@@ -265,12 +274,13 @@ export function trackPresence(client: PresenceClient, options: TrackPresenceOpti
       // A beat answered while the read was out is newer than the read.
       if (answers === before) deliver(answer);
     } catch (error) {
+      readRefused = accessDenied(error);
       failed(error, false);
     }
   }
 
-  // A stream event: read now, or once the second since the last read has passed. A hidden page reads nothing; its next
-  // visible beat answers the snapshot.
+  // A stream event: read now, or once the second since the last read has passed. A hidden page reads nothing, nor does one
+  // refused for its place until a beat passes, which answers the snapshot.
   function changed() {
     if (stopped || paused || !visible() || readTimer !== undefined) return;
     const wait = lastReadAt + readSpacingMs - Date.now();
