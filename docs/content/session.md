@@ -348,11 +348,13 @@ a refresh; they reach the caller or `/elevation`.
 ## Sign in and out
 
 [The ceremonies](ceremonies.md) call these; a product that runs its own login routes can call them directly with
-the value of a Tasselli login answer. Bind first: the anonymous login routes need the client binding and its CSRF
+the value of a Tasselli login answer. Admit the browser request first, as every write: a login comes from a page of your
+own app. Then bind: the anonymous login routes need the client binding and its CSRF
 token, and `readState` no longer binds a visitor without session cookies, so a login without `ensureBinding` would
 start with a 403 `ClientRejected` and a second round trip:
 
 ```ts
+session.admitWrite(event, context);
 await session.ensureBinding(event, context);
 const answer = await session.upstream(event, context, '/auth/identity/login/browser/password', { method: 'POST', body });
 const value = envelopeValue(answer.data);
