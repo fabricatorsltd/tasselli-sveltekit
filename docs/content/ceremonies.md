@@ -162,7 +162,8 @@ guesses), and lives 10 minutes (at most 32 per browser; `receipts: { lifetimeMs,
   product routes that honour the key can be certified; the replay-safe Tasselli routes are the ones that take a
   `requestId` (login steps, refresh, session login), which the Kit already repeats with their held id. The transport
   sends the key only on a route marked `idempotent`, and takes the first matching route: `createBff` refuses a product
-  route listed for the same path without `idempotent: true`; a product that builds the session itself keeps
+  route listed for the same path without `idempotent: true`, when [it finds it](#a-write-on-a-known-version); a product
+  that builds the session itself keeps
   `table.routes` ahead of its own for those paths. At send time the transport refuses to drop the key: a retried write
   whose matched route is not idempotent answers 503 `Bff.InvalidConfiguration` and sends nothing. Two processes that
   repeat the same request id at once may both send the key; that is safe only because the route is certified to answer
@@ -689,7 +690,7 @@ const ceremonies = ceremonyTable({
 `confirm: true` marks a signed-in `write`. It excludes `stepUp`, `proof`, `retry`, `uses`, `endsSession` and
 `refusal`, so no step-up header and no held proof is ever sent with a confirmable write, and the table refuses the
 entry otherwise. The table sets `confirmable: true` on its [route](transport.md); a product route listed first for the
-same path without it makes `createBff` throw. The table also serves `<operation>/resume` for it (`/projects/delete/resume`
+same path without it makes `createBff` throw, when [it finds it](#a-write-on-a-known-version). The table also serves `<operation>/resume` for it (`/projects/delete/resume`
 here, mounted like any operation), and `actionConfirmation()` serves `/action-confirmations/verify`. A host before 0.34
 answers 404 to the verification, and the capability gate below keeps a confirmable write from going out first.
 
@@ -716,7 +717,8 @@ once:
 The BFF holds only the request of a confirmable write, never its answer, and the receipt says only that the answer went
 out: the same request id again, on the write or on its `/resume`, answers 409 `Bff.OneTimeResponseAlreadyDelivered`. A
 lost answer is 409 `Bff.OutcomeUnknown`, and the secret in it is lost with it: the person runs the write again and
-confirms it again. `stateless: true` answers without a state read after the commit.
+confirms it again. After a lost answer of `/resume`, the original request id is challenged again instead: have the page
+read the record before the person confirms, because the first send may have run. `stateless: true` answers without a state read after the commit.
 
 The BFF checks the host's guard with the capability, not by trusting the page: `features.actionConfirmation` is true
 only when the host registered action confirmation and its guard middleware is in the pipeline. A confirmable first call

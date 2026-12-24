@@ -51,8 +51,9 @@ code.
   proof or a ticket that went out is never sent again. `stepUpWrite` takes `requireIdempotent`, as `upstream` does. See
   [a key the page chooses](docs/content/ceremonies.md#a-key-the-page-chooses).
 - Fixed: with `retry: 'idempotent'`, a repeat of a lost write that was refused (a 429 after a 503) dropped the key, so the
-  next try went with a new one and could run the write twice. The key now stays until the write has an answer. Update the
-  presentation package too: the browser must keep the request id. An anonymous write that was the browser's first call
+  next try went with a new one and could run the write twice. The key now stays until the write has an answer, for as long
+  as the browser keeps the request id (5 minutes) and the BFF the receipt (10); for later repeats use
+  `field.idempotencyKey()`. Update the presentation package too: the browser must keep the request id. An anonymous write that was the browser's first call
   answered its repeat with 409 `Bff.BindingChanged`; it now goes again with its key.
 - An observation names `Authentication.ApprovalRefused` and `Authentication.ApprovalExpired`.
 - `fabricators.tasselli` adds `deviceKeyApproval`, `>=0.39.0 <0.40.0`. Every other range (BFF and presentation) now ends
