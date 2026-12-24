@@ -143,15 +143,17 @@
       open = true;
       return;
     }
+    // The dialog was closed and opened again while this ran: what is on screen now is another question.
+    const reopened = open && closings !== opening;
     if (outcome.status === 'done') {
-      open = false;
+      if (!reopened) open = false;
       onDone?.(outcome.value);
       return;
     }
     const handled = !outcome.stepUp && onError !== undefined;
     if (handled) onError(outcome.error);
     // The person sees what happened: inside the open dialog, or in the dialog this opens after a skip.
-    if (fromDialog || !handled) {
+    if (!reopened && (fromDialog || !handled)) {
       failure = { error: outcome.error };
       open = true;
     }
@@ -263,7 +265,10 @@
     if (!open) {
       closings += 1;
       asked = false;
+      // What was typed and what failed belong to this opening, however it closed and however the next one starts.
       untrack(() => {
+        phrase = '';
+        failure = undefined;
         mode = 'classic';
         challenge = undefined;
         notice = '';

@@ -536,3 +536,37 @@ describe('ConfirmDialog: what was confirmed', () => {
     await waitFor(() => expect(dialogOf()).toBeNull());
   });
 });
+
+describe('ConfirmDialog: one opening', () => {
+  it.each(['a success', 'a failure'])('leaves a dialog opened again as it is when %s of the earlier opening arrives', async (kind) => {
+    let settle!: () => void;
+    const action = () => new Promise<string>((resolve, reject) => (settle = () => (kind === 'a success' ? resolve('done') : reject(new Error('refused')))));
+    const onDone = vi.fn();
+    const confirm = { title: 'Delete A?', label: 'Delete', action, onDone, open: true } as ConfirmDialogProps;
+    const view = render(Host, { props: { confirm } });
+    await userEvent.setup().click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirm' }));
+    await view.rerender({ confirm: { ...confirm, open: false } });
+    await view.rerender({ confirm: { ...confirm, title: 'Delete B?', open: true } });
+    settle();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const dialog = screen.getByRole('alertdialog', { name: 'Delete B?' });
+    expect(within(dialog).getByRole('alert').textContent).toBe('');
+    expect(onDone).toHaveBeenCalledTimes(kind === 'a success' ? 1 : 0);
+  });
+
+  it('starts an opening through the open prop with an empty phrase and no failure', async () => {
+    const confirm = { title: 'Delete A?', label: 'Delete', typed: { phrase: 'delete' }, action: vi.fn(async () => Promise.reject(new Error('refused'))), open: true } as ConfirmDialogProps;
+    const view = render(Host, { props: { confirm } });
+    const user = userEvent.setup();
+    const field = () => within(screen.getByRole('alertdialog')).getByRole('textbox') as HTMLInputElement;
+    await user.type(field(), 'delete{Enter}');
+    await waitFor(() => expect(within(screen.getByRole('alertdialog')).getByRole('alert').textContent).not.toBe(''));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(dialogOf()).toBeNull());
+    await view.rerender({ confirm: { ...confirm, title: 'Delete B?', open: false } });
+    await view.rerender({ confirm: { ...confirm, title: 'Delete B?', open: true } });
+    await waitFor(() => expect(dialogOf()).not.toBeNull());
+    expect(field().value).toBe('');
+    expect(within(screen.getByRole('alertdialog')).getByRole('alert').textContent).toBe('');
+  });
+});
