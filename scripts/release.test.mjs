@@ -4,13 +4,17 @@ import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join, parse, resolve } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { checkManifests, distTag, expectedPackages, prepareOutput, publishWithRetry, registryState } from './release-lib.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const manifests = await Promise.all(
   (await readdir(join(root, 'packages'))).sort().map(async (name) => JSON.parse(await readFile(join(root, 'packages', name, 'package.json'), 'utf8'))),
 );
+
+// The tests that run a script start many processes (tar, node, bash, jq, git), one of them about thirty: a loaded machine
+// takes longer than the default 5 seconds.
+const processes = { timeout: 30_000 };
 
 const folders = [];
 async function scratch() {
@@ -68,7 +72,7 @@ describe('the release set', () => {
   });
 });
 
-describe('release-publish', () => {
+describe('release-publish', processes, () => {
   // Writes one tarball per manifest (only package/package.json inside) and their SHA256SUMS, as the verify job does.
   async function artifact(set) {
     const dir = await scratch();
@@ -167,7 +171,7 @@ describe('publishWithRetry', () => {
   });
 });
 
-describe('the publish gate', () => {
+describe('the publish gate', processes, () => {
   const workflow = readFileSync(join(root, '.github', 'workflows', 'publish.yaml'), 'utf8');
   // The run block of a step, as the runner gets it.
   const block = (step) => {
@@ -193,9 +197,11 @@ describe('the publish gate', () => {
     [`repos/${repository}/rulesets/2`]: { conditions: { ref_name: { include: ['refs/tags/v*'] } }, rules: [{ type: 'creation' }, { type: 'update' }, { type: 'deletion' }] },
     ...overrides,
   });
-  // Runs the step with a gh that answers only the given API paths (any other path fails, as a 404 does) and the real jq.
-  async function gate(responses, { run = script, cwd, env = {} } = {}) {
-    const bin = await scratch();
+  // A gh that answers only the API paths in FAKE_GH; any other path fails, as a 404 does. Written once: macOS checks an
+  // executable the first time it runs, which takes longer than the rest of the step.
+  let bin;
+  beforeAll(async () => {
+    bin = await mkdtemp(join(tmpdir(), 'kit-release-gh-'));
     const gh = [
       `#!${process.execPath}`,
       "const { execFileSync } = require('node:child_process');",
@@ -209,6 +215,10 @@ describe('the publish gate', () => {
       "process.stdout.write(jq < 0 ? body : execFileSync('jq', ['-r', rest[jq + 1]], { input: body }));",
     ].join('\n');
     await writeFile(join(bin, 'gh'), gh, { mode: 0o755 });
+  });
+  afterAll(() => rm(bin, { recursive: true, force: true }));
+  // Runs the step with that gh and the real jq.
+  async function gate(responses, { run = script, cwd, env = {} } = {}) {
     return spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', run], {
       encoding: 'utf8',
       cwd,
