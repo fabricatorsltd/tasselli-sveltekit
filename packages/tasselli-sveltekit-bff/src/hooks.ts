@@ -3,7 +3,7 @@ import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
 import { presentationFor, type PresentationSource, type ResolvedPresentation } from '@tasselli/sveltekit-presentation/presentation';
 import { defineRoutes, publicRedirect, robotsHeaders, robotsMeta, routePolicy, type RoutePolicy, type RouteTable, type Visibility } from '@tasselli/sveltekit-seo/policy';
 import { AppError } from './internal/app-error.ts';
-import { fillPlaceholders } from './internal/page-placeholders.ts';
+import { pageFiller } from './internal/page-placeholders.ts';
 import { BffConfigurationError, type BffConfig, type BffSettings } from './internal/settings.ts';
 import { traceFromRequest, visibleTraceId, type TraceLocals, type TraceTrust } from './trace.ts';
 import { errorResponse } from './transport.ts';
@@ -196,6 +196,14 @@ export function createHandle(options: HandleOptions): Handle {
   const errorPage = options.errorPage ?? defaultErrorPage;
   const publicCache = options.publicCacheControl ?? 'private, max-age=60';
   const isApi = (pathname: string) => pathname === routes.apiBase || pathname.startsWith(`${routes.apiBase}/`);
+  // The template is the same for every page: each placeholder it lacks is named once.
+  const lacking = new Set<string>();
+  const warnMissing = (names: readonly string[]) => {
+    const told = names.filter((name) => !lacking.has(name));
+    if (!told.length) return;
+    for (const name of told) lacking.add(name);
+    console.warn(`[page] app.html lacks ${told.map((name) => `%kit.${name}% ${name === 'robots' || name === 'head' ? 'in <head>' : 'on <html>'}`).join(', ')}: pages are sent without it. Add it to src/app.html.`);
+  };
 
   /** `visitorDependent`: an answer chosen from the visitor's cookie or language, never stored and keyed on both. */
   async function finish(event: RequestEvent, policy: RoutePolicy, source: Response, presentation?: ResolvedPresentation, visitorDependent = false): Promise<Response> {
@@ -322,16 +330,20 @@ export function createHandle(options: HandleOptions): Handle {
       }
       let markup: PageMarkup | undefined;
       const current = () => locals.presentation ?? presentation;
+      const fill = pageFiller(
+        () => ({
+          lang: current().locale,
+          timezone: current().timeZone,
+          robots: robotsMeta(policy),
+          attributes: markup?.attributes ?? '',
+          head: markup?.head ?? '',
+        }),
+        warnMissing,
+      );
       const response = await resolve(request === event.request ? event : { ...event, request: withSignal(request, event.request.signal) }, {
-        transformPageChunk: ({ html }) => {
+        transformPageChunk: ({ html, done }) => {
           markup ??= options.pageMarkup?.(isPublic ? publicView(event, presentation) : event, { visibility: policy.visibility }) ?? {};
-          return fillPlaceholders(html, () => ({
-            lang: current().locale,
-            timezone: current().timeZone,
-            robots: robotsMeta(policy),
-            attributes: markup?.attributes ?? '',
-            head: markup?.head ?? '',
-          }));
+          return fill(html, done);
         },
       });
       delete locals.adoptPresentation;

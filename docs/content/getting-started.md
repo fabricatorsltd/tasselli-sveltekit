@@ -61,7 +61,18 @@ export const handleError = createHandleError();
 
 The handle checks the configuration (503 when invalid) and the host (421), starts the trace, resolves the locale and
 time zone, marks every route private for crawlers and sets the security headers. See [server hooks](hooks.md) for
-Paraglide, the indexing policy and the page placeholders (`%kit.lang%`, `%kit.timezone%`, `%kit.robots%`).
+Paraglide and the indexing policy.
+
+Put the five page placeholders in `src/app.html`; the handle fills them ([what each one is](hooks.md#what-the-handle-does)):
+
+```html
+<html lang="%kit.lang%" data-timezone="%kit.timezone%" %kit.attributes%>
+  <head>
+    %kit.robots%
+    %kit.head%
+    %sveltekit.head%
+  </head>
+```
 
 Declare the locals the Kit reads and writes:
 
