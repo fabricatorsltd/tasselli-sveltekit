@@ -872,7 +872,7 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.auth.login` | Username or email | `AuthFlow` |
 | `kit.auth.submit_login` | Sign in | `AuthFlow` |
 | `kit.auth.signed_in` | You are signed in. | `AuthFlow` |
-| `kit.auth.unavailable` | Sign-in is not available right now. Try again later. | `AuthFlow` |
+| `kit.auth.unavailable` | Sign-in is not available right now. Try again later. | `AuthFlow`, for an `unavailable` state; one refused by the host's access policy shows `kit.error.access_denied` or `kit.error.access_unavailable` instead |
 | `kit.auth.provider_failed` | The sign-in with your provider did not finish. Try again. | `AuthFlow` |
 | `kit.auth.expired` | This sign-in expired. Start again. | `AuthFlow` |
 | `kit.auth.title_login` | Sign in | `AuthFlow` |

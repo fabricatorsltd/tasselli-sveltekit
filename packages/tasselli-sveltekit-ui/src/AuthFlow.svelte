@@ -40,6 +40,9 @@
     class: className,
   }: AuthFlowProps = $props();
 
+  // A signed-in state the access policy refused: the session is good, and trying to sign in again would not help.
+  const refusedAccess = ['Authentication.AccessDenied', 'Authentication.AccessPolicyUnavailable'];
+
   const ui = getUiContext();
   const id = $props.id();
   const api = $derived(client ?? ui.client);
@@ -119,7 +122,7 @@
     if (failure) return isPasskeyFailure(failure.error) ? ui.t(passkeyFailureKey(failure.error)) : ceremonyErrorMessage(ui, failure.error);
     if (expired) return ui.t('kit.auth.expired');
     if (ended) return ended;
-    if (current?.status === 'unavailable') return ui.t('kit.auth.unavailable');
+    if (current?.status === 'unavailable') return refusedAccess.includes(current.error.code) ? ceremonyErrorMessage(ui, current.error) : ui.t('kit.auth.unavailable');
     if (current?.flowError) {
       // A provider login refused because the one factor lives in another client's app (Tasselli 0.35) says so.
       const flow = current.flowErrorReason ? { code: current.flowError, params: { reason: current.flowErrorReason } } : { code: current.flowError };

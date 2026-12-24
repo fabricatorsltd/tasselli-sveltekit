@@ -105,6 +105,8 @@ code.
   [approval in the app](docs/content/ceremonies-ui.md#approval-in-the-app).
 - `SecurityPanel` and the account change step-up count the app as a second factor when step-up lists it.
 - `/stepup` exports `beginApproval`, `watchApproval` and `approvalOperations`, for a product that builds its own screen.
+- `AuthFlow` shows `kit.error.access_denied` or `kit.error.access_unavailable` when the access policy refused the state,
+  instead of the general `kit.auth.unavailable`. No new messages.
 - A `qr` renderer that takes over three seconds counts as failed, in `SecurityPanel` too: the secret and the address show.
 - New component `/CopyValue.svelte` (workers-safe): a value with a copy button, whose result is announced, and optionally a
   download as a text file. `SecurityPanel` and `WebhookSubscriptions` already used it; its `kit.copy.*` texts are the same. In

@@ -1,9 +1,10 @@
 import { createRawSnippet } from 'svelte';
-import { render, screen, waitFor, within } from '@testing-library/svelte';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import AuthHost from '../test/AuthHost.svelte';
 import { anonymous, authenticated, failure, fakeClient, secondFactor, type FakeClient } from '../test/fixtures.js';
+import { kitMessagesIt } from './messages-it.js';
 import type { AuthFlowProps } from './props.js';
 
 const signedIn = { state: authenticated(), value: { status: 'signedIn' } };
@@ -183,6 +184,31 @@ describe('AuthFlow: password login', () => {
     await user.type(screen.getByLabelText('Username or email'), 'a');
     await user.type(screen.getByLabelText('Password'), 'b{Enter}');
     expect(client.calls).toEqual([]);
+  });
+
+  it('says why when the access policy refuses the state, in both languages and without the rule', async () => {
+    for (const [code, state, english, translated] of [
+      ['Authentication.AccessDenied', 403, 'This is not allowed from where you are or in this situation. Contact your administrator if you need access.', "Da dove ti trovi o in questa situazione non è consentito. Se ti serve l'accesso, contatta l'amministratore."],
+      ['Authentication.AccessPolicyUnavailable', 503, 'Access could not be checked right now. Try again in a moment.', "Non è stato possibile verificare l'accesso in questo momento. Riprova tra poco."],
+    ] as const) {
+      for (const [text, config] of [
+        [english, {}],
+        [translated, { messages: kitMessagesIt }],
+        ['The words of the product', { errorMessage: () => 'The words of the product' }],
+      ] as const) {
+        const client = fakeClient({ '/login/password': signedIn }, { status: 'unavailable', csrf: 'c', error: { code, status: state } });
+        const user = mount(client, {}, { config });
+        await waitFor(() => expect(alertText()).toBe(text));
+        await user.type(screen.getByLabelText('Password'), 'b{Enter}');
+        expect(client.calls).toEqual([]);
+        cleanup();
+      }
+    }
+  });
+
+  it('keeps the general text for any other code of an unavailable state', async () => {
+    mount(fakeClient({}, { status: 'unavailable', csrf: 'c', error: { code: 'Authentication.AttemptsExceeded', status: 429 } }));
+    await waitFor(() => expect(alertText()).toBe('Sign-in is not available right now. Try again later.'));
   });
 
   it('shows no sign-in form to someone already signed in', () => {
