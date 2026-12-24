@@ -285,7 +285,8 @@ Wraps the trigger and the action it confirms. A plain press opens a dialog with 
 While the action runs, Confirm and Cancel ignore presses, the dialog cannot be dismissed, a polite status says
 `kit.confirm.working`, and the action cannot start twice. A held Enter or Space counts once: a repeated key on the
 trigger or on a dialog button is ignored, and Confirm ignores the keyboard click of a key still held from the trigger,
-so holding Enter opens the dialog once and neither confirms nor reopens it. The error line is part of the dialog's
+so holding Enter opens the dialog once and neither confirms nor reopens it. Confirm also ignores the second click of a
+double click, so a double click on the trigger never confirms. The error line is part of the dialog's
 description, so the message of a failed skip is read when the dialog opens.
 
 `action` reads the page when it runs. In a list, give each row its own dialog with a keyed `{#each}`, so a dialog never

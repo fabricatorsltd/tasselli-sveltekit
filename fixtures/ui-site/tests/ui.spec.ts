@@ -35,6 +35,25 @@ test.describe('modal dialog behavior', () => {
     }
   });
 
+  test('a double click where Confirm appears opens the dialog and confirms nothing', async ({ page }) => {
+    await page.getByRole('button', { name: 'Plain' }).click();
+    const confirm = page.getByRole('dialog').or(page.getByRole('alertdialog')).getByRole('button', { name: 'Confirm' });
+    const box = (await confirm.boundingBox())!;
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
+    // The trigger moved under the spot where Confirm appears, so both clicks land there, as one double click.
+    const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await page.getByRole('button', { name: 'Plain' }).evaluate((element, spot) => {
+      Object.assign((element as HTMLElement).style, { position: 'fixed', left: `${spot.x - 20}px`, top: `${spot.y - 10}px` });
+    }, at);
+    await page.mouse.dblclick(at.x, at.y, { delay: 20 });
+    await expect(page.getByRole('alertdialog')).toBeVisible();
+    expect((await counts(page)).plain).toBe(0);
+    await page.mouse.click(at.x, at.y);
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
+    expect((await counts(page)).plain).toBe(1);
+  });
+
   test('closes on Escape and returns focus to the trigger', async ({ page }) => {
     const trigger = page.getByRole('button', { name: 'Plain' });
     await trigger.focus();

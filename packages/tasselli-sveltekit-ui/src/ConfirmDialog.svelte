@@ -404,6 +404,8 @@
   function confirmPressed(event: MouseEvent) {
     // Confirm takes a press that started in the dialog, not the click of a key still held from the trigger.
     if (event.detail === 0 && heldKey !== undefined) return;
+    // Nor the second click of a double click on whatever opened it, which lands here before the question was read.
+    if (event.detail > 1) return;
     if (!typedOk || pending) return;
     if (mode === 'challenge') void confirmChallenge();
     else void execute(true);
