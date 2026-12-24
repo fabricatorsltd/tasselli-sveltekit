@@ -582,12 +582,23 @@ table, or the entry's `callbackPath`): a GET with its query, or a form_post, an 
 POST of at most 32 KB. The backend cookies of the answer (continuation, intent and nonce deletions) go to the context.
 The backend's redirect must name a local path, and the browser always goes to
 `oidc.returnPath`, never to the backend's `Location`. Any failure (no flow for this provider, a refused answer, a
-foreign location) is kept as `flowError` and the browser goes to `oidc.returnPath` all the same. Only a successful
-callback ends the pending flow; a failed one leaves it until it expires (5 minutes), so a callback request anyone can
+foreign location) is kept as `flowError` and the browser goes to `oidc.returnPath` all the same. A failed callback
+leaves the pending flow until it expires (5 minutes), so a callback request anyone can
 send cannot end a login in progress, and the real callback that follows clears `flowError`. The callback is sent
 straight through the transport with the backend cookies: never through the session's rebind and retry, so the
-provider's code is sent once. That page finishes
-with `/login/oidc/complete`.
+provider's code is sent once.
+
+That page finishes with `/login/oidc/complete`, as soon as it opens. The flow stays until then, with the cookie of the
+host that the completion spends:
+
+- The state keeps its `flow`, so a [`cancel`](#mount-the-routes) of that scope drops the flow and the cookie: nobody can
+  complete the login after it. A new begin and any other sign-in do the same.
+- The page has 5 minutes from the callback, as long as the host keeps its cookie. After them the flow
+  and its cookie are gone, whoever opens the page again, and the person starts over. A page that asks something before
+  the completion must do it within that time.
+- A completion the host refuses ends the flow when the host takes its cookie back. With `Authentication.AccountNotLinked`
+  the flow stays as long as the registration (`registrationExpiresAt`), so the product's route can register the person
+  and the page complete again.
 
 ### Apple's form_post
 

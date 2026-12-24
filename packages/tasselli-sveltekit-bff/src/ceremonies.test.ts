@@ -977,6 +977,125 @@ test('a flow reaches the backend only through its own callback handler', async (
   assert.throws(() => setup({}).ceremonies.oidcCallback(), TypeError, /fixed OIDC callback/);
 });
 
+// A login back from its provider: the host's outcome cookie is in the jar and the page has only to complete it.
+const outcome = (value = 'sealed') => tasselliCookie(`${prefix}continuation`, value, { maxAge: 300 });
+const backAtHost = (value?: string) => new Response(null, { status: 302, headers: { location: '/login/oidc', 'set-cookie': outcome(value) } });
+const spent = (response: Response) => {
+  response.headers.append('set-cookie', tasselliCookieDeletion(`${prefix}continuation`));
+  return response;
+};
+const sentOutcome = (request: Request | undefined) => /continuation=([^;]*)/.exec(request?.headers.get('cookie') ?? '')?.[1];
+
+async function returned(routes: Record<string, Handler[]>, options: Parameters<typeof setup>[1] = {}) {
+  const harness = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/oidc/google/begin': [Response.json({ authorizationUrl: authorizeUrl }), Response.json({ authorizationUrl: authorizeUrl })],
+    'GET /auth/oidc/callback/google': [backAtHost(), backAtHost('second')],
+    'GET /auth/identity/state': [stateAnswer(), stateAnswer()],
+    ...routes,
+  }, options);
+  const callback = () => harness.send(harness.ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google?code=c&state=y' });
+  await harness.op('/oidc/google/begin');
+  await callback();
+  const cancel = async (flow: string) => {
+    const answer = await harness.send(harness.ceremonies.cancel, { method: 'POST', headers: { origin: 'https://app.example', 'x-app-csrf': harness.csrf()!, 'content-type': 'application/json' }, body: JSON.stringify({ flow }) });
+    return { status: answer.status, body: await answer.json() };
+  };
+  return { ...harness, callback, cancel, completions: () => harness.requests.filter((request) => new URL(request.url).pathname.endsWith('/oidc/complete')) };
+}
+
+test('a login that came back from its provider is cancelled with the cookie that would complete it', async () => {
+  const { state, op, cancel, withContext, completions } = await returned({
+    'POST /auth/identity/login/browser/oidc/complete': [() => { throw new Error('no answer'); }, tasselliErrorResponse('Authentication.InvalidProof', { status: 401 })],
+  });
+  const shown = await state();
+  assert.deepEqual([shown.status, shown.oidc], ['anonymous', { provider: 'google', purpose: 'login', outcome: 'completed' }]);
+  assert.match(shown.flow, /^[A-Za-z0-9_-]{43}$/, 'the page can name the flow it shows');
+  assert.strictEqual((await op('/login/oidc/complete')).status, 503);
+  assert.strictEqual((await state()).flow, shown.flow, 'a completion without an answer keeps it');
+  const cancelled = await cancel(shown.flow);
+  assert.deepEqual([cancelled.status, cancelled.body.state.status], [200, 'anonymous']);
+  assert.deepEqual(await withContext((context) => [context.pending, context.loginStep, context.oidcOutcome, Object.keys(context.cookies)]), [undefined, undefined, undefined, [`${prefix}client`]]);
+  // The page is opened again: its completion has nothing left to complete.
+  assert.strictEqual((await op('/login/oidc/complete')).status, 401);
+  assert.deepEqual(completions().map(sentOutcome), ['sealed', undefined]);
+});
+
+test('a completion whose answer is lost is repeated by the same browser and signs in', async () => {
+  const { op, withContext, completions } = await returned({
+    'POST /auth/identity/login/browser/oidc/complete': [() => { throw new Error('no answer'); }, () => spent(signedInAnswer())],
+  });
+  const requestId = newId();
+  assert.strictEqual((await op('/login/oidc/complete', {}, { requestId })).status, 503);
+  const answer = await op('/login/oidc/complete', {}, { requestId });
+  assert.deepEqual([answer.status, answer.body.state.status], [200, 'authenticated']);
+  const [first, second] = completions();
+  assert.deepEqual([sentOutcome(first), sentOutcome(second)], ['sealed', 'sealed']);
+  assert.strictEqual((await json(first!)).requestId, (await json(second!)).requestId, 'one step for the host');
+  assert.deepEqual(await withContext((context) => [context.pending, Object.keys(context.cookies).sort()]), [undefined, ['access', 'client', 'refresh'].map((name) => prefix + name)], 'the flow leaves without the cookies of the session');
+});
+
+test('a login that came back and is not completed lapses with its cookie after five minutes', async () => {
+  const { op, state, withContext, completions } = await returned({ 'POST /auth/identity/login/browser/oidc/complete': [tasselliErrorResponse('Authentication.InvalidProof', { status: 401 })] });
+  const left = await withContext((context) => context.pending!.expiresAt - Date.now());
+  assert.isAbove(left, 280_000);
+  assert.isAtMost(left, 300_000);
+  await withContext((context) => void (context.pending!.expiresAt = Date.now()));
+  assert.isUndefined((await state()).flow);
+  assert.strictEqual((await op('/login/oidc/complete')).status, 401);
+  assert.deepEqual(completions().map(sentOutcome), [undefined]);
+});
+
+test('a login that came back ends with a new begin and with another sign-in, and a callback sent again changes nothing', async () => {
+  const { op, state, withContext, callback, calls } = await returned({ 'POST /auth/identity/login/browser/password': [signedInAnswer()] });
+  await callback();
+  assert.strictEqual(calls().filter((call) => call === 'GET /auth/oidc/callback/google').length, 1, 'the provider answer is sent once');
+  const shown = await state();
+  assert.deepEqual([shown.flowError, shown.oidc?.outcome], [undefined, 'completed']);
+  await op('/oidc/google/begin');
+  assert.notProperty(await withContext((context) => context.cookies), `${prefix}continuation`);
+  await callback();
+  assert.strictEqual(await withContext((context) => context.cookies[`${prefix}continuation`]?.value), 'second');
+  assert.strictEqual((await op('/login/password', { login: 'ada@example.com', password: 'correct horse' })).body.state.status, 'authenticated');
+  assert.deepEqual(await withContext((context) => [context.pending, `${prefix}continuation` in context.cookies]), [undefined, false]);
+});
+
+test('a refused completion ends the flow when the host took its cookie back, and keeps it when it can be tried again', async () => {
+  const { op, state } = await returned({
+    'POST /auth/identity/login/browser/oidc/complete': [
+      tasselliErrorResponse('Authentication.RateLimited', { status: 429 }),
+      () => spent(tasselliErrorResponse('Authentication.AccessDenied', { status: 403 })),
+    ],
+  });
+  assert.strictEqual((await op('/login/oidc/complete')).status, 429);
+  assert.isString((await state()).flow);
+  assert.strictEqual((await op('/login/oidc/complete')).status, 403);
+  assert.isUndefined((await state()).flow);
+});
+
+test('an identity without an account keeps its flow through the registration, whose answer completes it or leaves with a cancel', async () => {
+  const registration = `AAECAwQFBgcICQoLDA0ODw.${'h'.repeat(42)}g`;
+  const lapses = new Date(Date.now() + 10 * 60_000).toISOString();
+  const table = ceremonyTable({ entries: {
+    '/oidc/google/begin': oidcBegin({ provider: 'google', path: '/auth/oidc/google/begin' }),
+    '/register': { kind: 'write', access: 'anonymous', method: 'POST', path: '/product/register', fields: { name: field.text(40) } },
+  } });
+  const notLinked = () => spent(tasselliErrorResponse('Authentication.AccountNotLinked', { status: 403, error: { registration, registrationExpiresAt: lapses } }));
+  const registered = () => tasselliSuccessResponse(null, { headers: { 'set-cookie': outcome('registered') } });
+  for (const cancels of [false, true]) {
+    const { op, state, cancel, withContext, completions } = await returned({
+      'POST /auth/identity/login/browser/oidc/complete': [notLinked, () => (cancels ? tasselliErrorResponse('Authentication.InvalidProof', { status: 401 }) : spent(signedInAnswer()))],
+      'POST /product/register': [registered],
+    }, { table });
+    assert.strictEqual((await op('/login/oidc/complete')).body.code, 'Authentication.AccountNotLinked');
+    assert.isAtLeast(await withContext((context) => context.pending!.expiresAt), Date.parse(lapses), 'the person has the time the host gives');
+    assert.strictEqual((await op('/register', { name: 'Ada' })).status, 200);
+    if (cancels) assert.strictEqual((await cancel((await state()).flow)).body.state.status, 'anonymous');
+    const answer = await op('/login/oidc/complete');
+    assert.deepEqual([answer.status, sentOutcome(completions()[1])], cancels ? [401, undefined] : [200, 'registered']);
+  }
+});
+
 test('AccountNotLinked reaches the browser with the registration handle', async () => {
   // The backend issues `<base64url guid>.<base64url 32-byte secret>`.
   const handle = 'AAECAwQFBgcICQoLDA0ODw.' + 'h'.repeat(42) + 'g';
