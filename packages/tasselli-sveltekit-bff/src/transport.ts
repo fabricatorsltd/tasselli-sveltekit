@@ -364,6 +364,10 @@ function accountChangeParams(code: string, status: number, body: { isSuccess?: u
   return undefined;
 }
 
+// The pattern of a route for a whole path or query, whatever it says inside: `^/a|/b$` is anchored in its text only. The
+// group captures nothing, so the numbers and names of the pattern's own groups stay.
+const wholeMatch = (pattern: RegExp) => new RegExp(`^(?:${pattern.source})$`, pattern.flags);
+
 // Long enough for an import, too short to stand for no timeout.
 const maxRouteTimeoutMs = 600_000;
 
@@ -393,6 +397,7 @@ export function createTransport(options: TransportOptions): Transport {
       throw new TypeError(`The abortWithRequest of route ${route.method} ${route.path} must be a boolean.`);
     }
   }
+  const matchers = options.routes.map((route) => ({ route, path: wholeMatch(route.path), query: route.query && wholeMatch(route.query) }));
   const passed = new Set((options.responseHeaders ?? defaultResponseHeaders).map((name) => name.toLowerCase()));
   // Backend session cookies stay in the BFF; a product cannot pass them to the browser.
   if (passed.has('set-cookie')) throw new TypeError('responseHeaders cannot pass set-cookie to the browser.');
@@ -470,9 +475,7 @@ export function createTransport(options: TransportOptions): Transport {
     if (!methods.has(method) || !safePath(path) || (query !== '' && (!query.startsWith('?') || /[#\s]/.test(query)))) {
       throw new AppError('Bff.RouteRejected', 404);
     }
-    const route = options.routes.find(
-      (candidate) => candidate.method === method && candidate.path.test(path) && (query === '' || candidate.query?.test(query) === true),
-    );
+    const route = matchers.find((candidate) => candidate.route.method === method && candidate.path.test(path) && (query === '' || candidate.query?.test(query) === true))?.route;
     if (!route) throw new AppError('Bff.RouteRejected', 404);
     if (probe) probe.route = route;
 

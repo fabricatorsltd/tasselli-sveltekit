@@ -165,6 +165,34 @@ test('route matchers must be anchored', () => {
   assert.throws(() => createTransport({ config, routes: [{ method: 'HEAD' as 'GET', path: /^\/x$/ }] }), TypeError);
 });
 
+test('a route admits a path or a query its pattern matches as a whole, and nothing around it', async () => {
+  const admits = async (route: Omit<RouteMatcher, 'method'>, path: string, query = '') => {
+    const { transport, event, calls } = setup(() => tasselliSuccessResponse({}), { routes: [{ method: 'GET', ...route }] });
+    const code = await transport.upstream(event, path, { query }).then(() => 'sent', (error: AppError) => error.code);
+    assert.strictEqual(calls.length, code === 'sent' ? 1 : 0);
+    return code === 'sent' ? true : (assert.strictEqual(code, 'Bff.RouteRejected'), false);
+  };
+  // Anchored in the text only: an alternation outside parentheses, and a dollar sign that is a character.
+  const loose = /^\/orders|\/invoices$/;
+  for (const path of ['/orders/1/secret', '/admin/invoices', '/orders/invoices']) assert.isFalse(await admits({ path: loose }, path), path);
+  for (const path of ['/orders', '/invoices']) assert.isTrue(await admits({ path: loose }, path), path);
+  assert.deepEqual([await admits({ path: /^\/price\$/ }, '/price$'), await admits({ path: /^\/price\$/ }, '/price$/all')], [true, false]);
+  const search = { path: /^\/orders$/, query: /^\?page=[0-9]|size=[0-9]$/ };
+  assert.deepEqual([await admits(search, '/orders', '?page=1'), await admits(search, '/orders', '?page=1&all=1'), await admits(search, '/orders', '?all=1&size=2')], [true, false, false]);
+
+  // A pattern that already matches whole paths admits the same ones.
+  const paths = ['/', '/a', '/A', '/b', '/ab', '/a/b', '/a/a', '/B/b', '/orders', '/ORDERS', '/orders/1', '/orders/12', '/orders/1/2', '/orders/x', '/admin', '/a-b_c', '/a.b', "/it's", '/%C3%A8'];
+  const patterns = [/^\/a$/, /^\/a$|^\/b$/, /^(?:\/a|\/b)$/, /^(\/a|\/ab)$/, /^\/orders$/i, /^\/(?<part>[a-z])\/\k<part>$/, /^\/(?<part>[a-z])\/\k<part>$/iu, /^\/([a-z])\/\1$/i, /^(?!\/admin)\/[a-z]+$/, /^\/.*(?<!2)$/s, /^\/orders\/\p{N}+$/u, new RegExp('^\\/[\\p{L}--[b-z]]$', 'v'), /^\/orders(?:\/[0-9]+)?$/m, /^\/[a-z]*?$/d, /^$|^\/$/, /^\/[^$]+$/];
+  for (const path of patterns) for (const sample of paths) assert.strictEqual(await admits({ path }, sample), path.test(sample), `${path} ${sample}`);
+});
+
+test('the product sees the route it registered, with its own pattern', async () => {
+  let seen: RouteMatcher | undefined;
+  const { transport, event } = setup(() => tasselliSuccessResponse({}), { extraHeaders: (_event, { route }) => void (seen = route) });
+  await transport.upstream(event, '/orders', { query: '?page=1' });
+  assert.strictEqual(seen, routes[0]);
+});
+
 test('bodies, content type and idempotency keys follow the route', async () => {
   const { transport, event, calls } = setup(() => new Response(null, { status: 204 }));
   await transport.upstream(event, '/orders', { method: 'POST', body: { item: 1 }, idempotencyKey: 'k'.repeat(24) });
