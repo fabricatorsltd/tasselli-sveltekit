@@ -340,6 +340,19 @@ test('the address and process caps answer a retry and evict nothing', async () =
   }
 }, 15_000);
 
+test('the cap per client address counts an IPv6 client under its /64 network, and the hub gets one IP address', async () => {
+  const { bff, notifications, requests } = setup([standIn(), standIn()], { limits: { perClientIp: 1 } });
+  const from = (id: string, address: string) => ({ ...(streamEvent(id) as object), getClientAddress: () => address }) as never;
+  const open = await read(await notifications.stream(from(await browser(bff), '[2001:db8:1:2::1]:50123')), (text) => text.startsWith('retry:'));
+  assert.strictEqual(requests[0]!.headers['X-Bff-Client-IP'], '2001:db8:1:2::1');
+  assert.match(await (await notifications.stream(from(await browser(bff), '2001:db8:1:2:ffff::1'))).text(), /^retry: \d+\n\n$/);
+  assert.strictEqual(requests.length, 1, 'the same network: no second hub connection');
+  const other = await read(await notifications.stream(from(await browser(bff), '2001:db8:1:3::1')), (text) => text.startsWith('retry:'));
+  assert.strictEqual(requests.length, 2);
+  await open.cancel();
+  await other.cancel();
+}, 15_000);
+
 test('the limiter names the cap that blocks: the process, then the address, then the context', () => {
   const limiter = createRealtimeLimiter({ perContext: 1, perClientIp: 2, perProcess: 3 });
   assert.ok('release' in limiter.take('a', 'x'));

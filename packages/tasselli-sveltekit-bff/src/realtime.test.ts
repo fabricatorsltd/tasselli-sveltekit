@@ -396,6 +396,37 @@ test('the limits apply per gate as defaults and as overrides, and every refusal 
   assert.throws(() => createRealtime(custom.bff, { hubs: [{ name: 'notices', path: '/hubs/notices' }], limits: { perProcess: 0 } }), TypeError, /perProcess/);
 });
 
+test('the cap per client address counts an IPv6 client under its /64 network, and the hub gets one IP address or none', async () => {
+  const original = console.warn;
+  const logged: string[] = [];
+  console.warn = (message: string) => void logged.push(message);
+  try {
+    const { bff, realtime } = setup({}, { limits: { perClientIp: 2 } });
+    const id = await browser(bff);
+    const open = async (clientAddress: string) => {
+      const target = sink();
+      const { status } = await realtime.handle({ event: upgrade(id, { sink: target, clientAddress }), resolve: resolved });
+      const headers = target.admissions[0]?.headers;
+      target.admissions[0]?.ended('browser');
+      return { status, target, header: headers?.['X-Bff-Client-IP'] };
+    };
+    const hold = async (clientAddress: string) => (await realtime.handle({ event: upgrade(id, { sink: sink(), clientAddress }), resolve: resolved })).status;
+    assert.deepEqual([await hold('2001:db8:1:2::1'), await hold('[2001:DB8:1:2:ffff::9]:443'), await hold('2001:db8:1:2::3')], [204, 204, 429]);
+    assert.strictEqual(await hold('2001:db8:1:3::1'), 204, 'another network');
+    assert.deepEqual([await hold('198.51.100.7'), await hold('::ffff:198.51.100.7'), await hold('198.51.100.7:50123')], [204, 204, 429]);
+
+    assert.strictEqual((await open('198.51.100.8:50123')).header, '198.51.100.8');
+    assert.deepEqual(logged, []);
+    const list = await open('198.51.100.8, 192.0.2.1');
+    assert.deepEqual([list.status, list.header], [204, undefined]);
+    assert.strictEqual((await open('192.0.2.1, 198.51.100.8')).status, 204);
+    assert.strictEqual(logged.length, 1);
+    assert.match(logged[0]!, /^\[address\]/);
+  } finally {
+    console.warn = original;
+  }
+});
+
 test('identity events end the connections the browser opened, under the id it presented', async () => {
   const { bff, realtime } = setup({ 'POST /auth/session/browser/logout': [tasselliSessionResponse(null)] });
   const id = await browser(bff);

@@ -1,6 +1,6 @@
 /// <reference types="node" />
 // The start-up warning of the Node server wrapper when ADDRESS_HEADER is unset and a request comes from a peer that is
-// not this machine. Each run is a child process on a stand-in adapter-node build that listens on every interface, and
+// not this machine, or from a proxy on it. Each run is a child process on a stand-in adapter-node build that listens on every interface, and
 // the peer is made by connecting to one of this machine's own non-loopback addresses.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -62,9 +62,9 @@ function start(env: Record<string, string> = {}): Promise<Running> {
   });
 }
 
-function get(host: string, port: number) {
+function get(host: string, port: number, headers: Record<string, string> = {}) {
   return new Promise<number>((resolve, reject) => {
-    const request = httpRequest({ host, port, path: '/', method: 'GET' }, (response) => {
+    const request = httpRequest({ host, port, path: '/', method: 'GET', headers }, (response) => {
       response.resume();
       response.on('end', () => resolve(response.statusCode!));
     });
@@ -90,6 +90,26 @@ test('a loopback peer without ADDRESS_HEADER logs nothing', async () => {
     assert.notMatch(server.output(), warning);
   } finally {
     server.child.kill('SIGKILL');
+  }
+});
+
+test('a proxy on this machine without ADDRESS_HEADER logs one warning, told by a header it adds or by the host it asks for', async () => {
+  for (const headers of [{ 'x-forwarded-for': '203.0.113.9' }, { host: 'app.example' }] as Array<Record<string, string>>) {
+    const server = await start();
+    try {
+      for (const host of ['localhost', 'app.localhost:3000', '[::1]:3000', '127.0.0.1']) assert.strictEqual(await get('127.0.0.1', server.port, { host }), 200);
+      await settle();
+      assert.notMatch(server.output(), warning, 'a request of this machine');
+      assert.strictEqual(await get('127.0.0.1', server.port, headers), 200);
+      assert.strictEqual(await get('127.0.0.1', server.port, headers), 200);
+      await until(server, warning);
+      await settle();
+      assert.strictEqual(server.output().match(/\[address\] /g)?.length, 1);
+      assert.match(server.output(), /through a proxy on this machine/);
+      assert.notMatch(server.output(), /203\.0\.113\.9|app\.example/, 'the warning names no address');
+    } finally {
+      server.child.kill('SIGKILL');
+    }
   }
 });
 

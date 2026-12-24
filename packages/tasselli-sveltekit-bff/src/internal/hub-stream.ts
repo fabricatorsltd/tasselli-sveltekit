@@ -3,6 +3,7 @@ import type { KitContext } from '../context.ts';
 import type { Bff } from '../index.ts';
 import { AppError } from './app-error.ts';
 import { bffInternals } from './bff-internals.ts';
+import { clientAddressReader } from './client-address.ts';
 import { flowAccess } from './flow-context.ts';
 import { hubClient, workersHubSocket, type HubConnector, type HubOutcome, type HubSocket, type WorkersHubSocketSource } from './hub-protocol.ts';
 import { identityListeners } from './identity-listeners.ts';
@@ -72,7 +73,7 @@ export interface HubStreamOptions {
   hub?: string;
   /** Opens the upstream hub WebSocket; without it the stream uses the send port with an `Upgrade` fetch (Workers only). */
   connect?: HubConnector;
-  /** Open streams per browser context, per client address and per process or isolate. */
+  /** Open streams per browser context, per client address (for IPv6 its /64 network) and per process or isolate. */
   limits?: { perContext?: number; perClientIp?: number; perProcess?: number };
 }
 
@@ -188,6 +189,7 @@ export function hubStream<Product, State>(bff: Bff<Product, State>, options: Hub
   if (!listeners || !access) throw new TypeError(`${kind.factory} needs the BFF that createBff returned.`);
   const { limiter, registry, streams, evictedAt, endedAt, mayEvict } = sharedStreams(bff, limits, defaults, listeners, access, options.limits !== undefined);
   const send = internals.send ?? defaultSend(bff.config, internals.bindings);
+  const readAddress = clientAddressReader();
   const connect = options.connect;
   const { session, layer } = bff;
   const strategy = session.strategy;
@@ -241,7 +243,8 @@ export function hubStream<Product, State>(bff: Bff<Product, State>, options: Hub
     watchArguments: string[];
     accessExpiresAt: number;
     browserId: string;
-    address: string;
+    /** What the per-address cap counts under. */
+    network: string;
     traceId: string;
     started: number;
     /** The browser's request signal, never its request. */
@@ -252,7 +255,7 @@ export function hubStream<Product, State>(bff: Bff<Product, State>, options: Hub
 
   // Watches over an open hub socket and answers the event stream. Its closures live as long as the stream, and closures
   // made in one scope share all of it: out of the handler, they hold neither the request nor its cookies and locals.
-  async function watchStream({ socket, watchArguments, accessExpiresAt, browserId, address, traceId, started, signal, reservation }: Watched): Promise<Response> {
+  async function watchStream({ socket, watchArguments, accessExpiresAt, browserId, network, traceId, started, signal, reservation }: Watched): Promise<Response> {
     let release = reservation ?? (() => undefined);
     let client: ReturnType<typeof hubClient> | undefined;
     try {
@@ -326,7 +329,7 @@ export function hubStream<Product, State>(bff: Bff<Product, State>, options: Hub
           evictedAt.set(browserId, now);
           oldest.evict();
         }
-        const retaken = limiter.take(browserId, address);
+        const retaken = limiter.take(browserId, network);
         if (!('release' in retaken)) {
           client.close();
           log(traceId, `refused cap=${retaken.blocked}`);
@@ -446,8 +449,8 @@ export function hubStream<Product, State>(bff: Bff<Product, State>, options: Hub
     // No context cookie: no context work at all, and nothing to watch.
     const browserId = settings.store ? event.cookies.get(settings.store.contextCookie) : undefined;
     if (!browserId || !browserIdPattern.test(browserId)) return verdictStream('denied', traceId);
-    const address = event.getClientAddress();
-    const taken = limiter.take(browserId, address);
+    const { address, network } = readAddress(event);
+    const taken = limiter.take(browserId, network);
     // Only the per-browser cap can be lifted, by the eviction once this request watches; the others answer a retry.
     if (!('release' in taken) && (taken.blocked !== 'perContext' || !mayEvict(browserId, Date.now()))) return verdictStream('retry', traceId);
     const release: () => void = 'release' in taken ? taken.release : () => undefined;
@@ -468,7 +471,7 @@ export function hubStream<Product, State>(bff: Bff<Product, State>, options: Hub
         return { watchArguments, cookie, accessExpiresAt };
       });
       const headers: Record<string, string> = { Upgrade: 'websocket', Origin: settings.publicOrigin, Cookie: admitted.cookie };
-      headers[names.clientIp] = event.getClientAddress();
+      if (address !== undefined) headers[names.clientIp] = address;
       headers[names.bffSecret] = settings.bffSecret;
       if (locals.trace) headers[names.traceparent] = childTraceparent(locals.trace);
       if (settings.traceSecret) headers[names.traceSecret] = settings.traceSecret;
@@ -484,7 +487,7 @@ export function hubStream<Product, State>(bff: Bff<Product, State>, options: Hub
         return verdictStream(outcome, traceId);
       }
 
-      return await watchStream({ socket: opened.socket, watchArguments: admitted.watchArguments, accessExpiresAt: admitted.accessExpiresAt, browserId, address, traceId, started, signal: request.signal, reservation: 'release' in taken ? release : undefined });
+      return await watchStream({ socket: opened.socket, watchArguments: admitted.watchArguments, accessExpiresAt: admitted.accessExpiresAt, browserId, network, traceId, started, signal: request.signal, reservation: 'release' in taken ? release : undefined });
     } catch (error) {
       release();
       if (!(error instanceof AppError)) console.error(`[trace ${traceId}] ${kind.label[0]!.toUpperCase()}${kind.label.slice(1)} stream failed: ${error instanceof Error ? error.name : 'unknown'}`);

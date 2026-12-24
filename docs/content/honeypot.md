@@ -72,7 +72,8 @@ the prefixed forms too.
 The address comes from the platform, never from a request header the client controls. On Cloudflare Workers,
 `getClientAddress()` is `CF-Connecting-IP`, which the edge sets. On Node it is the socket peer unless the adapter is
 told to trust a proxy header (`ADDRESS_HEADER` and `XFF_DEPTH` of `@sveltejs/adapter-node`); set those only for a proxy
-you run. `startNodeServer` logs one warning the first time a request arrives from a peer that is not the machine itself while
+you run. `startNodeServer` logs one warning the first time a request arrives from a peer that is not the machine itself, or
+from a proxy on the machine, while
 `ADDRESS_HEADER` is unset (from 0.5.0): behind a reverse proxy every client then has the proxy's address, and the backend's
 Tasselli 0.34 access policy, rate limits and honeypot count that one. The Kit cannot tell a proxy from a direct
 connection, so it only warns. The address must be one plain IPv4 or IPv6 literal, as `UseBffClientIp` requires: a missing address, a list,
