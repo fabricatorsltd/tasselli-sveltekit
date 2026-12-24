@@ -570,3 +570,16 @@ describe('ConfirmDialog: one opening', () => {
     expect(within(screen.getByRole('alertdialog')).getByRole('alert').textContent).toBe('');
   });
 });
+
+describe('ConfirmDialog: a double click', () => {
+  it('confirms nothing with the second click, and confirms on a later click', async () => {
+    const { user, trigger, action } = mount({});
+    await user.click(trigger);
+    const confirm = within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirm' });
+    await fireEvent.click(confirm, { detail: 2 });
+    expect(action).not.toHaveBeenCalled();
+    expect(dialogOf()).not.toBeNull();
+    await fireEvent.click(confirm, { detail: 1 });
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+  });
+});
