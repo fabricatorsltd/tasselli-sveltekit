@@ -50,34 +50,35 @@ other Node modules. A Worker that relays a [realtime hub](realtime.md#cloudflare
 ## Versions of Tasselli
 
 Each package declares the Tasselli range each concern speaks under `fabricators.tasselli`. Every range ends
-before 0.39.0, the first minor release the Kit has not been checked against: 0.38.x is the verified line. Presence needs
+before 0.40.0, the first minor release the Kit has not been checked against: 0.39.x is the verified line. Presence needs
 0.35.0, the release that added it. The account change support needs 0.36.0, the release that added it. Webhooks, search
-and usage need 0.37.0, the release that added them. The lower bound is
-the oldest release the [contract test](testing.md#the-kits-contract-test) passes for that concern, run against 0.32.0,
-0.33.0, 0.34.0, 0.35.0, 0.36.0, 0.37.0 and 0.38.0 in CI. The Kit no longer supports Tasselli before 0.32.0 (0.4.x keeps 0.29.1 and later).
+and usage need 0.37.0, the release that added them. The approval with the device key needs 0.39.0, the release that added
+it. The lower bound is the oldest release the [contract test](testing.md#the-kits-contract-test) passes for that
+concern, run against 0.32.0, 0.33.0, 0.34.0, 0.35.0, 0.36.0, 0.37.0, 0.38.0 and 0.39.1 in CI. The Kit no longer supports Tasselli before 0.32.0 (0.4.x keeps 0.29.1 and later).
 
 | Concern | Range | What it speaks |
 | --- | --- | --- |
-| presentation | `>=0.32.0 <0.39.0` | `x-locale`, `x-timezone`, `x-resolved-*` |
-| trace | `>=0.32.0 <0.39.0` | `traceparent`, `X-Tasselli-TraceId`, `X-Tasselli-Trace-Secret` |
-| session | `>=0.32.0 <0.39.0` | `/auth/session/browser/*` with revoke by id, the authentication state, login values, the `__Host-tasselli-` context and continuation cookies |
-| stepUp | `>=0.32.0 <0.39.0` | `X-Tasselli-Step-Up` and the elevation window; a revocation past the sign-in age takes one proof |
-| detection | `>=0.32.0 <0.39.0` | `UseTasselliHoneypots` behind `UseBffClientIp`, for `/honeypot` |
-| emailConfirmation | `>=0.32.0 <0.39.0` | `MapTasselliEmailConfirmation`, for the email confirmation by code |
-| sessionList | `>=0.32.0 <0.39.0` | `GET /auth/session/browser/sessions` |
-| runtimeLogin | `>=0.32.0 <0.39.0` | Tasselli's runtime external login on the fixed callback `/auth/external/callback`, served by `oidcCallback()` |
-| realtime | `>=0.32.0 <0.39.0` | `MapTasselliRealtime` hubs through `/realtime` and `/node-server`, with the immediate close of a revoked session's connections |
-| notifications | `>=0.32.0 <0.39.0` | `MapTasselliNotifications` for `/notifications`; and `MapTasselliNotificationUnsubscribe` for the one-click unsubscribe forwarders |
-| providerReauthentication | `>=0.33.0 <0.39.0` | `AddTasselliIdentityOidcReauthentication`, for `providerReauthentication()` and `/reauthentication/external/complete`; an older backend answers 404 and the flow is not offered |
-| factorRename | `>=0.34.0 <0.39.0` | `PATCH factors/{factorId}`, for `/factors/rename`, and the last use of a method in the factor list |
-| access | `>=0.34.0 <0.39.0` | `AddTasselliAccess`: the `access` member of the authentication state, and the codes `Authentication.AccessDenied`, `Authentication.AccessPolicyUnavailable`, `Authentication.MfaSetupRequired` and `Authentication.MfaLoginRequired` |
-| actionConfirmation | `>=0.34.0 <0.39.0` | `AddTasselliActionConfirmation` and `POST /action-confirmations/verify`; a host before 0.37.0 compares the phrase with its bidi embeddings, overrides and isolates, so a phrase that holds them cannot be confirmed there, as before 0.8.0 |
-| rememberedFactor | `>=0.34.0 <0.39.0` | The remembered second factor of the conditional access policy |
-| presence | `>=0.35.0 <0.39.0` | `MapTasselliPresence` and `MapTasselliPresenceHub`, for `/presence` ([presence](presence.md)); a host before 0.35.0 answers 404 and the browser helper stops |
-| search | `>=0.37.0 <0.39.0` | `MapTasselliSearch`, for `/search` ([search](search.md)); a host before 0.37.0 answers 404 and the search client stops |
-| usage | `>=0.37.0 <0.39.0` | `MapTasselliUsage`, for `/usage`; a host before 0.37.0 answers 404 and the recorder stops |
-| accountChange | `>=0.36.0 <0.39.0` | `AccountChange.Mode = FreshFactor`: the `accountChange` member of the state, the `purpose` of a step-up or reauthentication, the codes `Authentication.AccountChangeProofRequired` and `Authentication.RecentFactorCooldown` ([fresh factor for account changes](ceremonies.md#fresh-factor-for-account-changes)); a host in `Session` mode, or older, writes none of them and the Kit sends no purpose |
-| webhooks | `>=0.37.0 <0.39.0` | `MapTasselliWebhooks` for `/webhooks` ([webhooks](webhooks.md)); a host before 0.37.0 answers 404 |
+| presentation | `>=0.32.0 <0.40.0` | `x-locale`, `x-timezone`, `x-resolved-*` |
+| trace | `>=0.32.0 <0.40.0` | `traceparent`, `X-Tasselli-TraceId`, `X-Tasselli-Trace-Secret` |
+| session | `>=0.32.0 <0.40.0` | `/auth/session/browser/*` with revoke by id, the authentication state, login values, the `__Host-tasselli-` context and continuation cookies |
+| stepUp | `>=0.32.0 <0.40.0` | `X-Tasselli-Step-Up` and the elevation window; a revocation past the sign-in age takes one proof |
+| detection | `>=0.32.0 <0.40.0` | `UseTasselliHoneypots` behind `UseBffClientIp`, for `/honeypot` |
+| emailConfirmation | `>=0.32.0 <0.40.0` | `MapTasselliEmailConfirmation`, for the email confirmation by code |
+| sessionList | `>=0.32.0 <0.40.0` | `GET /auth/session/browser/sessions` |
+| runtimeLogin | `>=0.32.0 <0.40.0` | Tasselli's runtime external login on the fixed callback `/auth/external/callback`, served by `oidcCallback()` |
+| realtime | `>=0.32.0 <0.40.0` | `MapTasselliRealtime` hubs through `/realtime` and `/node-server`, with the immediate close of a revoked session's connections |
+| notifications | `>=0.32.0 <0.40.0` | `MapTasselliNotifications` for `/notifications`; and `MapTasselliNotificationUnsubscribe` for the one-click unsubscribe forwarders |
+| providerReauthentication | `>=0.33.0 <0.40.0` | `AddTasselliIdentityOidcReauthentication`, for `providerReauthentication()` and `/reauthentication/external/complete`; an older backend answers 404 and the flow is not offered |
+| factorRename | `>=0.34.0 <0.40.0` | `PATCH factors/{factorId}`, for `/factors/rename`, and the last use of a method in the factor list |
+| access | `>=0.34.0 <0.40.0` | `AddTasselliAccess`: the `access` member of the authentication state, and the codes `Authentication.AccessDenied`, `Authentication.AccessPolicyUnavailable`, `Authentication.MfaSetupRequired` and `Authentication.MfaLoginRequired`; with `EvaluateEveryRequest` (0.39.0) the first two can answer any signed-in request, which does not end the session |
+| actionConfirmation | `>=0.34.0 <0.40.0` | `AddTasselliActionConfirmation` and `POST /action-confirmations/verify`; a host before 0.37.0 compares the phrase with its bidi embeddings, overrides and isolates, so a phrase that holds them cannot be confirmed there, as before 0.8.0 |
+| rememberedFactor | `>=0.34.0 <0.40.0` | The remembered second factor of the conditional access policy |
+| presence | `>=0.35.0 <0.40.0` | `MapTasselliPresence` and `MapTasselliPresenceHub`, for `/presence` ([presence](presence.md)); a host before 0.35.0 answers 404 and the browser helper stops |
+| search | `>=0.37.0 <0.40.0` | `MapTasselliSearch`, for `/search` ([search](search.md)); a host before 0.37.0 answers 404 and the search client stops |
+| usage | `>=0.37.0 <0.40.0` | `MapTasselliUsage`, for `/usage`; a host before 0.37.0 answers 404 and the recorder stops |
+| accountChange | `>=0.36.0 <0.40.0` | `AccountChange.Mode = FreshFactor`: the `accountChange` member of the state, the `purpose` of a step-up or reauthentication, the codes `Authentication.AccountChangeProofRequired` and `Authentication.RecentFactorCooldown` ([fresh factor for account changes](ceremonies.md#fresh-factor-for-account-changes)); a host in `Session` mode, or older, writes none of them and the Kit sends no purpose |
+| webhooks | `>=0.37.0 <0.40.0` | `MapTasselliWebhooks` for `/webhooks` ([webhooks](webhooks.md)); a host before 0.37.0 answers 404 |
+| deviceKeyApproval | `>=0.39.0 <0.40.0` | `AddTasselliDeviceKeyApprovals`: the method `deviceKeyApproval`, its two routes at sign-in and two at step-up, and the codes `Authentication.ApprovalRefused` and `Authentication.ApprovalExpired` ([approval with the device key](ceremonies.md#approval-with-the-device-key)); a host that does not register it, or older, never lists the method |
 
 Releases before 0.29.0 use the old header and cookie names, which the Kit no longer speaks. The `/testing` fixtures
 describe the Tasselli 0.29.0 wire, which 0.30 keeps.

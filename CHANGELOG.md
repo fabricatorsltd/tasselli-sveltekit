@@ -36,6 +36,9 @@ code.
 - `CeremonyEntry` has the new optional member `approval`, for a product's own entry over these routes.
 - A table without the two sign-in operations drops the method from a login that offers another one.
 - An observation names `Authentication.ApprovalRefused` and `Authentication.ApprovalExpired`.
+- `fabricators.tasselli` adds `deviceKeyApproval`, `>=0.39.0 <0.40.0`. Every other range (BFF and presentation) now ends
+  before 0.40.0, with 0.39.x the verified line; the lower bounds stay. CI runs the contract test against 0.39.1 too, with the
+  approval and the access policy on every request (`EvaluateEveryRequest`) each in a run of its own.
 
 ### @tasselli/sveltekit-presentation
 

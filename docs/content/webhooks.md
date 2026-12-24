@@ -328,7 +328,7 @@ the dialog (`state`, and `operation` for the verification), as the presentation 
 
 ## Known limits
 
-- Proven in jsdom (`npm test`) and, for the BFF, against Tasselli 0.37 and 0.38 hosts (`npm run test:contract`). The screen has not
+- Proven in jsdom (`npm test`) and, for the BFF, against Tasselli 0.37, 0.38 and 0.39 hosts (`npm run test:contract`). The screen has not
   been run in a browser or with a screen reader.
 - Verification (the `verify` route, `verifiedAt` and the states and reasons of RFC 0015) is proven against a Tasselli 0.38
   host by the contract test; the screen's part is proven in jsdom only.

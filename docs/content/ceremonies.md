@@ -4,7 +4,7 @@
 browser calls: password, second-factor, passkey, email-link and OIDC login, password reset and change, step-up,
 factor enrollment and removal, recovery codes and the session functions. Each operation admits the browser write,
 keeps a receipt of it, adds what only the BFF holds (backend request ids, the login continuation, challenge ids,
-step-up proofs) and answers `{ state, value }`. Written for Tasselli 0.32.0 to 0.38.x ([the ranges](runtimes.md)).
+step-up proofs) and answers `{ state, value }`. Written for Tasselli 0.32.0 to 0.39.x ([the ranges](runtimes.md)).
 Workers-safe, but it needs a context store, as [`/session`](session.md) does.
 
 ## Compose the BFF: `createBff`
