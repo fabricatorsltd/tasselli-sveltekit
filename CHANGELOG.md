@@ -95,6 +95,8 @@ code.
 - Fixed: `operation` and `post` keep the request id of a call whose outcome was lost (a network failure, a cut-off answer, a
   5xx, 409 `Bff.ContextConflict`) when a later try is refused. A 4xx ended it before, and the next try could run the write
   twice. A success, `Bff.OutcomeUnknown` and `Bff.OneTimeResponseAlreadyDelivered` end it.
+- `operation` ends the request id of a `confirm` write once its `/resume` says the write is done, so the same write sent
+  again on purpose is a new one. Update it with the BFF, whose new receipt of that write would answer it otherwise.
 - A 403 `Authentication.AccessDenied` no longer stops `trackPresence` or `createUsageRecorder`. Presence backs off as after a
   503. The recorder drops the refused batch and pauses, up to 5 minutes, and does the same for a 503
   `Authentication.AccessPolicyUnavailable`. Any other 403 stops them as before.

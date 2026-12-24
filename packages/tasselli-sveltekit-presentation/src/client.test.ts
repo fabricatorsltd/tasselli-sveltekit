@@ -417,6 +417,39 @@ test('a confirmable operation asks for the guard, and the request id lives throu
   assert.notStrictEqual(last.get('x-app-request-id'), headers[1]!.get('x-app-request-id'));
 });
 
+test('a resume that finished a challenged write ends its request id, so the same write sent again is a new one', async () => {
+  const refusal = (status: number, code: string) => () => Response.json({ code }, { status });
+  const done = () => Response.json({ state: null, value: { done: true } });
+  const resume = '/projects/delete/resume';
+  for (const [label, path, answer, ended] of [
+    ['a success', resume, done, true],
+    ['a one-time answer delivered before', resume, refusal(409, 'Bff.OneTimeResponseAlreadyDelivered'), true],
+    ['a write the host already completed', resume, refusal(409, 'Bff.ActionAlreadyCompleted'), true],
+    ['a new challenge', resume, () => Response.json(challengeBody(), { status: 403 }), false],
+    ['an access refusal', resume, refusal(403, 'Authentication.AccessDenied'), false],
+    ['a limit', resume, refusal(429, 'Orders.Busy'), false],
+    ['a 5xx', resume, refusal(503, 'Bff.BackendUnavailable'), false],
+    ['an unknown outcome', resume, refusal(409, 'Bff.OutcomeUnknown'), false],
+    ['no held write', resume, refusal(409, 'Bff.ChallengeExpired'), false],
+    ['a network failure', resume, () => new Error('offline'), false],
+    ['a cut-off answer', resume, () => new Response('{"state":', { status: 200 }), false],
+    ['the verification', '/action-confirmations/verify', done, false],
+  ] as const) {
+    const challenge = () => Response.json(challengeBody(), { status: 403 });
+    const { calls, fetch } = recorder([Response.json(anonymous('t')), challenge(), challenge(), answer(), done(), done()]);
+    const client = createClient({ fetch });
+    const write = (id: string) => client.operation('/projects/delete', { id }, { method: 'DELETE', confirmable: true });
+    const idOf = (call: number) => new Headers(calls[call]!.init.headers).get('x-app-request-id');
+    await rejected(write('p1'));
+    await rejected(write('p2'));
+    await client.operation(path, { originalRequestId: idOf(1) }).catch(() => undefined);
+    await write('p1');
+    await write('p2');
+    assert.strictEqual(idOf(4) !== idOf(1), ended, label);
+    assert.strictEqual(idOf(5), idOf(2), `${label}: another held write keeps its id`);
+  }
+});
+
 test('a challenge may name every step-up method the Kit speaks, the approval in the app included', async () => {
   const methods = ['deviceKeyApproval', 'totp', 'passkey', 'primary'];
   for (const [named, read] of [[methods, methods], [[...methods, 'totp'], undefined], [['deviceKey'], undefined]] as const) {

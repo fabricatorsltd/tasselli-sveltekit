@@ -409,6 +409,10 @@ interface PendingCall {
 // The BFF's last word on a lost call: its receipt answers nothing else under this id, so the next try is a new call.
 const settling = new Set(['Bff.OutcomeUnknown', 'Bff.OneTimeResponseAlreadyDelivered']);
 
+// The refusals of a `<operation>/resume` that say the write it names is done. After any other one that write did not run,
+// or may not have.
+const finished = new Set(['Bff.ActionAlreadyCompleted', 'Bff.OneTimeResponseAlreadyDelivered']);
+
 // Whether a refused call keeps its id. A 5xx, or a store race the BFF lost after the send, may have applied the write, and
 // a later refusal of the same call (a limit, a missing step-up) says nothing of that send: under a new id the BFF would
 // take the next try for a second write.
@@ -501,6 +505,12 @@ export function createClient(options: ClientOptions = {}): Client {
       pending.set(key, held);
       if (pending.size > 32) pending.delete(pending.keys().next().value!);
     }
+    // A write that its resume finished ends here too: the same write sent again is a new one, not a repeat the BFF answers
+    // from the receipt. The verification names the same id, but the write is still to be sent.
+    const releaseOriginal = () => {
+      const original = path.endsWith('/resume') ? (body as { originalRequestId?: unknown } | null)?.originalRequestId : undefined;
+      for (const [entry, value] of pending) if (value.id === original) pending.delete(entry);
+    };
     for (let attempt = 0; ; attempt++) {
       const token = csrf ?? (await state()).csrf;
       // Checked before every send: a state read on the way (a CSRF recovery) may have found another person, and the
@@ -542,6 +552,7 @@ export function createClient(options: ClientOptions = {}): Client {
         // 4xx ends it, except a challenge: the BFF holds the write under this id, and the same call after the verification
         // is its resume.
         if (!keepsId(held, response.status, error.code) && error.code !== 'Bff.ActionConfirmationRequired') release();
+        if (finished.has(error.code)) releaseOriginal();
         // The held write waits for the person for as long as the challenge lives, which may outlast the request id's own
         // lifetime: a verification completed after it still resumes this write instead of starting a new challenge.
         if (error.code === 'Bff.ActionConfirmationRequired' && error.challenge) {
@@ -558,6 +569,7 @@ export function createClient(options: ClientOptions = {}): Client {
         throw new AppRequestError('Bff.ResponseInterrupted', 'bff', response.status, { outcomeUnknown: true });
       }
       release();
+      releaseOriginal();
       if (answer?.state && typeof answer.state.csrf === 'string') csrf = answer.state.csrf;
       observe(answer?.state);
       return answer;
