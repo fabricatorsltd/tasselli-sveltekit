@@ -421,3 +421,19 @@ test('a failed font load switches anyway; a choice undone while loading is not a
   failing.start({ fontFamily: 'high-legibility' });
   await settle();
 });
+
+test('a theme value cannot make the browser call another host, and local ones still pass', () => {
+  const refused = [
+    'url(https://cdn.example/x.png)',
+    'URL("//cdn.example/x.png")',
+    "url('http:cdn.example/x.png')",
+    'image-set("https://cdn.example/x.png" 1x)',
+    '-webkit-image-set(url(//cdn.example/x.png) 1x)',
+    'src("https://cdn.example/x.png")',
+    'image-set(var(--b) 1x)',
+    'linear-gradient(red, blue), url( https://cdn.example/x.png )',
+  ];
+  for (const value of refused) assert.deepEqual(safeCustomProperties({ '--a': value }), {}, value);
+  const passes = ['#0a0a0a', 'rgb(0 0 0 / 0.5)', 'var(--brand, #fff)', 'linear-gradient(90deg, var(--a), #fff 50%)', 'url(/textures/paper.png)', 'url(data:,x)', '"Product Sans", system-ui, sans-serif', `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3C/svg%3E")`, 'linear-gradient(var(--a), #fff), url(/textures/paper.png)'];
+  for (const value of passes) assert.deepEqual(safeCustomProperties({ '--a': value }), { '--a': value }, value);
+});

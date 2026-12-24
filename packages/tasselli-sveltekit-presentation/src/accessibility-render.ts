@@ -57,10 +57,23 @@ const propertyName = /^--[A-Za-z0-9_-]{1,64}$/;
 const propertyValue = /^[^;{}<>\u0000-\u001f]{1,500}$/;
 const fileHref = /^(?:\/(?!\/)|https:\/\/)[^\s"'<>\\]*$/;
 
+// The functions through which a value can make the browser fetch a file. With one of them, an address the value holds
+// (a quoted text, or what an unquoted url() holds) may be a path of this site or `data:`, never another host.
+const fetching = /(?:url|src|image|image-set|cross-fade)\(/i;
+// Those that take their address from a `var()`, whose text is not seen here; a plain url() does not substitute one.
+const substituting = /(?:src|image|image-set|cross-fade)\(/i;
+const addresses = /"([^"]*)"|'([^']*)'|url\(\s*([^"'\s)][^)]*)/gi;
+const elsewhere = /^(?:\/\/|(?!data:)[a-z][a-z0-9+.-]*:)/i;
+function fetchesElsewhere(value: string): boolean {
+  if (!fetching.test(value)) return false;
+  if (substituting.test(value) && /var\(/i.test(value)) return true;
+  return [...value.matchAll(addresses)].some((match) => elsewhere.test((match[1] ?? match[2] ?? match[3]!).trim()));
+}
+
 // A value that stays inside its declaration: no escape, comment, or unbalanced quote (single or double) or bracket that
 // would swallow the rest of a one-line <style> block.
 function wellFormed(value: string): boolean {
-  if (!propertyValue.test(value) || value.includes('\\') || value.includes('/*')) return false;
+  if (!propertyValue.test(value) || value.includes('\\') || value.includes('/*') || fetchesElsewhere(value)) return false;
   const closers: string[] = [];
   let quote: string | undefined;
   for (const char of value) {
