@@ -8,6 +8,7 @@ import { identityListeners, type IdentityListener } from './internal/identity-li
 import { checkElevationReplay, observedOperation, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry, type ObservedOperation, type UpstreamOperation } from './internal/send.ts';
 import { randomToken } from './internal/crypto.ts';
 import { dropRememberedFactor, holdRememberedFactor, readRememberedFactor, rememberedSecretPattern } from './internal/remembered.ts';
+import { shareable, type SharedRead } from './internal/shared-read.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 import { createTransport, type RouteMatcher, type Transport, type TransportOptions, type UpstreamOptions, type UpstreamResult } from './transport.ts';
 
@@ -927,8 +928,8 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   // answer per credentials until the request sends a write. After a write every read goes to the backend: a write
   // whose answer was lost may still change the state, and a later check must see it. A refresh or a login that
   // succeeds is no such write: it replaces the credentials, and with them the key of the next read. Only a 200 answer
-  // that set no cookie is shared.
-  const stateReads = new WeakMap<RequestEvent['cookies'], { wrote: boolean; reads: Map<string, Promise<{ value: unknown } | undefined>> }>();
+  // that set no cookie is shared, and only for a few seconds: a request that stays open asks again.
+  const stateReads = new WeakMap<RequestEvent['cookies'], { wrote: boolean; reads: Map<string, SharedRead<{ value: unknown } | undefined>> }>();
   const readsOf = (event: RequestEvent) => {
     let reads = stateReads.get(event.cookies);
     if (!reads) stateReads.set(event.cookies, (reads = { wrote: false, reads: new Map() }));
@@ -1445,25 +1446,26 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     const sent = query === '' ? {} : { query };
     if (reads.wrote) return envelopeValue((await upstream(event, context, paths.state, sent)).data);
     const key = `${requestKey(event, context, paths.state)}${query}`;
-    const pending = reads.reads.get(key);
-    if (pending) {
-      const shared = await pending;
+    const known = reads.reads.get(key);
+    if (known && shareable(known)) {
+      const shared = await known.answer;
       if (shared) return structuredClone(shared.value);
     }
     let settle!: (shared: { value: unknown } | undefined) => void;
-    const mine = new Promise<{ value: unknown } | undefined>((resolve) => (settle = resolve));
+    const mine: SharedRead<{ value: unknown } | undefined> = { answer: new Promise((resolve) => (settle = resolve)) };
     reads.reads.set(key, mine);
     let setsCookies = false;
     try {
       const result = await upstream(event, context, paths.state, { ...sent, onResponse: (headers) => void (setsCookies ||= headers.getSetCookie().length > 0) });
       const value = envelopeValue(result.data);
+      mine.at = Date.now();
       settle(result.status === 200 && !setsCookies && !reads.wrote ? { value: structuredClone(value) } : undefined);
       return value;
     } catch (error) {
       settle(undefined);
       throw error;
     } finally {
-      if (reads.reads.get(key) === mine && !(await mine)) reads.reads.delete(key);
+      if (reads.reads.get(key) === mine && !(await mine.answer)) reads.reads.delete(key);
     }
   }
 
