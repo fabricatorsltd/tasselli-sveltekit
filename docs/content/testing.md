@@ -255,8 +255,8 @@ From 0.39 the script also builds the host with `TasselliEveryRequest=true` and, 
 write answer 403 `Authentication.AccessDenied` outside the zone, and 503 `Authentication.AccessPolicyUnavailable` when the
 host cannot judge the request, without a refresh; back inside, the same session works. The notification stream answers a
 retry, and the realtime gate and prepare the code, under the same two conditions. After a refusal a prepare that would
-refresh the session answers it without a call. A person
-outside the zone can still sign out. `CONTRACT_ACCESS=off` leaves this run out.
+refresh the session answers it without a call, and a confirmed write refused outside is finished by its resume inside. A
+person outside the zone can still sign out. `CONTRACT_ACCESS=off` leaves this run out.
 
 From 0.37 the host also registers outbound webhooks (`AddTasselliWebhooks`, `AddTasselliWebhookStore` over its SQLite
 database, `MapTasselliWebhooks`; `contract/tasselli-host/Webhooks.cs`, compiled only then): two declared types, two scopes a

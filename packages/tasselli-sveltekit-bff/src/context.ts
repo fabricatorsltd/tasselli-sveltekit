@@ -92,8 +92,11 @@ export interface HeldAction {
   binding: string | null;
   /** When the held record lapses: the challenge's expiry, or the ticket's when that is later. */
   expiresAt: number;
-  /** The verified ticket, spent by one send, and until when it is good. */
-  ticket?: { value: string; expiresAt: number };
+  /**
+   * The verified ticket, spent by one send, and until when it is good. `resumeOnly` on one the access policy's refusal gave
+   * back: only the resume sends it.
+   */
+  ticket?: { value: string; expiresAt: number; resumeOnly?: true };
   /** How many fresh challenges in a row a resume with a ticket was answered with (`changed`, `stale`, `expired`). */
   loops: number;
 }

@@ -1,6 +1,7 @@
 import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
 import type { ContextLayer, HeldAction, KitContext } from './context.ts';
 import type { Elevation } from './elevation.ts';
+import { isAccessRefusal, refusedBeforeEndpoint } from './internal/access-refusal.ts';
 import { AppError, type ActionChallengeView } from './internal/app-error.ts';
 import { constantTimeEqual, hmacSha256, randomToken, sealFlow, sha256Hex, unsealFlow } from './internal/crypto.ts';
 import { confirmedWrites, type ConfirmedWrite } from './internal/confirmed-write.ts';
@@ -2016,7 +2017,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       const request: SessionRequestOptions & ObservedOperation = { method, body: sent, onError, ...(signsIn ? { forwardUserAgent: true } : {}), ...(signsIn && value.approval !== 'poll' ? { [observedOperation]: 'sign_in' as const } : {}), ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}), ...(extra.presentRememberedFactor ? { presentRememberedFactor: true } : {}), ...(extra.onResponse ? { onResponse: extra.onResponse } : {}) };
       return session.upstream(event, context, path, request);
     }
-    if (value.stepUp) return elevation.stepUpWrite(event, context, path, sent, { method: method as Exclude<HttpMethod, 'GET'>, fresh: true, ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}), ...(value.keepInvalidProof === true ? { keepInvalidProof: true } : {}), ...(value.confirmVerify ? { unspentOn: verifyUnspent, ...(onError ? { onError } : {}), ...(extra.action === undefined ? {} : { action: extra.action }) } : {}), ...(extra.ifMatch === undefined ? {} : { ifMatch: extra.ifMatch }), ...(extra.presentRememberedFactor ? { presentRememberedFactor: true } : {}), ...(value.accountChange ? { accountChange: true } : {}) });
+    if (value.stepUp) return elevation.stepUpWrite(event, context, path, sent, { method: method as Exclude<HttpMethod, 'GET'>, fresh: true, ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}), ...(value.keepInvalidProof === true ? { keepInvalidProof: true } : {}), ...(onError ? { onError } : {}), ...(value.confirmVerify ? { unspentOn: verifyUnspent, ...(extra.action === undefined ? {} : { action: extra.action }) } : {}), ...(extra.ifMatch === undefined ? {} : { ifMatch: extra.ifMatch }), ...(extra.presentRememberedFactor ? { presentRememberedFactor: true } : {}), ...(value.accountChange ? { accountChange: true } : {}) });
     if (method === 'GET') return session.call(event, context, path);
     if (value.accountChange) {
       // An account change without step-up of its own (the password change): only a held account change proof goes with
@@ -2243,9 +2244,12 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     key?: string | undefined;
   }
 
+  // The access refusals that nothing of the endpoint saw: what the call would have spent is still held.
+  const unread = new WeakSet<AppError>();
+
   interface ConfirmedSend {
     key: string;
-    ticket: string | undefined;
+    ticket: HeldAction['ticket'];
     held: HeldAction | undefined;
     extra: Pick<SessionRequestOptions, 'actionExpected' | 'actionTicket' | 'proof'>;
   }
@@ -2262,22 +2266,25 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       if (asked && !(await confirmsActions(event, context))) throw new AppError('Bff.ActionConfirmationUnavailable', 409);
     }
     const binding = bindingOfRequest(event, context);
-    let ticket: string | undefined;
+    let ticket: HeldAction['ticket'];
     if (held?.ticket) {
-      // Out of the context before the send, and stored with it: a spent or lapsed ticket is never offered again.
-      if (held.ticket.expiresAt > Date.now()) ticket = held.ticket.value;
+      // Out of the context before the send, and stored with it: a spent or lapsed ticket is never offered again. One given back
+      // by a refusal goes only with the resume: a page that starts over (a dialog the person closed and opened again) sends the
+      // same write to be asked, and must not run it.
+      if (held.ticket.expiresAt > Date.now() && (resumed || !held.ticket.resumeOnly)) ticket = held.ticket;
       delete held.ticket;
     }
     return {
       key: held?.key ?? chosen ?? randomToken(),
       ticket,
       held,
-      extra: ticket !== undefined ? { actionTicket: ticket, proof: { value: ticket, binding } } : asked ? { actionExpected: true } : {},
+      extra: ticket !== undefined ? { actionTicket: ticket.value, proof: { value: ticket.value, binding } } : asked ? { actionExpected: true } : {},
     };
   }
 
   // What a confirmable write's refusal means: a challenge is held and answered, a ticket the host found already used
-  // counts as committed, and any other refusal after a ticket went out ends the held write.
+  // counts as committed, and any other refusal after a ticket went out ends the held write, but the access policy's: the
+  // write did not run, so it stays held, with the ticket when nothing can have read it and else for a new confirmation.
   function settleConfirmed(event: RequestEvent, context: KitContext<Product>, key: string, fields: Record<string, unknown>, digest: string, requestId: string, sent: ConfirmedSend, error: unknown, raw: { data: unknown; status: number } | undefined): never {
     if (!(error instanceof AppError)) throw error;
     const hostCode = error.source === 'backend' ? error.code : undefined;
@@ -2307,6 +2314,14 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     if (hostCode === 'Authentication.ActionAlreadyCompleted' && error.status === 409) {
       dropHeld(context, requestId);
       throw new AppError('Bff.ActionAlreadyCompleted', 409);
+    }
+    if (hostCode !== undefined && isAccessRefusal(error.status, hostCode)) {
+      if (refusedBeforeEndpoint(error, raw)) {
+        unread.add(error);
+        const held = heldOf(context, requestId);
+        if (held && sent.ticket) held.ticket = { ...sent.ticket, resumeOnly: true };
+      }
+      throw error;
     }
     // A recovery the session refused to repeat with a one-time ticket: the ticket is gone, and the person confirms again.
     if (sent.ticket !== undefined) {
@@ -2498,9 +2513,11 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     const spendFirst = value.consume && value.requestId !== 'step';
     // The purpose a proof is held with: the one this write names (a reauthentication), or the one its step-up begin named.
     const purpose = fields.purpose === 'accountChange' || (value.uses !== undefined && context.enrollment?.kind === value.uses && context.enrollment.purpose === 'accountChange') ? ('accountChange' as const) : undefined;
+    let spent: KitContext<Product>['enrollment'];
     if (value.uses) {
       body.challengeId = await challengeOf(event, context, value.uses, value);
       if (value.usesContinuation) body[value.usesContinuation] = context.enrollment!.continuation;
+      spent = context.enrollment;
       if (spendFirst) delete context.enrollment;
     }
     const step = await stepOf(context, key, value, digest);
@@ -2538,17 +2555,22 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           : undefined;
     };
 
+    let raw: { data: unknown; status: number } | undefined;
     const extra = { ...(present ? { presentRememberedFactor: true } : {}), ...(take ? { onResponse: take } : {}), ...(tag === undefined ? {} : { ifMatch: fields[tag] as string }) };
     let result: UpstreamResult;
     try {
       result =
         value.confirm && confirmation
           ? await sendConfirmed(event, context, key, fields, digest, { ...confirmation, key: idempotencyKey }, (confirmed, keep) => call(event, context, value, path, body, keep, confirmed.key, { ...confirmed.extra, ...extra }))
-          : await call(event, context, value, path, body, value.kind === 'login' ? onError : undefined, idempotencyKey, extra);
+          : await call(event, context, value, path, body, value.kind === 'login' ? onError : (data, status) => void (raw = { data, status }), idempotencyKey, extra);
     } catch (error) {
       // A refusal ends the step; a lost answer, a 5xx or a request still in flight keep its request id and challenge.
       const refused = error instanceof AppError && error.status >= 400 && error.status < 500 && error.code !== 'Authentication.Conflict';
-      if (refused && value.consume && context.enrollment?.kind === value.uses) delete context.enrollment;
+      // Not when the access policy refused the request before the endpoint, where it could be read.
+      if (value.consume && value.access === 'session' && value.kind !== 'login' && refusedBeforeEndpoint(error, raw)) {
+        unread.add(error);
+        context.enrollment ??= spent;
+      } else if (refused && value.consume && context.enrollment?.kind === value.uses) delete context.enrollment;
       // A refused resume spent or rejected the continuation: the flow ends, its cookies with it.
       if (refused && value.kind === 'oidc-resume') endFlow(context);
       if (value.kind === 'login' && error instanceof AppError) {
@@ -2699,7 +2721,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         }),
       );
     } catch (error) {
-      if (error instanceof AppError && error.status < 500) context.receipts = (context.receipts ?? []).filter((item) => item.id !== id);
+      if (error instanceof AppError && (error.status < 500 || unread.has(error))) context.receipts = (context.receipts ?? []).filter((item) => item.id !== id);
       throw error;
     }
     remember(context, { id, path: key, digest, outcome: 'once', expiresAt: Date.now() + receiptLifetime });
@@ -2831,8 +2853,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           answer = await execute(event, context, target.key, target.value, target.fields, target.digest, idempotencyKey, target.confirmation);
         } catch (error) {
           // A refusal of a repeat (a missing step-up, a challenge, a limit) does not say what the first send did: the receipt
-          // stays, and with it the key and the body it is for.
-          if (error instanceof AppError && error.status < 500 && !repeatWrite) context.receipts = (context.receipts ?? []).filter((item) => item.id !== id);
+          // stays, and with it the key and the body it is for. An access refusal that ran nothing leaves none, a 503 included.
+          if (error instanceof AppError && (error.status < 500 || unread.has(error)) && !repeatWrite) context.receipts = (context.receipts ?? []).filter((item) => item.id !== id);
           throw error;
         }
         if (answer instanceof ApprovalWaiting) return reply({ state: null, value: answer.value }, 202);

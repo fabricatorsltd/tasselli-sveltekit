@@ -4,7 +4,7 @@
 import { randomBytes } from 'node:crypto';
 import { afterEach, assert, test } from 'vitest';
 import { createBff } from '@tasselli/sveltekit-bff';
-import { ceremonyTable } from '@tasselli/sveltekit-bff/ceremonies';
+import { actionConfirmation, actionConfirmationOperations, ceremonyTable, field } from '@tasselli/sveltekit-bff/ceremonies';
 import { defineBffConfig } from '@tasselli/sveltekit-bff/config';
 import { nodeHubConnector, openUpstreamSocket } from '@tasselli/sveltekit-bff/node-server';
 import { createNotifications, notificationRoutes } from '@tasselli/sveltekit-bff/notifications';
@@ -59,7 +59,9 @@ function browser() {
         return response;
       },
     }),
-    ceremonies: ceremonyTable(),
+    ceremonies: ceremonyTable({
+      entries: { ...actionConfirmation(), '/projects/delete': { kind: 'write', access: 'session', method: 'DELETE', path: '/contract/projects/{id}', fields: { id: field.text(36, { pattern: /^[0-9a-f-]{36}$/ }) }, confirm: true } },
+    }),
     routes: notificationRoutes(),
   });
   // The gate and the stream name the configured origin; the host listens on the loopback address behind it.
@@ -85,12 +87,12 @@ function browser() {
     csrf = answer.body.csrf;
     return answer;
   }
-  async function op(path: string, body: unknown = {}) {
+  async function op(path: string, body: unknown = {}, id = requestId()) {
     if (!csrf) await state();
     const answer = await send(bff.operation(path), {
       method: 'POST',
       url: `${publicOrigin}/api${path}`,
-      headers: { origin: publicOrigin, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'x-app-csrf': csrf!, 'x-app-request-id': requestId() },
+      headers: { origin: publicOrigin, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'x-app-csrf': csrf!, 'x-app-request-id': id, 'x-app-action-expected': '1' },
       body: JSON.stringify(body),
     });
     if (answer.body.state?.csrf) csrf = answer.body.state.csrf;
@@ -196,6 +198,29 @@ test('after a refusal a prepare that would refresh the session answers it withou
   assert.strictEqual((await b.state()).body.identity?.session.id, session);
   assert.strictEqual((await b.prepareLapsing()).status, 200);
   assert.include(b.exchanges.slice(before).join('\n'), 'POST /auth/session/browser/refresh 200');
+});
+
+test('a confirmed write the host refuses from outside is finished by its resume from inside, with no new confirmation', async () => {
+  for (const [change, code, status] of [
+    [{ from: outside }, 'Authentication.AccessDenied', 403],
+    [{ unreadable: true }, 'Authentication.AccessPolicyUnavailable', 503],
+  ] as const) {
+    const b = browser();
+    await b.op('/login/password', { login, password });
+    const project = ((await (await fetch(`${backend}/contract/test/projects`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Billing API' }) })).json()) as { id: string }).id;
+    const first = requestId();
+    assert.strictEqual((await b.op('/projects/delete', { id: project }, first)).body.code, 'Bff.ActionConfirmationRequired');
+    assert.strictEqual((await b.op(actionConfirmationOperations.verify, { originalRequestId: first, phrase: 'Billing API' })).status, 200);
+
+    Object.assign(b.network, change);
+    const refused = await b.op('/projects/delete', { id: project }, first);
+    assert.deepEqual([refused.status, refused.body.code], [status, code]);
+
+    Object.assign(b.network, { from: inside, unreadable: false });
+    const done = await b.op('/projects/delete/resume', { originalRequestId: first });
+    assert.strictEqual(done.status, 200, JSON.stringify(done.body));
+    assert.deepEqual(b.exchanges.filter((line) => line.startsWith('DELETE')).map((line) => line.split(' ').at(-1)), ['403', String(status), '204']);
+  }
 });
 
 test('a person the host refuses can still sign out', async () => {

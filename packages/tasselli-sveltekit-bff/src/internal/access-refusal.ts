@@ -14,6 +14,20 @@ export function isAccessRefusal(status: number, code: unknown): code is string {
   return typeof code === 'string' && Object.hasOwn(refusals, code) && refusals[code] === status;
 }
 
+/**
+ * True for an access refusal that came before the endpoint and its filters, so nothing read the ticket or the challenge the
+ * request carried. `answer` is what the host answered that request: none when the refusal met a refresh before the send, or
+ * the body the host's session scheme writes itself, exactly `{ code, traceId }`. Tasselli's session endpoints write that body
+ * too, after they read their input (`/elevate`), but none of them takes a ticket or an enrolment challenge. Any other shape
+ * proves nothing: Tasselli writes the envelope, or the host's own denial, also after it looked a ticket up.
+ */
+export const refusedBeforeEndpoint = (error: unknown, answer: { status: number; data: unknown } | undefined): error is AppError => {
+  if (!(error instanceof AppError) || error.source !== 'backend' || !isAccessRefusal(error.status, error.code)) return false;
+  if (!answer) return true;
+  const { status, data } = answer;
+  return !!data && typeof data === 'object' && Object.keys(data).every((name) => name === 'code' || name === 'traceId') && isAccessRefusal(status, (data as { code?: unknown }).code);
+};
+
 /** The most of a refused handshake's body that is read, and the longest it is waited for once its status arrived. */
 export const refusalBodyBytes = 4 * 1024;
 export const refusalBodyMs = 2_000;
@@ -67,9 +81,10 @@ export const accessRefusalError = (status: number, code: unknown): AppError | un
 // What the context remembers of a refused place. A refresh from there ends the session (Tasselli's `ReevaluateOnRefresh`, on
 // by default), so work a page does on its own (`background`: a beat, a usage batch, an inbox read, a prepare, a stream) never
 // renews while the mark is set: it answers the refusal itself, and a request of the person renews or ends the session.
-// Set by a 403 `AccessDenied` to such work, to the state read or to a hub handshake. Cleared by a refresh, an accepted state, background work that passed and a change of
-// identity; not by any answer that passes, since a route that needs no session answers from anywhere. A 503
-// `AccessPolicyUnavailable` leaves it as it is: it says nothing about the place, and a refresh that meets it ends nothing.
+// Set by a 403 `AccessDenied` to such work, to the state read without a tenant or to a hub handshake. Cleared by a refresh,
+// an accepted state, background work that passed and a change of identity; not by any answer that passes, since a route that
+// needs no session answers from anywhere. A 503 `AccessPolicyUnavailable` leaves it as it is: it says nothing about the
+// place, and a refresh that meets it ends nothing.
 const mark = 'accessRefused';
 const markOf = (context: KitContext<unknown>) => context as { [mark]?: true };
 

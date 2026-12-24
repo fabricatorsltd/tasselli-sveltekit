@@ -2831,6 +2831,54 @@ test('a product begin/complete pair holds its challenge server-side, spends it o
   assert.isUndefined(await withContext((context) => context.enrollment));
 });
 
+test('an access refusal keeps the challenge of a factor enrollment, and of a product completion that spends one when nothing read it', async () => {
+  const table = ceremonyTable({
+    enable: [],
+    entries: {
+      '/device/begin': { kind: 'start', access: 'session', method: 'POST', path: '/device/begin', fields: {}, holds: 'device', answer: ['expiresAt'] },
+      '/device/complete': { kind: 'write', access: 'session', method: 'POST', path: '/device/complete', fields: { response: field.text(10) }, uses: 'device', consume: true } as CeremonyEntry,
+      '/device/prove': { kind: 'write', access: 'session', method: 'POST', path: '/device/prove', fields: { response: field.text(10) }, uses: 'device', consume: true, stepUp: 'proof' } as CeremonyEntry,
+    },
+  });
+  for (const [code, status] of [['Authentication.AccessDenied', 403], ['Authentication.AccessPolicyUnavailable', 503]] as const) {
+    const own = setup(
+      { 'POST /device/begin': [tasselliSuccessResponse({ challengeId: 'challenge-1', expiresAt: in5() })], 'POST /device/complete': [tasselliSessionErrorResponse(code, { status }), new Response(null, { status: 204 })], 'GET /auth/identity/state': [stateAnswer(), stateAnswer()] },
+      { table },
+    );
+    await own.withContext((context) => signedIn(context));
+    await own.op('/device/begin', {});
+    const id = 'device-complete-0001';
+    assert.deepEqual([(await own.op('/device/complete', { response: '42' }, { requestId: id })).body.code], [code]);
+    assert.strictEqual((await own.op('/device/complete', { response: '42' }, { requestId: id })).status, 200, 'the same completion again');
+    assert.strictEqual((await json(own.requests.at(-2)!)).challengeId, 'challenge-1');
+
+    for (const path of ['/device/complete', '/device/prove']) {
+      const read = setup({ 'POST /device/begin': [tasselliSuccessResponse({ challengeId: 'challenge-1', expiresAt: in5() })], [`POST ${path}`]: [tasselliErrorResponse(code, { status })], 'GET /auth/identity/state': [stateAnswer()] }, { table });
+      await read.withContext((context) => signedIn(context));
+      await read.op('/device/begin', {});
+      await read.withContext((context) => void (context.stepUp = { token: 'proof-1', expiresAt: Date.now() + 60_000, binding: (context.bindingId ??= 'binding-t') }));
+      assert.strictEqual((await read.op(path, { response: '42' })).body.code, code);
+      assert.isUndefined(await read.withContext((context) => context.enrollment), `${path}: an answer of the endpoint may follow a read`);
+    }
+
+    // A refresh the policy refused before the send: the challenge never went out.
+    const unsent = setup({ 'POST /device/begin': [tasselliSuccessResponse({ challengeId: 'challenge-1', expiresAt: in5() })], 'POST /auth/session/browser/refresh': [tasselliSessionErrorResponse(code, { status })], 'GET /auth/identity/state': [stateAnswer()] }, { table });
+    await unsent.withContext((context) => signedIn(context));
+    await unsent.op('/device/begin', {});
+    await unsent.withContext((context) => void (context.cookies[`${prefix}access`]!.expiresAt = Date.now() + 10_000));
+    assert.strictEqual((await unsent.op('/device/complete', { response: '42' })).body.code, code);
+    assert.strictEqual(await unsent.withContext((context) => context.enrollment?.challengeId), 'challenge-1');
+
+    const totp = setup({ 'POST /auth/identity/factors/totp/enrollment/complete': [tasselliErrorResponse(code, { status })] });
+    await totp.withContext((context) => {
+      signedIn(context);
+      context.enrollment = { kind: 'totp-enrollment', challengeId: 'challenge-2', expiresAt: Date.now() + 60_000 };
+    });
+    assert.strictEqual((await totp.op('/factors/totp/enrollment/complete', { code: '123456' })).body.code, code);
+    assert.strictEqual(await totp.withContext((context) => context.enrollment?.challengeId), 'challenge-2', code);
+  }
+});
+
 test('anonymous cancel requires the live flow of this context and binding, and drops only its own records', async () => {
   const browser = () => setup({
     'GET /auth/session/browser/context': [contextAnswer()],

@@ -330,6 +330,10 @@ through `elevation.stepUpWrite` with `fresh: true`, so a held proof travels once
 accepts no elevation window for enrollment, removal, recovery codes or revocation). An enrollment sends it at begin
 only; its completion sends none.
 
+A refusal of the host's access policy ([a refused place](session.md#a-refused-place)) leaves an enrollment's challenge held,
+and so does a signed-in completion with `consume: true` when the host's session scheme refused it before the endpoint. In any
+other shape the endpoint may have read the challenge, so `consume` spends it, as every login completion does.
+
 A product whose own factor writes answered a refused proof with the backend's 400 sets `keepInvalidProof: true` on
 the entries it wants it for; the proof is dropped all the same, and a write with no held proof still answers 409
 `Bff.StepUpRequired`, the fresh step-up path:
@@ -700,7 +704,7 @@ answers 404 to the verification, and the capability gate below keeps a confirmab
 | The challenge | A validated 403 `Authentication.ActionConfirmationRequired` is held under the browser's binding: the request id, the method, the digest and the checked fields of the body (at most 8 KiB, else 413 `Bff.InputTooLarge`), the key and the challenge id. At most 4 are held per binding, the oldest dropped, and a held write lapses with its challenge (or its ticket). The BFF answers 403 `Bff.ActionConfirmationRequired` with `challenge`: every member of the host's challenge except its id, and `originalRequestId`. A malformed challenge is 502 `Bff.InvalidBackendResponse` and holds nothing. A method of `methods` the Kit does not speak (Tasselli 0.35's `deviceKey`, offered only to a native client) is left out; a list of nothing else is malformed. The answer leaves no receipt, so the repeat is sent upstream, not replayed. |
 | `/action-confirmations/verify` | `{ originalRequestId, phrase? }`: the request id names the held challenge, and the BFF adds its id. `phrase` goes only when the challenge asks for one, and the BFF sends the member as `null` otherwise (Tasselli 0.34 reads it as required): a missing or an extra one is 400 `Bff.InvalidInput` before any call. A held step-up proof goes in the step-up header, and an unmet assurance is 409 `Bff.StepUpRequired`. A mismatch answers 400 `Authentication.ActionPhraseMismatch` with `params.attemptsLeft`; a mismatch, a cooldown (429 `Authentication.ActionConfirmationLimit`) or an expired challenge leave a held proof unspent. The ticket is held like a proof: never in an answer, a receipt or a log. An unknown, expired or other-binding request id is 409 `Bff.ChallengeExpired` or `Bff.BindingChanged`. |
 | Resume | The browser repeats the write under the same request id and body. The BFF checks the operation, the method, the body digest and the binding (`Bff.RequestConflict` or `Bff.BindingChanged` otherwise, nothing sent), takes the ticket out of the context, stores that, and sends the write with the ticket and the key of the first send. The ticket goes at most once: it is never repeated after a refresh, a CSRF recovery or a binding change (then 409 `Bff.ChallengeExpired`, and the person confirms again), and the BFF never resends a write by itself. A ticket that lapsed locally is not sent: the write goes without one and the host challenges again. |
-| After the send | Success ends the held write. A fresh challenge (`changed`, `stale`, `expired`) replaces it and is shown; the third in a row on a resume that carried a ticket is 409 `Bff.ConfirmationLoop`, and ends the held write. `Authentication.ActionAlreadyCompleted` counts as committed: 409 `Bff.ActionAlreadyCompleted`, with no member of the host's, and the held write ends. Any other refusal after a ticket went out ends it too. A lost answer stays 409 `Bff.OutcomeUnknown` for the same request id, unless the page chose the key: the write then goes again without a ticket, for a new confirmation. |
+| After the send | Success ends the held write. A fresh challenge (`changed`, `stale`, `expired`) replaces it and is shown; the third in a row on a resume that carried a ticket is 409 `Bff.ConfirmationLoop`, and ends the held write. `Authentication.ActionAlreadyCompleted` counts as committed: 409 `Bff.ActionAlreadyCompleted`, with no member of the host's, and the held write ends. An access refusal (403 `Authentication.AccessDenied`, 503 `Authentication.AccessPolicyUnavailable`) keeps it, see below. Any other refusal after a ticket went out ends it. A lost answer stays 409 `Bff.OutcomeUnknown` for the same request id, unless the page chose the key: the write then goes again without a ticket, for a new confirmation. |
 | `<operation>/resume` | `{ originalRequestId }`: sends the held write again from the held body, with its ticket when it has one, else without (the host answers a fresh challenge for the same request id and key). For a page that a provider verification took away and brought back with no state. Its success settles the write too: the original request id is answered from the receipt, with nothing sent. |
 
 With `oneTime: true` the answer of the confirmed write carries a secret, such as a new API key, and the browser gets it
@@ -719,6 +723,15 @@ out: the same request id again, on the write or on its `/resume`, answers 409 `B
 lost answer is 409 `Bff.OutcomeUnknown`, and the secret in it is lost with it: the person runs the write again and
 confirms it again. After a lost answer of `/resume`, the original request id is challenged again instead: have the page
 read the record before the person confirms, because the first send may have run. `stateless: true` answers without a state read after the commit.
+
+A write that the host's access policy refuses ([a refused place](session.md#a-refused-place)) did not run, so it stays held
+for as long as it would have been. When the host's session scheme refused it, before the endpoint (exactly the
+flat `{ code, traceId }` body of a route with `RequireAuthorization`), or the refusal met a refresh before the send, nothing
+read the ticket, and it stays held too: `<operation>/resume` finishes the write with no new confirmation. A host that sets
+`WriteDenial` for its confirmations must not copy that flat body. In any other shape the host may have read the ticket, so it
+is given up, and the resume is answered with a fresh challenge. Only the resume sends a ticket kept this way. The write sent
+again by itself goes without it and is challenged, so a `ConfirmDialog` that is opened again asks for a new confirmation
+instead of running a write the person may have cancelled.
 
 The BFF checks the host's guard with the capability, not by trusting the page: `features.actionConfirmation` is true
 only when the host registered action confirmation and its guard middleware is in the pipeline. A confirmable first call

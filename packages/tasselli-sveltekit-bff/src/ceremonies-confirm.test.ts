@@ -4,7 +4,7 @@ import { defineBffConfig } from './config.ts';
 import { createContextLayer, type KitContext } from './context.ts';
 import { createElevation } from './elevation.ts';
 import { createSession } from './session.ts';
-import { fakeSend, memoryContextStore, requestEvent, tasselliAuthenticationState, tasselliErrorResponse, tasselliSessionContext, tasselliSessionResponse, tasselliSuccessResponse, tasselliCookie } from './testing.ts';
+import { fakeSend, memoryContextStore, requestEvent, tasselliAuthenticationState, tasselliErrorResponse, tasselliSessionContext, tasselliSessionErrorResponse, tasselliSessionResponse, tasselliSuccessResponse, tasselliCookie } from './testing.ts';
 
 // Tasselli 0.34 action confirmation as the ceremonies see it: a confirmable product write, the challenge the host
 // answers it with, the verification and the write sent again with its ticket.
@@ -477,6 +477,88 @@ test('a refusal after the ticket went out ends the held write, whatever it is', 
     const answer = await op('/projects/delete', { id: projectId }, del(id));
     assert.deepEqual([answer.status, answer.body.code], [status, code]);
     assert.isUndefined(await withContext((context) => context.actionChallenges), code);
+  }
+});
+
+const policyRefusals = [['Authentication.AccessDenied', 403], ['Authentication.AccessPolicyUnavailable', 503]] as const;
+
+test('a write the access policy refuses before the endpoint keeps its ticket, and its resume finishes it with no new confirmation', async () => {
+  for (const [code, status] of policyRefusals) {
+    const flat = () => tasselliSessionErrorResponse(code, { status });
+    const { op, withContext, requests, id } = await challenged({ [`DELETE /projects/${projectId}`]: [flat(), flat(), new Response(null, { status: 204 })] });
+    const until = await withContext((context) => context.actionChallenges![0]!.ticket!.expiresAt);
+    const resumeId = newId();
+    const resume = () => op('/projects/delete/resume', { originalRequestId: id }, { requestId: resumeId });
+    for (const refused of [await op('/projects/delete', { id: projectId }, del(id)), await resume()]) {
+      assert.deepEqual([refused.status, refused.body.code], [status, code]);
+      assert.deepEqual(await withContext((context) => context.actionChallenges![0]!.ticket), { value: ticket, expiresAt: until, resumeOnly: true }, 'within its own lifetime');
+    }
+    // The same request id again, as a page repeats a 503.
+    assert.strictEqual((await resume()).status, 200, code);
+    const sent = requests.filter((request) => request.method === 'DELETE').map((request) => request.headers.get('x-tasselli-action-ticket'));
+    assert.deepEqual(sent, [null, ticket, ticket, ticket]);
+    assert.isUndefined(await withContext((context) => context.actionChallenges));
+  }
+});
+
+test('a write whose ticket the host may have read stays held without it: the resume is challenged again', async () => {
+  // The envelope, and a body of the host's own writer: both also follow the lookup of the ticket.
+  const own = (code: string, status: number) => Response.json({ type: 'about:blank', status, code, traceId: 'a'.repeat(32) }, { status });
+  for (const [code, status, answer] of policyRefusals.flatMap(([code, status]) => [[code, status, tasselliErrorResponse(code, { status })], [code, status, own(code, status)]] as const)) {
+    const { op, withContext, requests, id } = await challenged({ [`DELETE /projects/${projectId}`]: [answer, challenge()] });
+    const refused = await op('/projects/delete', { id: projectId }, del(id));
+    assert.deepEqual([refused.status, refused.body.code], [status, code]);
+    const held = (await withContext((context) => context.actionChallenges))!;
+    assert.deepEqual([held.length, held[0]!.requestId, held[0]!.ticket], [1, id, undefined], code);
+    const again = await op('/projects/delete/resume', { originalRequestId: id });
+    assert.deepEqual([again.body.code, again.body.challenge.originalRequestId], ['Bff.ActionConfirmationRequired', id]);
+    const sent = requests.filter((request) => request.method === 'DELETE').map((request) => request.headers.get('x-tasselli-action-ticket'));
+    assert.deepEqual(sent, [null, ticket, null], 'the ticket went out once');
+  }
+});
+
+test('a refusal of the refresh before the send keeps the ticket: the write never went out', async () => {
+  const { op, withContext, requests, id } = await challenged({
+    [`DELETE /projects/${projectId}`]: [new Response(null, { status: 204 })],
+    'POST /auth/session/browser/refresh': [tasselliSessionErrorResponse('Authentication.AccessPolicyUnavailable', { status: 503 })],
+  });
+  const age = (leftMs: number) => withContext((context) => void (context.cookies[`${prefix}access`]!.expiresAt = Date.now() + leftMs));
+  await age(10_000);
+  const resumeId = newId();
+  const resume = () => op('/projects/delete/resume', { originalRequestId: id }, { requestId: resumeId });
+  assert.deepEqual([(await resume()).body.code], ['Authentication.AccessPolicyUnavailable']);
+  assert.lengthOf(requests.filter((request) => request.method === 'DELETE'), 1, 'the challenged send only');
+  await age(300_000);
+  assert.strictEqual((await resume()).status, 200, 'the same request id again');
+  assert.strictEqual(requests.filter((request) => request.method === 'DELETE')[1]!.headers.get('x-tasselli-action-ticket'), ticket);
+});
+
+test('a page that sends a refused write again without its resume is asked again: the ticket still held never runs it', async () => {
+  // A dialog the person closed and opened again: it sends the write for its challenge, with the page's own key or without.
+  const keyed: Record<string, CeremonyEntry> = {
+    '/projects/delete': { ...confirmable['/projects/delete']!, fields: { id: dropRule, key: field.idempotencyKey() } },
+  };
+  for (const [code, status] of policyRefusals) {
+    for (const withKey of [false, true]) {
+      const { op, withContext, requests } = setup(
+        {
+          'GET /auth/identity/state': states(12),
+          [`DELETE /projects/${projectId}`]: [challenge(), tasselliSessionErrorResponse(code, { status }), challenge()],
+          'POST /auth/identity/action-confirmations/verify': [verified()],
+        },
+        withKey ? { table: ceremonyTable({ enable: [], entries: { ...actionConfirmation(), ...keyed } }) } : {},
+      );
+      await withContext(signedIn);
+      const id = newId();
+      const write = () => op('/projects/delete', { id: projectId, ...(withKey ? { key: 'page-key-0000000001' } : {}) }, del(id));
+      await write();
+      await op(actionConfirmationOperations.verify, { originalRequestId: id, phrase: 'Billing API' });
+      assert.deepEqual([(await write()).body.code], [code]);
+      const again = await write();
+      assert.deepEqual([again.status, again.body.code], [403, 'Bff.ActionConfirmationRequired'], `${code}, page key: ${withKey}`);
+      const sent = requests.filter((request) => request.method === 'DELETE').map((request) => request.headers.get('x-tasselli-action-ticket'));
+      assert.deepEqual(sent, [null, ticket, null]);
+    }
   }
 });
 

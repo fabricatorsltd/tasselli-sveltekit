@@ -79,9 +79,14 @@ code.
   closed the stream. The realtime gate answers it with its code instead of `Bff.Forbidden` or
   `Bff.InvalidBackendResponse`. Every other refusal is answered as before, and no other backend code reaches the browser.
 - Once a state read, a hub handshake or one of these got a 403 `Authentication.AccessDenied`, a presence beat, leave or read,
-  a usage batch or setting, an inbox read, a realtime prepare and a stream that would have to refresh the session answer that
-  403 without calling the host.
+  a usage batch or setting, a read of the unread count or of the first page of the inbox, a realtime prepare and a stream
+  that would have to refresh the session answer that 403 without calling the host. The state of a tenant the person is not in
+  answers the same code and does not count.
 - `HubConnectResult`, `RealtimeConnectResult` and `UpstreamSocketResult` gain the optional `code`, set for that refusal alone.
+- Fixed: a confirmed write that the host's access policy refused (403 `Authentication.AccessDenied`, 503
+  `Authentication.AccessPolicyUnavailable`) was dropped with its ticket. It stays held, and its `/resume` finishes it with no
+  new confirmation when the refusal came before the endpoint. A product's `consume` completion keeps its challenge in the same
+  case. See [confirm a product write](docs/content/ceremonies.md#confirm-a-product-write).
 - Fixed: a body over adapter-node's `BODY_SIZE_LIMIT` answers 413 `Bff.InputTooLarge`, with no log line; it was 500 `Bff.Unexpected`.
 
 ### @tasselli/sveltekit-presentation
@@ -93,7 +98,7 @@ code.
 - A 403 `Authentication.AccessDenied` no longer stops `trackPresence` or `createUsageRecorder`. Presence backs off as after a
   503. The recorder drops the refused batch and pauses, up to 5 minutes, and does the same for a 503
   `Authentication.AccessPolicyUnavailable`. Any other 403 stops them as before.
-- While its beats back off, `trackPresence` no longer reads after a stream event: the next beat that passes answers.
+- After that refusal of a beat or a read, `trackPresence` no longer reads after a stream event, until a beat passes.
 - While the access policy refuses the prepare, the realtime helper waits 30 seconds, doubling up to 5 minutes, and does not
   call `onFailed`. An empty `restartDelaysMs` still gives up at once.
 
