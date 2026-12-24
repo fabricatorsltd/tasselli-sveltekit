@@ -548,6 +548,33 @@ test('prepare reads its body only for an admitted write, and at most 1 KiB of it
   assert.strictEqual(ok.status, 200);
 });
 
+test('an unexpected failure logs its class and place with the trace id, never its message', async () => {
+  const { bff, realtime } = setup();
+  const id = await browser(bff);
+  const csrf = await tokenOf(bff, id);
+  const failure = () => new RangeError('__Host-tasselli-access=private');
+  const broken = sink();
+  broken.during = () => Promise.reject(failure());
+  const prepare = prepareEvent(id, csrf);
+  const body = new ReadableStream<Uint8Array>({ pull: () => Promise.reject(failure()) }, { highWaterMark: 0 });
+  const original = console.error;
+  const logged: unknown[][] = [];
+  console.error = (...values: unknown[]) => void logged.push(values);
+  try {
+    const answers = [
+      await realtime.handle({ event: { ...upgrade(id, { sink: sink() }), getClientAddress: () => { throw failure(); } }, resolve: resolved }),
+      await realtime.handle({ event: upgrade(id, { sink: broken }), resolve: resolved }),
+      await realtime.prepare({ ...prepare, request: new Request(prepare.request.url, { method: 'POST', headers: prepare.request.headers, body, duplex: 'half' } as RequestInit) } as never),
+    ];
+    assert.deepEqual(answers.map(({ status }) => status), [500, 500, 500]);
+  } finally {
+    console.error = original;
+  }
+  assert.deepEqual(logged.map((values) => values.length), [1, 1, 1]);
+  const lines = logged.map(([line]) => String(line));
+  assert.deepEqual(lines.map((line) => /^\[trace \w+\] (Realtime \w+ failed: RangeError)(?: at [\w@.+~/-]+:\d+:\d+)?$/.exec(line)?.[1]), ['gate', 'relay', 'prepare'].map((what) => `Realtime ${what} failed: RangeError`));
+});
+
 test('a verified prepare reads the state once for a live session, and ends a session revoked on the backend', async () => {
   const revoked = () => tasselliErrorResponse('Authentication.InvalidSession', { status: 401 });
   const { bff, realtime, fake } = setup({

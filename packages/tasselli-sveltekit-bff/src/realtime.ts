@@ -5,7 +5,7 @@ import type { Bff } from './index.ts';
 import { AppError } from './internal/app-error.ts';
 import { bffInternals } from './internal/bff-internals.ts';
 import { clientAddressReader } from './internal/client-address.ts';
-import { answerError } from './internal/error-response.ts';
+import { answerError, errorOrigin } from './internal/error-response.ts';
 import { flowAccess } from './internal/flow-context.ts';
 import { headersFrom } from './internal/header-values.ts';
 import { identityListeners } from './internal/identity-listeners.ts';
@@ -452,7 +452,7 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
     try {
       admitted = await gate(event, settings, sink?.kind === 'upgrade');
     } catch (error) {
-      if (!(error instanceof AppError)) console.error(`[trace ${visibleTraceId(locals.trace) ?? 'unknown'}] Realtime gate failed`, error);
+      if (!(error instanceof AppError)) console.error(`[trace ${visibleTraceId(locals.trace) ?? 'unknown'}] Realtime gate failed: ${errorOrigin(error)}`);
       return refuse(event, error);
     }
     try {
@@ -465,7 +465,7 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
       return await relayWorkers(event, admitted);
     } catch (error) {
       admitted.admission.ended('upstream');
-      if (!(error instanceof AppError)) console.error(`[trace ${visibleTraceId(locals.trace) ?? 'unknown'}] Realtime relay failed`, error);
+      if (!(error instanceof AppError)) console.error(`[trace ${visibleTraceId(locals.trace) ?? 'unknown'}] Realtime relay failed: ${errorOrigin(error)}`);
       return refuse(event, error);
     }
   };
@@ -513,7 +513,7 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
       return json({ expiresAt: Number.isFinite(expiresAt) ? expiresAt : null });
     } catch (error) {
       if (retryable(error)) return answerError(retryLater(error as AppError), event);
-      if (!(error instanceof AppError)) console.error(`[trace ${visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown'}] Realtime prepare failed`, error);
+      if (!(error instanceof AppError)) console.error(`[trace ${visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown'}] Realtime prepare failed: ${errorOrigin(error)}`);
       return answerError(error, event);
     }
   };

@@ -277,6 +277,9 @@ One line when a connection opens and one when it closes, with the trace id, the 
 and the end cause (`expiry`, `signOut`, `signIn`, `idle`, `limit`, `upstream`, `browser`, `shutdown`). Never the context id,
 cookies, client address or user agent.
 
+An unexpected failure of the gate, the relay or a prepare is one line with the trace id, the class of the error and where
+it was thrown, never its message.
+
 ## Test it
 
 See [Realtime](testing.md#realtime) in the testing guide.
