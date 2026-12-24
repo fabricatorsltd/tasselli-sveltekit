@@ -3,7 +3,7 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
-## 0.9.3 (unreleased)
+## 0.9.3 (2026-12-24)
 
 Security fixes in the server package and the screens. No type, message key or markup hook changes: update the packages of the
 Kit together. Most products change nothing; read this list first.
