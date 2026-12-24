@@ -23,7 +23,7 @@ import { errorResponse, type HttpMethod, type RouteMatcher, type UpstreamOptions
 // ---------------------------------------------------------------------------------------------------------------------
 // The table
 
-/** A browser field: a string, a boolean, or a JSON object (a WebAuthn credential, login information). */
+/** A browser field: a string, a list of strings, a boolean, or a JSON object (a WebAuthn credential, login information). */
 export type FieldRule =
   | {
       readonly type: 'text';
@@ -33,11 +33,25 @@ export type FieldRule =
       /** A new password: `max` counts the bytes of its JSON-encoded UTF-8 form, and over it answers 422 `Bff.PasswordTooLong`. */
       readonly password?: boolean;
     }
+  | {
+      readonly type: 'texts';
+      readonly minItems: number;
+      readonly maxItems: number;
+      /** The longest item, and the pattern each item matches; an empty item never passes. */
+      readonly max: number;
+      readonly pattern?: RegExp;
+      readonly optional?: boolean;
+    }
   | { readonly type: 'flag'; readonly optional?: boolean }
   | { readonly type: 'object'; readonly maxBytes: number; readonly optional?: boolean };
 
 export const field = Object.freeze({
   text: (max: number, options: { pattern?: RegExp; optional?: boolean } = {}): FieldRule => Object.freeze({ type: 'text', max, ...options }),
+  /**
+   * A list of `minItems` (1 by default; 0 accepts an empty list) to `maxItems` strings, each of 1 to `max` characters and
+   * matching `pattern`. A list inside a list or a list of objects is not offered.
+   */
+  texts: (max: number, options: { maxItems: number; minItems?: number; pattern?: RegExp; optional?: boolean }): FieldRule => Object.freeze({ type: 'texts', minItems: 1, max, ...options }),
   flag: (options: { optional?: boolean } = {}): FieldRule => Object.freeze({ type: 'flag', ...options }),
   object: (maxBytes: number, options: { optional?: boolean } = {}): FieldRule => Object.freeze({ type: 'object', maxBytes, ...options }),
   /**
@@ -1114,6 +1128,7 @@ function checkEntry(key: string, value: CeremonyEntry) {
     if (!fieldName.test(name) || kitFields.has(name)) fail(`field ${name} is not allowed`);
     const valid =
       (rule.type === 'text' && Number.isSafeInteger(rule.max) && rule.max > 0) ||
+      (rule.type === 'texts' && [rule.minItems, rule.maxItems, rule.max].every(Number.isSafeInteger) && rule.minItems >= 0 && rule.maxItems > 0 && rule.minItems <= rule.maxItems && rule.max > 0 && !rule.pattern?.global && !rule.pattern?.sticky) ||
       rule.type === 'flag' ||
       (rule.type === 'object' && Number.isSafeInteger(rule.maxBytes) && rule.maxBytes > 0);
     if (!valid) fail(`field ${name} has an invalid rule`);
@@ -1474,7 +1489,7 @@ function badInput(): never {
   throw new AppError('Bff.InvalidInput', 400);
 }
 
-/** A text field that fails its pattern: `Bff.InvalidInput`, or the entry's `refusal` when it has one. */
+/** A text that fails its field's pattern: `Bff.InvalidInput`, or the entry's `refusal` when it has one. */
 class PatternMismatch extends AppError {
   constructor() {
     super('Bff.InvalidInput', 400);
@@ -1526,6 +1541,9 @@ function checkedFields(rules: Readonly<Record<string, FieldRule>>, body: Record<
         if (encoder.encode(JSON.stringify(value)).byteLength - 2 > rule.max) throw new AppError('Bff.PasswordTooLong', 422, { params: { field: name } });
       } else if (value.length > rule.max) badInput();
       if (rule.pattern && !rule.pattern.test(value)) throw new PatternMismatch();
+    } else if (rule.type === 'texts') {
+      if (!Array.isArray(value) || value.length < rule.minItems || value.length > rule.maxItems || value.some((item) => typeof item !== 'string' || !item || item.length > rule.max)) badInput();
+      if (rule.pattern && !value.every((item: string) => rule.pattern!.test(item))) throw new PatternMismatch();
     } else if (rule.type === 'flag') {
       if (typeof value !== 'boolean') badInput();
     } else if (!isObject(value) || encoder.encode(JSON.stringify(value)).byteLength > rule.maxBytes) badInput();

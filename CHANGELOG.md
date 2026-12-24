@@ -35,6 +35,8 @@ code.
   the id of its challenge, and sends the proof only with that action's verification.
 - `CeremonyEntry` has the new optional member `approval`, for a product's own entry over these routes.
 - A table without the two sign-in operations drops the method from a login that offers another one.
+- `field.texts(max, { maxItems, minItems, pattern, optional })`: a table entry takes a list of texts, with bounds on the number
+  of items and on each item. A list that does not fit answers 400 `Bff.InvalidInput`, as any other field.
 - An observation names `Authentication.ApprovalRefused` and `Authentication.ApprovalExpired`.
 - `fabricators.tasselli` adds `deviceKeyApproval`, `>=0.39.0 <0.40.0`. Every other range (BFF and presentation) now ends
   before 0.40.0, with 0.39.x the verified line; the lower bounds stay. CI runs the contract test against 0.39.1 too, with the
