@@ -2,13 +2,14 @@ import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
 import type { KitContext } from './context.ts';
 import type { Bff } from './index.ts';
 import { AppError } from './internal/app-error.ts';
+import { answerError } from './internal/error-response.ts';
 import { bffInternals } from './internal/bff-internals.ts';
 import { confirmedWrites } from './internal/confirmed-write.ts';
 import { readJsonBody } from './internal/json-body.ts';
 import { safePath } from './internal/target.ts';
 import { envelopeValue } from './session.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
-import { errorResponse, type RouteMatcher } from './transport.ts';
+import type { RouteMatcher } from './transport.ts';
 
 // A tenant's outbound webhook subscriptions through the BFF (RFC 0013): each route opens the browser's context, asks the
 // product which scope the request manages, calls Tasselli's routes (MapTasselliWebhooks) with the sealed session, and
@@ -563,7 +564,7 @@ export function createWebhooks<Product, State = unknown>(bff: Bff<Product, State
       } catch (error) {
         // The name of the failure and the trace id only: a body may hold a URL with a token or a secret.
         if (!(error instanceof AppError)) console.error(`[trace ${visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown'}] Webhook ${what} failed: ${error instanceof Error ? error.name : 'unknown'}`);
-        return errorResponse(error, event);
+        return answerError(error, event);
       }
     };
   }

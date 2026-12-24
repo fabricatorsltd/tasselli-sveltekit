@@ -240,7 +240,9 @@ client exposes it as `AppRequestError.userId`, so the screen names the person fr
 
 `errorResponse(error, event)` answers the browser with `{ code, source, status, traceId }`, plus
 `retryAfterSeconds` (and `Retry-After`), `retryAt`, `params` and `userId` when set. Any other error answers 500 `Bff.Unexpected` with no
-detail.
+detail, and logs one line with the trace id the browser got, the class of the error and the file, line and column that threw
+it: `[trace 4bf9...] Unexpected error: TypeError at chunks/orders.js:12:7`. The message is not logged, since it can hold
+what a person typed; a route that needs it catches the error itself.
 
 ## Identity providers: `/providers`
 

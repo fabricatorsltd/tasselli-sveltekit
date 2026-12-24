@@ -502,6 +502,50 @@ test('errorResponse answers the JSON envelope with the visible trace id', async 
   assert.notInclude(JSON.stringify(body), 'secret');
 });
 
+test('an unexpected error leaves one line with the trace id, its class and where it was thrown, never its message', () => {
+  const original = console.error;
+  const logged: unknown[][] = [];
+  console.error = (...values: unknown[]) => void logged.push(values);
+  const lineOf = (error: unknown) => {
+    logged.length = 0;
+    assert.strictEqual(errorResponse(error, requestEvent({ locals: { trace: { ...trace } } })).status, 500);
+    assert.deepEqual(logged.map((values) => [values.length, typeof values[0]]), [[1, 'string']]);
+    return logged[0]![0] as string;
+  };
+  const start = `[trace ${trace.traceId}] Unexpected error: `;
+  try {
+    const place = /^[\w@.+~/-]+\.[cm]?[jt]s:\d+:\d+$/;
+    for (const error of [new TypeError('private text'), new RangeError('private text\n    at private (private.js:1:1)\nprivate text'), new Error('')]) {
+      const [name, at] = lineOf(error).slice(start.length).split(' at ');
+      assert.strictEqual(name, error.name);
+      assert.match(at!, place);
+    }
+    let parse: unknown;
+    try {
+      JSON.parse('{"password":"private text"');
+    } catch (error) {
+      parse = error;
+    }
+    assert.match(lineOf(parse), /Unexpected error: SyntaxError(?: at [\w@.+~/-]+:\d+:\d+)?$/);
+    // A message changed after the fact leaves no way to tell a frame from the old text.
+    const changed = new Error('private text\n    at private (private.js:1:1)');
+    assert.include(changed.stack!, 'private.js');
+    changed.message = 'other';
+    assert.strictEqual(lineOf(changed), `${start}Error`);
+    assert.match(lineOf(Object.assign(new Error('x'), { name: 'private text' })), /Unexpected error: Error(?: at [\w@.+~/-]+:\d+:\d+)?$/);
+    assert.strictEqual(lineOf('private text'), `${start}String`);
+    assert.strictEqual(lineOf({ private: 'private text' }), `${start}Object`);
+    assert.strictEqual(lineOf(undefined), `${start}unknown`);
+    assert.strictEqual(lineOf(Object.defineProperty(new Error('x'), 'stack', { get: () => { throw new Error('private text'); } })), `${start}unknown`);
+
+    logged.length = 0;
+    for (const known of [new AppError('Bff.InvalidInput', 400), new AppError('Bff.BackendUnavailable', 503)]) errorResponse(known, requestEvent());
+    assert.deepEqual(logged, [], 'an answer with its own code is no failure of the route');
+  } finally {
+    console.error = original;
+  }
+});
+
 test('onResponse sees the headers of success and failure answers; its AppError fails the call', async () => {
   const seen: [number, string | null][] = [];
   const onResponse = (headers: Headers, status: number) => seen.push([status, headers.get('set-cookie')]);

@@ -2,6 +2,7 @@ import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
 import type { KitContext } from './context.ts';
 import type { Bff } from './index.ts';
 import { AppError } from './internal/app-error.ts';
+import { answerError } from './internal/error-response.ts';
 import { bffInternals } from './internal/bff-internals.ts';
 import type { HubConnector } from './internal/hub-protocol.ts';
 import { hubStream, sharedStreamTiming, type HubStreamDefaults, type HubStreamOptions } from './internal/hub-stream.ts';
@@ -9,7 +10,7 @@ import { exactMembers, readJsonBody } from './internal/json-body.ts';
 import { safePath } from './internal/target.ts';
 import { envelopeValue } from './session.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
-import { errorResponse, type RouteMatcher } from './transport.ts';
+import type { RouteMatcher } from './transport.ts';
 
 // Document presence through the BFF (RFC 0003): who else has a record open. Each route opens the browser's context,
 // checks the resource, the client id and the state, calls Tasselli's presence routes (MapTasselliPresence) with the
@@ -194,7 +195,7 @@ export function createPresence<Product, State = unknown>(bff: Bff<Product, State
         });
       } catch (error) {
         if (!(error instanceof AppError)) console.error(`[trace ${visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown'}] Presence ${what} failed: ${error instanceof Error ? error.name : 'unknown'}`);
-        return errorResponse(error, event);
+        return answerError(error, event);
       }
     };
   }
