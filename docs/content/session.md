@@ -67,7 +67,9 @@ the bytes, sealed under a subkey of `STATE_KEY` for records alone, under the nam
 
 On Workers, `durableObjectContextStore(namespace, { pruneAfterMs, maxRecordBytes })` (`/context/durable-object`)
 keeps each browser's record in its own Durable Object, shared by every instance; see
-[The context store on Workers](runtimes.md#the-context-store-on-workers).
+[The context store on Workers](runtimes.md#the-context-store-on-workers). `namespace` is the binding or a function that
+returns it. For `vite dev` in the Workers runtime there is
+[`developmentContextStore`](runtimes.md#a-development-server-without-durable-objects).
 
 The context cookie is `Secure`, `HttpOnly`, `Path=/` and `SameSite=Lax`: no cross-site subrequest, frame or form post
 carries it, so a page embedded in another site's frame has no session (the default `X-Frame-Options: DENY` refuses

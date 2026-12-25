@@ -99,6 +99,11 @@ code.
   person who opens the next page more than 30 seconds later (the host's `RetryWindow`) is signed out. On Workers, pass it;
   without the option nothing changes, and on Node, leave it out. See
   [a refresh whose request ends first](docs/content/session.md#a-refresh-whose-request-ends-first).
+- `durableObjectContextStore` also takes a function that returns the namespace, `() => env.CONTEXT_STORE`, called at each use:
+  a build that imports the module needs no binding. New subpath `/context/development`: `developmentContextStore()` keeps the
+  contexts in memory for `vite dev` in the Workers runtime. A production build does not contain it, and it works only with
+  a public origin on this machine (RFC 0029). See
+  [a development server without Durable Objects](docs/content/runtimes.md#a-development-server-without-durable-objects).
 
 ### @tasselli/sveltekit-presentation
 

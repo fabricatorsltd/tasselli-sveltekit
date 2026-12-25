@@ -17,6 +17,7 @@ never call the global `fetch` and read configuration per request. Each `package.
 | `@tasselli/sveltekit-bff/node-server` | Node only: `startNodeServer`, the entry around adapter-node's build with the realtime upgrade listener and byte relay, the [one-click unsubscribe forwarder](notifications.md#node) and an optional [HTTPS listener](#https-without-a-proxy), `openUpstreamSocket` ([realtime](realtime.md#node)) and `nodeHubConnector`, the upstream of the [notification stream](notifications.md#the-stream) |
 | `@tasselli/sveltekit-bff/unsubscribe-worker` | Workers only: `createUnsubscribeWorker`, the [one-click unsubscribe forwarder](notifications.md#cloudflare-workers) as a Worker module of its own |
 | `@tasselli/sveltekit-bff/context/durable-object` | Workers only (Durable Objects); imports nothing from Node or `cloudflare:workers` |
+| `@tasselli/sveltekit-bff/context/development` | Workers-safe, in `vite dev` only: [the store of a development server](#a-development-server-without-durable-objects) |
 | `@tasselli/sveltekit-ui` (every subpath) | Workers-safe: components render on the server and behave in the browser |
 | `@tasselli/sveltekit-tools`, `/seo-checks`, `/seo-checks/playwright` | Build time only (Node, dev dependency); never part of the deployed app |
 
@@ -171,8 +172,13 @@ import { bffConfigFromBindings } from '@tasselli/sveltekit-bff/config';
 import { durableObjectContextStore } from '@tasselli/sveltekit-bff/context/durable-object';
 
 export const config = bffConfigFromBindings({ envPrefix: 'APP_', bindings: () => env, sealedContext: true, contextStore: 'shared' });
-export const bff = createBff({ config, store: durableObjectContextStore(env.CONTEXT_STORE), bindings: () => env, routes, waitUntil });
+export const bff = createBff({ config, store: durableObjectContextStore(() => env.CONTEXT_STORE), bindings: () => env, routes, waitUntil });
 ```
+
+The first argument is the binding, or a function that returns it. A build that imports this module has no binding, and
+`durableObjectContextStore(env.CONTEXT_STORE)` throws there. The function is called at each use of the store and never at
+creation, so the module loads; without a binding the request answers 503 `Bff.ContextUnavailable` and the log says
+`Context read failed: ESTOREBINDING`. The name in `env` is then not the one in the Wrangler configuration.
 
 | Option | Default | Purpose |
 | --- | --- | --- |
@@ -226,6 +232,33 @@ of a signed-in browser, 4 hours after that of a browser without a session. The s
 the Worker that hosts `ContextStoreObject` needs no new deployment for it. Limit the requests of each client address with
 an edge rate limiting rule, on
 [the routes a browser reaches without signing in](session.md#limit-the-requests-of-a-client).
+
+### A development server without Durable Objects
+
+A development server that runs in the Workers runtime has no files for `fileContextStore`, and the Durable Object needs a
+second Worker beside it. `developmentContextStore()` keeps the records in the memory of the server instead:
+
+```ts
+import { dev } from '$app/env';
+import { developmentContextStore } from '@tasselli/sveltekit-bff/context/development';
+import { durableObjectContextStore } from '@tasselli/sveltekit-bff/context/durable-object';
+
+const store = dev ? developmentContextStore() : durableObjectContextStore(() => env.CONTEXT_STORE);
+```
+
+The records survive the reload of a module and not a restart, which signs everyone out. The configuration stays the one of
+production, `contextStore: 'shared'` included. On Node, use `fileContextStore` in `vite dev` too.
+
+Two barriers keep it out of production:
+
+- **It is not in a production build.** Vite sets the export condition `development` for its development server. Under any other
+  condition the module holds a function that throws, so a production build that calls it stops when the module loads.
+  A build made with that condition, such as one run with `NODE_ENV=development`, does contain the store: there the second
+  barrier refuses it.
+- **It works only on this machine.** Unless `PUBLIC_ORIGIN` is `localhost`, a name under it (`app.localhost`) or a loopback
+  address, every request that opens the context answers 503 `Bff.InvalidConfiguration`, and the log says why. So a phone on
+  the local network cannot use this store. `namespacedStore` keeps the rule; a store of your own that wraps this one
+  carries its `development` member over.
 
 ### A backend behind a binding
 

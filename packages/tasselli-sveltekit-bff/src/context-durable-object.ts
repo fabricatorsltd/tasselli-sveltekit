@@ -157,8 +157,14 @@ export class ContextStoreObject {
   }
 }
 
+const isNamespace = (value: unknown): value is ContextObjectNamespace =>
+  !!value && typeof (value as ContextObjectNamespace).idFromName === 'function' && typeof (value as ContextObjectNamespace).get === 'function';
+
 /**
  * A ContextStore on the Durable Object namespace that binds `ContextStoreObject`, shared by every Worker instance.
+ * Give it the binding, or a function that returns it (`() => env.CONTEXT_STORE`): a build that imports the module has no
+ * binding. The function is called at each use and never at creation; without a namespace the call fails with
+ * `ESTOREBINDING`, which the context layer logs and answers with 503 `Bff.ContextUnavailable`.
  * Each record name has its own object (`idFromName`), so reads and writes of one browser are strongly consistent and
  * a write that names a stale version loses with `false`. A rotation creates the new record, then removes the old one
  * only if it still holds the expected version; when that loses, the new record is removed again. A rotation that
@@ -169,10 +175,22 @@ export class ContextStoreObject {
  * concurrent removal. Bind the class with SQLite storage (`new_sqlite_classes`); the key-value storage backend limits
  * a stored value to 128 KiB, below a record at the default `maxRecordBytes`.
  */
-export function durableObjectContextStore(namespace: ContextObjectNamespace, options: DurableObjectContextStoreOptions = {}): ContextStore {
-  if (!namespace || typeof namespace.idFromName !== 'function' || typeof namespace.get !== 'function') {
-    throw new TypeError('durableObjectContextStore needs the Durable Object namespace binding of ContextStoreObject.');
-  }
+export function durableObjectContextStore(namespace: ContextObjectNamespace | (() => ContextObjectNamespace | undefined), options: DurableObjectContextStoreOptions = {}): ContextStore {
+  // A namespace may be callable itself: what has `idFromName` is one.
+  const late = typeof namespace === 'function' && typeof (namespace as Partial<ContextObjectNamespace>).idFromName !== 'function' ? (namespace as () => unknown) : undefined;
+  if (!late && !isNamespace(namespace)) throw new TypeError('durableObjectContextStore needs the Durable Object namespace binding of ContextStoreObject, or a function that returns it.');
+  // Asked at each use and never kept: nothing of one request reaches another.
+  const bound = (): ContextObjectNamespace => {
+    if (!late) return namespace as ContextObjectNamespace;
+    let found: unknown;
+    try {
+      found = late();
+    } catch {
+      found = undefined;
+    }
+    if (!isNamespace(found)) throw storeError('ESTOREBINDING', 'The function given to durableObjectContextStore returned no Durable Object namespace: the binding is missing.');
+    return found;
+  };
   const pruneAfter = options.pruneAfterMs ?? 31 * 86_400_000;
   const maxBytes = options.maxRecordBytes ?? 131_072;
   if (!Number.isSafeInteger(pruneAfter) || pruneAfter < 1 || pruneAfter > maxPruneAfterMs) throw new TypeError('pruneAfterMs must be a whole number of milliseconds, at most 400 days.');
@@ -186,7 +204,8 @@ export function durableObjectContextStore(namespace: ContextObjectNamespace, opt
       headers.set(pruneHeader, String(Math.min(pruneAfter, Math.ceil(recordLifetimes.get(init.sealed) ?? pruneAfter))));
       headers.set(limitHeader, String(maxBytes));
     }
-    const stub = namespace.get(namespace.idFromName(key) as never);
+    const objects = bound();
+    const stub = objects.get(objects.idFromName(key) as never);
     const response = await stub.fetch(`https://context-store/${operation}`, { method: 'POST', headers, body: init.sealed && new Uint8Array(init.sealed) });
     if (response.status === 403) throw storeError('ESTOREKEY', 'The context object holds another key.');
     if (response.status === 413) throw storeError('ESTORETOOLARGE', 'The sealed context is larger than the object accepts.');

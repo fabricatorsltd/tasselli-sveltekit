@@ -42,6 +42,11 @@ export interface ContextStore {
    * declares a shared store (`contextStore: 'shared'`).
    */
   readonly singleNode?: true;
+  /**
+   * Set by `developmentContextStore`. The context layer refuses it unless the configured public origin is `localhost`, a
+   * name under it, or a loopback address. A store that wraps another one carries it over, as `namespacedStore` does.
+   */
+  readonly development?: true;
 }
 
 const namespacePattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -56,6 +61,7 @@ export function namespacedStore(store: ContextStore, namespace: string): Context
   const key = (name: string) => `${namespace}:${name}`;
   const view: ContextStore = Object.freeze({
     ...(store.singleNode ? { singleNode: true as const } : {}),
+    ...(store.development ? { development: true as const } : {}),
     read: (name: string) => store.read(key(name)),
     write: (name: string, sealed: Uint8Array, expectedVersion: number | null) => store.write(key(name), sealed, expectedVersion),
     rotate: (fromName: string, toName: string, sealed: Uint8Array, expectedVersion: number | null) => store.rotate(key(fromName), key(toName), sealed, expectedVersion),
@@ -287,6 +293,8 @@ export interface ContextLayer<Product> {
 }
 
 const browserIdPattern = /^[A-Za-z0-9_-]{43}$/;
+// The names and addresses of this machine, as URL spells a hostname: 127.0.0.0/8 and ::1.
+const localHost = /^(?:(?:[a-z0-9-]+\.)*localhost|127(?:\.[0-9]{1,3}){3}|\[::1\])$/;
 
 interface OpenContext {
   id: string;
@@ -483,9 +491,13 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   };
 
   const storeSettings = (event: RequestEvent) => {
-    const settings = options.config(event).store;
+    const { store: settings, publicOrigin } = options.config(event);
     // A single-node store behind settings that declare a shared one would let instances diverge: refused.
     if (!settings || (settings.kind === 'shared' && options.store.singleNode)) throw new AppError('Bff.InvalidConfiguration', 503);
+    if (options.store.development && !localHost.test(new URL(publicOrigin).hostname)) {
+      console.error(`[trace ${visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown'}] Invalid configuration: developmentContextStore works only with a public origin on this machine, such as https://localhost:5173`);
+      throw new AppError('Bff.InvalidConfiguration', 503);
+    }
     return settings;
   };
 

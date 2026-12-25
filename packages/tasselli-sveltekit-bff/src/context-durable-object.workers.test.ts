@@ -233,3 +233,51 @@ test('the context layer runs on the shared store: a new browser is stored, read 
   assert.isNull(await layer.withContext(copied, async (context) => context.product), 'the name of an object opens nothing');
   assert.strictEqual(await layer.withContext(requestEvent({ cookies: { '__Host-app-context': rotated } }), async (context) => context.product), 'kept');
 });
+
+test('a function that returns the namespace is called at each use, never at creation', async () => {
+  let calls = 0;
+  let bound: ContextObjectNamespace | undefined;
+  const store = durableObjectContextStore(() => {
+    calls++;
+    return bound;
+  });
+  const layer = createContextLayer({
+    config: defineBffConfig(
+      () => ({ publicOrigin: 'https://app.example', backendBinding: 'BACKEND', bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en', stateKey: 'q'.repeat(43) }),
+      { sealedContext: true, contextStore: 'shared' },
+    ),
+    store,
+  });
+  assert.strictEqual(calls, 0);
+  const name = id();
+  const logs: string[] = [];
+  const original = console.error;
+  console.error = (line: string) => void logs.push(line);
+  try {
+    assert.strictEqual(await code(store.read(name)), 'ESTOREBINDING');
+    assert.strictEqual(await code(layer.withContext(requestEvent({ cookies: { '__Host-app-context': name } }), async () => undefined)), 'Bff.ContextUnavailable');
+  } finally {
+    console.error = original;
+  }
+  assert.match(logs.join('\n'), /Context read failed: ESTOREBINDING/);
+
+  bound = namespace();
+  assert.strictEqual(await store.write(name, bytes(1), null), 1, 'the binding appeared after the creation');
+  const before = calls;
+  assert.deepEqual(await store.read(name), { sealed: bytes(1), version: 1 });
+  assert.strictEqual(calls, before + 1);
+  bound = undefined;
+  assert.strictEqual(await code(store.read(name)), 'ESTOREBINDING', 'no namespace is kept from an earlier use');
+});
+
+test('a late binding that throws or is no namespace is a missing one; a callable namespace is a namespace', async () => {
+  const missing = () => {
+    throw new Error('no env');
+  };
+  for (const late of [missing, () => null, () => ({}), async () => namespace()]) assert.strictEqual(await code(durableObjectContextStore(late as never).read(id())), 'ESTOREBINDING');
+  const objects = namespace();
+  const callable = Object.assign(() => assert.fail('a namespace is never called'), { idFromName: (name: string) => objects.idFromName(name), get: (key: never) => objects.get(key) });
+  assert.isNull(await durableObjectContextStore(callable as never).read(id()));
+  assert.throws(() => durableObjectContextStore(undefined as never), TypeError);
+  assert.throws(() => durableObjectContextStore((() => undefined) as never, { pruneAfterMs: 0 }), /pruneAfterMs/);
+});
