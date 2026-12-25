@@ -6,6 +6,7 @@ import { callLimit, type CallLimit } from './internal/call-limit.ts';
 import { clientAddressReader } from './internal/client-address.ts';
 import { answerError, canonicalGuid, errorOrigin } from './internal/error-response.ts';
 import { entityTag, headersFrom, idempotencyKeyPattern, strongEntityTag } from './internal/header-values.ts';
+import { fileBody, fileLength } from './internal/file-body.ts';
 import { bodyError } from './internal/json-body.ts';
 import type { BffConfig, BffSettings } from './internal/settings.ts';
 import { observedOperation, onAmbiguousElevation, retryUndispatchedElevation, type ElevationRecovery, type ElevationRetry, type NotDispatched, type ObservedOperation, type Send, type Upstream, type UpstreamOperation } from './internal/send.ts';
@@ -80,6 +81,13 @@ export interface RouteMatcher {
    * cancelling, such as a search.
    */
   abortWithRequest?: boolean;
+  /**
+   * A success answer is a file, whatever its type: it is never decoded, and reaches the caller as a stream
+   * (`UpstreamResult.file`, with `data: null`). A 204 has no file, and an error stays JSON and an `AppError`. The call has
+   * its `timeoutMs` until the headers and then between two chunks, and ends when the browser leaves. Not together with
+   * `redirect`, `conditional` or `confirmable`. Answer it with `fileResponse` from `/files`.
+   */
+  download?: boolean;
 }
 
 export interface TransportHeaderNames {
@@ -164,7 +172,7 @@ export interface UpstreamOptions {
   /**
    * The product's typed projection of a success body: returns the value the caller gets as `data`. A throw (a missing
    * or ill-typed member) answers 502 `Bff.InvalidBackendResponse` with no detail; nothing of the body passes unparsed.
-   * Not called for a 204, a 304 or a redirect.
+   * Not called for a 204, a 304, a redirect or a file.
    */
   parse?: (data: unknown) => unknown;
   /** Strategy headers (CSRF, step-up proof, cookies) set by Kit strategies; product code uses `extraHeaders`. */
@@ -205,6 +213,16 @@ export interface UpstreamRequest {
   route: RouteMatcher;
 }
 
+/** The file a `download` route answered. It ends with an error when the backend breaks off or the time runs out. */
+export interface UpstreamFile {
+  body: ReadableStream<Uint8Array>;
+  /** The type the backend gave. Often the word of whoever uploaded the file: `fileResponse` never sends it on. */
+  contentType: string | null;
+  contentDisposition: string | null;
+  /** The length the backend declared; null without one, and for a compressed answer. */
+  contentLength: number | null;
+}
+
 export interface UpstreamResult<T = unknown> {
   status: number;
   /** The parsed JSON body, or null for an empty or non-JSON body. */
@@ -217,6 +235,8 @@ export interface UpstreamResult<T = unknown> {
   location: string | null;
   /** The answer's entity tag on a `conditional` route, when well formed; else null. */
   etag: string | null;
+  /** The file, on a `download` route that answered one. */
+  file?: UpstreamFile;
 }
 
 /** How an upstream call ended, as `observe` reports it. */
@@ -236,7 +256,7 @@ export interface UpstreamObservation {
   /** The backend's HTTP status, when an answer arrived. */
   status?: number;
   outcome: UpstreamOutcome;
-  /** Milliseconds from the call to its outcome, the body read included. */
+  /** Milliseconds from the call to its outcome, the body read included: for a file, until its last byte. */
   durationMs: number;
   /**
    * The failure's code when it is a Kit code (`Bff.*`, `Backend.RateLimited`, `Backend.RequestFailed`) or a Tasselli
@@ -280,7 +300,8 @@ export interface TransportOptions {
   /**
    * Called once per upstream call, synchronously, after its outcome is known, with bounded values only (see
    * `UpstreamObservation`): for metrics, spans or logs the host exports itself. A throw or a rejected promise is
-   * ignored and never changes the call. Keep it cheap: it runs before the caller gets the answer.
+   * ignored and never changes the call. Keep it cheap: it runs before the caller gets the answer. A file is reported when
+   * its body has ended.
    */
   observe?: (observation: UpstreamObservation) => void;
 }
@@ -323,6 +344,9 @@ interface Probe {
   backendTraceId?: string;
   limit?: CallLimit;
   cause?: unknown;
+  /** Reports a file when its body ends; taken by the call that hands one over. */
+  fileEnded?: (cause?: unknown) => void;
+  streaming?: true;
 }
 
 const clock = (): number => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
@@ -418,6 +442,10 @@ export function createTransport(options: TransportOptions): Transport {
     if (route.abortWithRequest !== undefined && typeof route.abortWithRequest !== 'boolean') {
       throw new TypeError(`The abortWithRequest of route ${route.method} ${route.path} must be a boolean.`);
     }
+    if (route.download !== undefined && typeof route.download !== 'boolean') throw new TypeError(`The download of route ${route.method} ${route.path} must be a boolean.`);
+    if (route.download && (route.redirect || route.conditional || route.confirmable)) {
+      throw new TypeError(`Route ${route.method} ${route.path} cannot be download together with redirect, conditional or confirmable: their answers have no file.`);
+    }
   }
   const matchers = options.routes.map((route) => ({ route, path: wholeMatch(route.path), query: route.query && wholeMatch(route.query) }));
   const passed = new Set((options.responseHeaders ?? defaultResponseHeaders).map((name) => name.toLowerCase()));
@@ -479,9 +507,13 @@ export function createTransport(options: TransportOptions): Transport {
     if (!observe) return call<T>(event, path, request, undefined);
     const started = clock();
     const probe: Probe = { dispatched: false };
+    probe.fileEnded = (cause) => {
+      probe.cause = cause;
+      report(probe, request, started, cause === undefined ? undefined : new AppError('Bff.BackendUnavailable', 503));
+    };
     return call<T>(event, path, request, probe).then(
       (result) => {
-        report(probe, request, started, undefined, result.status);
+        if (!probe.streaming) report(probe, request, started, undefined, result.status);
         return result;
       },
       (error: unknown) => {
@@ -506,7 +538,7 @@ export function createTransport(options: TransportOptions): Transport {
     if (locals && !locals.trace) locals.trace = await traceFromRequest(new Headers());
     const trace: Trace = locals?.trace ?? (await traceFromRequest(new Headers()));
 
-    const headers = new Headers({ Accept: 'application/json', Origin: settings.publicOrigin });
+    const headers = new Headers({ Accept: route.download ? '*/*' : 'application/json', Origin: settings.publicOrigin });
     const { address } = readAddress(event);
     if (address !== undefined) headers.set(names.clientIp, address);
     headers.set(names.bffSecret, settings.bffSecret);
@@ -569,7 +601,7 @@ export function createTransport(options: TransportOptions): Transport {
     let target: Upstream;
     let response: Response;
     let dispatched = false;
-    const limit = callLimit(route.timeoutMs ?? timeoutMs, route.abortWithRequest ? event.request.signal : undefined);
+    const limit = callLimit(route.timeoutMs ?? timeoutMs, route.abortWithRequest || route.download ? event.request.signal : undefined);
     if (probe) probe.limit = limit;
     // Raced with the abort too, so a send port that ignores the signal cannot hold the request or its body.
     const { signal, aborted } = limit;
@@ -625,12 +657,15 @@ export function createTransport(options: TransportOptions): Transport {
       const answered = response.headers.get('x-tasselli-traceid');
       if (isTraceId(answered)) probe.backendTraceId = answered;
     }
+    let streaming = false;
     try {
       // A 304 is the answer to the validator this call sent, on a conditional route, and nothing else.
       const notModified = response.status === 304 && route.conditional === true && request.ifNoneMatch !== undefined;
       const redirected = response.status >= 300 && response.status < 400 && !notModified;
       // Refused before any strategy reads the answer, so a refused redirect changes no held cookie.
       if (redirected && (!route.redirect || response.status === 304)) throw new AppError('Bff.InvalidBackendResponse', 502);
+      // Part of a file nobody asked for, and an answer that says it has none.
+      if (route.download && (response.status === 206 || response.status === 205)) throw new AppError('Bff.InvalidBackendResponse', 502);
       request.onResponse?.(response.headers, response.status);
       const backendTraceId = [response.headers.get('x-tasselli-traceid')].find(isTraceId);
       const resolvedLocale = response.headers.get('x-resolved-locale');
@@ -646,7 +681,8 @@ export function createTransport(options: TransportOptions): Transport {
       ) {
         throw new AppError('Bff.InvalidBackendResponse', 502);
       }
-      const text = await Promise.race([response.text(), aborted]);
+      const isFile = route.download === true && response.status >= 200 && response.status < 300 && response.status !== 204;
+      const text = isFile ? '' : await Promise.race([response.text(), aborted]);
       if (notModified && text !== '') throw new AppError('Bff.InvalidBackendResponse', 502);
       let data: unknown = null;
       if (text && /^application\/(?:[\w.+-]+\+)?json\b/i.test(response.headers.get('content-type') ?? '')) {
@@ -694,7 +730,7 @@ export function createTransport(options: TransportOptions): Transport {
           browser.delete('location');
         }
       }
-      if (request.parse && response.status >= 200 && response.status < 300 && response.status !== 204) {
+      if (request.parse && !isFile && response.status >= 200 && response.status < 300 && response.status !== 204) {
         try {
           data = request.parse(data);
         } catch {
@@ -702,6 +738,18 @@ export function createTransport(options: TransportOptions): Transport {
         }
       }
       const tag = route.conditional ? response.headers.get('etag') : null;
+      let file: UpstreamFile | undefined;
+      if (isFile) {
+        const contentLength = fileLength(response.headers);
+        file = {
+          body: fileBody(response.body, contentLength, limit, probe?.fileEnded),
+          contentType: response.headers.get('content-type'),
+          contentDisposition: response.headers.get('content-disposition'),
+          contentLength,
+        };
+        streaming = true;
+        if (probe) probe.streaming = true;
+      }
       return {
         status: response.status,
         data: data as T,
@@ -709,6 +757,7 @@ export function createTransport(options: TransportOptions): Transport {
         upstreamHeaders: response.headers,
         location: redirected ? response.headers.get('location') : null,
         etag: tag !== null && entityTag.test(tag) ? tag : null,
+        ...(file ? { file } : {}),
       };
     } catch (error) {
       if (probe) probe.cause = error;
@@ -716,10 +765,10 @@ export function createTransport(options: TransportOptions): Transport {
       if (response.status < 400 || response.status >= 500) request[onAmbiguousElevation]?.();
       throw new AppError('Bff.BackendUnavailable', 503);
     } finally {
-      // After the body, never after the headers: the limit covers a body that does not end.
-      limit.release();
+      // After the body, never after the headers: the limit covers a body that does not end. A file does both by itself.
+      if (!streaming) limit.release();
       // An answer refused before its body was read: nothing else would free the connection now.
-      if (!response.bodyUsed) void response.body?.cancel().catch(() => undefined);
+      if (!streaming && !response.bodyUsed) void response.body?.cancel().catch(() => undefined);
     }
   }
 

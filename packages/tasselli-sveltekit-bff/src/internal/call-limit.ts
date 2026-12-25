@@ -5,6 +5,10 @@ export interface CallLimit {
   readonly aborted: Promise<never>;
   /** True once the time ran out; a browser abort alone leaves it false. */
   timedOut(): boolean;
+  /** Gives the call its full time again: a file that streams has it between two chunks. */
+  restart(): void;
+  /** Ends the call as a browser abort does, for a browser that leaves while it receives a file. */
+  abandon(): void;
   /** Clears the timer and the listener. Until then they hold the answer, its body and the headers sent. */
   release(): void;
 }
@@ -22,20 +26,29 @@ export function callLimit(timeoutMs: number, browser: AbortSignal | undefined): 
     reject(error);
     controller.abort(reason);
   };
-  const abandon = () => stop(new DOMException('The request was aborted by the browser.', 'AbortError'), browser!.reason);
-  const timer = setTimeout(() => {
-    timedOut = true;
-    const reason = new DOMException('The operation was aborted due to timeout', 'TimeoutError');
-    stop(reason, reason);
-  }, timeoutMs);
-  // On Node a pending call does not keep the process alive; a Workers timer is a number.
-  (timer as { unref?: () => void }).unref?.();
+  const abandon = () => stop(new DOMException('The request was aborted by the browser.', 'AbortError'), browser?.reason);
+  const arm = () => {
+    const timer = setTimeout(() => {
+      timedOut = true;
+      const reason = new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+      stop(reason, reason);
+    }, timeoutMs);
+    // On Node a pending call does not keep the process alive; a Workers timer is a number.
+    (timer as { unref?: () => void }).unref?.();
+    return timer;
+  };
+  let timer = arm();
   if (browser?.aborted) abandon();
   else browser?.addEventListener('abort', abandon, { once: true });
   return {
     signal: controller.signal,
     aborted,
     timedOut: () => timedOut,
+    restart() {
+      clearTimeout(timer);
+      timer = arm();
+    },
+    abandon,
     release() {
       clearTimeout(timer);
       browser?.removeEventListener('abort', abandon);

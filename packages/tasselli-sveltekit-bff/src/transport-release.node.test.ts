@@ -182,6 +182,53 @@ describe.each(Object.entries(ways))('%s', (_name, way) => {
   });
 });
 
+// A file outlives its call: what holds until its body ends, and nothing after it.
+const chunk = new Uint8Array(3);
+const fileEnds: Record<string, { outcome: UpstreamObservation['outcome']; end: (reader: ReadableStreamDefaultReader<Uint8Array>, call: { browser: AbortController; feed: ReadableStreamDefaultController<Uint8Array> }) => unknown }> = {
+  'read in full': { outcome: 'ok', end: (_reader, { feed }) => feed.close() },
+  'broken off by the backend': { outcome: 'error', end: (_reader, { feed }) => feed.error(new TypeError('reset')) },
+  'cancelled by the browser': { outcome: 'aborted', end: (reader) => reader.cancel() },
+  'aborted by the browser': { outcome: 'aborted', end: (_reader, { browser }) => browser.abort() },
+  'stalled': { outcome: 'timeout', end: () => vi.advanceTimersByTimeAsync(timeoutMs) },
+};
+
+test.each(Object.entries(fileEnds))('a file %s leaves no timer and no listener', async (_name, { outcome, end }) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const unhandled: unknown[] = [];
+  const note = (error: unknown) => void unhandled.push(error);
+  process.on('unhandledRejection', note);
+  onTestFinished(() => void process.off('unhandledRejection', note));
+  const seen: UpstreamObservation[] = [];
+  let feed!: ReadableStreamDefaultController<Uint8Array>;
+  const transport = createTransport({
+    config,
+    routes: [{ method: 'GET', path: /^\/x$/, download: true }],
+    timeoutMs,
+    observe: (observation) => void seen.push(observation),
+    send: () => ({ origin: 'https://api.example', fetch: async () => new Response(new ReadableStream<Uint8Array>({ start: (controller) => void (feed = controller) })) }),
+  });
+  const browser = new AbortController();
+  const event = requestEvent({ url: 'https://app.example/api/x', signal: browser.signal });
+  const listening = event.request.signal;
+  const reader = (await transport.upstream(event, '/x')).file!.body.getReader();
+  for (let turn = 0; turn < 3; turn++) {
+    feed.enqueue(chunk);
+    await reader.read();
+    assert.strictEqual(vi.getTimerCount(), 1, 'one limit, whatever the number of chunks');
+    assert.strictEqual(getEventListeners(listening, 'abort').length, 1);
+    await vi.advanceTimersByTimeAsync(timeoutMs - 1);
+  }
+  assert.deepEqual(seen, []);
+  const rest = reader.read().then(({ done }) => done, () => 'failed');
+  await end(reader, { browser, feed });
+  assert.strictEqual(await rest, outcome === 'ok' || _name.startsWith('cancelled') ? true : 'failed');
+  await turn();
+  assert.deepEqual(seen.map((report) => report.outcome), [outcome]);
+  assert.strictEqual(vi.getTimerCount(), 0);
+  assert.strictEqual(getEventListeners(listening, 'abort').length, 0);
+  assert.deepEqual(unhandled, []);
+});
+
 test('a pending call does not keep the process alive', async () => {
   const timers = vi.spyOn(globalThis, 'setTimeout');
   const call = start({ fetch: never, code: 'Bff.BackendUnavailable', outcome: 'aborted' });
