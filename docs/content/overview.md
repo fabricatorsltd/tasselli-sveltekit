@@ -11,7 +11,8 @@ options and callbacks.
 - First integration: [install the packages and wire the hooks](getting-started.md).
 - Server hooks: [trace, configuration, host, presentation and security headers on every response](hooks.md).
 - Backend calls: [the transport, identity providers and request input](transport.md).
-- Files: [give the browser a document or a picture of the backend](transport.md#files).
+- Files: [give the browser a document or a picture of the backend](transport.md#files), and
+  [take one from the browser](transport.md#uploads).
 - Intrusion detection: [report hits on decoy paths to the backend's honeypot with the real client address](honeypot.md).
 - Sessions: [bind, refresh, sign in and out, read the authentication state and step up](session.md).
 - Realtime: [a SignalR hub through the BFF on Node and Workers, with the client helper](realtime.md).

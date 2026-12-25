@@ -33,9 +33,10 @@ export const transport = createTransport({
 | `extraHeaders(event, request)` | none | Product headers (a team or mode header); they cannot replace a Kit header |
 | `presentation(event, settings)` | the chosen language and the resolved zone | What to send as `x-locale` and `x-timezone` |
 | `timeoutMs` | 30000 | After it, 503 `Bff.BackendUnavailable` |
+| `uploadBudgetBytes` | 64 MiB on Workers, 256 MiB on Node | The memory [uploads](#uploads) may take together |
 | `observe(observation)` | none | Called once per call with its route name, method, status, outcome, duration and trace ids; see [observe backend calls](observability.md) |
 
-A route matcher is `{ method, path, name?, query?, idempotent?, confirmable?, bodyless?, redirect?, conditional?, errorUserId?, errorFields?, timeoutMs?, abortWithRequest?, download? }`.
+A route matcher is `{ method, path, name?, query?, idempotent?, confirmable?, bodyless?, redirect?, conditional?, errorUserId?, errorFields?, timeoutMs?, abortWithRequest?, download?, upload? }`.
 `name` labels the route in `observe` reports: 1 to 64 characters of `a-z`, `0-9`, `.`, `_` and `-`, starting with a
 letter, or, when `observe` is set, `createTransport` throws. `path` and `query` must be anchored (`^...$`),
 or `createTransport` throws, and each must match the whole path or query: `/^\/orders|\/invoices$/` admits `/orders` and
@@ -54,7 +55,7 @@ import:
 sets it on the search route. The call's observation reports such an abort as `aborted`, never as `timeout`. It does
 something only on a runtime that aborts `request.signal` when the client disconnects ([runtimes](runtimes.md#request-signal)).
 
-`download: true` makes a success answer of the route [a file](#files).
+`download: true` makes a success answer of the route [a file](#files), and `upload` lets the route [take one](#uploads).
 
 The runtime and any proxy in front keep their own limits: Node's `fetch` gives up after five minutes without an
 answer. The backend may finish a write after the BFF answered 503, so make a slow write safe to repeat.
@@ -210,7 +211,8 @@ const saved = await session.authenticatedUpstream(event, context, `/orders/${id}
 In the ceremony table the page sends the tag as a field, `field.ifMatch()`; see
 [a write on a known version](ceremonies.md#a-write-on-a-known-version).
 
-A GET with a body throws `TypeError` before anything is sent. A JSON `body` is serialized; `rawBody` is sent as is with `contentType`. An
+A GET with a body throws `TypeError` before anything is sent. A JSON `body` is serialized; `rawBody` is sent as is with `contentType`; the bytes of a file
+go only to a route with [`upload`](#uploads). An
 `idempotencyKey` (16 to 128 characters of `A-Z a-z 0-9 _ -`) is sent only to routes marked `idempotent` or `confirmable`, and left out on
 any other: `requireIdempotent: true` makes such a call fail with 503 `Bff.InvalidConfiguration` and send nothing instead.
 In the ceremony table a page may choose the key itself, `field.idempotencyKey()`; see
@@ -347,6 +349,129 @@ adapter of Node reads the whole file from the backend, drops it and only then an
 `Bff.InvalidBackendResponse`. A video that a person seeks in, and anything a shared cache should keep, belongs in an object
 storage.
 
+<a id="uploads"></a>
+## Take a file from the browser
+
+A route with `upload` takes a file: a document, a picture, a form with both. The BFF reads the whole file into memory, then
+sends it with the session, so it can send the same bytes again after a refresh. The largest file is 10 MiB; a larger one
+belongs in an object storage, sent there with a signed address.
+
+```ts
+{ method: 'POST', path: /^\/documents$/, idempotent: true, timeoutMs: 60_000,
+  upload: { types: ['multipart/form-data'], maxBytes: 10_485_760 } },
+```
+
+```ts
+// src/routes/api/documents/+server.ts
+import { withUpload } from '@tasselli/sveltekit-bff/files';
+import { errorResponse } from '@tasselli/sveltekit-bff/transport';
+
+export const POST: RequestHandler = async (event) => {
+  try {
+    const result = await withUpload(bff, event, '/documents', (context, file) =>
+      bff.session.authenticatedUpstream(event, context, '/documents', { method: 'POST', ...file }));
+    return json(result.data);
+  } catch (error) {
+    return errorResponse(error, event);
+  }
+};
+```
+
+The page sends it with `fetch`, since the CSRF token travels in a header: a plain HTML form cannot upload this way.
+
+```ts
+import { requestError } from '@tasselli/sveltekit-presentation/client';
+
+const response = await fetch('/api/documents', {
+  method: 'POST',
+  headers: { 'X-App-CSRF': state.csrf, 'Idempotency-Key': key }, // one key for each file, the same when it is sent again
+  body: new FormData(form),
+});
+if (!response.ok) throw await requestError(response);
+```
+
+- **`types`** are media types without parameters or wildcards, compared with the whole `Content-Type` of the request.
+  **`maxBytes`** is 1 to 10485760. A GET, `confirmable` or `bodyless` route with `upload` throws `TypeError` at creation.
+- **`withUpload(bff, event, path, action, { method })`** finds the route by `path` and the browser's method, or `method` when
+  the backend call has another. It checks `admitWrite`, the session, the type, the length and the key before the first byte.
+- **`file`** holds `rawBody`, `contentType` and `idempotencyKey`. The bytes and the type go on as they came, never decoded. A
+  body with a `Content-Encoding` is refused. The transport checks type and size again before each send.
+- **The file is there for the action only.** `file.rawBody.blob()` throws after it, and after one of the ends below.
+- **A key is required on an `idempotent` route**: without a valid `Idempotency-Key` (16 to 128 characters of
+  `A-Z a-z 0-9 _ -`) the answer is 400. Mark an upload route `idempotent` when the backend supports it, or a person who tries
+  again after a lost answer can store the file twice.
+- **A browser writes a new multipart boundary each time**, so the raw body of a repeated form differs. A backend that compares
+  a repeated request with the first one has to compare the parts, not the bytes.
+- An operation of the ceremony table and a [confirmable write](ceremonies.md#confirm-a-product-write) take JSON only.
+
+**The lock.** The file is read without the [lock of the browser](session.md#parallel-calls-of-one-browser), so a slow phone does
+not stop the person's other writes. The lock is held for the action, as for every write. When the session ended meanwhile, or is
+another one, the answer is 409 `Bff.BindingChanged` and nothing is sent. The page then reads the state again and shows the
+sign-in, or who is signed in now; the file is still chosen, and the person sends it again or not.
+
+**On Node, raise `BODY_SIZE_LIMIT`.** adapter-node refuses a body over 512 KB unless this variable says otherwise, for the whole
+application: set it to the largest `maxBytes`, for example `BODY_SIZE_LIMIT=10485760`. The Kit's JSON routes
+keep their own limits.
+
+### Memory
+
+A file counts three times its declared length, or three times `maxBytes` without one, from before the first byte until the action
+has ended. `uploadBudgetBytes` is what all uploads of a transport may count together.
+
+- **One person gets half** of it, over all their browsers, and every call of `forwardUpload` together gets half. On Workers that
+  is one file of 10 MiB at a time, so a page sends several large files one after the other. `createTransport` throws when the
+  largest `maxBytes` does not fit in the half.
+- **A full half** is 429 `Bff.RateLimited`, **a full budget** 503 `Bff.UploadsBusy`. Nothing was read or sent. `Retry-After` says
+  when the first of the files in the way ends at the latest.
+- **Each transport has a budget of its own.** Use the one of the BFF for everything; an application with a second one divides
+  the memory between them.
+- Two accounts with slow files can keep the budget full for the others. Limit such clients at the edge.
+
+### Time limits
+
+| While the file | It ends |
+| --- | --- |
+| is read | after 30 seconds without a byte, 5 minutes in all, or when the browser leaves: 400 `Bff.BodyIncomplete` |
+| waits for the lock | after 110 seconds: 503 `Bff.UploadsBusy`, nothing sent |
+| is sent | with the `timeoutMs` of the route: 503 `Bff.BackendUnavailable`, as any call without an answer |
+
+- On Workers the runtime fills a block of 64 KiB before the BFF sees it, so there it is 30 seconds without a full block: a
+  connection slower than about 17 kbit/s loses the upload.
+- The action has 10 seconds to start its first backend call, and at least as long between two. After that the file is gone, and
+  the call that wants to send it is 503 `Bff.BackendUnavailable`.
+- On Workers a request can end before its upload does, and nothing of it runs any more. Its part of the budget then ends by itself:
+  40 seconds after the last bytes, 2 minutes after the read, or 10 seconds after the longest time limit of the action's calls.
+  So give an upload route a short `timeoutMs`.
+
+### A refusal while the browser still sends
+
+The BFF answers a refusal at once. What the page sees depends on the runtime and the browser. On Node the adapter takes in the
+rest of the body and drops it, and a browser shows the code when it has sent everything. That takes a connection that stays
+open: behind a reverse proxy, let it keep its connections to Node, since with `Connection: close` Node ends one that is still
+receiving, and the code is often lost. The Workers runtime closes the
+connection instead: run locally, Chromium showed the code at once, WebKit not every time, and Firefox a network error. So check
+the size and the type in the page before you send, and treat a network error as an unknown outcome: send the file again with
+the same key.
+
+### A signed webhook
+
+A body that a third party signed must arrive unchanged, and it has no session. `forwardUpload` takes the transport of the BFF:
+
+```ts
+{ method: 'POST', path: /^\/webhooks\/acme$/, upload: { types: ['application/json'], maxBytes: 262_144 } },
+```
+
+```ts
+await forwardUpload(bff.transport, event, '/webhooks/acme', (file) =>
+  bff.transport.upstream(event, '/webhooks/acme', { method: 'POST', ...file }));
+```
+
+It checks **neither a session nor CSRF**, only the route, the type and the length: use it for a caller that has neither. The
+signature header goes through `extraHeaders`. The key of an `idempotent` route is passed on when the caller sent one, and not
+required. Anyone can call such a route, so keep `maxBytes` small and limit it at the edge.
+
+The Kit does not scan a file or check that its content fits its type. That belongs in the backend, which keeps the file.
+
 ## Errors
 
 Failures throw `AppError` (`code`, `status`, `source`, `retryAfterSeconds`, `retryAt`, `params`, `userId`, `fields`):
@@ -354,7 +479,14 @@ Failures throw `AppError` (`code`, `status`, `source`, `retryAfterSeconds`, `ret
 | Situation | Code and status |
 | --- | --- |
 | Route, method or query not registered; unsafe path | `Bff.RouteRejected`, 404 |
-| Malformed idempotency key | `Bff.InvalidRequest`, 400 |
+| Malformed idempotency key; an upload to an `idempotent` route without one | `Bff.InvalidRequest`, 400 |
+| An upload that stopped, broke off or is not as long as it declared | `Bff.BodyIncomplete`, 400 |
+| An upload over the `maxBytes` of its route | `Bff.InputTooLarge`, 413 |
+| An upload of a type the route does not list, or with a `Content-Encoding` | `Bff.UnsupportedMediaType`, 415 |
+| An upload whose session ended or changed while it was read | `Bff.BindingChanged`, 409 |
+| An upload beyond the half of the memory that one person gets, with `Retry-After` | `Bff.RateLimited`, 429 |
+| An upload when the memory for all is full, with `Retry-After`, or that waited too long for the lock; nothing was sent | `Bff.UploadsBusy`, 503 |
+| `withUpload` or the bytes of a file on a route without `upload` | `Bff.InvalidConfiguration`, 503 |
 | Malformed entity tag | `Bff.InvalidInput`, 400 |
 | Backend error answer | the envelope's `error.code` (or a product's top-level `code`), the backend status, `source: 'backend'`; a `Bff.*` code is never taken from the backend |
 | Backend error answer without a usable code | `Backend.RateLimited` for 429, `Backend.RequestFailed` otherwise |

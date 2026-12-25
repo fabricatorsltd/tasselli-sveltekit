@@ -75,7 +75,7 @@ options)` accepts any other source; a source that throws or returns nothing is a
 - `createTransport({ config, send, bindings, routes, ... }).upstream(event, path, options)`: requests built from scratch,
   anchored route allowlist, header allowlists both ways, Tasselli error envelope, `AppError` and `errorResponse`.
   With `BACKEND_BINDING`, the default send port uses that binding in `bindings(event)` and never the network.
-  A route marked `download: true` gives a file as a stream instead (`/files`, below).
+  A route marked `download: true` gives a file as a stream instead, and one with `upload` takes a file (`/files`, below).
 - `providerRegistry([google(), microsoft()])`: ids for configuration, origins for `csrf.trustedOrigins` and CSP,
   redirect validation.
 - `fromRequestInput`, `requestState`, `quietEvent`: malformed input answers 404, one read per request.
@@ -85,6 +85,10 @@ options)` accepts any other source; a source that throws or returns nothing is a
 `fileResponse(result, { inline })`: the answer that gives the browser the file of a `download` route. The browser saves it,
 or with `inline: true` may show an image or plain text; the type comes from a list of the Kit, never from the backend, and
 `createHandle` keeps its headers.
+
+`withUpload(bff, event, path, action)`: takes a file of a signed-in person, up to 10 MiB, on a route with `upload`. It is read
+without the browser's lock, kept in memory within `uploadBudgetBytes`, and sent again as it is after a refresh.
+`forwardUpload(transport, event, path, action)` does so for a body without a session, such as a signed webhook.
 
 ## `/honeypot` (Workers-safe)
 

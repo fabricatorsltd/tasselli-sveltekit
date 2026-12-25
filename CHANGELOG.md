@@ -132,10 +132,21 @@ code.
   show an image or plain text; the type comes from a list of the Kit, never from the backend (RFC 0028). See
   [give the browser a file](docs/content/transport.md#files).
 - `createHandle` keeps the headers of such an answer, its sandbox policy included, whatever `securityHeaders` says (RFC 0028).
+- A route with `upload: { types, maxBytes }` takes a file of up to 10 MiB. `withUpload`, new in `/files`, reads it into memory
+  without the lock of the browser and sends it with the session, also a second time after a refresh or a CSRF recovery. A
+  session that ended or changed meanwhile is 409 `Bff.BindingChanged` with nothing sent. New codes: 400 `Bff.BodyIncomplete`,
+  415 `Bff.UnsupportedMediaType` and 503 `Bff.UploadsBusy`. On Node set `BODY_SIZE_LIMIT` to the largest `maxBytes` (RFC 0028).
+  See [take a file from the browser](docs/content/transport.md#uploads).
+- `forwardUpload` in `/files` passes on a body without a session, such as a signed webhook, with its bytes unchanged (RFC 0028).
+- `createBff` and `createTransport` take `uploadBudgetBytes`, the memory all uploads may take together: 64 MiB on Workers and 256
+  MiB on Node. One person gets half (RFC 0028).
+- `UpstreamOptions.rawBody` also takes the bytes of such a file, `UploadBytes`, on a route with `upload`; elsewhere they are 503
+  `Bff.InvalidConfiguration` (RFC 0028). A string goes on as before.
 
 ### @tasselli/sveltekit-presentation
 
 - `AppRequestError` carries `fields`, the fields of a validation error on a BFF route that names them (RFC 0029).
+- `requestError` reads 503 `Bff.UploadsBusy` as a call that was not sent: `outcomeUnknown` is false (RFC 0028).
 - `createClient` reads an action challenge that names `deviceKeyApproval`; it dropped the whole challenge before.
 - `operation` ends the request id of a `confirm` write once its `/resume` says the write is done, so the same write sent
   again on purpose is a new one. Update it with the BFF, whose new receipt of that write would answer it otherwise.
@@ -151,6 +162,8 @@ code.
 - `AuthFlow` takes `onBusyChange(activity)`, which tells the page that a sign-in is running and which one (RFC 0029).
 - `SecurityPanel` takes `canRemoveFactor(factor)`, which leaves out "Remove" on a row. It hides the button only: the backend
   decides (RFC 0029).
+- `errorMessage` has words for the refusals of a file: new keys `kit.error.upload_incomplete`, `kit.error.upload_type` and
+  `kit.error.uploads_busy`, in English and Italian (RFC 0028).
 - Fixed: when `navigate` throws, `AuthFlow` shows the failure and unlocks its controls. They stayed locked until a reload.
 - `AuthFlow` and `StepUpDialog` offer "App on your phone" when the state lists the method: the QR code through the
   product's `qr` renderer, the number to enter in the app, the status, the time left and "New code"; on a touch screen or in

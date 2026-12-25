@@ -39,6 +39,9 @@ firewall. Whoever reaches it directly writes the header, and so their address, t
 address: the Kit leaves out a port, brackets and a zone, and does not send a list or a name to the backend
 ([the client address](transport.md#client-address)). The Kit's own caps count an IPv6 client by its /64 network.
 
+adapter-node refuses a request body over 512 KB, for the whole application. One that [takes files](transport.md#uploads) sets
+`BODY_SIZE_LIMIT` to its largest `maxBytes`, and the reverse proxy in front needs the same limit at least.
+
 ### HTTPS without a proxy
 
 By default the server speaks plain HTTP, for a reverse proxy that ends TLS. Where no proxy does, or where the proxy
