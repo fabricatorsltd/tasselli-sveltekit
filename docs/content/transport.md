@@ -35,7 +35,7 @@ export const transport = createTransport({
 | `timeoutMs` | 30000 | After it, 503 `Bff.BackendUnavailable` |
 | `observe(observation)` | none | Called once per call with its route name, method, status, outcome, duration and trace ids; see [observe backend calls](observability.md) |
 
-A route matcher is `{ method, path, name?, query?, idempotent?, confirmable?, bodyless?, redirect?, conditional?, errorUserId?, errorFields?, timeoutMs?, abortWithRequest? }`.
+A route matcher is `{ method, path, name?, query?, idempotent?, confirmable?, bodyless?, redirect?, conditional?, errorUserId?, errorFields?, timeoutMs?, abortWithRequest?, download? }`.
 `name` labels the route in `observe` reports: 1 to 64 characters of `a-z`, `0-9`, `.`, `_` and `-`, starting with a
 letter, or, when `observe` is set, `createTransport` throws. `path` and `query` must be anchored (`^...$`),
 or `createTransport` throws, and each must match the whole path or query: `/^\/orders|\/invoices$/` admits `/orders` and
@@ -53,6 +53,8 @@ import:
 (`event.request.signal`), as well as on the timeout, so the backend sees its request aborted and stops the work; `searchRoutes`
 sets it on the search route. The call's observation reports such an abort as `aborted`, never as `timeout`. It does
 something only on a runtime that aborts `request.signal` when the client disconnects ([runtimes](runtimes.md#request-signal)).
+
+`download: true` makes a success answer of the route [a file](#files).
 
 The runtime and any proxy in front keep their own limits: Node's `fetch` gives up after five minutes without an
 answer. The backend may finish a write after the BFF answered 503, so make a slow write safe to repeat.
@@ -162,7 +164,7 @@ space, a quote or an accented letter, is refused with 404 `Bff.RouteRejected`.
 
 `upstream(event, path, { method, query, body, rawBody, contentType, idempotencyKey, headers, onResponse, onError })`
 returns `{ status, data, headers, upstreamHeaders, location }`. `data` is the parsed JSON body (null when empty or not
-JSON), and no other body is given, so a file cannot pass through; `headers` holds only the allowlisted headers for the
+JSON); no other body is given, except as the `file` of a route marked [`download`](#files); `headers` holds only the allowlisted headers for the
 browser; `upstreamHeaders` is the raw answer, for Kit strategies only, never to be forwarded. A
 `Location` that names the send port's origin or the configured backend origin, or is relative to them, is removed
 from `headers`.
@@ -220,7 +222,7 @@ Every request carries these headers, plus the headers of Kit strategies (cookies
 
 | Header | Value |
 | --- | --- |
-| `Accept`, `Origin` | `application/json`, the configured public origin |
+| `Accept`, `Origin` | `application/json` (`*/*` on a `download` route), the configured public origin |
 | `X-Bff-Client-IP` | `event.getClientAddress()` when it is [one IP address](#client-address) |
 | `X-Bff-Secret` | the BFF secret |
 | `traceparent` | the request's trace with a new span |
@@ -258,6 +260,86 @@ must be absolute, without empty or dot segments, and without an encoded slash, b
 `%5C`, `%00`, `%25`), which a decoding proxy could turn into traversal; the final URL must stay on the send port's
 origin.
 
+<a id="files"></a>
+## Give the browser a file
+
+A route marked `download: true` answers a file: a document, an export, a picture. It goes through the BFF with the session,
+the refresh and the headers a file needs, and is streamed, with no limit on its size.
+
+```ts
+{ method: 'GET', path: /^\/documents\/[0-9a-f-]{36}\/content$/, download: true },
+```
+
+```ts
+// src/routes/api/documents/[id]/content/+server.ts
+import { fileResponse } from '@tasselli/sveltekit-bff/files';
+import { errorResponse } from '@tasselli/sveltekit-bff/transport';
+
+export const GET: RequestHandler = async (event) => {
+  try {
+    const path = `/documents/${encodeURIComponent(event.params.id)}/content`;
+    return await bff.layer.withContext(event, async (context) => fileResponse(await bff.session.call(event, context, path)));
+  } catch (error) {
+    return errorResponse(error, event);
+  }
+};
+```
+
+- **A success is a file**, whatever its type, JSON included. It is never decoded: `result.file` holds `body`, `contentType`,
+  `contentDisposition` and `contentLength`, `data` is null and `parse` is not called. A 204 has no file, and `fileResponse`
+  answers an empty 204.
+- **An error stays JSON** and an `AppError`, a step-up refusal included. The status decides about a refresh, before the first
+  byte of the file is read.
+- **The context closes when the headers have arrived**, so a long download holds no lock. An export by `POST`, with
+  `authenticatedUpstream`, holds the lock until then.
+- `download` together with `redirect`, `conditional` or `confirmable` throws `TypeError` at creation: their answers have no
+  file. An operation of the ceremony table answers JSON only.
+
+`fileResponse(result, { inline })` writes the headers itself, and drops every header of the backend, also one that
+`responseHeaders` allows:
+
+| Header | Value |
+| --- | --- |
+| `Content-Type` | From the list below, else `application/octet-stream` |
+| `Content-Disposition` | `attachment`, or `inline` when asked and allowed, with the file name of the backend |
+| `Content-Length` | The one of the backend, unless the answer was compressed |
+| `X-Content-Type-Options` | `nosniff` |
+| `Content-Security-Policy` | `default-src 'none'; style-src 'unsafe-inline'; sandbox` |
+| `Cross-Origin-Resource-Policy` | `same-origin` |
+| `Cache-Control` | `private, no-store` |
+| `Accept-Ranges` | `none` |
+
+| Type of the backend | Goes out as | Shown with `inline: true` |
+| --- | --- | --- |
+| `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif` | The same | Yes |
+| `text/plain` | `text/plain; charset=utf-8` | Yes |
+| `application/pdf` | `application/pdf` | No, saved |
+| Everything else, or none | `application/octet-stream` | No, saved |
+
+- **The type is never copied.** A backend often repeats what the uploader wrote, so an SVG, an HTML page or a script is saved
+  and cannot run on the application's origin. Do not build the answer from `result.file` and `result.headers` by hand.
+- **An `<img>`** shows an attachment too, so a picture on a page needs no `inline`.
+- **A text in another charset** than UTF-8 shows wrong characters; saved, it is intact.
+- **The file name** loses control and direction characters, and `/` and `\` become `_`. A name that is not plain ASCII, or
+  holds a quote or a percent sign, goes in `filename*` as UTF-8, with a plain one beside it.
+- **`createHandle` keeps these headers** and adds its others. A handle of your own that runs after it must leave them alone:
+  another `Content-Security-Policy` would take the sandbox away. See [the headers of a file](hooks.md#the-headers-of-a-file).
+
+**Time limits.** `timeoutMs` counts until the headers, and then again between two chunks, whichever side is slow. A person
+who pauses a download for longer loses it, and a body that nobody reads ends too. When the browser leaves during the file,
+the call to the backend is aborted; `abortWithRequest` is not needed. Before the headers this takes a runtime that aborts
+`request.signal` ([runtimes](runtimes.md#request-signal)); without it the call may go on until the time limit.
+When the backend breaks off, or sends another length than it declared, the connection to the browser breaks, so half a file
+never looks complete.
+
+A browser that stops reading on Node can keep its own connection open after the limit, until it reads on or closes it; the
+call to the backend has ended by then. Its adapter also reads the whole file for a `HEAD` request and answers when it has it;
+Workers answers at once and cancels the file.
+
+**Not supported.** `Range` is not forwarded, so a download starts again from the beginning, and a 206 of the backend is 502
+`Bff.InvalidBackendResponse`. A video that a person seeks in, and anything a shared cache should keep, belongs in an object
+storage.
+
 ## Errors
 
 Failures throw `AppError` (`code`, `status`, `source`, `retryAfterSeconds`, `retryAt`, `params`, `userId`, `fields`):
@@ -269,7 +351,7 @@ Failures throw `AppError` (`code`, `status`, `source`, `retryAfterSeconds`, `ret
 | Malformed entity tag | `Bff.InvalidInput`, 400 |
 | Backend error answer | the envelope's `error.code` (or a product's top-level `code`), the backend status, `source: 'backend'`; a `Bff.*` code is never taken from the backend |
 | Backend error answer without a usable code | `Backend.RateLimited` for 429, `Backend.RequestFailed` otherwise |
-| Malformed JSON; `x-resolved-locale` without `x-resolved-timezone` or the reverse, a malformed resolved zone, a resolved locale that is neither an allowed locale nor a region of one; a success body the call's `parse` refuses; a redirect on a route not marked `redirect`, or a 304 that is not the answer to this call's validator | `Bff.InvalidBackendResponse`, 502 |
+| Malformed JSON; `x-resolved-locale` without `x-resolved-timezone` or the reverse, a malformed resolved zone, a resolved locale that is neither an allowed locale nor a region of one; a success body the call's `parse` refuses; a redirect on a route not marked `redirect`, or a 304 that is not the answer to this call's validator; a 205 or 206 on a `download` route | `Bff.InvalidBackendResponse`, 502 |
 | Network failure, or a timeout before the answer or its body completes | `Bff.BackendUnavailable`, 503 |
 | A browser body over the runtime's own limit (adapter-node's `BODY_SIZE_LIMIT`, 512K by default), answered by `errorResponse` with no log line | `Bff.InputTooLarge`, 413 |
 

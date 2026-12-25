@@ -32,7 +32,7 @@ export const bff = createBff({
 | `method` | `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, or `OTHER` |
 | `status` | the backend's HTTP status, when an answer arrived |
 | `outcome` | `ok`, `error`, `timeout`, `aborted` or `not_dispatched` |
-| `durationMs` | from the call to its outcome, the body read included |
+| `durationMs` | from the call to its outcome, the body read included; for a file, until its body has ended |
 | `errorCode` | a Kit code (`Bff.*`, `Backend.RateLimited`, `Backend.RequestFailed`) or a Tasselli `Authentication.*` code the Kit knows; absent for any other code |
 | `traceId` | the request's trace id |
 | `spanId` | the span id sent in `traceparent`: the parent of the backend's server span |
@@ -44,7 +44,8 @@ The outcomes:
 - `error`: the backend answered a failure, an answer the transport refused (a 3xx on a route without `redirect`, a
   malformed body, a `parse` that threw), or the network failed.
 - `timeout`: the route's or the transport's `timeoutMs` ran out, before the answer or during its body.
-- `aborted`: the send port or the runtime abandoned the call with an `AbortError` before the timeout.
+- `aborted`: the send port or the runtime abandoned the call with an `AbortError` before the timeout, or the browser left a
+  [file](transport.md#files) before its end.
 - `not_dispatched`: nothing reached the backend: no route matched, the call was refused before the send, or a
   `dispatch` port attested it was never sent.
 
@@ -53,7 +54,9 @@ backend code outside the closed list is left out because a backend chooses its c
 bounded.
 
 The callback runs synchronously after the outcome is known and before the caller gets the answer, so keep it cheap:
-record and return. A throw is ignored, and so is the rejection of a promise it returns; neither changes the call or
+record and return. A [file](transport.md#files) is reported once, when its body has ended, with that outcome: `ok` for the
+whole file, `error` when the backend broke off, `timeout` when either side stalled. The file of a `HEAD` request
+is `ok` on Node, where the adapter reads it, and `aborted` on Workers. A throw is ignored, and so is the rejection of a promise it returns; neither changes the call or
 is logged. One call of the transport is one report: a session call that refreshes first reports the refresh and the
 call, and a call repeated after a binding recovery reports each attempt.
 

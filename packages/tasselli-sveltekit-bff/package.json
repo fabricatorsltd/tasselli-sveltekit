@@ -53,6 +53,11 @@
       "svelte": "./dist/transport.js",
       "default": "./dist/transport.js"
     },
+    "./files": {
+      "types": "./dist/files.d.ts",
+      "svelte": "./dist/files.js",
+      "default": "./dist/files.js"
+    },
     "./providers": {
       "types": "./dist/providers.d.ts",
       "svelte": "./dist/providers.js",
@@ -164,6 +169,7 @@
       "./trace": "workers-safe",
       "./testing": "workers-safe",
       "./transport": "workers-safe",
+      "./files": "workers-safe",
       "./providers": "workers-safe",
       "./input": "workers-safe",
       "./hooks": "workers-safe",

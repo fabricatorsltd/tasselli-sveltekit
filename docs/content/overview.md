@@ -11,6 +11,7 @@ options and callbacks.
 - First integration: [install the packages and wire the hooks](getting-started.md).
 - Server hooks: [trace, configuration, host, presentation and security headers on every response](hooks.md).
 - Backend calls: [the transport, identity providers and request input](transport.md).
+- Files: [give the browser a document or a picture of the backend](transport.md#files).
 - Intrusion detection: [report hits on decoy paths to the backend's honeypot with the real client address](honeypot.md).
 - Sessions: [bind, refresh, sign in and out, read the authentication state and step up](session.md).
 - Realtime: [a SignalR hub through the BFF on Node and Workers, with the client helper](realtime.md).
@@ -46,7 +47,7 @@ This documentation describes the **0.9.0** release. The table lists the availabl
 | Package | Subpaths in this release |
 | --- | --- |
 | `@tasselli/sveltekit-presentation` | `/time`, `/locale`, `/presentation`, `/accessibility`, `/prefs`, `/client`, `/scope`; 0.4.0: `/realtime-client`; 0.6.0: `/presence-client`; 0.8.0: `/search-client` |
-| `@tasselli/sveltekit-bff` | the root entry (`createBff`), `/config`, `/config/node`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/context/file-store`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/links`, `/testing`; 0.3.0: `/context/durable-object`, `/honeypot`; 0.4.0: `/realtime`, `/node-server`, `/notifications`, `/unsubscribe-worker`; 0.6.0: `/presence`; 0.8.0: `/webhooks`, `/search`; unreleased: `/context/development` |
+| `@tasselli/sveltekit-bff` | the root entry (`createBff`), `/config`, `/config/node`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/context/file-store`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/links`, `/testing`; 0.3.0: `/context/durable-object`, `/honeypot`; 0.4.0: `/realtime`, `/node-server`, `/notifications`, `/unsubscribe-worker`; 0.6.0: `/presence`; 0.8.0: `/webhooks`, `/search`; unreleased: `/context/development`, `/files` |
 | `@tasselli/sveltekit-seo` | `/policy`, `/robots`; 0.2.0: `/head`, `/schema`, `/sitemap`, `/llms`, `/vitals`, `/Seo.svelte` |
 | `@tasselli/sveltekit-ui` (new in 0.2.0) | `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/LinkPassword.svelte`, `/UiProvider.svelte`, `/context`, `/messages`, `/messages/en.json`, `/toast`, `/confirm`, `/focus`, `/ceremony`, `/passkeys`, `/stepup`, `/preferences`, `/link`, `/theme.css`; 0.3.0: `/EmailConfirmationCode.svelte`, `/EmailCodeInput.svelte`, `/messages/it`, `/messages/it.json`; 0.4.0: `/NotificationBell.svelte`, `/NotificationInbox.svelte`, `/NotificationPreferences.svelte`, `/notifications`; 0.8.0: `/WebhookSubscriptions.svelte`, `/webhooks`, `/CommandPalette.svelte`, `/shortcuts`; unreleased: `/CopyValue.svelte` |
 | `@tasselli/sveltekit-tools` (dev dependency) | `requireMessages`, `checkCatalogs`, `checkCatalogDirectory`, `findUncataloguedText`, `hardenDevServer`, `acquireInstance`, the `tasselli-sveltekit-tools` CLI; 0.2.0: `/seo-checks`, `/seo-checks/playwright` |

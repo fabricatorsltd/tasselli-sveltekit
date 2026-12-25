@@ -120,6 +120,11 @@ code.
   `/login/oidc/complete` as after a redirect. `CeremonyEntry` has the new optional member `nativeProvider`, which it sets
   (RFC 0029). See
   [sign in with a provider's native SDK](docs/content/ceremonies.md#sign-in-with-a-providers-native-sdk).
+- A route marked `download: true` gives a file: a success answer is streamed and never decoded, with `result.file`, and an
+  error stays JSON (RFC 0028).
+- New subpath `/files`: `fileResponse(result, { inline })` answers the browser with that file. The browser saves it, or may
+  show an image or plain text; the type comes from a list of the Kit, never from the backend (RFC 0028). See
+  [give the browser a file](docs/content/transport.md#files).
 
 ### @tasselli/sveltekit-presentation
 

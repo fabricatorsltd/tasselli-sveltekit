@@ -75,9 +75,16 @@ options)` accepts any other source; a source that throws or returns nothing is a
 - `createTransport({ config, send, bindings, routes, ... }).upstream(event, path, options)`: requests built from scratch,
   anchored route allowlist, header allowlists both ways, Tasselli error envelope, `AppError` and `errorResponse`.
   With `BACKEND_BINDING`, the default send port uses that binding in `bindings(event)` and never the network.
+  A route marked `download: true` gives a file as a stream instead (`/files`, below).
 - `providerRegistry([google(), microsoft()])`: ids for configuration, origins for `csrf.trustedOrigins` and CSP,
   redirect validation.
 - `fromRequestInput`, `requestState`, `quietEvent`: malformed input answers 404, one read per request.
+
+## `/files` (Workers-safe)
+
+`fileResponse(result, { inline })`: the answer that gives the browser the file of a `download` route. The browser saves it,
+or with `inline: true` may show an image or plain text; the type comes from a list of the Kit, never from the backend, and
+`createHandle` keeps its headers.
 
 ## `/honeypot` (Workers-safe)
 
