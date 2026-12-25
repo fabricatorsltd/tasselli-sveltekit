@@ -154,6 +154,8 @@ code.
   MiB on Node. One person gets half (RFC 0028).
 - `UpstreamOptions.rawBody` also takes the bytes of such a file, `UploadBytes`, on a route with `upload`; elsewhere they are 503
   `Bff.InvalidConfiguration` (RFC 0028). A string goes on as before.
+- Fixed: the hourly walk of the file store could remove a record written at the very moment it looked at the date of the lapsed
+  one it replaced, and that person was signed out.
 
 ### @tasselli/sveltekit-presentation
 

@@ -206,8 +206,10 @@ export function fileContextStore(options: FileContextStoreOptions): FileContextS
   }
 
   // The walk and a write never meet on one file: the walk leaves a file that is being written, and a write waits for the
-  // walk to remove the file it replaces.
+  // walk to remove the file it replaces. `written` counts the writes that ended: a date the walk asked for before one of
+  // them may be that of the file it replaced.
   const writing = new Set<string>();
+  let written = 0;
   let removing: { name: string; done: Promise<void> } | undefined;
 
   async function put(name: string, sealed: Uint8Array): Promise<number> {
@@ -230,6 +232,7 @@ export function fileContextStore(options: FileContextStoreOptions): FileContextS
       return version;
     } finally {
       writing.delete(name);
+      written++;
     }
   }
 
@@ -254,7 +257,9 @@ export function fileContextStore(options: FileContextStoreOptions): FileContextS
         const path = join(directory, entry.name);
         try {
           const name = match[1]!;
-          if (overdue((await stat(path)).mtimeMs) && !writing.has(name)) {
+          const before = written;
+          // Left for the next walk otherwise: no call reads a record past its time.
+          if (overdue((await stat(path)).mtimeMs) && !writing.has(name) && written === before) {
             const removal = unlink(path);
             removing = { name, done: removal.catch(() => undefined) };
             await removal;
