@@ -1429,7 +1429,7 @@ describe('SecurityPanel: fresh factor for account changes (Tasselli 0.36)', () =
 
 describe('SecurityPanel: a method without "Remove"', () => {
   const remove = (name: string) => screen.queryByRole('button', { name: `Remove \u2068${name}\u2069` });
-  const keepPassword = (factor: { method: string }) => factor.method !== 'totp';
+  const keepTotp = (factor: { method: string }) => factor.method !== 'totp';
 
   it('offers it on every row without the option', async () => {
     mount({ state: withFactors(), factors: factorList });
@@ -1438,7 +1438,7 @@ describe('SecurityPanel: a method without "Remove"', () => {
   });
 
   it('hides the button of the refused row only, and keeps its details and rename', async () => {
-    mount({ state: withFactors(), factors: factorList, panel: { canRemoveFactor: keepPassword, renameFactors: true } });
+    mount({ state: withFactors(), factors: factorList, panel: { canRemoveFactor: keepTotp, renameFactors: true } });
     expect(await screen.findByRole('button', { name: 'Remove \u2068Passkey\u2069' })).toBeTruthy();
     expect(remove('Phone')).toBeNull();
     expect(screen.getByText('Phone', { selector: 'strong' })).toBeTruthy();
