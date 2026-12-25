@@ -1095,3 +1095,170 @@ describe('AuthFlow: remembering the device (Tasselli 0.34)', () => {
     expect(await screen.findByRole('checkbox', { name: 'Considera attendibile questo browser per 7 giorni' })).toBeTruthy();
   });
 });
+
+describe('AuthFlow: saying it is busy', () => {
+  const login = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.type(screen.getByLabelText('Username or email'), 'ada');
+    await user.type(screen.getByLabelText('Password'), 'correct horse{Enter}');
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+  const seen = (spy: ReturnType<typeof vi.fn>) => spy.mock.calls.map(([activity]) => activity);
+  const held = () => {
+    let release: (answer: unknown) => void = () => {};
+    const promise = new Promise((resolve) => (release = resolve));
+    return { handler: () => promise as never, release: (answer: unknown) => release(answer) };
+  };
+
+  it('says nothing at mount, then the start and the end, with onSignedIn before the end', async () => {
+    const order: unknown[] = [];
+    const onBusyChange = vi.fn((activity) => order.push(activity));
+    const user = mount(fakeClient({ '/login/password': signedIn }), { onBusyChange, onSignedIn: () => order.push('signed in') });
+    await settle();
+    expect(order).toEqual([]);
+    await login(user);
+    await waitFor(() => expect(order).toEqual(['password', 'signed in', undefined]));
+  });
+
+  it('says the end of a refused step, also when it fails at once', async () => {
+    const onBusyChange = vi.fn();
+    const user = mount(fakeClient({ '/login/password': () => Promise.reject(failure('Authentication.InvalidCredentials')) }), { onBusyChange });
+    await login(user);
+    await waitFor(() => expect(seen(onBusyChange)).toEqual(['password', undefined]));
+  });
+
+  it('names each way of signing in', async () => {
+    stubPasskeys();
+    const onBusyChange = vi.fn();
+    const begun = { state: null, value: { publicKey: { challenge: 'AQ' } } };
+    const sent = { state: null };
+    const client = fakeClient({ '/login/passkey': begun, '/login/passkey/complete': sent, '/login/email-link': sent, '/login/email-link/complete': sent, '/password-reset/request': sent, '/password-reset/complete': sent });
+    const user = mount(client, { onBusyChange }, { token: 'emailed' });
+    await user.click(await screen.findByRole('button', { name: 'Sign in with a passkey' }));
+    await waitFor(() => expect(seen(onBusyChange)).toEqual(['passkey', undefined]));
+
+    onBusyChange.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Email me a sign-in link' }));
+    await user.type(screen.getByLabelText('Username or email'), 'ada{Enter}');
+    await user.click(await screen.findByRole('button', { name: 'I have a code' }));
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await waitFor(() => expect(seen(onBusyChange)).toEqual(['email-link', undefined, 'email-link', undefined]));
+
+    onBusyChange.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Back to sign in' }));
+    await user.click(screen.getByRole('button', { name: 'Forgot your password?' }));
+    await user.click(screen.getByRole('button', { name: 'Send instructions' }));
+    await user.click(await screen.findByRole('button', { name: 'I have a code' }));
+    await user.type(screen.getByLabelText('Code from the email'), 'emailed');
+    await user.type(screen.getByLabelText('New password'), 'a new long password{Enter}');
+    await waitFor(() => expect(seen(onBusyChange)).toEqual(['password-reset', undefined, 'password-reset', undefined]));
+  });
+
+  it.each([
+    ['totp', '/login/second-factor/totp'],
+    ['recovery', '/login/second-factor/recovery'],
+  ])('names the %s second step and the cancel', async (method, path) => {
+    const onBusyChange = vi.fn();
+    const client = fakeClient({ [path]: () => Promise.reject(failure('Authentication.InvalidProof')), '/cancel': { state: anonymous() } }, { ...secondFactor([method]), flow: 'f' });
+    const user = mount(client, { onBusyChange, initialState: { ...secondFactor([method]), flow: 'f' } });
+    await user.type(screen.getByRole('textbox'), '123456{Enter}');
+    await waitFor(() => expect(seen(onBusyChange)).toEqual([method, undefined]));
+    onBusyChange.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Cancel sign-in' }));
+    await waitFor(() => expect(seen(onBusyChange)).toEqual(['cancel', undefined]));
+  });
+
+  it('names a passkey second step', async () => {
+    stubPasskeys();
+    const onBusyChange = vi.fn();
+    const client = fakeClient({ '/login/second-factor/passkey': { state: null, value: { publicKey: { challenge: 'AQ' } } }, '/login/second-factor/passkey/complete': signedIn }, secondFactor(['passkey']));
+    const user = mount(client, { onBusyChange, initialState: secondFactor(['passkey']) });
+    await user.click(await screen.findByRole('button', { name: 'Use a passkey' }));
+    await waitFor(() => expect(seen(onBusyChange)).toEqual(['passkey', undefined]));
+  });
+
+  it('stays quiet while an approval in the app is awaited', async () => {
+    const onBusyChange = vi.fn();
+    const waiting = held();
+    const client = fakeClient({ '/login/second-factor/device-key-approval': waiting.handler }, secondFactor(['deviceKeyApproval']));
+    mount(client, { onBusyChange, initialState: secondFactor(['deviceKeyApproval']) });
+    await waitFor(() => expect(client.count('/login/second-factor/device-key-approval')).toBe(1));
+    expect(onBusyChange).not.toHaveBeenCalled();
+  });
+
+  it('is not busy with a passkey waiting in the autofill until the person picks one', async () => {
+    let pick: (credential: unknown) => void = () => {};
+    stubPasskeys(() => new Promise((resolve) => (pick = resolve)));
+    (window.PublicKeyCredential as unknown as Record<string, unknown>).isConditionalMediationAvailable = async () => true;
+    const onBusyChange = vi.fn();
+    const client = fakeClient({ '/login/passkey': { state: null, value: { publicKey: { challenge: 'AQ' } } }, '/login/passkey/complete': signedIn });
+    mount(client, { passkeyAutofill: true, onBusyChange });
+    await waitFor(() => expect(client.count('/login/passkey')).toBe(1));
+    await settle();
+    expect(onBusyChange).not.toHaveBeenCalled();
+    pick({ toJSON: () => ({ id: 'cred' }) });
+    await waitFor(() => expect(seen(onBusyChange)).toEqual(['passkey', undefined]));
+  });
+
+  it('stays with the provider while the page leaves, until it comes back from the cache', async () => {
+    const onBusyChange = vi.fn();
+    const navigate = vi.fn();
+    const client = fakeClient({ '/oidc/acme/begin': { state: null, value: { navigate: '/auth/oidc/acme' } } });
+    const user = mount(client, { providers: ['acme'], navigate, onBusyChange });
+    await user.click(screen.getByRole('button', { name: 'Continue with acme' }));
+    await waitFor(() => expect(navigate).toHaveBeenCalled());
+    await settle();
+    expect(seen(onBusyChange)).toEqual(['provider']);
+    window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+    expect(seen(onBusyChange)).toEqual(['provider', undefined]);
+  });
+
+  it('keeps a running request when the page comes back from the cache', async () => {
+    const onBusyChange = vi.fn();
+    const waiting = held();
+    const user = mount(fakeClient({ '/login/password': waiting.handler }), { onBusyChange });
+    await login(user);
+    window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+    expect(seen(onBusyChange)).toEqual(['password']);
+    waiting.release(signedIn);
+    await waitFor(() => expect(seen(onBusyChange)).toEqual(['password', undefined]));
+  });
+
+  it('names the finishing of a provider login', async () => {
+    const onBusyChange = vi.fn();
+    mount(fakeClient({ '/login/oidc/complete': signedIn }), { onBusyChange }, { mode: 'oidc-return' });
+    await waitFor(() => expect(seen(onBusyChange)).toEqual(['provider', undefined]));
+  });
+
+  it('says idle once when it goes away while busy, and nothing after', async () => {
+    const onBusyChange = vi.fn();
+    const waiting = held();
+    const user = mount(fakeClient({ '/login/password': waiting.handler }), { onBusyChange });
+    await login(user);
+    cleanup();
+    expect(seen(onBusyChange)).toEqual(['password', undefined]);
+    waiting.release(signedIn);
+    await settle();
+    expect(seen(onBusyChange)).toEqual(['password', undefined]);
+  });
+
+  it('says nothing when it goes away before it finished reading the state', async () => {
+    const onBusyChange = vi.fn();
+    const client = fakeClient({ '/login/oidc/complete': signedIn });
+    mount(client, { onBusyChange }, { mode: 'oidc-return' });
+    cleanup();
+    await settle();
+    expect(onBusyChange).not.toHaveBeenCalled();
+  });
+
+  it('goes on when the callback throws', async () => {
+    const onSignedIn = vi.fn();
+    const onBusyChange = vi.fn(() => {
+      throw new Error('product');
+    });
+    const user = mount(fakeClient({ '/login/password': signedIn }), { onSignedIn, onBusyChange });
+    await login(user);
+    await waitFor(() => expect(onSignedIn).toHaveBeenCalled());
+    expect(onBusyChange).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(status()).toBe('You are signed in.'));
+  });
+});

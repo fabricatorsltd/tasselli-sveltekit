@@ -218,6 +218,7 @@ History API call; the call keeps `history.state`, so the router's data stays int
 | `navigate(url)` | `location.assign` | Opens the provider's address. Only a path of this site is followed: it starts with `/`, holds no backslash, and resolves to the page's own origin (`//host` and `/\host` do not). |
 | `onSignedIn(state)` | none | Called once the state is `authenticated`; the product navigates. |
 | `onAccountNotLinked(params)` | none | Called with `{ registration, registrationExpiresAt }` of `Authentication.AccountNotLinked`. The handle is a credential for the sign-up route: pass it in navigation state, not in the URL (a URL reaches logs and referrers). |
+| `onBusyChange(activity)` | none | Called when the flow gets busy and when it is idle again, so the page can lock its own controls and say what is running (see below). |
 | `header`, `footer`, `providerRow` | none | Snippets: `header(context)` and `footer(context)` get `{ screen, title, busy }`; `providerRow({ provider, label, start, disabled })` replaces one provider's button. |
 | `passwordSuffix(control)` | none | Snippet after each password input (the sign-in password and the reset's new password), for example a show/hide button. `control` is a `PasswordSuffixControl`: `{ name, visible, toggle(), setVisible(visible) }`, `name` being `password` or `newPassword`; each field keeps its own state. The input is `type="text"` while `visible`, `autocomplete` is unchanged, and it is hidden again as each attempt starts (so it is a password field when the request leaves, and stays hidden while the answer is awaited) and whenever the screen changes, including a `mode` the product sets. The Kit adds no style and no label: the product's button names itself (for example `aria-pressed` and "Show password"). Without it the fields are unchanged. 0.3.2. |
 
@@ -244,6 +245,12 @@ Behavior worth knowing:
   `disabled`: they keep focus and ignore activation, so focus never falls to the page. While a provider login leaves
   the page the controls stay locked, and they unlock when the browser restores the page from its back/forward cache.
 - A person who is already signed in sees the status line `kit.auth.signed_in` and no form.
+- `onBusyChange` gets an `AuthFlowActivity` (from `AuthFlow.svelte`), or `undefined` for idle: `password`, `passkey`, `totp`,
+  `recovery`, `email-link`, `password-reset`, `provider` or `cancel`. It is called on each change, not at mount, never
+  during server rendering, and with `undefined` when the component goes away while busy. `onSignedIn` comes before the
+  final `undefined`. While the browser leaves for a provider the value stays `provider`, and becomes `undefined` if the
+  page comes back from the back/forward cache. A passkey waiting in the autofill is not busy until the person picks one,
+  and neither is the wait for an approval in the app. An error it throws is ignored. The page cannot make the flow busy.
 - Server rendering shows the screen of `initialState` (or the login) without the passkey button or the time, which need
   the browser, and with the submit buttons disabled: sign-in needs JavaScript, and until it runs the browser must not
   submit the form itself. After hydration the first two appear and the buttons work.

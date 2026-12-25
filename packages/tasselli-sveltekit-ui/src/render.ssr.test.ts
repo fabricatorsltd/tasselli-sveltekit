@@ -3,7 +3,7 @@
 // would throw here. The output carries the labels, the roles and the state a first paint needs.
 import { createRawSnippet } from 'svelte';
 import { render } from 'svelte/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import ConfirmDialog from './ConfirmDialog.svelte';
 import CopyValue from './CopyValue.svelte';
 import DataTable from './DataTable.svelte';
@@ -89,6 +89,12 @@ describe('server rendering', () => {
     expect(body).toContain('role="alert"');
     expect(body).toContain('role="status"');
     expect(body).not.toMatch(/<dialog[^>]*\sopen/);
+  });
+
+  it('never calls onBusyChange on the server', () => {
+    const onBusyChange = vi.fn();
+    render(AuthFlow, { props: { initialState: { status: 'anonymous', csrf: 'c' }, mode: 'oidc-return', onBusyChange } });
+    expect(onBusyChange).not.toHaveBeenCalled();
   });
 
   it('renders AuthFlow for the server: the screen of the given state, no passkey button, no second step clock', () => {

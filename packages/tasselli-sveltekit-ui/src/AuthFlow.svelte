@@ -10,7 +10,7 @@
   import Feedback from './Feedback.svelte';
   import Field from './Field.svelte';
   import LinkButton from './LinkButton.svelte';
-  import type { AuthFlowMode, AuthFlowProps } from './props.js';
+  import type { AuthFlowActivity, AuthFlowMode, AuthFlowProps } from './props.js';
 
   // Sign in with a password, a passkey, an email link or a provider; the second factor of a login that asks for one;
   // the password reset. Every step is a BFF operation (`/ceremonies`); the BFF keeps the continuation and the challenge,
@@ -33,6 +33,7 @@
     navigate = (url: string) => window.location.assign(url),
     onSignedIn,
     onAccountNotLinked,
+    onBusyChange,
     header,
     providerRow,
     passwordSuffix,
@@ -84,6 +85,9 @@
   let firstScreen = true;
   let finishing = false;
   let leaving = $state(false);
+  // What `onBusyChange` was last told, and whether the component is gone: nothing is reported after that.
+  let reported: AuthFlowActivity | undefined;
+  let gone = false;
 
   const secondFactor = $derived(current?.status === 'second-factor-required' ? current : undefined);
   const screen = $derived<AuthFlowMode | 'second-factor'>(secondFactor ? 'second-factor' : mode);
@@ -147,7 +151,23 @@
       if (mode === 'oidc-return') await finishProvider();
       autofillReady = await supportsPasskeyAutofill();
     })();
+    return () => {
+      report(undefined);
+      gone = true;
+    };
   });
+
+  // Called here and not from an effect, which would batch a quick start and end into nothing.
+  function report(next: AuthFlowActivity | undefined) {
+    if (gone || next === reported) return;
+    // Before the call: what the product does in it may take the component away.
+    reported = next;
+    try {
+      onBusyChange?.(next);
+    } catch {
+      // The product's failure; the flow goes on.
+    }
+  }
 
   // A pending second factor lapses: the person starts again rather than types into a screen the BFF has dropped.
   $effect(() => {
@@ -259,7 +279,7 @@
         const value = await beginPasskey('/login/passkey', {}, signal);
         const credential = await pickedPasskey(value, signal);
         if (signal.aborted) return;
-        if (credential) return await run(async () => applied(await api!.operation('/login/passkey/complete', { credential })));
+        if (credential) return await run('passkey', async () => applied(await api!.operation('/login/passkey/complete', { credential })));
       }
     } catch {
       // Aborted, or not available.
@@ -301,9 +321,10 @@
     });
   }
 
-  async function run(work: () => Promise<void>, { checkFlow = false, fields = [] as readonly string[] } = {}) {
+  async function run(activity: AuthFlowActivity, work: () => Promise<void>, { checkFlow = false, fields = [] as readonly string[] } = {}) {
     if (pending || !api) return;
     pending = true;
+    report(activity);
     // Now, not when the effect notices: the browser refuses a second passkey request while one waits.
     autofill?.abort();
     failure = undefined;
@@ -319,6 +340,8 @@
       if (checkFlow || isExpiredFlow(error)) await refresh();
     } finally {
       pending = false;
+      // While the page leaves for a provider the controls stay locked, and it stays what is running.
+      if (!leaving) report(undefined);
     }
   }
 
@@ -343,6 +366,7 @@
     // The password is hidden while the answer is awaited, and a password manager sees a password field.
     visible.password = false;
     await run(
+      'password',
       async () => {
         try {
           applied(await api!.operation('/login/password', { login, password }));
@@ -361,6 +385,7 @@
     const named = passkeyByLogin ? login.trim() : '';
     const path = named ? '/login/passkey/identifier' : '/login/passkey';
     await run(
+      'passkey',
       async () => {
         const value = await beginPasskey(path, named ? { login: named } : {});
         const credential = await getPasskey(value?.publicKey);
@@ -377,6 +402,7 @@
     if (!complete(['code', code])) return;
     const path = factor === 'recovery' ? '/login/second-factor/recovery' : '/login/second-factor/totp';
     await run(
+      factor === 'recovery' ? 'recovery' : 'totp',
       async () => {
         try {
           applied(await api!.operation(path, factor === 'totp' && remember && rememberScope ? { code, rememberFactor: true } : { code }));
@@ -390,6 +416,7 @@
 
   async function passkeySecond() {
     await run(
+      'passkey',
       async () => {
         const { value } = await api!.operation<{ publicKey: unknown }>('/login/second-factor/passkey');
         const credential = await getPasskey(value?.publicKey);
@@ -414,7 +441,7 @@
   }
 
   async function startOver() {
-    await run(async () => {
+    await run('cancel', async () => {
       const shown = current;
       if (shown?.status === 'anonymous' || shown?.status === 'second-factor-required') {
         const answer = shown.flow ? await api!.operation('/cancel', { flow: shown.flow }) : undefined;
@@ -433,6 +460,7 @@
     event.preventDefault();
     if (locked || !complete(['login', login])) return;
     await run(
+      'email-link',
       async () => {
         await api!.operation('/login/email-link', { login });
         sent = true;
@@ -446,6 +474,7 @@
     event.preventDefault();
     if (locked || !complete(['token', token])) return;
     await run(
+      'email-link',
       async () => {
         try {
           applied(await api!.operation('/login/email-link/complete', { token: token.trim() }));
@@ -461,6 +490,7 @@
     event.preventDefault();
     if (locked || !complete(['login', login])) return;
     await run(
+      'password-reset',
       async () => {
         await api!.operation('/password-reset/request', { login });
         sent = true;
@@ -475,6 +505,7 @@
     if (locked || !complete(['token', token], ['newPassword', newPassword])) return;
     visible.newPassword = false;
     await run(
+      'password-reset',
       async () => {
         try {
           await api!.operation('/password-reset/complete', { token: token.trim(), newPassword });
@@ -509,7 +540,7 @@
 
   async function startProvider(provider: string) {
     if (locked) return;
-    await run(async () => {
+    await run('provider', async () => {
       const { value } = await api!.operation<{ navigate?: unknown }>(providerPath(provider));
       const target = value?.navigate;
       // The BFF answers a path of this site (its navigate route); anything else is not followed.
@@ -526,7 +557,7 @@
   async function finishProvider() {
     if (finishing || !api || current?.flowError || signedIn) return;
     finishing = true;
-    await run(async () => {
+    await run('provider', async () => {
       applied(await api!.operation('/login/oidc/complete'));
     });
     finishing = false;
@@ -539,7 +570,7 @@
 {#snippet newPasswordReveal()}{@render passwordSuffix?.(reveal('newPassword'))}{/snippet}
 
 <!-- A page restored from the back/forward cache comes back with its controls locked: the leave did not happen. -->
-<svelte:window onpageshow={(event) => event.persisted && ((leaving = false), (restored += 1))} />
+<svelte:window onpageshow={(event) => event.persisted && ((leaving = false), (restored += 1), !pending && report(undefined))} />
 
 <div class={['kit-auth', className]} aria-busy={pending}>
   {#if header}{@render header(context)}{/if}

@@ -239,6 +239,9 @@ export interface PasswordSuffixControl {
   setVisible: (visible: boolean) => void;
 }
 
+/** What an `AuthFlow` is busy with, as its `onBusyChange` says it. */
+export type AuthFlowActivity = 'password' | 'passkey' | 'totp' | 'recovery' | 'email-link' | 'password-reset' | 'provider' | 'cancel';
+
 export interface AuthFlowProps {
   /** The BFF client. Default: the provider's `client`. */
   client?: CeremonyClient;
@@ -285,6 +288,11 @@ export interface AuthFlowProps {
   onSignedIn?: (state: CeremonyAuthState) => void;
   /** Called when a login ends in `Authentication.AccountNotLinked`, with the handle the product's sign-up route takes. */
   onAccountNotLinked?: (params: Readonly<Record<string, string | number>> | undefined) => void;
+  /**
+   * Called when the flow gets busy, with what runs, and with `undefined` when it is idle again or goes away while busy.
+   * Not called at mount. While the page leaves for a provider it stays `provider`.
+   */
+  onBusyChange?: (activity: AuthFlowActivity | undefined) => void;
   /** Content above the heading, for example a logo. */
   header?: Snippet<[AuthFlowContext]>;
   /** Replaces the button of one provider. */
