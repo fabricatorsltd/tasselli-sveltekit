@@ -1453,11 +1453,17 @@ export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable
   if (new Set(paths).size !== paths.length) {
     throw new TypeError('Two providers return to one OIDC callback; only the fixed callback is shared.');
   }
-  const routes = new Map<string, RouteMatcher>();
-  const add = (route: RouteMatcher) => routes.set(`${route.method} ${route.path.source}`, route);
-  for (const value of Object.values(entries)) {
+  const routes = new Map<string, { key: string; route: RouteMatcher }>();
+  // Two operations on one backend route share its matcher, so they must agree on the fields of an error.
+  const add = (key: string, route: RouteMatcher) => {
+    const id = `${route.method} ${route.path.source}`;
+    const known = routes.get(id);
+    if (known && known.route.errorFields !== route.errorFields) throw new TypeError(`Ceremony ${key}: errorFields differs from ${known.key}, which calls the same backend route.`);
+    routes.set(id, { key, route });
+  };
+  for (const [key, value] of Object.entries(entries)) {
     if (sessionFunctions.has(value.kind) || value.resumes) continue;
-    add({
+    add(key, {
       method: value.method,
       path: routeOf(value.path),
       ...(value.method === 'DELETE' ? { bodyless: true } : {}),
@@ -1468,16 +1474,16 @@ export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable
       ...(value.errorFields ? { errorFields: true } : {}),
       ...(headerField(value.fields, 'ifMatch') !== undefined ? { conditional: true } : {}),
     });
-    if (value.prepare) add({ method: 'POST', path: routeOf(value.prepare.path) });
+    if (value.prepare) add(key, { method: 'POST', path: routeOf(value.prepare.path) });
     if (value.kind === 'oidc-begin') {
       const path = routeOf(callbacks.get(value.provider!)!);
-      add({ method: 'GET', path, query: /^\?[^#\s]{1,16384}$/, redirect: true });
-      add({ method: 'POST', path, redirect: true });
+      add(key, { method: 'GET', path, query: /^\?[^#\s]{1,16384}$/, redirect: true });
+      add(key, { method: 'POST', path, redirect: true });
     }
   }
   return Object.freeze({
     entries: Object.freeze(entries),
-    routes: Object.freeze([...routes.values()]),
+    routes: Object.freeze([...routes.values()].map(({ route }) => route)),
     callbackPath: (provider: string) => callbacks.get(provider) ?? callback.replace('{provider}', provider),
     ...(shared === undefined ? {} : { sharedCallbackPath: shared }),
   });

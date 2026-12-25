@@ -5047,3 +5047,18 @@ test('errorFields belongs to a write or read without a uniform refusal, and a co
   assert.isTrue(confirming.entries['/x/resume']!.errorFields);
   assert.isTrue(confirming.routes.some((route) => route.errorFields === true && route.path.test('/x')));
 });
+
+test('two operations on one backend route agree on errorFields, or the table names both', () => {
+  const entry = { kind: 'write', access: 'session', method: 'POST', path: '/customers/{id}', fields: { id: field.text(40, { pattern: /^[a-z0-9]+$/ }) } } as const;
+  const make = (one: object, other: object, more: object = {}) => () => ceremonyTable({ enable: [], entries: { '/one': { ...entry, ...one }, '/other': { ...entry, ...other } }, ...more });
+  for (const [one, other] of [[{ errorFields: true }, {}], [{}, { errorFields: true }]] as const) {
+    assert.throws(make(one, other), TypeError, /\/other: errorFields differs from \/one/);
+  }
+  const both = make({ errorFields: true }, { errorFields: true }, { aliases: { '/alias': '/one' } })();
+  assert.deepEqual(both.routes.map((route) => route.errorFields), [true]);
+  assert.lengthOf(make({ errorFields: true }, { method: 'PUT' })().routes, 2, 'another method is another route');
+  assert.lengthOf(make({ errorFields: true }, { path: '/customers/{id}/name' })().routes, 2);
+  // errorUserId was released without this rule: the last entry decides.
+  assert.deepEqual(make({ errorUserId: true }, {})().routes.map((route) => route.errorUserId), [undefined]);
+  assert.deepEqual(make({}, { errorUserId: true })().routes.map((route) => route.errorUserId), [true]);
+});
