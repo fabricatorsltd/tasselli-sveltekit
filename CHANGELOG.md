@@ -125,6 +125,7 @@ code.
 - New subpath `/files`: `fileResponse(result, { inline })` answers the browser with that file. The browser saves it, or may
   show an image or plain text; the type comes from a list of the Kit, never from the backend (RFC 0028). See
   [give the browser a file](docs/content/transport.md#files).
+- `createHandle` keeps the headers of such an answer, its sandbox policy included, whatever `securityHeaders` says (RFC 0028).
 
 ### @tasselli/sveltekit-presentation
 

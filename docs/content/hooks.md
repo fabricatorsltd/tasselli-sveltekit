@@ -103,7 +103,7 @@ wrote is never read as a placeholder. When a page has a value for a placeholder 
 | `errorPage(status, traceId)` | status and trace id only | The HTML for pages the handle itself fails (503 invalid configuration, 500 presentation or Paraglide failure); pass the product's catalog-translated page |
 | `hostCheck` | `'header'` | `'url'` compares the request URL instead of the Host header. Use `'url'` on Cloudflare Workers, where the URL carries the Host the edge received; keep `'header'` on Node, where the URL may come from the adapter's ORIGIN setting |
 | `crossOriginWrites` | not checked | The exact paths that take a write from another origin; every other path refuses one. See [writes from another origin](#writes-from-another-origin) |
-| `securityHeaders` | none | Headers to add, or remove with `null` |
+| `securityHeaders` | none | Headers to add, or remove with `null`; [a file](#the-headers-of-a-file) keeps its own |
 
 ### Writes from another origin
 
@@ -153,6 +153,15 @@ secret, in the path, the query or the fragment, asks for no referrer at all with
 
 Compression is not part of the handle: Cloudflare compresses at the edge, and a Node deployment compresses at its
 proxy.
+
+### The headers of a file
+
+An answer of [`fileResponse`](transport.md#files) carries its own policy, a sandbox, because it holds what somebody uploaded.
+The handle knows such an answer by `X-Content-Type-Options`, `Content-Security-Policy`, `Cross-Origin-Resource-Policy`,
+`Cache-Control` and `Accept-Ranges`, all with the exact values of `fileResponse`. It keeps these, `Content-Type`,
+`Content-Disposition` and `Content-Length`, whatever `securityHeaders` says, drops the headers that let a
+shared cache store the answer, and adds its others. Any other answer is treated as always. A handle of the product that sets
+a `Content-Security-Policy` after this one replaces the sandbox: let it pass by an answer that has one.
 
 ### Content-Security-Policy and HSTS
 

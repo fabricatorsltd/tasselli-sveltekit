@@ -4,6 +4,7 @@ import { presentationFor, type PresentationSource, type ResolvedPresentation } f
 import { defineRoutes, publicRedirect, robotsHeaders, robotsMeta, routePolicy, type RoutePolicy, type RouteTable, type Visibility } from '@tasselli/sveltekit-seo/policy';
 import { AppError } from './internal/app-error.ts';
 import { answerError } from './internal/error-response.ts';
+import { fileHeaderNames, isFileAnswer } from './internal/file-headers.ts';
 import { pageFiller } from './internal/page-placeholders.ts';
 import { BffConfigurationError, type BffConfig, type BffSettings } from './internal/settings.ts';
 import { traceFromRequest, visibleTraceId, type TraceLocals, type TraceTrust } from './trace.ts';
@@ -120,7 +121,7 @@ export interface HandleOptions {
    * SvelteKit's `csrf.trustedOrigins` still has to name the provider. Unset, the handle checks no write.
    */
   crossOriginWrites?: readonly string[];
-  /** Headers added to or (with null) removed from `securityHeaders`. */
+  /** Headers added to or (with null) removed from `securityHeaders`. An answer of `fileResponse` keeps its own. */
   securityHeaders?: Readonly<Record<string, string | null>>;
 }
 
@@ -266,7 +267,10 @@ export function createHandle(options: HandleOptions): Handle {
     headers.set('X-Trace-Id', traceId);
     // A page that carries a secret in its address asks for no referrer at all (`linkPageHeaders`), and keeps it.
     const unreferred = headers.get('Referrer-Policy') === 'no-referrer';
+    // A file (`fileResponse`) keeps its own policy, or the app's would let what somebody uploaded run on this origin.
+    const file = isFileAnswer(headers);
     for (const [name, value] of security) {
+      if (file && fileHeaderNames.has(name.toLowerCase())) continue;
       if (value === null) headers.delete(name);
       else if (unreferred && name.toLowerCase() === 'referrer-policy') continue;
       else headers.set(name, value);
@@ -279,7 +283,7 @@ export function createHandle(options: HandleOptions): Handle {
       console.error(`[trace ${traceId}] A public route set a cookie: ${event.url.pathname}`);
       headers.append('Vary', 'Cookie');
     }
-    if (policy.visibility === 'private' || cookie || response.status >= 400 || visitorDependent) {
+    if (file || policy.visibility === 'private' || cookie || response.status >= 400 || visitorDependent) {
       neverStored(headers);
     } else if (!headers.has('Cache-Control')) {
       headers.set('Cache-Control', publicCache);

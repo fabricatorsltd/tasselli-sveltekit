@@ -2,6 +2,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { defineRoutes } from '@tasselli/sveltekit-seo/policy';
 import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
+import { fileResponse } from './files.ts';
 import { adoptAccountPresentation, createHandle, createHandleError, securityHeaders, type HandleLocals, type HandleOptions } from './hooks.ts';
 import { pageFiller } from './internal/page-placeholders.ts';
 import { linkPageHeaders } from './links.ts';
@@ -673,5 +674,56 @@ test('with crossOriginWrites a write from another origin reaches a listed path a
 
   for (const wrong of ['/x', ['x'], [''], ['/a?b'], ['/a#b'], ['//elsewhere.example/a'], ['/a/../b'], ['https://app.example/a'], [1], null]) {
     assert.throws(() => createHandle({ config, crossOriginWrites: wrong as never }), TypeError, /crossOriginWrites/);
+  }
+});
+
+// The security headers of an application, which must not reach a file.
+const fileHeaders = {
+  'accept-ranges': 'none',
+  'cache-control': 'private, no-store',
+  'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+  'cross-origin-resource-policy': 'same-origin',
+  'x-content-type-options': 'nosniff',
+};
+const own = {
+  'Content-Security-Policy': "default-src 'self'",
+  'content-type': 'text/html',
+  'Cross-Origin-Resource-Policy': 'cross-origin',
+  'X-Content-Type-Options': null,
+  'Cache-Control': 'public, max-age=60',
+  'CDN-Cache-Control': 'max-age=60',
+  'Strict-Transport-Security': 'max-age=86400',
+};
+const pngFile = () => {
+  const headers = new Headers();
+  return fileResponse({ status: 200, data: null, headers, upstreamHeaders: headers, location: null, etag: null, file: { body: new Response('abc').body!, contentType: 'image/png', contentDisposition: 'attachment; filename="a.png"', contentLength: 3 } }, { inline: true });
+};
+const throughHandle = (answer: Response, options: Partial<HandleOptions> = {}) => run({ securityHeaders: own, ...options }, { url: 'https://app.example/pictures/1', routeId: '/pictures/1' }, () => answer).response;
+
+test('the headers of a file win over the policy of the handle, which adds its others', async () => {
+  for (const routes of [undefined, defineRoutes({ public: ['/pictures/1'] })]) {
+    const response = await throughHandle(pngFile(), { routes });
+    const headers = Object.fromEntries(response.headers);
+    for (const [name, value] of Object.entries({ ...fileHeaders, 'content-type': 'image/png', 'content-disposition': 'inline; filename="a.png"', 'content-length': '3' })) assert.strictEqual(headers[name], value, name);
+    assert.deepEqual([headers['strict-transport-security'], headers['x-frame-options'], headers['referrer-policy']], ['max-age=86400', 'DENY', 'same-origin']);
+    assert.match(headers['x-trace-id']!, /^[0-9a-f]{32}$/);
+    assert.notProperty(headers, 'cdn-cache-control');
+    assert.strictEqual(await response.text(), 'abc');
+  }
+});
+
+test('an answer that only resembles a file gets the policy of the handle', async () => {
+  const reference = Object.fromEntries((await throughHandle(new Response('abc'))).headers);
+  for (const name of Object.keys(fileHeaders)) {
+    for (const change of ['delete', 'other']) {
+      const almost = pngFile();
+      if (change === 'delete') almost.headers.delete(name);
+      else almost.headers.set(name, `${almost.headers.get(name)} `.repeat(2).trim());
+      const headers = Object.fromEntries((await throughHandle(almost)).headers);
+      assert.strictEqual(headers['content-security-policy'], "default-src 'self'", `${change} ${name}`);
+      assert.strictEqual(headers['cross-origin-resource-policy'], 'cross-origin');
+      assert.notProperty(headers, 'x-content-type-options');
+      assert.strictEqual(headers['cache-control'], reference['cache-control']);
+    }
   }
 });
