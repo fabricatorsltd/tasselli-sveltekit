@@ -905,8 +905,8 @@ const ceremonies = ceremonyTable({
    which signs in or asks for the second factor. The flow waits for it for 5 minutes, and a `cancel` of its scope ends it, as
    after a redirect. The state carries no `oidc` outcome: the page knows it from the completion's answer.
 
-The begin and the completion end any other sign-in in progress in this browser. Both answers of the host are plain JSON, no
-envelope. The Kit does not look the provider up in the configured `providers`: the host decides.
+The begin and the completion end any other sign-in in progress in this browser. The host answers without an envelope: plain
+JSON to the begin, and nothing more than a success, such as a 204, to the completion. The Kit does not look the provider up in the configured `providers`: the host decides.
 
 | The completion sent again | Answer |
 | --- | --- |
@@ -926,6 +926,12 @@ OidcLoginContext context = TasselliOidcLogin.CreateContext(http, "/");
 OidcNativeChallenge challenge = await bridge.BeginNativeAsync(
     http, acme, clientId: "ios", context, clientBinding: context.ContextId);
 return Results.Ok(new { challengeId = challenge.Id, challenge.Nonce, challenge.ExpiresAt });
+```
+
+The provider has to list that client, with the audience of its ID tokens. It lists none by default, and the begin then throws:
+
+```csharp
+NativeClients = [new OidcNativeClient("ios", ["<client id of the app>"])] // on the OidcProvider `acme`
 ```
 
 The completion makes the same context and calls `CompleteNativeAsync`, which throws an `InvalidOperationException` with the
