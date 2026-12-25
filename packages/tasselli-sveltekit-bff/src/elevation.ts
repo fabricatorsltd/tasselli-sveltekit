@@ -2,7 +2,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 import type { KitContext } from './context.ts';
 import { isAccessRefusal } from './internal/access-refusal.ts';
 import { AppError } from './internal/app-error.ts';
-import { elevationWindows, windowOpen } from './internal/elevation-window.ts';
+import { elevationWindows, lapseResends, windowOpen } from './internal/elevation-window.ts';
 import { strongEntityTag } from './internal/header-values.ts';
 import { checkElevationReplay, onAmbiguousElevation, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry } from './internal/send.ts';
 import type { UploadBytes } from './internal/upload.ts';
@@ -327,8 +327,13 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
           // Tasselli refuses these before it reads the proof (no elevation lifetime, or the rate limit), so the proof is
           // still unspent and goes in the header instead.
           if (error instanceof AppError && (error.code === 'Authentication.ElevationUnavailable' || error.status === 429)) {
-            // No header can take it for a file.
-            if (!target) throw error.status === 429 ? error : new AppError('Bff.InvalidConfiguration', 503);
+            if (!target) {
+              // No header can take it for a file, which goes with the window that is open, if one is.
+              if (!windowOpen(context)) throw error.status === 429 ? error : new AppError('Bff.InvalidConfiguration', 503);
+              live.used = false;
+              await checkpoint(event, context);
+              return undefined;
+            }
             proof = live.token;
           } else {
             refusedElevationProof = write.keepInvalidElevationProof === true && error instanceof AppError &&
@@ -343,7 +348,12 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
           }
         }
       }
-      if (!target) return undefined;
+      if (!target) {
+        // Ended on this clock already: a 409 would spend a proof each time, for the same answer.
+        if (!windowOpen(context)) throw new AppError('Bff.InvalidConfiguration', 503);
+        if (lapseResent) lapseResends.add(event.request);
+        return undefined;
+      }
       if (proof !== undefined && strategy.header === null) throw new AppError('Bff.InvalidConfiguration', 503);
       const request: SessionRequestOptions & ElevationRecovery = {
         method: write.method ?? 'POST',
@@ -356,7 +366,7 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
         ...(write.presentRememberedFactor ? { presentRememberedFactor: true } : {}),
         ...(write.onResponse ? { onResponse: write.onResponse } : {}),
         ...(proof !== undefined && strategy.header ? { proof: { value: proof, header: strategy.header, binding: live?.binding ?? null } } : {}),
-        ...(lapseResent && { [singleElevationWrite]: true }),
+        ...((lapseResent || (file && lapseResends.has(event.request))) && { [singleElevationWrite]: true }),
       };
       const response = await session.authenticatedUpstream<T>(event, context, target.path, request);
       if (context.authReturn !== undefined || (proof !== undefined && context.freshProof !== undefined)) {
@@ -427,9 +437,7 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
 
   const steps: Elevation<Product> = { strategy, holdProof, elevate, stepUpWrite, revokeAll, revokeOthers, revokeSession };
   if (strategy.opensWindow) {
-    elevationWindows.set(steps, async (event, context) => {
-      if (!windowOpen(context)) await attempt(event, context, {});
-    });
+    elevationWindows.set(steps, async (event, context) => void (await attempt(event, context, {})));
   }
   return steps;
 }

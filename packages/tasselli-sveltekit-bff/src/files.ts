@@ -103,8 +103,8 @@ export interface UploadOptions {
 export interface SessionUploadOptions extends UploadOptions {
   /**
    * The route needs a step-up, and the action sends the file with `stepUpWrite`. An elevation window has to be open before the
-   * file is read: a held proof opens one, and without either the answer is 409 `Bff.StepUpRequired`. The same 409 answers a
-   * window that ended before the action. A strategy or a host that opens no window is 503 `Bff.InvalidConfiguration`.
+   * file is read: a held proof is spent on a new one, also under an open window, and without either the answer is 409
+   * `Bff.StepUpRequired`. The same 409 answers a window that ended before the action. A strategy or a host that opens no window is 503 `Bff.InvalidConfiguration`.
    */
   stepUp?: boolean;
 }

@@ -918,18 +918,77 @@ async function steppedUp({ elevate = [], documents = [], windowMs = 300_000, ...
 }
 const unspent = ['proof-1', false];
 
-test('with stepUp, a file goes with an open window, and leaves a held proof alone', async () => {
+test('with stepUp, a file goes with an open window', async () => {
   const kit = await steppedUp();
   const browser = await kit.person();
   await kit.openWindow(browser);
-  await kit.hold(browser);
   const bytes = randomBytes(1_000);
   assert.strictEqual((await kit.send(kit.event(browser, bytes))).status, 200);
   assert.strictEqual(kit.exchanges(), 0);
-  assert.deepEqual(await kit.proofOf(browser), unspent);
   const call = kit.calls.at(-1)!;
   assert.isTrue(same(new Uint8Array(await call.arrayBuffer()), bytes));
   assert.deepEqual([call.headers.get('idempotency-key'), call.headers.get('content-type'), call.headers.get('x-tasselli-step-up')], [key, form, null]);
+});
+
+test('with stepUp, a held proof opens a new window under one that is open, for a longer or a stronger one', async () => {
+  const kit = await steppedUp();
+  const browser = await kit.person();
+  await kit.hold(browser);
+  const clock = fakeClock();
+  await kit.openWindow(browser, 5_000);
+  const body = fed();
+  const given = kit.event(browser, body.stream);
+  const upload = kit.send(given);
+  await until(() => given.request.body!.locked);
+  await clock.advance(20_000);
+  body.close();
+  assert.strictEqual((await upload).status, 200, 'the read outlasts the first window');
+  assert.deepEqual(kit.paths().slice(-2), [elevatePath, '/documents']);
+  assert.isUndefined(await kit.proofOf(browser));
+});
+
+test('with stepUp, an open window carries the file when the host opens no other or limits the exchange; other refusals end the upload', async () => {
+  for (const [refusal, expected] of [
+    [tasselliSessionErrorResponse('Authentication.ElevationUnavailable'), undefined],
+    [new Response(null, { status: 429, headers: { 'retry-after': '5' } }), undefined],
+    [tasselliErrorResponse('Authentication.AccessDenied', { status: 403 }), [403, 'Authentication.AccessDenied']],
+    [tasselliSessionErrorResponse('Authentication.SessionRestricted', { status: 403 }), [403, 'Authentication.SessionRestricted']],
+  ] as [Response, [number, string] | undefined][]) {
+    const kit = await steppedUp({ elevate: [refusal] });
+    const browser = await kit.person();
+    await kit.openWindow(browser);
+    await kit.hold(browser);
+    if (expected) await kit.unread(browser, expected);
+    else assert.strictEqual((await kit.send(kit.event(browser, randomBytes(10)))).status, 200);
+    assert.strictEqual(kit.exchanges(), 1);
+    assert.deepEqual(await kit.proofOf(browser), unspent, expected?.[1]);
+  }
+});
+
+test('with stepUp, a new window that has already ended on the clock of the BFF is 503 before the read', async () => {
+  const kit = await steppedUp({ windowMs: -1_000 });
+  const browser = await kit.person();
+  await kit.hold(browser);
+  await kit.unread(browser, [503, 'Bff.InvalidConfiguration']);
+  assert.strictEqual(kit.exchanges(), 1);
+});
+
+test('with stepUp, a file goes at most once after an exchange that was sent again for a lapsed session', async () => {
+  const refusals = { 'Authentication.CsrfRejected': 403, 'Authentication.InvalidSession': 401 };
+  for (const [code, status] of Object.entries(refusals)) {
+    const kit = await steppedUp({
+      stepUp: { replayElevation: 'same-proof' },
+      elevate: [tasselliSessionErrorResponse('Authentication.InvalidSession')],
+      documents: [tasselliErrorResponse(code, { status }), tasselliErrorResponse(code, { status })],
+    });
+    const browser = await kit.person();
+    await kit.hold(browser);
+    assert.deepEqual(await failure(kit.send(kit.event(browser, randomBytes(10)))), [status, code]);
+    assert.deepEqual([kit.exchanges(), sentDocuments(kit.paths())], [2, 1], code);
+    // The next upload is a request of its own, and is repeated as any other.
+    assert.strictEqual((await kit.send(kit.event(browser, randomBytes(10)))).status, 200);
+    assert.deepEqual([kit.exchanges(), sentDocuments(kit.paths())], [2, 3], code);
+  }
 });
 
 test('with stepUp, a held proof is spent on a window before the file is read, and never goes in the header', async () => {
@@ -1035,7 +1094,6 @@ test('with stepUp, a backend that asks for a proof is 503 while the window is op
     const answers = [deferred<Response>(), deferred<Response>()];
     const kit = await steppedUp({ documents: answers.map(({ promise }) => promise) });
     const browser = await kit.person();
-    await kit.hold(browser);
     const clock = fakeClock();
     await kit.openWindow(browser, 10_000);
     const refusal = () => tasselliErrorResponse(code, { status: 401 });
@@ -1048,8 +1106,7 @@ test('with stepUp, a backend that asks for a proof is 503 while the window is op
     await clock.advance(10_000);
     answers[1]!.resolve(refusal());
     assert.deepEqual(await second, [409, 'Bff.StepUpRequired'], code);
-    assert.deepEqual(await kit.proofOf(browser), unspent, 'no file took it');
-    assert.isUndefined(await kit.context(browser, ({ freshProof }) => freshProof), 'and the next one still opens a window');
+    assert.isUndefined(await kit.context(browser, ({ freshProof }) => freshProof), 'the next proof still opens a window');
     assert.strictEqual(sentDocuments(kit.paths()), 2);
     Date.now = real.now;
     globalThis.setTimeout = real.set;
@@ -1090,6 +1147,19 @@ test('with stepUp, a window that ends while the file is read or waits for the lo
     globalThis.setTimeout = real.set;
     globalThis.clearTimeout = real.clear;
   }
+});
+
+test('with stepUp, a session that changed counts before a window that ended', async () => {
+  const kit = await steppedUp();
+  const browser = await kit.person();
+  await kit.openWindow(browser);
+  const body = fed();
+  const given = kit.event(browser, body.stream);
+  const upload = failure(kit.send(given));
+  await until(() => given.request.body!.locked);
+  await kit.context(browser, (context) => void Object.assign(context, { bindingId: 'another', elevatedUntil: Date.now() - 1 }));
+  body.close();
+  assert.deepEqual(await upload, [409, 'Bff.BindingChanged']);
 });
 
 test('with stepUp, a session renewed around the exchange keeps the upload; one that lapses in it asks again', async () => {

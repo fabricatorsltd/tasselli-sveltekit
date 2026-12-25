@@ -481,18 +481,24 @@ and the person would verify again and again. The BFF looks before the file trave
 
 | Case | What happens |
 | --- | --- |
-| A window is open | The upload goes on; a held proof stays unspent |
-| A held proof, no window | The proof is spent on a window, also after a route that refused one (`freshProof`) |
-| Neither, or a proof for an account change or an action, which stays unspent | 409 `Bff.StepUpRequired`: the person verifies, then sends |
+| A window is open, no held proof | The upload goes on |
+| A held proof | The proof is spent on a new window, as by a JSON write: also under an open one, which may be weaker or about to end, and after a route that refused one (`freshProof`) |
+| Neither, or no window and a proof for an account change or an action, which stays unspent | 409 `Bff.StepUpRequired`: the person verifies, then sends |
 | The strategy is `proofHeader()` | 503 `Bff.InvalidConfiguration` at once |
-| The host opens no window, as by default (`ElevationLifetime`) | The same 503, when the first proof is to be spent; it stays unspent |
-| The host limits the exchange | The 429 with its wait; the proof stays unspent |
+| The host opens no window, as by default (`ElevationLifetime`) | The same 503, when the first proof is to be spent; it stays unspent. Under a window that is open already the upload goes on |
+| The host limits the exchange | The 429 with its wait; the proof stays unspent. Under a window that is open already the upload goes on |
+| The new window has already ended on the clock of the BFF | 503 `Bff.InvalidConfiguration`: set the clocks of the BFF and the host |
 
 - **The window can end** while the file is read or waits for the lock. The answer is then 409 `Bff.StepUpRequired` with nothing
   sent, and the file has to travel again. So set `ElevationLifetime` longer than a slow upload takes.
 - **The backend decides.** When it asks for a proof although the window is open, the route wants one each time: 503
   `Bff.InvalidConfiguration`, since a 409 would let the person send the file again and again. Use two calls there. When the
   window has ended by then, it is 409 `Bff.StepUpRequired`.
+- **A page must not send a file again on 503 `Bff.InvalidConfiguration`:** the answer stays the same until somebody changes the
+  application or the host. `requestError` reads it as `outcomeUnknown`, like any 5xx, since other places answer it after a write
+  that ran, such as `fileResponse` for a route without `download`.
+- **Where the person returns to:** the 409s that `withUpload` answers itself keep no return target, also when the action gives
+  `stepUpWrite` a `returnView`. Only a refusal inside `stepUpWrite` does.
 - **After a refusal of the upload itself**, such as a full budget, the window stays open: the next try needs no new proof.
 - **Let the person verify before the file is sent.** The 409 comes while the browser still sends, and on Workers a page can see a
   network error in its place (below).
