@@ -176,6 +176,7 @@ code.
   now on an element inside `[data-notice]`: a test or a style that looks for the role on the outer element has to change.
 - Fixed: a `ConfirmDialog` with `confirmable` and `tone="danger"` no longer puts focus on Confirm when the challenge arrives,
   where an Enter confirmed it. The text of the challenge takes it, else Cancel.
+- Fixed: when the second step of `AuthFlow` expires, focus that was in the form moves to the heading. It fell to the page.
 - Fixed: when `navigate` throws, `AuthFlow` shows the failure and unlocks its controls. They stayed locked until a reload.
 - `AuthFlow` and `StepUpDialog` offer "App on your phone" when the state lists the method: the QR code through the
   product's `qr` renderer, the number to enter in the app, the status, the time left and "New code"; on a touch screen or in

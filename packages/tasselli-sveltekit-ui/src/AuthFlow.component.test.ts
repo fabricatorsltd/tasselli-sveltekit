@@ -1,4 +1,4 @@
-import { createRawSnippet } from 'svelte';
+import { createRawSnippet, tick } from 'svelte';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -334,6 +334,33 @@ describe('AuthFlow: the second factor', () => {
     await user.click(screen.getByRole('button', { name: 'Start again' }));
     await waitFor(() => expect(heading().textContent).toBe('Sign in'));
     expect(client.calls.find(({ path }) => path === '/cancel')?.body).toEqual({ flow: 'shown-flow' });
+  });
+
+  it('moves focus from the code to the heading when it lapses', async () => {
+    const user = mount(fakeClient({ '/login/password': { state: secondFactor(['totp'], Date.now() + 400) } }));
+    await login(user);
+    const field = await screen.findByLabelText('Authenticator code');
+    await waitFor(() => expect(document.activeElement).toBe(heading()));
+    field.focus();
+    await waitFor(() => expect(field.isConnected).toBe(false));
+    await waitFor(() => expect(document.activeElement).toBe(heading()));
+    expect(alertText()).toBe('This sign-in expired. Start again.');
+  });
+
+  it('leaves focus outside the component where it is when the second step lapses', async () => {
+    const user = mount(fakeClient({ '/login/password': { state: secondFactor(['totp'], Date.now() + 400) } }));
+    await login(user);
+    const field = await screen.findByLabelText('Authenticator code');
+    await waitFor(() => expect(document.activeElement).toBe(heading()));
+    const outside = document.body.appendChild(document.createElement('button'));
+    try {
+      outside.focus();
+      await waitFor(() => expect(field.isConnected).toBe(false));
+      await tick();
+      expect(document.activeElement).toBe(outside);
+    } finally {
+      outside.remove();
+    }
   });
 
   it('cancels the login on request', async () => {

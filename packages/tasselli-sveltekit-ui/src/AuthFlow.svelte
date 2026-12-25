@@ -82,6 +82,7 @@
   let spent = $state(false);
   let rule = $state<{ min: number; max: number } | undefined>();
   let heading = $state<HTMLElement>();
+  let root = $state<HTMLElement>();
   let firstScreen = true;
   let finishing = false;
   let leaving = $state(false);
@@ -169,6 +170,14 @@
     }
   }
 
+  // The form goes away with the lapse: focus that was in it moves to the heading, instead of falling to the page.
+  function lapse() {
+    const held = root?.ownerDocument.activeElement;
+    const inside = held != null && root?.contains(held) === true;
+    expired = true;
+    if (inside) void tick().then(() => !held.isConnected && heading?.focus());
+  }
+
   // A pending second factor lapses: the person starts again rather than types into a screen the BFF has dropped.
   $effect(() => {
     const at = secondFactor?.expiresAt;
@@ -176,10 +185,10 @@
     if (at === undefined) return;
     const wait = at - Date.now();
     if (wait <= 0) {
-      expired = true;
+      untrack(lapse);
       return;
     }
-    const timer = setTimeout(() => (expired = true), Math.min(wait, 2 ** 31 - 1));
+    const timer = setTimeout(lapse, Math.min(wait, 2 ** 31 - 1));
     return () => clearTimeout(timer);
   });
 
@@ -578,7 +587,7 @@
 <!-- A page restored from the back/forward cache comes back with its controls locked: the leave did not happen. -->
 <svelte:window onpageshow={(event) => event.persisted && ((leaving = false), (restored += 1), !pending && report(undefined))} />
 
-<div class={['kit-auth', className]} aria-busy={pending}>
+<div bind:this={root} class={['kit-auth', className]} aria-busy={pending}>
   {#if header}{@render header(context)}{/if}
   <svelte:element this={Heading} bind:this={heading} tabindex="-1" class="kit-auth__title">{title}</svelte:element>
 

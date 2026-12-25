@@ -239,7 +239,7 @@ Behavior worth knowing:
   `rememberDays` (a whole number of days of 2 or more) to have "for N days" added, else the label names no duration. A
   ticked box adds `rememberFactor: true` to the TOTP or passkey completion.
 - The pending second step lapses at the state's `expiresAt` (epoch milliseconds): the screen says so and offers to start
-  again, which calls `/cancel`. The time it shows (`kit.auth.valid_until`) is formatted in the browser, after mount.
+  again, which calls `/cancel`. Focus that was in the form moves to the heading. The time it shows (`kit.auth.valid_until`) is formatted in the browser, after mount.
 - A new screen takes focus on its heading; the first screen never does (a page does not take focus on load). The `alert`
   and `status` regions stay mounted. While a request runs the buttons, links and method radios are `aria-disabled`, not
   `disabled`: they keep focus and ignore activation, so focus never falls to the page. While a provider login leaves
