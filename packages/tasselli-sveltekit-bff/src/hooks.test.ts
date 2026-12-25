@@ -677,6 +677,46 @@ test('with crossOriginWrites a write from another origin reaches a listed path a
   }
 });
 
+test('with crossOriginWrites the route of the own return addresses takes each of them and nothing else', async () => {
+  const address = '0a1b2c3d'.repeat(8);
+  const route = '/auth/external/return/[address]';
+  const post = async (entries: readonly string[], path: string) =>
+    (await run({ crossOriginWrites: entries }, { url: `https://app.example${path}`, method: 'POST', headers: { origin: 'https://login.example' } }, () => new Response('done')).response).status;
+  for (const base of ['', '/api', '/shop/api']) {
+    const entries = ['/auth/oidc/callback/apple', `${base}${route}`];
+    const own = `${base}/auth/external/return/`;
+    for (const path of [`${own}${address}`, `${own}${'f'.repeat(64)}`, `${own}${address}?x=1`, '/auth/oidc/callback/apple']) assert.strictEqual(await post(entries, path), 200, path);
+    const refused = {
+      '63 characters': own + address.slice(1),
+      '65 characters': `${own}${address}0`,
+      'no segment': own,
+      'upper case': own + address.toUpperCase(),
+      'not hexadecimal': `${own}g${address.slice(1)}`,
+      'a further segment': `${own}${address}/x`,
+      'a trailing slash': `${own}${address}/`,
+      'an encoded character': own + address.replace('a', '%61'),
+      'an encoded slash': `${base}/auth/external/return%2F${address}`,
+      'an encoded line feed': `${own}${address}%0A`,
+      'the route as it is written': `${base}${route}`,
+      'the shared callback': `${base}/auth/external/callback`,
+      'below the shared callback': `${base}/auth/external/callback/${address}`,
+      'another prefix': `/x${own}${address}`,
+      'the prefix in upper case': `${own.toUpperCase()}${address}`,
+      'a segment before the route': `${base}/x/auth/external/return/${address}`,
+    };
+    for (const [label, path] of Object.entries(refused)) assert.strictEqual(await post(entries, path), 403, `${label}: ${path}`);
+  }
+  assert.strictEqual(await post([`/api${route}`], `/auth/external/return/${address}`), 403, 'without the base path of the entry');
+  assert.strictEqual(await post([`/auth/external/return/${address}`], `/auth/external/return/${address}`), 200, 'one address is an exact path');
+  assert.strictEqual(await post([`/auth/external/return/${address}`], `/auth/external/return/${'f'.repeat(64)}`), 403);
+  // No other bracket is a pattern: such an entry is an exact path, as before.
+  for (const entry of ['/auth/oidc/callback/[provider]', '/auth/external/return/[id]', `${route}/x`, '/auth/external/return/[...address]']) {
+    assert.strictEqual(await post([entry], entry.replace(/\[.*\]/, address)), 403, entry);
+    assert.strictEqual(await post([entry], entry), 200, entry);
+  }
+  for (const wrong of [`api${route}`, `https://app.example${route}`, `/a/..${route}`, `${route}?x`]) assert.throws(() => createHandle({ config, crossOriginWrites: [wrong] }), TypeError, /crossOriginWrites/);
+});
+
 // The security headers of an application, which must not reach a file.
 const fileHeaders = {
   'accept-ranges': 'none',

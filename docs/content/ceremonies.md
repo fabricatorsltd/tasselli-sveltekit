@@ -878,8 +878,7 @@ export const POST = bff.oidcOwnCallback();
   site, and nothing reaches the host. It needs a Tasselli release that has `UseOwnCallback`; with an older one nothing uses
   the route.
 - **The table does not change.** The entries keep `callbackPath: '/auth/external/callback'`, whether the definition uses its
-  own address or the shared one, so a definition can change without a new release of the site, except for a form_post
-  provider of a site that uses `crossOriginWrites` (below). An own address as
+  own address or the shared one, so a definition can change without a new release of the site. An own address as
   `callbackPath` or `oidcCallbackPath` throws `TypeError` at construction, and so does `oidcOwnCallback()` for a table without
   a fixed callback.
 - **The address comes from the request.** The Kit forwards the last segment of the path the browser asked for, never one of
@@ -888,8 +887,10 @@ export const POST = bff.oidcOwnCallback();
 - All else is as in `oidcCallback()`: one flow per browser, query and form_post, outcomes, return pages, cookies and limits.
 - The [request limit](session.md#limit-the-requests-of-a-client) and the rules of a proxy for `/auth/external/callback` do not
   cover `/auth/external/return/`: add it.
-- With [`crossOriginWrites`](hooks.md#writes-from-another-origin), list the full own address of each provider that answers by
-  form_post before the host turns the option on for it: `crossOriginWrites` takes exact paths, and refuses the answer on an address that is not listed.
+- With [`crossOriginWrites`](hooks.md#writes-from-another-origin), list the route once, as the site mounts it and with its
+  base path: `/auth/external/return/[address]`. It covers the own address of every provider that answers by form_post.
+- SvelteKit's `csrf.trustedOrigins` still has to name the origin of a provider that answers by form_post. Many tenants of one
+  provider share its origin; an origin that is not listed yet needs a new release of the site.
 
 One flow runs per browser, and its cookies are its own:
 

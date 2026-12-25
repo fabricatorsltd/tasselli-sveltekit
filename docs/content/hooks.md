@@ -102,7 +102,7 @@ wrote is never read as a placeholder. When a page has a value for a placeholder 
 | `pageMarkup(event, { visibility })` | none | `{ attributes, head }` for the page, for example theme attributes; [`accessibilityMarkup`](accessibility.md#put-the-preferences-in-the-first-html) builds them from the person's accessibility preferences. On a public route `event` is a view of the URL alone: `url`, `params`, `route`, `locals.presentation`; no cookies, no request headers, no `platform`; `getClientAddress`, `fetch`, `setHeaders` and cookie writes throw |
 | `errorPage(status, traceId)` | status and trace id only | The HTML for pages the handle itself fails (503 invalid configuration, 500 presentation or Paraglide failure); pass the product's catalog-translated page |
 | `hostCheck` | `'header'` | `'url'` compares the request URL instead of the Host header. Use `'url'` on Cloudflare Workers, where the URL carries the Host the edge received; keep `'header'` on Node, where the URL may come from the adapter's ORIGIN setting |
-| `crossOriginWrites` | not checked | The exact paths that take a write from another origin; every other path refuses one. See [writes from another origin](#writes-from-another-origin) |
+| `crossOriginWrites` | not checked | The exact paths that take a write from another origin, or the route of the own return addresses; every other path refuses one. See [writes from another origin](#writes-from-another-origin) |
 | `securityHeaders` | none | Headers to add, or remove with `null`; [a file](#the-headers-of-a-file) keeps its own |
 
 ### Writes from another origin
@@ -118,6 +118,10 @@ export const handle = sequence(createHandle({ config, routes, crossOriginWrites:
 - A method other than `GET`, `HEAD` and `OPTIONS` whose `Origin` is not `PUBLIC_ORIGIN`, `null` included, answers 403
   `Bff.CsrfRejected` as JSON on every path that is not listed, whatever its content type. `[]` lists none.
 - An entry is the exact path of the request, with SvelteKit's base path if there is one: no pattern, no query.
+- One route is the exception: an entry that ends with the literal text `/auth/external/return/[address]`, whatever the site
+  calls the parameter, with the base path in front, for example `/api/auth/external/return/[address]`. It takes every
+  [own return address](ceremonies.md#a-return-address-for-each-provider), 64 lowercase hexadecimal characters in place of
+  `[address]`, and nothing else. Any other entry with brackets is an exact path that holds them.
 - A request without an `Origin` passes. Browsers send it on every write, so this is another server, such as a webhook sender;
   SvelteKit still refuses it for the form types. The app's own calls with `event.fetch` pass.
 - It only refuses more. `csrf.trustedOrigins` still has to name the provider, the callback still checks that the origin is the

@@ -123,7 +123,8 @@ code.
 - `bff.oidcOwnCallback()`, for `GET` and `POST` at `src/routes/auth/external/return/[address]/+server.ts`, serves the runtime
   providers that return on an address of their own (Tasselli's `UseOwnCallback`), and forwards the answer to the address it
   arrived on. Mount it before a host turns the option on; the table stays as it is, and without the route nothing
-  changes (RFC 0031). See
+  changes. An entry of `crossOriginWrites` may be that route, `/auth/external/return/[address]` after the base path, and then
+  takes a form post on every such address (RFC 0031). See
   [a return address for each provider](docs/content/ceremonies.md#a-return-address-for-each-provider).
 - A route marked `download: true` gives a file: a success answer is streamed and never decoded, with `result.file`, and an
   error stays JSON (RFC 0028).

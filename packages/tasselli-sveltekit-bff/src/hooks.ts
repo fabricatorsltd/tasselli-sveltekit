@@ -5,6 +5,7 @@ import { defineRoutes, publicRedirect, robotsHeaders, robotsMeta, routePolicy, t
 import { AppError } from './internal/app-error.ts';
 import { answerError } from './internal/error-response.ts';
 import { fileHeaderNames, isFileAnswer } from './internal/file-headers.ts';
+import { ownCallback, ownCallbackRoute } from './internal/own-callback.ts';
 import { pageFiller } from './internal/page-placeholders.ts';
 import { BffConfigurationError, type BffConfig, type BffSettings } from './internal/settings.ts';
 import { traceFromRequest, visibleTraceId, type TraceLocals, type TraceTrust } from './trace.ts';
@@ -117,8 +118,10 @@ export interface HandleOptions {
    * Paths that take a write from another origin, such as the callback of a provider that answers by form post. When set,
    * every other path answers 403 `Bff.CsrfRejected` to a method other than GET, HEAD and OPTIONS whose `Origin` is not
    * the public origin, `null` included; `[]` lists none. A request without an `Origin` and the app's own `event.fetch`
-   * pass. Each entry is the exact path of the request, with the base path if there is one. It only refuses more:
-   * SvelteKit's `csrf.trustedOrigins` still has to name the provider. Unset, the handle checks no write.
+   * pass. Each entry is the exact path of the request, with the base path if there is one. The one pattern is the route of
+   * `oidcOwnCallback`, `/auth/external/return/[address]` after the base path: it stands for every own return address, 64
+   * lowercase hexadecimal characters in place of `[address]`. It only refuses more: SvelteKit's `csrf.trustedOrigins`
+   * still has to name the provider. Unset, the handle checks no write.
    */
   crossOriginWrites?: readonly string[];
   /** Headers added to or (with null) removed from `securityHeaders`. An answer of `fileResponse` keeps its own. */
@@ -234,9 +237,11 @@ export function createHandle(options: HandleOptions): Handle {
   const publicCache = options.publicCacheControl ?? 'private, max-age=60';
   const crossOriginWrites = options.crossOriginWrites;
   if (crossOriginWrites !== undefined && !(Array.isArray(crossOriginWrites) && crossOriginWrites.every(absolutePath))) {
-    throw new TypeError('crossOriginWrites must list exact paths, such as "/auth/oidc/callback/apple".');
+    throw new TypeError('crossOriginWrites must list exact paths, such as "/auth/oidc/callback/apple", or the route "/auth/external/return/[address]".');
   }
-  const crossOriginPaths = crossOriginWrites && new Set(crossOriginWrites);
+  const crossOriginPaths = crossOriginWrites && new Set(crossOriginWrites.filter((path) => !path.endsWith(ownCallbackRoute)));
+  const ownCallbackBases = (crossOriginWrites ?? []).filter((path) => path.endsWith(ownCallbackRoute)).map((path) => path.slice(0, -ownCallbackRoute.length));
+  const takesCrossOrigin = (path: string) => crossOriginPaths?.has(path) || ownCallbackBases.some((base) => path.startsWith(base) && ownCallback.test(path.slice(base.length)));
   const isApi = (pathname: string) => pathname === routes.apiBase || pathname.startsWith(`${routes.apiBase}/`);
   // The template is the same for every page: each placeholder it lacks is named once.
   const lacking = new Set<string>();
@@ -337,7 +342,7 @@ export function createHandle(options: HandleOptions): Handle {
     if (crossOriginPaths && !event.isSubRequest && !safeMethods.has(event.request.method)) {
       const origin = event.request.headers.get('origin');
       // The path of the request itself: for a remote function SvelteKit takes `event.url` from a header of the client.
-      if (origin !== null && origin !== settings.publicOrigin && !crossOriginPaths.has(new URL(event.request.url).pathname)) {
+      if (origin !== null && origin !== settings.publicOrigin && !takesCrossOrigin(new URL(event.request.url).pathname)) {
         return finish(event, refusalPolicy, answerError(new AppError('Bff.CsrfRejected', 403), event));
       }
     }

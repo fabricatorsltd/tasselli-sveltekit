@@ -11,6 +11,7 @@ import { answerError } from './internal/error-response.ts';
 import { flowAccess } from './internal/flow-context.ts';
 import { headerField, idempotencyKeyPattern, strongEntityTag } from './internal/header-values.ts';
 import { readChunk } from './internal/json-body.ts';
+import { ownCallback, ownCallbackPath } from './internal/own-callback.ts';
 import { observedOperation, type ObservedOperation } from './internal/send.ts';
 import { dropRememberedFactor, holdRememberedFactor, readRememberedFactor } from './internal/remembered.ts';
 import type { BffConfig } from './internal/settings.ts';
@@ -1200,10 +1201,6 @@ const uniformStatuses = new Set([400, 409, 410, 422]);
 const ownMeaning = new Set(['Authentication.Conflict', 'Authentication.PasswordWriteRefused', 'Authentication.PasswordPolicy']);
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 const parameters = (path: string) => [...path.matchAll(/\{([A-Za-z0-9]+)\}/g)].map((match) => match[1]!);
-// The own return address of a runtime provider (RFC 0031). The host tells it apart from the shared one, so it only ever
-// comes from the address a request arrived on.
-const ownCallbackPath = '/auth/external/return/';
-const ownCallback = new RegExp(`^${escape(ownCallbackPath)}[0-9a-f]{64}$`);
 // A backend OIDC callback: an absolute path with at most one parameter, `{provider}`.
 const callbackTemplate = (path: unknown) => typeof path === 'string' && templatePattern.test(path) && ['', 'provider'].includes(parameters(path).join()) && !ownCallback.test(path);
 const routeOf = (path: string) => new RegExp(`^${path.split(/(\{[A-Za-z0-9]+\})/).map((part) => (part.startsWith('{') ? '[A-Za-z0-9._~-]{1,512}' : escape(part))).join('')}$`);
