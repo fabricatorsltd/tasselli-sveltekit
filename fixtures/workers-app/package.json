@@ -10,10 +10,10 @@
     "verify": "npm run check && npm run build && npm run smoke"
   },
   "dependencies": {
-    "@tasselli/sveltekit-bff": "0.9.3",
-    "@tasselli/sveltekit-presentation": "0.9.3",
-    "@tasselli/sveltekit-seo": "0.9.3",
-    "@tasselli/sveltekit-ui": "0.9.3"
+    "@tasselli/sveltekit-bff": "0.9.4",
+    "@tasselli/sveltekit-presentation": "0.9.4",
+    "@tasselli/sveltekit-seo": "0.9.4",
+    "@tasselli/sveltekit-ui": "0.9.4"
   },
   "devDependencies": {
     "@sveltejs/adapter-cloudflare": "9.0.0",

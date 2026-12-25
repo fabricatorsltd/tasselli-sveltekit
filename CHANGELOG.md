@@ -3,7 +3,7 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
-## Unreleased
+## 0.9.4 (2026-12-25)
 
 Corrections for Cloudflare Workers. No API, message or markup hook changes: update the packages of the Kit together.
 
