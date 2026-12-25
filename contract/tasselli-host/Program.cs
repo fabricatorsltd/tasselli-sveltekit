@@ -25,6 +25,7 @@ using Tasselli.Application.Security.OneTimeIntents;
 using Tasselli.Infrastructure.Security;
 using Tasselli.Detection.AspNetCore;
 using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Common;
 using Microsoft.EntityFrameworkCore;
 #if TASSELLI_NOTIFICATIONS
 using Tasselli.Infrastructure.Notifications;
@@ -265,6 +266,29 @@ await using (AsyncServiceScope scope = app.Services.CreateAsyncScope())
 #if TASSELLI_EMAIL_CODES
 ContractEmailCodes.RestrictAfterSeeding(app.Services);
 #endif
+
+// A private hop over plain HTTP, as the Kit's transport guide sets it up: the session routes again under two prefixes,
+// before anything below claims HTTPS. One trusts the address the test connects from, the other only another one.
+foreach ((string prefix, string proxy) in new[] { ("/contract/hop/trusted", "127.0.0.1"), ("/contract/hop/untrusted", "10.0.0.5") })
+{
+    app.Map(prefix, hop =>
+    {
+        hop.UseForwardedHeaders(ClientIpExtensions.CreateForwardedHeadersOptions(options =>
+        {
+            options.KnownProxies.Clear();
+            options.KnownIPNetworks.Clear();
+            options.KnownProxies.Add(System.Net.IPAddress.Parse(proxy));
+            options.AllowedHosts.Add(new Uri(publicOrigin).Host);
+        }));
+        hop.UseRouting();
+        hop.UseCors();
+        hop.UseEndpoints(endpoints =>
+        {
+            endpoints.MapTasselliSessions();
+            endpoints.MapGet("/address", (HttpContext http) => Results.Ok(new { scheme = http.Request.Scheme, host = http.Request.Host.Value }));
+        });
+    });
+}
 
 // The proxy in front of a real host terminates TLS; this host is its own proxy.
 app.Use((http, next) =>
@@ -602,6 +626,7 @@ app.MapPost(
         return Results.NoContent();
     }
 );
+ContractNativeLogin.Map(app, provider, idp);
 ContractBridgeRoutes.Map(app, bridgeFlows, [provider, microsoftProvider]);
 #if TASSELLI_RUNTIME_LOGIN
 ContractRuntimeLogin.Map(app, subject);
@@ -677,6 +702,19 @@ app.MapPost(
     .RequireAuthorization();
 app.MapPost("/contract/notes/plain", (HttpContext http) => notes.Write(http, null)).RequireAuthorization();
 
+// A product form whose input the backend refuses: one error, or several in a ValidationError. The texts repeat what was typed.
+app.MapPost("/contract/customers/{form}", (CustomerInput input) =>
+    {
+        var name = new FieldValidationError("Customer.NameTooLong", $"'{input.Name}' is too long.", "name", 40);
+        Error error = input.Single ? name : new ValidationError([
+            name,
+            new FieldValidationError("Customer.PostalCodeRequired", $"'{input.Name}' has no postal code.", "lines[0].postalCode"),
+            Error.Validation("Customer.Incomplete", $"'{input.Name}' is not complete."),
+        ]);
+        return Result.Failure(error).ToApiResult();
+    })
+    .RequireAuthorization();
+
 #if TASSELLI_ACTION_CONFIRMATION
 ContractActionConfirmation.Map(app);
 #endif
@@ -741,6 +779,8 @@ internal static class ContractDefaults
     public const string ProviderOnlyExternalSubject = "external-person-provider-only";
     public static readonly Guid ProviderOnlyUserId = Guid.Parse("1d3f5b7a-9c2e-4a6b-8f1d-7a9c2e4b6d8f");
 }
+
+internal sealed record CustomerInput(string Name, bool Single);
 
 internal sealed record ClockShift(int AdvanceSeconds);
 

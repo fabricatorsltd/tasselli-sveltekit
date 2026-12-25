@@ -27,6 +27,8 @@ internal sealed class StubIdentityProvider
     // The client of the runtime providers (Tasselli 0.30 runtime external login), with its own secret.
     public const string RuntimeClientId = "contract-runtime-client";
     public const string RuntimeClientSecret = "contract-runtime-client-secret";
+    // The client of the native app: its SDK gets an ID token with an audience of its own.
+    public const string NativeClientId = "contract-native-client";
     public const string ExternalSubject = "external-person-1";
 
     private readonly RSA _signing = RSA.Create(2048);
@@ -61,6 +63,31 @@ internal sealed class StubIdentityProvider
         string code = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
         _codes[code] = new(query["client_id"].ToString(), query["nonce"].ToString(), query.GetValueOrDefault("code_challenge").ToString(), query["redirect_uri"].ToString(), Interlocked.Exchange(ref _nextSubject, null) ?? ExternalSubject);
         return code;
+    }
+
+    // What the provider's native SDK hands the app: an ID token with the nonce it was given. Its times follow the host's
+    // clock, which Tasselli's native validator reads.
+    public string NativeToken(string nonce)
+    {
+        DateTime now = _clock.GetUtcNow().UtcDateTime;
+        return new JsonWebTokenHandler().CreateToken(
+            new SecurityTokenDescriptor
+            {
+                Issuer = Issuer,
+                Audience = NativeClientId,
+                Claims = new Dictionary<string, object>
+                {
+                    ["sub"] = ExternalSubject,
+                    ["nonce"] = nonce,
+                    ["email"] = "person@contract.test",
+                    ["email_verified"] = true,
+                },
+                IssuedAt = now,
+                NotBefore = now,
+                Expires = now.AddMinutes(5),
+                SigningCredentials = new SigningCredentials(new RsaSecurityKey(_signing) { KeyId = "contract-key" }, SecurityAlgorithms.RsaSha256),
+            }
+        );
     }
 
     private HttpResponseMessage Token(Dictionary<string, Microsoft.Extensions.Primitives.StringValues> form)
@@ -162,7 +189,11 @@ internal static class ContractOidc
     public const string MicrosoftTenant = "6f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5";
 
     public static OidcProvider Provider(string publicOrigin) =>
-        new("stub", OidcProviderProfile.Google, StubIdentityProvider.ClientId, new Uri(publicOrigin)) { SupportsReauthentication = true };
+        new("stub", OidcProviderProfile.Google, StubIdentityProvider.ClientId, new Uri(publicOrigin))
+        {
+            SupportsReauthentication = true,
+            NativeClients = [new OidcNativeClient("ios", [StubIdentityProvider.NativeClientId])],
+        };
 
     public static OidcProvider MicrosoftProvider(string publicOrigin) =>
         new("stub-ms", OidcProviderProfile.Microsoft, StubIdentityProvider.ClientId, new Uri(publicOrigin), MicrosoftTenant);
@@ -198,6 +229,59 @@ internal static class ContractOidc
         services.AddTasselliIdentityOidcLogin();
     }
 }
+
+// The two routes of a sign-in with a provider's native SDK, as the Kit's ceremonies guide gives them.
+internal static class ContractNativeLogin
+{
+    public static void Map(WebApplication app, OidcProvider provider, StubIdentityProvider idp)
+    {
+        app.MapPost(
+            "/contract/oidc/native/begin",
+            async (HttpContext http, OidcLoginBridge bridge) =>
+            {
+                OidcLoginContext context;
+                try
+                {
+                    context = TasselliOidcLogin.CreateContext(http, "/");
+                }
+                catch (StrongAuthenticationException)
+                {
+                    return Results.StatusCode(StatusCodes.Status403Forbidden);
+                }
+                OidcNativeChallenge challenge = await bridge.BeginNativeAsync(http, provider, clientId: "ios", context, clientBinding: context.ContextId);
+                return Results.Ok(new { challengeId = challenge.Id, challenge.Nonce, challenge.ExpiresAt });
+            }
+        );
+        app.MapPost(
+            "/contract/oidc/native/complete",
+            async (OidcNativeTokenExchange exchange, HttpContext http, OidcLoginBridge bridge) =>
+            {
+                OidcLoginContext context;
+                try
+                {
+                    context = TasselliOidcLogin.CreateContext(http, "/");
+                }
+                catch (StrongAuthenticationException)
+                {
+                    return Results.StatusCode(StatusCodes.Status403Forbidden);
+                }
+                try
+                {
+                    await bridge.CompleteNativeAsync(http, provider, clientId: "ios", exchange, clientBinding: context.ContextId);
+                }
+                catch (InvalidOperationException error) when (error.Message == "Authentication.ExternalRejected")
+                {
+                    return Results.Json(new { code = error.Message }, statusCode: StatusCodes.Status400BadRequest);
+                }
+                return Results.NoContent();
+            }
+        );
+        // Test control: the app shell's sheet, which signs the person in and returns an ID token for the nonce.
+        app.MapPost("/contract/test/idp/native", (IdpNativeSignIn signIn) => Results.Ok(new { idToken = idp.NativeToken(signIn.Nonce) }));
+    }
+}
+
+internal sealed record IdpNativeSignIn(string Nonce);
 
 internal sealed class ContractIntents : IOidcLoginIntentStore
 {

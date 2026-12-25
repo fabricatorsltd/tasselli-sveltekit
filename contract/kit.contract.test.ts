@@ -5,11 +5,11 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, assert, test, vi } from 'vitest';
 import { createBff } from '@tasselli/sveltekit-bff';
-import { ceremonyTable, emailConfirmation, emailConfirmationOperation, field, oidcBegin, oidcResume, passkeyIdentifierLogin, providerReauthentication, tasselliCeremonies } from '@tasselli/sveltekit-bff/ceremonies';
+import { ceremonyTable, emailConfirmation, emailConfirmationOperation, field, oidcBegin, oidcNative, oidcResume, passkeyIdentifierLogin, providerReauthentication, tasselliCeremonies } from '@tasselli/sveltekit-bff/ceremonies';
 import { defineBffConfig } from '@tasselli/sveltekit-bff/config';
 import { tasselliLinkToken } from '@tasselli/sveltekit-bff/links';
 import { defineProductContext, type IdentityEventInfo, type KitContext } from '@tasselli/sveltekit-bff/context';
-import { AppError } from '@tasselli/sveltekit-bff/transport';
+import { AppError, createTransport, errorResponse } from '@tasselli/sveltekit-bff/transport';
 import { defineProvider } from '@tasselli/sveltekit-bff/providers';
 import { createHoneypotHandle } from '@tasselli/sveltekit-bff/honeypot';
 import { openUpstreamSocket } from '@tasselli/sveltekit-bff/node-server';
@@ -106,6 +106,8 @@ function browser(options: { contextSameSite?: 'lax' | 'none'; origin?: string; r
       { method: 'GET', path: /^\/contract\/orders$/ },
       { method: 'POST', path: /^\/contract\/orders\/(?:approve|cancel)$/ },
       { method: 'GET', path: /^\/contract\/external\/runtime-[a-z]+\/test$/ },
+      { method: 'POST', path: /^\/contract\/customers\/route$/, errorFields: true },
+      { method: 'POST', path: /^\/contract\/customers\/route-plain$/ },
     ],
     // The product's profile rides in the state's product slot; it must belong to the signed-in subject.
     stateProduct: (value) => (isProfile(value) ? value : undefined),
@@ -128,6 +130,7 @@ function browser(options: { contextSameSite?: 'lax' | 'none'; origin?: string; r
         '/oidc/stub/begin': oidcBegin({ provider: 'stub', path: '/contract/oidc/begin' }),
         '/oidc/stub-ms/begin': oidcBegin({ provider: 'stub-ms', path: '/contract/oidc/microsoft/begin' }),
         '/oidc/stub-apple/begin': oidcBegin({ provider: 'stub-apple', path: '/contract/oidc/apple/begin' }),
+        ...oidcNative({ provider: 'stub', path: '/contract/oidc/native' }),
         '/oidc/stub/link': oidcBegin({ provider: 'stub', path: '/contract/oidc/link/begin', access: 'session', purpose: 'link', returnPath: '/settings/security' }),
         '/oidc/stub/reauth': oidcBegin({ provider: 'stub', path: '/contract/oidc/reauth/begin', access: 'session', purpose: 'reauthenticate', returnPath: '/settings/security' }),
         // Tasselli's own provider reauthentication (0.33 and later), on the same callback as the stub's other flows.
@@ -156,6 +159,9 @@ function browser(options: { contextSameSite?: 'lax' | 'none'; origin?: string; r
         // The host's product stand-ins: one route certified idempotent, one not.
         '/notes/add': { kind: 'write', access: 'session', method: 'POST', path: '/contract/notes', fields: { text: field.text(20) }, answer: ['id'], retry: 'idempotent' },
         '/notes/plain': { kind: 'write', access: 'session', method: 'POST', path: '/contract/notes/plain', fields: { text: field.text(20) }, answer: ['id'] },
+        // One refused form, with and without the fields of its error.
+        '/customers/add': { kind: 'write', access: 'session', method: 'POST', path: '/contract/customers/entry', fields: { name: field.text(100), single: field.flag({ optional: true }) }, errorFields: true },
+        '/customers/plain': { kind: 'write', access: 'session', method: 'POST', path: '/contract/customers/entry-plain', fields: { name: field.text(100), single: field.flag({ optional: true }) } },
         // A product's TOTP enrollment that keeps the host's definitive refusal of the proof it sent.
         '/factors/totp/enrollment/strict': { ...tasselliCeremonies['/factors/totp/enrollment']!, keepInvalidProof: true },
         // The host's product begin for a person named first, completed by Tasselli's own passkey login route.
@@ -2684,6 +2690,154 @@ test.runIf(servesRealtime)('realtime: a subject invalidation closes the person\'
   assert.equal((await fetch(`${backend}/contract/test/realtime/invalidate/${login}`, { method: 'POST' })).status, 204);
   await closesWithinOneSecond(hub, 'subject invalidation');
   assert.deepEqual(await verifiedPrepare(b), { status: 401, code: 'Bff.SessionExpired' });
+});
+
+// A provider's native SDK (oidcNative): the host maps the two routes of the ceremonies guide over Tasselli's bridge.
+async function nativeToken(nonce: string): Promise<string> {
+  const answer = await fetch(`${backend}/contract/test/idp/native`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ nonce }) });
+  assert.equal(answer.status, 200);
+  return ((await answer.json()) as { idToken: string }).idToken;
+}
+
+async function beginNative(b: ReturnType<typeof browser>): Promise<{ nonce: string; challengeId: string }> {
+  const begin = await b.op('/oidc/stub/native/begin');
+  assert.equal(begin.status, 200, JSON.stringify(begin.body));
+  assert.hasAllKeys(begin.body.value, ['nonce', 'expiresAt']);
+  const { challengeId } = JSON.parse(b.answers.findLast(({ path }) => path === '/contract/oidc/native/begin')!.text) as { challengeId: string };
+  assert.match(challengeId, /^[A-Za-z0-9_-]{43}$/);
+  assert.notInclude(JSON.stringify(begin.body), challengeId, 'the page never gets the challenge id');
+  return { nonce: begin.body.value.nonce, challengeId };
+}
+
+const nativeComplete = '/contract/oidc/native/complete';
+// The completion straight to the host in the browser's own context, past the rules of the BFF.
+const pastTheBff = (b: ReturnType<typeof browser>, body: object) => failure(b.within((event, context) => b.bff.session.upstream(event, context, nativeComplete, { method: 'POST', body })));
+
+test('a sign-in with a native sdk runs through the begin, the ID token, the completion and the finish, and a replay is refused', async () => {
+  const b = browser();
+  const { nonce, challengeId } = await beginNative(b);
+  const idToken = await nativeToken(nonce);
+  const complete = await b.op('/oidc/stub/native/complete', { nonce, idToken });
+  const completeId = b.lastRequestId();
+  assert.equal(complete.status, 200, JSON.stringify(complete.body));
+  assert.equal((await b.state()).status, 'anonymous', 'nobody is signed in before the finish');
+
+  const sent = () => b.exchanges.filter((line) => line.includes(nativeComplete));
+  const again = await b.op('/oidc/stub/native/complete', { nonce, idToken }, { requestId: completeId });
+  assert.equal(again.status, 200, 'the same request id is answered from the receipt');
+  const fresh = await b.op('/oidc/stub/native/complete', { nonce, idToken });
+  assert.deepEqual([fresh.status, fresh.body.code], [409, 'Bff.ChallengeExpired']);
+  assert.deepEqual(sent(), [`POST ${nativeComplete} 204`], 'neither replay reached the host');
+  const replayed = await pastTheBff(b, { challengeId, nonce, idToken });
+  assert.deepEqual([replayed.status, replayed.code, replayed.source], [400, 'Authentication.ExternalRejected', 'backend'], 'the host spent the challenge too');
+
+  const finish = await b.op('/login/oidc/complete');
+  assert.equal(finish.status, 200, JSON.stringify(finish.body));
+  assert.equal(finish.body.state.status, 'authenticated');
+  assert.equal(finish.body.state.identity.userId, '0b7e6f2a-3c41-4d5e-9f60-1a2b3c4d5e6f');
+  assert.isUndefined((await b.context()).pending);
+  assert.ok(b.writes.every((name) => name === contextCookie || name === flowCookie), `the browser got only the context and flow cookies: ${b.writes.join(', ')}`);
+});
+
+for (const wrong of ['the ID token', 'the page'] as const) {
+  test(`a native sign-in with another nonce in ${wrong} is refused by the real host with a 4xx, and the challenge is spent`, async () => {
+    const b = browser();
+    const { nonce } = await beginNative(b);
+    const other = randomBytes(32).toString('base64url');
+    const body = wrong === 'the page' ? { nonce: other, idToken: await nativeToken(other) } : { nonce, idToken: await nativeToken(other) };
+    const refused = await b.op('/oidc/stub/native/complete', body);
+    assert.deepEqual([refused.status, refused.body.code, refused.body.source], [400, 'Authentication.ExternalRejected', 'backend']);
+    assert.equal(b.exchanges.at(-1), `POST ${nativeComplete} 400 Authentication.ExternalRejected`);
+    const repeated = await b.op('/oidc/stub/native/complete', body, { requestId: b.lastRequestId() });
+    assert.deepEqual([repeated.status, repeated.body.code], [409, 'Bff.ChallengeExpired']);
+    const right = await b.op('/oidc/stub/native/complete', { nonce, idToken: await nativeToken(nonce) });
+    assert.deepEqual([right.status, right.body.code], [409, 'Bff.ChallengeExpired'], 'begin again');
+    assert.equal(b.exchanges.filter((line) => line.includes(nativeComplete)).length, 1);
+    assert.equal((await b.state()).status, 'anonymous');
+  });
+}
+
+test('a native completion whose answer was lost is not sent again, and a new begin signs in', async () => {
+  const b = browser();
+  const { nonce } = await beginNative(b);
+  const body = { nonce, idToken: await nativeToken(nonce) };
+  b.dropAnswerOf(nativeComplete);
+  const lost = await b.op('/oidc/stub/native/complete', body);
+  assert.isAtLeast(lost.status, 500);
+  const repeated = await b.op('/oidc/stub/native/complete', body, { requestId: b.lastRequestId() });
+  assert.deepEqual([repeated.status, repeated.body.code], [409, 'Bff.OutcomeUnknown']);
+  assert.equal(b.exchanges.filter((line) => line.includes(nativeComplete)).length, 1);
+  const second = await beginNative(b);
+  const complete = await b.op('/oidc/stub/native/complete', { nonce: second.nonce, idToken: await nativeToken(second.nonce) });
+  assert.equal(complete.status, 200, JSON.stringify(complete.body));
+  assert.equal((await b.op('/login/oidc/complete')).body.state.status, 'authenticated');
+});
+
+test('a native completion belongs to the browser that began it, at the BFF and at the real host', async () => {
+  const b = browser();
+  const { nonce, challengeId } = await beginNative(b);
+  const idToken = await nativeToken(nonce);
+  const thief = browser();
+  await thief.state();
+  const refused = await thief.op('/oidc/stub/native/complete', { nonce, idToken });
+  assert.deepEqual([refused.status, refused.body.code], [409, 'Bff.ChallengeExpired']);
+  await beginNative(thief);
+  const direct = await pastTheBff(thief, { challengeId, nonce, idToken });
+  assert.deepEqual([direct.status, direct.code], [400, 'Authentication.ExternalRejected'], 'the client binding is another one');
+  const own = await b.op('/oidc/stub/native/complete', { nonce, idToken });
+  assert.equal(own.status, 200, JSON.stringify(own.body));
+});
+
+test('a validation error of the real host names its fields where the route asks for them, and never its text', async () => {
+  const b = browser();
+  await b.signIn();
+  const name = `canary-${'x'.repeat(40)}`;
+  const listed = [{ field: 'name', code: 'Customer.NameTooLong', max: 40 }, { field: 'lines[0].postalCode', code: 'Customer.PostalCodeRequired' }];
+  const route = async (path: string, body: object) => {
+    const answer = errorResponse(await failure(b.within((event, context) => b.bff.session.authenticatedUpstream(event, context, path, { method: 'POST', body }))), requestEvent());
+    return { status: answer.status, body: await answer.json() };
+  };
+  for (const single of [false, true]) {
+    const [code, fields] = single ? ['Customer.NameTooLong', listed.slice(0, 1)] : ['Validation.General', listed];
+    for (const named of [await b.op('/customers/add', { name, single }), await route('/contract/customers/route', { name, single })]) {
+      assert.deepEqual([named.status, named.body.code, named.body.fields], [422, code, fields]);
+      assert.notInclude(JSON.stringify(named.body), 'canary');
+    }
+    for (const plain of [await b.op('/customers/plain', { name, single }), await route('/contract/customers/route-plain', { name, single })]) {
+      assert.deepEqual([plain.status, plain.body.code], [422, code]);
+      assert.notProperty(plain.body, 'fields');
+      assert.notInclude(JSON.stringify(plain.body), 'canary');
+    }
+  }
+  assert.include(b.answers.at(-1)!.text, 'canary', 'the host did write the text');
+});
+
+// A private hop over plain HTTP (forwardPublicOrigin): the session routes under two prefixes, with CreateForwardedHeadersOptions as in
+// the transport guide. One trusts the loopback address the test connects from, the other only 10.0.0.5.
+test('the host sees the public scheme and host only from the address it trusts, and refuses a session over plain http', async () => {
+  const seen = async (hop: 'trusted' | 'untrusted', forwardPublicOrigin?: true) => {
+    const transport = createTransport({
+      config: defineBffConfig(() => ({ publicOrigin, backendOrigin: backend, backendBinding: 'BACKEND', ...(forwardPublicOrigin ? { forwardPublicOrigin } : {}), bffSecret, locales: ['en'], baseLocale: 'en', stateDirectory: '/var/lib/contract', stateKey, singleNode: 'true' }), { sealedContext: true }),
+      bindings: () => ({ BACKEND: { fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init) } }),
+      routes: [{ method: 'GET', path: /^\/contract\/hop\/[a-z]+\/(?:address|auth\/session\/browser\/context)$/ }],
+    });
+    // The browser's own headers count for nothing.
+    const event = () => requestEvent({ headers: { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'elsewhere.example' } });
+    const { data } = await transport.upstream(event(), `/contract/hop/${hop}/address`);
+    const session = await transport.upstream(event(), `/contract/hop/${hop}/auth/session/browser/context`).then(({ status }) => status, (error: AppError) => `${error.status} ${error.code}`);
+    return { ...(data as { scheme: string; host: string }), session };
+  };
+  const plain = { scheme: 'http', host: new URL(backend).host, session: '403 Authentication.ClientRejected' };
+  assert.deepEqual(await seen('trusted', true), { scheme: 'https', host: new URL(publicOrigin).host, session: 200 });
+  assert.deepEqual(await seen('trusted'), plain, 'without the setting nothing is sent');
+  assert.deepEqual(await seen('untrusted', true), plain);
+
+  // A caller from an address that is not trusted sets nothing, with the BFF secret or without it.
+  const forged = { 'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': new URL(publicOrigin).host };
+  for (const headers of [forged, { ...forged, 'X-Bff-Secret': bffSecret }]) {
+    const direct = await fetch(`${backend}/contract/hop/untrusted/address`, { headers });
+    assert.deepEqual(await direct.json(), { scheme: plain.scheme, host: plain.host });
+  }
 });
 
 test('decoy hits the BFF forwards reach the host honeypot under the platform address, and a forged address does not', async () => {

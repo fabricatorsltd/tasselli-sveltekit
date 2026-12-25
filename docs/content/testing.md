@@ -158,6 +158,15 @@ write refused by a product participant (409 `Authentication.PasswordWriteRefused
 the refused links. The host stands in for a TLS-terminating proxy, so it listens on plain HTTP on the loopback
 address.
 
+On every version the host also maps the two routes of
+[a sign-in with a native SDK](ceremonies.md#sign-in-with-a-providers-native-sdk), and the synthetic provider signs the ID
+token the app's sheet would return: a sign-in to its end, another nonce in the token or from the page, each replay of the
+guide's table, and another browser. A form that the host refuses with Tasselli's `ValidationError` reaches the
+browser with its [fields](transport.md#validation-fields), and without them where the route does not ask. The session
+routes answer again under two prefixes over plain HTTP, with
+[the forwarded headers](transport.md#tell-the-backend-the-public-address) trusted from the test's address under one and from
+another address under the other: only the first sees the public scheme and host and gives a session.
+
 It needs the .NET 10 SDK and the packages built (`npm run build`). Every package, `Tasselli.*` included, comes from
 nuget.org (`contract/tasselli-host/nuget.config`), so no credential is needed. To restore `Tasselli.*` from another
 source, set `TASSELLI_FEED` to a feed URL or to a local folder of Tasselli `.nupkg` files. A prerelease on GitHub
