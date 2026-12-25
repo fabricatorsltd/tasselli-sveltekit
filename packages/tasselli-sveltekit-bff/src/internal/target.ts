@@ -1,7 +1,7 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import { AppError } from './app-error.ts';
 import type { Send } from './send.ts';
-import type { BffConfig } from './settings.ts';
+import type { BffConfig, BffSettings } from './settings.ts';
 import { visibleTraceId, type TraceLocals } from '../trace.ts';
 
 // Where a backend request goes, shared by the transport and the realtime gate: the path check and the default send
@@ -25,6 +25,10 @@ export function safePath(path: string): boolean {
  * binding, not by the URL; `.invalid` (RFC 6761) never resolves, so the origin cannot reach anything else.
  */
 export const bindingOrigin = 'https://backend.invalid';
+
+/** The public address on a private hop (`forwardPublicOrigin`), from the configuration alone; empty when it is off. */
+export const forwardedHeaders = (settings: Pick<BffSettings, 'publicOrigin' | 'forwardPublicOrigin'>): Record<string, string> =>
+  settings.forwardPublicOrigin ? { 'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': new URL(settings.publicOrigin).host } : {};
 
 export function defaultSend(config: BffConfig, bindings: ((event: RequestEvent) => unknown) | undefined): Send {
   return (event) => {

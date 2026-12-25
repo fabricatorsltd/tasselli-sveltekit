@@ -856,6 +856,36 @@ test('a missing binding, or one without fetch, answers 503 Bff.InvalidConfigurat
   assert.throws(() => createTransport({ config: bindingConfig(), routes, bindings: {} as () => unknown }), TypeError);
 });
 
+test('forwardPublicOrigin sends the configured public address, whatever the browser sends, and nobody else can', async () => {
+  const forwarding = (forwardPublicOrigin?: boolean) =>
+    defineBffConfig(() => ({ publicOrigin: 'https://app.example:8443', backendBinding: 'BACKEND', forwardPublicOrigin, bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en' }));
+  const event = () =>
+    requestEvent({
+      url: 'https://evil.example/api/orders',
+      headers: { host: 'evil.example', 'x-forwarded-proto': 'http', 'x-forwarded-host': 'evil.example', 'x-forwarded-for': '1.2.3.4', forwarded: 'host=evil.example' },
+      locals: { trace: { ...trace } },
+    });
+  const fake = fakeSend(() => tasselliSuccessResponse(null));
+  const on = { config: forwarding(true), routes, send: fake.send };
+  await createTransport(on).upstream(event(), '/orders', { method: 'POST', body: {} });
+  const names = (request: Request) => [...request.headers.keys()].filter((name) => name.includes('forwarded'));
+  assert.deepEqual(names(fake.calls[0]!), ['x-forwarded-host', 'x-forwarded-proto']);
+  assert.deepEqual([fake.calls[0]!.headers.get('x-forwarded-proto'), fake.calls[0]!.headers.get('x-forwarded-host')], ['https', 'app.example:8443']);
+
+  for (const name of ['X-Forwarded-Proto', 'x-forwarded-host']) {
+    const strategy = { headers: { [name]: 'evil.example' } };
+    await createTransport(on).upstream(event(), '/orders', strategy).then(() => assert.fail(name), (error: Error) => assert.match(error.message, /owned by the Kit transport/));
+    const extra = createTransport({ ...on, extraHeaders: () => ({ [name]: 'evil.example' }) });
+    await extra.upstream(event(), '/orders').then(() => assert.fail(name), (error: Error) => assert.match(error.message, /extraHeaders cannot set/));
+    assert.lengthOf(fake.calls, 1, 'nothing was sent');
+  }
+
+  for (const setting of [undefined, false]) await createTransport({ ...on, config: forwarding(setting) }).upstream(event(), '/orders');
+  assert.deepEqual(fake.calls.slice(1).map(names), [[], []], 'off, no such header is sent');
+  await createTransport({ ...on, config: forwarding() }).upstream(event(), '/orders', { headers: { 'X-Forwarded-Host': 'set.by.strategy' } });
+  assert.strictEqual(fake.calls[3]!.headers.get('x-forwarded-host'), 'set.by.strategy', 'off, a strategy keeps the names it had');
+});
+
 test('a custom send port still wins over the configured binding', async () => {
   const fake = fakeSend([tasselliSuccessResponse(null)]);
   const transport = createTransport({ config: bindingConfig(), routes, send: fake.send, bindings: () => ({}) });

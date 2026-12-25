@@ -3,6 +3,8 @@
 import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
 import { createBff } from './index.ts';
+import { createNotifications, notificationRoutes } from './notifications.ts';
+import { createPresence, presenceRoutes } from './presence.ts';
 import { relayWorkersSockets, workersQueuedBytes, type WorkersSocket } from './internal/realtime-relay.ts';
 import { createRealtime, realtimeSignedOutReason } from './realtime.ts';
 import { memoryContextStore, requestEvent, tasselliSessionResponse } from './testing.ts';
@@ -16,14 +18,16 @@ interface Socket {
 }
 const Pair = (globalThis as unknown as { WebSocketPair: new () => Record<'0' | '1', Socket> }).WebSocketPair;
 
-const config = defineBffConfig(
-  () => ({ publicOrigin: 'https://app.example', backendBinding: 'BACKEND', backendOrigin: 'https://api.example', bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en', stateKey: 'q'.repeat(43) }),
-  { sealedContext: true, contextStore: 'shared' },
-);
+const configWith = (forwardPublicOrigin?: boolean) =>
+  defineBffConfig(
+    () => ({ publicOrigin: 'https://app.example', backendBinding: 'BACKEND', backendOrigin: 'https://api.example', forwardPublicOrigin, bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en', stateKey: 'q'.repeat(43) }),
+    { sealedContext: true, contextStore: 'shared' },
+  );
+const config = configWith();
 const prefix = '__Host-tasselli-';
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function setup(answer: 'socket' | 'protocol' | 'redirect' | number | (() => Response) = 'socket') {
+function setup(answer: 'socket' | 'protocol' | 'redirect' | number | (() => Response) = 'socket', used = config) {
   const upstreamRequests: Request[] = [];
   const server: Socket[] = [];
   const binding = {
@@ -42,7 +46,7 @@ function setup(answer: 'socket' | 'protocol' | 'redirect' | number | (() => Resp
       return new Response(null, { status: 101, webSocket: pair[0], headers } as ResponseInit);
     },
   };
-  const bff = createBff({ config, store: memoryContextStore(), bindings: () => ({ BACKEND: binding }) });
+  const bff = createBff({ config: used, store: memoryContextStore(), routes: [...notificationRoutes(), ...presenceRoutes()], bindings: () => ({ BACKEND: binding }) });
   const realtime = createRealtime(bff, { hubs: [{ name: 'notices', path: '/hubs/notices' }], limits: { messageBytes: 64 } });
   return { bff, realtime, upstreamRequests, server };
 }
@@ -207,4 +211,20 @@ test('the Workers relay carries any amount to a reader that keeps up, and ends a
   for (let n = 0; n < count; n++) stopped.hub.send(message);
   for (let turn = 0; turn < 100 && !hub.closed; turn++) await sleep(10);
   assert.deepEqual([stopped.ended, hub.closed], [['limit'], [1013, 'Bff.ReaderTooSlow']]);
+});
+
+test('forwardPublicOrigin reaches the handshakes of the relay and of both streams, from the configuration alone', async () => {
+  const claimed = { 'x-forwarded-proto': 'http', 'x-forwarded-host': 'evil.example', 'x-forwarded-for': '1.2.3.4' };
+  for (const [on, expected] of [[true, ['https', 'app.example', null]], [undefined, [null, null, null]]] as const) {
+    const { bff, realtime, upstreamRequests } = setup(404, configWith(on));
+    const id = await signedInBrowser(bff);
+    const relayed = upgrade(id);
+    for (const [name, value] of Object.entries(claimed)) relayed.request.headers.set(name, value);
+    await realtime.handle({ event: relayed, resolve: () => Promise.resolve(new Response('resolved')) });
+    const stream = (url: string, params = {}) => requestEvent({ url, params, headers: claimed, cookies: { '__Host-app-context': id } }) as never;
+    await (await createNotifications(bff, { scope: () => 'company:42', stream: { enabled: true } }).stream(stream('https://app.example/api/notifications/stream'))).text();
+    await (await createPresence(bff, { stream: { enabled: true } }).stream(stream('https://app.example/api/presence/order/8812/stream', { type: 'order', id: '8812' }))).text();
+    assert.lengthOf(upstreamRequests, 3);
+    for (const { headers } of upstreamRequests) assert.deepEqual([headers.get('x-forwarded-proto'), headers.get('x-forwarded-host'), headers.get('x-forwarded-for')], [...expected]);
+  }
 });

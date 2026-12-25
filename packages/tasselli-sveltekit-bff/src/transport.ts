@@ -8,7 +8,7 @@ import { entityTag, headersFrom, idempotencyKeyPattern, strongEntityTag } from '
 import { bodyError } from './internal/json-body.ts';
 import type { BffConfig, BffSettings } from './internal/settings.ts';
 import { observedOperation, onAmbiguousElevation, retryUndispatchedElevation, type ElevationRecovery, type ElevationRetry, type NotDispatched, type ObservedOperation, type Send, type Upstream, type UpstreamOperation } from './internal/send.ts';
-import { defaultSend, safePath } from './internal/target.ts';
+import { defaultSend, forwardedHeaders, safePath } from './internal/target.ts';
 import { childTraceparent, isTraceId, traceFromRequest, visibleTraceId, type Trace, type TraceLocals } from './trace.ts';
 
 export { AppError, type ActionChallengeView, type AppErrorDetails, type ErrorSource } from './internal/app-error.ts';
@@ -534,9 +534,11 @@ export function createTransport(options: TransportOptions): Transport {
       if (typeof request.ifMatch !== 'string' || !strongEntityTag.test(request.ifMatch)) throw new AppError('Bff.InvalidInput', 400);
       headers.set('If-Match', request.ifMatch);
     }
+    const forwarded = new Headers(forwardedHeaders(settings));
+    for (const [name, value] of forwarded) headers.set(name, value);
     const strategyHeaders = headersFrom(request.headers);
     for (const [name, value] of strategyHeaders) {
-      if (kitOwned.has(name) || hopByHop.has(name)) throw new TypeError(`Strategy header "${name}" is owned by the Kit transport.`);
+      if (kitOwned.has(name) || forwarded.has(name) || hopByHop.has(name)) throw new TypeError(`Strategy header "${name}" is owned by the Kit transport.`);
       headers.set(name, value);
     }
     const strategy = new Set(strategyHeaders.keys());

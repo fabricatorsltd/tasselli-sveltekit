@@ -187,3 +187,11 @@ test('createUnsubscribeWorker checks its options', () => {
   assert.throws(() => createUnsubscribeWorker({ config, headers: { bffSecret: 'bad name' } }), TypeError);
   assert.doesNotThrow(() => createUnsubscribeWorker({ config, prefix: '/u/', upstream: '/notifications/unsubscribe/' }));
 });
+
+test('with forwardPublicOrigin the forwarder names the configured public address, never what the client sent', async () => {
+  const { env, seen: requests } = backend();
+  const forwarding = defineBffConfig(() => ({ publicOrigin: 'https://app.example', backendBinding: 'BACKEND', forwardPublicOrigin: true, bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en' }));
+  const init = form(undefined, { 'x-forwarded-host': 'evil.example', 'x-forwarded-proto': 'http' });
+  for (const used of [forwarding, config]) await createUnsubscribeWorker({ config: used }).fetch(new Request(`https://app.example/notifications/unsubscribe/${token}`, init), env);
+  assert.deepEqual(requests.map(({ headers }) => [headers['x-forwarded-proto'], headers['x-forwarded-host'], headers['x-forwarded-for']]), [['https', 'app.example', undefined], [undefined, undefined, undefined]]);
+});

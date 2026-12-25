@@ -1,7 +1,7 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import { callLimit } from './internal/call-limit.ts';
 import { BffConfigurationError, type BffConfig } from './internal/settings.ts';
-import { defaultSend } from './internal/target.ts';
+import { defaultSend, forwardedHeaders } from './internal/target.ts';
 import {
   answerUnsubscribe,
   checkUnsubscribePrefix,
@@ -101,6 +101,7 @@ export function createUnsubscribeWorker(options: UnsubscribeWorkerOptions): Unsu
           backendOrigins: [new URL(target.origin).origin, ...(settings.backend.origin === undefined ? [] : [new URL(settings.backend.origin).origin])],
           bffSecret: settings.bffSecret,
           headers: names,
+          forwarded: forwardedHeaders(settings),
           send,
         },
       );

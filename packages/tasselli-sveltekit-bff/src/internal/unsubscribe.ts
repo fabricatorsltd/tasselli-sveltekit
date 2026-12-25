@@ -45,6 +45,8 @@ export interface UnsubscribeTarget {
   backendOrigins: readonly string[];
   bffSecret: string;
   headers: { bffSecret: string; clientIp: string };
+  /** The headers of `forwardPublicOrigin`, which needs a binding: the Node forwarder never has them. */
+  forwarded?: Record<string, string>;
   send: UnsubscribeSend;
 }
 
@@ -111,7 +113,7 @@ export async function answerUnsubscribe(request: UnsubscribeRequest, target: Uns
     console.error('[unsubscribe] no client address: the request was not forwarded');
     return quiet();
   }
-  const headers: Record<string, string> = { [target.headers.bffSecret]: target.bffSecret };
+  const headers: Record<string, string> = { [target.headers.bffSecret]: target.bffSecret, ...target.forwarded };
   // Forwarded all the same: a person who unsubscribes must not be kept on the list by a proxy's setting.
   const address = oneAddress(request.clientAddress);
   if (address !== undefined) headers[target.headers.clientIp] = address;

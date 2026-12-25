@@ -14,7 +14,7 @@ import { readText } from './internal/json-body.ts';
 import { createRealtimeLimiter, discard, relayWorkersSockets, workersQueuedBytes, type WorkersSocket } from './internal/realtime-relay.ts';
 import { realtimeSinkKey, realtimeSinkVersion } from './internal/realtime-sink.ts';
 import { BffConfigurationError, type BffSettings } from './internal/settings.ts';
-import { defaultSend, safePath } from './internal/target.ts';
+import { defaultSend, forwardedHeaders, safePath } from './internal/target.ts';
 import { childTraceparent, traceFromRequest, visibleTraceId, type TraceLocals, type TraceTrust } from './trace.ts';
 import { forwardedUserAgent } from './transport.ts';
 
@@ -346,6 +346,7 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
       const upstream: Record<string, string> = { Upgrade: 'websocket', Origin: settings.publicOrigin, Cookie: cookie };
       if (address !== undefined) upstream[names.clientIp] = address;
       upstream[names.bffSecret] = settings.bffSecret;
+      Object.assign(upstream, forwardedHeaders(settings));
       upstream[names.traceparent] = childTraceparent(trace);
       if (settings.traceSecret) upstream[names.traceSecret] = settings.traceSecret;
       const agent = forwardedUserAgent(headers);

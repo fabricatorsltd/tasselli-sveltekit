@@ -85,6 +85,39 @@ so the attested retry of an undispatched elevation is not available there; a pro
 cookies cross the private network between the tunnel and the service in clear; prefer `https:` there. A `Location` naming either origin is removed
 before it reaches the browser.
 
+### Tell the backend the public address
+
+A backend reached over `http:` sees a plain HTTP request, and Tasselli refuses a session there. With
+`FORWARD_PUBLIC_ORIGIN=true` every request the Kit builds for the backend (the transport, the realtime relay, the
+notification and presence streams, the unsubscribe Worker) carries `X-Forwarded-Proto: https` and `X-Forwarded-Host` with
+the host of `PUBLIC_ORIGIN`, and its port when it has one.
+
+The values come from the configuration. Nothing the browser sends is read, `extraHeaders` cannot set either name, and with
+the setting on a session strategy that sets one is refused. Without `BACKEND_BINDING` the configuration refuses the
+setting: on the network the backend has an HTTPS address of its own.
+
+ASP.NET Core believes these headers only from an address it was told to trust:
+
+```csharp
+app.UseForwardedHeaders(ClientIpExtensions.CreateForwardedHeadersOptions(options =>
+{
+    options.KnownProxies.Clear();     // both lists start with loopback
+    options.KnownIPNetworks.Clear();
+    options.KnownProxies.Add(IPAddress.Parse("10.0.0.5")); // where the tunnel connects from
+    options.AllowedHosts.Add("app.example");
+}));
+```
+
+- Put it first in the pipeline, before anything reads the scheme or the host.
+- `CreateForwardedHeadersOptions` leaves out `X-Forwarded-For`: the client address keeps coming with the BFF secret. Leave
+  `ASPNETCORE_FORWARDEDHEADERS_ENABLED` off, because it trusts every sender.
+- **The BFF secret does not protect these two headers**, since they are read before it. Whoever can connect from the
+  trusted address can claim HTTPS, so that address must belong to the tunnel alone and the port must be closed to everyone
+  else.
+
+A backend that does not trust the hop sees HTTP and refuses the session. The hop stays readable on the private network, so
+`https:` is still better.
+
 ## Attest a local dispatch refusal
 
 A server send target may add a trusted `dispatch(url, init, notDispatched)` function alongside `origin` and `fetch`.

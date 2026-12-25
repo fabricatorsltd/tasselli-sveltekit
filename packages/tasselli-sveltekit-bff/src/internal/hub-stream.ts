@@ -12,7 +12,7 @@ import { hubClient, workersHubSocket, type HubConnector, type HubOutcome, type H
 import { identityListeners } from './identity-listeners.ts';
 import { createRealtimeLimiter } from './realtime-relay.ts';
 import { BffConfigurationError } from './settings.ts';
-import { defaultSend, safePath } from './target.ts';
+import { defaultSend, forwardedHeaders, safePath } from './target.ts';
 import { childTraceparent, visibleTraceId, type TraceLocals } from '../trace.ts';
 import { forwardedUserAgent } from '../transport.ts';
 
@@ -483,6 +483,7 @@ export function hubStream<Product, State>(bff: Bff<Product, State>, options: Hub
       const headers: Record<string, string> = { Upgrade: 'websocket', Origin: settings.publicOrigin, Cookie: admitted.cookie };
       if (address !== undefined) headers[names.clientIp] = address;
       headers[names.bffSecret] = settings.bffSecret;
+      Object.assign(headers, forwardedHeaders(settings));
       if (locals.trace) headers[names.traceparent] = childTraceparent(locals.trace);
       if (settings.traceSecret) headers[names.traceSecret] = settings.traceSecret;
       const agent = forwardedUserAgent(request.headers);

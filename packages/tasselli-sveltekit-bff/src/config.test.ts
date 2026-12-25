@@ -227,3 +227,15 @@ test('an empty list is treated as absent', () => {
   assert.strictEqual(settings.presentation.timeZones, undefined);
   assert.deepEqual([...settings.providers], []);
 });
+
+test('forwardPublicOrigin is on for true alone, and only with a backend binding', () => {
+  const config = fromBindings();
+  const bound = { ...valid, APP_BACKEND_BINDING: 'BACKEND' };
+  for (const on of [true, 'true']) assert.strictEqual(config(onPlatform({ ...bound, APP_FORWARD_PUBLIC_ORIGIN: on })).forwardPublicOrigin, true);
+  for (const off of [undefined, '', false, 'false']) {
+    assert.notProperty(config(onPlatform({ ...bound, APP_FORWARD_PUBLIC_ORIGIN: off })), 'forwardPublicOrigin');
+    assert.deepEqual(issues(config, { ...valid, APP_FORWARD_PUBLIC_ORIGIN: off }), []);
+  }
+  for (const wrong of ['1', 'yes', 'TRUE', 1, null]) assert.deepEqual(issues(config, { ...bound, APP_FORWARD_PUBLIC_ORIGIN: wrong }), ['APP_FORWARD_PUBLIC_ORIGIN must be true or false']);
+  assert.deepEqual(issues(config, { ...valid, APP_FORWARD_PUBLIC_ORIGIN: 'true' }), ['APP_FORWARD_PUBLIC_ORIGIN needs APP_BACKEND_BINDING'], 'on the network the backend has an address of its own');
+});

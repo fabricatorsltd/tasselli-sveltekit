@@ -104,6 +104,10 @@ code.
   contexts in memory for `vite dev` in the Workers runtime. A production build does not contain it, and it works only with
   a public origin on this machine (RFC 0029). See
   [a development server without Durable Objects](docs/content/runtimes.md#a-development-server-without-durable-objects).
+- `forwardPublicOrigin` (`APP_FORWARD_PUBLIC_ORIGIN=true`), with a backend binding: every request to the backend carries
+  `X-Forwarded-Proto: https` and `X-Forwarded-Host` with the host of the configured public origin, for a backend reached over
+  private HTTP. Off by default (RFC 0029). See
+  [tell the backend the public address](docs/content/transport.md#tell-the-backend-the-public-address).
 
 ### @tasselli/sveltekit-presentation
 

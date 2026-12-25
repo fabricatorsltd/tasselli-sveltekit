@@ -26,6 +26,11 @@ export type BffBackendTarget = { kind: 'origin'; origin: string } | { kind: 'bin
 export interface BffSettings {
   publicOrigin: string;
   backend: Readonly<BffBackendTarget>;
+  /**
+   * Set when every request to the backend names the public address, in `X-Forwarded-Proto` and `X-Forwarded-Host`: for a
+   * backend behind a binding that speaks HTTP to it.
+   */
+  forwardPublicOrigin?: true;
   bffSecret: string;
   traceSecret: string | undefined;
   providers: readonly string[];
@@ -42,6 +47,7 @@ export interface BffSettingsInput {
   publicOrigin?: unknown;
   backendOrigin?: unknown;
   backendBinding?: unknown;
+  forwardPublicOrigin?: unknown;
   bffSecret?: unknown;
   traceSecret?: unknown;
   locales?: unknown;
@@ -149,6 +155,11 @@ function validate(input: BffSettingsInput, options: BffConfigOptions): BffSettin
   if (httpsOrigin(publicOrigin) && publicOrigin === backendOrigin) {
     issues.push(`${name('publicOrigin')} and ${name('backendOrigin')} must differ`);
   }
+  const forward = value('forwardPublicOrigin');
+  const forwards = forward === true || forward === 'true';
+  if (!forwards && forward !== undefined && forward !== false && forward !== 'false') issues.push(`${name('forwardPublicOrigin')} must be true or false`);
+  // Reached on the network, the backend has an HTTPS address of its own.
+  else if (forwards && backendBinding === undefined) issues.push(`${name('forwardPublicOrigin')} needs ${name('backendBinding')}`);
 
   const bffSecret = value('bffSecret');
   const traceSecret = value('traceSecret');
@@ -222,6 +233,7 @@ function validate(input: BffSettingsInput, options: BffConfigOptions): BffSettin
   return {
     publicOrigin: publicOrigin as string,
     backend: Object.freeze(backend),
+    ...(forwards ? { forwardPublicOrigin: true as const } : {}),
     bffSecret: bffSecret as string,
     traceSecret: traceSecret as string | undefined,
     providers: Object.freeze(providers ?? []),
@@ -268,6 +280,7 @@ const environmentNames: Readonly<Record<BffSettingsField, string>> = Object.free
   publicOrigin: 'PUBLIC_ORIGIN',
   backendOrigin: 'BACKEND_ORIGIN',
   backendBinding: 'BACKEND_BINDING',
+  forwardPublicOrigin: 'FORWARD_PUBLIC_ORIGIN',
   bffSecret: 'BFF_SECRET',
   traceSecret: 'TRACE_SECRET',
   locales: 'SUPPORTED_LOCALES',
