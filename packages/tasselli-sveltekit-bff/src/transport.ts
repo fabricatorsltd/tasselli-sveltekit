@@ -11,6 +11,9 @@ import { bodyError } from './internal/json-body.ts';
 import type { BffConfig, BffSettings } from './internal/settings.ts';
 import { observedOperation, onAmbiguousElevation, retryUndispatchedElevation, type ElevationRecovery, type ElevationRetry, type NotDispatched, type ObservedOperation, type Send, type Upstream, type UpstreamOperation } from './internal/send.ts';
 import { defaultSend, forwardedHeaders, safePath } from './internal/target.ts';
+import { onWorkers } from './internal/upload-body.ts';
+import { uploadBudget } from './internal/upload-budget.ts';
+import { checkUpload, checkUploadRoute, uploadCalls, uploadGates, type UploadBytes } from './internal/upload.ts';
 import { childTraceparent, isTraceId, traceFromRequest, visibleTraceId, type Trace, type TraceLocals } from './trace.ts';
 
 export type { ErrorField } from './internal/field-errors.ts';
@@ -88,6 +91,12 @@ export interface RouteMatcher {
    * `redirect`, `conditional` or `confirmable`. Answer it with `fileResponse` from `/files`.
    */
   download?: boolean;
+  /**
+   * The route takes a file: the media types it accepts, without parameters or wildcards, and the most bytes of one body, 1 to
+   * 10485760 (10 MiB). Read it with `withUpload` or `forwardUpload` from `/files`, which keep it in memory within
+   * `uploadBudgetBytes`. Not on a GET, a `confirmable` or a `bodyless` route.
+   */
+  upload?: { types: readonly string[]; maxBytes: number };
 }
 
 export interface TransportHeaderNames {
@@ -127,8 +136,12 @@ export interface UpstreamOptions {
   query?: string;
   /** A JSON body. */
   body?: unknown;
-  /** A body sent as is, with `contentType`. */
-  rawBody?: string;
+  /**
+   * A body sent as is, with `contentType`. The bytes of a file (`UploadedBody.rawBody` of `/files`) go only to a route with
+   * `upload`, which checks their type and size again: elsewhere the call fails with 503 `Bff.InvalidConfiguration` and sends
+   * nothing.
+   */
+  rawBody?: string | UploadBytes;
   contentType?: string;
   /** Sent in the idempotency header when the route is marked idempotent. */
   idempotencyKey?: string;
@@ -298,6 +311,11 @@ export interface TransportOptions {
   /** Milliseconds before an upstream call is abandoned with 503 `Bff.BackendUnavailable`. Defaults to 30000. */
   timeoutMs?: number;
   /**
+   * The memory the files of `upload` routes may take together in this transport, three times the size of each. Defaults to
+   * 64 MiB on Workers and 256 MiB on Node. One person gets half of it, in which three times the largest `maxBytes` must fit.
+   */
+  uploadBudgetBytes?: number;
+  /**
    * Called once per upstream call, synchronously, after its outcome is known, with bounded values only (see
    * `UpstreamObservation`): for metrics, spans or logs the host exports itself. A throw or a rejected promise is
    * ignored and never changes the call. Keep it cheap: it runs before the caller gets the answer. A file is reported when
@@ -424,6 +442,8 @@ export function createTransport(options: TransportOptions): Transport {
   for (const value of [...Object.values(names), idempotencyHeader]) {
     if (!headerName.test(value)) throw new TypeError(`"${value}" is not a valid header name.`);
   }
+  const uploadBudgetBytes = options.uploadBudgetBytes ?? (onWorkers() ? 64 : 256) * 1_048_576;
+  if (!Number.isSafeInteger(uploadBudgetBytes) || uploadBudgetBytes < 1) throw new TypeError('uploadBudgetBytes must be a positive integer.');
   for (const route of options.routes) {
     if (!methods.has(route.method)) throw new TypeError(`Route method "${route.method}" is not supported.`);
     if (!route.path.source.startsWith('^') || !route.path.source.endsWith('$') || route.path.global || route.path.sticky) {
@@ -446,8 +466,17 @@ export function createTransport(options: TransportOptions): Transport {
     if (route.download && (route.redirect || route.conditional || route.confirmable)) {
       throw new TypeError(`Route ${route.method} ${route.path} cannot be download together with redirect, conditional or confirmable: their answers have no file.`);
     }
+    checkUploadRoute(route, uploadBudgetBytes);
   }
   const matchers = options.routes.map((route) => ({ route, path: wholeMatch(route.path), query: route.query && wholeMatch(route.query) }));
+  function routeOf(method: HttpMethod, path: string, query: string): RouteMatcher {
+    if (!methods.has(method) || !safePath(path) || (query !== '' && (!query.startsWith('?') || /[#\s]/.test(query)))) {
+      throw new AppError('Bff.RouteRejected', 404);
+    }
+    const route = matchers.find((candidate) => candidate.route.method === method && candidate.path.test(path) && (query === '' || candidate.query?.test(query) === true))?.route;
+    if (!route) throw new AppError('Bff.RouteRejected', 404);
+    return route;
+  }
   const passed = new Set((options.responseHeaders ?? defaultResponseHeaders).map((name) => name.toLowerCase()));
   // Backend session cookies stay in the BFF; a product cannot pass them to the browser.
   if (passed.has('set-cookie')) throw new TypeError('responseHeaders cannot pass set-cookie to the browser.');
@@ -526,11 +555,7 @@ export function createTransport(options: TransportOptions): Transport {
   async function call<T>(event: RequestEvent, path: string, request: CallOptions, probe: Probe | undefined): Promise<UpstreamResult<T>> {
     const method = request.method ?? 'GET';
     const query = request.query ?? '';
-    if (!methods.has(method) || !safePath(path) || (query !== '' && (!query.startsWith('?') || /[#\s]/.test(query)))) {
-      throw new AppError('Bff.RouteRejected', 404);
-    }
-    const route = matchers.find((candidate) => candidate.route.method === method && candidate.path.test(path) && (query === '' || candidate.query?.test(query) === true))?.route;
-    if (!route) throw new AppError('Bff.RouteRejected', 404);
+    const route = routeOf(method, path, query);
     if (probe) probe.route = route;
 
     const settings = options.config(event);
@@ -600,10 +625,20 @@ export function createTransport(options: TransportOptions): Transport {
       else headers.set('User-Agent', agent);
     }
 
+    // Before the file is taken: an upload that lapsed meanwhile has none any more.
+    const limitMs = route.timeoutMs ?? timeoutMs;
+    uploadCalls.get(event.request)?.(limitMs);
+    let raw: string | Blob | undefined;
+    if (request.rawBody && typeof request.rawBody !== 'string') {
+      if (!route.upload || typeof request.rawBody.blob !== 'function') throw new AppError('Bff.InvalidConfiguration', 503);
+      raw = request.rawBody.blob();
+      checkUpload(route.upload, headers.get('Content-Type'), raw.size);
+    } else raw = request.rawBody as string | undefined;
+
     let target: Upstream;
     let response: Response;
     let dispatched = false;
-    const limit = callLimit(route.timeoutMs ?? timeoutMs, route.abortWithRequest || route.download ? event.request.signal : undefined);
+    const limit = callLimit(limitMs, route.abortWithRequest || route.download ? event.request.signal : undefined);
     if (probe) probe.limit = limit;
     // Raced with the abort too, so a send port that ignores the signal cannot hold the request or its body.
     const { signal, aborted } = limit;
@@ -611,7 +646,7 @@ export function createTransport(options: TransportOptions): Transport {
       target = send(event);
       const url = new URL(path + query, target.origin);
       if (url.origin !== new URL(target.origin).origin || url.pathname !== path) throw new AppError('Bff.RouteRejected', 404);
-      const body = request.rawBody ?? (request.body === undefined ? undefined : JSON.stringify(request.body));
+      const body = raw ?? (request.body === undefined ? undefined : JSON.stringify(request.body));
       const init: RequestInit = { method, headers, body, redirect: 'manual', cache: 'no-store', signal };
       const dispatch = target.dispatch;
       if (dispatch) {
@@ -774,7 +809,9 @@ export function createTransport(options: TransportOptions): Transport {
     }
   }
 
-  return { upstream };
+  const transport: Transport = { upstream };
+  uploadGates.set(transport, { route: (method, path) => routeOf(method, path, ''), budget: uploadBudget(uploadBudgetBytes) });
+  return transport;
 }
 
 /**

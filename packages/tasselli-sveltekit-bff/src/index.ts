@@ -84,6 +84,7 @@ export function createBff<Product = null, State = unknown>(options: BffOptions<P
     extraHeaders: options.extraHeaders,
     presentation: options.presentation,
     timeoutMs: options.timeoutMs,
+    uploadBudgetBytes: options.uploadBudgetBytes,
     observe: options.observe,
   };
   let registry: ProviderRegistry;

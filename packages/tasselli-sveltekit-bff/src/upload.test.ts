@@ -1,0 +1,495 @@
+import type { RequestEvent } from '@sveltejs/kit';
+import { afterEach, assert, test } from 'vitest';
+import { defineBffConfig } from './config.ts';
+import { forwardUpload, type UploadedBody } from './files.ts';
+import { createBff } from './index.ts';
+import { fakeSend, memoryContextStore, requestEvent, tasselliErrorResponse, tasselliSuccessResponse, type FakeResponder } from './testing.ts';
+import { AppError, createTransport, type RouteMatcher, type TransportOptions } from './transport.ts';
+
+const MiB = 1_048_576;
+const key = 'upload-key-0000000001';
+const config = defineBffConfig(
+  () => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en', stateDirectory: '/var/lib/app', stateKey: 'q'.repeat(43), singleNode: 'true' }),
+  { sealedContext: true },
+);
+const form = 'multipart/form-data; boundary=----Form7MA4YWxk';
+const routes: RouteMatcher[] = [
+  { method: 'POST', path: /^\/documents$/, idempotent: true, timeoutMs: 20_000, upload: { types: ['multipart/form-data', 'image/png'], maxBytes: 10 * MiB } },
+  { method: 'PUT', path: /^\/documents\/[0-9]+$/, upload: { types: ['image/png'], maxBytes: 1_000 } },
+  { method: 'POST', path: /^\/webhooks\/acme$/, upload: { types: ['application/json'], maxBytes: 262_144 } },
+  { method: 'POST', path: /^\/notes$/ },
+];
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A clock the test moves, and bodies it feeds
+
+const real = { now: Date.now, set: globalThis.setTimeout, clear: globalThis.clearTimeout };
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+}
+function deferred<T = void>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  return { promise: new Promise<T>((done) => (resolve = done)), resolve };
+}
+const turn = () => new Promise<void>((resolve) => void real.set.call(globalThis, resolve, 0));
+async function until(check: () => unknown) {
+  for (let turns = 0; turns < 2_000 && !check(); turns++) await turn();
+  assert.isOk(check(), check.toString());
+}
+afterEach(() => {
+  Date.now = real.now;
+  globalThis.setTimeout = real.set;
+  globalThis.clearTimeout = real.clear;
+});
+
+function fakeClock() {
+  let now = real.now.call(Date);
+  let next = 1;
+  const timers = new Map<number, { at: number; run: () => void }>();
+  Date.now = () => now;
+  globalThis.setTimeout = ((run: () => void, ms = 0) => {
+    timers.set(next, { at: now + ms, run });
+    return next++;
+  }) as never;
+  globalThis.clearTimeout = ((id: number) => void timers.delete(id)) as never;
+  return {
+    async advance(ms: number) {
+      const end = now + ms;
+      for (;;) {
+        const due = [...timers].filter(([, timer]) => timer.at <= end).sort(([, a], [, b]) => a.at - b.at)[0];
+        if (!due) break;
+        timers.delete(due[0]);
+        now = Math.max(now, due[1].at);
+        due[1].run();
+        for (let turns = 0; turns < 5; turns++) await turn();
+      }
+      now = end;
+    },
+    /** What Workers do with a request that ended: none of its timers runs any more. */
+    dropRequests: () => timers.clear(),
+  };
+}
+
+function fed(type?: 'bytes') {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const state = { cancelled: false };
+  const stream = new ReadableStream<Uint8Array>({ ...(type ? { type } : {}), start: (given: unknown) => void (controller = given as typeof controller), cancel: () => void (state.cancelled = true) } as UnderlyingDefaultSource<Uint8Array>);
+  return { stream, state, send: (...chunks: Uint8Array[]) => chunks.forEach((chunk) => controller.enqueue(chunk)), close: () => controller.close(), fail: (error: unknown) => controller.error(error) };
+}
+
+function randomBytes(size: number): Uint8Array<ArrayBuffer> {
+  const bytes = new Uint8Array(size);
+  for (let from = 0; from < size; from += 65_536) crypto.getRandomValues(bytes.subarray(from, Math.min(size, from + 65_536)));
+  return bytes;
+}
+const same = (left: Uint8Array, right: Uint8Array) => left.length === right.length && left.every((byte, index) => byte === right[index]);
+
+async function rejected(promise: Promise<unknown>): Promise<AppError> {
+  try {
+    await promise;
+  } catch (error) {
+    assert.instanceOf(error, AppError);
+    return error as AppError;
+  }
+  assert.fail('expected a rejection');
+}
+const failure = async (promise: Promise<unknown>) => {
+  const { status, code } = await rejected(promise);
+  return [status, code];
+};
+
+interface FileInit {
+  method?: string;
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+  cookies?: Record<string, string>;
+}
+type Body = ReadableStream<Uint8Array> | Uint8Array<ArrayBuffer>;
+
+/** The event of a request that brings a file. Bytes given whole declare their length, a stream does not. */
+function fileEvent(body: Body | null, { method = 'POST', headers = {}, signal, cookies }: FileInit = {}): ReturnType<typeof requestEvent> {
+  const event = requestEvent({ url: 'https://app.example/api/documents', method, cookies });
+  const all = { 'content-type': form, ...(body instanceof Uint8Array ? { 'content-length': String(body.length) } : {}), ...headers };
+  const stream = body instanceof Uint8Array ? new Response(body).body : body;
+  const request = new Request(event.url, { method, headers: all, body: stream, ...(stream ? { duplex: 'half' } : {}), ...(signal ? { signal } : {}) } as RequestInit);
+  return Object.assign(event, { request });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Without a session
+
+function setup(respond: FakeResponder = () => tasselliSuccessResponse({}), extra: Partial<TransportOptions> = {}) {
+  const fake = fakeSend(respond);
+  const transport = createTransport({ config, send: fake.send, routes, ...extra });
+  const forward = (event: RequestEvent, path = '/documents') => forwardUpload(transport, event, path, (file) => transport.upstream(event, path, { method: 'POST', ...file }));
+  return { transport, calls: fake.calls, forward };
+}
+
+test('an upload route that cannot work is refused at creation', () => {
+  const create = (upload: unknown, route: Partial<RouteMatcher> = {}, extra: Partial<TransportOptions> = {}) => () =>
+    createTransport({ config, routes: [{ method: 'POST', path: /^\/x$/, ...route, upload: upload as never }], ...extra });
+  const good = { types: ['image/png'], maxBytes: 10 * MiB };
+  create(good)();
+  for (const types of [undefined, [], 'image/png', ['image/*'], ['*/*'], ['image'], ['image/png; q=1'], ['image/png, text/html'], [1]]) assert.throws(create({ ...good, types }), TypeError, /media types/, JSON.stringify(types));
+  for (const maxBytes of [undefined, 0, 1.5, '10', Infinity, 10 * MiB + 1]) assert.throws(create({ ...good, maxBytes }), TypeError, /maxBytes/, String(maxBytes));
+  for (const upload of [null, true, 'image/png']) assert.throws(create(upload), TypeError);
+  assert.throws(create(good, { method: 'GET' }), TypeError, /cannot be a GET/);
+  assert.throws(create(good, { confirmable: true }), TypeError, /confirmable/);
+  assert.throws(create(good, { bodyless: true }), TypeError, /bodyless/);
+
+  assert.throws(create({ ...good, maxBytes: 100 }, {}, { uploadBudgetBytes: 599 }), TypeError, /does not fit/);
+  create({ ...good, maxBytes: 100 }, {}, { uploadBudgetBytes: 600 })();
+  for (const uploadBudgetBytes of [0, -1, 1.5, NaN, Infinity, '64']) assert.throws(create(good, {}, { uploadBudgetBytes: uploadBudgetBytes as never }), TypeError, /uploadBudgetBytes/);
+  assert.throws(() => createBff({ config, store: memoryContextStore(), routes, uploadBudgetBytes: 1_000 }), TypeError, /does not fit/, 'createBff passes it on');
+  createTransport({ config, routes: [{ method: 'POST', path: /^\/x$/ }], uploadBudgetBytes: 1 });
+});
+
+test('the bytes arrive unchanged, with the type as it came, however they are cut', async () => {
+  const { calls, forward } = setup();
+  const cut = (bytes: Uint8Array, size: number, type?: 'bytes') => {
+    const body = fed(type);
+    for (let from = 0; from < bytes.length; from += size) body.send(bytes.slice(from, from + size));
+    body.close();
+    return body.stream;
+  };
+  for (const size of [1, 65_535, 65_536, 65_537, 131_072, 700_001]) {
+    const bytes = randomBytes(size);
+    for (const type of [undefined, 'bytes'] as const) {
+      for (const headers of [{}, { 'content-length': String(size) }] as Record<string, string>[]) {
+        await forward(fileEvent(cut(bytes, 40_000, type), { headers }));
+        const call = calls.pop()!;
+        assert.isTrue(same(new Uint8Array(await call.arrayBuffer()), bytes), `${size} ${type} ${JSON.stringify(headers)}`);
+        assert.strictEqual(call.headers.get('content-type'), form);
+      }
+    }
+  }
+  const small = randomBytes(66_000);
+  for (const type of [undefined, 'bytes'] as const) {
+    const body = fed(type);
+    body.send(small.slice(0, 65_000));
+    for (let from = 65_000; from < small.length; from++) body.send(small.slice(from, from + 1));
+    body.close();
+    await forward(fileEvent(body.stream));
+    assert.isTrue(same(new Uint8Array(await calls.pop()!.arrayBuffer()), small), `one byte at a time, ${type}`);
+  }
+  await forward(fileEvent(null, { headers: { 'content-length': '0' } }));
+  assert.strictEqual((await calls.pop()!.arrayBuffer()).byteLength, 0);
+});
+
+test('a signed body is never decoded: a byte order mark and bytes that are no text stay', async () => {
+  const { calls, forward } = setup();
+  const signed = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode('{"a":"'), 0xff, 0xfe, 0x22, 0x7d]);
+  await forward(fileEvent(signed, { headers: { 'content-type': 'Application/JSON; charset=utf-8' } }), '/webhooks/acme');
+  assert.deepEqual([...new Uint8Array(await calls[0]!.arrayBuffer())], [...signed]);
+  assert.strictEqual(calls[0]!.headers.get('content-type'), 'Application/JSON; charset=utf-8');
+});
+
+test('a type or an encoding the route does not take is 415, before a byte is read', async () => {
+  const { calls, forward } = setup();
+  for (const headers of [{ 'content-type': 'text/html' }, { 'content-type': '' }, { 'content-type': 'image/png, text/html' }, { 'content-type': 'image/*' }, { 'content-encoding': 'gzip' }, { 'content-encoding': 'identity' }] as Record<string, string>[]) {
+    const event = fileEvent(randomBytes(10), { headers });
+    assert.deepEqual(await failure(forward(event)), [415, 'Bff.UnsupportedMediaType'], JSON.stringify(headers));
+    assert.isFalse(event.request.bodyUsed);
+  }
+  assert.strictEqual(calls.length, 0);
+});
+
+test('a body over the limit is 413, one that is not what it declared is 400, and nothing is sent', async () => {
+  const { calls, forward } = setup();
+  const json = { 'content-type': 'application/json' };
+  const declared = fileEvent(randomBytes(262_145), { headers: json });
+  assert.deepEqual(await failure(forward(declared, '/webhooks/acme')), [413, 'Bff.InputTooLarge']);
+  assert.isFalse(declared.request.bodyUsed);
+  for (const type of [undefined, 'bytes'] as const) {
+    const endless = fed(type);
+    endless.send(randomBytes(262_144), randomBytes(1));
+    assert.deepEqual(await failure(forward(fileEvent(endless.stream, { headers: json }), '/webhooks/acme')), [413, 'Bff.InputTooLarge']);
+    assert.isFalse(endless.state.cancelled, 'a cancelled body closes the connection on Node, and the answer is lost');
+
+    const exact = fed(type);
+    exact.send(randomBytes(262_144));
+    exact.close();
+    await forward(fileEvent(exact.stream, { headers: json }), '/webhooks/acme');
+    assert.strictEqual((await calls.pop()!.arrayBuffer()).byteLength, 262_144);
+
+    for (const length of ['9', '11']) {
+      const wrong = fed(type);
+      wrong.send(randomBytes(10));
+      if (length === '11') wrong.close();
+      assert.deepEqual(await failure(forward(fileEvent(wrong.stream, { headers: { ...json, 'content-length': length } }), '/webhooks/acme')), [400, 'Bff.BodyIncomplete'], length);
+    }
+  }
+  assert.strictEqual(calls.length, 0);
+});
+
+test('a body that breaks off, or whose browser leaves, is 400 and nothing is sent', async () => {
+  const { calls, forward } = setup();
+  for (const type of [undefined, 'bytes'] as const) {
+    const broken = fed(type);
+    broken.send(randomBytes(100));
+    const answer = failure(forward(fileEvent(broken.stream)));
+    broken.fail(new Error('socket hang up'));
+    assert.deepEqual(await answer, [400, 'Bff.BodyIncomplete']);
+  }
+  const browser = new AbortController();
+  const answer = failure(forward(fileEvent(fed().stream, { signal: browser.signal })));
+  browser.abort();
+  assert.deepEqual(await answer, [400, 'Bff.BodyIncomplete']);
+  assert.strictEqual(calls.length, 0);
+});
+
+test('reading ends after 30 seconds without a byte, and after 5 minutes in all', async () => {
+  const { calls, forward } = setup();
+  const clock = fakeClock();
+  const silent = fed();
+  let ended: unknown;
+  const first = failure(forward(fileEvent(silent.stream))).then((value) => (ended = value));
+  silent.send(randomBytes(10));
+  await turn();
+  await clock.advance(29_000);
+  silent.send(randomBytes(10));
+  await turn();
+  await clock.advance(29_000);
+  assert.isUndefined(ended, 'each byte starts the time again');
+  await clock.advance(1_000);
+  assert.deepEqual(await first, [400, 'Bff.BodyIncomplete']);
+
+  const slow = fed();
+  ended = undefined;
+  const second = failure(forward(fileEvent(slow.stream))).then((value) => (ended = value));
+  for (let seconds = 0; seconds < 280; seconds += 20) {
+    slow.send(randomBytes(10));
+    await turn();
+    await clock.advance(20_000);
+  }
+  slow.send(randomBytes(10));
+  await turn();
+  await clock.advance(19_000);
+  assert.isUndefined(ended);
+  await clock.advance(1_000);
+  assert.deepEqual(await second, [400, 'Bff.BodyIncomplete']);
+  assert.strictEqual(calls.length, 0);
+});
+
+test('bytes go only to a route with upload, which checks them again before the send', async () => {
+  const { transport, calls } = setup();
+  const send = (path: string, method: 'POST' | 'PUT', change: Partial<UploadedBody> = {}, size = 1_001) => {
+    const event = fileEvent(randomBytes(size), { headers: { 'content-type': 'image/png' } });
+    return forwardUpload(transport, event, '/documents', (file) => transport.upstream(event, path, { method, ...file, ...change }));
+  };
+  assert.deepEqual(await failure(send('/notes', 'POST')), [503, 'Bff.InvalidConfiguration']);
+  assert.deepEqual(await failure(send('/documents/1', 'PUT')), [413, 'Bff.InputTooLarge']);
+  assert.deepEqual(await failure(send('/documents/1', 'PUT', { contentType: 'text/html' }, 10)), [415, 'Bff.UnsupportedMediaType']);
+  assert.deepEqual(await failure(send('/documents', 'POST', { rawBody: randomBytes(3) as never })), [503, 'Bff.InvalidConfiguration']);
+  assert.strictEqual(calls.length, 0);
+  await send('/documents/1', 'PUT', {}, 1_000);
+  await transport.upstream(requestEvent(), '/notes', { method: 'POST', rawBody: 'a=1', contentType: 'text/plain' });
+  assert.deepEqual(await Promise.all(calls.map(async (call) => [call.headers.get('content-type'), (await call.arrayBuffer()).byteLength])), [['image/png', 1_000], ['text/plain', 3]]);
+});
+
+test('forwardUpload refuses a route without upload and a transport without a budget, and names another method', async () => {
+  const { transport, calls, forward } = setup();
+  assert.deepEqual(await failure(forward(fileEvent(randomBytes(1)), '/notes')), [503, 'Bff.InvalidConfiguration']);
+  assert.deepEqual(await failure(forward(fileEvent(randomBytes(1)), '/nothing')), [404, 'Bff.RouteRejected']);
+  assert.deepEqual(await failure(forwardUpload({ upstream: transport.upstream }, fileEvent(randomBytes(1)), '/documents', async () => null)), [503, 'Bff.InvalidConfiguration']);
+  const event = fileEvent(randomBytes(5), { headers: { 'content-type': 'image/png', 'idempotency-key': key } });
+  await forwardUpload(transport, event, '/documents/1', (file) => {
+    assert.isUndefined(file.idempotencyKey, 'the route would not send it');
+    return transport.upstream(event, '/documents/1', { method: 'PUT', ...file });
+  }, { method: 'PUT' });
+  assert.deepEqual(calls.map((call) => call.method), ['PUT']);
+});
+
+test('the key of an idempotent route goes on; without a session it may be missing, but not malformed', async () => {
+  const { calls, forward } = setup();
+  await forward(fileEvent(randomBytes(1), { headers: { 'idempotency-key': key } }));
+  await forward(fileEvent(randomBytes(1)));
+  assert.deepEqual(calls.map((call) => call.headers.get('idempotency-key')), [key, null]);
+  assert.deepEqual(await failure(forward(fileEvent(randomBytes(1), { headers: { 'idempotency-key': 'short' } }))), [400, 'Bff.InvalidRequest']);
+});
+
+test('the file is there for the action only', async () => {
+  const { transport, calls } = setup();
+  const event = fileEvent(randomBytes(9));
+  const file = await forwardUpload(transport, event, '/documents', async (given) => {
+    assert.deepEqual([given.rawBody.size, given.rawBody.blob().size], [9, 9]);
+    return given;
+  });
+  assert.throws(() => file.rawBody.blob(), AppError);
+  assert.deepEqual(await failure(transport.upstream(event, '/documents', { method: 'POST', ...file })), [503, 'Bff.BackendUnavailable']);
+  assert.strictEqual(calls.length, 0);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The budget
+
+test('all calls without a session share half of the budget, and get it back after each outcome', async () => {
+  const clock = fakeClock();
+  let answer: () => Response = () => tasselliSuccessResponse({});
+  const { transport, forward } = setup(() => answer(), { uploadBudgetBytes: 62_914_560 });
+  const open = fed();
+  const holding = forward(fileEvent(open.stream));
+  const refused = await rejected(forward(fileEvent(randomBytes(1))));
+  assert.deepEqual([refused.status, refused.code, refused.retryAfterSeconds], [429, 'Bff.RateLimited', 40]);
+  await clock.advance(15_500);
+  assert.strictEqual((await rejected(forward(fileEvent(randomBytes(1))))).retryAfterSeconds, 25);
+  open.send(randomBytes(1));
+  await turn();
+  assert.strictEqual((await rejected(forward(fileEvent(randomBytes(1))))).retryAfterSeconds, 40, 'it ends 40 seconds after the last bytes');
+  open.close();
+  await holding;
+  await forward(fileEvent(randomBytes(1)));
+
+  // The largest file fits only when nothing is left behind.
+  const free = async (label: string) => {
+    let running = false;
+    await forwardUpload(transport, fileEvent(fed0()), '/documents', async () => void (running = true));
+    assert.isTrue(running, label);
+  };
+  const fed0 = () => {
+    const body = fed();
+    body.close();
+    return body.stream;
+  };
+  await free('a success');
+  answer = () => tasselliErrorResponse('Documents.Refused', { status: 422 });
+  assert.deepEqual(await failure(forward(fileEvent(randomBytes(1)))), [422, 'Documents.Refused']);
+  await free('a refusal of the backend');
+  const thrown = await forwardUpload(transport, fileEvent(randomBytes(1)), '/documents', () => Promise.reject(new RangeError('boom'))).catch((error: unknown) => error);
+  assert.instanceOf(thrown, RangeError);
+  await free('an action that throws');
+  const broken = fed();
+  const incomplete = failure(forward(fileEvent(broken.stream)));
+  broken.fail(new Error('gone'));
+  assert.deepEqual(await incomplete, [400, 'Bff.BodyIncomplete']);
+  await free('a body that broke off');
+  const long = fed();
+  long.send(randomBytes(10 * MiB), randomBytes(1));
+  assert.deepEqual(await failure(forward(fileEvent(long.stream))), [413, 'Bff.InputTooLarge']);
+  await free('a body that was too long');
+});
+
+test('an action without a backend call for 10 seconds loses the file, and each call gives it the time of that call', async () => {
+  const clock = fakeClock();
+  const { transport, calls } = setup();
+  const gates = [deferred(), deferred(), deferred()];
+  let file!: UploadedBody;
+  let step = 0;
+  const held = () => {
+    try {
+      return file.rawBody.blob().size;
+    } catch {
+      return 'gone';
+    }
+  };
+  const idle = deferred();
+  const idling = forwardUpload(transport, fileEvent(randomBytes(10)), '/documents', async (given) => {
+    file = given;
+    await idle.promise;
+  });
+  await until(() => file);
+  await clock.advance(9_999);
+  assert.strictEqual(held(), 10);
+  await clock.advance(1);
+  assert.strictEqual(held(), 'gone');
+  idle.resolve();
+  await idling;
+
+  const event = fileEvent(randomBytes(10));
+  const action = forwardUpload(transport, event, '/documents', async (given) => {
+    file = given;
+    step = 1;
+    await gates[0]!.promise;
+    // The event of a call may be a copy; its request is the browser's.
+    await transport.upstream({ ...event } as RequestEvent, '/notes', { method: 'POST', body: {} });
+    step = 2;
+    await gates[1]!.promise;
+    return transport.upstream(event, '/documents', { method: 'POST', ...file });
+  });
+  await until(() => step === 1);
+  await clock.advance(9_999);
+  assert.strictEqual(held(), 10);
+  gates[0]!.resolve();
+  await until(() => step === 2);
+  // 30 seconds of the transport and 10 more.
+  await clock.advance(39_999);
+  assert.strictEqual(held(), 10);
+  await clock.advance(1);
+  assert.strictEqual(held(), 'gone');
+  await forwardUpload(transport, fileEvent(randomBytes(1)), '/documents', async () => null);
+  gates[1]!.resolve();
+  assert.deepEqual(await failure(action), [503, 'Bff.BackendUnavailable']);
+  assert.deepEqual(calls.map((call) => new URL(call.url).pathname), ['/notes']);
+});
+
+test('a file whose part of the budget lapsed is not sent, though no timer ran yet', async () => {
+  const clock = fakeClock();
+  const { transport, calls } = setup();
+  const gate = deferred();
+  let runs = false;
+  const event = fileEvent(randomBytes(10));
+  const action = failure(forwardUpload(transport, event, '/documents', async (file) => {
+    runs = true;
+    await gate.promise;
+    return transport.upstream(event, '/documents', { method: 'POST', ...file });
+  }));
+  await until(() => runs);
+  clock.dropRequests();
+  await clock.advance(10_000);
+  gate.resolve();
+  assert.deepEqual(await action, [503, 'Bff.BackendUnavailable']);
+  assert.strictEqual(calls.length, 0);
+});
+
+test('a backend that never answers ends the send at the time limit of the route, and the next file passes', async () => {
+  const clock = fakeClock();
+  const signals: AbortSignal[] = [];
+  let silent = true;
+  const { forward } = setup(undefined, {
+    send: () => ({
+      origin: 'https://api.example',
+      fetch: async (_input, init) => {
+        signals.push(init!.signal!);
+        return silent ? new Promise<Response>(() => undefined) : tasselliSuccessResponse({});
+      },
+    }),
+  });
+  let ended: unknown;
+  const upload = failure(forward(fileEvent(randomBytes(10)))).then((value) => (ended = value));
+  await until(() => signals.length);
+  await clock.advance(19_999);
+  assert.isUndefined(ended);
+  await clock.advance(1);
+  assert.deepEqual(await upload, [503, 'Bff.BackendUnavailable']);
+  assert.isTrue(signals[0]!.aborted);
+  silent = false;
+  const largest = fed();
+  largest.close();
+  assert.strictEqual((await forward(fileEvent(largest.stream))).status, 200);
+});
+
+test('a short call beside a long one does not shorten its time', async () => {
+  const clock = fakeClock();
+  const answers = new Map<string, Deferred<Response>>();
+  const { transport } = setup((request) => {
+    const answer = deferred<Response>();
+    answers.set(new URL(request.url).pathname, answer);
+    return answer.promise;
+  }, { timeoutMs: 1_000 });
+  let file!: UploadedBody;
+  const event = fileEvent(randomBytes(10));
+  const action = forwardUpload(transport, event, '/documents', async (given) => {
+    file = given;
+    const long = transport.upstream(event, '/documents', { method: 'POST', ...file });
+    await transport.upstream(event, '/notes', { method: 'POST', body: {} });
+    return long;
+  });
+  await until(() => answers.size === 2);
+  answers.get('/notes')!.resolve(tasselliSuccessResponse({}));
+  for (let turns = 0; turns < 5; turns++) await turn();
+  await clock.advance(19_000);
+  assert.strictEqual(file.rawBody.blob().size, 10);
+  answers.get('/documents')!.resolve(tasselliSuccessResponse({}));
+  await action;
+});

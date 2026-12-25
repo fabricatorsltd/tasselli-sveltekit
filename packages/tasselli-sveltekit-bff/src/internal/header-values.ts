@@ -9,6 +9,14 @@ export const entityTag = /^(?:W\/)?"[\x21\x23-\x7e]{1,200}"$/;
 /** The one tag of `If-Match`: a strong one, since that comparison never matches a weak tag (RFC 9110, 13.1.1). */
 export const strongEntityTag = /^"[\x21\x23-\x7e]{1,200}"$/;
 
+// One media type with its parameters, and nothing after them: a browser reads `application/pdf, text/html` as HTML.
+const token = "[!#$%&'*+.^_`|~0-9A-Za-z-]+";
+const quoted = '"(?:[^"\\\\]|\\\\.)*"';
+const mediaType = new RegExp(`^(${token}/${token})[ \\t]*(?:;[ \\t]*(?:${token}=(?:${token}|${quoted})[ \\t]*)?)*$`);
+
+/** The media type a `Content-Type` names, in lowercase and without its parameters; undefined for a list or anything else. */
+export const mediaTypeOf = (value: string | null): string | undefined => mediaType.exec(value ?? '')?.[1]?.toLowerCase();
+
 /** The field of a table entry whose value goes in this header of the upstream call, never in its body. */
 export const headerField = (fields: Readonly<Record<string, { readonly type: string }>>, type: 'ifMatch' | 'idempotencyKey') => Object.keys(fields).find((name) => fields[name]!.type === type);
 

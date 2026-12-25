@@ -1,6 +1,11 @@
+import type { RequestEvent } from '@sveltejs/kit';
 import { AppError } from './internal/app-error.ts';
 import { fixedFileHeaders } from './internal/file-headers.ts';
-import type { UpstreamResult } from './transport.ts';
+import { mediaTypeOf } from './internal/header-values.ts';
+import { admitUpload, holdUpload, uploadGates, type AdmittedUpload, type UploadBytes, type UploadGate } from './internal/upload.ts';
+import type { HttpMethod, Transport, UpstreamResult } from './transport.ts';
+
+export type { UploadBytes } from './internal/upload.ts';
 
 // Files between the browser and the backend. The backend often repeats what the uploader wrote, so neither its type nor
 // its file name reaches the browser as it came.
@@ -15,10 +20,8 @@ const shown = new Map([
 ]);
 const saved = new Map([['application/pdf', 'application/pdf']]);
 
-// One media type with its parameters, and nothing after them: a browser reads `application/pdf, text/html` as HTML.
 const token = "[!#$%&'*+.^_`|~0-9A-Za-z-]+";
 const quoted = '"(?:[^"\\\\]|\\\\.)*"';
-const mediaType = new RegExp(`^(${token}/${token})[ \\t]*(?:;[ \\t]*(?:${token}=(?:${token}|${quoted})[ \\t]*)?)*$`);
 const parameter = new RegExp(`;[ \\t]*(${token})[ \\t]*=[ \\t]*(${quoted}|[^;]*)`, 'g');
 
 function utf8(name: string): string {
@@ -68,10 +71,51 @@ export function fileResponse(result: UpstreamResult, options: { inline?: boolean
   if (result.status === 204) return new Response(null, { status: 204 });
   const { file } = result;
   if (!file) throw new AppError('Bff.InvalidConfiguration', 503);
-  const type = mediaType.exec(file.contentType ?? '')?.[1]?.toLowerCase() ?? '';
+  const type = mediaTypeOf(file.contentType) ?? '';
   const headers = new Headers(fixedFileHeaders);
   headers.set('Content-Type', shown.get(type) ?? saved.get(type) ?? 'application/octet-stream');
   headers.set('Content-Disposition', disposition(options.inline === true && shown.has(type) ? 'inline' : 'attachment', fileName(file.contentDisposition)));
   if (file.contentLength !== null) headers.set('Content-Length', String(file.contentLength));
   return new Response(file.body, { status: result.status, headers });
+}
+
+/** A file from the browser, as the options of the backend call: spread it into `upstream` or `authenticatedUpstream`. */
+export interface UploadedBody {
+  /** The bytes as they came, for this action only. */
+  rawBody: UploadBytes;
+  /** The type as it came, with the boundary of a form. */
+  contentType: string;
+  /** The page's own `Idempotency-Key`, on an `idempotent` route. */
+  idempotencyKey?: string;
+}
+
+export interface UploadOptions {
+  /** The method of the backend call, which finds the route. Defaults to the browser's. */
+  method?: HttpMethod;
+}
+
+function gateOf(transport: Transport): UploadGate {
+  const gate = uploadGates.get(transport);
+  // A transport of another make has no budget to keep the file in.
+  if (!gate) throw new AppError('Bff.InvalidConfiguration', 503);
+  return gate;
+}
+
+const uploadedBody = (rawBody: UploadBytes, { contentType, idempotencyKey }: AdmittedUpload): UploadedBody => ({ rawBody, contentType, ...(idempotencyKey === undefined ? {} : { idempotencyKey }) });
+
+/**
+ * Takes a body that comes without a session, such as a signed webhook, and runs `action` with its bytes unchanged. It checks
+ * neither a session nor CSRF, only the route, the type and the length. All its calls together get half of the budget.
+ */
+export async function forwardUpload<T>(transport: Transport, event: RequestEvent, path: string, action: (file: UploadedBody) => Promise<T>, options: UploadOptions = {}): Promise<T> {
+  const gate = gateOf(transport);
+  const admitted = admitUpload(gate, event.request, options.method ?? (event.request.method as HttpMethod), path, false);
+  const held = holdUpload(gate, event.request, admitted, 'forwarded');
+  try {
+    await held.read();
+    held.sending();
+    return await action(uploadedBody(held.file, admitted));
+  } finally {
+    held.end();
+  }
 }
