@@ -263,6 +263,8 @@ export interface CeremonyEntry {
    * `RouteMatcher.errorUserId`. A canonical lowercase Guid reaches the browser as `userId` of the error.
    */
   readonly errorUserId?: boolean;
+  /** The upstream route's validation errors may name their fields to the browser; see `RouteMatcher.errorFields`. */
+  readonly errorFields?: boolean;
   /**
    * The statuses of an `oidc-resume` answer that must carry a step-up proof (default `reauthenticated`): without a
    * valid one the answer is refused (502 `Bff.InvalidBackendResponse`).
@@ -1277,6 +1279,7 @@ function checkEntry(key: string, value: CeremonyEntry) {
     if (value.fields[value.flowContinuation] !== undefined || value.continuation || value.method !== 'POST') fail('flowContinuation is added by the Kit to a POST body');
   }
   if (value.errorUserId !== undefined && (value.errorUserId !== true || !['write', 'read'].includes(value.kind) || value.refusal)) fail('errorUserId belongs to a write or read without a uniform refusal');
+  if (value.errorFields !== undefined && (value.errorFields !== true || !['write', 'read'].includes(value.kind) || value.refusal)) fail('errorFields belongs to a write or read without a uniform refusal');
   if (value.proofStatuses !== undefined && (value.kind !== 'oidc-resume' || !Array.isArray(value.proofStatuses) || value.proofStatuses.some((name) => typeof name !== 'string' || !statusName.test(name) || name === 'registration-required'))) {
     fail('proofStatuses belongs to an oidc-resume entry and names statuses other than registration-required');
   }
@@ -1418,6 +1421,7 @@ export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable
       ...(value.output ? { output: value.output } : {}),
       ...(value.shape ? { shape: value.shape } : {}),
       ...(value.errorUserId ? { errorUserId: true } : {}),
+      ...(value.errorFields ? { errorFields: true } : {}),
     });
   }
   for (const [key, value] of Object.entries(entries)) checkEntry(key, value);
@@ -1461,6 +1465,7 @@ export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable
       ...(value.kind === 'oidc-begin' ? { redirect: true } : {}),
       ...(value.retry === 'idempotent' || headerField(value.fields, 'idempotencyKey') !== undefined ? { idempotent: true } : {}),
       ...(value.errorUserId ? { errorUserId: true } : {}),
+      ...(value.errorFields ? { errorFields: true } : {}),
       ...(headerField(value.fields, 'ifMatch') !== undefined ? { conditional: true } : {}),
     });
     if (value.prepare) add({ method: 'POST', path: routeOf(value.prepare.path) });

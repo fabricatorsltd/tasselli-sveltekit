@@ -1,3 +1,5 @@
+import type { ErrorField } from './field-errors.ts';
+
 /** Where an error was decided: the BFF itself, or the backend answer it forwards. */
 export type ErrorSource = 'bff' | 'backend';
 
@@ -33,6 +35,8 @@ export interface AppErrorDetails {
   params?: Readonly<Record<string, string | number>>;
   /** The person a bulk operation stopped at: a canonical lowercase Guid, from a route that declares it. */
   userId?: string;
+  /** The fields of a validation error, from a route that declares it. */
+  fields?: readonly ErrorField[];
   /** The held challenge a 403 `Bff.ActionConfirmationRequired` carries. */
   challenge?: Readonly<ActionChallengeView>;
 }
@@ -47,6 +51,7 @@ export class AppError extends Error {
   readonly params: Readonly<Record<string, string | number>> | undefined;
   readonly userId: string | undefined;
   readonly challenge: Readonly<ActionChallengeView> | undefined;
+  readonly fields?: readonly ErrorField[] | undefined;
 
   constructor(code: string, status = 400, details: AppErrorDetails = {}) {
     super(code);
@@ -59,5 +64,6 @@ export class AppError extends Error {
     this.params = details.params;
     this.userId = details.userId;
     this.challenge = details.challenge;
+    this.fields = details.fields;
   }
 }

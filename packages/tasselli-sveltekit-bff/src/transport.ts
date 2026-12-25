@@ -1,6 +1,7 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import { chosenLocale } from '@tasselli/sveltekit-presentation/locale';
 import { AppError } from './internal/app-error.ts';
+import { errorFieldList, type ErrorField } from './internal/field-errors.ts';
 import { callLimit, type CallLimit } from './internal/call-limit.ts';
 import { clientAddressReader } from './internal/client-address.ts';
 import { answerError, canonicalGuid, errorOrigin } from './internal/error-response.ts';
@@ -11,6 +12,7 @@ import { observedOperation, onAmbiguousElevation, retryUndispatchedElevation, ty
 import { defaultSend, forwardedHeaders, safePath } from './internal/target.ts';
 import { childTraceparent, isTraceId, traceFromRequest, visibleTraceId, type Trace, type TraceLocals } from './trace.ts';
 
+export type { ErrorField } from './internal/field-errors.ts';
 export { AppError, type ActionChallengeView, type AppErrorDetails, type ErrorSource } from './internal/app-error.ts';
 export type { Dispatch, NotDispatched, Send, Upstream, UpstreamOperation } from './internal/send.ts';
 
@@ -59,6 +61,12 @@ export interface RouteMatcher {
    * any other value or route drops it.
    */
   errorUserId?: boolean;
+  /**
+   * The route's validation errors may name their fields (`AppError.fields`, and `fields` of the error body): the
+   * `field` of an envelope's `error`, or those of `error.errors[]`, each with its code and `max`, never a description.
+   * The first 20 that fit.
+   */
+  errorFields?: boolean;
   /**
    * Milliseconds before a call to this route is abandoned, in place of the transport's `timeoutMs`: for the one slow
    * route, such as an import. An integer from 1 to 600000 (10 minutes).
@@ -347,6 +355,12 @@ function errorParams(value: unknown): Record<string, string | number> | undefine
     .filter(([name, item]) => /^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(name) && ((typeof item === 'number' && Number.isFinite(item)) || (typeof item === 'string' && item.length <= 100)))
     .slice(0, 8);
   return entries.length ? (Object.fromEntries(entries) as Record<string, string | number>) : undefined;
+}
+
+// A validation error of the envelope names its fields on `error` itself, or one by one in `error.errors`.
+function validationFields(body: { isSuccess?: unknown; error?: { errors?: unknown } }): ErrorField[] | undefined {
+  const error = body.isSuccess === false && body.error && typeof body.error === 'object' ? body.error : undefined;
+  return error && errorFieldList(Array.isArray(error.errors) ? error.errors : [error]);
 }
 
 // Tasselli 0.36 (RFC 0010) names on the envelope's error what an account change needs: the proof's level and the
@@ -644,7 +658,7 @@ export function createTransport(options: TransportOptions): Transport {
       }
       if (response.status >= 400) {
         request.onError?.(data, response.status);
-        const body = (data && typeof data === 'object' ? data : {}) as { code?: unknown; isSuccess?: unknown; error?: { code?: unknown; factorElsewhere?: unknown; level?: unknown; methods?: unknown; availableAt?: unknown }; traceId?: unknown; params?: unknown; userId?: unknown; factorElsewhere?: unknown };
+        const body = (data && typeof data === 'object' ? data : {}) as { code?: unknown; isSuccess?: unknown; error?: { code?: unknown; factorElsewhere?: unknown; level?: unknown; methods?: unknown; availableAt?: unknown; errors?: unknown }; traceId?: unknown; params?: unknown; userId?: unknown; factorElsewhere?: unknown };
         // Bff.* codes are decisions of the BFF itself; a backend cannot answer with one.
         const named = (value: unknown) => (typeof value === 'string' && codePattern.test(value) && !value.startsWith('Bff.') ? value : undefined);
         const code =
@@ -658,13 +672,14 @@ export function createTransport(options: TransportOptions): Transport {
         const wait = limited ? retryAfter(response) : undefined;
         const deadline = limited ? retryDeadline(response) : undefined;
         const userId = route.errorUserId && typeof body.userId === 'string' && canonicalGuid.test(body.userId) ? body.userId : undefined;
+        const fields = route.errorFields ? validationFields(body) : undefined;
         if (response.status >= 500) request[onAmbiguousElevation]?.();
         // Tasselli 0.35 marks an MfaSetupRequired whose one factor is a device key of another client (a native app), on
         // the envelope's error or in the session login's flat body: `params.reason` says so to the browser.
         const elsewhere = code === 'Authentication.MfaSetupRequired' && (body.factorElsewhere === true || (body.isSuccess === false && body.error?.factorElsewhere === true));
         const change = accountChangeParams(code, response.status, body);
         const params = elsewhere ? { ...errorParams(body.params), reason: 'factorElsewhere' } : change ? { ...errorParams(body.params), ...change } : errorParams(body.params);
-        throw new AppError(code, response.status, { source: 'backend', retryAfterSeconds: wait, ...(deadline === undefined ? {} : { retryAt: deadline }), params, ...(userId ? { userId } : {}) });
+        throw new AppError(code, response.status, { source: 'backend', retryAfterSeconds: wait, ...(deadline === undefined ? {} : { retryAt: deadline }), params, ...(userId ? { userId } : {}), ...(fields ? { fields } : {}) });
       }
       const browser = new Headers();
       for (const [name, value] of response.headers) if (passed.has(name)) browser.set(name, value);
@@ -713,7 +728,7 @@ export function createTransport(options: TransportOptions): Transport {
 
 /**
  * The JSON answer for an error: `{ code, source, status, traceId }`, plus `retryAfterSeconds` (capped at 300),
- * `retryAt` (the exact deadline, ms since the epoch), `params`, `userId` and `challenge` (a held action confirmation challenge) when set, with Retry-After.
+ * `retryAt` (the exact deadline, ms since the epoch), `params`, `userId`, `fields` and `challenge` (a held action confirmation challenge) when set, with Retry-After.
  * A body the runtime stopped at its own limit (adapter-node's `BODY_SIZE_LIMIT`) answers 413 `Bff.InputTooLarge`. Unknown
  * errors answer 500 `Bff.Unexpected` without detail, and one line in the log gives the trace id, the error's class and
  * where it was thrown, never its message.

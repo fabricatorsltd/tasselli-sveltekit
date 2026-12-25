@@ -4,6 +4,13 @@
 
 export type ErrorSource = 'bff' | 'backend';
 
+/** One field of a validation error: its name and the code of what is wrong. Show your own text for the code. */
+export interface ErrorField {
+  field: string;
+  code: string;
+  max?: number;
+}
+
 /** A failed call to the BFF, from its JSON error envelope. */
 export class AppRequestError extends Error {
   readonly code: string;
@@ -22,12 +29,14 @@ export class AppRequestError extends Error {
   readonly userId: string | undefined;
   /** The held challenge of a 403 `Bff.ActionConfirmationRequired` (Tasselli 0.34 action confirmation), else undefined. */
   readonly challenge: ActionChallenge | undefined;
+  /** The fields of a validation error, when the BFF route names them. They come from the backend: show them as text. */
+  readonly fields?: readonly ErrorField[] | undefined;
 
   constructor(
     code: string,
     source: ErrorSource,
     status: number,
-    details: { outcomeUnknown?: boolean; retryAfterSeconds?: number; retryAt?: number; traceId?: string; params?: Readonly<Record<string, string | number>>; userId?: string; challenge?: ActionChallenge } = {},
+    details: { outcomeUnknown?: boolean; retryAfterSeconds?: number; retryAt?: number; traceId?: string; params?: Readonly<Record<string, string | number>>; userId?: string; challenge?: ActionChallenge; fields?: readonly ErrorField[] } = {},
   ) {
     super(code);
     this.name = 'AppRequestError';
@@ -41,6 +50,7 @@ export class AppRequestError extends Error {
     this.params = details.params;
     this.userId = details.userId;
     this.challenge = details.challenge;
+    this.fields = details.fields;
   }
 }
 
@@ -150,9 +160,24 @@ function params(value: unknown): Record<string, string | number> | undefined {
   return entries.length ? (Object.fromEntries(entries) as Record<string, string | number>) : undefined;
 }
 
+// The BFF's bounds, checked again: 20 entries, names and codes of plain characters, no other member.
+function errorFields(value: unknown): ErrorField[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const fields: ErrorField[] = [];
+  for (const entry of value) {
+    const { field, code, max } = (entry ?? {}) as { field?: unknown; code?: unknown; max?: unknown };
+    if (typeof field !== 'string' || field.length > 100 || !/^[A-Za-z0-9_]+(?:\[\d+\])*(?:\.[A-Za-z0-9_]+(?:\[\d+\])*)*$/.test(field)) continue;
+    if (typeof code !== 'string' || code.length > 64 || !/^(?!Bff\.)[A-Za-z0-9._]+$/.test(code)) continue;
+    if (max != null && !(Number.isSafeInteger(max) && (max as number) >= 0)) continue;
+    fields.push({ field, code, ...(max == null ? {} : { max: max as number }) });
+    if (fields.length === 20) break;
+  }
+  return fields.length ? fields : undefined;
+}
+
 /** The typed error of a non-2xx answer. Error bodies are optional and never shown verbatim. */
 export async function requestError(response: Response): Promise<AppRequestError> {
-  let body: { code?: unknown; source?: unknown; traceId?: unknown; params?: unknown; retryAfterSeconds?: unknown; retryAt?: unknown; userId?: unknown; challenge?: unknown } = {};
+  let body: { code?: unknown; source?: unknown; traceId?: unknown; params?: unknown; retryAfterSeconds?: unknown; retryAt?: unknown; userId?: unknown; challenge?: unknown; fields?: unknown } = {};
   try {
     const parsed: unknown = await response.json();
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) body = parsed as typeof body;
@@ -165,6 +190,7 @@ export async function requestError(response: Response): Promise<AppRequestError>
   // The BFF's exact deadline: a time within the next 24 hours, else the capped wait.
   const retryAt = typeof body.retryAt === 'number' && Number.isSafeInteger(body.retryAt) && body.retryAt > Date.now() && body.retryAt <= Date.now() + 86_400_000 ? body.retryAt : undefined;
   const challenge = code === 'Bff.ActionConfirmationRequired' ? challengeOf(body.challenge) : undefined;
+  const fields = errorFields(body.fields);
   return new AppRequestError(
     code,
     body.source === 'backend' ? 'backend' : 'bff',
@@ -176,6 +202,7 @@ export async function requestError(response: Response): Promise<AppRequestError>
       traceId: traceCode(body.traceId) ?? traceCode(response.headers.get('x-trace-id')),
       params: params(body.params),
       ...(challenge ? { challenge } : {}),
+      ...(fields ? { fields } : {}),
       ...(typeof body.userId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(body.userId) ? { userId: body.userId } : {}),
     },
   );

@@ -1,5 +1,6 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import { AppError } from './app-error.ts';
+import { errorFieldList } from './field-errors.ts';
 import { bodyError } from './json-body.ts';
 import { visibleTraceId, type TraceLocals } from '../trace.ts';
 
@@ -17,6 +18,8 @@ export function answerError(error: unknown, event: Pick<RequestEvent, 'locals'>)
   if (known.params) body.params = known.params;
   if (known.userId !== undefined && canonicalGuid.test(known.userId)) body.userId = known.userId;
   if (known.challenge !== undefined) body.challenge = known.challenge;
+  const fields = errorFieldList(known.fields);
+  if (fields) body.fields = fields;
   const headers = new Headers({ 'content-type': 'application/json', 'cache-control': 'private, no-store' });
   if (known.retryAfterSeconds !== undefined) headers.set('retry-after', String(known.retryAfterSeconds));
   return new Response(JSON.stringify(body), { status: known.status, headers });

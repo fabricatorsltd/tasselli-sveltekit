@@ -105,7 +105,8 @@ const saved = await client.post<Order>('/api/orders', state.csrf, { item: 1 });
 - `post` uses Web Crypto (`crypto.subtle`, `crypto.randomUUID`), which browsers expose only in secure contexts:
   HTTPS or `localhost`.
 - Failures throw `AppRequestError` with `code`, `source`, `status` (0 when no answer arrived), `retryAfterSeconds`
-  (capped at 300), `traceId`, `params` and `outcomeUnknown`. `outcomeUnknown` is true when the write may have
+  (capped at 300), `traceId`, `params`, `fields` (of a validation error, on a BFF route that
+  [names them](transport.md#validation-fields)) and `outcomeUnknown`. `outcomeUnknown` is true when the write may have
   happened anyway: a network failure (`Bff.NetworkFailure`), a cut-off answer (`Bff.ResponseInterrupted`), a 5xx or
   409 `Bff.OutcomeUnknown`.
 

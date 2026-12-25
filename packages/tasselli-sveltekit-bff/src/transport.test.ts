@@ -999,3 +999,63 @@ test('a remembered factor goes in its own header when it has the secret shape, a
   }
   assert.instanceOf(failure, TypeError);
 });
+
+const checked: RouteMatcher = { method: 'POST', path: /^\/customers$/, errorFields: true };
+const invalid = (error: unknown) => new Response(JSON.stringify({ isSuccess: false, error }), { status: 400, headers: { 'content-type': 'application/json' } });
+const refusedFields = async (error: unknown, route: RouteMatcher = checked) => {
+  const { transport, event } = setup([invalid(error)], { routes: [...routes, route] });
+  const failure = await rejected(transport.upstream(event, '/customers', { method: 'POST', body: {} }));
+  const answer = errorResponse(failure, event);
+  return { failure, body: (await answer.json()) as { code: string; fields?: unknown } };
+};
+const general = (errors: unknown) => ({ code: 'Validation.General', description: 'canary general', errors });
+const entry = (field: unknown, code: unknown = 'NotEmptyValidator', max?: unknown) => ({ code, description: 'canary text', field, ...(max === undefined ? {} : { max }) });
+
+test('a route with errorFields names the fields of both shapes, without any text of the backend', async () => {
+  const one = await refusedFields({ code: 'Customer.NameTooLong', description: 'canary: Jane is too long', field: 'name', max: 80 });
+  assert.deepEqual(one.failure.fields, [{ field: 'name', code: 'Customer.NameTooLong', max: 80 }]);
+  assert.deepEqual(one.body.fields, [{ field: 'name', code: 'Customer.NameTooLong', max: 80 }]);
+  const several = await refusedFields(general([entry('lines[0].postalCode'), entry('matrix[1][2]', 'Customer.Bad_value', null), entry('vat_number', 'PredicateValidator', 0), { code: 'Order.Rule', description: 'canary rule' }]));
+  const expected = [{ field: 'lines[0].postalCode', code: 'NotEmptyValidator' }, { field: 'matrix[1][2]', code: 'Customer.Bad_value' }, { field: 'vat_number', code: 'PredicateValidator', max: 0 }];
+  assert.strictEqual(several.failure.code, 'Validation.General');
+  assert.deepEqual(several.failure.fields, expected);
+  assert.deepEqual(several.body.fields, expected);
+  assert.notInclude(JSON.stringify([one.body, several.body]), 'canary');
+});
+
+test('an entry that does not fit is left out, and a list keeps the first 20 that do', async () => {
+  const longest = 'a'.repeat(100);
+  const code = 'C'.repeat(64);
+  const bad = [
+    entry(`${longest}a`), entry('name', `${code}C`), entry(''), entry('a b'), entry('<img>'), entry('a..b'), entry('a.'), entry('.a'), entry('a[x]'), entry('a[]'), entry('[0]'), entry('citt\u00e0'), entry('a\n'), entry(7),
+    entry('name', 'Bff.InvalidInput'), entry('name', 'has space'), entry('name', 'a-b'), entry('name', ''), entry('name', 7), entry('name', 'Max', -1), entry('name', 'Max', 1.5), entry('name', 'Max', '10'),
+    null, 'name', [], {},
+  ];
+  assert.isUndefined((await refusedFields(general(bad))).failure.fields);
+  const fitting = [entry(longest, code), ...Array.from({ length: 24 }, (_, index) => entry(`f${index}`))];
+  const { failure, body } = await refusedFields(general([...bad, ...fitting]));
+  assert.lengthOf(failure.fields!, 20);
+  assert.deepEqual(failure.fields![0], { field: longest, code });
+  assert.strictEqual(failure.fields![19]!.field, 'f18');
+  assert.deepEqual(body.fields, failure.fields);
+});
+
+test('an answer without fields, with a malformed list or on a route without errorFields is as before', async () => {
+  for (const error of [{ code: 'Validation.General' }, general('name'), general({ 0: entry('name') }), general([]), general(null), undefined, 'name']) {
+    const { failure, body } = await refusedFields(error);
+    assert.isUndefined(failure.fields, JSON.stringify(error));
+    assert.notProperty(body, 'fields');
+  }
+  const plain = await refusedFields(general([entry('name')]), { method: 'POST', path: /^\/customers$/ });
+  assert.isUndefined(plain.failure.fields);
+  assert.notProperty(plain.body, 'fields');
+  // A flat body is no envelope, whatever it names.
+  const flat = setup([new Response(JSON.stringify({ code: 'Customer.Bad', field: 'name', errors: [entry('name')] }), { status: 400, headers: { 'content-type': 'application/json' } })], { routes: [...routes, checked] });
+  assert.isUndefined((await rejected(flat.transport.upstream(flat.event, '/customers', { method: 'POST', body: {} }))).fields);
+});
+
+test('errorResponse bounds the fields of an AppError the application built', async () => {
+  const { event } = setup([]);
+  const built = new AppError('Customer.Bad', 400, { fields: [{ field: 'name', code: 'Required', description: 'canary' } as never, { field: 'a b', code: 'Required' }] });
+  assert.deepEqual(((await errorResponse(built, event).json()) as { fields: unknown }).fields, [{ field: 'name', code: 'Required' }]);
+});

@@ -1,5 +1,5 @@
 import { assert, test } from 'vitest';
-import { ceremonyTable, createCeremonies, emailConfirmation, emailConfirmationCode, emailConfirmationCodeOperations, emailConfirmationForm, emailConfirmationOperation, field, linkPageHeaders, normalizeEmailCode, passkeyIdentifierLogin, providerReauthentication, providerReauthenticationOperation, tasselliCeremonies, oidcBegin, oidcNative, oidcResume, type CeremonyEntry, type CeremonyTable } from './ceremonies.ts';
+import { actionConfirmation, ceremonyTable, createCeremonies, emailConfirmation, emailConfirmationCode, emailConfirmationCodeOperations, emailConfirmationForm, emailConfirmationOperation, field, linkPageHeaders, normalizeEmailCode, passkeyIdentifierLogin, providerReauthentication, providerReauthenticationOperation, tasselliCeremonies, oidcBegin, oidcNative, oidcResume, type CeremonyEntry, type CeremonyTable } from './ceremonies.ts';
 import { defineBffConfig } from './config.ts';
 import { AppError } from './internal/app-error.ts';
 import { sealFlow, unsealFlow } from './internal/crypto.ts';
@@ -5021,4 +5021,29 @@ test('the fields and the answer of a native sign-in are bounded, and take what t
   for (const change of [{ answer: 'value' }, { oneTime: undefined }, { access: 'session' }, { nativeProvider: 'A' }]) {
     assert.throws(() => ceremonyTable({ entries: { '/a': { ...beginEntry!, ...change } as CeremonyEntry } }), TypeError, /nativeProvider/);
   }
+});
+
+test('an entry with errorFields names the refused fields to the browser, and an entry without it does not', async () => {
+  const entry = { kind: 'write', access: 'session', method: 'POST', fields: { name: field.text(40) } } as const;
+  const table = ceremonyTable({ enable: [], entries: { '/customers': { ...entry, path: '/customers', errorFields: true }, '/orders': { ...entry, path: '/orders' } } });
+  const refusal = () => new Response(JSON.stringify({ isSuccess: false, error: { code: 'Validation.General', errors: [{ code: 'NotEmptyValidator', description: 'canary', field: 'name' }] } }), { status: 400, headers: { 'content-type': 'application/json' } });
+  const { op, withContext } = setup({ 'POST /customers': [refusal()], 'POST /orders': [refusal()] }, { table });
+  await withContext((context) => signedIn(context));
+  const named = await op('/customers', { name: 'x' });
+  assert.deepEqual([named.status, named.body.code, named.body.fields], [400, 'Validation.General', [{ field: 'name', code: 'NotEmptyValidator' }]]);
+  assert.notInclude(JSON.stringify(named.body), 'canary');
+  const plain = await op('/orders', { name: 'x' });
+  assert.strictEqual(plain.body.code, 'Validation.General');
+  assert.notProperty(plain.body, 'fields');
+});
+
+test('errorFields belongs to a write or read without a uniform refusal, and a confirm entry hands it to its resume', () => {
+  const entry = { kind: 'write', access: 'session', method: 'POST', path: '/x', fields: {} } as const;
+  const make = (extra: object) => () => ceremonyTable({ enable: [], entries: { '/x': { ...entry, ...extra } } });
+  assert.throws(make({ errorFields: true, refusal: 'Authentication.InvalidProof' }), TypeError);
+  assert.throws(make({ errorFields: false }), TypeError);
+  assert.throws(make({ errorFields: true, kind: 'start' }), TypeError);
+  const confirming = ceremonyTable({ enable: [], entries: { ...actionConfirmation(), '/x': { ...entry, confirm: true, errorFields: true } } });
+  assert.isTrue(confirming.entries['/x/resume']!.errorFields);
+  assert.isTrue(confirming.routes.some((route) => route.errorFields === true && route.path.test('/x')));
 });

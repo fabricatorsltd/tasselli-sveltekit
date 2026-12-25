@@ -35,7 +35,7 @@ export const transport = createTransport({
 | `timeoutMs` | 30000 | After it, 503 `Bff.BackendUnavailable` |
 | `observe(observation)` | none | Called once per call with its route name, method, status, outcome, duration and trace ids; see [observe backend calls](observability.md) |
 
-A route matcher is `{ method, path, name?, query?, idempotent?, confirmable?, bodyless?, redirect?, conditional?, errorUserId?, timeoutMs?, abortWithRequest? }`.
+A route matcher is `{ method, path, name?, query?, idempotent?, confirmable?, bodyless?, redirect?, conditional?, errorUserId?, errorFields?, timeoutMs?, abortWithRequest? }`.
 `name` labels the route in `observe` reports: 1 to 64 characters of `a-z`, `0-9`, `.`, `_` and `-`, starting with a
 letter, or, when `observe` is set, `createTransport` throws. `path` and `query` must be anchored (`^...$`),
 or `createTransport` throws, and each must match the whole path or query: `/^\/orders|\/invoices$/` admits `/orders` and
@@ -259,7 +259,7 @@ origin.
 
 ## Errors
 
-Failures throw `AppError` (`code`, `status`, `source`, `retryAfterSeconds`, `retryAt`, `params`, `userId`):
+Failures throw `AppError` (`code`, `status`, `source`, `retryAfterSeconds`, `retryAt`, `params`, `userId`, `fields`):
 
 | Situation | Code and status |
 | --- | --- |
@@ -278,7 +278,7 @@ matches the backend logs. `Retry-After` (delta seconds) on a 429 or 503, or on a
 the browser shows, and `retryAt`, the exact deadline in milliseconds since the epoch (dropped beyond a day), so a long
 lockout keeps its real end. Any other 401 drops it, and so does an HTTP date or a value that is not a positive whole
 number of seconds; the status stays the backend's. Optional `params` (at most 8 short strings or finite numbers) are kept for
-the message; no other member of an error body passes. One is read for the message: a Tasselli 0.35 403
+the message; no other member of an error body passes, apart from the two a route declares (below). One is read for the message: a Tasselli 0.35 403
 `Authentication.MfaSetupRequired` with `factorElsewhere: true`, on the envelope's `error` or in the flat body of the
 session login, says the one factor is a device key of another client, a native app, and becomes `params.reason:
 'factorElsewhere'`. Two more come from Tasselli 0.36's envelope `error` (RFC 0010): a 401
@@ -295,11 +295,33 @@ passes. `session.call(..., { parse })` takes it too.
 A bulk operation that stops at one person (for example a role assignment for several people) can name that person:
 on a route marked `errorUserId: true` (a ceremony entry takes `errorUserId: true` for its route), a top-level `userId`
 of the error body that is a canonical lowercase "D" Guid becomes `AppError.userId`. Any other spelling, any other
-type and any other route drop it, and no other member of the body (a name, an email address) passes. The presentation
+type and any other route drop it, and it passes no other member of the body (a name, an email address). The presentation
 client exposes it as `AppRequestError.userId`, so the screen names the person from its own data.
 
+<a id="validation-fields"></a>A form can mark the field a backend refused: on a route marked `errorFields: true` (a
+ceremony entry takes `errorFields: true` for its `write` or `read`), the fields of a validation error reach the browser.
+The BFF reads them from the envelope's `error`: `field` and `max` of the error itself, with its `code`, or those of each
+entry of `error.errors[]`. A backend names a field with Tasselli's `FieldValidationError`; an error that names none has
+no `fields`.
+
+```ts
+{ method: 'POST', path: /^\/customers$/, errorFields: true },
+```
+
+```ts
+fields?: readonly { field: string; code: string; max?: number }[]
+```
+
+The list holds the first 20 entries that fit. A field is up to 100 characters: names of letters, digits and `_`, joined
+by dots, with indexes, such as `lines[0].postalCode`. A code is up to 64 characters among letters, digits, `.` and `_`,
+and is never a `Bff.` code. `max` is a whole number, 0 or more. An entry that does not fit is left out. The backend's
+`description` never reaches the browser, since it can repeat what a person typed: the page has its own text for each
+code. `AppError`, the body of `errorResponse` and the presentation client's `AppRequestError` carry `fields`. The names
+come from the backend: compare them with the names of the form (`fields.find(...)` or a `Map`), and never put one into
+markup or a selector. A ceremony entry with a uniform `refusal` cannot set the flag, which would tell its reasons apart.
+
 `errorResponse(error, event)` answers the browser with `{ code, source, status, traceId }`, plus
-`retryAfterSeconds` (and `Retry-After`), `retryAt`, `params` and `userId` when set. Any other error answers 500 `Bff.Unexpected` with no
+`retryAfterSeconds` (and `Retry-After`), `retryAt`, `params`, `userId` and `fields` when set. Any other error answers 500 `Bff.Unexpected` with no
 detail, and logs one line with the trace id the browser got, the class of the error and the file, line and column that threw
 it: `[trace 4bf9...] Unexpected error: TypeError at chunks/orders.js:12:7`. The message is not logged, since it can hold
 what a person typed; a route that needs it catches the error itself.

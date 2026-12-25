@@ -33,6 +33,9 @@ code.
 
 ### @tasselli/sveltekit-bff
 
+- A route or a `write` or `read` ceremony entry marked `errorFields: true` passes the fields of a validation error to the
+  browser, each with its code and `max` and never the text of the backend (RFC 0029). See
+  [errors](docs/content/transport.md#validation-fields).
 - Four ceremonies for the approval, at sign-in and at step-up. A poll the person has not answered yet is passed through as
   202 `{ status, retryAfterSeconds }`, with no state read, context write or receipt. Every poll of a sign-in code carries one
   backend request id, and a refused or expired code never ends the pending login. See
@@ -120,6 +123,7 @@ code.
 
 ### @tasselli/sveltekit-presentation
 
+- `AppRequestError` carries `fields`, the fields of a validation error on a BFF route that names them (RFC 0029).
 - `createClient` reads an action challenge that names `deviceKeyApproval`; it dropped the whole challenge before.
 - `operation` ends the request id of a `confirm` write once its `/resume` says the write is done, so the same write sent
   again on purpose is a new one. Update it with the BFF, whose new receipt of that write would answer it otherwise.

@@ -646,3 +646,13 @@ test('keepalive refuses a path that is not a plain path under the API base', asy
   for (const path of ['//evil.example/x', '/\\evil.example', 'https://evil.example/x', 'x', '', undefined as unknown as string]) assert.isFalse(client.keepalive(path), String(path));
   assert.strictEqual(calls.length, 1, 'nothing was sent');
 });
+
+test('requestError keeps the fields of a validation error within their bounds', async () => {
+  const read = (fields: unknown) => requestError(Response.json({ code: 'Validation.General', fields }, { status: 400 }));
+  const named = await read([{ field: 'lines[0].postalCode', code: 'NotEmptyValidator', description: 'canary' }, { field: 'name', code: 'Customer.TooLong', max: 80 }]);
+  assert.deepEqual(named.fields, [{ field: 'lines[0].postalCode', code: 'NotEmptyValidator' }, { field: 'name', code: 'Customer.TooLong', max: 80 }]);
+  const bad = [{ field: 'a b', code: 'X' }, { field: 'a'.repeat(101), code: 'X' }, { field: 'name', code: 'Bff.X' }, { field: 'name', code: 'c'.repeat(65) }, { field: 'name', code: 'X', max: '1' }, null, 'name'];
+  assert.isUndefined((await read(bad)).fields);
+  assert.lengthOf((await read([...bad, ...Array.from({ length: 25 }, (_, index) => ({ field: `f${index}`, code: 'X' }))])).fields!, 20);
+  for (const fields of [undefined, 'name', {}, []]) assert.isUndefined((await read(fields)).fields);
+});
