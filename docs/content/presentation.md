@@ -133,6 +133,12 @@ await client.operation('/factors/remove', { factorId }, { method: 'DELETE' });
   `<apiBase>/state?tenantId=<id>`, so `identity.access.reason` names the access policy's refusal of that tenant's entry
   (Tasselli 0.34); an id that is not 1 to 128 characters, is blank, holds a control character or a lone surrogate
   rejects with a `TypeError` before anything is sent.
+- `createClient({ state })` takes the state the page was rendered with, as its server `load` returned it. The client then has
+  the token and the person from the start: the first operation reads no state, and when somebody else signed in in another
+  tab meanwhile it ends with `Bff.StaleResponse` and is not sent for them. Without the option the client learns the person
+  from its first state read, which can already be the other one. An `unavailable` state has the token and names no person, so
+  that check starts with the next state. A value without a `csrf` token is ignored. See
+  [start from the state of the page](#start-from-the-state-of-the-page).
 - `operation(path, body, { method })` sends to `<apiBase><path>` with the kept token (reading the state first when
   none is kept) and keeps the token of the answer's state, which changes on every sign-in and sign-out. The request
   id stays the same while the same call (method, path and body) is retried after a network failure, a cut-off answer
@@ -169,5 +175,30 @@ await client.operation('/factors/remove', { factorId }, { method: 'DELETE' });
   `rate-limited` (wait for `retryAt`), `password-write-refused` (409 `Authentication.PasswordWriteRefused`, nothing
   written), `conflict` (any other 409, its code unchanged) or `refused`.
 
-Options: `apiBase`, `headers: { csrf, requestId, actionExpected }`, `requestIdLifetimeMs` and `fetch`. Turning codes into messages is
-product copy: map `error.code` to catalog messages.
+Options: `apiBase`, `headers: { csrf, requestId, actionExpected }`, `requestIdLifetimeMs`, `fetch` and
+`state`. Turning codes into messages is product copy: map `error.code` to catalog messages.
+
+### Start from the state of the page
+
+A root layout whose server `load` returns the state as `data.auth` ([how it reads it](ceremonies-ui.md#authflow)) can hand it to
+the client of the components:
+
+```svelte
+<!-- src/routes/+layout.svelte -->
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import { createClient } from '@tasselli/sveltekit-presentation/client';
+  import UiProvider from '@tasselli/sveltekit-ui/UiProvider.svelte';
+
+  let { data, children } = $props();
+  // Where the client starts; from then on it follows the answers of its own calls.
+  const client = createClient({ state: untrack(() => data.auth) });
+</script>
+
+<UiProvider {client}>
+  {@render children()}
+</UiProvider>
+```
+
+A public page has no state in its data, and the client then starts without one. Never put the state in a page a cache may
+keep: it names the person and carries the token of one browser.

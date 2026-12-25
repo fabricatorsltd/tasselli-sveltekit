@@ -348,6 +348,35 @@ test('a bulk refusal keeps the canonical person it names and nothing else', asyn
   for (const userId of [person.toUpperCase(), 'jane', 7]) assert.isUndefined((await requestError(Response.json({ code: 'Roles.VersionConflict', userId }, { status: 409 }))).userId);
 });
 
+test('a client made with the state of its page needs no state read, and never writes for a person who came later', async () => {
+  const calls: string[] = [];
+  const tokens: (string | null)[] = [];
+  const answers = [Response.json({ state: null }), Response.json({ code: 'Bff.CsrfRejected' }, { status: 403 }), Response.json(person('b', 'new'))];
+  const fetch = (async (url: string, init: RequestInit) => (calls.push(url), tokens.push(new Headers(init.headers).get('X-App-CSRF')), answers.shift()!)) as unknown as typeof globalThis.fetch;
+  const client = createClient({ fetch, state: person('a', 'of-the-page') as unknown as AuthState });
+  assert.strictEqual(client.owner(), 'a');
+  await client.operation('/notes/add', { text: 'a' });
+  // Another tab of the browser signed somebody else in.
+  const failure = await rejected(client.operation('/notes/add', { text: 'b' }));
+  assert.strictEqual(failure.code, 'Bff.StaleResponse');
+  assert.deepEqual(calls, ['/api/notes/add', '/api/notes/add', '/api/state'], 'the refused write is not sent again');
+  assert.deepEqual(tokens.slice(0, 2), ['of-the-page', 'of-the-page']);
+  assert.strictEqual(client.owner(), 'b');
+});
+
+test('a value that is no state with a token is ignored: the client reads the state itself', async () => {
+  for (const state of [undefined, null, {}, { code: 'Bff.ContextUnavailable' }, { status: 'anonymous', csrf: '' }]) {
+    const calls: string[] = [];
+    const answers = [Response.json(person('a')), Response.json({ state: null })];
+    const fetch = (async (url: string) => (calls.push(url), answers.shift()!)) as unknown as typeof globalThis.fetch;
+    const client = createClient({ fetch, state: state as unknown as AuthState });
+    assert.isNull(client.owner());
+    await client.operation('/notes/add');
+    assert.deepEqual(calls, ['/api/state', '/api/notes/add']);
+    assert.strictEqual(client.owner(), 'a');
+  }
+});
+
 test('a call whose CSRF recovery finds another person is never sent under them', async () => {
   const calls: string[] = [];
   const answers = [Response.json(person('a', 'old')), Response.json({ code: 'Bff.CsrfRejected' }, { status: 403 }), Response.json(person('b', 'new'))];

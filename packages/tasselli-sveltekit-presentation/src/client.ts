@@ -341,6 +341,12 @@ export interface ClientOptions {
   requestIdLifetimeMs?: number;
   /** The fetch to use. Defaults to the global fetch, read on every call. */
   fetch?: typeof fetch;
+  /**
+   * The state the page was rendered with, from its server `load`: the client starts with its token and its person, so the
+   * first operation needs no state read, and is refused with `Bff.StaleResponse` when somebody else signed in meanwhile. An
+   * `unavailable` state gives the token and names no person. A value without a token is ignored.
+   */
+  state?: AuthState | null;
 }
 
 /** Options of `state`. */
@@ -403,7 +409,7 @@ export interface Client {
    * gone. It reads no state and awaits nothing, since neither can run during an unload; the answer and any failure are
    * dropped, and a failed send is never repeated, so a write that must happen exactly once does not belong here. `path`
    * is relative to `apiBase` and starts with a single `/`. Returns false, sending nothing, for any other path and when
-   * the client holds no token yet (no state or write has completed).
+   * the client holds no token yet (none came with `state`, and no state or write has completed).
    */
   keepalive(path: string, body?: unknown): boolean;
 }
@@ -537,6 +543,12 @@ export function createClient(options: ClientOptions = {}): Client {
         // A screen that fails to forget never fails the call that saw the change.
       }
     }
+  }
+
+  // A failed read leaves an error body where the page expects the state: the client then reads the state itself.
+  if (typeof options.state?.csrf === 'string' && options.state.csrf) {
+    csrf = options.state.csrf;
+    observe(options.state);
   }
 
   async function operation<V, P>(path: string, body: unknown = {}, request: OperationOptions = {}): Promise<OperationAnswer<V, P>> {

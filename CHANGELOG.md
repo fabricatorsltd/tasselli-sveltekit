@@ -149,6 +149,9 @@ code.
 
 ### @tasselli/sveltekit-presentation
 
+- `createClient({ state })` starts from the state the page was rendered with: no state read before the first operation, which
+  is refused with `Bff.StaleResponse` when another person signed in in another tab meanwhile. See
+  [start from the state of the page](docs/content/presentation.md#start-from-the-state-of-the-page).
 - `AppRequestError` carries `fields`, the fields of a validation error on a BFF route that names them (RFC 0029).
 - `requestError` reads 503 `Bff.UploadsBusy` as a call that was not sent: `outcomeUnknown` is false (RFC 0028).
 - `createClient` reads an action challenge that names `deviceKeyApproval`; it dropped the whole challenge before.
