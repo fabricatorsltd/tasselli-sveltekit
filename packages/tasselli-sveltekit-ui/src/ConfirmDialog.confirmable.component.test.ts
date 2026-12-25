@@ -70,6 +70,34 @@ describe('ConfirmDialog confirmable: the challenge', () => {
     await waitFor(() => expect(document.activeElement).toBe(field));
   });
 
+  it('never puts focus on a destructive Confirm when the challenge arrives', async () => {
+    const client = fakeClient({ [verifyPath]: ok }, capable);
+    const action = answers(challenged({ phrase: null }), challenged({ phrase: null, reason: 'changed' }), 'x');
+    const { user, trigger } = mount({ action, tone: 'danger' }, { client });
+    await user.click(trigger);
+    const target = await within(dialogOf()).findByText('Affects: \u2068Billing API\u2069');
+    await waitFor(() => expect(document.activeElement).toBe(target));
+    await user.keyboard('{Enter}');
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(client.calls).toEqual([]);
+    await user.click(confirmButton());
+    await within(dialogOf()).findByText('This changed while you were confirming. Check it and confirm again.');
+    await waitFor(() => expect(document.activeElement).toBe(within(dialogOf()).getByText('Affects: \u2068Billing API\u2069')));
+    expect(action).toHaveBeenCalledTimes(2);
+  });
+
+  it('puts focus on Cancel when a destructive challenge has no text, and on Confirm when the tone is neutral', async () => {
+    const nameless = { phrase: null, resource: { kind: 'project', displayName: ' ' } };
+    const danger = mount({ action: answers(challenged(nameless)), tone: 'danger' }, { client: fakeClient({}, capable) });
+    await danger.user.click(danger.trigger);
+    await waitFor(() => expect(confirmButton().getAttribute('aria-disabled')).toBe('false'));
+    await waitFor(() => expect(document.activeElement).toBe(within(dialogOf()).getByRole('button', { name: 'Cancel' })));
+    cleanup();
+    const neutral = mount({ action: answers(challenged({ phrase: null })) }, { client: fakeClient({}, capable) });
+    await neutral.user.click(neutral.trigger);
+    await waitFor(() => expect(document.activeElement).toBe(confirmButton()));
+  });
+
   it('names how many more targets there are', async () => {
     const { user, trigger } = mount({ action: answers(challenged({ count: 3 })) }, { client: fakeClient({}, capable) });
     await user.click(trigger);

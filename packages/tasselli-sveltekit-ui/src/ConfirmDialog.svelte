@@ -193,7 +193,11 @@
 
   async function focusChallenge() {
     await tick();
-    const target = body?.querySelector<HTMLElement>('[data-kit-initial]') ?? body?.closest('dialog')?.querySelector<HTMLElement>('[data-kit-confirm]');
+    // A destructive Confirm never takes focus by itself: an Enter pressed as the challenge arrives would run it. The text
+    // of the challenge takes it, so a screen reader reads what is affected, else Cancel.
+    const field = body?.querySelector<HTMLElement>('[data-kit-initial]');
+    const text = tone === 'danger' ? body?.querySelector<HTMLElement>('[data-kit-challenge]') : undefined;
+    const target = field ?? text ?? body?.closest('dialog')?.querySelector<HTMLElement>(tone === 'danger' ? '[data-kit-cancel]' : '[data-kit-confirm]');
     target?.focus();
   }
 
@@ -450,8 +454,8 @@
 <Dialog bind:open title={sentence(title)} description={description === undefined ? undefined : sentence(description)} {describedby} role="alertdialog" dismissible={!pending} closeButton={!pending} initialFocus={initial} {returnFocus} class={dialogClass}>
   <div bind:this={body}>
     {#if mode === 'challenge' && challenge}
-      {#if targetText}<p id="{id}-target" class="kit-confirm__target">{targetText}</p>{/if}
-      {#if notice}<p id="{id}-notice" class="kit-confirm__notice">{notice}</p>{/if}
+      {#if targetText}<p id="{id}-target" class="kit-confirm__target" tabindex="-1" data-kit-challenge aria-describedby={notice ? `${id}-notice` : undefined}>{targetText}</p>{/if}
+      {#if notice}<p id="{id}-notice" class="kit-confirm__notice" tabindex="-1" data-kit-challenge>{notice}</p>{/if}
     {/if}
     {#if typedField}
       <Field label={typedField.label} name="{id}-typed" bind:value={phrase} autocomplete="off" autocapitalize="off" spellcheck={false} data-kit-initial onkeydown={enter} />
@@ -516,6 +520,10 @@
   .kit-confirm__notice {
     margin: 0 0 var(--kit-space-3);
     color: var(--kit-color-text-muted);
+  }
+  .kit-confirm__target:focus,
+  .kit-confirm__notice:focus {
+    outline: none;
   }
   .kit-confirm__error {
     margin: var(--kit-space-3) 0 0;
