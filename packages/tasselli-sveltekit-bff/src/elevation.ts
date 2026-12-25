@@ -2,8 +2,10 @@ import type { RequestEvent } from '@sveltejs/kit';
 import type { KitContext } from './context.ts';
 import { isAccessRefusal } from './internal/access-refusal.ts';
 import { AppError } from './internal/app-error.ts';
+import { elevationWindows, windowOpen } from './internal/elevation-window.ts';
 import { strongEntityTag } from './internal/header-values.ts';
 import { checkElevationReplay, onAmbiguousElevation, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry } from './internal/send.ts';
+import type { UploadBytes } from './internal/upload.ts';
 import { sessionRevokePath, type Session, type SessionRequestOptions } from './session.ts';
 import type { HttpMethod, UpstreamResult } from './transport.ts';
 
@@ -120,6 +122,16 @@ export interface StepUpWriteOptions {
    * Tasselli 0.39) goes only with the verification of that action; every other write leaves it unsent and unspent.
    */
   action?: string;
+  /**
+   * A file in place of the input, with its `contentType`: both come from `UploadedBody` of `/files`. It goes with an open
+   * elevation window or not at all: without one the answer is 409 `Bff.StepUpRequired` with nothing sent, and a held proof is
+   * neither sent nor spent. `withUpload(..., { stepUp: true })` opens the window before the file travels. A backend that
+   * asks for a proof although the window is open answers 503 `Bff.InvalidConfiguration`. Not with `fresh`, `accountChange` or
+   * `action`, which send a proof.
+   */
+  rawBody?: UploadBytes;
+  /** The type of `rawBody`, as it came. */
+  contentType?: string;
 }
 
 export interface Elevation<Product> {
@@ -271,13 +283,25 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
   const elevate = async (event: RequestEvent, context: KitContext<Product>, proof: string) => { await exchange(event, context, proof, undefined); };
 
   async function stepUpWrite<T>(event: RequestEvent, context: KitContext<Product>, path: string, input: unknown, write: StepUpWriteOptions = {}): Promise<UpstreamResult<T>> {
+    if (write.rawBody !== undefined || write.contentType !== undefined) {
+      if (input !== undefined) throw new TypeError('A step-up write takes an input or a rawBody, not both.');
+      if (typeof write.rawBody?.blob !== 'function' || typeof write.contentType !== 'string') throw new TypeError('The rawBody of a step-up write is a file, and goes with its contentType.');
+      if (write.fresh || write.accountChange || write.action !== undefined) throw new TypeError('A proof never goes with a file: rawBody excludes fresh, accountChange and action.');
+      if (!strategy.opensWindow) throw new AppError('Bff.InvalidConfiguration', 503);
+    }
+    return (await attempt<T>(event, context, write, { path, input }))!;
+  }
+
+  // A step-up write. Without a `target` it stops where the write would go, with the window open.
+  async function attempt<T>(event: RequestEvent, context: KitContext<Product>, write: StepUpWriteOptions, target?: { path: string; input: unknown }): Promise<UpstreamResult<T> | undefined> {
     // The transport refuses such a query before any send; refused here, it leaves the held proof unspent.
     if (write.query !== undefined && write.query !== '' && (typeof write.query !== 'string' || !write.query.startsWith('?') || /[#\s]/.test(write.query))) throw new AppError('Bff.RouteRejected', 404);
     if (write.ifMatch !== undefined && (typeof write.ifMatch !== 'string' || !strongEntityTag.test(write.ifMatch))) throw new AppError('Bff.InvalidInput', 400);
     const fresh = write.fresh === true;
+    const file = write.rawBody !== undefined;
     const now = Date.now();
     // An account change proof serves an account change only: any other write goes as if none were held, and leaves it.
-    const live = context.stepUp && !context.stepUp.used && context.stepUp.expiresAt > now && (write.accountChange === true || context.stepUp.purpose !== 'accountChange') && (context.stepUp.action === undefined || context.stepUp.action === write.action) ? context.stepUp : undefined;
+    const live = !file && context.stepUp && !context.stepUp.used && context.stepUp.expiresAt > now && (write.accountChange === true || context.stepUp.purpose !== 'accountChange') && (context.stepUp.action === undefined || context.stepUp.action === write.action) ? context.stepUp : undefined;
     if (live) {
       live.used = true;
       await checkpoint(event, context);
@@ -287,8 +311,9 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
     let lapseResent: boolean | undefined;
     let refusedElevationProof = false;
     try {
+      if ((file || !target) && !live && !windowOpen(context)) throw new AppError('Bff.StepUpRequired', 409);
       // An account change proof never opens a window: Tasselli refuses it on /elevate.
-      if (live && (fresh || !strategy.opensWindow || (context.freshProof ?? 0) > now || live.purpose === 'accountChange')) proof = live.token;
+      if (live && target && (fresh || !strategy.opensWindow || (context.freshProof ?? 0) > now || live.purpose === 'accountChange')) proof = live.token;
       else if (live) {
         try {
           const { token, expiresAt, binding } = live;
@@ -301,8 +326,11 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
         } catch (error) {
           // Tasselli refuses these before it reads the proof (no elevation lifetime, or the rate limit), so the proof is
           // still unspent and goes in the header instead.
-          if (error instanceof AppError && (error.code === 'Authentication.ElevationUnavailable' || error.status === 429)) proof = live.token;
-          else {
+          if (error instanceof AppError && (error.code === 'Authentication.ElevationUnavailable' || error.status === 429)) {
+            // No header can take it for a file.
+            if (!target) throw error.status === 429 ? error : new AppError('Bff.InvalidConfiguration', 503);
+            proof = live.token;
+          } else {
             refusedElevationProof = write.keepInvalidElevationProof === true && error instanceof AppError &&
               error.source === 'backend' && error.status === 400 && error.code === 'Authentication.InvalidProof';
             if (error instanceof AppError && error.code === 'Authentication.SessionRestricted') {
@@ -315,11 +343,12 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
           }
         }
       }
+      if (!target) return undefined;
       if (proof !== undefined && strategy.header === null) throw new AppError('Bff.InvalidConfiguration', 503);
       const request: SessionRequestOptions & ElevationRecovery = {
         method: write.method ?? 'POST',
         ...(write.query ? { query: write.query } : {}),
-        body: input,
+        ...(file ? { rawBody: write.rawBody, contentType: write.contentType } : { body: target.input }),
         idempotencyKey: write.idempotencyKey,
         ...(write.requireIdempotent ? { requireIdempotent: true } : {}),
         ...(write.ifMatch === undefined ? {} : { ifMatch: write.ifMatch }),
@@ -329,7 +358,7 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
         ...(proof !== undefined && strategy.header ? { proof: { value: proof, header: strategy.header, binding: live?.binding ?? null } } : {}),
         ...(lapseResent && { [singleElevationWrite]: true }),
       };
-      const response = await session.authenticatedUpstream<T>(event, context, path, request);
+      const response = await session.authenticatedUpstream<T>(event, context, target.path, request);
       if (context.authReturn !== undefined || (proof !== undefined && context.freshProof !== undefined)) {
         delete context.authReturn;
         delete context.authReturnExpiresAt;
@@ -339,19 +368,21 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
       return response;
     } catch (error) {
       // The transport refused the write before any send (a route that does not declare its tag or its key): the proof is unspent.
-      const unsent = error instanceof AppError && error.source === 'bff' && error.code === 'Bff.InvalidConfiguration';
+      const unsent = error instanceof AppError && ((error.source === 'bff' && error.code === 'Bff.InvalidConfiguration') || (!target && error.status === 429));
       if (live && (unsent || accessRefusal(error) || (error instanceof AppError && error.source === 'backend' && write.unspentOn?.has(error.code) === true)) && context.stepUp === live) {
         live.used = false;
         await checkpoint(event, context);
       }
       const change = write.accountChange === true && error instanceof AppError && error.source === 'backend' && error.status === 401 && error.code === 'Authentication.AccountChangeProofRequired';
       if (!(error instanceof AppError) || (!refusals.has(error.code) && !change)) throw error;
+      // The route wants a proof each time. After a 409 the person would verify and send the file again, for the same answer.
+      if (file && error.source === 'backend' && windowOpen(context)) throw new AppError('Bff.InvalidConfiguration', 503);
       // A route that refused an open window (or one just opened) wants a proof per request: the next one goes in the header.
-      if (!fresh && error.code !== 'Bff.StepUpRequired' && error.code !== 'Authentication.InvalidProof' && (elevated || (!live && (context.elevatedUntil ?? 0) > now))) {
+      if (!fresh && !file && error.code !== 'Bff.StepUpRequired' && error.code !== 'Authentication.InvalidProof' && (elevated || (!live && (context.elevatedUntil ?? 0) > now))) {
         context.freshProof = Date.now() + 5 * 60_000;
       }
       // A write that went without a proof leaves a held account change proof, or an action's, for what it was begun for.
-      if (live || (context.stepUp?.purpose !== 'accountChange' && context.stepUp?.action === undefined)) delete context.stepUp;
+      if (live || (!file && context.stepUp?.purpose !== 'accountChange' && context.stepUp?.action === undefined)) delete context.stepUp;
       if (refusedElevationProof) delete context.elevatedUntil;
       if (write.returnView !== undefined) {
         if (!options.returnTarget) throw new TypeError('returnView needs a returnTarget in createElevation.');
@@ -394,5 +425,11 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
     return { signedOut: false };
   }
 
-  return { strategy, holdProof, elevate, stepUpWrite, revokeAll, revokeOthers, revokeSession };
+  const steps: Elevation<Product> = { strategy, holdProof, elevate, stepUpWrite, revokeAll, revokeOthers, revokeSession };
+  if (strategy.opensWindow) {
+    elevationWindows.set(steps, async (event, context) => {
+      if (!windowOpen(context)) await attempt(event, context, {});
+    });
+  }
+  return steps;
 }

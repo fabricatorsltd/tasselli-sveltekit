@@ -443,6 +443,49 @@ has ended. `uploadBudgetBytes` is what all uploads of a transport may count toge
   40 seconds after the last bytes, 2 minutes after the read, or 10 seconds after the longest time limit of the action's calls.
   So give an upload route a short `timeoutMs`.
 
+<a id="uploads-step-up"></a>
+### A file that needs a step-up
+
+**Better: two calls.** Upload the file as a draft, without a step-up, then confirm the draft with a small JSON write that has one:
+
+```ts
+// 1. withUpload(bff, event, '/documents/drafts', ...) as above, which answers the id of the draft
+// 2. a small write, once the person has verified
+await bff.elevation.stepUpWrite(event, context, `/documents/drafts/${id}/confirm`, {});
+```
+
+It works without an elevation window and for a route that wants a proof each time, and nobody sends a file twice. The backend
+deletes the drafts that nobody confirms.
+
+**Or one call, with `stepUp: true`.** A proof lives for a minute, which a slow upload can outlast. So the file goes with an
+[elevation window](session.md#step-up-elevation) or not at all, and `stepUpWrite` takes the file in place of the input:
+
+```ts
+const result = await withUpload(bff, event, '/documents', (context, file) =>
+  bff.elevation.stepUpWrite(event, context, '/documents', undefined, { ...file }), { stepUp: true });
+```
+
+`stepUpWrite` sends a POST unless `method` says otherwise. Use the two together: without `stepUp: true` nothing opens the window,
+and the person would verify again and again. The BFF looks before the file travels:
+
+| Case | What happens |
+| --- | --- |
+| A window is open | The upload goes on; a held proof stays unspent |
+| A held proof, no window | The proof is spent on a window, also after a route that refused one (`freshProof`) |
+| Neither, or a proof for an account change or an action, which stays unspent | 409 `Bff.StepUpRequired`: the person verifies, then sends |
+| The strategy is `proofHeader()` | 503 `Bff.InvalidConfiguration` at once |
+| The host opens no window, as by default (`ElevationLifetime`) | The same 503, when the first proof is to be spent; it stays unspent |
+| The host limits the exchange | The 429 with its wait; the proof stays unspent |
+
+- **The window can end** while the file is read or waits for the lock. The answer is then 409 `Bff.StepUpRequired` with nothing
+  sent, and the file has to travel again. So set `ElevationLifetime` longer than a slow upload takes.
+- **The backend decides.** When it asks for a proof although the window is open, the route wants one each time: 503
+  `Bff.InvalidConfiguration`, since a 409 would let the person send the file again and again. Use two calls there. When the
+  window has ended by then, it is 409 `Bff.StepUpRequired`.
+- **After a refusal of the upload itself**, such as a full budget, the window stays open: the next try needs no new proof.
+- **Let the person verify before the file is sent.** The 409 comes while the browser still sends, and on Workers a page can see a
+  network error in its place (below).
+
 ### A refusal while the browser still sends
 
 The BFF answers a refusal at once. What the page sees depends on the runtime and the browser. On Node the adapter takes in the
@@ -487,6 +530,8 @@ Failures throw `AppError` (`code`, `status`, `source`, `retryAfterSeconds`, `ret
 | An upload beyond the half of the memory that one person gets, with `Retry-After` | `Bff.RateLimited`, 429 |
 | An upload when the memory for all is full, with `Retry-After`, or that waited too long for the lock; nothing was sent | `Bff.UploadsBusy`, 503 |
 | `withUpload` or the bytes of a file on a route without `upload` | `Bff.InvalidConfiguration`, 503 |
+| An upload with `stepUp: true` without a window or a proof that opens one, or whose window ended before the send | `Bff.StepUpRequired`, 409 |
+| A file with a step-up when the strategy or the host opens no window, or when the backend wants a proof although one is open | `Bff.InvalidConfiguration`, 503 |
 | Malformed entity tag | `Bff.InvalidInput`, 400 |
 | Backend error answer | the envelope's `error.code` (or a product's top-level `code`), the backend status, `source: 'backend'`; a `Bff.*` code is never taken from the backend |
 | Backend error answer without a usable code | `Backend.RateLimited` for 429, `Backend.RequestFailed` otherwise |

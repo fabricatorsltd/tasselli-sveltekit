@@ -137,6 +137,10 @@ code.
   session that ended or changed meanwhile is 409 `Bff.BindingChanged` with nothing sent. New codes: 400 `Bff.BodyIncomplete`,
   415 `Bff.UnsupportedMediaType` and 503 `Bff.UploadsBusy`. On Node set `BODY_SIZE_LIMIT` to the largest `maxBytes` (RFC 0028).
   See [take a file from the browser](docs/content/transport.md#uploads).
+- `withUpload(..., { stepUp: true })` takes a file for a route that needs a step-up. It goes with an elevation window, never with a
+  proof: a held proof opens the window before the file is read, and without either the answer is 409 `Bff.StepUpRequired`. The
+  action sends it with `stepUpWrite`, which takes `rawBody` and `contentType` in place of the input. Other step-up writes work
+  as before (RFC 0028). See [a file that needs a step-up](docs/content/transport.md#uploads-step-up).
 - `forwardUpload` in `/files` passes on a body without a session, such as a signed webhook, with its bytes unchanged (RFC 0028).
 - `createBff` and `createTransport` take `uploadBudgetBytes`, the memory all uploads may take together: 64 MiB on Workers and 256
   MiB on Node. One person gets half (RFC 0028).

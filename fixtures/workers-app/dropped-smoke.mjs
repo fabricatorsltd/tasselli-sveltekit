@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { tasselliAuthenticationState, tasselliErrorResponse, tasselliGrantCookies, tasselliLoginSignedIn, tasselliSessionContext, tasselliSessionGrant, tasselliSessionResponse, tasselliSuccessResponse, tasselliTestUserId } from '@tasselli/sveltekit-bff/testing';
+import { tasselliAuthenticationState, tasselliErrorResponse, tasselliGrantCookies, tasselliLoginSignedIn, tasselliSessionContext, tasselliSessionGrant, tasselliSessionInfo, tasselliSessionResponse, tasselliSuccessResponse, tasselliTestUserId } from '@tasselli/sveltekit-bff/testing';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 
 const workerDirectory = join(import.meta.dirname, '.svelte-kit', 'cloudflare', 'worker');
@@ -59,6 +59,7 @@ const answerOf = async (request) => {
   if (pathname === '/auth/session/browser/context') return tasselliSessionResponse(tasselliSessionContext(), { cookies: grant().slice(2) });
   if (pathname === '/auth/identity/login/browser/password') return tasselliSuccessResponse(tasselliLoginSignedIn(), { headers: grant().map((line) => ['set-cookie', line]) });
   if (pathname === '/auth/session/browser/refresh') return renewed(request);
+  if (pathname === '/auth/session/browser/elevate') return tasselliSessionResponse({ session: tasselliSessionInfo({ elevatedUntil: new Date(now() + 300_000).toISOString(), elevatedAssurance: 3 }) });
   if (pathname === '/notifications/scopes') return tasselliSuccessResponse([]);
   if (pathname === '/auth/identity/state') {
     if (silent !== undefined) {
@@ -280,6 +281,21 @@ const checks = {
       const free = await other.send(`later=${after}`);
       assert.equal(free.status, 200, `${phase}: ${free.text}`);
     }
+  },
+
+  'an upload dropped while its proof opens a window holds neither the lock nor memory, and the proof stays spent': async () => {
+    const [browser, other] = [await uploader(), await uploader()];
+    silence('/auth/session/browser/elevate');
+    const answer = browser.send('stepUp&proof=proof-1&answer=1500');
+    await Promise.race([asked.promise, answer]);
+    const beside = await other.send('');
+    assert.equal(beside.status, 200, beside.text);
+    assert.equal((await answer).status, 202);
+    silence();
+    const again = await browser.send('stepUp');
+    assert.deepEqual([again.status, JSON.parse(again.text).code], [409, 'Bff.StepUpRequired']);
+    const verified = await browser.send('stepUp&proof=proof-2');
+    assert.equal(verified.status, 200, verified.text);
   },
 
   'the sitemap is served after a request that was calculating it ended first': async () => {

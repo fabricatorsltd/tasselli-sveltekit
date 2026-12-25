@@ -674,7 +674,7 @@ An expired or replaced window and a different binding cannot recover the origina
 `/elevate` only. The replay does not repeat the protected write and does not apply to bare `elevate()`, header
 proofs, `fresh` writes or ordinary upstream calls. The trusted pre-dispatch retry is a separate budget.
 
-`stepUpWrite(event, context, path, input, { method, query, returnView, fresh, idempotencyKey, requireIdempotent, ifMatch, keepInvalidProof, keepInvalidElevationProof })`:
+`stepUpWrite(event, context, path, input, { method, query, returnView, fresh, idempotencyKey, requireIdempotent, ifMatch, keepInvalidProof, keepInvalidElevationProof, rawBody, contentType })`:
 
 - `query` is the write's query string with its leading `?`, as `UpstreamOptions.query`, for example
   `'?tenantId=' + encodeURIComponent(id)` for a write a tenant's access rules judge. It goes on the write and on its
@@ -707,6 +707,10 @@ proofs, `fresh` writes or ordinary upstream calls. The trusted pre-dispatch retr
   refusal. The option leaves header-proof handling and the backend's own session window policy unchanged.
 - `SessionRestricted` on the first `/elevate` exchange keeps the proof unspent; another 400 drops it. `MfaLoginRequired` passes
   through: a step-up cannot raise the session's own assurance.
+- `rawBody` with its `contentType` is the file of an upload, in place of `input`, which is then `undefined`
+  ([a file that needs a step-up](transport.md#uploads-step-up)). It goes with an open window only: without one the answer is
+  409 `Bff.StepUpRequired` with nothing sent, and a held proof is neither sent nor spent. Both an input and a file, one of
+  the two without the other, or a file with `fresh`, `accountChange` or `action` throw `TypeError`.
 - A write that succeeds clears `authReturn`.
 
 `revokeAll(event, context, { returnView })` and `revokeOthers` send a held proof in the header (revocation never
@@ -734,7 +738,7 @@ opens the window directly and records its end in `elevatedUntil`, under the same
 | `Bff.StepUpRequired`, 409 | The write needs a new verification |
 | `Authentication.AccessDenied`, 403, and `Authentication.AccessPolicyUnavailable`, 503 | The host's access policy refused the state read of `currentAuth`; the session stays |
 | `Bff.InvalidBackendResponse`, 502 | A cookie outside the contract, a binding answer without a token, a malformed login or state answer, an elevation answer without `elevatedUntil` |
-| `Bff.InvalidConfiguration`, 503 | A proof must go in a header and the strategy has none |
+| `Bff.InvalidConfiguration`, 503 | A proof must go in a header and the strategy has none; a file of `stepUpWrite` under `proofHeader()`, or one the backend wants a proof for although a window is open |
 
 ## Test it
 

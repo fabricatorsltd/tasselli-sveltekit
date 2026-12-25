@@ -1,6 +1,8 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import type { KitContext } from './context.ts';
+import type { Elevation } from './elevation.ts';
 import { AppError } from './internal/app-error.ts';
+import { elevationWindows, windowOpen } from './internal/elevation-window.ts';
 import { fixedFileHeaders } from './internal/file-headers.ts';
 import { flowAccess } from './internal/flow-context.ts';
 import { mediaTypeOf } from './internal/header-values.ts';
@@ -98,6 +100,15 @@ export interface UploadOptions {
   method?: HttpMethod;
 }
 
+export interface SessionUploadOptions extends UploadOptions {
+  /**
+   * The route needs a step-up, and the action sends the file with `stepUpWrite`. An elevation window has to be open before the
+   * file is read: a held proof opens one, and without either the answer is 409 `Bff.StepUpRequired`. The same 409 answers a
+   * window that ended before the action. A strategy or a host that opens no window is 503 `Bff.InvalidConfiguration`.
+   */
+  stepUp?: boolean;
+}
+
 function gateOf(transport: Transport): UploadGate {
   const gate = uploadGates.get(transport);
   // A transport of another make has no budget to keep the file in.
@@ -112,18 +123,21 @@ const uploadedBody = (rawBody: UploadBytes, { contentType, idempotencyKey }: Adm
  * `upload`. The request is checked first (`admitWrite`, the session, the type, the length and, on an `idempotent` route, the
  * `Idempotency-Key`), then read without the browser's lock, and then the lock is held for the action. When the session ended or
  * changed during the read, the answer is 409 `Bff.BindingChanged` and nothing is sent. The action makes its first backend call
- * within 10 seconds; the file is there until it ends, also for a repeat after a refresh.
+ * within 10 seconds; the file is there until it ends, also for a repeat after a refresh. With `stepUp: true` the file goes
+ * with an elevation window, never with a proof.
  */
 export async function withUpload<T, Product = unknown, State = unknown>(
-  bff: { readonly session: Session<Product, State> },
+  bff: { readonly session: Session<Product, State>; readonly elevation?: Elevation<Product> },
   event: RequestEvent,
   path: string,
   action: (context: KitContext<Product>, file: UploadedBody) => Promise<T>,
-  options: UploadOptions = {},
+  options: SessionUploadOptions = {},
 ): Promise<T> {
   const { session } = bff;
   const { layer, strategy } = session;
   const gate = gateOf(session.transport);
+  const openWindow = options.stepUp && bff.elevation ? elevationWindows.get(bff.elevation) : undefined;
+  if (options.stepUp && !openWindow) throw new AppError('Bff.InvalidConfiguration', 503);
   const signedIn = (context: KitContext<Product>) => {
     const facts = strategy.inspect(event, context);
     return facts.refreshable || facts.accessExpiresAt !== null;
@@ -132,6 +146,8 @@ export async function withUpload<T, Product = unknown, State = unknown>(
     session.admitWrite(event, context);
     if (!signedIn(context)) throw new AppError('Bff.SignInRequired', 401);
     const admitted = admitUpload(gate, event.request, options.method ?? (event.request.method as HttpMethod), path, true);
+    // Before anything is noted: the exchange can renew the session or read who is signed in.
+    await openWindow?.(event, context);
     const { subject } = context;
     const id = subject === undefined ? flowAccess.get(layer)?.openedId(context) : undefined;
     return { admitted, subject, binding: strategy.binding?.(event, context), owner: subject === undefined ? `browser:${id === undefined ? '' : await recordName(id)}` : `person:${subject}` };
@@ -145,6 +161,7 @@ export async function withUpload<T, Product = unknown, State = unknown>(
         if (!signedIn(context) || strategy.binding?.(event, context) !== before.binding || (before.subject !== undefined && context.subject !== before.subject)) {
           throw new AppError('Bff.BindingChanged', 409);
         }
+        if (openWindow && !windowOpen(context)) throw new AppError('Bff.StepUpRequired', 409);
         held.sending();
         return action(context, uploadedBody(held.file, before.admitted));
       }),

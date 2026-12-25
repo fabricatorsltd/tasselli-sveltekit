@@ -87,7 +87,8 @@ or with `inline: true` may show an image or plain text; the type comes from a li
 `createHandle` keeps its headers.
 
 `withUpload(bff, event, path, action)`: takes a file of a signed-in person, up to 10 MiB, on a route with `upload`. It is read
-without the browser's lock, kept in memory within `uploadBudgetBytes`, and sent again as it is after a refresh.
+without the browser's lock, kept in memory within `uploadBudgetBytes`, and sent again as it is after a refresh. With `{ stepUp: true }` it goes with an
+elevation window, through `stepUpWrite`.
 `forwardUpload(transport, event, path, action)` does so for a body without a session, such as a signed webhook.
 
 ## `/honeypot` (Workers-safe)
