@@ -87,7 +87,8 @@ before it reaches the browser.
 
 ### Tell the backend the public address
 
-A backend reached over `http:` sees a plain HTTP request, and Tasselli refuses a session there. With
+A backend reached over `http:` sees a plain HTTP request, and Tasselli refuses a session there. Only a pipeline behind
+`UseTasselliOidcBff` does without this setting: once it accepts the BFF, it sets HTTPS and the public host itself. With
 `FORWARD_PUBLIC_ORIGIN=true` every request the Kit builds for the backend (the transport, the realtime relay, the
 notification and presence streams, the unsubscribe Worker) carries `X-Forwarded-Proto: https` and `X-Forwarded-Host` with
 the host of `PUBLIC_ORIGIN`, and its port when it has one.
@@ -115,7 +116,7 @@ app.UseForwardedHeaders(ClientIpExtensions.CreateForwardedHeadersOptions(options
   trusted address can claim HTTPS, so that address must belong to the tunnel alone and the port must be closed to everyone
   else.
 
-A backend that does not trust the hop sees HTTP and refuses the session. The hop stays readable on the private network, so
+Outside `UseTasselliOidcBff`, a backend that does not trust the hop sees HTTP and refuses the session. The hop stays readable on the private network, so
 `https:` is still better.
 
 ## Attest a local dispatch refusal
@@ -161,8 +162,8 @@ space, a quote or an accented letter, is refused with 404 `Bff.RouteRejected`.
 
 `upstream(event, path, { method, query, body, rawBody, contentType, idempotencyKey, headers, onResponse, onError })`
 returns `{ status, data, headers, upstreamHeaders, location }`. `data` is the parsed JSON body (null when empty or not
-JSON); `headers` holds only the allowlisted headers for the browser, for a route that passes the upstream body through
-as is (a file download); `upstreamHeaders` is the raw answer, for Kit strategies only, never to be forwarded. A
+JSON), and no other body is given, so a file cannot pass through; `headers` holds only the allowlisted headers for the
+browser; `upstreamHeaders` is the raw answer, for Kit strategies only, never to be forwarded. A
 `Location` that names the send port's origin or the configured backend origin, or is relative to them, is removed
 from `headers`.
 `headers`, `onResponse` and `onError` are for Kit strategies: `onResponse(headers, status)` sees every answer, a
