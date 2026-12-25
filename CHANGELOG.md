@@ -47,6 +47,8 @@ code.
   When the host cannot begin the test, the page gets the object the host answered, with the reason. The provider needs its
   registry entry and not its id in the configured `providers`. See
   [test the connection of a provider](docs/content/ceremonies.md#test-the-connection-of-a-provider).
+- A begin that answers 502 because the provider's registry entry does not allow its address no longer leaves the cookies of
+  its flow in the stored context, where enough of them within five minutes made a good begin answer 502 too.
 - `field.texts(max, { maxItems, minItems, pattern, optional })`: a table entry takes a list of texts, with bounds on the number
   of items and on each item. A list that does not fit answers 400 `Bff.InvalidInput`, as any other field.
 - A `confirm` entry may be `oneTime`: the secret in the answer of a confirmed write reaches the browser once, from the

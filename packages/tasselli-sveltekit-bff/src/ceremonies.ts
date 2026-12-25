@@ -2151,6 +2151,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       if (typeof url !== 'string') throw new TypeError('No authorization URL.');
       navigation = options.providers!.redirect(provider, url);
     } catch {
+      // No flow begins, so none would ever take its cookies out of the jar again.
+      for (const name of flowCookies) delete context.cookies[name];
       invalid();
     }
     delete context.oidcOutcome;

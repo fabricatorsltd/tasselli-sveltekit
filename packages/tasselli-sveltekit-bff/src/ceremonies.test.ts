@@ -3701,6 +3701,16 @@ test('any other answer to the begin of a test is an error, as for every begin', 
   }
 });
 
+test('a begin whose address the registry refuses leaves no cookie behind, so a good one still begins', async () => {
+  const elsewhere = (id: string) => testBegun(id, { authorizationUrl: 'https://evil.example/authorize' });
+  const { op, withContext, flowNames } = testing({ [`POST ${testRoute}`]: [...Array.from({ length: 20 }, (_, index) => elsewhere(`r${index}`)), testBegun('t1')], 'POST /auth/oidc/google/link': [elsewhere('l1')] });
+  await withContext((context) => signedIn(context));
+  for (let index = 0; index < 20; index += 1) assert.strictEqual((await op('/oidc/github/test')).status, 502);
+  assert.strictEqual((await op('/oidc/google/link')).status, 502);
+  assert.deepEqual(await flowNames(), []);
+  assert.strictEqual((await op('/oidc/github/test')).status, 200);
+});
+
 test('a refused callback of a test keeps its flow, and a finished one loaded again reaches no backend', async () => {
   const { op, callback, read, held, called, proven, elevated, kept } = testing({
     [`POST ${testRoute}`]: [testBegun('t1')],
