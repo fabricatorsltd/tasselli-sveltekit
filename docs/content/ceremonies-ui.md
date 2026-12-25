@@ -705,6 +705,7 @@ its dialog has closed (the panel is inert while a modal is open).
 | `primaryProof` | `false` | Tasselli 0.32 and later: ask for the password before an enrollment begins on a Primary session, so the completion raises the session to MultiFactor (see above) (0.4.0). |
 | `reauthenticationProviders` | none | Tasselli 0.33, with `primaryProof`: the providers whose reauthentication the BFF serves, as given to `StepUpDialog`; a provider-only person proves the first factor there and the enrollment resumes on return (see above) (0.4.2). |
 | `renameFactors` | `false` | Tasselli 0.34: offer to rename a method. The product serves `/factors/rename` with its own `+server.ts`, as [each operation](ceremonies.md). |
+| `canRemoveFactor(factor)` | every method | Offer "Remove" for this method. The row, its details and "Rename" stay, and the panel shows no reason: a `factorRow` snippet can give one. It hides the button only and is **not a permission**: whoever can call `/factors/remove` still can, so a rule that must hold belongs in the backend. |
 | `formatInstant` | the provider's | Formats the instants of the session list. |
 | `headingLevel` | `2` | Level of the section headings (2 to 5). |
 | `recoveryCodesFilename` | `recovery-codes.txt` (also for `''`) | Name of the text file the new recovery codes download as (0.4.0). |

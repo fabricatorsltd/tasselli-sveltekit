@@ -471,6 +471,11 @@ export interface SecurityPanelProps {
   reauthenticationProviders?: readonly string[];
   /** Offer to rename a method of the list, through `/factors/rename` (Tasselli 0.34), which the product serves like the other operations. Default false. */
   renameFactors?: boolean;
+  /**
+   * Offer "Remove" for this method. It hides the button only, and is no permission: the backend decides. Default: every
+   * method.
+   */
+  canRemoveFactor?: (factor: SecurityFactor) => boolean;
   /** Formats the instants of the session list. Default: the provider's `formatInstant`, else the browser's `Intl`. */
   formatInstant?: InstantFormatter;
   /** The level of the section headings, 2 to 5. Default 2. */

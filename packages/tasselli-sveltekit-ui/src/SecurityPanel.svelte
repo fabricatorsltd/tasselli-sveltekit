@@ -22,7 +22,7 @@
   // When the BFF refuses one with 409 `Bff.StepUpRequired`, the provider's step-up handler (a mounted `StepUpDialog`)
   // verifies the person and the write runs again once. Secrets the BFF delivers once (the authenticator key, the
   // recovery codes) live in this component only until the person is done with them.
-  let { client, initialState, qr, onSignedOut, onChanged, sessions = true, recoveryCodes = true, primaryProof = false, reauthenticationProviders = [], renameFactors = false, formatInstant, headingLevel = 2, recoveryCodesFilename, appName, account, empty, factorRow, actions, extra, class: className }: SecurityPanelProps = $props();
+  let { client, initialState, qr, onSignedOut, onChanged, sessions = true, recoveryCodes = true, primaryProof = false, reauthenticationProviders = [], renameFactors = false, canRemoveFactor, formatInstant, headingLevel = 2, recoveryCodesFilename, appName, account, empty, factorRow, actions, extra, class: className }: SecurityPanelProps = $props();
 
   const ui = getUiContext();
   const id = $props.id();
@@ -804,7 +804,7 @@
               returnFocus={() => listHeading}
             >
               {#snippet trigger(props)}
-                <Button small {...props} aria-label={ui.t('kit.security.remove_label', { name: isolate(label) })}>{ui.t('kit.security.remove')}</Button>
+                {#if canRemoveFactor?.(factor) ?? true}<Button small {...props} aria-label={ui.t('kit.security.remove_label', { name: isolate(label) })}>{ui.t('kit.security.remove')}</Button>{/if}
               {/snippet}
             </ConfirmDialog>
           </li>
@@ -1123,6 +1123,10 @@
     gap: var(--kit-space-2) var(--kit-space-4);
     padding: var(--kit-space-3) 0;
     border-block-end: var(--kit-border-width) solid var(--kit-color-border);
+  }
+  /* A row without "Remove" keeps its dialog; the empty wrapper must not take a place in the row. */
+  .kit-security__factor > :global(.kit-confirm:not(:has(*))) {
+    display: none;
   }
   .kit-security__factor > div {
     display: flex;

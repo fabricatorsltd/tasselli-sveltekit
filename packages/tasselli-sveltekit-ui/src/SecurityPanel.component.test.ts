@@ -1,4 +1,5 @@
 import { createRawSnippet } from 'svelte';
+import { SvelteSet } from 'svelte/reactivity';
 import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -1425,3 +1426,50 @@ describe('SecurityPanel: fresh factor for account changes (Tasselli 0.36)', () =
   });
 });
 
+
+describe('SecurityPanel: a method without "Remove"', () => {
+  const remove = (name: string) => screen.queryByRole('button', { name: `Remove \u2068${name}\u2069` });
+  const keepPassword = (factor: { method: string }) => factor.method !== 'totp';
+
+  it('offers it on every row without the option', async () => {
+    mount({ state: withFactors(), factors: factorList });
+    expect(await screen.findByRole('button', { name: 'Remove \u2068Phone\u2069' })).toBeTruthy();
+    expect(remove('Passkey')).toBeTruthy();
+  });
+
+  it('hides the button of the refused row only, and keeps its details and rename', async () => {
+    mount({ state: withFactors(), factors: factorList, panel: { canRemoveFactor: keepPassword, renameFactors: true } });
+    expect(await screen.findByRole('button', { name: 'Remove \u2068Passkey\u2069' })).toBeTruthy();
+    expect(remove('Phone')).toBeNull();
+    expect(screen.getByText('Phone', { selector: 'strong' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Rename \u2068Phone\u2069' })).toBeTruthy();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    // What is left where the button was takes no place in the row.
+    expect(screen.getByText('Phone', { selector: 'strong' }).closest('li')!.querySelector('.kit-confirm')!.matches(':not(:has(*))')).toBe(true);
+  });
+
+  // The function hides the button and nothing else: an open dialog stays, and the backend decides.
+  const openThenLock = async (handlers: Setup['handlers'] = {}) => {
+    const locked = new SvelteSet<string>();
+    const mounted = mount({ state: withFactors(), factors: factorList, handlers, panel: { canRemoveFactor: (factor) => !locked.has(factor.id) } });
+    await mounted.user.click(await screen.findByRole('button', { name: 'Remove \u2068Phone\u2069' }));
+    locked.add('f-1');
+    await waitFor(() => expect(remove('Phone')).toBeNull());
+    return { ...mounted, dialog: screen.getByRole('alertdialog') };
+  };
+
+  it('leaves an open dialog open, and focus goes to the heading when it closes', async () => {
+    const { client, user, dialog } = await openThenLock();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Sign-in methods' })));
+    expect(client.count('/factors/remove')).toBe(0);
+  });
+
+  it('shows the refusal of the backend for a removal confirmed in that dialog', async () => {
+    const { client, user, dialog } = await openThenLock({ '/factors/remove': () => Promise.reject(failure('Authentication.MfaRequired', { status: 409 })) });
+    await user.click(within(dialog).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(client.count('/factors/remove')).toBe(1));
+    await waitFor(() => expect(within(screen.getByRole('alertdialog')).getByRole('alert').textContent).not.toBe(''));
+  });
+});
