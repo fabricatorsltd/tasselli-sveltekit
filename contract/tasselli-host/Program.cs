@@ -112,7 +112,7 @@ services.AddTasselliOneTimeIntentStore<ContractContext>();
 var signUps = new ContractSignUps(publicOrigin);
 services.AddSingleton(signUps);
 services.AddSingleton<IPasswordResetMailer>(new ContractResetMailer(signUps, ContractDefaults.ResetLogin, resetSubject));
-services.AddSingleton<IEmailLinkLoginMailer>(new ContractLoginLinkMailer(signUps));
+services.AddSingleton<IEmailLinkLoginMailer>(new ContractLoginLinkMailer(signUps, ContractDefaults.ResetLogin, resetSubject));
 var writeRefusal = new ContractWriteRefusal();
 services.AddSingleton(writeRefusal);
 services.AddTasselliPasswordWriteParticipant<ContractContext, ContractRefusingParticipant>();
@@ -802,12 +802,12 @@ internal sealed class ContractResetMailer(ContractSignUps outbox, string login, 
     }
 }
 
-// Email login links, into the same synthetic outbox.
-internal sealed class ContractLoginLinkMailer(ContractSignUps outbox) : IEmailLinkLoginMailer
+// Email login links for the same person, into the same synthetic outbox.
+internal sealed class ContractLoginLinkMailer(ContractSignUps outbox, string login, AuthenticationSubject subject) : IEmailLinkLoginMailer
 {
     public Task SendAsync(EmailLoginLink link, CancellationToken cancellationToken)
     {
-        outbox.MailLoginLink(link.Login, link.Token);
+        if (link.Subject == subject) outbox.MailLoginLink(login, link.Token);
         return Task.CompletedTask;
     }
 }
