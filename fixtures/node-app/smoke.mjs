@@ -16,7 +16,7 @@ const valid = {
   FIXTURE_STATE_DIRECTORY: join(stateDirectory, 'contexts'),
   FIXTURE_STATE_KEY: 'k'.repeat(43),
   FIXTURE_SINGLE_NODE: 'true',
-  FIXTURE_PROVIDERS: 'apple',
+  FIXTURE_PROVIDERS: 'apple,google',
 };
 
 function get(base, path, headers = {}, method = 'GET', body = undefined) {
@@ -230,6 +230,19 @@ await withServer(valid, async (base) => {
   const finished = await get(base, '/api/state', { cookie: oidcCookie });
   assert.equal(finished.json().flowError, undefined, finished.body);
   assert.deepEqual(finished.json().oidc, { provider: 'apple', purpose: 'login', outcome: 'completed' });
+
+  // A return address of its own: SvelteKit decodes the route parameter, and the Kit reads the address as it was asked for.
+  const ownBegin = await get(base, '/api/oidc/google/begin', { cookie: oidcCookie, origin: 'https://app.example', 'content-type': 'application/json', 'x-app-csrf': finished.json().csrf, 'x-app-request-id': 'smoke-oidc-google-begin-01' }, 'POST', '{}');
+  assert.equal(ownBegin.status, 200, ownBegin.body);
+  const ownAddress = `/auth/external/return/${'0a'.repeat(32)}`;
+  const answered = async (path) => {
+    const back = await get(base, `${path}?code=c2&state=s2`, { cookie: oidcCookie });
+    assert.deepEqual([back.status, back.headers.location], [303, '/sign-in/oidc'], path);
+    const { oidc, flowError } = (await get(base, '/api/state', { cookie: oidcCookie })).json();
+    return { oidc, flowError };
+  };
+  assert.deepEqual(await answered(ownAddress.replace(/a$/, '%61')), { oidc: undefined, flowError: undefined }, 'an encoded address is not forwarded');
+  assert.deepEqual(await answered(ownAddress), { oidc: { provider: 'google', purpose: 'login', outcome: 'completed' }, flowError: undefined });
 
   const files = await readdir(valid.FIXTURE_STATE_DIRECTORY);
   assert.ok(files.includes('store.lock'), 'the file store holds its directory');

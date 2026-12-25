@@ -124,7 +124,7 @@ concern, run against 0.32.0, 0.33.0, 0.34.0, 0.35.0, 0.36.0, 0.37.0, 0.38.0 and 
 | detection | `>=0.32.0 <0.40.0` | `UseTasselliHoneypots` behind `UseBffClientIp`, for `/honeypot` |
 | emailConfirmation | `>=0.32.0 <0.40.0` | `MapTasselliEmailConfirmation`, for the email confirmation by code |
 | sessionList | `>=0.32.0 <0.40.0` | `GET /auth/session/browser/sessions` |
-| runtimeLogin | `>=0.32.0 <0.40.0` | Tasselli's runtime external login on the fixed callback `/auth/external/callback`, served by `oidcCallback()` |
+| runtimeLogin | `>=0.32.0 <0.40.0` | Tasselli's runtime external login on the fixed callback `/auth/external/callback`, served by `oidcCallback()`; `oidcOwnCallback()` serves [the own return addresses](ceremonies.md#a-return-address-for-each-provider), which need a release that has `UseOwnCallback` |
 | realtime | `>=0.32.0 <0.40.0` | `MapTasselliRealtime` hubs through `/realtime` and `/node-server`, with the immediate close of a revoked session's connections |
 | notifications | `>=0.32.0 <0.40.0` | `MapTasselliNotifications` for `/notifications`; and `MapTasselliNotificationUnsubscribe` for the one-click unsubscribe forwarders |
 | providerReauthentication | `>=0.33.0 <0.40.0` | `AddTasselliIdentityOidcReauthentication`, for `providerReauthentication()` and `/reauthentication/external/complete`; an older backend answers 404 and the flow is not offered |

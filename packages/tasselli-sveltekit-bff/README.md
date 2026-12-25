@@ -17,7 +17,7 @@ Tasselli guides: [BFF authentication](https://docs.fabricators.dev/tasselli/0.29
 `createBff(options)` composes the context layer, the session and its transport, step-up and the ceremonies from one
 options object (`config`, `store`, `routes`, `product`, `providers`, `returnTarget`, `ceremonies`, `oidc`, ...). It
 returns `config`, `layer`, `session`, `transport`, `elevation`, `ceremonies` and `providers`, plus the route handlers
-`operation`, `getState`, `navigate`, `oidcCallback` and `cancel`:
+`operation`, `getState`, `navigate`, `oidcCallback`, `oidcOwnCallback` and `cancel`:
 
 ```ts
 // src/lib/server/bff.ts

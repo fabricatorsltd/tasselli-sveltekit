@@ -213,7 +213,8 @@ export interface CeremonyEntry {
   /**
    * The backend callback of an `oidc-begin` entry's flow, instead of the table's `oidcCallbackPath`: a path with one
    * `{provider}` segment, or a fixed path that names no provider, such as Tasselli's runtime external-login callback
-   * `/auth/external/callback`, where the host finds the provider from the protocol state. Every entry of a provider
+   * `/auth/external/callback`, where the host finds the provider from the protocol state; a provider with a return
+   * address of its own keeps that path here and comes back through `oidcOwnCallback`. Every entry of a provider
    * names the same callback, and a table has at most one fixed one.
    */
   readonly callbackPath?: string;
@@ -1199,8 +1200,12 @@ const uniformStatuses = new Set([400, 409, 410, 422]);
 const ownMeaning = new Set(['Authentication.Conflict', 'Authentication.PasswordWriteRefused', 'Authentication.PasswordPolicy']);
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 const parameters = (path: string) => [...path.matchAll(/\{([A-Za-z0-9]+)\}/g)].map((match) => match[1]!);
+// The own return address of a runtime provider (RFC 0031). The host tells it apart from the shared one, so it only ever
+// comes from the address a request arrived on.
+const ownCallbackPath = '/auth/external/return/';
+const ownCallback = new RegExp(`^${escape(ownCallbackPath)}[0-9a-f]{64}$`);
 // A backend OIDC callback: an absolute path with at most one parameter, `{provider}`.
-const callbackTemplate = (path: unknown) => typeof path === 'string' && templatePattern.test(path) && ['', 'provider'].includes(parameters(path).join());
+const callbackTemplate = (path: unknown) => typeof path === 'string' && templatePattern.test(path) && ['', 'provider'].includes(parameters(path).join()) && !ownCallback.test(path);
 const routeOf = (path: string) => new RegExp(`^${path.split(/(\{[A-Za-z0-9]+\})/).map((part) => (part.startsWith('{') ? '[A-Za-z0-9._~-]{1,512}' : escape(part))).join('')}$`);
 
 function checkEntry(key: string, value: CeremonyEntry) {
@@ -1322,7 +1327,7 @@ function checkEntry(key: string, value: CeremonyEntry) {
   }
   if (value.kind === 'oidc-begin' && value.answer !== undefined) fail('an oidc-begin entry answers the navigation');
   if (value.callbackPath !== undefined && (value.kind !== 'oidc-begin' || !callbackTemplate(value.callbackPath))) {
-    fail('callbackPath belongs to an oidc-begin entry and is an absolute path with at most one {provider} segment');
+    fail('callbackPath belongs to an oidc-begin entry and is an absolute path with at most one {provider} segment, never an own return address');
   }
   if (value.purpose !== undefined && (value.kind !== 'oidc-begin' || !['login', 'link', 'reauthenticate', 'test'].includes(value.purpose) || (value.purpose !== 'login' && value.access !== 'session'))) {
     fail('purpose belongs to an oidc-begin entry; link, reauthenticate and test need a session');
@@ -1432,7 +1437,7 @@ export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable
     for (const name of value.alternatives ?? []) if (!held.has(name)) throw new TypeError(`Ceremony ${key}: no start holds the alternative ${name}.`);
   }
   const callback = options.oidcCallbackPath ?? '/auth/oidc/callback/{provider}';
-  if (!callbackTemplate(callback)) throw new TypeError('oidcCallbackPath must be an absolute path with at most one {provider} segment.');
+  if (!callbackTemplate(callback)) throw new TypeError('oidcCallbackPath must be an absolute path with at most one {provider} segment, never an own return address.');
   // One backend callback per provider, so a callback handler knows where its flow returns; one fixed callback per
   // table, so the handler of the fixed callback knows which one it forwards to.
   const callbacks = new Map<string, string>();
@@ -1476,9 +1481,11 @@ export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable
     });
     if (value.prepare) add(key, { method: 'POST', path: routeOf(value.prepare.path) });
     if (value.kind === 'oidc-begin') {
-      const path = routeOf(callbacks.get(value.provider!)!);
-      add(key, { method: 'GET', path, query: /^\?[^#\s]{1,16384}$/, redirect: true });
-      add(key, { method: 'POST', path, redirect: true });
+      const returns = callbacks.get(value.provider!)!;
+      for (const path of returns === shared ? [routeOf(returns), ownCallback] : [routeOf(returns)]) {
+        add(key, { method: 'GET', path, query: /^\?[^#\s]{1,16384}$/, redirect: true });
+        add(key, { method: 'POST', path, redirect: true });
+      }
     }
   }
   return Object.freeze({
@@ -1570,6 +1577,13 @@ export interface Ceremonies {
    * handler of the table's fixed callback (`sharedCallbackPath`): the provider is the one of the flow in progress.
    */
   oidcCallback(provider?: string): RequestHandler;
+  /**
+   * GET and POST (form_post) for the providers of the fixed callback that return on an address of their own (Tasselli's
+   * `UseOwnCallback`), mounted at `auth/external/return/[address]` under the public path base. It forwards as
+   * `oidcCallback()` does, to `/auth/external/return/` and the last segment of the address the browser asked for. A
+   * segment other than 64 lowercase hexadecimal characters goes to `oidc.returnPath` and changes nothing.
+   */
+  oidcOwnCallback(): RequestHandler;
   /** POST: cancels a pending anonymous flow or the held work of a signed-in session. */
   cancel: RequestHandler;
 }
@@ -3118,24 +3132,29 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     }
   };
 
+  const fixedCallbackProviders = () => {
+    const shared = table.sharedCallbackPath;
+    if (shared === undefined) throw new TypeError('No oidc-begin ceremony returns to a fixed OIDC callback.');
+    return oidcProviders.filter((id) => table.callbackPath(id) === shared);
+  };
+
   function oidcCallback(provider?: string): RequestHandler {
-    let served: readonly string[];
-    if (provider === undefined) {
-      const shared = table.sharedCallbackPath;
-      if (shared === undefined) throw new TypeError('No oidc-begin ceremony returns to a fixed OIDC callback.');
-      served = oidcProviders.filter((id) => table.callbackPath(id) === shared);
-    } else {
-      if (!oidcProviders.includes(provider)) throw new TypeError(`No oidc-begin ceremony starts provider ${provider}.`);
-      if (table.callbackPath(provider) === table.sharedCallbackPath) throw new TypeError(`Provider ${provider} returns to the fixed OIDC callback; mount oidcCallback() there.`);
-      served = [provider];
-    }
+    if (provider === undefined) return callbackHandler(fixedCallbackProviders());
+    if (!oidcProviders.includes(provider)) throw new TypeError(`No oidc-begin ceremony starts provider ${provider}.`);
+    if (table.callbackPath(provider) === table.sharedCallbackPath) throw new TypeError(`Provider ${provider} returns to the fixed OIDC callback; mount oidcCallback() there.`);
+    return callbackHandler([provider], { provider });
+  }
+
+  const oidcOwnCallback = (): RequestHandler => callbackHandler(fixedCallbackProviders(), { own: true });
+
+  function callbackHandler(served: readonly string[], { provider, own = false }: { provider?: string; own?: boolean } = {}): RequestHandler {
     // The origins a provider's form_post may come from: its authorization hosts over HTTPS, or its loopback origin.
     const originsOf = (id: string) => {
       const found = options.providers?.get(id);
       return found ? (found.localOrigin ? [found.localOrigin] : found.authorizeHosts.map((host) => `https://${host}`)) : [];
     };
     const servedOrigins = new Set(served.flatMap(originsOf));
-    const handle = async (event: RequestEvent, context: KitContext<Product>) => {
+    const handle = async (event: RequestEvent, context: KitContext<Product>, arrived: string | undefined) => {
       // Only a flow still at its provider takes a callback. A bridge flow that already came back (phase `returned`
       // or `registration`) has spent its correlation: a callback now is forged or replayed, reaches no backend and
       // changes neither its outcome nor flowError.
@@ -3152,7 +3171,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       try {
         const pending = context.pending;
         if (!atProvider || pending?.kind !== 'oidc') throw new AppError('Bff.FlowExpired', 409);
-        const path = table.callbackPath(flowProvider!);
+        const path = arrived ?? table.callbackPath(flowProvider!);
         const method = event.request.method;
         // A form_post comes from the flow's own provider: another origin SvelteKit trusts is refused here.
         if (method === 'POST' && !originsOf(flowProvider!).includes(event.request.headers.get('origin') ?? '')) throw new AppError('Bff.CsrfRejected', 403);
@@ -3251,6 +3270,14 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     };
     return async (event) => {
       try {
+        let arrived: string | undefined;
+        if (own) {
+          // The raw path of the request, never the decoded route parameter: the host compares it character by character.
+          // All of it below the base path, so a route mounted elsewhere never forwards an address nothing arrived on.
+          const { pathname } = new URL(event.request.url);
+          arrived = pathname.slice(Math.max(0, pathname.lastIndexOf(ownCallbackPath)));
+          if (!ownCallback.test(arrived)) return redirect(returnPath);
+        }
         // A form_post (any POST) comes from an origin of a provider this handler serves: SvelteKit's trustedOrigins
         // admit every registered provider on every route. Any other origin, `null` or none reaches no backend and
         // opens no context.
@@ -3272,9 +3299,9 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
             const pending = context.pending;
             return pending?.kind === 'oidc' && typeof pending.callbackNonce === 'string' && pending.expiresAt > Date.now() && constantTimeEqual(pending.callbackNonce, nonce);
           };
-          return await access.open(event, id, admit, (context) => handle(event, context as KitContext<Product>));
+          return await access.open(event, id, admit, (context) => handle(event, context as KitContext<Product>, arrived));
         }
-        return await lockedContext(event, (context) => handle(event, context));
+        return await lockedContext(event, (context) => handle(event, context, arrived));
       } catch (error) {
         logUnexpected(event, 'OIDC callback', error);
         return redirect(returnPath);
@@ -3282,7 +3309,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     };
   }
 
-  const ceremonies: Ceremonies = { table, operation, getState, navigate, oidcCallback, cancel };
+  const ceremonies: Ceremonies = { table, operation, getState, navigate, oidcCallback, oidcOwnCallback, cancel };
   confirmedWrites.set(ceremonies, {
     verifies: Object.values(table.entries).some((value) => value.confirmVerify),
     withContext: <T>(event: RequestEvent, action: (context: KitContext<unknown>) => Promise<T>) => lockedContext(event, action as (context: KitContext<Product>) => Promise<T>),

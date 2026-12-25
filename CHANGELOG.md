@@ -120,6 +120,11 @@ code.
   `/login/oidc/complete` as after a redirect. `CeremonyEntry` has the new optional member `nativeProvider`, which it sets
   (RFC 0029). See
   [sign in with a provider's native SDK](docs/content/ceremonies.md#sign-in-with-a-providers-native-sdk).
+- `bff.oidcOwnCallback()`, for `GET` and `POST` at `src/routes/auth/external/return/[address]/+server.ts`, serves the runtime
+  providers that return on an address of their own (Tasselli's `UseOwnCallback`), and forwards the answer to the address it
+  arrived on. Mount it before a host turns the option on; the table stays as it is, and without the route nothing
+  changes (RFC 0031). See
+  [a return address for each provider](docs/content/ceremonies.md#a-return-address-for-each-provider).
 - A route marked `download: true` gives a file: a success answer is streamed and never decoded, with `result.file`, and an
   error stays JSON (RFC 0028).
 - New subpath `/files`: `fileResponse(result, { inline })` answers the browser with that file. The browser saves it, or may

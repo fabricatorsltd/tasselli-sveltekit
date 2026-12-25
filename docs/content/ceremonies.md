@@ -44,7 +44,7 @@ export const bff = createBff({
 | `clientHeaders: { csrf, requestId, actionExpected }` | `admitWrite` and the operations | `X-App-CSRF`, `X-App-Request-ID`, `X-App-Action-Expected` |
 
 It returns `config`, `layer`, `session`, `transport`, `elevation`, `ceremonies` and `providers`, plus the handlers
-`operation`, `getState`, `navigate`, `oidcCallback` and `cancel`. The ceremony routes are added to the transport for
+`operation`, `getState`, `navigate`, `oidcCallback`, `oidcOwnCallback` and `cancel`. The ceremony routes are added to the transport for
 you. A missing `config` or `store`, or an OIDC ceremony without its provider or `oidc.returnPath`, throws `TypeError`
 at construction; configuration without the store settings answers 503 `Bff.InvalidConfiguration` at request time.
 The root entry imports neither the file store nor `/config/node`, so it loads on Workers.
@@ -74,6 +74,9 @@ export const POST = bff.oidcCallback('apple');
 // src/routes/auth/external/callback/+server.ts: the fixed callback of runtime providers (oidcBegin callbackPath)
 export const GET = bff.oidcCallback();
 export const POST = bff.oidcCallback();
+// src/routes/auth/external/return/[address]/+server.ts: the own return address of a runtime provider
+export const GET = bff.oidcOwnCallback();
+export const POST = bff.oidcOwnCallback();
 // src/routes/api/reauthentication/external/[provider]/begin/+server.ts: Tasselli 0.33 provider reauthentication
 const begins = new Map(['google', 'microsoft'].map((provider) => [provider, bff.operation(`/reauthentication/external/${provider}/begin`)]));
 export const POST: RequestHandler = (event) => begins.get(event.params.provider!)?.(event) ?? error(404);
@@ -792,7 +795,7 @@ random nonce of this flow and the flow's expiry, sealed with AES-256-GCM under a
 never holds the context id outside the context cookie, and a copy of the flow cookie opens nothing but this flow's
 callback. It lives only as long as the flow at its provider:
 
-- Only `oidcCallback` reads it, only on a POST without the context cookie, and only for a stored context whose OIDC
+- Only `oidcCallback` and `oidcOwnCallback` read it, only on a POST without the context cookie, and only for a stored context whose OIDC
   flow is still at its provider and holds the same nonce (compared in constant time). Every other request, a stale,
   tampered, foreign or replayed cookie, or none at all, goes to `oidc.returnPath` without a backend call, and
   creates, stores or sets nothing. A cross-site GET never opens a context through it. Concurrent posts of one cookie
@@ -807,10 +810,10 @@ callback. It lives only as long as the flow at its provider:
 
 Every POST callback also needs an `Origin` of the provider it serves: `https://<host>` for each of its
 `authorizeHosts`, or a `localProvider`'s origin. Any other origin, `Origin: null` or none goes to `oidc.returnPath`
-without opening a context or calling the backend, whatever SvelteKit's `trustedOrigins` admit. On the fixed callback
-the origin must belong to the provider of the flow in progress, or the flow records `Bff.CsrfRejected` (403) as its
-`flowError` and stays. A GET callback is a top-level navigation and carries no meaningful `Origin`, so the check is
-on POST only.
+without opening a context or calling the backend, whatever SvelteKit's `trustedOrigins` admit. On the fixed callback and
+on an own return address the origin must belong to the provider of the flow in progress, or the flow records
+`Bff.CsrfRejected` (403) as its `flowError` and stays. A GET callback is a top-level navigation and carries no meaningful
+`Origin`, so the check is on POST only.
 
 The product must:
 
@@ -821,13 +824,15 @@ The product must:
   synchronizer token and the exact public `Origin`, but product form actions should check theirs, or list the
   callback in [`crossOriginWrites`](hooks.md#writes-from-another-origin), which refuses the provider's origin everywhere else;
 - add the same origins to the CSP `form-action` directive when its pages set one;
-- mount `POST` (and `GET` for a query callback) of `oidcCallback` at the callback path registered with the provider.
+- mount `POST` (and `GET` for a query callback) of `oidcCallback` at the callback path registered with the provider, or of
+  `oidcOwnCallback` for [a return address of its own](#a-return-address-for-each-provider).
 
 ### Runtime providers and a fixed callback
 
 Tasselli's runtime external login (`ExternalLoginBridge`) answers every provider on one fixed callback,
-`/auth/external/callback`, and finds the provider from the protocol state. An `oidcBegin` entry names it with
-`callbackPath`:
+`/auth/external/callback`, unless its definition has
+[a return address of its own](#a-return-address-for-each-provider), and finds the provider from the protocol state. An
+`oidcBegin` entry names the fixed callback with `callbackPath`:
 
 ```ts
 ceremonyTable({
@@ -856,6 +861,35 @@ ceremonyTable({
   `/login/oidc/complete`, a callback by the other method or over the host's form limits records the host's
   `Authentication.ExternalRejected` as `flowError` and keeps the flow, and a link and a reauthentication report their
   own outcome.
+
+#### A return address for each provider
+
+A definition of Tasselli's runtime external login with `UseOwnCallback` answers on a return address of its own,
+`/auth/external/return/` and 64 lowercase hexadecimal characters, and the host refuses an answer that arrives on another
+one. Mount one route for all of them, under the same public path base as the fixed callback:
+
+```ts
+// src/routes/auth/external/return/[address]/+server.ts
+export const GET = bff.oidcOwnCallback();
+export const POST = bff.oidcOwnCallback();
+```
+
+- **Mount it before the host turns the option on.** Without the route the person comes back from the provider to a 404 of the
+  site, and nothing reaches the host. It needs a Tasselli release that has `UseOwnCallback`; with an older one nothing uses
+  the route.
+- **The table does not change.** The entries keep `callbackPath: '/auth/external/callback'`, whether the definition uses its
+  own address or the shared one, so a definition can change without a new release of the site, except for a form_post
+  provider of a site that uses `crossOriginWrites` (below). An own address as
+  `callbackPath` or `oidcCallbackPath` throws `TypeError` at construction, and so does `oidcOwnCallback()` for a table without
+  a fixed callback.
+- **The address comes from the request.** The Kit forwards the last segment of the path the browser asked for, never one of
+  the flow in progress, and does not compare it: the host decides. A segment of another form, an encoded one included, goes to
+  `oidc.returnPath` without a backend call; no outcome or `flowError` is recorded, and a flow in progress stays as it is.
+- All else is as in `oidcCallback()`: one flow per browser, query and form_post, outcomes, return pages, cookies and limits.
+- The [request limit](session.md#limit-the-requests-of-a-client) and the rules of a proxy for `/auth/external/callback` do not
+  cover `/auth/external/return/`: add it.
+- With [`crossOriginWrites`](hooks.md#writes-from-another-origin), list the full own address of each provider that answers by
+  form_post before the host turns the option on for it: `crossOriginWrites` takes exact paths, and refuses the answer on an address that is not listed.
 
 One flow runs per browser, and its cookies are its own:
 
@@ -1031,7 +1065,8 @@ else failed = value; // the object the host answered
   needs its own registry entry and its own two entries.
 - **Some mistakes never come back.** With a wrong client id or callback address the provider shows its own error page and
   does not send the browser back, so there is no outcome and no result. Say so next to the button, with the callback
-  address to register.
+  address to register: the shared one, or [the provider's own](#a-return-address-for-each-provider), which a draft under
+  another key does not share.
 - **The result is per browser.** The Kit keeps it on the server for the five minutes the host gives it, and never sends its
   cookie to the browser. A reload shows it again. A new test drops it, also one that cannot begin, and so does a sign-out.
   Another flow does not.

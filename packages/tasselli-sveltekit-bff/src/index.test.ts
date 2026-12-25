@@ -57,6 +57,7 @@ test('createBff composes the context, the session, step-up and the ceremonies fr
   assert.deepEqual(fake.calls.map((request) => new URL(request.url).pathname), ['/orders', '/auth/session/browser/context', '/auth/identity/login/browser/email-link']);
   assert.throws(() => bff.operation('/login/password'), TypeError, undefined, 'only the enabled ceremonies exist');
   assert.isFunction(bff.oidcCallback('google'));
+  assert.throws(() => bff.oidcOwnCallback(), TypeError, /fixed OIDC callback/);
 });
 
 test('createBff fails closed: programmer errors throw, missing store settings answer 503 at request time', async () => {

@@ -67,6 +67,7 @@ export interface Bff<Product, State = unknown> {
   getState: RequestHandler;
   navigate: RequestHandler;
   oidcCallback(provider?: string): RequestHandler;
+  oidcOwnCallback(): RequestHandler;
   cancel: RequestHandler;
 }
 
@@ -159,6 +160,7 @@ export function createBff<Product = null, State = unknown>(options: BffOptions<P
     getState: ceremonies.getState,
     navigate: ceremonies.navigate,
     oidcCallback: ceremonies.oidcCallback,
+    oidcOwnCallback: ceremonies.oidcOwnCallback,
     cancel: ceremonies.cancel,
   };
   bffInternals.set(bff, { send: options.send, bindings: options.bindings, headers: Object.freeze({ ...tasselliHeaders, ...options.headers }), routes: Object.freeze([...allRoutes, ...session.strategy.routes]) });

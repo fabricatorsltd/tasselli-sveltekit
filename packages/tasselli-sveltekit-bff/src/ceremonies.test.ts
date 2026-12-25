@@ -1318,6 +1318,9 @@ test('the table is restricted, extended and checked at construction', () => {
     ['bad provider', () => ceremonyTable({ entries: { '/x': oidcBegin({ provider: 'Google', path: '/x' }) } })],
     ['bad callback path', () => ceremonyTable({ oidcCallbackPath: '/auth/oidc/callback/{id}' })],
     ['two provider segments', () => ceremonyTable({ oidcCallbackPath: '/auth/{provider}/callback/{provider}' })],
+    ['own address as the table callback', () => ceremonyTable({ oidcCallbackPath: ownPath })],
+    ['own address as an entry callback', () => ceremonyTable({ entries: { '/x': oidcBegin({ provider: 'github', path: '/x', callbackPath: ownPath }) } })],
+    ['own address as a reauthentication callback', () => ceremonyTable({ entries: providerReauthentication({ provider: 'github', returnPath: '/x', callbackPath: ownPath }) })],
     ['entry callback path off an oidc-begin', () => ceremonyTable({ entries: { '/x': { kind: 'write', access: 'session', method: 'POST', path: '/x', fields: {}, callbackPath: '/cb' } } })],
     ['relative entry callback path', () => ceremonyTable({ entries: { '/x': oidcBegin({ provider: 'github', path: '/x', callbackPath: 'auth/external/callback' }) } })],
     [
@@ -3452,6 +3455,179 @@ test('a login flow keeps flowError and adds its outcome; a callback without a fl
   assert.throws(() => ceremonyTable({ entries: { '/oidc/x/link': oidcBegin({ provider: 'google', path: '/x', purpose: 'link' }) } }), TypeError, /session/);
 });
 
+// The own return address of a runtime provider (RFC 0031): the segment names the address the answer arrived on, and the
+// host compares it with the one of the provider in the state.
+const ownAddress = '0a1b2c3d'.repeat(8);
+const ownPath = `/auth/external/return/${ownAddress}`;
+const ownUrl = `https://app.example${ownPath}`;
+const ownRedirect = () => new Response(null, { status: 302, headers: { location: '/login/oidc' } });
+
+test('an own return address is forwarded as it arrived, by query and by form_post, with the cookies of its flow', async () => {
+  const begun = () => withCookies({ authorizationUrl: githubUrl }, [tasselliCookie('.AspNetCore.Correlation.o1', 'c', { path: ownPath, sameSite: 'None' })]);
+  const { op, send, ceremonies, state, calls, requests, jar, withContext } = setup(
+    {
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /product/external/github/begin': [begun(), begun()],
+      [`GET ${ownPath}`]: [ownRedirect()],
+      [`POST ${ownPath}`]: [ownRedirect()],
+    },
+    { table: runtimeTable(), config: withRuntime, registry: runtimeRegistry },
+  );
+  const own = ceremonies.oidcOwnCallback();
+
+  // Under a public path base, which the host never sees.
+  await op('/oidc/github/begin');
+  const query = await send(own, { url: `https://app.example/api${ownPath}?code=c1&state=s1` });
+  assert.deepEqual([query.status, query.headers.get('location')], [303, '/login/oidc']);
+  assert.strictEqual(requests.at(-1)!.url.replace(/^https:\/\/[^/]+/, ''), `${ownPath}?code=c1&state=s1`);
+  assert.include(requests.at(-1)!.headers.get('cookie') ?? '', '.AspNetCore.Correlation.o1=c', 'a cookie scoped to the own address goes with it');
+  assert.isUndefined(await withContext((context) => context.pending));
+  assert.deepEqual((await state()).oidc, { provider: 'github', purpose: 'login', outcome: 'completed' });
+
+  await op('/oidc/github/begin');
+  const form = await send(own, { url: ownUrl, body: 'code=c2&state=s2', ...formPostFrom('https://github.com') });
+  assert.deepEqual([form.status, form.headers.get('location')], [303, '/login/oidc']);
+  assert.strictEqual(await requests.at(-1)!.text(), 'code=c2&state=s2');
+  assert.isFalse(jar.has(flowName));
+  assert.isUndefined((await state()).flowError);
+  assert.deepEqual(calls().filter((call) => call.includes('/auth/external/')), [`GET ${ownPath}`, `POST ${ownPath}`]);
+});
+
+test('an answer on the address of another provider, or on the shared one, reaches the host where it arrived', async () => {
+  const other = 'f'.repeat(64);
+  const refused = () => tasselliErrorResponse('Authentication.ExternalRejected', { status: 401 });
+  const { op, send, ceremonies, state, calls } = setup(
+    {
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /product/external/github/begin': [Response.json({ authorizationUrl: githubUrl })],
+      [`GET /auth/external/return/${other}`]: [refused()],
+      'GET /auth/external/callback': [refused()],
+      [`GET ${ownPath}`]: [ownRedirect()],
+    },
+    { table: runtimeTable(), config: withRuntime, registry: runtimeRegistry },
+  );
+  await op('/oidc/github/begin');
+  for (const [handler, path] of [[ceremonies.oidcOwnCallback(), `/auth/external/return/${other}`], [ceremonies.oidcCallback(), '/auth/external/callback']] as const) {
+    await send(handler, { url: `https://app.example${path}?code=c&state=s` });
+    assert.strictEqual(calls().at(-1), `GET ${path}`);
+    const failed = await state();
+    assert.deepEqual([failed.flowError, failed.oidc?.outcome], ['Authentication.ExternalRejected', 'rejected'], path);
+  }
+  await send(ceremonies.oidcOwnCallback(), { url: `${ownUrl}?code=c&state=s` });
+  assert.deepEqual((await state()).oidc, { provider: 'github', purpose: 'login', outcome: 'completed' }, 'a refusal leaves the flow for the real answer');
+});
+
+test('a segment of another form makes no call, opens no context and keeps the flow', async () => {
+  const store = memoryContextStore();
+  let reads = 0;
+  const counted = { ...store, read: (...from: Parameters<typeof store.read>) => (reads++, store.read(...from)) };
+  const { op, send, ceremonies, state, calls, browser, jar, writes } = setup(
+    {
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /product/external/github/begin': [Response.json({ authorizationUrl: githubUrl })],
+      [`GET ${ownPath}`]: [ownRedirect()],
+    },
+    { table: runtimeTable(), config: withRuntime, registry: runtimeRegistry, store: counted },
+  );
+  // SvelteKit decodes the route parameter: it holds a valid address while the path of the request does not.
+  const own = (event: any) => ceremonies.oidcOwnCallback()(Object.assign(event, { params: { address: ownAddress } })) as Promise<Response>;
+  const segments = {
+    encoded: ownAddress.replace('a', '%61'),
+    'encoded twice': ownAddress.replace('a', '%2561'),
+    'upper case': ownAddress.toUpperCase(),
+    '63 characters': ownAddress.slice(1),
+    '65 characters': `${ownAddress}0`,
+    'not hexadecimal': `g${ownAddress.slice(1)}`,
+    'a final slash': `${ownAddress}/`,
+    'an encoded slash': `x%2F${ownAddress}`,
+    'a path base inside': `api%2Fauth%2Fexternal%2Freturn%2F${ownAddress}`,
+    'an own address below another path': `../callback/${ownAddress}`,
+    'an encoded route': `../%72eturn/${ownAddress}`,
+    'a repeated segment': `${ownAddress},${ownAddress}`,
+    'an encoded line feed': `${ownAddress}%0A`,
+    'a parameter': `${ownAddress};x=1`,
+    'dot segments': `${ownAddress}/..`,
+    'a further segment': `${ownAddress}/callback`,
+    none: '',
+  };
+  const answers = [
+    (segment: string) => ({ url: `https://app.example/auth/external/return/${segment}?code=c&state=s` }),
+    (segment: string) => ({ url: `https://app.example/auth/external/return/${segment}`, body: 'code=c&state=s', ...formPostFrom('https://github.com') }),
+  ];
+  const refuseAll = async () => {
+    const before = reads;
+    for (const [label, segment] of Object.entries(segments)) {
+      for (const answer of answers) {
+        const back = await send(own, answer(segment));
+        assert.deepEqual([back.status, back.headers.get('location'), writes()], [303, '/login/oidc', []], label);
+      }
+    }
+    assert.strictEqual(reads, before, 'the store was not read');
+  };
+  await refuseAll();
+  assert.strictEqual(store.records.size, 0, 'no context was created');
+
+  await op('/oidc/github/begin');
+  const name = await recordName(browser()!);
+  const { version } = store.records.get(name)!;
+  const flow = jar.get(flowName)!.value;
+  await refuseAll();
+  assert.strictEqual(store.records.get(name)!.version, version, 'the context was not written');
+  assert.strictEqual(jar.get(flowName)!.value, flow);
+  const untouched = await state();
+  assert.notProperty(untouched, 'flowError');
+  assert.notProperty(untouched, 'oidc');
+  assert.deepEqual(calls(), ['GET /auth/session/browser/context', 'POST /product/external/github/begin']);
+
+  await send(own, { url: `${ownUrl}?code=c&state=s` });
+  assert.deepEqual((await state()).oidc, { provider: 'github', purpose: 'login', outcome: 'completed' }, 'the flow still takes its real answer');
+});
+
+test('a form_post on an own address needs the flow cookie and the origin of its provider', async () => {
+  const { op, send, ceremonies, state, calls, jar, store, writes } = setup(
+    {
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /product/external/github/begin': [Response.json({ authorizationUrl: githubUrl })],
+      [`POST ${ownPath}`]: [ownRedirect()],
+    },
+    { table: runtimeTable(), config: withRuntime, registry: runtimeRegistry },
+  );
+  const post = (origin = 'https://github.com') => send(ceremonies.oidcOwnCallback(), { url: ownUrl, body: 'code=c&state=s', ...formPostFrom(origin) });
+  assert.strictEqual((await post()).headers.get('location'), '/login/oidc');
+  assert.deepEqual([store.records.size, writes()], [0, []], 'without a cookie nothing is opened');
+
+  await op('/oidc/github/begin');
+  const real = jar.get(flowName)!;
+  jar.set(flowName, { value: 'g'.repeat(100), sameSite: 'none' });
+  await post();
+  jar.set(flowName, real);
+  // Google is registered, and trusted by SvelteKit, but does not return to the fixed callback.
+  for (const origin of ['https://accounts.google.com', 'https://evil.example', 'null']) await post(origin);
+  assert.isFalse(calls().includes(`POST ${ownPath}`));
+  assert.notProperty(await state(), 'flowError');
+  await post();
+  assert.isTrue(calls().includes(`POST ${ownPath}`));
+  assert.deepEqual((await state()).oidc, { provider: 'github', purpose: 'login', outcome: 'completed' });
+});
+
+test('the own address serves the providers of the fixed callback alone', async () => {
+  const table = runtimeTable();
+  const admits = (path: string, of = table) => of.routes.filter((route) => route.path.test(path)).map((route) => [route.method, route.redirect]);
+  assert.deepEqual(admits(ownPath), [['GET', true], ['POST', true]]);
+  for (const path of [ownPath.slice(0, -1), `${ownPath}0`, `${ownPath}/`, `/api${ownPath}`, ownPath.toUpperCase(), `/auth/external/callback/${ownAddress}`, '/auth/external/return/github']) assert.deepEqual(admits(path), [], path);
+  assert.deepEqual(admits(ownPath, googleTable()), [], 'a table without a fixed callback calls no own address');
+  assert.throws(() => setup({}).ceremonies.oidcOwnCallback(), TypeError, /fixed OIDC callback/);
+
+  const { op, send, ceremonies, state, calls } = setup(
+    { 'GET /auth/session/browser/context': [contextAnswer()], 'POST /auth/oidc/google/begin': [Response.json({ authorizationUrl: authorizeUrl })] },
+    { table, config: withRuntime, registry: runtimeRegistry },
+  );
+  await op('/oidc/google/begin');
+  await send(ceremonies.oidcOwnCallback(), { url: `${ownUrl}?code=c&state=s` });
+  assert.strictEqual((await state()).flowError, 'Bff.FlowExpired');
+  assert.isFalse(calls().includes(`GET ${ownPath}`));
+});
+
 // The test of a provider an administrator configured (Tasselli 0.40): github is in the registry and not among the
 // configured providers, as before it is offered to people.
 const testResult = '__Host-tasselli.external.test';
@@ -3552,6 +3728,32 @@ for (const [method, init] of [
       assert.deepEqual([refused.status, refused.body.code], [409, 'Bff.ProviderUnavailable'], use);
       assert.strictEqual(called(`/product/external/github/${use}`), 0, `a tested provider is still not used: ${use}`);
     }
+  });
+}
+
+for (const [use, path, purpose, page] of [
+  ['link', '/product/external/github/link', 'link', '/settings/security'],
+  ['reauth', '/product/external/github/reauth', 'reauthenticate', '/settings/security'],
+  ['test', testRoute, 'test', '/settings/sign-in'],
+] as const) {
+  test(`a flow to ${purpose} comes back on an own address, and a refusal is its own outcome`, async () => {
+    const { op, send, ceremonies, withContext, read, called } = testing(
+      {
+        [`POST ${path}`]: [Response.json({ authorizationUrl: githubUrl })],
+        [`GET ${ownPath}`]: [tasselliErrorResponse('Authentication.ExternalRejected', { status: 401 }), new Response(null, { status: 302, headers: { location: page } })],
+      },
+      { config: withRuntime },
+    );
+    await withContext(signedIn);
+    assert.strictEqual((await op(`/oidc/github/${use}`)).status, 200);
+    for (const outcome of [{ outcome: 'rejected', code: 'Authentication.ExternalRejected' }, { outcome: 'completed' }]) {
+      const back = await send(ceremonies.oidcOwnCallback(), { url: `${ownUrl}?code=c&state=s` });
+      assert.deepEqual([back.status, back.headers.get('location')], [303, page]);
+      const state = await read();
+      assert.deepEqual(state.oidc, { provider: 'github', purpose, ...outcome });
+      assert.notProperty(state, 'flowError');
+    }
+    assert.strictEqual(called(ownPath), 2);
   });
 }
 

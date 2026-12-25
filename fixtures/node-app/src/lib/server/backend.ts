@@ -81,6 +81,10 @@ function oidc(request: Request, path: string, body: string): Response | undefine
     const valid = request.headers.get('content-type') === 'application/x-www-form-urlencoded' && body === 'code=c1&state=s1';
     return new Response(null, { status: 302, headers: { location: valid ? '/sign-in/oidc' : 'https://evil.example/' } });
   }
+  if (path === '/product/external/google/begin' && request.method === 'POST') {
+    return Response.json({ authorizationUrl: 'https://accounts.google.com/o/oauth2/v2/auth?client_id=app&state=s2' });
+  }
+  if (path === `/auth/external/return/${'0a'.repeat(32)}`) return new Response(null, { status: 302, headers: { location: '/sign-in/oidc' } });
   return undefined;
 }
 

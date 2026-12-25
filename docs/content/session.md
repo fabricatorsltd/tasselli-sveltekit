@@ -145,7 +145,9 @@ product [mounts them](ceremonies.md#mount-the-routes):
 
 - every operation (`bff.operation(...)`), reads included and whatever its `access`; one rule on their common prefix, such
   as `/api`, covers them. Give `/login/*`, `/password-reset/*` and `/oidc/<provider>/begin` a lower limit;
-- the OIDC callbacks (`/auth/oidc/callback/<provider>` and `/auth/external/callback`), `GET` and `POST`;
+- the OIDC callbacks (`/auth/oidc/callback/<provider>`, `/auth/external/callback` and, with
+  [`oidcOwnCallback`](ceremonies.md#a-return-address-for-each-provider), `/auth/external/return/`, one limit for all the
+  addresses below it), `GET` and `POST`;
 - the product's own routes that use the session functions (`ensureBinding`, `call`, `authenticatedUpstream`) or change the
   product state of a visitor.
 
@@ -163,7 +165,7 @@ reads of 150 ms take one round trip, not seven. The lock is taken only for what 
 | Binding (`ensureBinding`) and refresh | Single-flight per browser. A call that waited finds the binding or the renewed credentials the first one stored and uses them; it never sends a second refresh, which Tasselli would answer by revoking the session outside its retry window. A refresh token Tasselli refused is dropped before the lock is released, so a waiting call answers 401 `Bff.SessionExpired` without sending it; one whose answer was lost keeps its request id, which the waiting call sends again. A refresh cookie that lapsed while the call waited ends the session there as a refusal does (`sessionExpired`, `onUnauthorized`, 401), with nothing sent |
 | Storing a context that changed | The record is merged with what other calls stored since it was read, then written under its version |
 | A `checkpoint` | Stored before the upstream call it protects, as a claim (below) |
-| Every ceremony (`operation`, `getState`, `cancel`, `navigate`, `oidcCallback`), every request that is not GET or HEAD (form actions, POST endpoints), a new browser (its first cookie and record) and an unreadable record | Held for the whole call, so these run one after the other as before: a flow, an OIDC outcome or a receipt is found by one request only, and a rotation is followed by the calls that come after it |
+| Every ceremony (`operation`, `getState`, `cancel`, `navigate`, `oidcCallback`, `oidcOwnCallback`), every request that is not GET or HEAD (form actions, POST endpoints), a new browser (its first cookie and record) and an unreadable record | Held for the whole call, so these run one after the other as before: a flow, an OIDC outcome or a receipt is found by one request only, and a rotation is followed by the calls that come after it |
 
 A call that waits for the lock gives up when the call that holds it keeps it for 3 minutes, or for longer when a route's
 `timeoutMs` allows a longer call: it answers 503 `Bff.ContextUnavailable` and logs `Context lock failed: ELOCKWAIT`. The

@@ -30,6 +30,8 @@ export const bff = createBff({
       ...emailConfirmationCode(),
       // Apple answers with a cross-site form_post, which SvelteKit admits only from csrf.trustedOrigins.
       '/oidc/apple/begin': oidcBegin({ provider: 'apple', path: '/auth/oidc/apple/begin' }),
+      // A runtime provider with a return address of its own (oidcOwnCallback).
+      '/oidc/google/begin': oidcBegin({ provider: 'google', path: '/product/external/google/begin', callbackPath: '/auth/external/callback' }),
     },
   }),
   oidc: { returnPath: '/sign-in/oidc' },
