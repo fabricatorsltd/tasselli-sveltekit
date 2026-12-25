@@ -12,7 +12,7 @@ import type { Trace } from './trace.ts';
 let settings: Record<string, unknown> = {
   publicOrigin: 'https://app.example',
   backendOrigin: 'https://api.example',
-  bffSecret: 's'.repeat(40),
+  bffSecret: 's'.padEnd(40, '01234'),
   locales: ['en', 'de'],
   baseLocale: 'en',
 };

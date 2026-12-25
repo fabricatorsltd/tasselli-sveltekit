@@ -32,12 +32,12 @@ const config = defineBffConfig(
   () => ({
     publicOrigin: 'https://app.example',
     backendOrigin: 'https://api.example',
-    bffSecret: 's'.repeat(40),
+    bffSecret: 's'.padEnd(40, '01234'),
     locales: ['en'],
     baseLocale: 'en',
     providers: ['google'],
     stateDirectory: '/var/lib/app',
-    stateKey: 'q'.repeat(43),
+    stateKey: 'q'.padEnd(43, '01234'),
     singleNode: 'true',
   }),
   { sealedContext: true },
@@ -67,11 +67,11 @@ const newId = () => `request-${String(++counter).padStart(12, '0')}`;
 const settings = {
   publicOrigin: 'https://app.example',
   backendOrigin: 'https://api.example',
-  bffSecret: 's'.repeat(40),
+  bffSecret: 's'.padEnd(40, '01234'),
   locales: ['en'],
   baseLocale: 'en',
   stateDirectory: '/var/lib/app',
-  stateKey: 'q'.repeat(43),
+  stateKey: 'q'.padEnd(43, '01234'),
   singleNode: 'true',
 };
 const withoutProviders = defineBffConfig(() => settings, { sealedContext: true });
@@ -668,7 +668,7 @@ test('an OIDC callback is refused without a flow, off a local path, or too large
 const formPostFrom = (origin: string) => ({ method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin }, crossSite: true });
 const formPost = formPostFrom('https://accounts.google.com');
 const flowName = '__Host-app-context-oidc';
-const stateKey = 'q'.repeat(43);
+const stateKey = 'q'.padEnd(43, '01234');
 
 test('a cross-site form_post finishes its flow through the sealed flow cookie, never the Lax context cookie', async () => {
   const { op, send, ceremonies, state, calls, requests, jar, writes, browser, withContext } = setup({
@@ -707,6 +707,20 @@ test('a cross-site form_post finishes its flow through the sealed flow cookie, n
   assert.isUndefined((await state()).flowError, 'a replayed cookie leaves no error behind');
 });
 
+test('a form_post finishes a flow that began before the state key changed', async () => {
+  let keys: { stateKey: string; stateKeyPrevious?: string } = { stateKey };
+  const { op, send, ceremonies, calls, state } = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/oidc/google/begin': [Response.json({ authorizationUrl: authorizeUrl })],
+    'POST /auth/oidc/callback/google': [new Response(null, { status: 302, headers: { location: '/login/oidc' } })],
+  }, { config: defineBffConfig(() => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.padEnd(40, '01234'), locales: ['en'], baseLocale: 'en', providers: ['google'], stateDirectory: '/var/lib/app', singleNode: 'true', ...keys }), { sealedContext: true }) });
+  await op('/oidc/google/begin');
+  keys = { stateKey: 'n'.padEnd(43, '01234'), stateKeyPrevious: stateKey };
+  await send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google', body: 'code=c1&state=s1', ...formPost });
+  assert.strictEqual(calls().at(-1), 'POST /auth/oidc/callback/google');
+  assert.isUndefined((await state()).flowError);
+});
+
 test('a cross-site callback without a live flow cookie reaches no backend and creates or changes nothing', async () => {
   const { op, send, ceremonies, calls, jar, writes, store, browser, withContext } = setup({
     'GET /auth/session/browser/context': [contextAnswer()],
@@ -731,8 +745,8 @@ test('a cross-site callback without a live flow cookie reaches no backend and cr
   const forgedValues = {
     'the context id in clear, as an unsealed cookie would hold it': `${id}.${nonce}`,
     'a tampered seal': tampered,
-    'another nonce': await sealFlow(stateKey, { id, nonce: 'n'.repeat(43), expiresAt }),
-    'an unknown context': await sealFlow(stateKey, { id: 'u'.repeat(43), nonce, expiresAt }),
+    'another nonce': await sealFlow(stateKey, { id, nonce: 'n'.padEnd(43, '01234'), expiresAt }),
+    'an unknown context': await sealFlow(stateKey, { id: 'u'.padEnd(43, '01234'), nonce, expiresAt }),
     'an expired cookie': await sealFlow(stateKey, { id, nonce, expiresAt: Date.now() - 1 }),
     'a malformed id': await sealFlow(stateKey, { id: '../x', nonce, expiresAt }),
     'another key': await sealFlow('r'.repeat(43), { id, nonce, expiresAt }),

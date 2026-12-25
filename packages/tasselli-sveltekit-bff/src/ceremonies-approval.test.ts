@@ -12,7 +12,7 @@ import type { UpstreamObservation } from './transport.ts';
 // held for what the approval was begun for.
 
 const config = defineBffConfig(
-  () => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en', stateDirectory: '/var/lib/app', stateKey: 'q'.repeat(43), singleNode: 'true' }),
+  () => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.padEnd(40, '01234'), locales: ['en'], baseLocale: 'en', stateDirectory: '/var/lib/app', stateKey: 'q'.padEnd(43, '01234'), singleNode: 'true' }),
   { sealedContext: true },
 );
 

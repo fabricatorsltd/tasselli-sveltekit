@@ -9,11 +9,11 @@ const config = defineBffConfig(
   () => ({
     publicOrigin: 'https://app.example',
     backendOrigin: 'https://api.example',
-    bffSecret: 's'.repeat(40),
+    bffSecret: 's'.padEnd(40, '01234'),
     locales: ['en'],
     baseLocale: 'en',
     stateDirectory: '/var/lib/app',
-    stateKey: 'q'.repeat(43),
+    stateKey: 'q'.padEnd(43, '01234'),
     singleNode: 'true',
   }),
   { sealedContext: true },
@@ -97,7 +97,7 @@ test('a beat sends the checked client id and state with the sealed session and a
   assert.strictEqual(response.status, 200);
   assert.strictEqual(response.headers.get('cache-control'), 'private, no-store');
   assert.deepEqual(await response.json(), snapshot());
-  assert.deepEqual(seen, [['csrf-1', 's'.repeat(40), { clientId: client, state: 'editing' }]]);
+  assert.deepEqual(seen, [['csrf-1', 's'.padEnd(40, '01234'), { clientId: client, state: 'editing' }]]);
   assert.strictEqual(fake.calls[0]!.headers.get('cookie'), `${prefix}access=a1; ${prefix}client=binding-1`);
 });
 

@@ -14,11 +14,11 @@ const config = defineBffConfig(
   () => ({
     publicOrigin: 'https://app.example',
     backendOrigin: 'https://api.example',
-    bffSecret: 's'.repeat(40),
+    bffSecret: 's'.padEnd(40, '01234'),
     locales: ['en'],
     baseLocale: 'en',
     stateDirectory: '/var/lib/app',
-    stateKey: 'q'.repeat(43),
+    stateKey: 'q'.padEnd(43, '01234'),
     singleNode: 'true',
   }),
   { sealedContext: true },
@@ -146,7 +146,7 @@ test('the stream watches the product scope on the sealed session and passes inbo
   assert.strictEqual(url, 'https://api.example/hubs/notifications');
   assert.strictEqual(headers.Cookie, `${prefix}access=a1; ${prefix}client=binding-1`, 'the sealed cookies, never the browser ones');
   assert.strictEqual(headers.Origin, 'https://app.example');
-  assert.strictEqual(headers['X-Bff-Secret'], 's'.repeat(40));
+  assert.strictEqual(headers['X-Bff-Secret'], 's'.padEnd(40, '01234'));
   assert.strictEqual(headers['User-Agent'], 'Test/1.0');
   assert.notProperty(headers, 'Authorization');
   assert.deepEqual(hub.sent.slice(0, 2), [{ protocol: 'json', version: 1 }, { type: 1, invocationId: '1', target: 'Watch', arguments: ['company:42'] }]);

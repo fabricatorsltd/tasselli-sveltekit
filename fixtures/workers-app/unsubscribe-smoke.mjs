@@ -47,7 +47,7 @@ const miniflare = new Miniflare(
         modulesRoot: workerDirectory,
         compatibilityDate: wrangler.compatibility_date,
         compatibilityFlags: wrangler.compatibility_flags,
-        bindings: { ...bindings, FIXTURE_STATE_KEY: 'k'.repeat(43) },
+        bindings: { ...bindings, FIXTURE_STATE_KEY: 'k'.padEnd(43, '01234') },
         serviceBindings: { ASSETS: () => new Response('Not found', { status: 404 }), BACKEND: () => new Response(null, { status: 500 }) },
       },
     ],

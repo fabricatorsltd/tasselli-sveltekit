@@ -9,11 +9,11 @@ const config = defineBffConfig(
   () => ({
     publicOrigin: 'https://app.example',
     backendOrigin: 'https://api.example',
-    bffSecret: 's'.repeat(40),
+    bffSecret: 's'.padEnd(40, '01234'),
     locales: ['en'],
     baseLocale: 'en',
     stateDirectory: '/var/lib/app',
-    stateKey: 'q'.repeat(43),
+    stateKey: 'q'.padEnd(43, '01234'),
     singleNode: 'true',
   }),
   { sealedContext: true },
@@ -107,7 +107,7 @@ test('the list reads the product scope with the sealed session and answers check
   assert.deepEqual(await response.json(), { items: [sample()], unread: 3, unreadCapped: false, nextAfter: 'ZGVm' });
   const request = fake.calls[0]!;
   assert.strictEqual(request.headers.get('cookie'), `${prefix}access=a1; ${prefix}client=binding-1`);
-  assert.strictEqual(request.headers.get('x-bff-secret'), 's'.repeat(40));
+  assert.strictEqual(request.headers.get('x-bff-secret'), 's'.padEnd(40, '01234'));
 });
 
 test('the unread count, the scope list and the preferences are re-shaped and checked', async () => {

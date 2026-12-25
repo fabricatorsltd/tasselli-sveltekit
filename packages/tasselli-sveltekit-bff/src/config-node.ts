@@ -10,13 +10,13 @@ export interface NodeEnvironmentConfigOptions extends EnvironmentConfigOptions {
   /** The variables to read. Defaults to `process.env`, read on every request. */
   env?: Record<string, string | undefined>;
   /**
-   * Lets each secret (`BFF_SECRET`, `TRACE_SECRET`, `STATE_KEY`) come from a file named by the same variable with the
+   * Lets each secret (`BFF_SECRET`, `TRACE_SECRET`, `STATE_KEY`, `STATE_KEY_PREVIOUS`) come from a file named by the same variable with the
    * suffix `_FILE`, read once, when `bffConfigFromEnv` is called. Off by default: a `_FILE` variable is not read.
    */
   secretFiles?: boolean;
 }
 
-const secretNames = ['BFF_SECRET', 'TRACE_SECRET', 'STATE_KEY'];
+const secretNames = ['BFF_SECRET', 'TRACE_SECRET', 'STATE_KEY', 'STATE_KEY_PREVIOUS'];
 
 // The value of a secret file, or why it cannot be used. The reason never carries the path or the message of the cause: a
 // secret set where its path belongs would be logged.
@@ -44,7 +44,7 @@ export function bffConfigFromEnv(options: NodeEnvironmentConfigOptions = {}): Bf
   for (const secret of secretNames) {
     const name = (rest.envPrefix ?? 'APP_') + secret;
     const path = variables[`${name}_FILE`];
-    if (!path || (secret === 'STATE_KEY' && !rest.sealedContext)) continue;
+    if (!path || (secret.startsWith('STATE_KEY') && !rest.sealedContext)) continue;
     const file = variables[name] ? undefined : readSecret(path);
     if (!file) issues.push(`${name} and ${name}_FILE are both set`);
     else if ('issue' in file) issues.push(`${name}_FILE ${file.issue}`);

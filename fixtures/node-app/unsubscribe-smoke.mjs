@@ -36,7 +36,7 @@ const env = {
   FIXTURE_BACKEND_ORIGIN: `https://127.0.0.1:${backend.address().port}`,
   FIXTURE_BFF_SECRET: secret,
   FIXTURE_STATE_DIRECTORY: join(directory, 'contexts'),
-  FIXTURE_STATE_KEY: 'k'.repeat(43),
+  FIXTURE_STATE_KEY: 'k'.padEnd(43, '01234'),
   FIXTURE_SINGLE_NODE: 'true',
   FIXTURE_REALTIME_CA: certFile,
 };

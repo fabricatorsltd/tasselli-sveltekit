@@ -18,7 +18,7 @@ const timeoutMs = 30_000;
 const config = defineBffConfig(() => ({
   publicOrigin: 'https://app.example',
   backendOrigin: 'https://api.example',
-  bffSecret: 's'.repeat(40),
+  bffSecret: 's'.padEnd(40, '01234'),
   locales: ['en'],
   baseLocale: 'en',
 }));
@@ -250,7 +250,7 @@ test('the unsubscribe Worker ends its time limit with the forward, and still cut
     return new Promise<Response>((_, reject) => init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason)));
   };
   const worker = createUnsubscribeWorker({
-    config: defineBffConfig(() => ({ publicOrigin: 'https://app.example', backendBinding: 'BACKEND', backendOrigin: 'https://api.internal', bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en' })),
+    config: defineBffConfig(() => ({ publicOrigin: 'https://app.example', backendBinding: 'BACKEND', backendOrigin: 'https://api.internal', bffSecret: 's'.padEnd(40, '01234'), locales: ['en'], baseLocale: 'en' })),
   });
   const post = () =>
     worker.fetch(

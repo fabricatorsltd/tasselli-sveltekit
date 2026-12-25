@@ -16,7 +16,7 @@ import type { NodeServer, NodeServerOptions } from './node-server.ts';
 import type { RealtimeProbeAnswer } from './realtime.ts';
 
 const token = `u1.${'A'.repeat(35)}.${'b'.repeat(43)}`;
-const secret = 's'.repeat(40);
+const secret = 's'.padEnd(40, '01234');
 const directory = mkdtempSync(join(tmpdir(), 'kit-node-unsubscribe-'));
 const [keyFile, certFile] = [join(directory, 'key.pem'), join(directory, 'cert.pem')];
 execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', keyFile, '-out', certFile, '-days', '1', '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1'], { stdio: 'ignore' });

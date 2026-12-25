@@ -11,7 +11,7 @@ import { createWebhooks, webhookRoutes, type WebhooksOptions } from './webhooks.
 // the Kit keeps of it (the outcome, never the answer).
 
 const config = defineBffConfig(
-  () => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en', stateDirectory: '/var/lib/app', stateKey: 'q'.repeat(43), singleNode: 'true' }),
+  () => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.padEnd(40, '01234'), locales: ['en'], baseLocale: 'en', stateDirectory: '/var/lib/app', stateKey: 'q'.padEnd(43, '01234'), singleNode: 'true' }),
   { sealedContext: true },
 );
 
@@ -21,7 +21,7 @@ type Handler = Response | ((request: Request) => Response | Promise<Response>);
 const prefix = '__Host-tasselli-';
 const id = '6f9619ff-8b86-4011-b42d-00c04fd430c8';
 const secretId = '0f9619ff-8b86-4011-b42d-00c04fd430c1';
-const secretValue = `whsec_${'A'.repeat(43)}=`;
+const secretValue = `whsec_${'A'.padEnd(43, '01234')}=`;
 const challengeId = 'c'.repeat(22);
 const ticket = `${challengeId}.${'k'.repeat(43)}`;
 const in5 = () => new Date(Date.now() + 300_000).toISOString();

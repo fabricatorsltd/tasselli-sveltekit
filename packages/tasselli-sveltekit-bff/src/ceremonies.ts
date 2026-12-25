@@ -3289,7 +3289,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           const name = flowCookie(event);
           const raw = event.request.method === 'POST' && name ? (event.cookies.get(name) ?? '') : '';
           const access = flowAccess.get(layer);
-          const sealed = store && flowCookiePattern.test(raw) ? ((await unsealFlow(store.key, raw)) as { id?: unknown; nonce?: unknown; expiresAt?: unknown } | undefined) : undefined;
+          const sealed = store && flowCookiePattern.test(raw) ? ((await unsealFlow(store.key, raw, store.previousKey)) as { id?: unknown; nonce?: unknown; expiresAt?: unknown } | undefined) : undefined;
           const { id, nonce, expiresAt } = sealed ?? {};
           if (!access || typeof id !== 'string' || !browserIdPattern.test(id) || typeof nonce !== 'string' || typeof expiresAt !== 'number' || expiresAt <= Date.now()) return redirect(returnPath);
           const admit = (context: KitContext<unknown>) => {

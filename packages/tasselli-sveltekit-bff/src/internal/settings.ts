@@ -11,9 +11,12 @@ import {
  * store on a single node; `shared` is a store every instance shares (a Durable Object store), chosen with
  * `contextStore: 'shared'`.
  */
-export type BffStoreSettings =
-  | { kind: 'file'; directory: string; key: string; contextCookie: string; singleNode: true }
-  | { kind: 'shared'; key: string; contextCookie: string };
+export type BffStoreSettings = {
+  key: string;
+  /** The state key before the last change, set while what it sealed is still in use: it opens, and never seals. */
+  previousKey?: string;
+  contextCookie: string;
+} & ({ kind: 'file'; directory: string; singleNode: true } | { kind: 'shared' });
 
 /**
  * Where the transport reaches the backend: a public HTTPS origin, or a platform binding (a Workers service or VPC
@@ -57,6 +60,7 @@ export interface BffSettingsInput {
   providers?: unknown;
   stateDirectory?: unknown;
   stateKey?: unknown;
+  stateKeyPrevious?: unknown;
   contextCookie?: unknown;
   singleNode?: unknown;
 }
@@ -100,6 +104,10 @@ export class BffConfigurationError extends AppError {
 const defaultContextCookie = '__Host-app-context';
 
 const secretLength = { min: 32, max: 4096 };
+// A random secret of 32 characters never has so few different ones, not even one made of digits alone.
+const fewestCharacters = 5;
+const weak = (secret: string) => new Set(secret.trim()).size < fewestCharacters;
+const weakText = `must be random: it has fewer than ${fewestCharacters} different characters`;
 const stateKeyPattern = /^[A-Za-z0-9_-]{43}$/;
 const providerPattern = /^[a-z][a-z0-9-]{0,31}$/;
 // RFC 6265 token characters after the __Host- prefix.
@@ -168,9 +176,11 @@ function validate(input: BffSettingsInput, options: BffConfigOptions): BffSettin
   const notCarried = 'must be text a request header can carry: no line break or null character inside, plain ASCII is safest';
   if (!secretValid(bffSecret)) issues.push(`${name('bffSecret')} must be ${secretLength.min} to ${secretLength.max} characters, not counting surrounding spaces`);
   else if (!headerCarries(bffSecret as string)) issues.push(`${name('bffSecret')} ${notCarried}`);
+  else if (weak(bffSecret as string)) issues.push(`${name('bffSecret')} ${weakText}`);
   if (traceSecret !== undefined) {
     if (!secretValid(traceSecret)) issues.push(`${name('traceSecret')} must be ${secretLength.min} to ${secretLength.max} characters, not counting surrounding spaces`);
     else if (!headerCarries(traceSecret as string)) issues.push(`${name('traceSecret')} ${notCarried}`);
+    else if (weak(traceSecret as string)) issues.push(`${name('traceSecret')} ${weakText}`);
     else if (traceSecret === bffSecret) issues.push(`${name('traceSecret')} must differ from ${name('bffSecret')}`);
   }
 
@@ -213,18 +223,29 @@ function validate(input: BffSettingsInput, options: BffConfigOptions): BffSettin
   let store: BffStoreSettings | undefined;
   if (options.sealedContext) {
     const key = value('stateKey');
+    const previous = value('stateKeyPrevious');
     const contextCookie = value('contextCookie') ?? defaultContextCookie;
     if (typeof key !== 'string' || !stateKeyPattern.test(key)) issues.push(`${name('stateKey')} must be 32 bytes in unpadded base64url`);
+    else if (weak(key)) issues.push(`${name('stateKey')} ${weakText}`);
+    else {
+      // The backend receives the other two with every request.
+      for (const [field, secret] of [['bffSecret', bffSecret], ['traceSecret', traceSecret]] as const) {
+        if (typeof secret === 'string' && secret.trim() === key) issues.push(`${name('stateKey')} must differ from ${name(field)}`);
+      }
+    }
+    // Only its form: a key refused by the checks above can still be the one to move away from.
+    if (previous !== undefined && (typeof previous !== 'string' || !stateKeyPattern.test(previous))) issues.push(`${name('stateKeyPrevious')} must be 32 bytes in unpadded base64url`);
+    const previousKey = typeof previous === 'string' && previous !== key ? { previousKey: previous } : {};
     if (typeof contextCookie !== 'string' || !hostCookiePattern.test(contextCookie)) issues.push(`${name('contextCookie')} must be a valid __Host- cookie name`);
     if (options.contextStore === 'shared') {
-      if (typeof key === 'string' && typeof contextCookie === 'string') store = { kind: 'shared', key, contextCookie };
+      if (typeof key === 'string' && typeof contextCookie === 'string') store = { kind: 'shared', key, ...previousKey, contextCookie };
     } else {
       const directory = value('stateDirectory');
       if (typeof directory !== 'string' || !absolutePathPattern.test(directory)) issues.push(`${name('stateDirectory')} must be an absolute path`);
       const singleNode = value('singleNode');
       if (singleNode !== true && singleNode !== 'true') issues.push(`${name('singleNode')} must be true: the file store serves a single node`);
       if (typeof directory === 'string' && typeof key === 'string' && typeof contextCookie === 'string') {
-        store = { kind: 'file', directory, key, contextCookie, singleNode: true };
+        store = { kind: 'file', directory, key, ...previousKey, contextCookie, singleNode: true };
       }
     }
   }
@@ -290,11 +311,12 @@ const environmentNames: Readonly<Record<BffSettingsField, string>> = Object.free
   providers: 'PROVIDERS',
   stateDirectory: 'STATE_DIRECTORY',
   stateKey: 'STATE_KEY',
+  stateKeyPrevious: 'STATE_KEY_PREVIOUS',
   contextCookie: 'CONTEXT_COOKIE',
   singleNode: 'SINGLE_NODE',
 });
 
-const storeFields: readonly BffSettingsField[] = ['stateDirectory', 'stateKey', 'contextCookie', 'singleNode'];
+const storeFields: readonly BffSettingsField[] = ['stateDirectory', 'stateKey', 'stateKeyPrevious', 'contextCookie', 'singleNode'];
 const fileStoreFields: readonly BffSettingsField[] = ['stateDirectory', 'singleNode'];
 
 export interface EnvironmentConfigOptions extends Omit<BffConfigOptions, 'labels'> {

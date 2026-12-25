@@ -7,8 +7,8 @@ import { requestEvent, type TestRequestEventInit } from './testing.ts';
 const config = defineBffConfig(() => ({
   publicOrigin: 'https://app.example',
   backendOrigin: 'https://api.example',
-  bffSecret: 's'.repeat(40),
-  traceSecret: 't'.repeat(40),
+  bffSecret: 's'.padEnd(40, '01234'),
+  traceSecret: 't'.padEnd(40, '01234'),
   locales: ['en', 'it'],
   baseLocale: 'en',
 }));
@@ -77,7 +77,7 @@ test('forwards a hit on a decoy path as a GET of the configured entry, with the 
   assert.isUndefined(sent[0]!.body);
   const headers = sent[0]!.headers;
   assert.strictEqual(headers.get('x-bff-client-ip'), '198.51.100.7', 'the platform address, never a request header');
-  assert.strictEqual(headers.get('x-bff-secret'), 's'.repeat(40));
+  assert.strictEqual(headers.get('x-bff-secret'), 's'.padEnd(40, '01234'));
   assert.deepEqual(
     [...headers.keys()].sort(),
     ['accept', 'origin', 'traceparent', 'x-bff-client-ip', 'x-bff-secret', 'x-tasselli-trace-secret'],

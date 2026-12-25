@@ -7,8 +7,8 @@ import type { Trace } from './trace.ts';
 const config = defineBffConfig(() => ({
   publicOrigin: 'https://app.example',
   backendOrigin: 'https://api.example',
-  bffSecret: 's'.repeat(40),
-  traceSecret: 't'.repeat(40),
+  bffSecret: 's'.padEnd(40, '01234'),
+  traceSecret: 't'.padEnd(40, '01234'),
   locales: ['en', 'de'],
   baseLocale: 'en',
 }));
@@ -56,8 +56,8 @@ test('requests are built from scratch: provenance, trace and presentation header
   assert.deepEqual(Object.keys(headers).sort(), ['accept', 'origin', 'traceparent', 'x-bff-client-ip', 'x-bff-secret', 'x-locale', 'x-tasselli-trace-secret', 'x-timezone']);
   assert.strictEqual(headers.origin, 'https://app.example');
   assert.strictEqual(headers['x-bff-client-ip'], '198.51.100.7');
-  assert.strictEqual(headers['x-bff-secret'], 's'.repeat(40));
-  assert.strictEqual(headers['x-tasselli-trace-secret'], 't'.repeat(40));
+  assert.strictEqual(headers['x-bff-secret'], 's'.padEnd(40, '01234'));
+  assert.strictEqual(headers['x-tasselli-trace-secret'], 't'.padEnd(40, '01234'));
   assert.match(headers.traceparent!, new RegExp(`^00-${trace.traceId}-[0-9a-f]{16}-01$`), 'the request trace, never the browser one');
   assert.strictEqual(headers['x-locale'], 'de', 'the chosen UI language');
   assert.strictEqual(headers['x-timezone'], 'Europe/Berlin', 'the resolved zone');
@@ -91,7 +91,7 @@ test('the client address reaches the backend as one IP address or not at all, an
     const left = fakeSend(() => tasselliSuccessResponse({}));
     const other = createTransport({ config, send: left.send, routes });
     for (const given of none) await send(other, given);
-    assert.deepEqual(left.calls.map((request) => [request.headers.has('x-bff-client-ip'), request.headers.get('x-bff-secret')]), none.map(() => [false, 's'.repeat(40)]));
+    assert.deepEqual(left.calls.map((request) => [request.headers.has('x-bff-client-ip'), request.headers.get('x-bff-secret')]), none.map(() => [false, 's'.padEnd(40, '01234')]));
     assert.strictEqual(logged.length, 1);
     assert.match(logged[0]!, /^\[address\] the client address the platform gives is not one IP address .*ADDRESS_HEADER/);
     assert.notMatch(logged[0]!, /198\.51|192\.0|client\.example/, 'the log names no address');
@@ -337,7 +337,7 @@ test('onError sees the body of a failure before the error is thrown', async () =
 test('header names can be renamed', async () => {
   const { transport, event, calls } = setup(() => new Response(null, { status: 204 }), { headers: { bffSecret: 'x-shop-bff-secret', clientIp: 'x-shop-client-ip' } });
   await transport.upstream(event, '/orders/0123abcd');
-  assert.strictEqual(calls[0]!.headers.get('x-shop-bff-secret'), 's'.repeat(40));
+  assert.strictEqual(calls[0]!.headers.get('x-shop-bff-secret'), 's'.padEnd(40, '01234'));
   assert.strictEqual(calls[0]!.headers.get('x-shop-client-ip'), '198.51.100.7');
   assert.isNull(calls[0]!.headers.get('x-bff-secret'));
   assert.throws(() => createTransport({ config, routes, headers: { bffSecret: 'bad header' } }), TypeError);
@@ -798,7 +798,7 @@ const bindingConfig = (origin?: string) =>
     publicOrigin: 'https://app.example',
     backendBinding: 'BACKEND',
     ...(origin === undefined ? {} : { backendOrigin: origin }),
-    bffSecret: 's'.repeat(40),
+    bffSecret: 's'.padEnd(40, '01234'),
     locales: ['en'],
     baseLocale: 'en',
   }));
@@ -827,7 +827,7 @@ test('a backend binding carries every request with the Kit headers and needs no 
   const sent = fake.calls[0]!;
   assert.strictEqual(sent.url, 'https://backend.invalid/orders?page=2', 'a reserved origin that never resolves');
   assert.strictEqual(sent.headers.get('origin'), 'https://app.example', 'the public origin, never the browser one');
-  assert.strictEqual(sent.headers.get('x-bff-secret'), 's'.repeat(40));
+  assert.strictEqual(sent.headers.get('x-bff-secret'), 's'.padEnd(40, '01234'));
   assert.match(sent.headers.get('traceparent')!, new RegExp(`^00-${trace.traceId}-[0-9a-f]{16}-01$`));
   assert.strictEqual(sent.redirect, 'manual');
   await rejected(transport.upstream(event, '/admin'));
@@ -858,7 +858,7 @@ test('a missing binding, or one without fetch, answers 503 Bff.InvalidConfigurat
 
 test('forwardPublicOrigin sends the configured public address, whatever the browser sends, and nobody else can', async () => {
   const forwarding = (forwardPublicOrigin?: boolean) =>
-    defineBffConfig(() => ({ publicOrigin: 'https://app.example:8443', backendBinding: 'BACKEND', forwardPublicOrigin, bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en' }));
+    defineBffConfig(() => ({ publicOrigin: 'https://app.example:8443', backendBinding: 'BACKEND', forwardPublicOrigin, bffSecret: 's'.padEnd(40, '01234'), locales: ['en'], baseLocale: 'en' }));
   const event = () =>
     requestEvent({
       url: 'https://evil.example/api/orders',
@@ -981,7 +981,7 @@ test('an error that carries a held challenge answers it as the challenge member,
 });
 
 test('a remembered factor goes in its own header when it has the secret shape, and a product cannot set that header', async () => {
-  const secret = 'S'.repeat(43);
+  const secret = 'S'.padEnd(43, '01234');
   const { transport, event, calls } = setup([tasselliSuccessResponse({})], { routes: confirmable });
   await transport.upstream(event, '/orders', { method: 'POST', body: {}, rememberedFactor: secret });
   assert.strictEqual(calls[0]!.headers.get('x-tasselli-remembered-factor'), secret);

@@ -5,12 +5,12 @@ import { memoryContextStore, requestEvent, type TestRequestEvent } from './testi
 
 // How often the sealed context is serialised and its CSRF token computed. Node only: it counts calls of the globals.
 
-let stateKey = 'q'.repeat(43);
+let stateKey = 'q'.padEnd(43, '01234');
 const config = defineBffConfig(
   () => ({
     publicOrigin: 'https://app.example',
     backendOrigin: 'https://api.example',
-    bffSecret: 's'.repeat(40),
+    bffSecret: 's'.padEnd(40, '01234'),
     locales: ['en'],
     baseLocale: 'en',
     stateDirectory: '/var/lib/app',
@@ -23,7 +23,7 @@ const product = defineProductContext<{ marker: string; count: number }>({ initia
 
 afterEach(() => {
   vi.restoreAllMocks();
-  stateKey = 'q'.repeat(43);
+  stateKey = 'q'.padEnd(43, '01234');
 });
 
 async function setup() {
@@ -59,9 +59,9 @@ test('a rotation or another state key within the request gets its own token', as
     const old = await layer.csrfToken(event, context);
     layer.rotateContext(event, context);
     const moved = await layer.csrfToken(event, context);
-    stateKey = 'r'.repeat(43);
+    stateKey = 'r'.padEnd(43, '01234');
     const other = await layer.csrfToken(event, context);
-    stateKey = 'q'.repeat(43);
+    stateKey = 'q'.padEnd(43, '01234');
     return [old, moved, other];
   });
   assert.strictEqual(new Set([before, rotated, rekeyed]).size, 3);

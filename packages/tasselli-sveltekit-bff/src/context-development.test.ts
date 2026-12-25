@@ -13,7 +13,7 @@ const bytes = (...values: number[]) => new Uint8Array(values);
 const layerAt = (publicOrigin: string, store: ContextStore, contextStore: 'file' | 'shared' = 'shared') =>
   createContextLayer({
     config: defineBffConfig(
-      () => ({ publicOrigin, backendOrigin: 'https://api.example', bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en', stateKey: 'q'.repeat(43), stateDirectory: '/var/lib/app', singleNode: 'true' }),
+      () => ({ publicOrigin, backendOrigin: 'https://api.example', bffSecret: 's'.padEnd(40, '01234'), locales: ['en'], baseLocale: 'en', stateKey: 'q'.padEnd(43, '01234'), stateDirectory: '/var/lib/app', singleNode: 'true' }),
       { sealedContext: true, contextStore },
     ),
     store,

@@ -21,7 +21,7 @@ export interface HeldRememberedFactor {
 /** The secret as Tasselli writes it: 32 random bytes, unpadded base64url. */
 export const rememberedSecretPattern = /^[A-Za-z0-9_-]{43}$/;
 
-type CookieSettings = Pick<BffStoreSettings, 'contextCookie' | 'key'>;
+type CookieSettings = Pick<BffStoreSettings, 'contextCookie' | 'key' | 'previousKey'>;
 
 /** The name of the BFF's remembered factor cookie: the context cookie's name and `-rf`. */
 export const rememberedCookieName = (store: Pick<BffStoreSettings, 'contextCookie'>) => `${store.contextCookie}-rf`;
@@ -33,7 +33,7 @@ export async function readRememberedFactor(event: RequestEvent, store: CookieSet
   if (!store) return undefined;
   const raw = event.cookies.get(rememberedCookieName(store));
   if (!raw || raw.length > 512) return undefined;
-  const value = (await unsealRemembered(store.key, raw)) as { s?: unknown; e?: unknown; k?: unknown } | undefined;
+  const value = (await unsealRemembered(store.key, raw, store.previousKey)) as { s?: unknown; e?: unknown; k?: unknown } | undefined;
   if (!value || typeof value !== 'object' || typeof value.s !== 'string' || !rememberedSecretPattern.test(value.s) || typeof value.e !== 'number' || !(value.e > Date.now())) return undefined;
   const skip = typeof value.k === 'number' && value.k > Date.now() ? { skipUntil: value.k } : {};
   return { secret: value.s, expiresAt: value.e, ...skip };

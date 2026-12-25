@@ -208,7 +208,7 @@ test('no record leaks across keys: an object answers only for its own key, and n
 
 test('the context layer runs on the shared store: a new browser is stored, read back and rotated', async () => {
   const config = defineBffConfig(
-    () => ({ publicOrigin: 'https://app.example', backendBinding: 'BACKEND', bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en', stateKey: 'q'.repeat(43) }),
+    () => ({ publicOrigin: 'https://app.example', backendBinding: 'BACKEND', bffSecret: 's'.padEnd(40, '01234'), locales: ['en'], baseLocale: 'en', stateKey: 'q'.padEnd(43, '01234') }),
     { sealedContext: true, contextStore: 'shared' },
   );
   const store = durableObjectContextStore(namespace());
@@ -243,7 +243,7 @@ test('a function that returns the namespace is called at each use, never at crea
   });
   const layer = createContextLayer({
     config: defineBffConfig(
-      () => ({ publicOrigin: 'https://app.example', backendBinding: 'BACKEND', bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en', stateKey: 'q'.repeat(43) }),
+      () => ({ publicOrigin: 'https://app.example', backendBinding: 'BACKEND', bffSecret: 's'.padEnd(40, '01234'), locales: ['en'], baseLocale: 'en', stateKey: 'q'.padEnd(43, '01234') }),
       { sealedContext: true, contextStore: 'shared' },
     ),
     store,

@@ -4,6 +4,7 @@ import { defineBffConfig } from './config.ts';
 import { createContextLayer, type KitContext } from './context.ts';
 import { createElevation } from './elevation.ts';
 import { unsealRemembered } from './internal/crypto.ts';
+import { readRememberedFactor } from './internal/remembered.ts';
 import { createSession, sealedContext } from './session.ts';
 import {
   fakeSend,
@@ -25,9 +26,9 @@ import {
 // Kit's own sealed cookie, presented on the next primary login and on the state, suppressed after a tenant entry refused
 // for a second factor, forgotten through the two routes, and never shown to the page.
 
-const stateKey = 'q'.repeat(43);
+const stateKey = 'q'.padEnd(43, '01234');
 const config = defineBffConfig(
-  () => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en', stateDirectory: '/var/lib/app', stateKey, singleNode: 'true' }),
+  () => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.padEnd(40, '01234'), locales: ['en'], baseLocale: 'en', stateDirectory: '/var/lib/app', stateKey, singleNode: 'true' }),
   { sealedContext: true },
 );
 
@@ -36,7 +37,7 @@ type Handler = Response | ((request: Request) => Response | Promise<Response>);
 
 const prefix = '__Host-tasselli-';
 const rfName = '__Host-app-context-rf';
-const secret = 'S'.repeat(43);
+const secret = 'S'.padEnd(43, '01234');
 const other = 'T'.repeat(43);
 const client = () => tasselliCookie(`${prefix}client`, 'binding-1', { maxAge: 30 * 86_400 });
 const contextAnswer = () => tasselliSessionResponse(tasselliSessionContext({ csrfToken: 'csrf-1' }), { cookies: [client()] });
@@ -330,7 +331,7 @@ test('a lapsed, forged or foreign cookie presents nothing', async () => {
   const { sealFlow, sealRemembered } = await import('./internal/crypto.ts');
   const cases = {
     lapsed: await sealRemembered(stateKey, { s: secret, e: Date.now() - 1 }),
-    'another key': await sealRemembered('r'.repeat(43), { s: secret, e: Date.now() + 60_000 }),
+    'another key': await sealRemembered('r'.padEnd(43, '01234'), { s: secret, e: Date.now() + 60_000 }),
     'a flow cookie': await sealFlow(stateKey, { s: secret, e: Date.now() + 60_000 }),
     'a malformed secret': await sealRemembered(stateKey, { s: 'short', e: Date.now() + 60_000 }),
     'plain text': secret,
@@ -444,4 +445,14 @@ test('the entries that name the remembered factor are checked at construction', 
   fails({ ...tasselliCeremonies['/login/second-factor/totp']!, fields: { code: field.text(64), rememberFactor: field.text(5) } });
   assert.doesNotThrow(() => ceremonyTable());
   assert.strictEqual(sealedContext().takeRememberedFactor !== undefined, true);
+});
+
+test('a factor sealed under the previous state key is still held, and under any other key it is none', async () => {
+  const { sealRemembered } = await import('./internal/crypto.ts');
+  const expiresAt = Date.now() + 60_000;
+  const event = requestEvent({ cookies: { [rfName]: await sealRemembered(stateKey, { s: secret, e: expiresAt }) } });
+  const next = { contextCookie: '__Host-app-context', key: 'n'.padEnd(43, '01234') };
+  assert.deepEqual(await readRememberedFactor(event, { ...next, previousKey: stateKey }), { secret, expiresAt });
+  assert.isUndefined(await readRememberedFactor(event, next));
+  assert.isUndefined(await readRememberedFactor(event, { ...next, previousKey: 'r'.padEnd(43, '01234') }));
 });

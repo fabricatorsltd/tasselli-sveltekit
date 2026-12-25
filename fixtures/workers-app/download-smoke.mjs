@@ -63,7 +63,7 @@ const miniflare = new Miniflare(
     modulesRoot: workerDirectory,
     compatibilityDate: wrangler.compatibility_date,
     compatibilityFlags: wrangler.compatibility_flags,
-    bindings: { ...wrangler.vars, FIXTURE_BFF_SECRET: 'fixture-secret-'.padEnd(40, 'x'), FIXTURE_BACKEND_BINDING: 'BACKEND', FIXTURE_STATE_KEY: 'k'.repeat(43) },
+    bindings: { ...wrangler.vars, FIXTURE_BFF_SECRET: 'fixture-secret-'.padEnd(40, 'x'), FIXTURE_BACKEND_BINDING: 'BACKEND', FIXTURE_STATE_KEY: 'k'.padEnd(43, '01234') },
     serviceBindings: { ASSETS: () => new Response('Not found', { status: 404 }), BACKEND: { external: { address: `127.0.0.1:${backend.address().port}`, http: {} } } },
   }),
 );

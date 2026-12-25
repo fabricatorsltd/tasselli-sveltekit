@@ -307,8 +307,8 @@ interface OpenContext {
   transient: boolean;
   /** The record as last read or stored; a context equal to it is not written again. */
   snapshot: string;
-  /** The CSRF token of the id the browser presented; undefined for a new browser. */
-  presentedCsrf: string | undefined;
+  /** The CSRF tokens of the id the browser presented, one for each state key; none for a new browser. */
+  presentedCsrf: readonly string[];
   /** Opened by an id the request named outside the context cookie: it never follows the cookie. */
   presented: boolean;
   /** Opened without the lock (a GET or HEAD request of a stored context): other calls may store meanwhile. */
@@ -533,13 +533,18 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   };
   // The CSRF tokens computed during one request, by id and key: the parallel loads of one render compute one.
   const tokens = new WeakMap<RequestEvent['cookies'], Map<string, Promise<string>>>();
-  const csrfOf = (event: RequestEvent, id: string): Promise<string> => {
-    const { key } = storeSettings(event);
+  const csrfOf = (event: RequestEvent, id: string, key = storeSettings(event).key): Promise<string> => {
     let known = tokens.get(event.cookies);
     if (!known) tokens.set(event.cookies, (known = new Map()));
     let token = known.get(`${id} ${key}`);
     if (!token) known.set(`${id} ${key}`, (token = csrfTokenFor(key, id)));
     return token;
+  };
+  // What a page of this browser may send: its token under the state key, and under the previous one while it is set, since a
+  // page opened before the key changed holds that one.
+  const presentedTokens = (event: RequestEvent, id: string): Promise<string[]> => {
+    const { key, previousKey } = storeSettings(event);
+    return Promise.all([key, ...(previousKey === undefined ? [] : [previousKey])].map((stateKey) => csrfOf(event, id, stateKey)));
   };
   const remember = (event: RequestEvent, id: string, stored: StoredContext | null) => void recordsOf(event).set(id, { answer: Promise.resolve(stored), at: Date.now() });
 
@@ -609,7 +614,8 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     if (!stored) return { context: fresh(), version: null, discarded: false, stored: false };
     let value: Partial<KitContext<Product>>;
     try {
-      value = (await unseal(storeSettings(event).key, id, stored.sealed)) as Partial<KitContext<Product>>;
+      const { key, previousKey } = storeSettings(event);
+      value = (await unseal(key, id, stored.sealed, previousKey)) as Partial<KitContext<Product>>;
       if (!value || typeof value !== 'object' || value.schema !== 1 || !value.cookies || typeof value.cookies !== 'object' || typeof value.expiresAt !== 'number') {
         throw new TypeError('Invalid context shape.');
       }
@@ -929,7 +935,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     if (!presented && !locked && known && (method === 'GET' || method === 'HEAD')) {
       const loaded = await load(event, id, await cachedRead(event, id));
       if (loaded.stored && !loaded.discarded) {
-        const presentedCsrf = await csrfOf(event, id);
+        const presentedCsrf = await presentedTokens(event, id);
         const state: OpenContext = { id, version: loaded.version, known, stored: true, transient: transientJar(loaded.context), snapshot: JSON.stringify(loaded.context), presentedCsrf, presented: false, shared: true, holding: false, moved: false, cookieless, opened: id, due: false, ended: false, after };
         return run(event, loaded.context, state, action);
       }
@@ -951,7 +957,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
       const loaded = await load(event, id, !presented && minted.get(event.cookies) === id ? await cachedRead(event, id) : undefined);
       if (presented && (!loaded.stored || loaded.discarded || !presented.admit(loaded.context))) throw new AppError('Bff.FlowExpired', 409);
       const context = loaded.context;
-      const presentedCsrf = known ? await csrfOf(event, id) : undefined;
+      const presentedCsrf = known ? await presentedTokens(event, id) : [];
       const state: OpenContext = { id, version: loaded.version, known, stored: loaded.stored, transient: transientJar(context), snapshot: JSON.stringify(context), presentedCsrf, presented: !!presented, shared: false, holding: true, moved: false, cookieless, opened: id, due: false, ended: false, after };
       if (loaded.discarded) rotateContext(event, context);
       return await run(event, context, state, action);
@@ -1027,8 +1033,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   }
 
   function matchesCsrf(context: KitContext<Product>, candidate: string): boolean {
-    const expected = open.get(context)?.presentedCsrf;
-    return expected !== undefined && constantTimeEqual(candidate, expected);
+    return (open.get(context)?.presentedCsrf ?? []).filter((expected) => constantTimeEqual(candidate, expected)).length > 0;
   }
 
   function identityEvent(context: KitContext<Product>, event: IdentityEvent, info: IdentityEventInfo = {}) {

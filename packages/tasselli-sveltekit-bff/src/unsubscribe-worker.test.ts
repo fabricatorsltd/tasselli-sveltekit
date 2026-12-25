@@ -7,7 +7,7 @@ const config = defineBffConfig(() => ({
   publicOrigin: 'https://app.example',
   backendBinding: 'BACKEND',
   backendOrigin: 'https://api.internal',
-  bffSecret: 's'.repeat(40),
+  bffSecret: 's'.padEnd(40, '01234'),
   locales: ['en'],
   baseLocale: 'en',
 }));
@@ -50,7 +50,7 @@ test('a one-click POST without Origin is forwarded with the secret and the clien
   assert.strictEqual(request.body, 'List-Unsubscribe=One-Click');
   const allowed = ['content-length', 'content-type', 'x-bff-client-ip', 'x-bff-secret'];
   assert.deepEqual(Object.keys(request.headers).filter((name) => !allowed.includes(name)), [], 'only the forwarder headers');
-  assert.strictEqual(request.headers['x-bff-secret'], 's'.repeat(40));
+  assert.strictEqual(request.headers['x-bff-secret'], 's'.padEnd(40, '01234'));
   assert.strictEqual(request.headers['x-bff-client-ip'], '198.51.100.7');
   assert.strictEqual(request.headers['content-type'], 'application/x-www-form-urlencoded');
 });
@@ -190,7 +190,7 @@ test('createUnsubscribeWorker checks its options', () => {
 
 test('with forwardPublicOrigin the forwarder names the configured public address, never what the client sent', async () => {
   const { env, seen: requests } = backend();
-  const forwarding = defineBffConfig(() => ({ publicOrigin: 'https://app.example', backendBinding: 'BACKEND', forwardPublicOrigin: true, bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en' }));
+  const forwarding = defineBffConfig(() => ({ publicOrigin: 'https://app.example', backendBinding: 'BACKEND', forwardPublicOrigin: true, bffSecret: 's'.padEnd(40, '01234'), locales: ['en'], baseLocale: 'en' }));
   const init = form(undefined, { 'x-forwarded-host': 'evil.example', 'x-forwarded-proto': 'http' });
   for (const used of [forwarding, config]) await createUnsubscribeWorker({ config: used }).fetch(new Request(`https://app.example/notifications/unsubscribe/${token}`, init), env);
   assert.deepEqual(requests.map(({ headers }) => [headers['x-forwarded-proto'], headers['x-forwarded-host'], headers['x-forwarded-for']]), [['https', 'app.example', undefined], [undefined, undefined, undefined]]);

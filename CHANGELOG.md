@@ -27,6 +27,11 @@ code.
   its own `ActionChallenge`. **Migration:** handle it where code switches over these types.
 - `@tasselli/sveltekit-bff` and `@tasselli/sveltekit-presentation`: `OidcPurpose` gains `test`. **Migration:** handle it
   where code switches over the type.
+- `@tasselli/sveltekit-bff`: `BFF_SECRET`, `TRACE_SECRET` and `STATE_KEY` with fewer than 5 different characters, and a
+  `STATE_KEY` equal to one of the other two, are an invalid configuration (503 `Bff.InvalidConfiguration`). A random value
+  always passes. **Migration:** replace such a value of the first two before the update, in tests too. Change a refused
+  `STATE_KEY` together with the update: everyone signs in again, unless every instance changes at once and has the old key as
+  `STATE_KEY_PREVIOUS`. See [change the state key](docs/content/configuration.md#change-the-state-key).
 - `@tasselli/sveltekit-ui`: a product's own step-up handler that offers `deviceKeyApproval` for a confirmable write must
   begin it with the request's new `originalRequestId`. **Migration:** pass it to `beginApproval`; a handler that offers only
   the other methods needs no change.
@@ -36,6 +41,9 @@ code.
 - A route or a `write` or `read` ceremony entry marked `errorFields: true` passes the fields of a validation error to the
   browser, each with its code and `max` and never the text of the backend (RFC 0029). See
   [errors](docs/content/transport.md#validation-fields).
+- `STATE_KEY_PREVIOUS` (`stateKeyPrevious`, `store.previousKey`): the state key can change without signing everybody out. The
+  previous one still opens the stored contexts, a sign-in under way and a remembered device, and admits the pages opened
+  before. See [change the state key](docs/content/configuration.md#change-the-state-key).
 - Four ceremonies for the approval, at sign-in and at step-up. A poll the person has not answered yet is passed through as
   202 `{ status, retryAfterSeconds }`, with no state read, context write or receipt. Every poll of a sign-in code carries one
   backend request id, and a refused or expired code never ends the pending login. See
@@ -72,8 +80,8 @@ code.
   address, TLS 1.2 or later, for a deployment without a proxy that ends TLS. `SIGHUP` reads renewed files again. Without
   the option the server speaks plain HTTP as before. See
   [HTTPS without a proxy](docs/content/runtimes.md#https-without-a-proxy).
-- `bffConfigFromEnv({ secretFiles: true })` takes `BFF_SECRET`, `TRACE_SECRET` and `STATE_KEY` from a file named by the
-  same variable with the suffix `_FILE`, such as `APP_BFF_SECRET_FILE=/run/secrets/bff_secret`. A file is read once, at the
+- `bffConfigFromEnv({ secretFiles: true })` takes `BFF_SECRET`, `TRACE_SECRET`, `STATE_KEY` and `STATE_KEY_PREVIOUS` from a file
+  named by the same variable with the suffix `_FILE`, such as `APP_BFF_SECRET_FILE=/run/secrets/bff_secret`. A file is read once, at the
   start. Without the option a `_FILE` variable is not read. See
   [secrets from files](docs/content/configuration.md#secrets-from-files).
 - `fabricators.tasselli` adds `deviceKeyApproval`, `>=0.39.0 <0.40.0`. CI runs the contract test against 0.39.1 too, with the

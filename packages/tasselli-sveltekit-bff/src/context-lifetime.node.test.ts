@@ -34,12 +34,12 @@ import {
 const minute = 60_000;
 const hour = 60 * minute;
 const day = 24 * hour;
-const stateKey = 'q'.repeat(43);
+const stateKey = 'q'.padEnd(43, '01234');
 const config = defineBffConfig(
   () => ({
     publicOrigin: 'https://app.example',
     backendOrigin: 'https://api.example',
-    bffSecret: 's'.repeat(40),
+    bffSecret: 's'.padEnd(40, '01234'),
     locales: ['en'],
     baseLocale: 'en',
     stateDirectory: '/var/lib/app',

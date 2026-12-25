@@ -6,7 +6,7 @@ import { createTransport, type RouteMatcher, type UpstreamObservation } from './
 const config = defineBffConfig(() => ({
   publicOrigin: 'https://app.example',
   backendOrigin: 'https://api.example',
-  bffSecret: 's'.repeat(40),
+  bffSecret: 's'.padEnd(40, '01234'),
   locales: ['en'],
   baseLocale: 'en',
 }));

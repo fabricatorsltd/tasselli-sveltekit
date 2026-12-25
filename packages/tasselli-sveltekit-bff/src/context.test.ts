@@ -11,11 +11,11 @@ const config = defineBffConfig(
   () => ({
     publicOrigin: 'https://app.example',
     backendOrigin: 'https://api.example',
-    bffSecret: 's'.repeat(40),
+    bffSecret: 's'.padEnd(40, '01234'),
     locales: ['en'],
     baseLocale: 'en',
     stateDirectory: '/var/lib/app',
-    stateKey: 'q'.repeat(43),
+    stateKey: 'q'.padEnd(43, '01234'),
     singleNode: 'true',
   }),
   { sealedContext: true },
@@ -383,7 +383,7 @@ test('an identity event leaves an empty slot when the product cannot make its in
 });
 
 test('without the store settings the context layer answers 503 Bff.InvalidConfiguration', async () => {
-  const plain = defineBffConfig(() => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en' }));
+  const plain = defineBffConfig(() => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.padEnd(40, '01234'), locales: ['en'], baseLocale: 'en' }));
   const error = await rejected(createContextLayer({ config: plain, store: memoryContextStore() }).withContext(requestEvent(), async () => undefined));
   assert.deepEqual([error.code, error.status], ['Bff.InvalidConfiguration', 503]);
 });
@@ -546,7 +546,7 @@ test('a record stored under the id itself, as before, is not opened by that id',
 
 test('settings that declare a shared store refuse a single-node store, also behind a namespace', async () => {
   const shared = defineBffConfig(
-    () => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en', stateKey: 'q'.repeat(43) }),
+    () => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.padEnd(40, '01234'), locales: ['en'], baseLocale: 'en', stateKey: 'q'.padEnd(43, '01234') }),
     { sealedContext: true, contextStore: 'shared' },
   );
   const singleNode: ContextStore = { ...memoryContextStore(), singleNode: true };
@@ -991,4 +991,57 @@ test('the parallel loads of one request read the store once and see what an earl
   await inner.write(await recordName(id), record.sealed, record.version);
   await layer.withContext({ ...event } as TestRequestEvent, async (context) => void (context.product.theme = 'z'));
   assert.strictEqual(await layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => context.product.theme), 'z');
+});
+
+test('after a change of the state key, the previous one still opens a record and admits an open page, until it is unset', async () => {
+  const [old, next] = ['o'.padEnd(43, '01234'), 'n'.padEnd(43, '01234')];
+  const { singleNode: _single, ...store } = memoryContextStore();
+  // One instance with these keys, over the store every instance shares.
+  const instance = (stateKey: string, stateKeyPrevious?: string) => createContextLayer({
+    config: defineBffConfig(() => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.padEnd(40, '01234'), locales: ['en'], baseLocale: 'en', stateKey, stateKeyPrevious }), { sealedContext: true, contextStore: 'shared' }),
+    store,
+    product: drafts,
+  });
+  const first = requestEvent({ method: 'POST' });
+  await instance(old).withContext(first, async (context) => void (context.product.theme = 'dark'));
+  const page = cookieOf(first)!.value!;
+  const visit = async (layer: ReturnType<typeof instance>, method: string, action?: (context: KitContext<Drafts>) => void) => {
+    const event = requestEvent({ method, cookies: { '__Host-app-context': page } });
+    const seen = await layer.withContext(event, async (context) => {
+      const token = await layer.csrfToken(event, context);
+      action?.(context);
+      return { theme: context.product.theme, token };
+    });
+    return { ...seen, moved: cookieOf(event)?.value };
+  };
+  const oldToken = (await visit(instance(old), 'GET')).token;
+
+  for (const method of ['GET', 'POST']) {
+    const event = requestEvent({ method, cookies: { '__Host-app-context': page } });
+    const layer = instance(next, old);
+    await layer.withContext(event, async (context) => {
+      assert.strictEqual(context.product.theme, 'dark', method);
+      const token = await layer.csrfToken(event, context);
+      assert.notStrictEqual(token, oldToken, 'a new page gets the token of the new key');
+      assert.deepEqual([oldToken, token, 'x'.repeat(43)].map((candidate) => layer.matchesCsrf(context, candidate)), [true, true, false], method);
+    });
+  }
+  // The next write seals under the new key: the previous one is no longer needed for this record.
+  assert.isUndefined((await visit(instance(next, old), 'POST', (context) => void (context.product.theme = 'light'))).moved);
+  assert.strictEqual((await visit(instance(next), 'GET')).theme, 'light');
+  // An instance not changed yet that knows the new key as its other one reads that record too, and admits both pages.
+  const waiting = instance(old, next);
+  const newToken = (await visit(instance(next), 'GET')).token;
+  const event = requestEvent({ method: 'POST', cookies: { '__Host-app-context': page } });
+  await waiting.withContext(event, async (context) => {
+    assert.strictEqual(context.product.theme, 'light');
+    assert.deepEqual([oldToken, newToken].map((token) => waiting.matchesCsrf(context, token)), [true, true]);
+  });
+  // Without it the record is unreadable: a new visitor, and the old token opens nothing.
+  const last = requestEvent({ method: 'POST', cookies: { '__Host-app-context': page } });
+  const alone = instance('z'.padEnd(43, '01234'));
+  await alone.withContext(last, async (context) => {
+    assert.isNull(context.product.theme);
+    assert.isFalse(alone.matchesCsrf(context, newToken));
+  });
 });

@@ -10,11 +10,11 @@ const config = defineBffConfig(
   () => ({
     publicOrigin: 'https://app.example',
     backendOrigin: 'https://api.example',
-    bffSecret: 's'.repeat(40),
+    bffSecret: 's'.padEnd(40, '01234'),
     locales: ['en'],
     baseLocale: 'en',
     stateDirectory: '/var/lib/app',
-    stateKey: 'q'.repeat(43),
+    stateKey: 'q'.padEnd(43, '01234'),
     singleNode: 'true',
   }),
   { sealedContext: true },
@@ -24,7 +24,7 @@ const prefix = '__Host-tasselli-';
 const id = '6f9619ff-8b86-4011-b42d-00c04fd430c8';
 const secretId = '0f9619ff-8b86-4011-b42d-00c04fd430c1';
 const deliveryId = '1f9619ff-8b86-4011-b42d-00c04fd430c2';
-const secretValue = `whsec_${'A'.repeat(43)}=`;
+const secretValue = `whsec_${'A'.padEnd(43, '01234')}=`;
 const cursor = '639000000000000000:6f9619ff8b864011b42d00c04fd430c8';
 type Handler = Response | ((request: Request) => Response | Promise<Response>);
 type Product = { scope?: string };
@@ -145,7 +145,7 @@ test('the list reads the product scope with the sealed session and answers check
   assert.deepEqual(await (await webhooks.get(get(who, `/webhooks/subscriptions/${id}`, { params: { id } }) as never)).json(), sample());
   const request = fake.calls[0]!;
   assert.strictEqual(request.headers.get('cookie'), `${prefix}access=a1; ${prefix}client=binding-1`);
-  assert.strictEqual(request.headers.get('x-bff-secret'), 's'.repeat(40));
+  assert.strictEqual(request.headers.get('x-bff-secret'), 's'.padEnd(40, '01234'));
 });
 
 test('a create sends the rebuilt body and passes the secret to the browser in that answer only', async () => {

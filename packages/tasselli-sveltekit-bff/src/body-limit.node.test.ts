@@ -16,7 +16,7 @@ import { errorResponse } from './transport.ts';
 // behind a real server, so the failure the routes see is the one of a running product.
 
 const config = defineBffConfig(
-  () => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en', stateDirectory: '/var/lib/app', stateKey: 'q'.repeat(43), singleNode: 'true' }),
+  () => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.padEnd(40, '01234'), locales: ['en'], baseLocale: 'en', stateDirectory: '/var/lib/app', stateKey: 'q'.padEnd(43, '01234'), singleNode: 'true' }),
   { sealedContext: true },
 );
 const prefix = '__Host-tasselli-';

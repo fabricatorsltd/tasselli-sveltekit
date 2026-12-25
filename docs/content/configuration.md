@@ -42,7 +42,7 @@ Names below follow the prefix, `APP_` by default (`envPrefix` must be upper case
 | `BACKEND_ORIGIN` | `backend.origin` | without `BACKEND_BINDING` | HTTPS origin, different from the public origin; with `BACKEND_BINDING`, HTTP or HTTPS |
 | `BACKEND_BINDING` | `backend.binding` | without `BACKEND_ORIGIN` | the name of the platform binding that reaches the backend: a letter or `_`, then up to 63 letters, digits or `_` |
 | `FORWARD_PUBLIC_ORIGIN` | `forwardPublicOrigin` | no | `true` or `false`, default `false`; `true` only with `BACKEND_BINDING`. [Tells a backend reached over HTTP the public address](transport.md#tell-the-backend-the-public-address) |
-| `BFF_SECRET` | `bffSecret` | yes | 32 to 4096 characters, surrounding spaces not counted, that a request header can carry: no line break or null character inside (one at the end is fine); plain ASCII is safest |
+| `BFF_SECRET` | `bffSecret` | yes | 32 to 4096 characters, surrounding spaces not counted, that a request header can carry: no line break or null character inside (one at the end is fine); plain ASCII is safest; at least 5 different characters, which any random value has |
 | `TRACE_SECRET` | `traceSecret` | no | same rules, different from the BFF secret |
 | `SUPPORTED_LOCALES` | `presentation.locales` | yes | comma-separated, at most 100, no duplicates |
 | `DEFAULT_LOCALE` | `presentation.baseLocale` | yes | one of the locales |
@@ -60,7 +60,8 @@ Read only with `sealedContext: true` (the sealed context store):
 | Variable | Setting | Rule |
 | --- | --- | --- |
 | `STATE_DIRECTORY` | `store.directory` | absolute path; not read with `contextStore: 'shared'` |
-| `STATE_KEY` | `store.key` | 32 bytes as unpadded base64url (43 characters) |
+| `STATE_KEY` | `store.key` | 32 random bytes as unpadded base64url (43 characters), with at least 5 different characters; different from the BFF secret and the trace secret, which the backend receives |
+| `STATE_KEY_PREVIOUS` | `store.previousKey` | optional: the state key before a [change of it](#change-the-state-key), in the same form |
 | `CONTEXT_COOKIE` | `store.contextCookie` | a valid `__Host-` cookie name, default `__Host-app-context` |
 | `SINGLE_NODE` | `store.singleNode` | must be `true`: the file store serves a single node; not read with `contextStore: 'shared'` |
 
@@ -71,10 +72,34 @@ store (503 `Bff.InvalidConfiguration`).
 
 A list with no entries (an empty or blank value) counts as absent.
 
+### Change the state key
+
+`STATE_KEY` seals the stored contexts and the Kit's own cookies, and every CSRF token derives from it. Replaced alone, it
+opens none of them any more, and everyone signs in again. To keep the sessions, set the old key as `STATE_KEY_PREVIOUS`
+beside the new one. The previous key opens what it sealed and admits the pages opened before the change; everything new is
+sealed under `STATE_KEY`, and a stored context moves to it with its next write.
+
+- **With one server** (the file store), set both and restart.
+- **With a shared store, or a deployment that replaces the instances one by one**, change in two steps. First deploy the
+  current key as `STATE_KEY` and the new one as `STATE_KEY_PREVIOUS` everywhere, then swap the two. An instance that does not
+  know the key of a record takes the browser for a new visitor, and signs that person out for good.
+- Unset the previous key once the lifetime of a context (`lifetimeMs`, 30 days by default) has passed since the last instance
+  took the new one. A context without a write in that time has expired by then. A device the person chose to remember may be
+  asked for the second factor once more.
+- **Do not set a key that may have leaked** as the previous one: whoever holds it could go on opening and making what it
+  seals. Replace it alone, and everyone signs in again.
+
+A key this Kit refuses, because it has too few different characters or equals another secret, cannot be the `STATE_KEY` of the
+first step. Where it equals another secret, replace that other one instead. Otherwise set the new key and the refused one as the
+previous in one go: people stay signed in only when every instance changes at once. Such a key is easy to guess, or known to the
+backend, so replacing it alone is the safer choice.
+
+Create a key with `node -e "console.log(crypto.randomBytes(32).toString('base64url'))"`.
+
 ### Secrets from files
 
-With `bffConfigFromEnv({ secretFiles: true })`, `BFF_SECRET`, `TRACE_SECRET` and `STATE_KEY` can each come from a file, as
-container platforms mount secrets: set the variable with the suffix `_FILE` to the path instead. Without the option a
+With `bffConfigFromEnv({ secretFiles: true })`, `BFF_SECRET`, `TRACE_SECRET`, `STATE_KEY` and `STATE_KEY_PREVIOUS` can each
+come from a file, as container platforms mount secrets: set the variable with the suffix `_FILE` to the path instead. Without the option a
 `_FILE` variable is not read.
 
 ```sh
@@ -88,10 +113,9 @@ APP_STATE_KEY_FILE=/run/secrets/state_key
   variable counts as unset.
 - A file that cannot be read, is empty or is not UTF-8 text is an invalid configuration too, and no default replaces it.
   These issues are reported before the other settings are checked, and name the variable, never the path or the content.
-- Each file is read once, when `bffConfigFromEnv` is called at the start of the server. The Kit holds one value of each
-  secret and no previous one, so a rotated secret needs a restart. After a change of `STATE_KEY` the stored contexts cannot
-  be opened any more and everyone signs in again.
-- `STATE_KEY_FILE` is read only with `sealedContext: true`, as `STATE_KEY`. No other variable takes the suffix, and
+- Each file is read once, when `bffConfigFromEnv` is called at the start of the server. A changed secret
+  needs a restart, and a changed `STATE_KEY` also [its previous value](#change-the-state-key).
+- `STATE_KEY_FILE` and `STATE_KEY_PREVIOUS_FILE` are read only with `sealedContext: true`, as their variables. No other variable takes the suffix, and
   `bffConfigFromBindings` reads no file: on Workers a secret is a binding.
 
 ## Options

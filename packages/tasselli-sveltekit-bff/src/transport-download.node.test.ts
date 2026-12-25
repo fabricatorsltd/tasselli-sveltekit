@@ -39,7 +39,7 @@ async function setup(backend: RequestListener, timeoutMs = 5_000) {
     response.on('close', () => closed.push(response.writableFinished));
     backend(request, response);
   });
-  const config = defineBffConfig(() => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en' }));
+  const config = defineBffConfig(() => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.padEnd(40, '01234'), locales: ['en'], baseLocale: 'en' }));
   const transport = createTransport({
     config,
     routes: [{ method: 'GET', path: /^\/file$/, download: true }],

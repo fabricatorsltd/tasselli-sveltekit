@@ -20,7 +20,7 @@ const Pair = (globalThis as unknown as { WebSocketPair: new () => Record<'0' | '
 
 const configWith = (forwardPublicOrigin?: boolean) =>
   defineBffConfig(
-    () => ({ publicOrigin: 'https://app.example', backendBinding: 'BACKEND', backendOrigin: 'https://api.example', forwardPublicOrigin, bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en', stateKey: 'q'.repeat(43) }),
+    () => ({ publicOrigin: 'https://app.example', backendBinding: 'BACKEND', backendOrigin: 'https://api.example', forwardPublicOrigin, bffSecret: 's'.padEnd(40, '01234'), locales: ['en'], baseLocale: 'en', stateKey: 'q'.padEnd(43, '01234') }),
     { sealedContext: true, contextStore: 'shared' },
   );
 const config = configWith();

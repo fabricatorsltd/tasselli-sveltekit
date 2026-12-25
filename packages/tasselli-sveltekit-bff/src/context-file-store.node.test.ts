@@ -46,7 +46,7 @@ const configFor = (dir: string) =>
     () => ({
       publicOrigin: 'https://app.example',
       backendOrigin: 'https://api.example',
-      bffSecret: 's'.repeat(40),
+      bffSecret: 's'.padEnd(40, '01234'),
       locales: ['en'],
       baseLocale: 'en',
       stateDirectory: dir,

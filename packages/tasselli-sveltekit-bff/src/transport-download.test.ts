@@ -18,7 +18,7 @@ import { AppError, createTransport, errorResponse, type RouteMatcher, type Trans
 const settings = {
   publicOrigin: 'https://app.example',
   backendOrigin: 'https://api.example',
-  bffSecret: 's'.repeat(40),
+  bffSecret: 's'.padEnd(40, '01234'),
   locales: ['en'],
   baseLocale: 'en',
 };
@@ -268,7 +268,7 @@ test('it ends a browser that stalls, and a body nobody reads', async () => {
 
 const prefix = '__Host-tasselli-';
 test('a session is refreshed before the file, which goes on after its context has closed', async () => {
-  const sessionConfig = defineBffConfig(() => ({ ...settings, stateDirectory: '/var/lib/app', stateKey: 'q'.repeat(43), singleNode: 'true' }), { sealedContext: true });
+  const sessionConfig = defineBffConfig(() => ({ ...settings, stateDirectory: '/var/lib/app', stateKey: 'q'.padEnd(43, '01234'), singleNode: 'true' }), { sealedContext: true });
   const bytes = randomBytes(200_000);
   const { state, body } = fed(bytes.slice(0, 100_000));
   const answers: Record<string, Response[]> = {
@@ -304,7 +304,7 @@ test('a session is refreshed before the file, which goes on after its context ha
 });
 
 test('a call that fails after the headers of its file lets the backend go', async () => {
-  const sessionConfig = defineBffConfig(() => ({ ...settings, stateDirectory: '/var/lib/app', stateKey: 'q'.repeat(43), singleNode: 'true' }), { sealedContext: true });
+  const sessionConfig = defineBffConfig(() => ({ ...settings, stateDirectory: '/var/lib/app', stateKey: 'q'.padEnd(43, '01234'), singleNode: 'true' }), { sealedContext: true });
   const failures: Record<string, (context: KitContext<null>, broken: { store: boolean }) => void> = {
     'the context cannot be stored': (context, broken) => {
       context.backendCsrf = 'csrf-2';

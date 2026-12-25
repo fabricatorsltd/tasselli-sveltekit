@@ -8,12 +8,12 @@ import { fakeSend, tasselliSessionContext, tasselliSessionResponse, tasselliSucc
 const settings = {
   publicOrigin: 'https://app.example',
   backendOrigin: 'https://api.example',
-  bffSecret: 's'.repeat(40),
+  bffSecret: 's'.padEnd(40, '01234'),
   locales: ['en'],
   baseLocale: 'en',
   providers: ['google'],
   stateDirectory: '/var/lib/app',
-  stateKey: 'q'.repeat(43),
+  stateKey: 'q'.padEnd(43, '01234'),
   singleNode: 'true',
 };
 const config = defineBffConfig(() => settings, { sealedContext: true });

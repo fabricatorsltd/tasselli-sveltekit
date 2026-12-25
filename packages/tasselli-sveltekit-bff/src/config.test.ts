@@ -5,7 +5,7 @@ import { requestEvent } from './testing.ts';
 const valid = {
   APP_PUBLIC_ORIGIN: 'https://app.example',
   APP_BACKEND_ORIGIN: 'https://api.example',
-  APP_BFF_SECRET: 'b'.repeat(32),
+  APP_BFF_SECRET: 'b'.padEnd(32, '01234'),
   APP_SUPPORTED_LOCALES: 'en, de',
   APP_DEFAULT_LOCALE: 'en',
 };
@@ -50,8 +50,8 @@ test('a secret no header can carry is refused by name, never quoted; one that en
     assert.match(found[0]!, /must be text a request header can carry/);
     assert.notMatch(found.join('\n'), /half-of/);
   }
-  for (const secret of ['b'.repeat(32) + '\n', ` ${'b'.repeat(32)}\r\n`, 'b'.repeat(32) + ' and \u00e9\t!']) {
-    assert.deepEqual(issues(fromBindings(), { ...valid, APP_BFF_SECRET: secret, APP_TRACE_SECRET: 't'.repeat(32) + '\n' }), []);
+  for (const secret of ['b'.padEnd(32, '01234') + '\n', ` ${'b'.padEnd(32, '01234')}\r\n`, 'b'.padEnd(32, '01234') + ' and \u00e9\t!']) {
+    assert.deepEqual(issues(fromBindings(), { ...valid, APP_BFF_SECRET: secret, APP_TRACE_SECRET: 't'.padEnd(32, '01234') + '\n' }), []);
   }
 });
 
@@ -98,7 +98,7 @@ test('invalid values fail closed, name the variable and never echo a value', () 
     [{ APP_BACKEND_ORIGIN: 'https://app.example' }, /must differ/],
     [{ APP_BFF_SECRET: 'short-secret' }, /APP_BFF_SECRET must be 32 to 4096/],
     [{ APP_BFF_SECRET: ' '.repeat(40) }, /APP_BFF_SECRET must be 32 to 4096/],
-    [{ APP_TRACE_SECRET: 'b'.repeat(32) }, /APP_TRACE_SECRET must differ from APP_BFF_SECRET/],
+    [{ APP_TRACE_SECRET: 'b'.padEnd(32, '01234') }, /APP_TRACE_SECRET must differ from APP_BFF_SECRET/],
     [{ APP_TRACE_SECRET: 't'.repeat(4097) }, /APP_TRACE_SECRET must be 32 to 4096/],
     [{ APP_SUPPORTED_LOCALES: undefined }, /APP_SUPPORTED_LOCALES must list at least one locale/],
     [{ APP_DEFAULT_LOCALE: 'fr' }, /APP_DEFAULT_LOCALE must be one of/],
@@ -130,9 +130,9 @@ test('known providers turn an unregistered id into a configuration error', () =>
 
 test('with sealedContext the store variables are required and validated', () => {
   const config = fromBindings({ sealedContext: true });
-  const store = { APP_STATE_DIRECTORY: '/var/lib/app', APP_STATE_KEY: 'k'.repeat(43), APP_SINGLE_NODE: 'true' };
+  const store = { APP_STATE_DIRECTORY: '/var/lib/app', APP_STATE_KEY: 'k'.padEnd(43, '01234'), APP_SINGLE_NODE: 'true' };
   const settings = config(onPlatform({ ...valid, ...store }));
-  assert.deepEqual({ ...settings.store }, { kind: 'file', directory: '/var/lib/app', key: 'k'.repeat(43), contextCookie: '__Host-app-context', singleNode: true });
+  assert.deepEqual({ ...settings.store }, { kind: 'file', directory: '/var/lib/app', key: 'k'.padEnd(43, '01234'), contextCookie: '__Host-app-context', singleNode: true });
   assert.strictEqual(config(onPlatform({ ...valid, ...store, APP_CONTEXT_COOKIE: '__Host-shop' })).store?.contextCookie, '__Host-shop');
   const cases: [Record<string, unknown>, RegExp][] = [
     [{ APP_STATE_DIRECTORY: 'relative/dir' }, /APP_STATE_DIRECTORY must be an absolute path/],
@@ -148,9 +148,9 @@ test('with sealedContext the store variables are required and validated', () => 
 });
 
 test('a shared store needs no directory and no single-node flag; the file store still fails closed without them', () => {
-  const key = { APP_STATE_KEY: 'k'.repeat(43) };
+  const key = { APP_STATE_KEY: 'k'.padEnd(43, '01234') };
   const shared = fromBindings({ sealedContext: true, contextStore: 'shared' });
-  assert.deepEqual({ ...shared(onPlatform({ ...valid, ...key })).store }, { kind: 'shared', key: 'k'.repeat(43), contextCookie: '__Host-app-context' });
+  assert.deepEqual({ ...shared(onPlatform({ ...valid, ...key })).store }, { kind: 'shared', key: 'k'.padEnd(43, '01234'), contextCookie: '__Host-app-context' });
   const ignored = shared(onPlatform({ ...valid, ...key, APP_STATE_DIRECTORY: 'relative', APP_SINGLE_NODE: 'false' })).store;
   assert.strictEqual(ignored?.kind, 'shared', 'the file store variables are not read for a shared store');
   assert.match(issues(shared, { ...valid, APP_STATE_KEY: 'short' }).join(' | '), /APP_STATE_KEY/, 'the key is still required');
@@ -161,6 +161,39 @@ test('a shared store needs no directory and no single-node flag; the file store 
   assert.strictEqual(fromBindings({ sealedContext: true, contextStore: 'file' })(onPlatform({ ...valid, ...key, APP_STATE_DIRECTORY: '/s', APP_SINGLE_NODE: 'true' })).store?.kind, 'file');
   assert.throws(() => fromBindings({ contextStore: 'shared' }), TypeError, /sealedContext/);
   assert.throws(() => fromBindings({ sealedContext: true, contextStore: 'redis' as 'shared' }), TypeError);
+});
+
+test('a secret of a few repeated characters is refused, and so is a state key that is one of the other two', () => {
+  const config = fromBindings({ sealedContext: true, contextStore: 'shared' });
+  const good = { ...valid, APP_STATE_KEY: 'k'.padEnd(43, '01234') };
+  assert.deepEqual(issues(config, good), []);
+  const few = 'must be random: it has fewer than 5 different characters';
+  for (const pattern of ['x', 'ab', '1234']) {
+    assert.deepEqual(issues(config, { ...good, APP_BFF_SECRET: pattern.repeat(40) }), [`APP_BFF_SECRET ${few}`]);
+    assert.deepEqual(issues(config, { ...good, APP_BFF_SECRET: ` ${pattern.repeat(40)}\n` }), [`APP_BFF_SECRET ${few}`], 'the spaces around it do not count');
+    assert.deepEqual(issues(config, { ...good, APP_TRACE_SECRET: pattern.repeat(40) }), [`APP_TRACE_SECRET ${few}`]);
+    assert.deepEqual(issues(config, { ...good, APP_STATE_KEY: pattern.repeat(43).slice(0, 43) }), [`APP_STATE_KEY ${few}`]);
+  }
+  assert.deepEqual(issues(config, { ...good, APP_BFF_SECRET: '12345'.repeat(7) }), []);
+  for (const name of ['APP_BFF_SECRET', 'APP_TRACE_SECRET']) {
+    assert.deepEqual(issues(config, { ...good, [name]: `${good.APP_STATE_KEY}\n` }), [`APP_STATE_KEY must differ from ${name}`]);
+  }
+});
+
+test('the previous state key is optional, checked for its form alone, and read with the store only', () => {
+  const env = { ...valid, APP_STATE_KEY: 'k'.padEnd(43, '01234') };
+  const shared = fromBindings({ sealedContext: true, contextStore: 'shared' });
+  assert.notProperty(shared(onPlatform(env)).store!, 'previousKey');
+  assert.notProperty(shared(onPlatform({ ...env, APP_STATE_KEY_PREVIOUS: '' })).store!, 'previousKey');
+  assert.notProperty(shared(onPlatform({ ...env, APP_STATE_KEY_PREVIOUS: env.APP_STATE_KEY })).store!, 'previousKey', 'the same key opens nothing more');
+  // A key the other checks refuse is the one to move away from.
+  const weak = 'o'.repeat(43);
+  assert.strictEqual(shared(onPlatform({ ...env, APP_STATE_KEY_PREVIOUS: weak })).store!.previousKey, weak);
+  assert.strictEqual(shared(onPlatform({ ...env, APP_BFF_SECRET: weak.replace('ooooo', '01234'), APP_STATE_KEY_PREVIOUS: weak.replace('ooooo', '01234') })).store!.previousKey, weak.replace('ooooo', '01234'));
+  const file = fromBindings({ sealedContext: true });
+  assert.strictEqual(file(onPlatform({ ...env, APP_STATE_DIRECTORY: '/s', APP_SINGLE_NODE: 'true', APP_STATE_KEY_PREVIOUS: weak })).store!.previousKey, weak);
+  assert.deepEqual(issues(shared, { ...env, APP_STATE_KEY_PREVIOUS: 'short' }), ['APP_STATE_KEY_PREVIOUS must be 32 bytes in unpadded base64url']);
+  assert.deepEqual(issues(fromBindings(), { ...valid, APP_STATE_KEY_PREVIOUS: 'short' }), []);
 });
 
 test('a backend binding replaces the backend origin; neither one fails closed', () => {
@@ -191,15 +224,15 @@ test('defineBffConfig accepts any source, including arrays and booleans', () => 
   const config = defineBffConfig(() => ({
     publicOrigin: 'https://app.example',
     backendOrigin: 'https://api.example',
-    bffSecret: 's'.repeat(40),
-    traceSecret: 't'.repeat(40),
+    bffSecret: 's'.padEnd(40, '01234'),
+    traceSecret: 't'.padEnd(40, '01234'),
     locales: ['en'],
     baseLocale: 'en',
     timeZones: ['UTC', 'Europe/Berlin'],
     providers: ['google'],
   }));
   const settings = config(requestEvent());
-  assert.strictEqual(settings.traceSecret, 't'.repeat(40));
+  assert.strictEqual(settings.traceSecret, 't'.padEnd(40, '01234'));
   assert.deepEqual([...(settings.presentation.timeZones ?? [])], ['UTC', 'Europe/Berlin']);
   for (const read of [() => ({ publicOrigin: 1n }), () => undefined, () => null, () => { throw new Error('vault down'); }]) {
     assert.throws(() => defineBffConfig(read as () => object)(requestEvent()), BffConfigurationError);

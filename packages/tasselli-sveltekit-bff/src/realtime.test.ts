@@ -34,12 +34,12 @@ const config = defineBffConfig(
   () => ({
     publicOrigin: 'https://app.example',
     backendOrigin: 'https://api.example',
-    bffSecret: 's'.repeat(40),
-    traceSecret: 't'.repeat(40),
+    bffSecret: 's'.padEnd(40, '01234'),
+    traceSecret: 't'.padEnd(40, '01234'),
     locales: ['en'],
     baseLocale: 'en',
     stateDirectory: '/var/lib/app',
-    stateKey: 'q'.repeat(43),
+    stateKey: 'q'.padEnd(43, '01234'),
     singleNode: 'true',
   }),
   { sealedContext: true },
@@ -266,7 +266,7 @@ test('the upstream handshake is built from scratch: Kit headers, the session coo
   ]);
   assert.strictEqual(admission.headers.Cookie, `${prefix}access=a1; ${prefix}client=binding-1`, 'the cookie scoped to /auth/session stays out');
   assert.strictEqual(admission.headers.Origin, 'https://app.example');
-  assert.strictEqual(admission.headers['X-Bff-Secret'], 's'.repeat(40));
+  assert.strictEqual(admission.headers['X-Bff-Secret'], 's'.padEnd(40, '01234'));
   assert.strictEqual(admission.headers['X-Bff-Client-IP'], '203.0.113.10');
   assert.strictEqual(admission.headers['Sec-WebSocket-Key'], key);
   assert.notMatch(admission.headers.traceparent!, /^00-0af7651916cd43dd8448eb211c80319c-/, 'a browser traceparent is not trusted by default');

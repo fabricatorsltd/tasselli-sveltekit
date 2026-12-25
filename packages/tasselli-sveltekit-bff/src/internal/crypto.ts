@@ -118,16 +118,21 @@ export async function seal(key: string, browserId: string, json: string): Promis
 
 /**
  * The value sealed under this key and browser id; throws when the bytes were changed or sealed otherwise. A record sealed
- * under the state key itself (0.9.2 and before) opens too, and gets the subkey with its next write.
+ * under the state key itself (0.9.2 and before) opens too, and gets the subkey with its next write; so does one sealed
+ * under the `previous` state key.
  */
-export async function unseal(key: string, browserId: string, sealed: Uint8Array): Promise<unknown> {
+export async function unseal(key: string, browserId: string, sealed: Uint8Array, previous?: string): Promise<unknown> {
   if (sealed.length < 28) throw new TypeError('Sealed record too short.');
   const iv = sealed.slice(0, 12);
   const joined = new Uint8Array(sealed.length - 12);
   joined.set(sealed.subarray(28), 0);
   joined.set(sealed.subarray(12, 28), sealed.length - 28);
   const open = (opener: CryptoKey) => crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(browserId) }, opener, joined);
-  const plain = await open(await subKey(key, recordLabel, 'record')).catch(async () => open(await aesKey(key)));
+  const openUnder = async (stateKey: string) => open(await subKey(stateKey, recordLabel, 'record')).catch(async () => open(await aesKey(stateKey)));
+  const plain = await openUnder(key).catch((error: unknown) => {
+    if (previous === undefined) throw error;
+    return openUnder(previous);
+  });
   return JSON.parse(decoder.decode(plain));
 }
 
@@ -154,11 +159,13 @@ async function unsealWith(stateKey: string, label: Uint8Array<ArrayBuffer>, name
 /** Seals `value` for the OIDC flow cookie, as unpadded base64url. */
 export const sealFlow = (stateKey: string, value: unknown): Promise<string> => sealWith(stateKey, flowLabel, 'flow', value);
 
-/** The value of a flow cookie sealed under this state key, or undefined for anything else. */
-export const unsealFlow = (stateKey: string, sealed: string): Promise<unknown> => unsealWith(stateKey, flowLabel, 'flow', sealed);
+/** The value of a flow cookie sealed under this state key or the `previous` one, or undefined for anything else. */
+export const unsealFlow = async (stateKey: string, sealed: string, previous?: string): Promise<unknown> =>
+  (await unsealWith(stateKey, flowLabel, 'flow', sealed)) ?? (previous === undefined ? undefined : unsealWith(previous, flowLabel, 'flow', sealed));
 
 /** Seals `value` for the remembered factor cookie, as unpadded base64url. */
 export const sealRemembered = (stateKey: string, value: unknown): Promise<string> => sealWith(stateKey, rememberedLabel, 'remembered', value);
 
-/** The value of a remembered factor cookie sealed under this state key, or undefined for anything else. */
-export const unsealRemembered = (stateKey: string, sealed: string): Promise<unknown> => unsealWith(stateKey, rememberedLabel, 'remembered', sealed);
+/** The value of a remembered factor cookie sealed under this state key or the `previous` one, or undefined for anything else. */
+export const unsealRemembered = async (stateKey: string, sealed: string, previous?: string): Promise<unknown> =>
+  (await unsealWith(stateKey, rememberedLabel, 'remembered', sealed)) ?? (previous === undefined ? undefined : unsealWith(previous, rememberedLabel, 'remembered', sealed));

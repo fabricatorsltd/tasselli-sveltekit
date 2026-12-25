@@ -29,7 +29,7 @@ const MiB = 1_048_576;
 const key = 'upload-key-0000000001';
 const contextCookie = '__Host-app-context';
 const config = defineBffConfig(
-  () => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en', stateDirectory: '/var/lib/app', stateKey: 'q'.repeat(43), singleNode: 'true' }),
+  () => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.padEnd(40, '01234'), locales: ['en'], baseLocale: 'en', stateDirectory: '/var/lib/app', stateKey: 'q'.padEnd(43, '01234'), singleNode: 'true' }),
   { sealedContext: true },
 );
 const form = 'multipart/form-data; boundary=----Form7MA4YWxk';

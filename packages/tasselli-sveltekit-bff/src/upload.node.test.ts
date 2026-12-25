@@ -45,7 +45,7 @@ async function setup(extra: Partial<TransportOptions> = {}, bodySizeLimit?: numb
     received.push({ headers: request.headers, body: Buffer.concat(chunks) });
     response.writeHead(200, { 'content-type': 'application/json' }).end('{"id":1}');
   });
-  const config = defineBffConfig(() => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en' }));
+  const config = defineBffConfig(() => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.padEnd(40, '01234'), locales: ['en'], baseLocale: 'en' }));
   const transport = createTransport({
     config,
     routes: [{ method: 'POST', path: /^\/files$/, upload: { types: ['multipart/form-data', 'image/png'], maxBytes: 10 * MiB } }],

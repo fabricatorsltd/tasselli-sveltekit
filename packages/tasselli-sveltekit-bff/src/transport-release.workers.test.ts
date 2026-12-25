@@ -6,7 +6,7 @@ import { AppError } from './internal/app-error.ts';
 import { requestEvent } from './testing.ts';
 import { createTransport } from './transport.ts';
 
-const config = defineBffConfig(() => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en' }));
+const config = defineBffConfig(() => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.padEnd(40, '01234'), locales: ['en'], baseLocale: 'en' }));
 
 // Calls a backend that answers a body which has begun and does not end.
 async function call(status: number, headers: Record<string, string>, timeoutMs: number) {

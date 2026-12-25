@@ -7,8 +7,8 @@ import WebhookHost from '../test/WebhookHost.svelte';
 
 const guid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const isolate = (text: string) => `\u2068${text}\u2069`;
-const secretValue = `whsec_${'A'.repeat(43)}=`;
-const otherSecret = `whsec_${'B'.repeat(43)}=`;
+const secretValue = `whsec_${'A'.padEnd(43, '01234')}=`;
+const otherSecret = `whsec_${'B'.padEnd(43, '01234')}=`;
 
 const subscription = (n: number, extra: Partial<WebhookSubscription> = {}): WebhookSubscription => ({
   id: guid(n),

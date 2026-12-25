@@ -56,13 +56,13 @@ export const config = bffConfigFromBindings({ envPrefix: 'APP_', bindings: () =>
 
 Variables (after the prefix, `APP_` by default): `PUBLIC_ORIGIN`, `BACKEND_ORIGIN` or `BACKEND_BINDING` (at least
 one), `BFF_SECRET`, `TRACE_SECRET`, `SUPPORTED_LOCALES`, `DEFAULT_LOCALE`, `SUPPORTED_TIMEZONES`, `DEFAULT_TIMEZONE`,
-`PROVIDERS`; with `sealedContext: true` also `STATE_KEY`, `CONTEXT_COOKIE` (default `__Host-app-context`) and, unless
+`PROVIDERS`; with `sealedContext: true` also `STATE_KEY`, `STATE_KEY_PREVIOUS` (optional), `CONTEXT_COOKIE` (default `__Host-app-context`) and, unless
 `contextStore: 'shared'`, `STATE_DIRECTORY` and `SINGLE_NODE`. On Node, with `secretFiles: true`,
-`BFF_SECRET`, `TRACE_SECRET` and `STATE_KEY` can come from a file named by the same variable with the suffix `_FILE`.
+`BFF_SECRET`, `TRACE_SECRET`, `STATE_KEY` and `STATE_KEY_PREVIOUS` can come from a file named by the same variable with the suffix `_FILE`.
 
 Checks: HTTPS origins without path or credentials (a backend origin next to a binding may be HTTP), a backend
 origin or binding name, public and backend origins distinct, secrets of 32 to 4096
-characters (surrounding spaces not counted), trace secret distinct from the BFF secret, locale and zone allowlists, provider ids (and, with
+characters (surrounding spaces not counted) with at least 5 different ones, BFF secret, trace secret and state key all distinct, locale and zone allowlists, provider ids (and, with
 `knownProviders`, only registered ones), and for the store an absolute directory, a 32-byte base64url key, a valid
 `__Host-` cookie name and the single-node flag. A list with no entries counts as absent. `defineBffConfig(read,
 options)` accepts any other source; a source that throws or returns nothing is a configuration error too.

@@ -15,11 +15,11 @@ const config = defineBffConfig(
   () => ({
     publicOrigin: 'https://app.example',
     backendOrigin: 'https://api.example',
-    bffSecret: 's'.repeat(40),
+    bffSecret: 's'.padEnd(40, '01234'),
     locales: ['en'],
     baseLocale: 'en',
     stateDirectory: '/var/lib/app',
-    stateKey: 'q'.repeat(43),
+    stateKey: 'q'.padEnd(43, '01234'),
     singleNode: 'true',
   }),
   { sealedContext: true },
@@ -130,7 +130,7 @@ test('the stream watches the type and the id on the sealed session and passes ea
   const { url, headers } = requests[0]!;
   assert.strictEqual(url, 'https://api.example/hubs/presence');
   assert.strictEqual(headers.Cookie, `${prefix}access=a1; ${prefix}client=binding-1`);
-  assert.strictEqual(headers['X-Bff-Secret'], 's'.repeat(40));
+  assert.strictEqual(headers['X-Bff-Secret'], 's'.padEnd(40, '01234'));
   assert.deepEqual(hub.sent.slice(0, 2), [{ protocol: 'json', version: 1 }, { type: 1, invocationId: '1', target: 'Watch', arguments: ['order', '8812'] }]);
 
   hub.push({ type: 1, target: 'changed', arguments: [{ eventId: 'e', type: 'presence.changed', revision: 123456789 }] });

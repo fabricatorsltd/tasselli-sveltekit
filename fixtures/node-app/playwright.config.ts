@@ -30,7 +30,7 @@ export default defineConfig({
         FIXTURE_BACKEND_ORIGIN: 'https://api.example',
         FIXTURE_BFF_SECRET: 'fixture-secret-'.padEnd(40, 'x'),
         FIXTURE_STATE_DIRECTORY: join(mkdtempSync(join(tmpdir(), 'fixture-node-browser-')), 'contexts'),
-        FIXTURE_STATE_KEY: 'k'.repeat(43),
+        FIXTURE_STATE_KEY: 'k'.padEnd(43, '01234'),
         FIXTURE_SINGLE_NODE: 'true',
         FIXTURE_HUB_PORT: String(hubPort),
         FIXTURE_HUB_CONTROL_PORT: String(hubControlPort),

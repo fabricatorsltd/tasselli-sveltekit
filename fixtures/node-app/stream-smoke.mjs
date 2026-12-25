@@ -74,7 +74,7 @@ const env = {
   FIXTURE_PUBLIC_ORIGIN: 'https://app.example',
   FIXTURE_BACKEND_ORIGIN: `https://127.0.0.1:${hub.address().port}`,
   FIXTURE_BFF_SECRET: 'fixture-secret-'.padEnd(40, 'x'),
-  FIXTURE_STATE_KEY: 'k'.repeat(43),
+  FIXTURE_STATE_KEY: 'k'.padEnd(43, '01234'),
   FIXTURE_SINGLE_NODE: 'true',
   FIXTURE_PROVIDERS: 'apple',
   FIXTURE_REALTIME_CA: certFile,
