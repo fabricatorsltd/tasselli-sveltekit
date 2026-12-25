@@ -409,6 +409,17 @@ not stop the person's other writes. The lock is held for the action, as for ever
 another one, the answer is 409 `Bff.BindingChanged` and nothing is sent. The page then reads the state again and shows the
 sign-in, or who is signed in now; the file is still chosen, and the person sends it again or not.
 
+**A tenant or a team that the person can change** is not part of that comparison: the BFF does not know it. When your product
+keeps the current one in `context.product`, another tab can change it while the file is read, and the action would file the
+document under the new one. So let the page name the tenant in the address, and refuse in the action when it differs:
+
+```ts
+const result = await withUpload(bff, event, `/teams/${team}/documents`, (context, file) => {
+  if (context.product?.team !== team) throw new AppError('Product.TeamChanged', 409);
+  return bff.session.authenticatedUpstream(event, context, `/teams/${team}/documents`, { method: 'POST', ...file });
+});
+```
+
 **On Node, raise `BODY_SIZE_LIMIT`.** adapter-node refuses a body over 512 KB unless this variable says otherwise, for the whole
 application: set it to the largest `maxBytes`, for example `BODY_SIZE_LIMIT=10485760`. The Kit's JSON routes
 keep their own limits.
@@ -421,9 +432,9 @@ has ended. `uploadBudgetBytes` is what all uploads of a transport may count toge
 - **One person gets half** of it, over all their browsers, and every call of `forwardUpload` together gets half. On Workers that
   is one file of 10 MiB at a time, so a page sends several large files one after the other. `createTransport` throws when the
   largest `maxBytes` does not fit in the half.
-- **A full half** is 429 `Bff.RateLimited`, **a full budget** 503 `Bff.UploadsBusy`. Nothing was read or sent. `Retry-After` says
-  when the first of the files in the way ends at the latest.
-- **Each transport has a budget of its own.** Use the one of the BFF for everything; an application with a second one divides
+- **A full half** is 429 `Bff.RateLimited`, **a full budget** 503 `Bff.UploadsBusy`. Nothing was read or sent. `Retry-After` is
+  an estimate: when the first of the files in the way ends if nothing more of it moves. It can end sooner, or later.
+- **Each transport has a budget of its own**, in each process or isolate. Use the one of the BFF for everything; an application with a second one divides
   the memory between them.
 - Two accounts with slow files can keep the budget full for the others. Limit such clients at the edge.
 
@@ -509,7 +520,9 @@ await forwardUpload(bff.transport, event, '/webhooks/acme', (file) =>
   bff.transport.upstream(event, '/webhooks/acme', { method: 'POST', ...file }));
 ```
 
-It checks **neither a session nor CSRF**, only the route, the type and the length: use it for a caller that has neither. The
+It checks **neither a session nor CSRF**, only the route, the type and the length: use it for a caller that has neither.
+SvelteKit itself answers 403 to a form type, multipart included, that comes without the `Origin` of the application or one of
+`csrf.trustedOrigins`, so this takes a sender of JSON or another type that no form has. The
 signature header goes through `extraHeaders`. The key of an `idempotent` route is passed on when the caller sent one, and not
 required. Anyone can call such a route, so keep `maxBytes` small and limit it at the edge.
 
