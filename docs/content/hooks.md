@@ -41,6 +41,7 @@ For every request, in order:
    `Bff.InvalidConfiguration`: the JSON envelope under the API base, the error page elsewhere.
 4. Checks the host against the public origin and answers 421 when it differs. Sub-requests made with
    `event.fetch` from a load are built by SvelteKit, carry no Host header and are not checked.
+   With [`crossOriginWrites`](#writes-from-another-origin) it then refuses a write from another origin with 403.
    In a localized route table it then answers the public redirects: an unprefixed public path gets a 307 (the locale
    is negotiated) and a previous slug a 308, each only when the route SvelteKit chose is the public pattern
    ([public pages](public-pages.md)). A request is public when its URL matches a public pattern and `event.route.id`
@@ -52,7 +53,7 @@ For every request, in order:
 6. Renders, filling the page placeholders. A failure while resolving the presentation answers 500 with the error
    page or the JSON envelope.
 7. On the response: `X-Trace-Id`; the trace id added to JSON error bodies under the API base; the security headers;
-   `X-Robots-Tag` for private routes (and for the 421, 503 and 500 answers the handle produces, on any path);
+   `X-Robots-Tag` for private routes (and for the 403, 421, 503 and 500 answers the handle produces, on any path);
    `Cache-Control: private, no-store` for a private route; for a public route the `Cache-Control` it set, else
    `publicCacheControl`, except that a public error or a public response that sets a cookie is `private, no-store`;
    `Content-Language`, `x-resolved-locale` and `x-resolved-timezone`; and `Vary: Cookie, Accept-Language` on private
@@ -101,7 +102,29 @@ wrote is never read as a placeholder. When a page has a value for a placeholder 
 | `pageMarkup(event, { visibility })` | none | `{ attributes, head }` for the page, for example theme attributes; [`accessibilityMarkup`](accessibility.md#put-the-preferences-in-the-first-html) builds them from the person's accessibility preferences. On a public route `event` is a view of the URL alone: `url`, `params`, `route`, `locals.presentation`; no cookies, no request headers, no `platform`; `getClientAddress`, `fetch`, `setHeaders` and cookie writes throw |
 | `errorPage(status, traceId)` | status and trace id only | The HTML for pages the handle itself fails (503 invalid configuration, 500 presentation or Paraglide failure); pass the product's catalog-translated page |
 | `hostCheck` | `'header'` | `'url'` compares the request URL instead of the Host header. Use `'url'` on Cloudflare Workers, where the URL carries the Host the edge received; keep `'header'` on Node, where the URL may come from the adapter's ORIGIN setting |
+| `crossOriginWrites` | not checked | The exact paths that take a write from another origin; every other path refuses one. See [writes from another origin](#writes-from-another-origin) |
 | `securityHeaders` | none | Headers to add, or remove with `null` |
+
+### Writes from another origin
+
+SvelteKit refuses a form post, plain text or a request without a content type from another origin, except from the origins in
+`csrf.trustedOrigins`. A provider that answers by form post, such as Apple, has to be listed there for its one callback, and
+is then trusted on every route of the app. `crossOriginWrites` closes the others:
+
+```ts
+export const handle = sequence(createHandle({ config, routes, crossOriginWrites: ['/auth/oidc/callback/apple'] }), productHandle);
+```
+
+- A method other than `GET`, `HEAD` and `OPTIONS` whose `Origin` is not `PUBLIC_ORIGIN`, `null` included, answers 403
+  `Bff.CsrfRejected` as JSON on every path that is not listed, whatever its content type. `[]` lists none.
+- An entry is the exact path of the request, with SvelteKit's base path if there is one: no pattern, no query.
+- A request without an `Origin` passes. Browsers send it on every write, so this is another server, such as a webhook sender;
+  SvelteKit still refuses it for the form types. The app's own calls with `event.fetch` pass.
+- It only refuses more. `csrf.trustedOrigins` still has to name the provider, the callback still checks that the origin is the
+  one of its provider, and the Kit's operations still need the token and the exact public `Origin`.
+- It works in `vite dev` too, where SvelteKit checks no origin. A handle that answers before this one in `sequence` is not covered.
+
+Without the option the handle checks no write, as before.
 
 ### The account language in the same render
 

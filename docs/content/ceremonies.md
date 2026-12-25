@@ -817,7 +817,8 @@ The product must:
   in `vite.config.ts`), so SvelteKit admits the form post from `https://appleid.apple.com`. SvelteKit refuses a form
   POST from any other origin, `Origin: null` or none with 403 before the Kit runs. The trusted origins apply to every
   form route of the app: the Kit's callback admits only the flow provider's origin and its other routes need the
-  synchronizer token and the exact public `Origin`, but product form actions should check theirs;
+  synchronizer token and the exact public `Origin`, but product form actions should check theirs, or list the
+  callback in [`crossOriginWrites`](hooks.md#writes-from-another-origin), which refuses the provider's origin everywhere else;
 - add the same origins to the CSP `form-action` directive when its pages set one;
 - mount `POST` (and `GET` for a query callback) of `oidcCallback` at the callback path registered with the provider.
 

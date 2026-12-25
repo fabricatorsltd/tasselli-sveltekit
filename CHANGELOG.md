@@ -108,6 +108,10 @@ code.
   `X-Forwarded-Proto: https` and `X-Forwarded-Host` with the host of the configured public origin, for a backend reached over
   private HTTP. Off by default (RFC 0029). See
   [tell the backend the public address](docs/content/transport.md#tell-the-backend-the-public-address).
+- `createHandle({ crossOriginWrites: ['/auth/oidc/callback/apple'] })` refuses a write from another origin on every path that is
+  not listed, with 403 `Bff.CsrfRejected`: a provider in SvelteKit's `trustedOrigins` reaches its callback alone. Without the
+  option nothing changes (RFC 0029). See
+  [writes from another origin](docs/content/hooks.md#writes-from-another-origin).
 
 ### @tasselli/sveltekit-presentation
 

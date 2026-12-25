@@ -10,5 +10,7 @@ import { realtime } from './lib/server/realtime';
 usePresentation(() => getRequestEvent().locals.presentation);
 
 // The realtime handle first: it answers its prefix (and the server wrapper's probe) without calling resolve.
-export const handle = sequence(realtime.handle, createHandle({ config, routes, pageMarkup }));
+// The smoke checks run with the origin check of writes and without it.
+const crossOriginWrites = process.env.FIXTURE_CROSS_ORIGIN_WRITES?.split(',').filter(Boolean);
+export const handle = sequence(realtime.handle, createHandle({ config, routes, pageMarkup, crossOriginWrites }));
 export const handleError = createHandleError();

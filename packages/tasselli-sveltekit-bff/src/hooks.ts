@@ -112,6 +112,14 @@ export interface HandleOptions {
    * Cloudflare Workers the URL carries the Host the edge received.
    */
   hostCheck?: 'header' | 'url';
+  /**
+   * Paths that take a write from another origin, such as the callback of a provider that answers by form post. When set,
+   * every other path answers 403 `Bff.CsrfRejected` to a method other than GET, HEAD and OPTIONS whose `Origin` is not
+   * the public origin, `null` included; `[]` lists none. A request without an `Origin` and the app's own `event.fetch`
+   * pass. Each entry is the exact path of the request, with the base path if there is one. It only refuses more:
+   * SvelteKit's `csrf.trustedOrigins` still has to name the provider. Unset, the handle checks no write.
+   */
+  crossOriginWrites?: readonly string[];
   /** Headers added to or (with null) removed from `securityHeaders`. */
   securityHeaders?: Readonly<Record<string, string | null>>;
 }
@@ -147,6 +155,16 @@ function publicView(event: RequestEvent, presentation: ResolvedPresentation): Re
     isRemoteRequest: event.isRemoteRequest,
   }) as unknown as RequestEvent;
 }
+
+const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+const absolutePath = (path: unknown): path is string => {
+  try {
+    return typeof path === 'string' && new URL(path, 'https://app.invalid').href === `https://app.invalid${path}` && !/[?#]/.test(path);
+  } catch {
+    return false;
+  }
+};
 
 /** A copy of the request without the headers that differ per visitor and choose a locale. */
 function withoutVisitorHeaders(request: Request): Request {
@@ -201,7 +219,8 @@ function mutable(response: Response): Response {
 }
 
 /**
- * The server handle: trace, configuration check (503 `Bff.InvalidConfiguration`), host check (421), presentation,
+ * The server handle: trace, configuration check (503 `Bff.InvalidConfiguration`), host check (421), the origin of a write
+ * (403 `Bff.CsrfRejected`, with `crossOriginWrites`), presentation,
  * robots policy, security headers and the trace id on every response. Compose product hooks after it with
  * `sequence(handle, productHandle)`.
  */
@@ -212,6 +231,11 @@ export function createHandle(options: HandleOptions): Handle {
   const localeCookie = options.presentation?.localeCookie ?? 'PARAGLIDE_LOCALE';
   const errorPage = options.errorPage ?? defaultErrorPage;
   const publicCache = options.publicCacheControl ?? 'private, max-age=60';
+  const crossOriginWrites = options.crossOriginWrites;
+  if (crossOriginWrites !== undefined && !(Array.isArray(crossOriginWrites) && crossOriginWrites.every(absolutePath))) {
+    throw new TypeError('crossOriginWrites must list exact paths, such as "/auth/oidc/callback/apple".');
+  }
+  const crossOriginPaths = crossOriginWrites && new Set(crossOriginWrites);
   const isApi = (pathname: string) => pathname === routes.apiBase || pathname.startsWith(`${routes.apiBase}/`);
   // The template is the same for every page: each placeholder it lacks is named once.
   const lacking = new Set<string>();
@@ -299,6 +323,14 @@ export function createHandle(options: HandleOptions): Handle {
     const host = options.hostCheck === 'url' ? new URL(event.request.url).host : event.request.headers.get('host');
     if (!event.isSubRequest && host !== new URL(settings.publicOrigin).host) {
       return finish(event, refusalPolicy, new Response(null, { status: 421 }));
+    }
+
+    if (crossOriginPaths && !event.isSubRequest && !safeMethods.has(event.request.method)) {
+      const origin = event.request.headers.get('origin');
+      // The path of the request itself: for a remote function SvelteKit takes `event.url` from a header of the client.
+      if (origin !== null && origin !== settings.publicOrigin && !crossOriginPaths.has(new URL(event.request.url).pathname)) {
+        return finish(event, refusalPolicy, answerError(new AppError('Bff.CsrfRejected', 403), event));
+      }
     }
 
     if (routes.locales && (policy.visibility === 'private' || policy.alias)) {

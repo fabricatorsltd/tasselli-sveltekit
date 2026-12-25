@@ -625,3 +625,44 @@ test('account adoption is off by default, never on a public page, and ignores a 
   const foreign = await run({ presentation: { account: true } }, { url: 'https://app.example/orders', routeId: '/orders', ...visitor }, adopt({ locale: 'fr', timeZone: 'Not/AZone' })).response;
   assert.deepEqual([foreign.headers.get('content-language'), foreign.headers.get('x-resolved-timezone')], ['de', 'UTC']);
 });
+
+test('with crossOriginWrites a write from another origin reaches a listed path alone', async () => {
+  const listed = '/auth/oidc/callback/apple';
+  const send = async (crossOriginWrites: readonly string[] | undefined, init: TestRequestEventInit) => {
+    const { response, seen } = run({ crossOriginWrites }, init, () => new Response('done'));
+    const answer = await response;
+    if (seen()) return answer.status;
+    assert.strictEqual(answer.headers.get('cache-control'), 'private, no-store');
+    const body = (await answer.json()) as { code: string; traceId: string };
+    assert.strictEqual(body.traceId, answer.headers.get('x-trace-id'));
+    return `${answer.status} ${body.code}`;
+  };
+  const refused = '403 Bff.CsrfRejected';
+  const request = (method: string, origin: string | undefined, url = 'https://app.example/orders', contentType?: string): TestRequestEventInit => ({
+    url,
+    method,
+    headers: { ...(origin === undefined ? {} : { origin }), ...(contentType ? { 'content-type': contentType } : {}) },
+  });
+  for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'PROPFIND']) {
+    for (const origin of ['https://elsewhere.example', 'https://appleid.apple.com', 'null', '', 'http://app.example', 'https://app.example:8443', 'https://app.example, https://app.example']) {
+      for (const type of ['application/x-www-form-urlencoded', 'multipart/form-data; boundary=b', 'text/plain', 'application/json', undefined]) {
+        assert.strictEqual(await send([listed], request(method, origin, undefined, type)), refused, `${method} ${origin} ${type}`);
+        assert.strictEqual(await send(undefined, request(method, origin, undefined, type)), 200, 'without the option the handle checks no write');
+      }
+      assert.strictEqual(await send([], request(method, origin, `https://app.example${listed}`)), refused, 'an empty list takes none');
+      assert.strictEqual(await send([listed], request(method, origin, `https://app.example${listed}?x=1`)), 200);
+    }
+    for (const origin of [undefined, 'https://app.example']) assert.strictEqual(await send([listed], request(method, origin)), 200);
+  }
+  for (const path of [`${listed}/`, `${listed}/x`, '/auth/oidc/callback', listed.toUpperCase(), `/x${listed}`]) assert.strictEqual(await send([listed], request('POST', 'https://appleid.apple.com', `https://app.example${path}`)), refused, path);
+  for (const method of ['GET', 'HEAD', 'OPTIONS']) assert.strictEqual(await send([], request(method, 'https://elsewhere.example')), 200);
+
+  const handle = createHandle({ config, crossOriginWrites: [listed] });
+  const passes = async (change: object) => (await handle({ event: Object.assign(requestEvent(request('POST', 'https://elsewhere.example')), change), resolve: async () => new Response('done') })).status;
+  assert.strictEqual(await passes({ isSubRequest: true }), 200, 'the app calls itself with event.fetch');
+  assert.strictEqual(await passes({ isRemoteRequest: true, url: new URL(`https://app.example${listed}`) }), 403, 'the path of a remote call comes from a header, so it opens nothing');
+
+  for (const wrong of ['/x', ['x'], [''], ['/a?b'], ['/a#b'], ['//elsewhere.example/a'], ['/a/../b'], ['https://app.example/a'], [1], null]) {
+    assert.throws(() => createHandle({ config, crossOriginWrites: wrong as never }), TypeError, /crossOriginWrites/);
+  }
+});

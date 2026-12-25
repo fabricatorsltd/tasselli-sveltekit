@@ -235,6 +235,37 @@ await withServer(valid, async (base) => {
   assert.ok(files.includes('store.lock'), 'the file store holds its directory');
 });
 
+// Writes from another origin, against the built app: what SvelteKit refuses by itself, and what crossOriginWrites adds.
+const callback = '/auth/oidc/callback/apple';
+const apple = 'https://appleid.apple.com';
+const [byKit, passes] = [[403, 'Bff.CsrfRejected'], [200, undefined]];
+const bySvelteKit = [403, 'SvelteKit'];
+const forms = ['application/x-www-form-urlencoded', 'multipart/form-data; boundary=b', 'text/plain', undefined];
+for (const [listed, trustedForm, foreignJson] of [[undefined, passes, passes], [callback, byKit, byKit]]) {
+  await withServer({ ...valid, ...(listed === undefined ? {} : { FIXTURE_CROSS_ORIGIN_WRITES: listed }) }, async (base) => {
+    const send = async (path, method, origin, type) => {
+      const body = type === 'application/json' ? '{}' : '';
+      const answer = await get(base, path, { 'content-length': body.length, ...(origin ? { origin } : {}), ...(type ? { 'content-type': type } : {}) }, method, body);
+      return [answer.status, answer.body.startsWith('{') ? (answer.json().code ?? (answer.json().message?.startsWith('Cross-site') ? 'SvelteKit' : undefined)) : answer.body.startsWith('Cross-site') ? 'SvelteKit' : answer.headers.location];
+    };
+    const expect = async (request, expected) => assert.deepEqual(await send(...request), expected, `${listed ?? 'without the option'}: ${request.join(' ')}`);
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+      for (const type of forms) {
+        for (const origin of ['https://evil.example', 'null', undefined]) await expect(['/api/product-write', method, origin, type], bySvelteKit);
+        await expect(['/api/product-write', method, apple, type], trustedForm);
+        await expect(['/api/product-write', method, 'https://app.example', type], passes);
+      }
+      for (const origin of ['https://evil.example', 'null', apple]) await expect(['/api/product-write', method, origin, 'application/json'], foreignJson);
+      for (const origin of [undefined, 'https://app.example']) await expect(['/api/product-write', method, origin, 'application/json'], passes);
+    }
+    for (const origin of ['https://evil.example', apple, undefined]) await expect(['/_app/remote/abc/write', 'POST', origin, 'application/json'], bySvelteKit);
+    await expect(['/api/login/password', 'POST', 'https://evil.example', 'application/json'], byKit);
+    await expect([callback, 'POST', apple, forms[0]], [303, '/sign-in/oidc']);
+    await expect([callback, 'POST', 'https://evil.example', forms[0]], bySvelteKit);
+    await expect(['/api/product-write', 'GET', 'https://evil.example'], passes);
+  });
+}
+
 await withServer({ ...valid, FIXTURE_BFF_SECRET: 'short' }, async (base) => {
   const api = await get(base, '/api/orders/7');
   assert.equal(api.status, 503);
