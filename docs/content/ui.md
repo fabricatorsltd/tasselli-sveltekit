@@ -457,7 +457,8 @@ An inline message: `kind` is `info` (default), `success`, `warning` or `error`.
 <Notice kind="warning">{#snippet children()}Check the <a href="/billing">billing</a> page.{/snippet}{#snippet actions()}<button type="button">Retry</button>{/snippet}</Notice>
 ```
 
-An error is `role="alert"`, the other kinds `role="status"`. The kind is also written for assistive technology
+The message of an error is `role="alert"`, of the other kinds `role="status"`. The error code and the `actions` are outside that
+region, so they are not read with the message. The kind is also written for assistive technology
 (`kit.notice.*`) and drawn as a glyph, so it never rests on color. `code` (or the `traceId` of `error`) shows the
 error code with a copy button; when the clipboard is refused the code is selected and the message says to copy it by
 hand.
@@ -465,7 +466,14 @@ hand.
 Announcements: an `alert` that is inserted with its text is generally announced. A `status` that is inserted together
 with its text is often not: only a live region that is already in the page, whose text then changes, is dependable.
 For a message that appears after the page has loaded and is not an error, keep the `Notice` mounted and change its
-text, or use the toaster. Changing `kind` on a mounted `Notice` changes its role, which assistive technology does not
+text, or use the toaster. With an empty `text` and no `children`, `error` or `code` it shows nothing and takes no space,
+its `actions` included, while the region stays in the page:
+
+```svelte
+<Notice kind="success" text={saved ? 'Saved.' : ''} />
+```
+
+A message that is in the page from the start needs no announcement: pass `live={false}` to leave out the role. Changing `kind` on a mounted `Notice` changes its role, which assistive technology does not
 reliably follow either; replace the component instead.
 
 ## CopyValue

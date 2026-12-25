@@ -6,22 +6,29 @@
   import type { NoticeProps } from './props.js';
 
   // An inline message. An error is an `alert` (announced at once), the other kinds a `status` (announced politely).
+  // The live region holds the message only: the error code and the actions stay outside, so they are not read with it.
+  // Without a message the region stays in the page, hidden, so the text that arrives later is announced.
   // The kind is also written for assistive technology and drawn as a glyph, so it never depends on color alone.
-  let { kind = 'info', text, error, code, children, actions, class: className }: NoticeProps = $props();
+  let { kind = 'info', text, error, code, children, actions, live = true, class: className }: NoticeProps = $props();
 
   const ui = getUiContext();
   const message = $derived(text ?? (error !== undefined ? ui.errorMessage(error) : undefined));
   const trace = $derived(code ?? (typeof error === 'object' && error !== null && typeof (error as { traceId?: unknown }).traceId === 'string' ? (error as { traceId: string }).traceId : undefined));
+  const empty = $derived(!children && !message && !trace);
 </script>
 
-<div class={['kit-notice', `kit-notice--${kind}`, className]} role={kind === 'error' ? 'alert' : 'status'} data-notice>
-  <Icon name={kind} class="kit-notice__icon" />
+<div class={['kit-notice', `kit-notice--${kind}`, empty && 'kit-notice--empty', className]} data-notice>
+  {#if !empty}<Icon name={kind} class="kit-notice__icon" />{/if}
   <div class="kit-notice__content">
-    <span class="kit-notice__kind">{ui.t(`kit.notice.${kind}`)}:{' '}</span>
-    {#if children}{@render children()}{:else}<span class="kit-notice__text">{message}</span>{/if}
+    <div class="kit-notice__message" role={live ? (kind === 'error' ? 'alert' : 'status') : undefined}>
+      {#if !empty}
+        <span class="kit-notice__kind">{ui.t(`kit.notice.${kind}`)}:{' '}</span>
+        {#if children}{@render children()}{:else}<span class="kit-notice__text">{message}</span>{/if}
+      {/if}
+    </div>
     {#if trace}<ErrorCode code={trace} />{/if}
   </div>
-  {#if actions}<div class="kit-notice__actions">{@render actions()}</div>{/if}
+  {#if actions && !empty}<div class="kit-notice__actions">{@render actions()}</div>{/if}
 </div>
 
 <style>
@@ -63,6 +70,9 @@
     min-width: 0;
     overflow-wrap: anywhere;
   }
+  .kit-notice__message {
+    display: inline;
+  }
   .kit-notice__kind {
     position: absolute;
     width: 1px;
@@ -74,6 +84,15 @@
   }
   .kit-notice__actions {
     flex: none;
+  }
+  .kit-notice--empty {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   @media (forced-colors: active) {
     .kit-notice {

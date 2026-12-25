@@ -138,6 +138,8 @@ export interface NoticeProps {
   children?: Snippet;
   /** Actions after the message, for example a retry button. */
   actions?: Snippet;
+  /** `false` leaves out the `alert` or `status` role, for a message that is in the page from the start. Default `true`. */
+  live?: boolean;
   class?: string;
 }
 

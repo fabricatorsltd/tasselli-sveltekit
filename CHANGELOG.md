@@ -169,6 +169,11 @@ code.
 - `errorMessage` has words for the refusals of a file: new keys `kit.error.upload_incomplete`, `kit.error.upload_type`,
   `kit.error.uploads_busy`, `kit.error.input_too_large`, `kit.error.session_changed` and `kit.error.rate_limited`, in English
   and Italian (RFC 0028). The last three also show for the same codes elsewhere, which had the general message.
+- `Notice` takes `live` (default `true`): `false` leaves out the `alert` or `status` role, for a message that is in the page
+  from the start. Without a message it now shows nothing and keeps its live region in the page, so a text that arrives later
+  is announced. See [Notice](docs/content/ui.md#notice).
+- Fixed: the live region of `Notice` holds the message only. The error code and the actions were read with it. The role is
+  now on an element inside `[data-notice]`: a test or a style that looks for the role on the outer element has to change.
 - Fixed: when `navigate` throws, `AuthFlow` shows the failure and unlocks its controls. They stayed locked until a reload.
 - `AuthFlow` and `StepUpDialog` offer "App on your phone" when the state lists the method: the QR code through the
   product's `qr` renderer, the number to enter in the app, the status, the time left and "New code"; on a touch screen or in

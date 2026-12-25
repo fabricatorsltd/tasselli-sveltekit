@@ -81,6 +81,8 @@ describe('DataTable', () => {
 });
 
 describe('Notice', () => {
+  const words = (element: Element | null | undefined) => element?.textContent?.replace(/\s+/g, ' ').trim();
+
   it.each([
     ['info', 'status'],
     ['success', 'status'],
@@ -95,8 +97,9 @@ describe('Notice', () => {
 
   it('is an info notice by default and accepts a class', () => {
     render(Notice, { props: { text: 'x', class: 'mine' } });
-    expect(screen.getByRole('status').classList.contains('kit-notice--info')).toBe(true);
-    expect(screen.getByRole('status').classList.contains('mine')).toBe(true);
+    const notice = screen.getByRole('status').closest('[data-notice]')!;
+    expect(notice.classList.contains('kit-notice--info')).toBe(true);
+    expect(notice.classList.contains('mine')).toBe(true);
   });
 
   it('renders children and actions instead of text', () => {
@@ -105,13 +108,38 @@ describe('Notice', () => {
     render(Notice, { props: { kind: 'error', children, actions } });
     expect(screen.getByText('Rich')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(words(screen.getByRole('alert'))).toBe('Error: Rich');
+  });
+
+  it('keeps the same region mounted without a message, and shows nothing until one arrives', async () => {
+    const actions = createRawSnippet(() => ({ render: () => '<button type="button">Undo</button>' }));
+    const { rerender } = render(Notice, { props: { kind: 'success', text: '', actions } });
+    const region = screen.getByRole('status');
+    const notice = region.closest('[data-notice]')!;
+    expect(words(region)).toBe('');
+    expect(notice.classList.contains('kit-notice--empty')).toBe(true);
+    expect(notice.querySelector('svg')).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
+    await rerender({ text: 'Saved.' });
+    expect(screen.getByRole('status')).toBe(region);
+    expect(words(region)).toBe('Success: Saved.');
+    expect(notice.classList.contains('kit-notice--empty')).toBe(false);
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeTruthy();
+  });
+
+  it('has no live region role with `live` off, and still says its kind', () => {
+    render(Notice, { props: { kind: 'error', text: 'Billing is closed.', live: false } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(words(document.querySelector('[data-notice]'))).toBe('Error: Billing is closed.');
   });
 
   it('shows an error through the product callback, with its trace id as the copyable code', () => {
     const error = Object.assign(new Error('x'), { code: 'Orders.Locked', traceId: 'trace-123' });
     render(Host, { props: { config: { errorMessage: (value) => ((value as { code?: string }).code === 'Orders.Locked' ? 'The order is locked.' : undefined) } } });
     render(Notice, { props: { kind: 'error', error } });
-    expect(screen.getByRole('alert').textContent).toContain('trace-123');
+    expect(screen.getByRole('alert').textContent).not.toContain('trace-123');
+    expect(screen.getByText('trace-123')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Copy error code trace-123' })).toBeTruthy();
   });
 
@@ -141,7 +169,7 @@ describe('Notice', () => {
       render(Notice, { props: { kind: 'error', text: 'Failed', code: 'abc' } });
       await fireEvent.click(screen.getByRole('button', { name: 'Copy error code abc' }));
       expect(writeText).toHaveBeenCalledWith('abc');
-      await waitFor(() => expect(within(screen.getByRole('alert')).getByText('Copied')).toBeTruthy());
+      await waitFor(() => expect(within(screen.getByRole('status')).getByText('Copied')).toBeTruthy());
     });
 
     it('selects the code and says copying failed when the clipboard is refused', async () => {
