@@ -92,7 +92,7 @@ test('a file arrives byte for byte, and is reported once its body has ended', as
   assert.deepEqual(outcomes(), [], 'the body is still to come');
   assert.isTrue(same(await bytesOf(result.file!.body), bytes));
   assert.deepEqual(outcomes(), [['ok', 200, undefined]]);
-  assert.strictEqual(calls[0]!.headers.get('accept'), '*/*');
+  assert.deepEqual([calls[0]!.headers.get('accept'), calls[0]!.headers.get('accept-encoding')], ['*/*', 'identity']);
   assert.isFalse(calls[0]!.headers.has('range') || calls[0]!.headers.has('if-range'));
 });
 
@@ -154,7 +154,7 @@ test('a route without download is decoded and asked for JSON as before, and has 
   const result = await transport.upstream(requestEvent(), '/documents/1');
   assert.deepEqual([result.data, 'file' in result], [null, false]);
   assert.deepEqual((await transport.upstream(requestEvent(), '/documents/1')).data, { a: 1 });
-  assert.strictEqual(calls[0]!.headers.get('accept'), 'application/json');
+  assert.deepEqual([calls[0]!.headers.get('accept'), calls[0]!.headers.get('accept-encoding')], ['application/json', null]);
   assert.deepEqual(outcomes(), [['ok', 200, undefined], ['ok', 206, undefined]]);
 });
 

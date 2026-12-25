@@ -539,6 +539,8 @@ export function createTransport(options: TransportOptions): Transport {
     const trace: Trace = locals?.trace ?? (await traceFromRequest(new Headers()));
 
     const headers = new Headers({ Accept: route.download ? '*/*' : 'application/json', Origin: settings.publicOrigin });
+    // A compressed file has no length to check, and a runtime can take one that was cut short for a whole one.
+    if (route.download) headers.set('Accept-Encoding', 'identity');
     const { address } = readAddress(event);
     if (address !== undefined) headers.set(names.clientIp, address);
     headers.set(names.bffSecret, settings.bffSecret);

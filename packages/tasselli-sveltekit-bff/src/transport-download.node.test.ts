@@ -171,3 +171,14 @@ test('a HEAD request answers the headers of the file; the adapter reads the body
   await until(() => closed.length);
   assert.deepEqual([closed, outcomes()], [[true], ['ok']]);
 });
+
+test('the backend is asked not to compress, so a file cut short is noticed by its length', async () => {
+  const encodings: unknown[] = [];
+  const { app } = await setup((request, response) => {
+    encodings.push(request.headers['accept-encoding']);
+    response.writeHead(200, { 'content-length': 3 }).end('abc');
+  });
+  const { answer, complete } = await download(app);
+  assert.isTrue(await complete);
+  assert.deepEqual([encodings, answer.headers['content-length']], [['identity'], '3']);
+});
