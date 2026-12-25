@@ -94,6 +94,10 @@
   <PropertyGroup Condition="'$(TasselliProviderTest)' == 'true'">
     <DefineConstants>$(DefineConstants);TASSELLI_PROVIDER_TEST</DefineConstants>
   </PropertyGroup>
+  <!-- The own return address of a runtime provider (ExternalProviderDefinition.UseOwnCallback) exists from 0.40; older builds leave its providers out. -->
+  <PropertyGroup Condition="'$(TasselliOwnCallback)' == 'true'">
+    <DefineConstants>$(DefineConstants);TASSELLI_OWN_CALLBACK</DefineConstants>
+  </PropertyGroup>
   <!-- Tasselli's provider reauthentication (AddTasselliIdentityOidcReauthentication) exists from 0.33; older builds leave it out. -->
   <PropertyGroup Condition="'$(TasselliProviderReauthentication)' == 'true'">
     <DefineConstants>$(DefineConstants);TASSELLI_PROVIDER_REAUTH</DefineConstants>

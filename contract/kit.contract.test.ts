@@ -52,7 +52,7 @@ const config = defineBffConfig(
     locales: ['en'],
     baseLocale: 'en',
     // runtime-disabled is offered, so the host and not the Kit refuses its sign-in; runtime-broken is not, and can be tested.
-    providers: ['stub', 'stub-ms', 'stub-apple', 'runtime-query', 'runtime-post', 'runtime-disabled'],
+    providers: ['stub', 'stub-ms', 'stub-apple', 'runtime-query', 'runtime-post', 'runtime-disabled', 'runtime-own', 'runtime-ownpost'],
     stateDirectory: '/var/lib/contract',
     stateKey,
     singleNode: 'true',
@@ -124,6 +124,8 @@ function browser(options: { contextSameSite?: 'lax' | 'none'; origin?: string; r
       defineProvider({ id: 'runtime-post', authorizeHosts: ['idp.contract.test'] }),
       defineProvider({ id: 'runtime-disabled', authorizeHosts: ['idp.contract.test'] }),
       defineProvider({ id: 'runtime-broken', authorizeHosts: ['idp.contract.test'] }),
+      defineProvider({ id: 'runtime-own', authorizeHosts: ['idp.contract.test'] }),
+      defineProvider({ id: 'runtime-ownpost', authorizeHosts: ['idp.contract.test'] }),
     ],
     ceremonies: ceremonyTable({
       entries: {
@@ -139,6 +141,9 @@ function browser(options: { contextSameSite?: 'lax' | 'none'; origin?: string; r
         '/oidc/runtime-post/begin': oidcBegin({ provider: 'runtime-post', path: '/contract/external/runtime-post/begin', callbackPath: externalCallback }),
         '/oidc/runtime-query/link': oidcBegin({ provider: 'runtime-query', path: '/contract/external/runtime-query/link', access: 'session', purpose: 'link', returnPath: '/settings/security', callbackPath: externalCallback }),
         '/oidc/runtime-query/reauth': oidcBegin({ provider: 'runtime-query', path: '/contract/external/runtime-query/reauth', access: 'session', purpose: 'reauthenticate', returnPath: '/settings/security', callbackPath: externalCallback }),
+        // Two runtime providers that return on an address of their own (UseOwnCallback): the table names the shared one.
+        '/oidc/runtime-own/begin': oidcBegin({ provider: 'runtime-own', path: '/contract/external/runtime-own/begin', callbackPath: externalCallback }),
+        '/oidc/runtime-ownpost/begin': oidcBegin({ provider: 'runtime-ownpost', path: '/contract/external/runtime-ownpost/begin', callbackPath: externalCallback }),
         // The test of a runtime provider (Tasselli 0.40), and the sign-in with one that is not enabled.
         '/oidc/runtime-disabled/begin': oidcBegin({ provider: 'runtime-disabled', path: '/contract/external/runtime-disabled/begin', callbackPath: externalCallback }),
         ...Object.fromEntries(
@@ -2174,19 +2179,19 @@ test.runIf(!reauthenticatesProviders)('a host before Tasselli 0.33 answers the p
   assert.notInclude(b.exchanges.join('\n'), '/reauthentication/external/complete');
 });
 
-async function runtimeFlow(b: ReturnType<typeof browser>, provider: 'runtime-query' | 'runtime-post' | 'runtime-disabled', operation = `/oidc/${provider}/begin`) {
+async function runtimeFlow(b: ReturnType<typeof browser>, provider: 'runtime-query' | 'runtime-post' | 'runtime-disabled' | 'runtime-own' | 'runtime-ownpost', operation = `/oidc/${provider}/begin`, returnPath = externalCallback) {
   const begin = await b.op(operation);
   assert.equal(begin.status, 200, JSON.stringify(begin.body));
   const navigate = await b.send(b.bff.navigate, { url: `${publicOrigin}/api/oidc/navigate` });
   assert.equal(navigate.status, 303);
   const authorization = new URL(navigate.headers.get('location')!);
   assert.equal(authorization.origin, 'https://idp.contract.test');
-  assert.equal(authorization.searchParams.get('redirect_uri'), `${publicOrigin}${externalCallback}`, 'the provider returns to the fixed callback');
-  assert.equal(authorization.searchParams.get('response_mode'), provider === 'runtime-post' ? 'form_post' : null);
+  assert.equal(authorization.searchParams.get('redirect_uri'), `${publicOrigin}${returnPath}`, 'the provider returns to its callback');
+  assert.equal(authorization.searchParams.get('response_mode'), provider.endsWith('post') ? 'form_post' : null);
   const signedIn = await fetch(`${backend}/contract/test/idp/authorize`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: authorization.href }) });
   assert.equal(signedIn.status, 200);
   const { code } = (await signedIn.json()) as { code: string };
-  const query = new URL(`${publicOrigin}${externalCallback}`);
+  const query = new URL(`${publicOrigin}${returnPath}`);
   query.searchParams.set('code', code);
   query.searchParams.set('state', authorization.searchParams.get('state')!);
   return { code, state: authorization.searchParams.get('state')!, query };
@@ -2239,6 +2244,49 @@ test.runIf(runtimeLogin)('a runtime provider signs in through the fixed callback
   await b.send(b.bff.oidcCallback(), { url: flow.query.href });
   assert.equal(b.exchanges.filter((line) => line.includes(externalCallback)).length, 1, 'a replayed callback reaches no backend');
 });
+
+// Two runtime providers with UseOwnCallback (scripts/contract.mjs registers them from 0.40): the host answers each only on
+// its own address, the SHA-256 of tenant, zero byte and provider, and the Kit forwards the one the answer arrived on.
+const ownCallback = process.env.CONTRACT_OWN_CALLBACK === '1';
+const ownAddressOf = (provider: string) => `/auth/external/return/${createHash('sha256').update(`\0${provider}`).digest('hex')}`;
+
+for (const provider of ['runtime-own', 'runtime-ownpost'] as const) {
+  test.runIf(ownCallback)(`${provider} signs in on its own return address; the shared one and that of the other provider are refused and keep the flow`, async () => {
+    const own = ownAddressOf(provider);
+    const other = ownAddressOf(provider === 'runtime-own' ? 'runtime-ownpost' : 'runtime-own');
+    const method = provider === 'runtime-own' ? 'GET' : 'POST';
+    const b = browser();
+    await b.state();
+    const flow = await runtimeFlow(b, provider, undefined, own);
+    const answer = (path: string) => {
+      const handler = path === externalCallback ? b.bff.oidcCallback() : b.bff.oidcOwnCallback();
+      if (method === 'GET') return b.send(handler, { url: `${publicOrigin}${path}${flow.query.search}` });
+      return b.send(handler, {
+        url: `${publicOrigin}${path}`,
+        method,
+        headers: { origin: 'https://idp.contract.test', 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ code: flow.code, state: flow.state }).toString(),
+        crossSite: true,
+      });
+    };
+
+    for (const path of [externalCallback, other]) {
+      assert.equal((await answer(path)).status, 303);
+      assert.equal((await b.state()).flowError, 'Authentication.ExternalRejected', path);
+      assert.equal((await b.context()).pending?.kind, 'oidc', 'the refusal kept the flow');
+    }
+    const callback = await answer(own);
+    assert.equal(new URL(callback.headers.get('location')!, publicOrigin).pathname, '/login/oidc');
+    assert.isNotOk((await b.state()).flowError);
+    const complete = await b.op('/login/oidc/complete');
+    assert.equal(complete.status, 200, JSON.stringify(complete.body));
+    assert.equal(complete.body.state.identity.userId, '0b7e6f2a-3c41-4d5e-9f60-1a2b3c4d5e6f');
+    assert.deepEqual(
+      b.exchanges.filter((line) => line.includes('/auth/external/')),
+      [`${method} ${externalCallback} 401 Authentication.ExternalRejected`, `${method} ${other} 401 Authentication.ExternalRejected`, `${method} ${own} 302`],
+    );
+  });
+}
 
 for (const sameSite of ['lax', 'none'] as const) {
   test.runIf(runtimeLogin)(`a runtime provider's form_post reaches the fixed callback with the flow cookie and an apple-style user field, context cookie SameSite=${sameSite}`, async () => {

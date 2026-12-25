@@ -26,6 +26,11 @@ internal static class ContractRuntimeLogin
     public const string DisabledProvider = "runtime-disabled";
     public const string BrokenProvider = "runtime-broken";
 #endif
+#if TASSELLI_OWN_CALLBACK
+    // Each returns on an address of its own, one by query and one by form_post.
+    public const string OwnQueryProvider = "runtime-own";
+    public const string OwnFormPostProvider = "runtime-ownpost";
+#endif
     private const string Namespace = "contract-runtime";
     private const string Revision = "1";
 
@@ -54,6 +59,10 @@ internal static class ContractRuntimeLogin
 #if TASSELLI_PROVIDER_TEST
                 Definition(DisabledProvider, false) with { Enabled = false },
                 Definition(BrokenProvider, false) with { MetadataAddress = new Uri(StubIdentityProvider.Issuer + "/absent/.well-known/openid-configuration") },
+#endif
+#if TASSELLI_OWN_CALLBACK
+                Definition(OwnQueryProvider, false) with { UseOwnCallback = true },
+                Definition(OwnFormPostProvider, true) with { UseOwnCallback = true },
 #endif
                 Definition(QueryProvider, false),
                 Definition(FormPostProvider, true)

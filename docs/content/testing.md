@@ -236,9 +236,12 @@ Tasselli's runtime transport, as Tasselli's own runtime fixture does. The tests 
 the intent, correlation and nonce cookies with the flow; finish by query and by form_post (the flow cookie under both
 context cookie settings, with an Apple-style `user` field); answer a callback by the other method, or over the host's
 16 form values, with the host's `Authentication.ExternalRejected` as `flowError` while the flow stays; and report a
-link and a reauthentication on the fixed callback as their own outcome. No contract test covers
-[a return address for each provider](ceremonies.md#a-return-address-for-each-provider) yet: it waits for the Tasselli
-release that has `UseOwnCallback`. The Kit's unit tests cover it against a synthetic host.
+link and a reauthentication on the fixed callback as their own outcome.
+
+From 0.40 the script builds the host with `TasselliOwnCallback=true`, which registers two runtime providers with
+[a return address of their own](ceremonies.md#a-return-address-for-each-provider) (`CONTRACT_OWN_CALLBACK=1`), one by query
+and one by form_post. The tests check the address the host sends to the provider, sign in on it, and have the same answer
+refused on the shared address and on that of the other provider while the flow stays.
 
 From 0.40 the script builds the host with `TasselliProviderTest=true`, which adds the test of a runtime provider
 (`CONTRACT_PROVIDER_TEST=1`): the two routes of Tasselli's guide, a definition that is not enabled and one whose discovery
