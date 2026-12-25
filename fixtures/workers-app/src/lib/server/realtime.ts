@@ -12,13 +12,17 @@ import { memoryContextStore } from '@tasselli/sveltekit-bff/testing';
 // fixture only, never for production, where a shared store (a Durable Object) keeps the contexts.
 const config = bffConfigFromBindings({ envPrefix: 'FIXTURE_', bindings: () => env, sealedContext: true, contextStore: 'shared' });
 
+/** How each download of this isolate ended, for download-smoke.mjs. */
+export const downloads: string[] = [];
+
 // With FIXTURE_WAIT_UNTIL a refresh outlives the request that sent it (dropped-smoke.mjs runs both ways). The product keeps
 // that a session ended, for the sign-in page.
 export const realtimeBff = createBff({
   config,
   store: memoryContextStore(),
   bindings: () => env,
-  routes: notificationRoutes(),
+  routes: [...notificationRoutes(), { method: 'GET', path: /^\/documents\/[a-z]{1,20}\/content$/, download: true, name: 'documents.content', timeoutMs: 2_000 }],
+  observe: ({ route, outcome }) => void (route === 'documents.content' && downloads.push(outcome)),
   product: defineProductContext<{ ended: boolean }>({ initial: () => ({ ended: false }), validate: (value) => ({ ended: (value as { ended?: unknown } | null)?.ended === true }) }),
   onUnauthorized: async (_event, context) => {
     await new Promise((resolve) => setTimeout(resolve, 50));
