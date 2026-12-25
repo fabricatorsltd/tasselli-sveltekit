@@ -3,6 +3,20 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## Unreleased
+
+Corrections for Cloudflare Workers. No API, message or markup hook changes: update the packages of the Kit together.
+
+### @tasselli/sveltekit-bff
+
+- Fixed, on Cloudflare Workers: a request that ended while one of its loads held the lock of its browser never gave it back,
+  for example when a layout load redirects to the sign-in while the page load beside it calls the backend. The next page of
+  that browser failed, at once up to 0.9.2 and after 3 minutes without an answer in 0.9.3, and so did its later calls in that
+  isolate. The lock now passes on when the request ends. On Node too, a call that comes when the lock has been kept for too
+  long answers its 503 after a second, not at once. Nothing changes in the app; leave the compatibility flag
+  `no_handle_cross_request_promise_resolution` out, which would bring this back. See
+  [parallel calls of one browser](docs/content/session.md#parallel-calls-of-one-browser).
+
 ## 0.9.3 (2026-12-24)
 
 Security fixes in the server package and the screens. No type, message key or markup hook changes: update the packages of the

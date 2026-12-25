@@ -58,6 +58,12 @@ keep Node built-ins out of a Worker, set both opt-out flags in the Wrangler conf
 other Node modules. A Worker that relays a [realtime hub](realtime.md#cloudflare-workers) also sets
 `no_web_socket_compression` and needs an edge rate limiting rule on the realtime prefix.
 
+The Kit needs compatibility date 2024-11-11 or later: before it `fetch` refuses the `cache: 'no-store'` of every backend
+call, and before 2024-10-14 a request is never told that the one it waits for has ended, so it would wait for
+[the lock of its browser](session.md#parallel-calls-of-one-browser) until the time limit. The flag
+`no_handle_cross_request_promise_resolution` brings that wait back: leave it out, also when a warning of the runtime
+suggests it.
+
 ## Versions of Tasselli
 
 Each package declares the Tasselli range each concern speaks under `fabricators.tasselli`. Every range ends

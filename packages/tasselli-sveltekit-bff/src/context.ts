@@ -319,6 +319,28 @@ interface OpenContext {
   next?: string;
 }
 
+// The queue for a browser's lock: its last call, and when the lock last passed on.
+interface Lock {
+  tail: Turn | undefined;
+  since: number;
+}
+
+// One call in that queue.
+interface Turn {
+  /**
+   * Fulfilled when the call leaves the queue. Workers reject it for every other request once the request of this call has
+   * ended (from compatibility date 2024-10-14 on): nothing more of the call runs, so it has left as well.
+   */
+  done: Promise<void>;
+  /** The nearest call in front that may still be in the queue; undefined once this one has the lock. */
+  before: Turn | undefined;
+  /** The call released the lock or gave up. One whose request ended never gets to say so. */
+  over: boolean;
+}
+
+// The least a call waits for the ones in front of it: that a request ended long ago shows only once its call is waited for.
+const noticeMs = 1_000;
+
 function failure(event: RequestEvent, operation: string, error: unknown): never {
   const traceId = visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown';
   const name = (error as { code?: unknown })?.code ?? (error instanceof Error ? error.name : 'unknown');
@@ -440,9 +462,8 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   if (!Number.isFinite(lifetime) || lifetime < 1000) throw new TypeError('lifetimeMs must be a finite number of milliseconds, at least 1000.');
   const sameSite: unknown = options.contextCookie?.sameSite === undefined ? 'lax' : options.contextCookie.sameSite;
   if (sameSite !== 'lax' && sameSite !== 'none') throw new TypeError("contextCookie.sameSite must be 'lax' or 'none'.");
-  // The per-browser lock of this process: for each browser id, the tail of the calls waiting for it and when it last
-  // passed on.
-  const locks = new Map<string, { tail: Promise<void>; since: number }>();
+  // The per-browser lock of this process, by browser id.
+  const locks = new Map<string, Lock>();
   let waitLimitMs = 180_000;
   const open = new WeakMap<KitContext<Product>, OpenContext>();
 
@@ -662,42 +683,50 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   // Waits for the browser's lock; the returned function releases it. A call gives up when one holder keeps the lock for
   // longer than any call of the Kit can take: it answers 503 and leaves the queue, and the holder keeps the lock.
   async function acquire(event: RequestEvent, id: string): Promise<() => void> {
-    let lock = locks.get(id);
-    const free = !lock;
-    if (!lock) locks.set(id, (lock = { tail: Promise.resolve(), since: Date.now() }));
-    const { tail: previous } = lock;
-    const queue = lock;
-    let release!: () => void;
-    const done = new Promise<void>((resolve) => (release = resolve));
-    // Settled only once every call before this one is done, so the entry never goes while one still holds the lock.
-    const tail = (queue.tail = previous.then(() => done));
-    void tail.then(() => {
-      if (queue.tail === tail) locks.delete(id);
-    });
-    if (free || (await turn(queue, previous))) {
-      return () => {
-        queue.since = Date.now();
-        release();
-      };
+    const lock: Lock = locks.get(id) ?? { tail: undefined, since: 0 };
+    locks.set(id, lock);
+    let finish!: () => void;
+    const turn: Turn = { done: new Promise<void>((resolve) => (finish = resolve)), before: lock.tail, over: false };
+    lock.tail = turn;
+    // A call that gives up can be the last of the queue while the holder is still in it: the entry goes with the holder.
+    const leave = () => {
+      turn.over = true;
+      finish();
+      while (lock.tail?.over) lock.tail = lock.tail.before;
+      if (!lock.tail) locks.delete(id);
+    };
+    const soonest = Date.now() + noticeMs;
+    while (turn.before) {
+      if (!(await leaves(turn.before, lock, soonest))) {
+        leave();
+        return failure(event, 'lock', { code: 'ELOCKWAIT' });
+      }
+      // Not the lock yet: the call in front may have left while it waited itself, behind the holder.
+      turn.before = turn.before.before;
     }
-    release();
-    return failure(event, 'lock', { code: 'ELOCKWAIT' });
+    lock.since = Date.now();
+    return () => {
+      lock.since = Date.now();
+      leave();
+    };
   }
 
-  // Whether `previous` is done before the one holder of the lock has kept it for the limit.
-  function turn(lock: { since: number }, previous: Promise<void>): Promise<boolean> {
+  // Whether the call of `turn` leaves the queue before the one holder of the lock has kept it for the limit, or before
+  // `soonest` when that is later.
+  function leaves(turn: Turn, lock: Lock, soonest: number): Promise<boolean> {
     return new Promise((resolve) => {
       let timer: ReturnType<typeof setTimeout>;
       const check = () => {
-        const left = lock.since + waitLimitMs - Date.now();
+        const left = Math.max(lock.since + waitLimitMs, soonest) - Date.now();
         if (left > 0) timer = setTimeout(check, Math.min(left, 3_600_000));
         else resolve(false);
       };
       check();
-      void previous.then(() => {
+      const gone = () => {
         clearTimeout(timer);
         resolve(true);
-      });
+      };
+      turn.done.then(gone, gone);
     });
   }
 
