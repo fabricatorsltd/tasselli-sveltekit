@@ -4,6 +4,7 @@ import { defineBffConfig } from './config.ts';
 import { proofHeader } from './elevation.ts';
 import { forwardUpload, withUpload, type UploadedBody } from './files.ts';
 import { createBff } from './index.ts';
+import { uploadBudget } from './internal/upload-budget.ts';
 import { createSession } from './session.ts';
 import {
   fakeSend,
@@ -255,7 +256,29 @@ test('a body that breaks off, or whose browser leaves, is 400 and nothing is sen
   const answer = failure(forward(fileEvent(fed().stream, { signal: browser.signal })));
   browser.abort();
   assert.deepEqual(await answer, [400, 'Bff.BodyIncomplete']);
+  assert.deepEqual(await failure(forward(fileEvent(fed().stream, { signal: AbortSignal.abort() }))), [400, 'Bff.BodyIncomplete'], 'it left before the read');
   assert.strictEqual(calls.length, 0);
+});
+
+test('Retry-After is the end of the first file in the way, and at most 300 seconds', () => {
+  fakeClock();
+  const shared = uploadBudget(60);
+  shared.reserve('a', 5, 50_000);
+  shared.reserve('a', 5, 20_000);
+  shared.reserve('b', 10, 10_000);
+  const refusal = (owner: string, budget = shared) => {
+    try {
+      budget.reserve(owner, 1, 1);
+    } catch (error) {
+      return [(error as AppError).status, (error as AppError).retryAfterSeconds];
+    }
+    return undefined;
+  };
+  assert.deepEqual(refusal('a'), [429, 20], 'the own ones, when the half is full');
+  assert.deepEqual(refusal('c'), [503, 10], 'all of them, when the whole is');
+  const long = uploadBudget(60);
+  long.reserve('a', 10, 900_000);
+  assert.deepEqual(refusal('a', long), [429, 300]);
 });
 
 test('reading ends after 30 seconds without a byte, and after 5 minutes in all', async () => {

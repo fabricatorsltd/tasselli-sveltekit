@@ -251,7 +251,7 @@ const checks = {
 
   'an upload dropped while it is read, waits for the lock or is sent keeps its place until its end, and no longer': async () => {
     const phases = {
-      read: [30_000, 41_000, async (browser) => browser.start('answer=300').answer],
+      read: [30_000, 41_000, async (browser) => browser.start('answer=1000').answer],
       wait: [105_000, 121_000, async (browser) => {
         const { answer, finish } = browser.start('answer=900');
         await sleep(200);
@@ -264,8 +264,9 @@ const checks = {
       // The refresh before the send has the time limit of the transport, 30 seconds, and 10 more.
       send: [35_000, 41_000, async (browser) => {
         silence('/documents');
-        const answer = browser.send('answer=500');
-        await asked.promise;
+        const answer = browser.send('answer=1500');
+        // Without the call this ends too, and the checks below fail instead of a wait without an end.
+        await Promise.race([asked.promise, answer]);
         const dropped = await answer;
         silence();
         return dropped;
