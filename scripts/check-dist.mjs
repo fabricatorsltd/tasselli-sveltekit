@@ -2,8 +2,10 @@
 // dist (not the source the fixtures compile) is loaded and its exports are listed.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { access, readFile, readdir } from 'node:fs/promises';
+import { access, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+// A dependency of @sveltejs/adapter-cloudflare, which the Workers fixture uses.
+import { cloudflare } from '@cloudflare/vite-plugin';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { build, createServer } from 'vite';
 
@@ -72,16 +74,35 @@ try {
   } finally {
     await server.close();
   }
+  // The same in the Workers runtime, as the Cloudflare plugin runs a development server: two requests see one record.
+  const folder = join(root, '.artifacts', 'development-worker');
+  await mkdir(folder, { recursive: true });
+  const main = join(folder, 'worker.mjs');
+  await writeFile(
+    main,
+    `import { namespacedStore } from '@tasselli/sveltekit-bff/context'; import { developmentContextStore } from '@tasselli/sveltekit-bff/context/development'; const store = namespacedStore(developmentContextStore(), 'dev');
+export default { async fetch(request) { if (request.method === 'POST') await store.write('a', new Uint8Array([7]), null); const record = await store.read('a'); return Response.json({ runtime: navigator.userAgent, development: store.development, record: record && [...record.sealed] }); } };`,
+  );
+  const workers = await createServer({ root: folder, configFile: false, logLevel: 'error', plugins: [cloudflare({ config: { name: 'development-store', main, compatibility_date: '2026-11-01' }, persistState: false, inspectorPort: false, remoteBindings: false })], server: { host: '127.0.0.1', port: 0 } });
+  try {
+    await workers.listen();
+    const url = `http://127.0.0.1:${workers.httpServer.address().port}/`;
+    await fetch(url, { method: 'POST', signal: AbortSignal.timeout(30_000) });
+    assert.deepEqual(await (await fetch(url, { signal: AbortSignal.timeout(30_000) })).json(), { runtime: 'Cloudflare-Workers', development: true, record: [7] });
+  } finally {
+    await workers.close();
+  }
   // The development server set it, and a build would take the condition from it.
   delete process.env.NODE_ENV;
   const { output } = await build({ root, configFile: false, logLevel: 'error', plugins, ssr: { noExternal: true }, build: { ssr: true, write: false, rolldownOptions: { input: entry } } });
   const built = output.map((chunk) => chunk.code ?? '').join('\n');
   assert.doesNotMatch(built, /tasselli\.contextStore\.development/, 'the store is not in the build');
   await assert.rejects(import(`data:text/javascript,${encodeURIComponent(built)}`), /vite dev only/);
-  console.log('development store: in vite dev, and a build that calls it does not load');
+  console.log('development store: in vite dev, on Node and in the Workers runtime, and a build that calls it does not load');
 } catch (error) {
   failed = true;
   console.error(`development store: ${error.message}`);
 }
 
-process.exitCode = failed ? 1 : 0;
+// A Workers runtime whose module failed to load would keep the process alive.
+process.exit(failed ? 1 : 0);
