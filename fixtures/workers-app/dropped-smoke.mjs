@@ -69,6 +69,7 @@ const answerOf = async (request) => {
     const token = tokenOf(request, 'access');
     return token && !token.session.ended && token.until > now() ? tasselliSuccessResponse(tasselliAuthenticationState()) : refused();
   }
+  if (pathname === '/documents') return tasselliSuccessResponse({ size: (await request.arrayBuffer()).byteLength });
   return new Response(null, { status: 404 });
 };
 const backend = async (request) => {
@@ -132,6 +133,27 @@ const hold = async ({ cookie }, query) => {
   const answer = await request(`/api/rt/hold?${query}`, { method: 'POST', headers: { cookie, origin: 'https://app.example' } });
   return { status: answer.status, ...(answer.text && JSON.parse(answer.text)) };
 };
+
+// A browser that uploads: `start` leaves the body open until `finish`. Without a length the largest file counts, which is
+// nearly all of what one person gets. `query` is the one of the fixture's route.
+async function uploader() {
+  const { cookie } = await signedInBrowser();
+  const { csrf } = JSON.parse((await request('/api/rt/state', { headers: { cookie } })).text);
+  const headers = { cookie, origin: 'https://app.example', 'content-type': 'image/png', 'x-app-csrf': csrf, 'idempotency-key': 'workers-dropped-upload-0001' };
+  const start = (query) => {
+    let controller;
+    const body = new ReadableStream({ start: (given) => void (controller = given) });
+    const answer = request(`/api/rt/documents?${query}`, { method: 'POST', headers, body, duplex: 'half' });
+    controller.enqueue(new Uint8Array(10));
+    return { answer, finish: () => controller.close() };
+  };
+  const send = (query) => {
+    const { answer, finish } = start(query);
+    finish();
+    return answer;
+  };
+  return { cookie, start, send };
+}
 
 // The page of a signed-in browser after 40 seconds, longer than the backend gives the answer of a renewal again, when the
 // request that sent the renewal ended before its answer came.
@@ -224,6 +246,40 @@ const checks = {
     assert.equal((await hold(browser, 'hold=20000&answer=100')).status, 202);
     const back = await hold(browser, 'hold=0&later=200000');
     assert.equal(back.status, 200, JSON.stringify(back));
+  },
+
+  'an upload dropped while it is read, waits for the lock or is sent keeps its place until its end, and no longer': async () => {
+    const phases = {
+      read: [30_000, 41_000, async (browser) => browser.start('answer=300').answer],
+      wait: [105_000, 121_000, async (browser) => {
+        const { answer, finish } = browser.start('answer=900');
+        await sleep(200);
+        const holder = hold(browser, 'hold=20000&answer=1200');
+        await sleep(200);
+        finish();
+        assert.equal((await holder).status, 202);
+        return answer;
+      }],
+      // The refresh before the send has the time limit of the transport, 30 seconds, and 10 more.
+      send: [35_000, 41_000, async (browser) => {
+        silence('/documents');
+        const answer = browser.send('answer=500');
+        await asked.promise;
+        const dropped = await answer;
+        silence();
+        return dropped;
+      }],
+    };
+    for (const [phase, [before, after, drop]] of Object.entries(phases)) {
+      const other = await uploader();
+      const dropped = await drop(await uploader());
+      assert.equal(dropped.status, 202, `${phase}: ${dropped.text}`);
+      // Another browser of the same person: the dropped file has the half that one person gets.
+      const refused = await other.send(`later=${before}`);
+      assert.deepEqual([refused.status, JSON.parse(refused.text).code], [429, 'Bff.RateLimited'], phase);
+      const free = await other.send(`later=${after}`);
+      assert.equal(free.status, 200, `${phase}: ${free.text}`);
+    }
   },
 
   'the sitemap is served after a request that was calculating it ended first': async () => {

@@ -1,13 +1,30 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import { afterEach, assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
-import { forwardUpload, type UploadedBody } from './files.ts';
+import { forwardUpload, withUpload, type UploadedBody } from './files.ts';
 import { createBff } from './index.ts';
-import { fakeSend, memoryContextStore, requestEvent, tasselliErrorResponse, tasselliSuccessResponse, type FakeResponder } from './testing.ts';
+import { createSession } from './session.ts';
+import {
+  fakeSend,
+  memoryContextStore,
+  requestEvent,
+  tasselliAuthenticationState,
+  tasselliErrorResponse,
+  tasselliGrantCookies,
+  tasselliLoginSignedIn,
+  tasselliSessionContext,
+  tasselliSessionErrorResponse,
+  tasselliSessionGrant,
+  tasselliSessionResponse,
+  tasselliSuccessResponse,
+  tasselliTestUserId,
+  type FakeResponder,
+} from './testing.ts';
 import { AppError, createTransport, type RouteMatcher, type TransportOptions } from './transport.ts';
 
 const MiB = 1_048_576;
 const key = 'upload-key-0000000001';
+const contextCookie = '__Host-app-context';
 const config = defineBffConfig(
   () => ({ publicOrigin: 'https://app.example', backendOrigin: 'https://api.example', bffSecret: 's'.repeat(40), locales: ['en'], baseLocale: 'en', stateDirectory: '/var/lib/app', stateKey: 'q'.repeat(43), singleNode: 'true' }),
   { sealedContext: true },
@@ -492,4 +509,349 @@ test('a short call beside a long one does not shorten its time', async () => {
   assert.strictEqual(file.rawBody.blob().size, 10);
   answers.get('/documents')!.resolve(tasselliSuccessResponse({}));
   await action;
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// With a session
+
+const otherUser = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
+
+async function browsers(respond: (request: Request, path: string) => Response | Promise<Response> | undefined = () => undefined, extra: Partial<Parameters<typeof createBff>[0]> = {}) {
+  let user = tasselliTestUserId;
+  let grants = 0;
+  const fake = fakeSend(async (request) => {
+    const path = new URL(request.url).pathname;
+    const answer = await respond(request, path);
+    if (answer) return answer;
+    if (path === '/auth/session/browser/context') return tasselliSessionResponse(tasselliSessionContext({ csrfToken: `csrf-${++grants}` }), { cookies: tasselliGrantCookies().slice(2) });
+    if (path === '/auth/identity/login/browser/password') return tasselliSuccessResponse(tasselliLoginSignedIn({ session: { userId: user } }), { headers: tasselliGrantCookies().map((line) => ['set-cookie', line]) as [string, string][] });
+    if (path === '/auth/session/browser/refresh') return tasselliSessionResponse(tasselliSessionGrant({ session: { userId: user }, csrfToken: `csrf-${++grants}` }), { cookies: tasselliGrantCookies({ client: /client=([^;]+)/.exec(request.headers.get('cookie') ?? '')![1]! }) });
+    if (path === '/auth/identity/state') return tasselliSuccessResponse(tasselliAuthenticationState({ userId: user }));
+    if (path === '/auth/session/browser/logout') return tasselliSessionResponse(null);
+    return tasselliSuccessResponse({ id: 1 });
+  });
+  const bff = createBff({ config, store: memoryContextStore(), send: fake.send, routes, ...extra });
+  const paths = () => fake.calls.map((call) => new URL(call.url).pathname);
+
+  async function open(cookies: Record<string, string> = {}) {
+    const event = requestEvent({ url: 'https://app.example/api/state', cookies });
+    let csrf = '';
+    await bff.layer.withContext(event, async (context) => void (csrf = await bff.layer.csrfToken(event, context)));
+    return { cookies: { [contextCookie]: event.cookies.get(contextCookie)! }, csrf };
+  }
+  type Browser = Awaited<ReturnType<typeof open>>;
+  /** Signs in as `person` in a browser, and answers the browser with its new cookie. */
+  async function signIn(browser: Browser, person = tasselliTestUserId) {
+    user = person;
+    const event = requestEvent({
+      url: 'https://app.example/api/login/password',
+      method: 'POST',
+      cookies: browser.cookies,
+      headers: { origin: 'https://app.example', 'content-type': 'application/json', 'x-app-csrf': browser.csrf, 'x-app-request-id': crypto.randomUUID().replaceAll('-', '') },
+      body: JSON.stringify({ login: 'ada@example.com', password: 'correct horse' }),
+    });
+    const answer = await bff.operation('/login/password')(event);
+    assert.strictEqual(answer.status, 200, await answer.clone().text());
+    return open({ [contextCookie]: event.cookies.get(contextCookie)! });
+  }
+  const person = async (id = tasselliTestUserId) => signIn(await open(), id);
+  const headersOf = (browser: Browser) => ({ origin: 'https://app.example', 'x-app-csrf': browser.csrf, 'idempotency-key': key });
+  const event = (browser: Browser, body: Body, init: FileInit = {}) => fileEvent(body, { ...init, cookies: browser.cookies, headers: { ...headersOf(browser), ...init.headers } });
+  const send = (given: RequestEvent) => withUpload(bff, given, '/documents', (context, file) => bff.session.authenticatedUpstream(given, context, '/documents', { method: 'POST', ...file }));
+  /** Another request of the browser. */
+  const other = <T>(browser: Browser, action: (event: RequestEvent, context: Parameters<Parameters<typeof bff.layer.withContext>[1]>[0]) => Promise<T>, method = 'POST') => {
+    const request = requestEvent({ url: 'https://app.example/api/other', method, cookies: browser.cookies });
+    return bff.layer.withContext(request, (context) => action(request, context));
+  };
+  return { bff, calls: fake.calls, paths, person, open, signIn, event, send, other };
+}
+const sentDocuments = (paths: string[]) => paths.filter((path) => path === '/documents').length;
+
+test('withUpload sends the file with the session, the key and the type, and does not hold the lock while it reads', async () => {
+  const { calls, person, event, send, other } = await browsers();
+  const browser = await person();
+  const bytes = randomBytes(200_000);
+  const body = fed();
+  const given = event(browser, body.stream);
+  const answer = send(given);
+  body.send(bytes.slice(0, 100_000));
+  await until(() => given.request.bodyUsed || given.request.body!.locked);
+  let wrote = false;
+  await other(browser, async () => void (wrote = true));
+  assert.isTrue(wrote, 'another write of the browser passes');
+  body.send(bytes.slice(100_000));
+  body.close();
+  assert.strictEqual((await answer).status, 200);
+  const call = calls.at(-1)!;
+  assert.isTrue(same(new Uint8Array(await call.arrayBuffer()), bytes));
+  assert.deepEqual([call.headers.get('idempotency-key'), call.headers.get('content-type')], [key, form]);
+  assert.match(call.headers.get('cookie') ?? '', /access=/);
+  assert.isNotNull(call.headers.get('x-session-csrf'));
+});
+
+test('withUpload refuses before the read: CSRF, no session, the route, a missing and a malformed key', async () => {
+  const { bff, calls, person, open, event, send } = await browsers();
+  const [stranger, browser] = [await open(), await person()];
+  const before = calls.length;
+  const unread = async (given: ReturnType<typeof requestEvent>, expected: [number, string], call = send) => {
+    assert.deepEqual(await failure(call(given)), expected);
+    assert.isFalse(given.request.bodyUsed || given.request.body!.locked, expected[1]);
+  };
+  await unread(event(browser, randomBytes(1), { headers: { 'x-app-csrf': 'x'.repeat(43) } }), [403, 'Bff.CsrfRejected']);
+  await unread(event(browser, randomBytes(1), { headers: { origin: 'https://evil.example' } }), [403, 'Bff.CsrfRejected']);
+  await unread(event(stranger, randomBytes(1)), [401, 'Bff.SignInRequired']);
+  await unread(event(browser, randomBytes(1), { headers: { 'content-type': 'text/html' } }), [415, 'Bff.UnsupportedMediaType']);
+  await unread(event(browser, randomBytes(1), { headers: { 'content-length': String(10 * MiB + 1) } }), [413, 'Bff.InputTooLarge']);
+  await unread(event(browser, randomBytes(1), { headers: { 'idempotency-key': 'short' } }), [400, 'Bff.InvalidRequest']);
+  const keyless = event(browser, randomBytes(1));
+  keyless.request.headers.delete('idempotency-key');
+  await unread(keyless, [400, 'Bff.InvalidRequest']);
+  await unread(event(browser, randomBytes(1)), [503, 'Bff.InvalidConfiguration'], (given) => withUpload(bff, given, '/notes', async () => null as never));
+  assert.strictEqual(calls.length, before);
+});
+
+test('a session that ended or changed during the read is 409, and the backend gets no call for the file', async () => {
+  const changes: Record<string, (kit: Awaited<ReturnType<typeof browsers>>, browser: Awaited<ReturnType<Awaited<ReturnType<typeof browsers>>['person']>>) => Promise<unknown>> = {
+    'a sign-out': (kit, browser) => kit.other(browser, (event, context) => kit.bff.session.signOut(event, context)),
+    'an expiry': (kit, browser) => kit.other(browser, (event, context) => kit.bff.session.renew!(event, context).then(() => assert.fail('the refresh is refused'), () => undefined)),
+    'the sign-in of another person': (kit, browser) => kit.signIn(browser, otherUser),
+    'a new sign-in of the same person': (kit, browser) => kit.signIn(browser),
+  };
+  for (const [label, change] of Object.entries(changes)) {
+    const kit = await browsers((_request, path) => (label === 'an expiry' && path === '/auth/session/browser/refresh' ? tasselliSessionErrorResponse('Authentication.InvalidSession') : undefined));
+    const browser = await kit.person();
+    const body = fed();
+    const given = kit.event(browser, body.stream);
+    const answer = failure(kit.send(given));
+    await until(() => given.request.body!.locked);
+    await change(kit, browser);
+    const before = kit.calls.length;
+    body.send(randomBytes(10));
+    body.close();
+    assert.deepEqual(await answer, [409, 'Bff.BindingChanged'], label);
+    assert.strictEqual(kit.calls.length, before, label);
+    assert.deepEqual(given.cookieWrites, [], `${label}: the cookie of a new session stays`);
+  }
+});
+
+// A strategy whose context stays under the same id, so that each comparison is seen alone.
+test('the comparison looks at the credential, the binding and the person, each on its own', async () => {
+  const kit = await browsers();
+  for (const [label, change] of Object.entries({
+    credential: (context) => void (context.cookies = Object.fromEntries(Object.entries(context.cookies).filter(([name]) => name.endsWith('client')))),
+    binding: (context) => void (context.bindingId = 'another'),
+    person: (context) => void (context.subject = otherUser),
+  } as Record<string, (context: { cookies: Record<string, never>; bindingId?: string; subject?: string }) => void>)) {
+    const browser = await kit.person();
+    const body = fed();
+    const given = kit.event(browser, body.stream);
+    const answer = failure(kit.send(given));
+    await until(() => given.request.body!.locked);
+    await kit.other(browser, async (_event, context) => change(context as never));
+    body.close();
+    assert.deepEqual(await answer, [409, 'Bff.BindingChanged'], label);
+  }
+  assert.strictEqual(sentDocuments(kit.paths()), 0);
+});
+
+test('a strategy without a binding is compared by the other checks', async () => {
+  const { bff, person, event } = await browsers();
+  const { binding: _binding, ...strategy } = bff.session.strategy;
+  const fake = fakeSend([tasselliSuccessResponse({})]);
+  const session = createSession({ layer: bff.layer, session: strategy, transport: { config, send: fake.send, routes } });
+  const given = event(await person(), randomBytes(5));
+  await withUpload({ session }, given, '/documents', (context, file) => session.upstream(given, context, '/documents', { method: 'POST', ...file }));
+  assert.strictEqual(fake.calls.length, 1);
+});
+
+test('a refresh during the read passes, and so does one the send needs: the same bytes and key go again', async () => {
+  let refusals: Response[] = [];
+  const kit = await browsers((_request, path) => (path === '/documents' ? refusals.shift() : undefined));
+  const browser = await kit.person();
+  const body = fed();
+  const given = kit.event(browser, body.stream);
+  const answer = kit.send(given);
+  await until(() => given.request.body!.locked);
+  await kit.other(browser, (event, context) => kit.bff.session.refresh(event, context));
+  body.close();
+  assert.strictEqual((await answer).status, 200);
+
+  const bytes = randomBytes(150_000);
+  for (const [refusal, between] of [
+    [tasselliErrorResponse('Authentication.InvalidSession', { status: 401 }), '/auth/session/browser/refresh'],
+    [tasselliErrorResponse('Authentication.CsrfRejected', { status: 403 }), '/auth/session/browser/context'],
+  ] as const) {
+    refusals = [refusal];
+    const from = kit.calls.length;
+    assert.strictEqual((await kit.send(kit.event(browser, bytes))).status, 200);
+    const sent = kit.calls.slice(from);
+    assert.deepEqual(sent.map((call) => new URL(call.url).pathname), ['/documents', between, '/documents']);
+    for (const call of [sent[0]!, sent[2]!]) {
+      assert.isTrue(same(new Uint8Array(await call.arrayBuffer()), bytes));
+      assert.deepEqual([call.headers.get('idempotency-key'), call.headers.get('content-type')], [key, form]);
+    }
+  }
+});
+
+test('one person gets half of the budget over all browsers, and a full budget is 503', async () => {
+  const clock = fakeClock();
+  const kit = await browsers(undefined, { uploadBudgetBytes: 60 * MiB });
+  const [first, second, stranger, third] = [await kit.person(), await kit.person(), await kit.person(otherUser), await kit.person('11111111-1111-4111-8111-111111111111')];
+  const bodies = [fed(), fed()];
+  const uploads = [kit.send(kit.event(first, bodies[0]!.stream)), kit.send(kit.event(stranger, bodies[1]!.stream))];
+  await until(() => bodies.every(({ stream }) => stream.locked));
+  const own = await rejected(kit.send(kit.event(second, randomBytes(1))));
+  assert.deepEqual([own.status, own.code, own.retryAfterSeconds], [429, 'Bff.RateLimited', 40]);
+  await clock.advance(10_000);
+  const busy = await rejected(kit.send(kit.event(third, randomBytes(1))));
+  assert.deepEqual([busy.status, busy.code, busy.retryAfterSeconds], [503, 'Bff.UploadsBusy', 30]);
+  bodies[1]!.close();
+  await uploads[1];
+  await kit.send(kit.event(third, randomBytes(1)));
+  assert.strictEqual((await failure(kit.send(kit.event(second, randomBytes(1)))))[1], 'Bff.RateLimited');
+  bodies[0]!.close();
+  await uploads[0];
+  await kit.send(kit.event(second, randomBytes(1)));
+});
+
+test('while the person is not known, one browser gets half', async () => {
+  const kit = await browsers(undefined, { uploadBudgetBytes: 120 * MiB });
+  const [first, second] = [await kit.person(), await kit.person()];
+  for (const browser of [first, second]) await kit.other(browser, async (_event, context) => void delete context.subject);
+  const bodies = [fed(), fed(), fed()];
+  const uploads = [first, first, second].map((browser, index) => kit.send(kit.event(browser, bodies[index]!.stream)));
+  await until(() => bodies.every(({ stream }) => stream.locked));
+  assert.deepEqual(await failure(kit.send(kit.event(first, randomBytes(1)))), [429, 'Bff.RateLimited']);
+  await kit.send(kit.event(second, randomBytes(1)));
+  for (const body of bodies) body.close();
+  await Promise.all(uploads);
+});
+
+test('a live request that waits too long for the lock drops the file, and sends nothing when the lock comes', async () => {
+  const kit = await browsers(undefined, { uploadBudgetBytes: 60 * MiB });
+  const [browser, elsewhere] = [await kit.person(), await kit.person()];
+  const clock = fakeClock();
+  const body = fed();
+  const given = kit.event(browser, body.stream);
+  let ran = false;
+  const upload = rejected(withUpload(kit.bff, given, '/documents', async () => void (ran = true)));
+  await until(() => given.request.body!.locked);
+  const lock = deferred();
+  let holds = false;
+  const holder = kit.other(browser, async () => {
+    holds = true;
+    await lock.promise;
+  });
+  await until(() => holds);
+  body.close();
+  for (let turns = 0; turns < 20; turns++) await turn();
+  const waiting = await rejected(kit.send(kit.event(elsewhere, randomBytes(1))));
+  assert.deepEqual([waiting.code, waiting.retryAfterSeconds], ['Bff.RateLimited', 120], 'a finished file that waits counts too');
+  await clock.advance(109_999);
+  assert.strictEqual((await rejected(kit.send(kit.event(elsewhere, randomBytes(1))))).code, 'Bff.RateLimited');
+  await clock.advance(1);
+  const { status, code } = await upload;
+  assert.deepEqual([status, code], [503, 'Bff.UploadsBusy']);
+  await kit.send(kit.event(elsewhere, randomBytes(1)));
+  lock.resolve();
+  await holder;
+  await kit.other(browser, async () => undefined);
+  assert.isFalse(ran);
+});
+
+test('a slow send that is refreshed and repeated stays counted, with the time of each call', async () => {
+  const waits: Deferred<Response>[] = [];
+  const slow = await browsers((_request, path) => {
+    if (path !== '/documents' && path !== '/auth/session/browser/refresh') return undefined;
+    const answer = deferred<Response>();
+    waits.push(answer);
+    return answer.promise;
+  }, { uploadBudgetBytes: 60 * MiB });
+  const [mine, beside] = [await slow.person(), await slow.person()];
+  const clock = fakeClock();
+  const body = fed();
+  const upload = slow.send(slow.event(mine, body.stream));
+  body.close();
+  const counted = async () => (await rejected(slow.send(slow.event(beside, randomBytes(1))))).retryAfterSeconds;
+  await until(() => waits.length === 1);
+  assert.strictEqual(await counted(), 30, 'the time limit of the route and 10 seconds');
+  await clock.advance(19_000);
+  waits[0]!.resolve(tasselliErrorResponse('Authentication.InvalidSession', { status: 401 }));
+  await until(() => waits.length === 2);
+  assert.strictEqual(await counted(), 40, 'the refresh has the time limit of the transport');
+  await clock.advance(25_000);
+  waits[1]!.resolve(tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies() }));
+  await until(() => waits.length === 3);
+  assert.strictEqual(await counted(), 30);
+  await clock.advance(19_000);
+  waits[2]!.resolve(tasselliSuccessResponse({}));
+  assert.strictEqual((await upload).status, 200);
+  assert.strictEqual(sentDocuments(slow.paths()), 2);
+});
+
+test('what a dropped request held is free after its end, in each phase', async () => {
+  const kit = await browsers(undefined, { uploadBudgetBytes: 60 * MiB });
+  const next = async (label: string) => {
+    const free = await kit.person();
+    return { full: async () => assert.strictEqual((await failure(kit.send(kit.event(free, randomBytes(1)))))[1], 'Bff.RateLimited', label), free: () => kit.send(kit.event(free, randomBytes(1))) };
+  };
+  const never = new Promise<never>(() => undefined);
+  const phases: Record<string, [number, (browser: Awaited<ReturnType<typeof kit.person>>) => Promise<unknown>]> = {
+    read: [40_000, async (browser) => {
+      const given = kit.event(browser, fed().stream);
+      void kit.send(given).catch(() => undefined);
+      await until(() => given.request.body!.locked);
+    }],
+    wait: [120_000, async (browser) => {
+      const body = fed();
+      const given = kit.event(browser, body.stream);
+      void kit.send(given).catch(() => undefined);
+      await until(() => given.request.body!.locked);
+      let holds = false;
+      void kit.other(browser, () => ((holds = true), never));
+      await until(() => holds);
+      body.close();
+      for (let turns = 0; turns < 20; turns++) await turn();
+    }],
+    send: [10_000, async (browser) => {
+      const body = fed();
+      body.close();
+      let runs = false;
+      void withUpload(kit.bff, kit.event(browser, body.stream), '/documents', () => ((runs = true), never));
+      await until(() => runs);
+    }],
+  };
+  for (const [label, [ms, start]] of Object.entries(phases)) {
+    const [browser, after] = [await kit.person(), await next(label)];
+    const clock = fakeClock();
+    await start(browser);
+    clock.dropRequests();
+    await clock.advance(ms - 1);
+    await after.full();
+    clock.dropRequests();
+    await clock.advance(1);
+    await after.free();
+    Date.now = real.now;
+    globalThis.setTimeout = real.set;
+    globalThis.clearTimeout = real.clear;
+  }
+});
+
+test('two of the largest files travel at once, each sent twice, and give their memory back', async () => {
+  const refused = new Set<string>();
+  const kit = await browsers((request, path) => {
+    const session = /client=([^;]+)/.exec(request.headers.get('cookie') ?? '')?.[1] ?? '';
+    if (path !== '/documents' || refused.has(session)) return undefined;
+    refused.add(session);
+    return tasselliErrorResponse('Authentication.InvalidSession', { status: 401 });
+  }, { uploadBudgetBytes: 64 * MiB });
+  const people = [await kit.person(), await kit.person(otherUser)];
+  for (let round = 0; round < 2; round++) {
+    refused.clear();
+    const files = await Promise.all(people.map((browser) => kit.send(kit.event(browser, randomBytes(10 * MiB)))));
+    assert.deepEqual(files.map(({ status }) => status), [200, 200]);
+    assert.strictEqual(sentDocuments(kit.paths()), 4);
+    // The test keeps no file: each call holds a copy.
+    kit.calls.length = 0;
+  }
 });

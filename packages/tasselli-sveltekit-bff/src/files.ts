@@ -1,8 +1,12 @@
 import type { RequestEvent } from '@sveltejs/kit';
+import type { KitContext } from './context.ts';
 import { AppError } from './internal/app-error.ts';
 import { fixedFileHeaders } from './internal/file-headers.ts';
+import { flowAccess } from './internal/flow-context.ts';
 import { mediaTypeOf } from './internal/header-values.ts';
+import { recordName } from './internal/record-name.ts';
 import { admitUpload, holdUpload, uploadGates, type AdmittedUpload, type UploadBytes, type UploadGate } from './internal/upload.ts';
+import type { Session } from './session.ts';
 import type { HttpMethod, Transport, UpstreamResult } from './transport.ts';
 
 export type { UploadBytes } from './internal/upload.ts';
@@ -102,6 +106,53 @@ function gateOf(transport: Transport): UploadGate {
 }
 
 const uploadedBody = (rawBody: UploadBytes, { contentType, idempotencyKey }: AdmittedUpload): UploadedBody => ({ rawBody, contentType, ...(idempotencyKey === undefined ? {} : { idempotencyKey }) });
+
+/**
+ * Takes a file of a signed-in person and runs `action` with it, in the browser's context. The route of `path` must declare
+ * `upload`. The request is checked first (`admitWrite`, the session, the type, the length and, on an `idempotent` route, the
+ * `Idempotency-Key`), then read without the browser's lock, and then the lock is held for the action. When the session ended or
+ * changed during the read, the answer is 409 `Bff.BindingChanged` and nothing is sent. The action makes its first backend call
+ * within 10 seconds; the file is there until it ends, also for a repeat after a refresh.
+ */
+export async function withUpload<T, Product = unknown, State = unknown>(
+  bff: { readonly session: Session<Product, State> },
+  event: RequestEvent,
+  path: string,
+  action: (context: KitContext<Product>, file: UploadedBody) => Promise<T>,
+  options: UploadOptions = {},
+): Promise<T> {
+  const { session } = bff;
+  const { layer, strategy } = session;
+  const gate = gateOf(session.transport);
+  const signedIn = (context: KitContext<Product>) => {
+    const facts = strategy.inspect(event, context);
+    return facts.refreshable || facts.accessExpiresAt !== null;
+  };
+  const before = await layer.withContext(event, async (context) => {
+    session.admitWrite(event, context);
+    if (!signedIn(context)) throw new AppError('Bff.SignInRequired', 401);
+    const admitted = admitUpload(gate, event.request, options.method ?? (event.request.method as HttpMethod), path, true);
+    const { subject } = context;
+    const id = subject === undefined ? flowAccess.get(layer)?.openedId(context) : undefined;
+    return { admitted, subject, binding: strategy.binding?.(event, context), owner: subject === undefined ? `browser:${id === undefined ? '' : await recordName(id)}` : `person:${subject}` };
+  });
+  const held = holdUpload(gate, event.request, before.admitted, before.owner);
+  try {
+    await held.read();
+    return await held.waiting(() =>
+      layer.withContext(event, async (context) => {
+        // The cookie of this request may name a context that is gone, or that belongs to somebody else by now.
+        if (!signedIn(context) || strategy.binding?.(event, context) !== before.binding || (before.subject !== undefined && context.subject !== before.subject)) {
+          throw new AppError('Bff.BindingChanged', 409);
+        }
+        held.sending();
+        return action(context, uploadedBody(held.file, before.admitted));
+      }),
+    );
+  } finally {
+    held.end();
+  }
+}
 
 /**
  * Takes a body that comes without a session, such as a signed webhook, and runs `action` with its bytes unchanged. It checks

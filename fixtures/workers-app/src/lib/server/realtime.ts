@@ -21,7 +21,11 @@ export const realtimeBff = createBff({
   config,
   store: memoryContextStore(),
   bindings: () => env,
-  routes: [...notificationRoutes(), { method: 'GET', path: /^\/documents\/[a-z]{1,20}\/content$/, download: true, name: 'documents.content', timeoutMs: 2_000 }],
+  routes: [
+    ...notificationRoutes(),
+    { method: 'GET', path: /^\/documents\/[a-z]{1,20}\/content$/, download: true, name: 'documents.content', timeoutMs: 2_000 },
+    { method: 'POST', path: /^\/documents$/, idempotent: true, timeoutMs: 20_000, upload: { types: ['image/png', 'multipart/form-data'], maxBytes: 10_485_760 } },
+  ],
   observe: ({ route, outcome }) => void (route === 'documents.content' && downloads.push(outcome)),
   product: defineProductContext<{ ended: boolean }>({ initial: () => ({ ended: false }), validate: (value) => ({ ended: (value as { ended?: unknown } | null)?.ended === true }) }),
   onUnauthorized: async (_event, context) => {
