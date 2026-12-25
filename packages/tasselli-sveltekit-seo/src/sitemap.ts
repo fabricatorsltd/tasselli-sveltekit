@@ -113,11 +113,13 @@ const keptCharacters = 8 * 1024 * 1024;
 // A calculation that has not ended after this long no longer holds the others back.
 const waitMs = 30_000;
 
+// Workers reject the promise of a calculation whose request ended first (from compatibility date 2024-10-14 on): it never
+// ends then, and the next request computes.
 async function settles(work: Promise<unknown>): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), waitMs)));
   try {
-    return await Promise.race([work.then(() => true), late]);
+    return await Promise.race([work.then(() => true, () => false), late]);
   } finally {
     clearTimeout(timer);
   }

@@ -156,6 +156,22 @@ const checks = {
     const back = await hold(browser, 'hold=0&later=200000');
     assert.equal(back.status, 200, JSON.stringify(back));
   },
+
+  'the sitemap is served after a request that was calculating it ended first': async () => {
+    assert.equal((await request('/sitemap.xml?leave=0')).status, 202);
+    for (let visit = 0; visit < 2; visit++) {
+      const sitemap = await request('/sitemap.xml');
+      assert.equal(sitemap.status, 200, sitemap.text);
+      assert.match(sitemap.text, /<loc>https:\/\/app\.example\/about<\/loc>/);
+    }
+  },
+
+  'requests that wait for the sitemap get one when the request that was calculating it ends': async () => {
+    const leaving = request('/sitemap.xml?second&leave=500');
+    await sleep(100);
+    const waiting = await Promise.all([1, 2, 3].map(() => request('/sitemap.xml?second')));
+    assert.deepEqual([(await leaving).status, ...waiting.map(({ status }) => status)], [202, 200, 200, 200]);
+  },
 };
 
 let failed = 0;

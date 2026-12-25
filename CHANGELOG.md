@@ -133,6 +133,11 @@ code.
 - Fixed: in the delivery log of `WebhookSubscriptions`, keyboard focus stays in the dialog after "Send again", whose button goes
   away; it fell to the page behind.
 
+### @tasselli/sveltekit-seo
+
+- Fixed, on Cloudflare Workers: after a request for the sitemap that ended before its calculation did, every later one in that
+  isolate answered 500 (0.9.3). The next one now computes the sitemap. Nothing changes in the app.
+
 ## 0.9.3 (2026-12-24)
 
 Security fixes in the server package and the screens. No type, message key or markup hook changes: update the packages of the
