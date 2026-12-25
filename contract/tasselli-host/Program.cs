@@ -7,7 +7,8 @@
 // notification inbox, hub and unsubscribe route, from 0.33, Tasselli's provider reauthentication for a provider-only
 // person, from 0.34, conditional access with a zone over the test address and the action confirmation
 // registration, from 0.35, document presence with its hub and two people who see each other and, from 0.36, the fresh
-// factor for account changes in a run of its own and, from 0.39, the QR approval with the device key in another. Every mail is
+// factor for account changes in a run of its own and, from 0.39, the QR approval with the device key in another. On every
+// version it also takes and gives files. Every mail is
 // synthetic and kept in memory. It listens on plain HTTP on the loopback address and stands in for a TLS-terminating
 // proxy itself, because Tasselli's browser routes require HTTPS. Never deploy it: the clock route moves its time for everyone.
 using System.Collections.Immutable;
@@ -55,6 +56,7 @@ var inboxSubject = new AuthenticationSubject(ContractDefaults.Authority, Contrac
 var streamSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.StreamUserId);
 var mailSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.MailUserId);
 var rememberSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.RememberUserId);
+var filesSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.FilesUserId);
 var presenceASubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.PresenceAUserId);
 var presenceBSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.PresenceBUserId);
 
@@ -84,6 +86,7 @@ services.AddSingleton<IAuthenticationAccountResolver>(
         [ContractDefaults.StreamLogin] = streamSubject,
         [ContractDefaults.MailLogin] = mailSubject,
         [ContractDefaults.RememberLogin] = rememberSubject,
+        [ContractDefaults.FilesLogin] = filesSubject,
         [ContractDefaults.PresenceALogin] = presenceASubject,
         [ContractDefaults.PresenceBLogin] = presenceBSubject,
     })
@@ -251,6 +254,9 @@ await using (AsyncServiceScope scope = app.Services.CreateAsyncScope())
     await scope
         .ServiceProvider.GetRequiredService<PasswordCredentialService>()
         .SetPasswordAsync(mailSubject, password, "contract:seed", FactorChangeSessionEffect.Preserve);
+    await scope
+        .ServiceProvider.GetRequiredService<PasswordCredentialService>()
+        .SetPasswordAsync(filesSubject, password, "contract:seed", FactorChangeSessionEffect.Preserve);
 #if TASSELLI_PRESENCE
     await scope
         .ServiceProvider.GetRequiredService<PasswordCredentialService>()
@@ -632,6 +638,7 @@ ContractBridgeRoutes.Map(app, bridgeFlows, [provider, microsoftProvider]);
 ContractRuntimeLogin.Map(app, subject);
 #endif
 ContractPasskeyLogin.Map(app);
+ContractFiles.Map(app);
 // Test control: the next sign-in at the stub provider names an external person no account is linked to.
 app.MapPost("/contract/test/idp/next-unlinked", () =>
 {
@@ -767,6 +774,10 @@ internal static class ContractDefaults
     // and the grants it earns belong to it, so the other cases keep their sign-ins.
     public const string RememberLogin = "remember@contract.test";
     public static readonly Guid RememberUserId = Guid.Parse("5a7c9e1b-3d5f-4a6c-8e0a-2c4e6a8c0e1a");
+
+    // A person of the file with a step-up only: it enrolls an authenticator app, so the other cases keep their sign-ins.
+    public const string FilesLogin = "files@contract.test";
+    public static readonly Guid FilesUserId = Guid.Parse("4d6f8b0a-2c3e-4f5a-9b7c-1e3a5c7d9f0b");
 
     // Two people of the presence cases only (Tasselli 0.35 and later): they see each other on a resource, and their
     // sessions come and go with the cases.

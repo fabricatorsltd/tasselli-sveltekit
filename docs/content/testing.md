@@ -167,6 +167,17 @@ routes answer again under two prefixes over plain HTTP, with
 [the forwarded headers](transport.md#tell-the-backend-the-public-address) trusted from the test's address under one and from
 another address under the other: only the first sees the public scheme and host and gives a session.
 
+Files need nothing of Tasselli but its session and its step-up, so every version runs `contract/files.contract.test.ts` as
+well, against routes of the host's own (`contract/tasselli-host/Files.cs`). An [upload](transport.md#uploads) arrives as a
+form, which ASP.NET Core's form reader reads, and as raw bytes; the host answers the SHA-256 of what it got. A
+[download](transport.md#files) keeps its bytes, its length and a name beyond ASCII, and a refusal of the host stays an
+error. The host refuses an upload for a lapsed access token: the same bytes and the same `Idempotency-Key` go again after the
+refresh, and the route runs once. A sign-out in another tab while the file is read answers 409 `Bff.BindingChanged`, with no
+call to the host. A route that wants a second factor younger than two minutes refuses the file without one; with
+`stepUp: true` the BFF answers 409 before it reads the file, and a held TOTP proof opens the window the file goes with. The
+other rows of the [step-up table](transport.md#uploads-step-up) run in the Kit's unit tests only. A signed body reaches a
+route that checks an HMAC over the raw bytes.
+
 It needs the .NET 10 SDK and the packages built (`npm run build`). Every package, `Tasselli.*` included, comes from
 nuget.org (`contract/tasselli-host/nuget.config`), so no credential is needed. To restore `Tasselli.*` from another
 source, set `TASSELLI_FEED` to a feed URL or to a local folder of Tasselli `.nupkg` files. A prerelease on GitHub
