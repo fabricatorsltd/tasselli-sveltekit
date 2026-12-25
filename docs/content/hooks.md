@@ -160,8 +160,17 @@ An answer of [`fileResponse`](transport.md#files) carries its own policy, a sand
 The handle knows such an answer by `X-Content-Type-Options`, `Content-Security-Policy`, `Cross-Origin-Resource-Policy`,
 `Cache-Control` and `Accept-Ranges`, all with the exact values of `fileResponse`. It keeps these, `Content-Type`,
 `Content-Disposition` and `Content-Length`, whatever `securityHeaders` says, drops the headers that let a
-shared cache store the answer, and adds its others. Any other answer is treated as always. A handle of the product that sets
-a `Content-Security-Policy` after this one replaces the sandbox: let it pass by an answer that has one.
+shared cache store the answer, and adds its others. Any other answer is treated as always.
+
+So a file loses its sandbox without a warning when other code touches these headers:
+
+- **Before this handle sees the answer:** change or remove any one of the five, in a handle listed after `createHandle` in
+  `sequence`, in the endpoint or with `event.setHeaders`, a `Cache-Control` for instance, and the answer is no file any more.
+  The handle then writes all of `securityHeaders`, and your `Content-Security-Policy` replaces the sandbox.
+- **After it:** a handle listed before `createHandle` gets the answer last, and a `Content-Security-Policy` it sets replaces
+  the sandbox directly.
+
+Let both pass by the answers of your download routes.
 
 ### Content-Security-Policy and HSTS
 

@@ -56,8 +56,8 @@ bounded.
 The callback runs synchronously after the outcome is known and before the caller gets the answer, so keep it cheap:
 record and return. A [file](transport.md#files) is reported once, when its body has ended, with that outcome: `ok` for the
 whole file, `error` when the backend broke off, `timeout` when either side stalled. The file of a `HEAD` request
-is `ok` on Node, where the adapter reads it, and `aborted` on Workers. A throw is ignored, and so is the rejection of a promise it returns; neither changes the call or
-is logged. One call of the transport is one report: a session call that refreshes first reports the refresh and the
+is `aborted`; on Node without `createHandle` it is `ok`, since the adapter reads it. A throw is ignored, and so is the
+rejection of a promise it returns; neither changes the call or is logged. One call of the transport is one report: a session call that refreshes first reports the refresh and the
 call, and a call repeated after a binding recovery reports each attempt.
 
 Not reported: the notification stream, the realtime relay, the unsubscribe forwarders and the honeypot, which do not

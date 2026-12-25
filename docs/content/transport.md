@@ -223,6 +223,7 @@ Every request carries these headers, plus the headers of Kit strategies (cookies
 | Header | Value |
 | --- | --- |
 | `Accept`, `Origin` | `application/json` (`*/*` on a `download` route), the configured public origin |
+| `Accept-Encoding` | `identity` on a `download` route; on any other the runtime's own |
 | `X-Bff-Client-IP` | `event.getClientAddress()` when it is [one IP address](#client-address) |
 | `X-Bff-Secret` | the BFF secret |
 | `traceparent` | the request's trace with a new span |
@@ -322,19 +323,25 @@ export const GET: RequestHandler = async (event) => {
 - **A text in another charset** than UTF-8 shows wrong characters; saved, it is intact.
 - **The file name** loses control and direction characters, and `/` and `\` become `_`. A name that is not plain ASCII, or
   holds a quote or a percent sign, goes in `filename*` as UTF-8, with a plain one beside it.
-- **`createHandle` keeps these headers** and adds its others. A handle of your own that runs after it must leave them alone:
-  another `Content-Security-Policy` would take the sandbox away. See [the headers of a file](hooks.md#the-headers-of-a-file).
+- **`createHandle` keeps these headers** and adds its others, as long as nobody touches them. Change one, in a handle of your
+  own or with `event.setHeaders`, and the file can lose its sandbox. See
+  [the headers of a file](hooks.md#the-headers-of-a-file).
 
 **Time limits.** `timeoutMs` counts until the headers, and then again between two chunks, whichever side is slow. A person
 who pauses a download for longer loses it, and a body that nobody reads ends too. When the browser leaves during the file,
 the call to the backend is aborted; `abortWithRequest` is not needed. Before the headers this takes a runtime that aborts
 `request.signal` ([runtimes](runtimes.md#request-signal)); without it the call may go on until the time limit.
 When the backend breaks off, or sends another length than it declared, the connection to the browser breaks, so half a file
-never looks complete.
+never looks complete. This needs an answer that is not compressed, so the BFF asks for one with `Accept-Encoding: identity`.
+From a backend or a proxy that compresses anyway the file still arrives, without a length: if that proxy ends it early in an
+orderly way, nobody can tell. On Workers each download that breaks or runs out of time is also an uncaught
+`AppError: Bff.BackendUnavailable` in the log, which the runtime writes itself.
 
 A browser that stops reading on Node can keep its own connection open after the limit, until it reads on or closes it; the
-call to the backend has ended by then. Its adapter also reads the whole file for a `HEAD` request and answers when it has it;
-Workers answers at once and cancels the file.
+call to the backend has ended by then.
+
+A `HEAD` request gets the headers of the file, and `createHandle` ends the call to the backend. Without `createHandle`, the
+adapter of Node reads the whole file from the backend, drops it and only then answers.
 
 **Not supported.** `Range` is not forwarded, so a download starts again from the beginning, and a 206 of the backend is 502
 `Bff.InvalidBackendResponse`. A video that a person seeks in, and anything a shared cache should keep, belongs in an object
