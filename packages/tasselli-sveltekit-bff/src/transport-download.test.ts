@@ -1,6 +1,7 @@
 import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
 import { createContextLayer, type KitContext } from './context.ts';
+import { fileResponse } from './files.ts';
 import { createSession } from './session.ts';
 import {
   fakeSend,
@@ -300,4 +301,41 @@ test('a session is refreshed before the file, which goes on after its context ha
   state.controller.close();
   assert.isTrue(same(await bytesOf(file!.body), bytes));
   assert.lengthOf(fake.calls, 4, 'nothing was sent again');
+});
+
+test('a call that fails after the headers of its file lets the backend go', async () => {
+  const sessionConfig = defineBffConfig(() => ({ ...settings, stateDirectory: '/var/lib/app', stateKey: 'q'.repeat(43), singleNode: 'true' }), { sealedContext: true });
+  const failures: Record<string, (context: KitContext<null>, broken: { store: boolean }) => void> = {
+    'the context cannot be stored': (context, broken) => {
+      context.backendCsrf = 'csrf-2';
+      broken.store = true;
+    },
+    'the caller throws': () => {
+      throw new Error('late');
+    },
+  };
+  for (const [name, fail] of Object.entries(failures)) {
+    const { state, body } = fed(randomBytes(10));
+    const broken = { store: false };
+    const memory = memoryContextStore();
+    const store = { ...memory, write: (...given: Parameters<typeof memory.write>) => (broken.store ? Promise.reject(new Error('disk full')) : memory.write(...given)) };
+    const layer = createContextLayer({ config: sessionConfig, store });
+    const seen: string[] = [];
+    const session = createSession({ layer, transport: { config: sessionConfig, send: fakeSend([new Response(body)]).send, routes, observe: ({ outcome }) => void seen.push(outcome) } });
+    const event = requestEvent({ url: 'https://app.example/api/x' });
+    let failed = false;
+    await layer
+      .withContext(event, async (context) => {
+        context.cookies = { [`${prefix}client`]: { value: 'binding-1', path: '/' } };
+        context.backendCsrf = 'csrf-1';
+        context.backendCsrfAt = Date.now();
+        const answer = fileResponse(await session.call(event, context, path));
+        assert.deepEqual(seen, [], 'the file is under way');
+        fail(context, broken);
+        return answer;
+      })
+      .catch(() => (failed = true));
+    assert.isTrue(failed, name);
+    assert.deepEqual([state.cancelled, seen], [1, ['aborted']], name);
+  }
 });

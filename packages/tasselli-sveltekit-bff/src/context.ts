@@ -327,6 +327,8 @@ interface OpenContext {
   ended: boolean;
   /** What runs once the context is stored and the lock released. */
   after: (() => Promise<void>)[];
+  /** What runs when the call fails and its result is lost. */
+  failed?: (() => void)[];
   /** The id the next rotation moves to, minted ahead so its store could start; never disclosed before the rotation. */
   next?: string;
 }
@@ -890,15 +892,20 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     expire(context);
     open.set(context, state);
     try {
-      return await action(context);
-    } finally {
       try {
-        await persist(event, context, state);
-      } catch (error) {
-        state.after.length = 0;
-        throw error;
+        return await action(context);
+      } finally {
+        try {
+          await persist(event, context, state);
+        } catch (error) {
+          state.after.length = 0;
+          throw error;
+        }
+        open.delete(context);
       }
-      open.delete(context);
+    } catch (error) {
+      for (const task of state.failed ?? []) task();
+      throw error;
     }
   }
 
@@ -1056,6 +1063,10 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     flush: (event, context) => flush(event, context as KitContext<Product>),
     prepareRotation: (context) => prepareRotation(context as KitContext<Product>),
     afterStored: (context, task) => void open.get(context as KitContext<Product>)?.after.push(task),
+    onFailure: (context, task) => {
+      const state = open.get(context as KitContext<Product>);
+      if (state) (state.failed ??= []).push(task);
+    },
     end: (context) => {
       const state = open.get(context as KitContext<Product>);
       if (state) state.ended = true;

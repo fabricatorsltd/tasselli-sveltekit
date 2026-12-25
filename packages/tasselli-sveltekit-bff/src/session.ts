@@ -1102,7 +1102,11 @@ export function createSession<Product = null, State = unknown>(options: SessionO
         : undefined;
       const operation = request[observedOperation] ?? operations.get(path);
       const prepared = { ...sent, headers, onResponse, ...(remembered === undefined ? {} : { rememberedFactor: remembered }), [retryUndispatchedElevation]: retryElevation, ...(operation === undefined ? {} : { [observedOperation]: operation }) };
-      return await transport.upstream<T>(event, path, prepared);
+      const result = await transport.upstream<T>(event, path, prepared);
+      const { file } = result;
+      // Nobody gets the file of a call that fails after its headers, so nobody else would end the call to the backend.
+      if (file) lock?.onFailure(context as KitContext<unknown>, () => void file.body.cancel().catch(() => undefined));
+      return result;
     } catch (error) {
       if (write && issuesCredentials) wrote(event);
       // Only the calls that are refused for the place alone: a host before 0.39 answers the same code to a step-up or a tenant

@@ -27,6 +27,8 @@ export interface ContextLock {
    * whose context is not stored runs none. The task answers for its own failures.
    */
   afterStored(context: KitContext<unknown>, task: () => Promise<void>): void;
+  /** Runs `task` when this call fails, also because its context could not be stored: its caller gets no result then. */
+  onFailure(context: KitContext<unknown>, task: () => void): void;
   /** Marks the session ended in this call: its rotation is stored even when another process wrote the record meanwhile. */
   end(context: KitContext<unknown>): void;
 }
