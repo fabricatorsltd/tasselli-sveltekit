@@ -164,9 +164,16 @@ reads of 150 ms take one round trip, not seven. The lock is taken only for what 
 
 A call that waits for the lock gives up when the call that holds it keeps it for 3 minutes, or for longer when a route's
 `timeoutMs` allows a longer call: it answers 503 `Bff.ContextUnavailable` and logs `Context lock failed: ELOCKWAIT`. The
-other call keeps the lock until it ends, so its writes stay in order. Each call the lock passes to has its own time, so a
-long queue of slow calls does not end this way. To keep the lock free, give every call of your own inside `withContext` a
-time limit, and never call a write route of your own app from there: it would wait for the lock its caller holds.
+other call keeps the lock until it ends, so its writes stay in order. Each call the lock passes to has its own time, so
+a long queue of slow calls does not end this way. A call that comes when the time is up already waits one more second.
+To keep the lock free, give every call of your own inside `withContext` a time limit, and never call a write route of
+your own app from there: it would wait for the lock its caller holds.
+
+On Workers a request ends once its answer is out, whatever its other loads are still doing, unless `waitUntil` keeps it
+alive: a layout load that redirects to the sign-in, or throws a 503, ends the load of the page beside it. A call that
+ends this way leaves the lock, or its place in the queue, and the calls behind it go on at once, in their order. What it
+changed and had not stored is lost; a refresh it had sent goes out again under the same request id. On Node such a load
+runs to its end.
 
 Within one request the context layer reads a browser's record once in 5 seconds: the parallel loads of a render start
 from the same read, and a load after a write of the request starts from the record it stored. A merge under the lock always

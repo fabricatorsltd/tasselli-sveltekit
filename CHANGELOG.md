@@ -82,6 +82,13 @@ code.
   new confirmation when the refusal came before the endpoint. A product's `consume` completion keeps its challenge in the same
   case. See [confirm a product write](docs/content/ceremonies.md#confirm-a-product-write).
 - Fixed: a body over adapter-node's `BODY_SIZE_LIMIT` answers 413 `Bff.InputTooLarge`, with no log line; it was 500 `Bff.Unexpected`.
+- Fixed, on Cloudflare Workers: a request that ended while one of its loads held the lock of its browser never gave it back,
+  for example when a layout load redirects to the sign-in while the page load beside it calls the backend. The next page of
+  that browser failed, at once up to 0.9.2 and after 3 minutes without an answer in 0.9.3, and so did its later calls in that
+  isolate. The lock now passes on when the request ends. On Node too, a call that comes when the lock has been kept for too
+  long answers its 503 after a second, not at once. Nothing changes in the app; leave the compatibility flag
+  `no_handle_cross_request_promise_resolution` out, which would bring this back. See
+  [parallel calls of one browser](docs/content/session.md#parallel-calls-of-one-browser).
 - Stored contexts are sealed under a subkey of `STATE_KEY`, and records sealed before still open. **Migration:** after a
   rollback to an earlier version people sign in again and the product state in the context starts over.
 
