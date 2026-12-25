@@ -655,6 +655,15 @@ test('with crossOriginWrites a write from another origin reaches a listed path a
     for (const origin of [undefined, 'https://app.example']) assert.strictEqual(await send([listed], request(method, origin)), 200);
   }
   for (const path of [`${listed}/`, `${listed}/x`, '/auth/oidc/callback', listed.toUpperCase(), `/x${listed}`]) assert.strictEqual(await send([listed], request('POST', 'https://appleid.apple.com', `https://app.example${path}`)), refused, path);
+  const post = (entry: string, path: string) => send([entry], request('POST', 'https://appleid.apple.com', `https://app.example${path}`));
+  // An encoded spelling is another path, and dot segments count as the path they resolve to.
+  for (const path of ['/auth/oidc/callback/%61pple', '/auth/oidc%2fcallback/apple', '/auth%2Foidc/callback/apple', `${listed}/../google`, `${listed}/%2e%2e/google`, `${listed}/%2E%2E%2Fgoogle`, `${listed}%2f..`]) assert.strictEqual(await post(listed, path), refused, path);
+  for (const path of ['/x/../auth/oidc/callback/apple', '/auth/oidc/callback/google/../apple', '/auth/oidc/callback/%2e%2e/callback/apple', '/auth/./oidc/callback/apple']) assert.strictEqual(await post(listed, path), 200, path);
+  assert.strictEqual(await post('/r%C3%A9ponse', '/r\u00e9ponse'), 200, 'an entry is written as the browser sends it');
+  // With a base path only the full path of the request counts.
+  assert.strictEqual(await post(`/shop${listed}`, `/shop${listed}`), 200);
+  assert.strictEqual(await post(`/shop${listed}`, listed), refused);
+  assert.strictEqual(await post(listed, `/shop${listed}`), refused);
   for (const method of ['GET', 'HEAD', 'OPTIONS']) assert.strictEqual(await send([], request(method, 'https://elsewhere.example')), 200);
 
   const handle = createHandle({ config, crossOriginWrites: [listed] });
