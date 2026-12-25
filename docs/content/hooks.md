@@ -87,6 +87,11 @@ stand in the head before `%sveltekit.head%`, for example in a `<meta>`. Anywhere
 wrote is never read as a placeholder. When a page has a value for a placeholder that `app.html` lacks, the server logs one
 `[page]` warning that names it, not one for each request.
 
+The warning also comes to an app that left placeholders out on purpose, for example because it sets `lang` itself: a private
+page always has a value for `%kit.lang%`, `%kit.timezone%` and `%kit.robots%`. It comes once per server process, and on
+Cloudflare Workers once per isolate, so again whenever the platform starts one. Nothing else changes: the page is sent without
+the value, and `X-Robots-Tag` still goes out as a header. No option turns the warning off.
+
 ## Options
 
 | Option | Default | Purpose |
@@ -154,6 +159,26 @@ the post (403). Do not add `'null'` to `csrf.trustedOrigins` for that: any site 
 secret, in the path, the query or the fragment, asks for no referrer at all with
 `event.setHeaders(linkPageHeaders)` (from `@tasselli/sveltekit-bff/links`) in its load; the handle keeps a route's own
 `no-referrer` whatever `securityHeaders` says, unless `null` removes the header. Such a page has no plain form post.
+
+This holds for every page of your own with a secret in its address, not only for those a mail links to: an invitation, a link
+that connects an account, an unsubscribe page. To cover them in one place, set the headers in a handle after the Kit's:
+
+```ts
+import { sequence, type Handle } from '@sveltejs/kit/hooks';
+import { linkPageHeaders } from '@tasselli/sveltekit-bff/links';
+
+const secretRoutes = new Set(['/invite/[token]', '/connect/[token]', '/unsubscribe']);
+
+const secretPages: Handle = async ({ event, resolve }) => {
+  const response = await resolve(event);
+  if (secretRoutes.has(event.route.id ?? '')) {
+    for (const [name, value] of Object.entries(linkPageHeaders)) response.headers.set(name, value);
+  }
+  return response;
+};
+
+export const handle = sequence(createHandle({ config, routes }), secretPages);
+```
 
 Compression is not part of the handle: Cloudflare compresses at the edge, and a Node deployment compresses at its
 proxy.
