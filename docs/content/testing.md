@@ -210,6 +210,13 @@ context cookie settings, with an Apple-style `user` field); answer a callback by
 16 form values, with the host's `Authentication.ExternalRejected` as `flowError` while the flow stays; and report a
 link and a reauthentication on the fixed callback as their own outcome.
 
+From 0.40 the script builds the host with `TasselliProviderTest=true`, which adds the test of a runtime provider
+(`CONTRACT_PROVIDER_TEST=1`): the two routes of Tasselli's guide, a definition that is not enabled and one whose discovery
+document is missing. The tests read the name, the email and the methods the synthetic provider signed, by query and by
+form_post, also for the definition that is not enabled, whose sign-in the host still refuses. They read the reason of a
+begin that fails and of a code the provider refuses. The administrator's credentials and session, the list of their sessions
+and the recorded links and reauthentications are the same before and after.
+
 From 0.32 the host maps `MapTasselliNotifications`
 with a product access port, two types (one mandatory), an in-memory catalog and 25 seeded notifications for a person
 of their own (`contract/tasselli-host/Notifications.cs`), and `contract/notifications.contract.test.ts` runs the

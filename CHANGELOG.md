@@ -25,6 +25,8 @@ code.
 - `@tasselli/sveltekit-bff` and `@tasselli/sveltekit-presentation`: `SecondFactorMethod` and the `methods` of an
   `ActionChallenge` gain `deviceKeyApproval`. `@tasselli/sveltekit-ui`: so do `StepUpMethod`, `StepUpRequest.methods` and
   its own `ActionChallenge`. **Migration:** handle it where code switches over these types.
+- `@tasselli/sveltekit-bff` and `@tasselli/sveltekit-presentation`: `OidcPurpose` gains `test`. **Migration:** handle it
+  where code switches over the type.
 - `@tasselli/sveltekit-ui`: a product's own step-up handler that offers `deviceKeyApproval` for a confirmable write must
   begin it with the request's new `originalRequestId`. **Migration:** pass it to `beginApproval`; a handler that offers only
   the other methods needs no change.
@@ -40,6 +42,11 @@ code.
   the id of its challenge, and sends the proof only with that action's verification.
 - `CeremonyEntry` has the new optional member `approval`, for a product's own entry over these routes.
 - A table without the two sign-in operations drops the method from a login that offers another one.
+- `oidcBegin({ purpose: 'test' })` tests the connection of a runtime provider (Tasselli 0.40) before people sign in with it.
+  The browser goes to the provider and comes back, nobody is signed in, and the session of the administrator does not change.
+  When the host cannot begin the test, the page gets the object the host answered, with the reason. The provider needs its
+  registry entry and not its id in the configured `providers`. See
+  [test the connection of a provider](docs/content/ceremonies.md#test-the-connection-of-a-provider).
 - `field.texts(max, { maxItems, minItems, pattern, optional })`: a table entry takes a list of texts, with bounds on the number
   of items and on each item. A list that does not fit answers 400 `Bff.InvalidInput`, as any other field.
 - A `confirm` entry may be `oneTime`: the secret in the answer of a confirmed write reaches the browser once, from the

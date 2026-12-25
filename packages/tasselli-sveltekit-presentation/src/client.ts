@@ -252,10 +252,13 @@ export type AuthState<P = unknown, View = unknown> = (
   oidc?: OidcOutcome;
 };
 
-/** What an OIDC flow was for. */
-export type OidcPurpose = 'login' | 'link' | 'reauthenticate';
+/** What an OIDC flow was for. `test` tried the connection of a provider and signed nobody in (Tasselli 0.40). */
+export type OidcPurpose = 'login' | 'link' | 'reauthenticate' | 'test';
 
-/** How an OIDC flow ended: the backend accepted its callback, or refused it with `code`. */
+/**
+ * How an OIDC flow ended: the backend accepted its callback, or refused it with `code`. For a test, `completed` says
+ * that the host has a result to read, not that the test passed.
+ */
 export interface OidcOutcome {
   provider: string;
   purpose?: OidcPurpose;

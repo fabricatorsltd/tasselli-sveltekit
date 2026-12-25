@@ -90,6 +90,10 @@
   <ItemGroup Condition="'$(TasselliDeviceKeyApproval)' != 'true'">
     <Compile Remove="DeviceKeyApproval.cs" />
   </ItemGroup>
+  <!-- The test of a runtime provider (ExternalLoginBridge.BeginTestAsync) exists from 0.40; older builds leave its routes out. -->
+  <PropertyGroup Condition="'$(TasselliProviderTest)' == 'true'">
+    <DefineConstants>$(DefineConstants);TASSELLI_PROVIDER_TEST</DefineConstants>
+  </PropertyGroup>
   <!-- Tasselli's provider reauthentication (AddTasselliIdentityOidcReauthentication) exists from 0.33; older builds leave it out. -->
   <PropertyGroup Condition="'$(TasselliProviderReauthentication)' == 'true'">
     <DefineConstants>$(DefineConstants);TASSELLI_PROVIDER_REAUTH</DefineConstants>

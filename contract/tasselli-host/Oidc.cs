@@ -78,19 +78,27 @@ internal sealed class StubIdentityProvider
             return new(HttpStatusCode.BadRequest) { Content = JsonContent.Create(new { error = "invalid_grant" }) };
         }
         DateTime now = DateTime.UtcNow;
+        var claims = new Dictionary<string, object>
+        {
+            ["sub"] = code.Subject,
+            ["nonce"] = code.Nonce,
+            ["email"] = "person@contract.test",
+            ["email_verified"] = true,
+            ["auth_time"] = _clock.GetUtcNow().ToUnixTimeSeconds(),
+        };
+#if TASSELLI_PROVIDER_TEST
+        if (code.ClientId == RuntimeClientId)
+        {
+            claims["name"] = "Ada Example";
+            claims["amr"] = new[] { "pwd", "mfa" };
+        }
+#endif
         string token = new JsonWebTokenHandler().CreateToken(
             new SecurityTokenDescriptor
             {
                 Issuer = Issuer,
                 Audience = code.ClientId,
-                Claims = new Dictionary<string, object>
-                {
-                    ["sub"] = code.Subject,
-                    ["nonce"] = code.Nonce,
-                    ["email"] = "person@contract.test",
-                    ["email_verified"] = true,
-                    ["auth_time"] = _clock.GetUtcNow().ToUnixTimeSeconds(),
-                },
+                Claims = claims,
                 IssuedAt = now,
                 NotBefore = now,
                 Expires = now.AddMinutes(5),

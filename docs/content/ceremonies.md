@@ -751,12 +751,13 @@ stale authentication proven again, the guard on a write with no action, a resume
 
 ## OIDC
 
-The begin route is the product's (`OidcLoginBridge.BeginAsync`), so the product adds one `oidcBegin` entry per
-provider. Its answer, `200 { authorizationUrl }` or a 302 with `Location`, is checked against the provider's
-`authorizeHosts` (HTTPS, no credentials, no port) and kept in `context.pending`; anything else answers 502
-`Bff.InvalidBackendResponse`. The provider must be in the configured `providers` (else 409 `Bff.ProviderUnavailable`)
-and in the registry. The browser gets `value: { navigate }` and opens `oidc.navigatePath` (default
-`/api/oidc/navigate`), which answers 303 to the kept URL once; without one it answers 303 to `oidc.returnPath`.
+The begin route is the product's (`OidcLoginBridge.BeginAsync`), so the product adds one `oidcBegin` entry per provider.
+Its answer, `200 { authorizationUrl }` or a 302 with `Location`, is checked against the provider's `authorizeHosts`
+(HTTPS, no credentials, no port) and kept in `context.pending`; anything else answers 502 `Bff.InvalidBackendResponse`.
+The provider must be in the configured `providers` (else 409 `Bff.ProviderUnavailable`) and in the registry. The browser
+gets `value: { navigate }` and opens `oidc.navigatePath` (default `/api/oidc/navigate`), which answers 303 to the kept
+URL once; without one it answers 303 to `oidc.returnPath`. A [test](#test-the-connection-of-a-provider) differs in two
+points: the page gets the host's answer to a begin that fails, and the configured `providers` are not asked.
 
 `oidcCallback(provider)` forwards the provider's answer to `/auth/oidc/callback/{provider}` (`oidcCallbackPath` of the
 table, or the entry's `callbackPath`): a GET with its query, or a form_post, an `application/x-www-form-urlencoded`
@@ -846,7 +847,7 @@ ceremonyTable({
   either answers `Bff.FlowExpired`. `oidcCallback(provider)` throws `TypeError` for a provider on the fixed callback,
   and `oidcCallback()` for a table without one.
 - Each runtime provider still needs a registry entry with its authorization hosts (`defineProvider`) and its id in
-  the configured `providers`.
+  the configured `providers`. To [test its connection](#test-the-connection-of-a-provider) the registry entry is enough.
 - The host side is Tasselli 0.30's `AddTasselliIdentityExternalLogin` with `UseTasselliExternalLoginCallbacks`
   (`fabricators.tasselli.runtimeLogin`). The contract suite runs it against a 0.32 and a 0.30 host with two runtime
   providers, by query and by form_post: the begin cookies stay with the flow, both finish through
@@ -883,15 +884,17 @@ flow lands on `oidc.returnPath`.
 | `login` (default) | `TasselliOidcLogin.CreateContext` | the callback records the outcome in the continuation cookie | the page calls `/login/oidc/complete` |
 | `link` (`access: 'session'`) | an `OidcLoginContext` with `OidcLoginPurpose.Link` | the product's `IOidcLoginCompletion`, during the callback | nothing more: the link is done |
 | `reauthenticate` (`access: 'session'`) | an `OidcLoginContext` with `OidcLoginPurpose.Reauthenticate` and its `Reauthentication` binding, on a provider with `SupportsReauthentication` | the product's `IOidcReauthenticationAuthority.CompleteAsync`, during the callback, after Tasselli checked the fresh `auth_time` and the expected identity | the product's own route reads what its authority recorded |
+| `test` (`access: 'session'`) | `ExternalLoginBridge.BeginTestAsync`, for a runtime provider (Tasselli 0.40) | Tasselli, during the callback; nobody is signed in | the page [reads the result](#test-the-connection-of-a-provider) |
 
 The flow's outcome reaches its return page once, as `oidc` of the next `getState` answer:
 `{ provider, purpose, outcome: 'completed' | 'rejected', code? }`. `completed` means the backend accepted
-the callback and, for a link or a reauthentication, the product's completion ran without error. `rejected` carries the
+the callback and, for a link or a reauthentication, the product's completion ran without error. For a test it means that
+there is a result to read, not that the test passed. `rejected` carries the
 backend's code (a product completion that throws answers `Authentication.ExternalRejected`). A callback without its
 flow sets no outcome: it is a request anyone can send cross-site, nothing reached the backend, and so nothing can be
 forged into the next state. It still sets `flowError` to `Bff.FlowExpired`, as before; render that neutrally (start
-again), never as a security event. A login failure is also kept as `flowError`, as before; a link
-or reauthentication failure is not, so the login page never reads it. The outcome lives at most 5 minutes.
+again), never as a security event. A login failure is also kept as `flowError`, as before; a failed link,
+reauthentication or test is not, so the login page never reads it. The outcome lives at most 5 minutes.
 
 The reauthentication result path: the Kit never sees a proof or an elevation from the provider. The product's
 authority records its completion (for example against the `ActionBinding` it put in the context), and the protected
@@ -901,6 +904,77 @@ action checks that record server-side. If the authority opens an elevation windo
 The contract suite runs both flows against Tasselli 0.32, 0.30 and 0.29 hosts with a synthetic OpenID provider: a Google-profile
 provider and a single-tenant Microsoft-profile provider (a tenant Guid, so Tasselli's multi-tenant issuer rules do not
 apply). Real provider registrations are not part of the Kit's tests.
+
+### Test the connection of a provider
+
+An administrator can try a [runtime provider](#runtime-providers-and-a-fixed-callback) before people sign in with it. The
+browser goes to the provider and comes back, and a page shows what the provider sent or the step that failed. Nobody is
+signed in, and the administrator's session does not change. It requires Tasselli 0.40.0 and the two host routes of its
+guide: a `POST` that begins the test and a `GET` that reads the result.
+
+The product writes two entries. The first one, in the table, begins the test:
+
+```ts
+'/settings/sign-in/entra/test': oidcBegin({
+  provider: 'entra', path: '/settings/sign-in/entra/test', access: 'session', purpose: 'test',
+  returnPath: '/settings/sign-in/entra/result', callbackPath: '/auth/external/callback',
+}),
+```
+
+The second one is the load of the result page. The `GET` it calls goes in the `routes` of `createBff`:
+`{ method: 'GET', path: /^\/settings\/sign-in\/entra\/test$/ }`.
+
+```ts
+// src/routes/settings/sign-in/entra/result/+page.server.ts
+import { AppError } from '@tasselli/sveltekit-bff/transport';
+import { bff } from '#lib/server/bff.ts';
+
+export const load = (event) =>
+  bff.layer.withContext(event, async (context) => {
+    try {
+      const answer = await bff.session.authenticatedUpstream(event, context, '/settings/sign-in/entra/test');
+      return { test: answer.data };
+    } catch (error) {
+      // The guide's route answers 404 when this browser has no result: no test yet, or one that is too old.
+      if (error instanceof AppError && error.status === 404) return { test: null };
+      throw error;
+    }
+  });
+```
+
+The page with the button begins the test, and shows the reason when the host could not begin it:
+
+```ts
+const { value } = await client.operation<{ navigate?: string }>('/settings/sign-in/entra/test');
+if (value?.navigate) location.assign(value.navigate);
+else failed = value; // the object the host answered
+```
+
+- **A begin that fails** has no address to open. The JSON object the host answered with status 2xx, or with the 422 of the
+  guide, is then the `value` of the operation, as it is. No flow is kept. Any other status is an error of the operation, as
+  for every begin. An object with a member `navigate` answers 502 `Bff.InvalidBackendResponse`: the page follows that member,
+  and only the Kit names it.
+- **The outcome** `completed` says that there is a result to read. The result says whether the test passed. After `rejected`
+  there is none: offer the test again.
+- **Both return paths name the same page:** the `ReturnPath` of the host's route and the `returnPath` of the entry. The
+  browser goes to the one of the entry.
+- **The provider needs its registry entry** (`defineProvider`), which decides the hosts the browser may go to. It does not
+  need its id in the configured `providers`, so you can test it before you offer it. Until then a sign-in with it answers
+  409 `Bff.ProviderUnavailable`. An address on another host answers 502 `Bff.InvalidBackendResponse`: with a new provider,
+  check its `authorizeHosts` first.
+- **A draft under a key of its own**, such as the `entra-draft` of Tasselli's guide, is one more provider for the Kit: it
+  needs its own registry entry and its own two entries.
+- **Some mistakes never come back.** With a wrong client id or callback address the provider shows its own error page and
+  does not send the browser back, so there is no outcome and no result. Say so next to the button, with the callback
+  address to register.
+- **The result is per browser.** The Kit keeps it on the server for the five minutes the host gives it, and never sends its
+  cookie to the browser. A reload shows it again. A new test drops it, also one that cannot begin, and so does a sign-out.
+  Another flow does not.
+- **The name, the email, the methods and the error code are text of the provider.** Show them as text, which Svelte escapes
+  by default, and never with `{@html}`.
+- `stepUp: 'proof'` works as for a link. With `prepare` or `handoff` the entry throws `TypeError` at construction.
+
+The Kit's tests use a synthetic provider. Try yours once by hand.
 
 ### Tasselli provider reauthentication
 
@@ -1048,7 +1122,7 @@ continuation is refused as an unknown field; another browser has no flow.
 | `Bff.ConfirmationLoop`, 409 | A third fresh challenge in a row on a write sent again with its ticket |
 | `Bff.ChallengeMethodMismatch`, 400 | A completion with `alternatives` while the challenge of another method of its step is live under the current binding |
 | `Bff.MethodNotOffered`, 400 | A second-factor step whose `factor` the pending login does not offer (a stable code; map it where a product used its own) |
-| `Bff.ProviderUnavailable`, 409 | An OIDC begin for a provider the configuration does not enable |
+| `Bff.ProviderUnavailable`, 409 | An OIDC begin, other than a test, for a provider the configuration does not enable |
 | `Bff.PasswordTooLong`, 422 | A `field.password()` over its size; `params.field` names it |
 | `Bff.InputTooLarge`, 413 | A body over 65536 bytes (32 KB for a callback), also of a form without JavaScript, or a confirmable write whose checked body is over 8192 bytes |
 | `Bff.JsonRequired`, 415 | A write that is not `application/json` |

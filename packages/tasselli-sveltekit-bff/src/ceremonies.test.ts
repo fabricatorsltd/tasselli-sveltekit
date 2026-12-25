@@ -137,13 +137,14 @@ function setup(routes: Record<string, Handler[]>, options: { contextSameSite?: '
     return { status: response.status, body: json, response };
   }
 
-  const withContext = async <T>(action: (context: Ctx) => T | Promise<T>): Promise<T> => {
+  const withContext = async <T>(action: (context: Ctx, event: ReturnType<typeof requestEvent>) => T | Promise<T>): Promise<T> => {
     if (!id) await state();
-    return layer.withContext(requestEvent({ cookies: { '__Host-app-context': id! } }), async (context) => action(context));
+    const event = requestEvent({ cookies: { '__Host-app-context': id! } });
+    return layer.withContext(event, async (context) => action(context, event));
   };
 
   const calls = () => fake.calls.map((request) => `${request.method} ${new URL(request.url).pathname}`);
-  return { ceremonies, store, send, state, op, withContext, calls, requests: fake.calls, csrf: () => csrf, setCsrf: (value: string) => void (csrf = value), browser: () => id, adopt: (browser: string, token: string) => void ((id = browser), (csrf = token)), jar, writes: () => lastWrites };
+  return { ceremonies, session, store, send, state, op, withContext, calls, requests: fake.calls, csrf: () => csrf, setCsrf: (value: string) => void (csrf = value), browser: () => id, adopt: (browser: string, token: string) => void ((id = browser), (csrf = token)), jar, writes: () => lastWrites };
 }
 
 function signedIn(context: Ctx) {
@@ -1331,6 +1332,10 @@ test('the table is restricted, extended and checked at construction', () => {
       'two fixed callbacks',
       () => ceremonyTable({ entries: { '/x': oidcBegin({ provider: 'github', path: '/x', callbackPath: '/auth/external/callback' }), '/y': oidcBegin({ provider: 'gitlab', path: '/y', callbackPath: '/auth/other/callback' }) } }),
     ],
+    ['test without a session', () => ceremonyTable({ entries: { '/x': oidcBegin({ provider: 'github', path: '/x', purpose: 'test' }) } })],
+    ['test with a prepare', () => ceremonyTable({ entries: { '/x': oidcBegin({ provider: 'github', path: '/x', access: 'session', purpose: 'test', prepare: { path: '/y' } }) } })],
+    ['test with a handoff', () => ceremonyTable({ entries: { '/x': { ...oidcBegin({ provider: 'github', path: '/x', access: 'session', purpose: 'test' }), handoff: true } } })],
+    ['test off an oidc-begin', () => ceremonyTable({ entries: { '/x': { kind: 'write', access: 'session', method: 'POST', path: '/x', fields: {}, purpose: 'test' } } })],
     ['refusal on a login', () => ceremonyTable({ entries: { '/x': { kind: 'login', access: 'anonymous', method: 'POST', path: '/x', fields: {}, requestId: 'step', refusal: 'Authentication.InvalidProof' } } })],
     ['refusal that is not a code', () => ceremonyTable({ entries: { '/x': { kind: 'write', access: 'anonymous', method: 'POST', path: '/x', fields: {}, refusal: 'invalid proof' } } })],
     ['password field named token', () => emailConfirmation({ path: '/x', password: 'token' })],
@@ -3445,6 +3450,283 @@ test('a login flow keeps flowError and adds its outcome; a callback without a fl
   await other(second.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google?code=c&state=y' });
   assert.notProperty(await (await other(second.getState, {})).json(), 'oidc', 'a forged callback cannot set an outcome');
   assert.throws(() => ceremonyTable({ entries: { '/oidc/x/link': oidcBegin({ provider: 'google', path: '/x', purpose: 'link' }) } }), TypeError, /session/);
+});
+
+// The test of a provider an administrator configured (Tasselli 0.40): github is in the registry and not among the
+// configured providers, as before it is offered to people.
+const testResult = '__Host-tasselli.external.test';
+const testRoute = '/settings/sign-in/github/test';
+const testCallback = 'https://app.example/auth/external/callback';
+const testTable = (test: { stepUp?: 'proof' } = {}) =>
+  ceremonyTable({
+    entries: {
+      '/oidc/google/begin': oidcBegin({ provider: 'google', path: '/auth/oidc/google/begin' }),
+      '/oidc/google/link': oidcBegin({ provider: 'google', path: '/auth/oidc/google/link', access: 'session', purpose: 'link', returnPath: '/settings/security' }),
+      '/oidc/github/begin': oidcBegin({ provider: 'github', path: '/product/external/github/begin', callbackPath: '/auth/external/callback' }),
+      '/oidc/github/link': oidcBegin({ provider: 'github', path: '/product/external/github/link', access: 'session', purpose: 'link', returnPath: '/settings/security', callbackPath: '/auth/external/callback' }),
+      '/oidc/github/reauth': oidcBegin({ provider: 'github', path: '/product/external/github/reauth', access: 'session', purpose: 'reauthenticate', returnPath: '/settings/security', callbackPath: '/auth/external/callback' }),
+      '/oidc/github/test': oidcBegin({ provider: 'github', path: testRoute, access: 'session', purpose: 'test', returnPath: '/settings/sign-in', callbackPath: '/auth/external/callback', ...test }),
+    },
+  });
+// Every begin drops the result of the test before, and one that fails may have set the cookies of its flow already.
+const testBegun = (id: string, body: unknown = { authorizationUrl: githubUrl }, status = 200) => {
+  const headers = new Headers({ 'content-type': 'application/json' });
+  headers.append('set-cookie', tasselliCookieDeletion(testResult));
+  for (const name of [`correlation.${id}`, id]) headers.append('set-cookie', tasselliCookie(`__Host-tasselli.external.${name}`, 'f', { maxAge: 300, sameSite: 'None' }));
+  return new Response(JSON.stringify(body), { status, headers });
+};
+const testFinished = (result: string) =>
+  new Response(null, { status: 302, headers: { location: '/settings/sign-in', 'set-cookie': tasselliCookie(testResult, result, { maxAge: 300 }) } });
+
+function testing(routes: Record<string, Handler[]>, options: Parameters<typeof setup>[1] = {}) {
+  const person = tasselliAuthenticationState();
+  const harness = setup(
+    { 'GET /auth/identity/state': Array.from({ length: 20 }, () => tasselliSuccessResponse(person)), ...routes },
+    { table: testTable(), registry: runtimeRegistry, routes: [{ method: 'GET', path: /^\/settings\/sign-in\/github\/test$/ }], ...options },
+  );
+  const callback = (init: Partial<Parameters<typeof harness.send>[1]> = {}) => harness.send(harness.ceremonies.oidcCallback(), { url: `${testCallback}?code=c&state=s`, ...init });
+  const read = async () => (await harness.send(harness.ceremonies.getState, {})).json();
+  const held = () => harness.withContext((context) => structuredClone(context));
+  const flowNames = async () => Object.keys((await held()).cookies).filter((name) => name.startsWith('__Host-tasselli.'));
+  const called = (path: string) => harness.calls().filter((call) => call.endsWith(` ${path}`)).length;
+  // An administrator with a held proof and an elevation, and what no end of a test may change.
+  const until = Date.now() + 60_000;
+  // A state read takes the elevation from the host, so it is set again after one.
+  const elevated = () => harness.withContext((context) => void (context.elevatedUntil = until));
+  const proven = async () => {
+    await harness.withContext((context) => {
+      signedIn(context);
+      context.stepUp = { token: 'proof-1', expiresAt: until, binding: (context.bindingId ??= 'binding-t') };
+    });
+    await elevated();
+  };
+  const kept = async () => {
+    const { bindingId, backendCsrf, stepUp, elevatedUntil, cookies } = await held();
+    return { browser: harness.browser(), bindingId, backendCsrf, stepUp, elevatedUntil, credentials: Object.entries(cookies).filter(([name]) => name.startsWith(prefix)) };
+  };
+  return { ...harness, callback, read, held, flowNames, called, proven, elevated, kept };
+}
+
+for (const [method, init] of [
+  ['GET', {}],
+  ['POST', { url: testCallback, body: 'code=c&state=s', ...formPostFrom('https://github.com') }],
+] as const) {
+  test(`a test of a provider that is not offered yet comes back by ${method} and changes nothing of the session`, async () => {
+    const seen: UpstreamObservation[] = [];
+    const { op, send, ceremonies, withContext, callback, read, held, called, jar } = testing(
+      { [`POST ${testRoute}`]: [testBegun('t1')], [`${method} /auth/external/callback`]: [testFinished('result-1')] },
+      { observe: (observation) => void seen.push(observation) },
+    );
+    await withContext((context) => {
+      signedIn(context);
+      context.stepUp = { token: 'proof-1', expiresAt: Date.now() + 60_000, binding: (context.bindingId ??= 'binding-t') };
+    });
+    const person = await read();
+    const begin = await op('/oidc/github/test');
+    assert.deepEqual([begin.status, begin.body], [200, { state: null, value: { navigate: '/api/oidc/navigate' } }]);
+    assert.strictEqual((await send(ceremonies.navigate, {})).headers.get('location'), githubUrl);
+
+    await withContext((context) => void (context.elevatedUntil = Date.now() + 60_000));
+    const { pending, cookies: jarBefore, ...before } = await held();
+    assert.strictEqual(pending?.purpose, 'test');
+    for (const name of ['bindingId', 'backendCsrf', 'stepUp', 'elevatedUntil'] as const) assert.isDefined(before[name], name);
+    const back = await callback(init);
+    assert.deepEqual([back.status, back.headers.get('location')], [303, '/settings/sign-in']);
+    const { oidcOutcome, cookies: jarAfter, ...after } = await held();
+    assert.deepEqual(after, before, 'the binding, the token, the held proof and the elevation; no flow and no flowError');
+    assert.strictEqual(oidcOutcome?.purpose, 'test');
+    const { [testResult]: result, ...others } = jarAfter;
+    assert.deepEqual(others, Object.fromEntries(Object.entries(jarBefore).filter(([name]) => name.startsWith(prefix))), 'the credentials stay and the cookies of the flow are gone');
+    assert.strictEqual(result?.value, 'result-1');
+    assert.approximately(result!.expiresAt!, Date.now() + 300_000, 5_000);
+
+    assert.isNull(back.headers.get('set-cookie'));
+    assert.deepEqual([...jar.keys()], [], 'the browser gets the context cookie only');
+    assert.deepEqual(await read(), { ...person, oidc: { provider: 'github', purpose: 'test', outcome: 'completed' } });
+    assert.deepEqual(await read(), person, 'the outcome is read once');
+    assert.isFalse(seen.some((observation) => observation.operation === 'sign_in'));
+    assert.isTrue(seen.some((observation) => observation.method === method && observation.status === 302), 'the callback was observed');
+
+    for (const use of ['begin', 'link', 'reauth']) {
+      const refused = await op(`/oidc/github/${use}`);
+      assert.deepEqual([refused.status, refused.body.code], [409, 'Bff.ProviderUnavailable'], use);
+      assert.strictEqual(called(`/product/external/github/${use}`), 0, `a tested provider is still not used: ${use}`);
+    }
+  });
+}
+
+test('a test needs its provider in the registry, which decides where the browser may go', () => {
+  assert.throws(() => setup({}, { table: testTable() }), TypeError, /github is not registered/);
+});
+
+test('the result of a test goes with each read until the next test or its end, and a later link or sign-in leaves it', async () => {
+  const answers = () => Array.from({ length: 8 }, () => Response.json({ failure: null }));
+  const { op, send, ceremonies, session, withContext, callback, held, requests } = testing({
+    [`POST ${testRoute}`]: [testBegun('t1'), testBegun('t2')],
+    [`GET ${testRoute}`]: answers(),
+    'GET /auth/external/callback': [testFinished('result-1'), testFinished('result-2')],
+    'POST /auth/oidc/google/link': [flowBegin('google', 'l1')],
+    'GET /auth/oidc/callback/google': [new Response(null, { status: 302, headers: { location: '/settings/security' } }), backAtHost()],
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'POST /auth/oidc/google/begin': [flowBegin('google', 'g1')],
+    'POST /auth/identity/login/browser/oidc/complete': [() => spent(signedInAnswer())],
+    'POST /auth/session/browser/logout': [tasselliSessionResponse(null)],
+  });
+  // The product's own read of the result, from a load of the page.
+  const sent = async () => {
+    await withContext((context, event) => session.authenticatedUpstream(event, context, testRoute));
+    return /__Host-tasselli\.external\.test=([^;]*)/.exec(requests.at(-1)!.headers.get('cookie') ?? '')?.[1];
+  };
+  await withContext((context) => signedIn(context));
+  await op('/oidc/github/test');
+  await callback();
+  assert.deepEqual([await sent(), await sent()], ['result-1', 'result-1'], 'a reload reads it again');
+
+  await op('/oidc/github/test');
+  assert.isUndefined(await sent(), 'the next begin ends the earlier result');
+  assert.notProperty(await held(), 'oidcOutcome', 'and its unread outcome');
+  await callback();
+  assert.strictEqual(await sent(), 'result-2');
+
+  const google = () => send(ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google?code=c&state=y' });
+  await withContext((context) => {
+    context.cookies['__Host-tasselli.external.t3'] = { value: 'f', path: '/' };
+    context.pending = { kind: 'oidc', provider: 'github', purpose: 'test', navigation: githubUrl, cookies: ['__Host-tasselli.external.t3'], expiresAt: Date.now() + 60_000 };
+  });
+  await op('/oidc/google/link');
+  assert.notProperty((await held()).cookies, '__Host-tasselli.external.t3', 'a new flow takes the cookies of the one before with it');
+  await google();
+  assert.strictEqual(await sent(), 'result-2', 'a link leaves it');
+
+  await withContext((context) => {
+    for (const name of Object.keys(context.cookies)) if (name.startsWith(prefix)) delete context.cookies[name];
+  });
+  await op('/oidc/google/begin');
+  await google();
+  assert.strictEqual((await op('/login/oidc/complete')).body.state.status, 'authenticated');
+  assert.strictEqual(await sent(), 'result-2', 'a sign-in leaves it');
+
+  const result = (await held()).cookies[testResult]!;
+  await withContext((context) => void (context.cookies[testResult]!.expiresAt = Date.now() - 1));
+  assert.isUndefined(await sent(), 'past its lifetime it goes nowhere');
+  await withContext((context) => void (context.cookies[testResult] = result));
+  assert.strictEqual((await op('/session/sign-out')).status, 200);
+  assert.notProperty((await held()).cookies, testResult, 'a sign-out drops it');
+});
+
+test('a test begins with the address of a redirect or of an envelope, as every begin', async () => {
+  for (const response of [
+    new Response('{"detail":"moved"}', { status: 302, headers: { location: githubUrl, 'content-type': 'application/json' } }),
+    tasselliSuccessResponse({ authorizationUrl: githubUrl }),
+  ]) {
+    const { op, send, ceremonies, withContext } = testing({ [`POST ${testRoute}`]: [response] });
+    await withContext((context) => signedIn(context));
+    assert.deepEqual((await op('/oidc/github/test')).body, { state: null, value: { navigate: '/api/oidc/navigate' } });
+    assert.strictEqual((await send(ceremonies.navigate, {})).headers.get('location'), githubUrl);
+  }
+});
+
+test('a test the host cannot begin answers the page with the object of the host and keeps no flow', async () => {
+  const reason = { failure: 'discovery', email: null, methods: [] };
+  for (const [label, status, body, stepUp] of [
+    ['the 422 of the guide', 422, reason, undefined],
+    ['a 422 after a held proof', 422, reason, 'proof'],
+    ['a 422 with a code', 422, { code: 'Settings.TestFailed', ...reason }, undefined],
+    ['200', 200, reason, undefined],
+    ['201', 201, reason, undefined],
+    ['200 with an empty address', 200, { authorizationUrl: null, failed: reason }, undefined],
+    ['200 with an empty address in an envelope', 200, { isSuccess: true, value: { authorizationUrl: null } }, undefined],
+  ] as const) {
+    const { op, send, ceremonies, state, withContext, callback, held, flowNames, called, requests, proven, elevated, kept } = testing({ [`POST ${testRoute}`]: [testBegun('t1', body, status)] }, { table: testTable(stepUp ? { stepUp } : {}) });
+    await proven();
+    await state();
+    await elevated();
+    const before = await kept();
+    await withContext((context) => {
+      context.cookies[testResult] = { value: 'earlier', path: '/' };
+      context.cookies['__Host-tasselli.oidc.l1'] = { value: 'i', path: '/' };
+      context.pending = { kind: 'oidc', provider: 'google', purpose: 'link', navigation: authorizeUrl, cookies: ['__Host-tasselli.oidc.l1'], expiresAt: Date.now() + 60_000 };
+      context.oidcOutcome = { provider: 'github', purpose: 'test', outcome: 'completed', expiresAt: Date.now() + 60_000 };
+    });
+    const answer = await op('/oidc/github/test');
+    assert.deepEqual([answer.status, answer.body], [200, { state: null, value: body }], label);
+    if (!stepUp) assert.deepEqual(await kept(), before, label);
+    assert.strictEqual(requests.find((request) => new URL(request.url).pathname === testRoute)!.headers.get('x-tasselli-step-up'), stepUp ? 'proof-1' : null, label);
+    const { pending, oidcOutcome } = await held();
+    assert.isUndefined(pending, label);
+    assert.isUndefined(oidcOutcome, `${label}: the unread outcome of the earlier test goes with its result`);
+    assert.deepEqual(await flowNames(), [], `${label}: no cookie of a flow, this one or the one before, and no earlier result`);
+    assert.strictEqual((await send(ceremonies.navigate, {})).headers.get('location'), '/login/oidc', label);
+    await callback();
+    assert.strictEqual(called('/auth/external/callback'), 0, label);
+  }
+});
+
+test('any other answer to the begin of a test is an error, as for every begin', async () => {
+  const cases: [string, Response, string, number][] = [
+    ['400 with an object', testBegun('t1', { failure: 'other' }, 400), 'Backend.RequestFailed', 400],
+    ['403 with an object', testBegun('t1', { code: 'Settings.Forbidden', failure: 'other' }, 403), 'Settings.Forbidden', 403],
+    ['503 with an object', testBegun('t1', { failure: 'other' }, 503), 'Backend.RequestFailed', 503],
+    ['422 with an array', testBegun('t1', [], 422), 'Backend.RequestFailed', 422],
+    ['422 with no body', new Response(null, { status: 422 }), 'Backend.RequestFailed', 422],
+    ['422 with no body, after a refused token', Response.json({ code: 'Authentication.CsrfRejected' }, { status: 403 }), 'Backend.RequestFailed', 422],
+    ['422 with an address', testBegun('t1', { authorizationUrl: githubUrl }, 422), 'Bff.InvalidBackendResponse', 502],
+    ['201 with an address', testBegun('t1', { authorizationUrl: githubUrl }, 201), 'Bff.InvalidBackendResponse', 502],
+    ['an address of another host', testBegun('t1', { authorizationUrl: 'https://evil.example/authorize' }), 'Bff.InvalidBackendResponse', 502],
+    ['200 with an array', testBegun('t1', []), 'Bff.InvalidBackendResponse', 502],
+    ['204', new Response(null, { status: 204 }), 'Bff.InvalidBackendResponse', 502],
+    ['200 with navigate', testBegun('t1', { failure: 'other', navigate: 'https://evil.example' }), 'Bff.InvalidBackendResponse', 502],
+    ['422 with navigate', testBegun('t1', { failure: 'other', navigate: null }, 422), 'Bff.InvalidBackendResponse', 502],
+  ];
+  for (const [label, response, code, status] of cases) {
+    const { op, withContext, held, flowNames } = testing({ [`POST ${testRoute}`]: [response, new Response(null, { status: 422 })], 'GET /auth/session/browser/context': [contextAnswer()] });
+    await withContext((context) => signedIn(context));
+    const answer = await op('/oidc/github/test');
+    assert.deepEqual([answer.status, answer.body.code], [status, code], label);
+    assert.notInclude(JSON.stringify(answer.body), 'https://', label);
+    assert.isUndefined((await held()).pending, label);
+    if (label.endsWith('navigate')) assert.deepEqual(await flowNames(), [], label);
+  }
+  const { op, withContext, held } = testing({ [`POST ${testRoute}`]: [testBegun('t1', { code: 'Authentication.InvalidProof' }, 422)] }, { table: testTable({ stepUp: 'proof' }) });
+  await withContext((context) => signedIn(context));
+  const asked = await op('/oidc/github/test');
+  assert.deepEqual([asked.status, asked.body.code], [409, 'Bff.StepUpRequired'], 'a refused proof asks for another one');
+  assert.isUndefined((await held()).pending);
+
+  const link = testing({ 'POST /auth/oidc/google/link': [Response.json({ failure: 'other' }, { status: 422 }), Response.json({ failure: 'other' })] });
+  await link.withContext((context) => signedIn(context));
+  for (const expected of [[422, 'Backend.RequestFailed'], [502, 'Bff.InvalidBackendResponse']]) {
+    const refused = await link.op('/oidc/google/link');
+    assert.deepEqual([refused.status, refused.body.code], expected, 'only the begin of a test answers with an object of the host');
+  }
+});
+
+test('a refused callback of a test keeps its flow, and a finished one loaded again reaches no backend', async () => {
+  const { op, callback, read, held, called, proven, elevated, kept } = testing({
+    [`POST ${testRoute}`]: [testBegun('t1')],
+    'GET /auth/external/callback': [...[401, 403].map((status) => Response.json({ code: 'Authentication.ExternalRejected' }, { status })), testFinished('result-1')],
+  });
+  await proven();
+  const before = await kept();
+  await op('/oidc/github/test');
+  assert.deepEqual(await kept(), before, 'begun');
+  for (const status of [401, 403]) {
+    await elevated();
+    assert.strictEqual((await callback()).headers.get('location'), '/settings/sign-in');
+    assert.deepEqual(await kept(), before, `refused, ${status}`);
+    const refused = await read();
+    assert.deepEqual(refused.oidc, { provider: 'github', purpose: 'test', outcome: 'rejected', code: 'Authentication.ExternalRejected' }, `${status}`);
+    assert.deepEqual([refused.status, refused.flowError], ['authenticated', undefined], `${status}`);
+    assert.strictEqual((await held()).pending?.purpose, 'test', `${status}`);
+  }
+  await callback();
+  assert.strictEqual((await read()).oidc.outcome, 'completed');
+  await elevated();
+  await callback();
+  assert.strictEqual(called('/auth/external/callback'), 3);
+  assert.deepEqual(await kept(), before, 'loaded again');
+  assert.notProperty(await read(), 'oidc');
+  assert.strictEqual((await held()).cookies[testResult]?.value, 'result-1');
 });
 
 // A product bridge: prepare hands out a continuation, begin takes it, the callback returns to the product's page, and

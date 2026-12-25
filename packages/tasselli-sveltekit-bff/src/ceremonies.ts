@@ -221,6 +221,11 @@ export interface CeremonyEntry {
    * `login` (default; it finishes with `/login/oidc/complete`), `link` or `reauthenticate` (both signed-in; Tasselli
    * finishes them during the callback through the product's `IOidcLoginCompletion` or
    * `IOidcReauthenticationAuthority`). The return page reads the flow's outcome from the state (`oidc`).
+   *
+   * `test` (signed-in, without `prepare`) tries the connection of a runtime provider and signs nobody in (Tasselli
+   * 0.40). Its provider needs a registry entry and no place in the configured `providers`. When the host cannot begin
+   * the test, its 2xx or 422 JSON object is the operation's `value` as it is, for the page to show; an object with a
+   * member `navigate` is refused.
    */
   readonly purpose?: OidcPurpose;
   /**
@@ -377,14 +382,15 @@ export interface CeremonyShaped {
   body?: unknown;
 }
 
-/** What an OIDC flow is for. */
-export type OidcPurpose = 'login' | 'link' | 'reauthenticate';
+/** What an OIDC flow is for. `test` tries the connection of a provider and signs nobody in (Tasselli 0.40). */
+export type OidcPurpose = 'login' | 'link' | 'reauthenticate' | 'test';
 
 /**
  * How the last OIDC flow ended, read once by the return page through the state: `completed` (the backend accepted
  * the callback and, for a link or a reauthentication, finished it) or `rejected` (the backend refused it; `code` says
- * how). Only a callback of the flow in progress sets it: a callback without one (a cross-site GET anyone can send)
- * leaves no outcome, so none can be forged.
+ * how). For a test, `completed` says that the host has a result to read, not that the test passed. Only a callback of
+ * the flow in progress sets it: a callback without one (a cross-site GET anyone can send) leaves no outcome, so none
+ * can be forged.
  */
 export interface OidcOutcome {
   provider: string;
@@ -1252,9 +1258,10 @@ function checkEntry(key: string, value: CeremonyEntry) {
   if (value.callbackPath !== undefined && (value.kind !== 'oidc-begin' || !callbackTemplate(value.callbackPath))) {
     fail('callbackPath belongs to an oidc-begin entry and is an absolute path with at most one {provider} segment');
   }
-  if (value.purpose !== undefined && (value.kind !== 'oidc-begin' || !['login', 'link', 'reauthenticate'].includes(value.purpose) || (value.purpose !== 'login' && value.access !== 'session'))) {
-    fail('purpose belongs to an oidc-begin entry; link and reauthenticate need a session');
+  if (value.purpose !== undefined && (value.kind !== 'oidc-begin' || !['login', 'link', 'reauthenticate', 'test'].includes(value.purpose) || (value.purpose !== 'login' && value.access !== 'session'))) {
+    fail('purpose belongs to an oidc-begin entry; link, reauthenticate and test need a session');
   }
+  if (value.purpose === 'test' && value.prepare !== undefined) fail('a test of a provider has no prepare');
   if (value.handoff !== undefined) {
     const begin = value.kind === 'oidc-begin' && value.purpose === 'reauthenticate' && !value.prepare && !value.stepUp;
     const complete = value.kind === 'write' && value.method === 'POST' && value.proof === true && !value.uses && !value.retry;
@@ -2063,9 +2070,24 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return value.envelope === false ? result.data : envelopeValue(result.data);
   };
 
+  type BeginAnswer = Pick<UpstreamResult, 'status' | 'data' | 'location'>;
+
+  // The begin of a test: a 422 with a JSON object is the host's answer that it cannot begin one, with the reason.
+  async function beginTest(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry): Promise<BeginAnswer> {
+    let body: unknown;
+    try {
+      return await call(event, context, value, value.path, {}, (data) => void (body = data));
+    } catch (error) {
+      if (!(error instanceof AppError) || error.status !== 422 || !isObject(body)) throw error;
+      return { status: error.status, data: body, location: null };
+    }
+  }
+
   async function oidcStart(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, fields: Record<string, unknown> = {}): Promise<unknown> {
     const provider = value.provider!;
-    if (!options.config(event).providers.includes(provider)) throw new AppError('Bff.ProviderUnavailable', 409);
+    const test = value.purpose === 'test';
+    // A test comes before the provider is offered to people, so the configured list does not decide it.
+    if (!test && !options.config(event).providers.includes(provider)) throw new AppError('Bff.ProviderUnavailable', 409);
     // The page the browser asked to come back to (a provider reauthentication): checked here before anything ends or
     // is sent, then held in the server-side flow; never read back from the browser or the callback.
     // A page the product's returnTarget refuses is not an error: the flow returns to the entry's page, as before 0.4.3.
@@ -2101,9 +2123,9 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     const back = requested ?? value.returnPath ?? returnPath;
     const sent = continuation !== undefined ? { [value.prepare!.field ?? 'token']: continuation } : value.handoff ? { returnPath: back } : {};
     const begin = continuation === undefined ? value : { ...value, stepUp: undefined };
-    let result: UpstreamResult;
+    let result: BeginAnswer;
     try {
-      result = await call(event, context, begin, value.path, sent);
+      result = test ? await beginTest(event, context, value) : await call(event, context, begin, value.path, sent);
     } catch (error) {
       // Tasselli before 0.33.1 refuses a query before it does anything else: the path alone goes once more.
       const query = value.handoff ? back.indexOf('?') : -1;
@@ -2112,12 +2134,18 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     }
     const bridge = session.strategy.isBridgeCookie ?? ((name: string) => tasselliBridgeCookies.some((pattern) => pattern.test(name)));
     const flowCookies = Object.keys(context.cookies).filter((name) => !before.has(name) && bridge(name));
-    let url: unknown;
-    if (result.status >= 300) url = result.location;
-    else if (result.status === 200 && isObject(result.data)) {
-      const data = result.data;
-      url = typeof data.authorizationUrl === 'string' ? data.authorizationUrl : data.isSuccess === true && isObject(data.value) ? data.value.authorizationUrl : undefined;
+    const data = isObject(result.data) ? result.data : undefined;
+    const named = typeof data?.authorizationUrl === 'string' ? data.authorizationUrl : data?.isSuccess === true && isObject(data.value) ? data.value.authorizationUrl : undefined;
+    if (test && data && typeof named !== 'string' && (result.status < 300 || result.status === 422)) {
+      // The test did not begin: no flow is kept, and the page gets the host's answer. The host has dropped the result
+      // of an earlier test, so its unread outcome goes too.
+      for (const name of flowCookies) delete context.cookies[name];
+      delete context.oidcOutcome;
+      // A page follows this member: only the Kit names it.
+      if (Object.hasOwn(data, 'navigate')) invalid();
+      return data;
     }
+    const url = result.status >= 300 ? result.location : result.status === 200 ? named : undefined;
     let navigation: string;
     try {
       if (typeof url !== 'string') throw new TypeError('No authorization URL.');
@@ -3042,7 +3070,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         const jar = new Set(Object.keys(context.cookies));
         const forwarded: UpstreamOptions & ObservedOperation = {
           ...request,
-          // A link or a reauthentication through the provider is no sign-in.
+          // A link, a reauthentication or a test through the provider is no sign-in.
           ...(purpose === undefined || purpose === 'login' ? { [observedOperation]: 'sign_in' as const } : {}),
           headers: strategy.requestHeaders(event, context, path),
           onResponse: (answer) => {
@@ -3092,7 +3120,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           settle('completed');
         } else {
           // A login waits for its completion with the cookies that will sign the person in, so whatever ends the flow (a
-          // cancel, a new begin, another sign-in, its time) takes them too. A link is done already.
+          // cancel, a new begin, another sign-in, its time) takes them too. A link is done already, and the result of a
+          // test stays in the jar for the page that reads it.
           const held = (strategy as typeof strategy & { [continuationCookieName]?: string })[continuationCookieName];
           const cookies = purpose === undefined || purpose === 'login' ? Object.keys(context.cookies).filter((name) => name === held || brought.includes(name)) : [];
           if (cookies.length) {
@@ -3109,7 +3138,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         const code = error instanceof AppError ? error.code : 'Bff.OidcCallbackRejected';
         // Without its flow nothing was sent and nothing ended: no outcome, so a forged callback cannot show one.
         if (purpose !== undefined) settle('rejected', code);
-        // The login page reads flowError; a link or a reauthentication reports through its own outcome only.
+        // The login page reads flowError; a link, a reauthentication or a test reports through its own outcome only.
         if (!waiting && (purpose === undefined || purpose === 'login')) {
           context.flowError = code;
           if (error instanceof AppError && code === 'Authentication.MfaSetupRequired' && error.params?.reason === 'factorElsewhere') context.flowErrorReason = 'factorElsewhere';

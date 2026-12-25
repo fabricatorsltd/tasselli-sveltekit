@@ -51,7 +51,8 @@ const config = defineBffConfig(
     bffSecret,
     locales: ['en'],
     baseLocale: 'en',
-    providers: ['stub', 'stub-ms', 'stub-apple', 'runtime-query', 'runtime-post'],
+    // runtime-disabled is offered, so the host and not the Kit refuses its sign-in; runtime-broken is not, and can be tested.
+    providers: ['stub', 'stub-ms', 'stub-apple', 'runtime-query', 'runtime-post', 'runtime-disabled'],
     stateDirectory: '/var/lib/contract',
     stateKey,
     singleNode: 'true',
@@ -104,6 +105,7 @@ function browser(options: { contextSameSite?: 'lax' | 'none'; origin?: string; r
     routes: [
       { method: 'GET', path: /^\/contract\/orders$/ },
       { method: 'POST', path: /^\/contract\/orders\/(?:approve|cancel)$/ },
+      { method: 'GET', path: /^\/contract\/external\/runtime-[a-z]+\/test$/ },
     ],
     // The product's profile rides in the state's product slot; it must belong to the signed-in subject.
     stateProduct: (value) => (isProfile(value) ? value : undefined),
@@ -118,6 +120,8 @@ function browser(options: { contextSameSite?: 'lax' | 'none'; origin?: string; r
       // Tasselli 0.30 runtime providers on the fixed callback, one by query and one by form_post.
       defineProvider({ id: 'runtime-query', authorizeHosts: ['idp.contract.test'] }),
       defineProvider({ id: 'runtime-post', authorizeHosts: ['idp.contract.test'] }),
+      defineProvider({ id: 'runtime-disabled', authorizeHosts: ['idp.contract.test'] }),
+      defineProvider({ id: 'runtime-broken', authorizeHosts: ['idp.contract.test'] }),
     ],
     ceremonies: ceremonyTable({
       entries: {
@@ -132,6 +136,14 @@ function browser(options: { contextSameSite?: 'lax' | 'none'; origin?: string; r
         '/oidc/runtime-post/begin': oidcBegin({ provider: 'runtime-post', path: '/contract/external/runtime-post/begin', callbackPath: externalCallback }),
         '/oidc/runtime-query/link': oidcBegin({ provider: 'runtime-query', path: '/contract/external/runtime-query/link', access: 'session', purpose: 'link', returnPath: '/settings/security', callbackPath: externalCallback }),
         '/oidc/runtime-query/reauth': oidcBegin({ provider: 'runtime-query', path: '/contract/external/runtime-query/reauth', access: 'session', purpose: 'reauthenticate', returnPath: '/settings/security', callbackPath: externalCallback }),
+        // The test of a runtime provider (Tasselli 0.40), and the sign-in with one that is not enabled.
+        '/oidc/runtime-disabled/begin': oidcBegin({ provider: 'runtime-disabled', path: '/contract/external/runtime-disabled/begin', callbackPath: externalCallback }),
+        ...Object.fromEntries(
+          ['runtime-post', 'runtime-disabled', 'runtime-broken'].map((provider) => [
+            `/oidc/${provider}/test`,
+            oidcBegin({ provider, path: `/contract/external/${provider}/test`, access: 'session', purpose: 'test', returnPath: '/settings/sign-in', callbackPath: externalCallback }),
+          ]),
+        ),
         // A product bridge (prepare, begin, resume, external registration) on the host's stand-in routes.
         '/oidc/stub/bridge': oidcBegin({ provider: 'stub', path: '/contract/bridge/stub/begin', prepare: { path: '/contract/bridge/stub/prepare' } }),
         '/oidc/stub-ms/bridge': oidcBegin({ provider: 'stub-ms', path: '/contract/bridge/stub-ms/begin', prepare: { path: '/contract/bridge/stub-ms/prepare' } }),
@@ -2146,7 +2158,7 @@ test.runIf(!reauthenticatesProviders)('a host before Tasselli 0.33 answers the p
   assert.notInclude(b.exchanges.join('\n'), '/reauthentication/external/complete');
 });
 
-async function runtimeFlow(b: ReturnType<typeof browser>, provider: 'runtime-query' | 'runtime-post', operation = `/oidc/${provider}/begin`) {
+async function runtimeFlow(b: ReturnType<typeof browser>, provider: 'runtime-query' | 'runtime-post' | 'runtime-disabled', operation = `/oidc/${provider}/begin`) {
   const begin = await b.op(operation);
   assert.equal(begin.status, 200, JSON.stringify(begin.body));
   const navigate = await b.send(b.bff.navigate, { url: `${publicOrigin}/api/oidc/navigate` });
@@ -2320,6 +2332,110 @@ test.runIf(runtimeLogin)('a link and a reauthentication on the fixed callback re
     assert.notProperty(failed, 'flowError', 'a failed link or reauthentication never reaches the login page');
     assert.equal((await records())[counter], before[counter] + 1, 'nothing recorded for the refused one');
   }
+});
+
+// The test of a runtime provider (Tasselli 0.40) through the host's two routes of the guide: scripts/contract.mjs builds
+// the host with them (CONTRACT_PROVIDER_TEST).
+const testsProviders = process.env.CONTRACT_PROVIDER_TEST === '1';
+const testResult = '__Host-tasselli.external.test';
+const signedProfile = { failure: null, providerError: null, name: 'Ada Example', email: 'person@contract.test', methods: ['pwd', 'mfa'] };
+const failedTest = (failure: string, providerError: string | null = null) => ({ failure, providerError, name: null, email: null, methods: [] });
+
+// The load of the result page: the product's own read, a 404 when there is no result.
+async function readTest(b: ReturnType<typeof browser>, provider: string) {
+  return b.within(async (event, context) => {
+    try {
+      return (await b.bff.session.authenticatedUpstream(event, context, `/contract/external/${provider}/test`)).data;
+    } catch (error) {
+      if (error instanceof AppError && error.status === 404) return null;
+      throw error;
+    }
+  });
+}
+
+// What a sign-in, a link or a reauthentication would have changed: the held credentials, the session, the person's list of
+// sessions and what the product recorded.
+async function administrator(b: ReturnType<typeof browser>) {
+  const { cookies, bindingId, subject } = await b.context();
+  const { status, identity } = await b.state();
+  const sessions = (await listSessions(b)).body.value.sessions.map((session: { id: string }) => session.id);
+  const records = await (await fetch(`${backend}/contract/test/oidc-records`)).json();
+  return { credentials: Object.entries(cookies).filter(([name]) => name !== testResult), bindingId, subject, status, userId: identity.userId, session: identity.session.id, sessions, records };
+}
+
+test.runIf(testsProviders)('the test of a provider shows the name, the email and the methods it signed, enabled or not, and the administrator stays signed in as before', async () => {
+  const b = browser();
+  await b.signIn();
+  const before = await administrator(b);
+  for (const provider of ['runtime-post', 'runtime-disabled'] as const) {
+    const flow = await runtimeFlow(b, provider, `/oidc/${provider}/test`);
+    const back = provider === 'runtime-post' ? await formPost(b, { code: flow.code, state: flow.state }) : await b.send(b.bff.oidcCallback(), { url: flow.query.href });
+    assert.deepEqual([back.status, back.headers.get('location')], [303, '/settings/sign-in']);
+    const state = await b.state();
+    assert.deepEqual(state.oidc, { provider, purpose: 'test', outcome: 'completed' });
+    assert.notProperty(state, 'flowError');
+    assert.deepEqual([await readTest(b, provider), await readTest(b, provider)], [signedProfile, signedProfile], 'a reload reads it again');
+  }
+  assert.isNull(await readTest(b, 'runtime-post'), 'the second test replaced the first one');
+  assert.deepEqual(Object.keys((await b.context()).cookies).filter((name) => name.startsWith('__Host-tasselli.')), [testResult], 'the flows left nothing but the result');
+  assert.deepEqual(await administrator(b), before);
+  assert.notInclude(b.exchanges.join('\n'), '/oidc/complete');
+  assert.ok(b.writes.every((name) => name === contextCookie || name === flowCookie), `the browser got only the context and flow cookies: ${b.writes.join(', ')}`);
+
+  const person = browser();
+  await person.state();
+  const refused = await person.op('/oidc/runtime-disabled/begin');
+  assert.equal(refused.body.source, 'backend', JSON.stringify(refused.body));
+  assert.isUndefined((await person.context()).pending, 'a definition that passed its test and is not enabled signs nobody in');
+  assert.equal((await person.op('/oidc/runtime-query/begin')).status, 200, 'the same definition, enabled, begins a sign-in');
+});
+
+test.runIf(testsProviders)('the test of a provider that fails says where: at once when it cannot begin, on the result page when the code is refused', async () => {
+  const b = browser();
+  await b.signIn();
+  const before = await administrator(b);
+  const flow = await runtimeFlow(b, 'runtime-disabled', '/oidc/runtime-disabled/test');
+  const forged = new URL(flow.query);
+  forged.searchParams.set('state', 'forged');
+  await b.send(b.bff.oidcCallback(), { url: forged.href });
+  let state = await b.state();
+  assert.deepEqual(state.oidc, { provider: 'runtime-disabled', purpose: 'test', outcome: 'rejected', code: 'Authentication.ExternalRejected' });
+  assert.notProperty(state, 'flowError');
+  flow.query.searchParams.set('code', 'unknown');
+  await b.send(b.bff.oidcCallback(), { url: flow.query.href });
+  state = await b.state();
+  assert.deepEqual(state.oidc, { provider: 'runtime-disabled', purpose: 'test', outcome: 'completed' }, 'the refused callback kept the flow, and a failed test has a result as well');
+  assert.deepEqual(await readTest(b, 'runtime-disabled'), failedTest('Exchange', 'invalid_grant'));
+
+  const begin = await b.op('/oidc/runtime-broken/test');
+  assert.deepEqual([begin.status, begin.body.state, begin.body.value], [200, null, failedTest('Discovery')]);
+  assert.include(b.exchanges, 'POST /contract/external/runtime-broken/test 422 ');
+  const after = await b.context();
+  assert.isUndefined(after.pending);
+  assert.deepEqual(Object.keys(after.cookies).filter((name) => name.startsWith('__Host-tasselli.')), [], 'no flow, and the result of the test before is gone');
+  assert.isNull(await readTest(b, 'runtime-broken'));
+  assert.equal((await b.send(b.bff.navigate, { url: `${publicOrigin}/api/oidc/navigate` })).headers.get('location'), '/login/oidc', 'there is nowhere to go');
+  assert.deepEqual(await administrator(b), before);
+});
+
+test.runIf(testsProviders)('a test and a link in one browser never mix: each reports its own outcome, by query and by form_post', async () => {
+  const b = browser();
+  await b.signIn();
+  const { records } = await administrator(b);
+  const back = (provider: string, flow: Awaited<ReturnType<typeof runtimeFlow>>) => (provider === 'runtime-post' ? formPost(b, { code: flow.code, state: flow.state }) : b.send(b.bff.oidcCallback(), { url: flow.query.href }));
+  for (const provider of ['runtime-disabled', 'runtime-post'] as const) {
+    const tested = await runtimeFlow(b, provider, `/oidc/${provider}/test`);
+    const linked = await runtimeFlow(b, 'runtime-query', '/oidc/runtime-query/link');
+    await back(provider, tested);
+    assert.deepEqual((await b.state()).oidc, { provider: 'runtime-query', purpose: 'link', outcome: 'rejected', code: 'Authentication.ExternalRejected' }, `${provider}: the link is the flow in progress`);
+    assert.isNull(await readTest(b, provider));
+
+    await runtimeFlow(b, provider, `/oidc/${provider}/test`);
+    await back('runtime-query', linked);
+    assert.deepEqual((await b.state()).oidc, { provider, purpose: 'test', outcome: 'rejected', code: 'Authentication.ExternalRejected' }, `${provider}: the test is the flow in progress`);
+    assert.isNull(await readTest(b, provider));
+  }
+  assert.deepEqual((await administrator(b)).records, records, 'nothing was linked');
 });
 
 // Realtime (Tasselli 0.32 and later): the gate admits the upgrade on the real session, the Node upstream code opens the

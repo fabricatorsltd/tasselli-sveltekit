@@ -21,6 +21,11 @@ internal static class ContractRuntimeLogin
     public const string Tenant = "";
     public const string QueryProvider = "runtime-query";
     public const string FormPostProvider = "runtime-post";
+#if TASSELLI_PROVIDER_TEST
+    // For the test of a provider: a definition nobody enabled yet, and one whose discovery document is not there.
+    public const string DisabledProvider = "runtime-disabled";
+    public const string BrokenProvider = "runtime-broken";
+#endif
     private const string Namespace = "contract-runtime";
     private const string Revision = "1";
 
@@ -44,7 +49,16 @@ internal static class ContractRuntimeLogin
 
     public static void AddServices(IServiceCollection services, string publicOrigin, StubIdentityProvider idp)
     {
-        services.AddSingleton<IExternalProviderSource>(new StaticExternalProviderSource(Definition(QueryProvider, false), Definition(FormPostProvider, true)));
+        services.AddSingleton<IExternalProviderSource>(
+            new StaticExternalProviderSource(
+#if TASSELLI_PROVIDER_TEST
+                Definition(DisabledProvider, false) with { Enabled = false },
+                Definition(BrokenProvider, false) with { MetadataAddress = new Uri(StubIdentityProvider.Issuer + "/absent/.well-known/openid-configuration") },
+#endif
+                Definition(QueryProvider, false),
+                Definition(FormPostProvider, true)
+            )
+        );
         services.AddSingleton<IExternalProviderSecretSource, RuntimeSecrets>();
         services.AddSingleton<IExternalLoginIntentStore, RuntimeIntents>();
         services.AddScoped<IExternalLoginCompletion, RuntimeCompletion>();
@@ -109,8 +123,39 @@ internal static class ContractRuntimeLogin
                     )
             )
             .RequireAuthorization();
+#if TASSELLI_PROVIDER_TEST
+        // The two routes of Tasselli's guide for the test of a provider (0.40): the POST begins one or answers 422 with the
+        // reason, the GET reads the result for the session that began it.
+        app.MapPost(
+                "/contract/external/{provider}/test",
+                async (HttpContext http, string provider, ExternalLoginBridge bridge) =>
+                {
+                    ExternalLoginTestStart start = await bridge.BeginTestAsync(http, new(new(Tenant, provider), Owner(http), "/settings/sign-in"));
+                    return start.Failed is null ? Results.Ok(new { start.AuthorizationUrl }) : Results.UnprocessableEntity(RuntimeTestView.Of(start.Failed));
+                }
+            )
+            .RequireAuthorization();
+        app.MapGet(
+                "/contract/external/{provider}/test",
+                (HttpContext http, string provider, ExternalLoginBridge bridge) =>
+                    bridge.ReadTest(http, new(Tenant, provider), Owner(http)) is { } test ? Results.Ok(RuntimeTestView.Of(test)) : Results.NotFound()
+            )
+            .RequireAuthorization();
+#endif
     }
+#if TASSELLI_PROVIDER_TEST
+
+    private static string Owner(HttpContext http) => http.User.FindFirst("tasselli:session_id")?.Value ?? throw new InvalidOperationException("No session.");
+#endif
 }
+#if TASSELLI_PROVIDER_TEST
+
+// The product's own view of a test.
+internal sealed record RuntimeTestView(string? Failure, string? ProviderError, string? Name, string? Email, IReadOnlyList<string> Methods)
+{
+    public static RuntimeTestView Of(ExternalLoginTest test) => new(test.Failure?.ToString(), test.ProviderError, test.DisplayName, test.Email, test.Methods);
+}
+#endif
 
 internal sealed class RuntimeSecrets : IExternalProviderSecretSource
 {
