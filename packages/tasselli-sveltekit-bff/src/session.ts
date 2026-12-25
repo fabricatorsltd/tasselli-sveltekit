@@ -751,6 +751,11 @@ export interface SessionOptions<Product, State = unknown> {
    * already happened. A login also renews the binding and reports here before its `signIn` event.
    */
   onBindingChange?: (event: RequestEvent, context: KitContext<Product>, change: { path: string; bound: boolean }) => void;
+  /**
+   * Keeps a refresh alive until its outcome is stored, after the answer too, for example `waitUntil` from
+   * `cloudflare:workers`. Without it Workers may drop the credentials with the request, and the person signs in again.
+   */
+  waitUntil?: (promise: Promise<unknown>) => void;
 }
 
 export type SignOutReason = 'signOut' | 'revokeAll' | 'securityResetFinished';
@@ -1126,11 +1131,42 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     });
   }
 
+  // The promise given away never rejects: the outcome of `work` is its caller's.
+  function keepAlive(work: Promise<unknown>) {
+    if (!options.waitUntil) return;
+    const done = work.then(
+      () => undefined,
+      () => undefined,
+    );
+    try {
+      options.waitUntil(done);
+    } catch {
+      // A platform that refuses to extend the request leaves the work to end with it.
+    }
+  }
+
+  // With `waitUntil` a refresh stores within the call, so the calls of one context share the one under way: two of them
+  // would store over the same version.
+  const shared = <T>(running: WeakMap<KitContext<Product>, Promise<T>>, context: KitContext<Product>, start: () => Promise<T>): Promise<T> => {
+    const known = running.get(context);
+    if (known || !options.waitUntil) return known ?? start();
+    const work = start();
+    running.set(context, work);
+    const over = () => void running.delete(context);
+    work.then(over, over);
+    return work;
+  };
+  type Grant = UpstreamResult<{ session?: { id?: unknown; userId?: unknown } }> | undefined;
+  const refreshes = new WeakMap<KitContext<Product>, Promise<Grant>>();
+  const endings = new WeakMap<KitContext<Product>, Promise<{ grant?: Grant; end?: SessionEnd }>>();
+
   /** Renews the credentials; undefined when another call of this browser renewed them while this one waited. */
-  async function refresh(event: RequestEvent, context: KitContext<Product>) {
+  const refresh = (event: RequestEvent, context: KitContext<Product>) => shared(refreshes, context, () => sendRefresh(event, context));
+
+  async function sendRefresh(event: RequestEvent, context: KitContext<Product>): Promise<Grant> {
     const held = credentials(event, context);
     const heldCookie = refreshCookie ? context.cookies[refreshCookie] : undefined;
-    return exclusive(event, context, async () => {
+    const renewal: Promise<Grant> = exclusive(event, context, async () => {
       // Another call refreshed (or signed in or out) and stored it: its credentials are used, never refreshed again. A
       // held request id means a refresh whose answer was lost, which is sent again.
       if (credentials(event, context) !== held && context.refreshRetry === undefined) {
@@ -1144,7 +1180,10 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       await ensureBinding(event, context);
       context.refreshRetry ??= randomToken();
       await layer.checkpoint(event, context);
-      let result: UpstreamResult<{ session?: { id?: unknown; userId?: unknown } }>;
+      // From the send on, until the outcome is stored and the lock released: the host spends the token, and gives the same
+      // answer again for a short time only.
+      keepAlive(renewal);
+      let result: NonNullable<Grant>;
       try {
         result = await upstream(event, context, paths.refresh, { method: 'POST', body: { requestId: context.refreshRetry }, forwardUserAgent: true });
       } catch (error) {
@@ -1159,8 +1198,11 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       csrf.adopt(context, result.data, { required: false });
       delete context.refreshRetry;
       notePlace(context, false);
+      // A call that holds the lock for its whole action stores at its end, which is not kept alive.
+      if (options.waitUntil) await layer.checkpoint(event, context);
       return result;
     });
+    return renewal;
   }
 
   async function sessionExpired(event: RequestEvent, context: KitContext<Product>, code?: string) {
@@ -1174,16 +1216,33 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     }
   }
 
-  async function renew(event: RequestEvent, context: KitContext<Product>) {
-    let grant: Awaited<ReturnType<typeof refresh>>;
+  /** `refresh`, and a refusal ends the session, once for the calls that share it. */
+  const refreshOrEnd = (event: RequestEvent, context: KitContext<Product>) => shared(endings, context, async () => {
     try {
-      grant = await refresh(event, context);
+      return { grant: await refresh(event, context) };
     } catch (error) {
       if (!refreshRefused(error)) throw error;
       const code = policyEnd(error);
-      await sessionExpired(event, context, code);
-      throw sessionExpiredError(code);
+      const ending = endExpired(event, context, code);
+      // Handed over before the request can end with the refresh: a request ends in a later turn of the event loop.
+      keepAlive(ending);
+      await ending;
+      return { end: code ? { code } : {} };
     }
+  });
+
+  async function endExpired(event: RequestEvent, context: KitContext<Product>, code: string | undefined) {
+    try {
+      await sessionExpired(event, context, code);
+    } finally {
+      // Stored at once, as the credentials of a refresh are. When that fails, the end of the call stores it, or fails for it.
+      if (options.waitUntil) await exclusive(event, context, () => layer.checkpoint(event, context)).catch(() => undefined);
+    }
+  }
+
+  async function renew(event: RequestEvent, context: KitContext<Product>) {
+    const { grant, end } = await refreshOrEnd(event, context);
+    if (end) throw sessionExpiredError(end.code);
     // Another call of this browser ended the session while this one waited (a refused refresh, a sign-out); that call
     // ran the hooks, this one only answers.
     if (grant === undefined && !strategy.inspect(event, context).refreshable) throw new AppError('Bff.SessionExpired', 401);
@@ -1481,15 +1540,10 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       } catch (error) {
         if (!sessionLapsed(error)) throw error;
         if (strategy.inspect(event, context).refreshable && !context.loginRetry && context.pending?.kind !== 'second-factor') {
-          try {
-            // Another call ended the session while this one waited: the hooks ran there.
-            if ((await refresh(event, context)) === undefined && !strategy.inspect(event, context).refreshable) return expiredState(undefined);
-          } catch (refreshError) {
-            if (!refreshRefused(refreshError)) throw refreshError;
-            const code = policyEnd(refreshError);
-            await sessionExpired(event, context, code);
-            return expiredState(code);
-          }
+          const { grant, end } = await refreshOrEnd(event, context);
+          if (end) return expiredState(end.code);
+          // Another call ended the session while this one waited: the hooks ran there.
+          if (grant === undefined && !strategy.inspect(event, context).refreshable) return expiredState(undefined);
           try {
             value = await read();
             signedIn = true;

@@ -8,7 +8,7 @@ Implementation decisions and compatibility notes for the Kit.
 | Packaging | Peer `@inlang/paraglide-js` `^2` | No Paraglide peer yet; the first consumer runs 3.2.2 | The package does not require Paraglide. The peer is added, at `^3`, when a module needs it. |
 | Packaging | Source under the `svelte` condition | `types`, `svelte` and `default` all point at `dist`; source ships for source maps | One artifact for every host, the one the Kit tests. Decided by the user. |
 | Defaults, `/config` | `bffConfigFromPlatform({ envPrefix })` reading `event.platform.env` | `bffConfigFromBindings({ envPrefix, bindings })`, `bindings` required | adapter-cloudflare 8+ (Kit 3) removed `event.platform`; bindings come from `cloudflare:workers`. Name approved by the user. |
-| Extension points | `waitUntil` taken from `event.platform` | Not built yet | Same cause: on Kit 3 Cloudflare `waitUntil` comes from `cloudflare:workers`, so it has to be injected too. |
+| Extension points | `waitUntil` taken from `event.platform` | An optional `waitUntil` of `createBff`, `createSession` and `createHoneypotHandle` | Same cause: on Kit 3 Cloudflare `waitUntil` comes from `cloudflare:workers`, so it has to be injected too. |
 | `/trace` | `traceFromRequest` | Async | `cf-ray` is hashed with Web Crypto, whose digest is async. |
 | `/testing` | In-memory `ContextStore` | `memoryContextStore` | Built with the port. |
 | Contract tests | Fixtures captured from a real Tasselli host | Written from Tasselli 0.27.0 docs and serializer types | No host available for capture yet. |

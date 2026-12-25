@@ -101,6 +101,10 @@ call, and before 2024-10-14 a request is never told that the one it waits for ha
 `no_handle_cross_request_promise_resolution` brings that wait back: leave it out, also when a warning of the runtime
 suggests it.
 
+Give `createBff` (or `createSession`) `waitUntil` from `cloudflare:workers`. Without it a refresh of the session ends with
+the page that sent it, and the person may have to sign in again: see
+[a refresh whose request ends first](session.md#a-refresh-whose-request-ends-first).
+
 ## Versions of Tasselli
 
 Each package declares the Tasselli range each concern speaks under `fabricators.tasselli`. Every range ends
@@ -161,13 +165,13 @@ it has no compare-and-swap. Declare the shared store in the configuration, so `S
 are not needed:
 
 ```ts
-import { env } from 'cloudflare:workers';
+import { env, waitUntil } from 'cloudflare:workers';
 import { createBff } from '@tasselli/sveltekit-bff';
 import { bffConfigFromBindings } from '@tasselli/sveltekit-bff/config';
 import { durableObjectContextStore } from '@tasselli/sveltekit-bff/context/durable-object';
 
 export const config = bffConfigFromBindings({ envPrefix: 'APP_', bindings: () => env, sealedContext: true, contextStore: 'shared' });
-export const bff = createBff({ config, store: durableObjectContextStore(env.CONTEXT_STORE), bindings: () => env, routes });
+export const bff = createBff({ config, store: durableObjectContextStore(env.CONTEXT_STORE), bindings: () => env, routes, waitUntil });
 ```
 
 | Option | Default | Purpose |

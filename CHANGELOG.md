@@ -93,6 +93,12 @@ code.
 - Fixed: a body over adapter-node's `BODY_SIZE_LIMIT` answers 413 `Bff.InputTooLarge`, with no log line; it was 500 `Bff.Unexpected`.
 - Stored contexts are sealed under a subkey of `STATE_KEY`, and records sealed before still open. **Migration:** after a
   rollback to an earlier version people sign in again and the product state in the context starts over.
+- `createBff` and `createSession` take `waitUntil`, for Cloudflare Workers: with `waitUntil` from `cloudflare:workers` a
+  refresh of the session goes on until its credentials are stored, also when its request ends first, for example because a
+  layout load redirects or throws while the page load refreshes. Without it the credentials are lost with the request, and a
+  person who opens the next page more than 30 seconds later (the host's `RetryWindow`) is signed out. On Workers, pass it;
+  without the option nothing changes, and on Node, leave it out. See
+  [a refresh whose request ends first](docs/content/session.md#a-refresh-whose-request-ends-first).
 
 ### @tasselli/sveltekit-presentation
 

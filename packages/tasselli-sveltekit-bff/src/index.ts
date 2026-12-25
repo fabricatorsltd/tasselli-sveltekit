@@ -40,6 +40,8 @@ export interface BffOptions<Product, State = unknown> extends Omit<TransportOpti
   stateView?: SessionOptions<Product, State>['stateView'];
   preferredLocale?: SessionOptions<Product, State>['preferredLocale'];
   onBindingChange?: SessionOptions<Product, State>['onBindingChange'];
+  /** Keeps a refresh alive until its outcome is stored, for example `waitUntil` from `cloudflare:workers`. */
+  waitUntil?: SessionOptions<Product, State>['waitUntil'];
   /** Headers between the browser and the BFF. Default `X-App-CSRF`, `X-App-Request-ID` and `X-App-Action-Expected`. */
   clientHeaders?: { csrf?: string; requestId?: string; actionExpected?: string };
   /** `strategy` defaults to `elevation()`; `proofLifetimeMs` to 60 seconds. */
@@ -69,7 +71,7 @@ export interface Bff<Product, State = unknown> {
 }
 
 export function createBff<Product = null, State = unknown>(options: BffOptions<Product, State>): Bff<Product, State> {
-  const { config, store, product, lifetimeMs, contextCookie, routes, providers, session: strategy, csrf, onUnauthorized, stateProduct, stateCheck, stateView, preferredLocale, onBindingChange, clientHeaders, stepUp, returnTarget, ceremonies: table, oidc, receipts, shapeState } = options;
+  const { config, store, product, lifetimeMs, contextCookie, routes, providers, session: strategy, csrf, onUnauthorized, stateProduct, stateCheck, stateView, preferredLocale, onBindingChange, waitUntil, clientHeaders, stepUp, returnTarget, ceremonies: table, oidc, receipts, shapeState } = options;
   if (typeof config !== 'function') throw new TypeError('createBff needs config, the config(event) function.');
   if (!store || typeof store.read !== 'function') throw new TypeError('createBff needs a context store.');
   const transport: Omit<TransportOptions, 'config' | 'routes'> = {
@@ -129,6 +131,7 @@ export function createBff<Product = null, State = unknown>(options: BffOptions<P
     stateView,
     preferredLocale,
     ...(onBindingChange ? { onBindingChange } : {}),
+    ...(waitUntil ? { waitUntil } : {}),
     clientHeaders: { csrf: clientHeaders?.csrf },
   });
   const elevation = createElevation<Product>({ session, strategy: stepUp?.strategy, returnTarget, proofLifetimeMs: stepUp?.proofLifetimeMs, replayElevation: stepUp?.replayElevation });

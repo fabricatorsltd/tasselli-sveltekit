@@ -1,6 +1,8 @@
-import { env } from 'cloudflare:workers';
+import { env, waitUntil } from 'cloudflare:workers';
+import { building } from '$app/env';
 import { createBff } from '@tasselli/sveltekit-bff';
 import { bffConfigFromBindings } from '@tasselli/sveltekit-bff/config';
+import { defineProductContext } from '@tasselli/sveltekit-bff/context';
 import { createNotifications, notificationRoutes } from '@tasselli/sveltekit-bff/notifications';
 import { createRealtime } from '@tasselli/sveltekit-bff/realtime';
 import { memoryContextStore } from '@tasselli/sveltekit-bff/testing';
@@ -10,7 +12,20 @@ import { memoryContextStore } from '@tasselli/sveltekit-bff/testing';
 // fixture only, never for production, where a shared store (a Durable Object) keeps the contexts.
 const config = bffConfigFromBindings({ envPrefix: 'FIXTURE_', bindings: () => env, sealedContext: true, contextStore: 'shared' });
 
-export const realtimeBff = createBff({ config, store: memoryContextStore(), bindings: () => env, routes: notificationRoutes() });
+// With FIXTURE_WAIT_UNTIL a refresh outlives the request that sent it (dropped-smoke.mjs runs both ways). The product keeps
+// that a session ended, for the sign-in page.
+export const realtimeBff = createBff({
+  config,
+  store: memoryContextStore(),
+  bindings: () => env,
+  routes: notificationRoutes(),
+  product: defineProductContext<{ ended: boolean }>({ initial: () => ({ ended: false }), validate: (value) => ({ ended: (value as { ended?: unknown } | null)?.ended === true }) }),
+  onUnauthorized: async (_event, context) => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    context.product.ended = true;
+  },
+  ...(!building && env.FIXTURE_WAIT_UNTIL ? { waitUntil } : {}),
+});
 
 export const realtime = createRealtime(realtimeBff, { hubs: [{ name: 'notices', path: '/hubs/notices' }], trace: { trust: 'cf-ray' }, hostCheck: 'url' });
 

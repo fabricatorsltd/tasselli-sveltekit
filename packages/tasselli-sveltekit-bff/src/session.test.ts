@@ -1801,6 +1801,193 @@ test('an interrupted refresh answer keeps its request id: the next request resen
   assert.strictEqual(second, first);
 });
 
+const renewalAnswer = () => tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies({ access: 'a2', refresh: 'r2', client: 'binding-1' }) });
+
+test('waitUntil keeps a refresh until its credentials are stored and the lock is free, and nothing else of the call', async () => {
+  const kept: Promise<unknown>[] = [];
+  const memory = memoryContextStore();
+  const order: string[] = [];
+  const store: ContextStore = {
+    ...memory,
+    write: async (...args) => {
+      await pause(5);
+      const version = await memory.write(...args);
+      order.push('stored');
+      return version;
+    },
+  };
+  let answer!: () => void;
+  const answered = new Promise<void>((resolve) => (answer = resolve));
+  const { session, layer, run, browserId } = setup(
+    {
+      'POST /auth/session/browser/refresh': [async () => (order.push('sent'), renewalAnswer())],
+      'GET /orders': [async () => (await answered, tasselliSessionResponse({ n: 1 }))],
+    },
+    { store, waitUntil: (promise) => void kept.push(promise.then((value) => (order.push('kept'), value))) },
+  );
+  await run(async (context) => signedInJar(context, Date.now() - 1));
+  order.length = 0;
+  const call = run((context, event) => session.authenticatedUpstream(event, context, '/orders'));
+  while (!kept.length) await pause(1);
+  assert.isUndefined(await kept[0]);
+  assert.deepEqual(order, ['stored', 'sent', 'stored', 'kept'], 'the request id before the send, the credentials once after it');
+  // The call that refreshed still waits for its own answer, and holds nothing.
+  const next = requestEvent({ method: 'POST', cookies: { '__Host-app-context': browserId()! } });
+  await layer.withContext(next, async (context) => assert.deepEqual([context.cookies[`${prefix}refresh`]?.value, context.refreshRetry], ['r2', undefined]));
+  answer();
+  assert.deepEqual((await call).data, { n: 1 });
+  assert.lengthOf(kept, 1);
+});
+
+test('with waitUntil, a call that holds the lock for its whole action stores the renewed credentials at once', async () => {
+  for (const kept of [[] as Promise<unknown>[], undefined]) {
+    const memory = memoryContextStore();
+    let writes = 0;
+    const store: ContextStore = { ...memory, write: (...args) => (writes++, memory.write(...args)) };
+    const { session, layer, run, browserId } = setup({ 'POST /auth/session/browser/refresh': [renewalAnswer()] }, { store, ...(kept ? { waitUntil: (promise) => void kept.push(promise) } : {}) });
+    await run(async (context) => signedInJar(context, Date.now() - 1));
+    writes = 0;
+    const event = requestEvent({ method: 'POST', cookies: { '__Host-app-context': browserId()! } });
+    await layer.withContext(event, async (context) => {
+      await session.refresh(event, context);
+      await kept?.[0];
+      assert.strictEqual(writes, kept ? 2 : 1, 'the request id, and with waitUntil the credentials');
+    });
+    assert.strictEqual(writes, 2, 'the end of the call has nothing more to store');
+  }
+});
+
+test('what waitUntil gets never rejects, whatever ends the refresh, and the call alone answers for it', async () => {
+  const memory = memoryContextStore();
+  let sent = false;
+  const failing: ContextStore = {
+    ...memory,
+    write: async (...args) => {
+      if (sent) throw new Error('store down');
+      return memory.write(...args);
+    },
+  };
+  const failures: [Handler, string, ContextStore?][] = [
+    [() => { throw new TypeError('connection reset'); }, 'Bff.BackendUnavailable'],
+    [tasselliSessionErrorResponse('Authentication.InvalidSession', { status: 401 }), 'Bff.SessionExpired'],
+    [tasselliSessionErrorResponse('Backend.Down', { status: 503 }), 'Backend.Down'],
+    [() => ((sent = true), renewalAnswer()), 'Bff.ContextUnavailable', failing],
+  ];
+  for (const [answer, code, store] of failures) {
+    const kept: Promise<unknown>[] = [];
+    const { session, run } = setup({ 'POST /auth/session/browser/refresh': [answer] }, { ...(store ? { store } : {}), waitUntil: (promise) => void kept.push(promise) });
+    await run(async (context) => signedInJar(context, Date.now() - 1));
+    const error = await rejected(run((context, event) => session.authenticatedUpstream(event, context, '/orders')));
+    assert.strictEqual(error.code, code);
+    // A refusal hands over the end of the session as well.
+    assert.deepEqual(await Promise.all(kept), code === 'Bff.SessionExpired' ? [undefined, undefined] : [undefined], code);
+  }
+});
+
+test('a waitUntil that throws changes nothing, and a call that sends no refresh hands it nothing', async () => {
+  let asked = 0;
+  const { session, run } = setup(
+    { 'POST /auth/session/browser/refresh': [renewalAnswer()], 'GET /orders': [tasselliSessionResponse({ n: 1 }), tasselliSessionResponse({ n: 2 })] },
+    {
+      waitUntil: () => {
+        asked++;
+        throw new Error('no request');
+      },
+    },
+  );
+  await run(async (context) => signedInJar(context, Date.now() - 1));
+  assert.deepEqual((await run((context, event) => session.authenticatedUpstream(event, context, '/orders'))).data, { n: 1 });
+  assert.strictEqual(asked, 1);
+  assert.deepEqual((await run((context, event) => session.authenticatedUpstream(event, context, '/orders'))).data, { n: 2 });
+  assert.strictEqual(asked, 1);
+});
+
+test('with waitUntil, calls of one context that lapse one after the other share the refresh and its outcome', async () => {
+  const lapsed = () => tasselliSessionErrorResponse('Authentication.InvalidSession', { status: 401 });
+  const outcomes: [() => Response, unknown[], number][] = [
+    [renewalAnswer, [{ n: 1 }, { n: 1 }], 0],
+    [lapsed, ['Bff.SessionExpired', 'Bff.SessionExpired'], 1],
+    [() => tasselliSessionErrorResponse('Backend.Down', { status: 503 }), ['Backend.Down', 'Backend.Down'], 0],
+  ];
+  for (const method of ['GET', 'POST']) {
+    // The second call lapses while the first one's refresh is under way, then while its credentials are being stored.
+    for (const second of ['sent', 'storing'] as const) {
+      for (const [answer, expected, ends] of outcomes) {
+        // A failure leaves nothing to store, and a refusal no credential to refresh with, as without waitUntil.
+        if (second === 'storing' && answer !== renewalAnswer) continue;
+        const phase = { sent: held(), storing: held() };
+        let answered = false;
+        const memory = memoryContextStore();
+        const store: ContextStore = {
+          ...memory,
+          write: async (...args) => {
+            if (answered) phase.storing.release();
+            await pause(20);
+            return memory.write(...args);
+          },
+        };
+        const refreshed = async () => {
+          phase.sent.release();
+          await pause(20);
+          answered = true;
+          return answer();
+        };
+        const orders: Handler[] = [lapsed(), async () => (await phase[second].released, lapsed()), ...[1, 2].map(() => tasselliSessionResponse({ n: 1 }))];
+        const { session, layer, run, calls, unauthorized, browserId } = setup({ 'POST /auth/session/browser/refresh': [refreshed, refreshed], 'GET /orders': orders }, { store, waitUntil: () => undefined });
+        await run(async (context) => signedInJar(context));
+        const event = requestEvent({ method, cookies: { '__Host-app-context': browserId()! } });
+        const call = (context: Ctx) => session.call(event, context, '/orders').then(({ data }) => data, (error: AppError) => error.code);
+        const answers = await layer.withContext(event, (context) => Promise.all([call(context), call(context)]));
+        const label = `${method} ${second} ${String(expected[0])}`;
+        assert.deepEqual(answers, expected, label);
+        assert.lengthOf(calls().filter((sent) => sent.endsWith('/refresh')), 1, label);
+        assert.lengthOf(unauthorized, ends, label);
+      }
+    }
+  }
+});
+
+test('with waitUntil, a refused refresh is kept until the end of the session is stored, with what the hooks left', async () => {
+  for (const method of ['GET', 'POST']) {
+    for (const read of ['call', 'readState'] as const) {
+      const kept: Promise<unknown>[] = [];
+      const memory = memoryContextStore();
+      const store: ContextStore = { ...memory, write: async (...args) => (await pause(5), memory.write(...args)) };
+      const { session, layer, run, browserId } = setup(
+        {
+          'POST /auth/session/browser/refresh': [tasselliSessionErrorResponse('Authentication.InvalidSession', { status: 401 })],
+          'GET /orders': [tasselliSessionErrorResponse('Authentication.InvalidSession', { status: 401 })],
+          'GET /auth/identity/state': [tasselliErrorResponse('Authentication.InvalidSession', { status: 401 })],
+        },
+        {
+          store,
+          waitUntil: (promise) => void kept.push(promise),
+          onUnauthorized: async (_event, context) => {
+            await pause(5);
+            context.product.theme = 'ended';
+          },
+        },
+      );
+      await run(async (context) => {
+        signedInJar(context);
+        context.elevatedUntil = Date.now() + 60_000;
+      });
+      const event = requestEvent({ method, cookies: { '__Host-app-context': browserId()! } });
+      // The request ends with what it was kept for: nothing after it counts.
+      void layer.withContext(event, async (context) => {
+        await (read === 'call' ? session.call(event, context, '/orders') : session.readState(event, context)).catch(() => undefined);
+        await new Promise(() => undefined);
+      });
+      while (!kept.length) await pause(1);
+      for (let done = 0; done < kept.length; done++) assert.isUndefined(await kept[done]);
+      const next = requestEvent({ cookies: { '__Host-app-context': browserId()! } });
+      await layer.withContext(next, async (context) => {
+        assert.deepEqual([context.product.theme, context.elevatedUntil, context.cookies[`${prefix}refresh`]], ['ended', undefined, undefined], `${method} ${read}`);
+      });
+    }
+  }
+});
+
 test('two processes refreshing one browser send one request id; the later store write loses with 409', async () => {
   const store = memoryContextStore();
   let release!: () => void;

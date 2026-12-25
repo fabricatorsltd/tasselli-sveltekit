@@ -44,6 +44,7 @@ its own routes. The configuration needs the store settings (`sealedContext: true
 | `preferredLocale(product, identity)` | none | The saved language from the checked product state (and the snapshot): a locale, `null` when unset, `undefined` when not reported. A locale outside the configured ones counts as `null` |
 | `clientHeaders.csrf` | `X-App-CSRF` | The header `admitWrite` reads the context's CSRF token from; the same name as the presentation client's `headers.csrf` |
 | `onBindingChange(event, context, { path, bound })` | none | Called when a backend answer replaced or removed the binding, once the strategy accepted its cookies and the Kit dropped the CSRF token and a held proof. A rejected answer (502) calls nothing; a refresh keeps the binding. Synchronous, before the body is read. A throw is logged (code or error name, trace id) and the call goes on, since the backend change already happened |
+| `waitUntil(promise)` | none | On Workers, `waitUntil` from `cloudflare:workers`: keeps a refresh alive until its credentials are stored, also when its request ends first ([below](#a-refresh-whose-request-ends-first)). On Node, leave it out |
 
 ## The context store
 
@@ -170,10 +171,10 @@ To keep the lock free, give every call of your own inside `withContext` a time l
 your own app from there: it would wait for the lock its caller holds.
 
 On Workers a request ends once its answer is out, whatever its other loads are still doing, unless `waitUntil` keeps it
-alive: a layout load that redirects to the sign-in, or throws a 503, ends the load of the page beside it. A call that
-ends this way leaves the lock, or its place in the queue, and the calls behind it go on at once, in their order. What it
-changed and had not stored is lost; a refresh it had sent goes out again under the same request id. On Node such a load
-runs to its end.
+alive, and it may end when its client goes away. A layout load that redirects to the sign-in, or throws a 503, ends the
+load of the page beside it. A call that ends this way leaves the lock, or its place in the queue, and the calls behind it
+go on at once, in their order. What it changed and had not stored is lost; a refresh it had sent goes out again under the
+same request id, which is [not always enough](#a-refresh-whose-request-ends-first). On Node such a load runs to its end.
 
 Within one request the context layer reads a browser's record once in 5 seconds: the parallel loads of a render start
 from the same read, and a load after a write of the request starts from the record it stored. A merge under the lock always
@@ -214,6 +215,34 @@ under the new id and its `csrfToken` names the new id. A call already past its `
 stored handed out the token of the old id, which is refused from then on. The Kit itself rotates only inside
 ceremonies and for an unreadable record, both under the lock; a product that rotates from a GET load should not hand
 out a token from another load of the same render.
+
+### A refresh whose request ends first
+
+A refresh spends the refresh token at the host. When its request ends before the new credentials are stored, the next call
+sends the old token again under the same request id. Tasselli gives the same answer again for 30 seconds by default
+(`RetryWindow`, a minute at most); after that it takes the token for a stolen one and revokes the session, so a person who
+opens the next page later has to sign in again. On Workers, give the Kit `waitUntil`:
+
+```ts
+import { env, waitUntil } from 'cloudflare:workers';
+
+export const bff = createBff({ config, store, bindings: () => env, routes, waitUntil });
+```
+
+- Only a refresh keeps the request alive, from its send until its credentials are stored or it fails. After a refusal that
+  ends the session it goes on until `sessionExpired` and `onUnauthorized` have run and what they left is stored. As on
+  Node, only the calls that met the refusal answer `sessionError`: what a later page shows, keep in the product state. The
+  rest of the page or of the call may end there. A call that holds the lock for its whole run, such as a POST, stores the
+  outcome at once, with one more write.
+- The lock stays with the refresh meanwhile. The next page of that browser in the same isolate waits for it and uses its
+  credentials, as on Node; with a backend that does not answer, it waits until the refresh ends, at most the transport's
+  `timeoutMs` for each call the refresh sends. In another isolate it sends the refresh again under the same request id, and
+  of the two the one that stores last answers 409 `Bff.ContextConflict`, as with two processes.
+- Workers cancel what is still running 30 seconds after the answer, or after the client went away. A refresh takes one
+  call as a rule, 30 seconds at most by default, so keep `timeoutMs` at the default or below. One that is cut leaves the
+  lock, and the next call sends it again under the same request id, as without the option.
+- A sign-in and a sign-out are not kept alive: they move the browser to a new id, and the cookie that names it is lost with
+  the answer. The person signs in again; after a sign-out that reached the host, the next call finds the session ended.
 
 ### Namespaces
 
