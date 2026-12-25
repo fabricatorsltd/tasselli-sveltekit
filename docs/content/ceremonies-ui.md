@@ -825,7 +825,10 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.error.password_too_long` | This password is too long. Choose a shorter one. | `Bff.PasswordTooLong` |
 | `kit.error.upload_incomplete` | The file did not arrive in full. Send it again. | `Bff.BodyIncomplete`, from a [route that takes a file](transport.md#uploads) |
 | `kit.error.upload_type` | This kind of file is not accepted here. | `Bff.UnsupportedMediaType` |
-| `kit.error.uploads_busy` | Too many files are on their way right now, so this one was not sent. Try again in a moment. | `Bff.UploadsBusy` |
+| `kit.error.uploads_busy` | The file could not be sent right now. Try again in a moment. | `Bff.UploadsBusy` |
+| `kit.error.input_too_large` | This is too large to send. | `Bff.InputTooLarge` |
+| `kit.error.session_changed` | Your sign-in changed in the meantime, so nothing was sent. Reload the page and try again. | `Bff.BindingChanged` |
+| `kit.error.rate_limited` | Too many requests at once. Wait a moment and try again. | `Bff.RateLimited` |
 | `kit.error.flow_expired` | This step expired. Start again. | `Bff.FlowExpired`, `Bff.ChallengeExpired`, `Bff.LoginExpired`, `Authentication.ActionChallengeExpired` |
 | `kit.error.network` | The server could not be reached. Check the connection and try again. | `Bff.NetworkFailure` |
 | `kit.error.outcome_unknown` | The result is not known. Reload the page to see where things stand. | `Bff.OutcomeUnknown`, `Bff.ResponseInterrupted` |

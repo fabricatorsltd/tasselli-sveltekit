@@ -166,8 +166,9 @@ code.
 - `AuthFlow` takes `onBusyChange(activity)`, which tells the page that a sign-in is running and which one (RFC 0029).
 - `SecurityPanel` takes `canRemoveFactor(factor)`, which leaves out "Remove" on a row. It hides the button only: the backend
   decides (RFC 0029).
-- `errorMessage` has words for the refusals of a file: new keys `kit.error.upload_incomplete`, `kit.error.upload_type` and
-  `kit.error.uploads_busy`, in English and Italian (RFC 0028).
+- `errorMessage` has words for the refusals of a file: new keys `kit.error.upload_incomplete`, `kit.error.upload_type`,
+  `kit.error.uploads_busy`, `kit.error.input_too_large`, `kit.error.session_changed` and `kit.error.rate_limited`, in English
+  and Italian (RFC 0028). The last three also show for the same codes elsewhere, which had the general message.
 - Fixed: when `navigate` throws, `AuthFlow` shows the failure and unlocks its controls. They stayed locked until a reload.
 - `AuthFlow` and `StepUpDialog` offer "App on your phone" when the state lists the method: the QR code through the
   product's `qr` renderer, the number to enter in the app, the status, the time left and "New code"; on a touch screen or in
