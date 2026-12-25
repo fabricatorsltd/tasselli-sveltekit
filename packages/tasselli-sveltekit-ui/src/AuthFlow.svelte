@@ -550,7 +550,13 @@
       password = '';
       visible.password = false;
       leaving = true;
-      navigate(target);
+      try {
+        navigate(target);
+      } catch (error) {
+        // The page stays: the controls unlock and the failure is shown.
+        leaving = false;
+        throw error;
+      }
     });
   }
 

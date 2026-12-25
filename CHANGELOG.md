@@ -139,6 +139,7 @@ code.
 - `AuthFlow` takes `onBusyChange(activity)`, which tells the page that a sign-in is running and which one (RFC 0029).
 - `SecurityPanel` takes `canRemoveFactor(factor)`, which leaves out "Remove" on a row. It hides the button only: the backend
   decides (RFC 0029).
+- Fixed: when `navigate` throws, `AuthFlow` shows the failure and unlocks its controls. They stayed locked until a reload.
 - `AuthFlow` and `StepUpDialog` offer "App on your phone" when the state lists the method: the QR code through the
   product's `qr` renderer, the number to enter in the app, the status, the time left and "New code"; on a touch screen or in
   a narrow window, a link that opens the app, with "Show the QR code" under it. See

@@ -1212,6 +1212,20 @@ describe('AuthFlow: saying it is busy', () => {
     expect(seen(onBusyChange)).toEqual(['provider', undefined]);
   });
 
+  it('is idle again, with the controls unlocked, when the page cannot leave', async () => {
+    const onBusyChange = vi.fn();
+    const navigate = vi.fn(() => {
+      throw new Error('blocked');
+    });
+    const client = fakeClient({ '/oidc/acme/begin': { state: null, value: { navigate: '/auth/oidc/acme' } } });
+    const user = mount(client, { providers: ['acme'], navigate, onBusyChange });
+    await user.click(screen.getByRole('button', { name: 'Continue with acme' }));
+    await waitFor(() => expect(seen(onBusyChange)).toEqual(['provider', undefined]));
+    expect(screen.getByRole('alert').textContent).not.toBe('');
+    await user.click(screen.getByRole('button', { name: 'Continue with acme' }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledTimes(2));
+  });
+
   it('keeps a running request when the page comes back from the cache', async () => {
     const onBusyChange = vi.fn();
     const waiting = held();
