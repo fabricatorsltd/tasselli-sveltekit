@@ -1,5 +1,5 @@
 import { assert, test } from 'vitest';
-import { ceremonyTable, createCeremonies, emailConfirmation, emailConfirmationCode, emailConfirmationCodeOperations, emailConfirmationForm, emailConfirmationOperation, field, linkPageHeaders, normalizeEmailCode, passkeyIdentifierLogin, providerReauthentication, providerReauthenticationOperation, tasselliCeremonies, oidcBegin, oidcResume, type CeremonyEntry, type CeremonyTable } from './ceremonies.ts';
+import { ceremonyTable, createCeremonies, emailConfirmation, emailConfirmationCode, emailConfirmationCodeOperations, emailConfirmationForm, emailConfirmationOperation, field, linkPageHeaders, normalizeEmailCode, passkeyIdentifierLogin, providerReauthentication, providerReauthenticationOperation, tasselliCeremonies, oidcBegin, oidcNative, oidcResume, type CeremonyEntry, type CeremonyTable } from './ceremonies.ts';
 import { defineBffConfig } from './config.ts';
 import { AppError } from './internal/app-error.ts';
 import { sealFlow, unsealFlow } from './internal/crypto.ts';
@@ -4788,4 +4788,237 @@ test('the forms without JavaScript run the same operations: load hands the token
   assert.deepEqual(await send(async (event) => Response.json(await forms.actions.code(event)), sent).then((response) => response.json()), { step: 'code', value: { confirmed: true, address: 'person@example.test' } }, 'a multipart form too');
   assert.strictEqual((await forms.load(requestEvent({ cookies: { '__Host-app-context': browser()! } }))).confirmation, null);
   assert.deepEqual(await post(forms.actions.request, { csrf: page.csrf, requestId: 'bad' }), { step: 'request', error: { code: 'Bff.InvalidRequestId', status: 400 } });
+});
+
+// A sign-in with a provider's native SDK: the challenge stays in the BFF, and the end is the one of a redirect.
+const nativeChallenge = `challenge-${'c'.repeat(33)}`;
+const nativeNonce = 'n'.repeat(43);
+const idToken = `header.${'p'.repeat(200)}.signature`;
+const nativeBegun = () => Response.json({ challengeId: nativeChallenge, nonce: nativeNonce, expiresAt: in5(), clientId: 'ios', secret: 'not for the page' });
+const nativeDone = (value?: string) => new Response(null, { status: 204, headers: { 'set-cookie': outcome(value) } });
+const nativeTable = (options: Partial<Parameters<typeof oidcNative>[0]> = {}) =>
+  ceremonyTable({ entries: { '/oidc/google/begin': oidcBegin({ provider: 'google', path: '/auth/oidc/google/begin' }), ...oidcNative({ provider: 'acme', path: '/product/oidc/acme/native', ...options }) } });
+
+function native(routes: Record<string, Handler[]> = {}, options: Parameters<typeof setup>[1] = {}) {
+  const harness = setup(
+    {
+      'GET /auth/session/browser/context': [contextAnswer()],
+      'POST /product/oidc/acme/native/begin': [nativeBegun(), nativeBegun()],
+      'POST /product/oidc/acme/native/complete': [nativeDone()],
+      ...routes,
+    },
+    { table: nativeTable(), ...options },
+  );
+  const sent = (path: string) => harness.requests.filter((request) => new URL(request.url).pathname === path);
+  return {
+    ...harness,
+    begin: () => harness.op('/oidc/acme/native/begin'),
+    complete: (requestId = newId(), body: unknown = { nonce: nativeNonce, idToken }) => harness.op('/oidc/acme/native/complete', body, { requestId }),
+    completions: () => sent('/product/oidc/acme/native/complete'),
+    finishes: () => sent('/auth/identity/login/browser/oidc/complete'),
+    cancel: async (flow: string) =>
+      harness.send(harness.ceremonies.cancel, { method: 'POST', headers: { origin: 'https://app.example', 'x-app-csrf': harness.csrf()!, 'content-type': 'application/json' }, body: JSON.stringify({ flow }) }),
+  };
+}
+
+test('a native sign-in keeps its challenge from the page and signs in as after a redirect', async () => {
+  const logged: string[] = [];
+  const originals = [console.error, console.warn, console.log] as const;
+  console.error = console.warn = console.log = (...parts: unknown[]) => void logged.push(parts.join(' '));
+  try {
+    const seen: UpstreamObservation[] = [];
+    const { begin, complete, op, state, withContext, completions, finishes, requests } = native(
+      { 'POST /auth/identity/login/browser/oidc/complete': [() => spent(signedInAnswer())], 'GET /auth/identity/state': [stateAnswer()] },
+      { observe: (observation) => void seen.push(observation) },
+    );
+    const begun = await begin();
+    assert.strictEqual(begun.status, 200);
+    assert.deepEqual([begun.body.state, Object.keys(begun.body.value).sort(), begun.body.value.nonce], [null, ['expiresAt', 'nonce'], nativeNonce]);
+    assert.deepEqual(await json(requests.at(-1)!), {});
+    const stored = await withContext((context) => ({ kind: context.enrollment?.kind, left: context.enrollment!.expiresAt - Date.now(), text: JSON.stringify(context) }));
+    assert.strictEqual(stored.kind, 'oidc-native-acme');
+    assert.isAtMost(stored.left, 300_000);
+    assert.notInclude(stored.text, nativeNonce, 'the nonce is with the page alone');
+
+    const completed = await complete();
+    assert.deepEqual([completed.status, completed.body.state.status, 'value' in completed.body], [200, 'anonymous', false]);
+    assert.deepEqual(await json(completions()[0]!), { nonce: nativeNonce, idToken, challengeId: nativeChallenge });
+    const waiting = await withContext((context) => ({ pending: context.pending!, enrollment: context.enrollment, text: JSON.stringify(context) }));
+    assert.isUndefined(waiting.enrollment);
+    const { expiresAt, cancelNonce, ...flow } = waiting.pending;
+    assert.deepEqual(flow, { kind: 'oidc', provider: 'acme', purpose: 'login', phase: 'returned', cookies: [`${prefix}continuation`] });
+    assert.isString(cancelNonce);
+    assert.isAtMost(expiresAt - Date.now(), 300_000);
+    for (const text of [waiting.text, begun.response.headers.get('set-cookie') ?? '', JSON.stringify(begun.body), JSON.stringify(completed.body)]) {
+      for (const secret of [nativeChallenge, idToken]) assert.notInclude(text, secret);
+    }
+    assert.match((await state()).flow, /^[A-Za-z0-9_-]{43}$/);
+
+    const signed = await op('/login/oidc/complete');
+    assert.deepEqual([signed.status, signed.body.value.status, signed.body.state.status], [200, 'signedIn', 'authenticated']);
+    assert.strictEqual(sentOutcome(finishes()[0]), 'sealed');
+    assert.deepEqual(await withContext((context) => [context.pending, Object.keys(context.cookies).sort()]), [undefined, ['access', 'client', 'refresh'].map((name) => prefix + name)]);
+    assert.deepEqual(seen.filter((observation) => observation.operation === 'sign_in').length, 2, 'the completion and the finish, as the callback and the finish of a redirect');
+    for (const secret of [nativeChallenge, idToken, nativeNonce]) assert.notInclude(logged.join('\n'), secret);
+  } finally {
+    [console.error, console.warn, console.log] = originals;
+  }
+});
+
+test('the completion of a native sign-in sent again never spends a challenge twice, and a failure tells no secret', async () => {
+  const told: string[] = [];
+  const originals = [console.error, console.warn, console.log] as const;
+  console.error = console.warn = console.log = (...parts: unknown[]) => void told.push(parts.map((part) => (part instanceof Error ? `${part.stack} ${String(part.cause)}` : String(part))).join(' '));
+  try {
+    await replays(told);
+  } finally {
+    [console.error, console.warn, console.log] = originals;
+  }
+  for (const secret of [nativeChallenge, idToken, nativeNonce]) assert.notInclude(told.join('\n'), secret);
+});
+
+async function replays(told: string[]) {
+  const success = native({ 'GET /auth/identity/state': [stateAnswer()] });
+  await success.begin();
+  const id = newId();
+  const first = await success.complete(id);
+  const again = await success.complete(id);
+  assert.deepEqual([again.status, again.body.value, again.body.state.status], [first.status, first.body.value, first.body.state.status]);
+  const fresh = await success.complete();
+  assert.deepEqual([fresh.status, fresh.body.code], [409, 'Bff.ChallengeExpired']);
+  assert.strictEqual(success.completions().length, 1);
+
+  // A host that repeats what it got in its refusal.
+  const echo = { nonce: nativeNonce, idToken, challengeId: nativeChallenge };
+  const refused = native({ 'POST /product/oidc/acme/native/complete': [Response.json({ isSuccess: false, value: echo, error: { code: 'Authentication.ExternalRejected', description: JSON.stringify(echo) } }, { status: 400 })] });
+  await refused.begin();
+  const answer = await refused.complete(id);
+  told.push(JSON.stringify(answer.body));
+  assert.deepEqual([answer.status, answer.body.code], [400, 'Authentication.ExternalRejected']);
+  assert.isUndefined(await refused.withContext((context) => context.pending));
+  for (const requestId of [id, newId()]) {
+    const repeated = await refused.complete(requestId);
+    assert.deepEqual([repeated.status, repeated.body.code], [409, 'Bff.ChallengeExpired']);
+  }
+  assert.strictEqual(refused.completions().length, 1);
+
+  const lost = native({ 'POST /product/oidc/acme/native/complete': [() => { throw new Error(`no answer for ${idToken}`); }] });
+  await lost.begin();
+  const failed = await lost.complete(id);
+  assert.strictEqual(failed.status, 503);
+  const unknown = await lost.complete(id);
+  told.push(JSON.stringify([failed.body, unknown.body]));
+  assert.deepEqual([unknown.status, unknown.body.code], [409, 'Bff.OutcomeUnknown']);
+  assert.strictEqual((await lost.complete()).body.code, 'Bff.ChallengeExpired');
+  assert.strictEqual(lost.completions().length, 1);
+}
+
+test('the begin of a native sign-in is answered once, and a new one replaces the challenge', async () => {
+  const { op, begin, complete, completions } = native({ 'POST /product/oidc/acme/native/begin': [nativeBegun(), Response.json({ challengeId: 'd'.repeat(43), nonce: nativeNonce, expiresAt: in5() })] });
+  const id = newId();
+  assert.strictEqual((await op('/oidc/acme/native/begin', {}, { requestId: id })).status, 200);
+  assert.strictEqual((await op('/oidc/acme/native/begin', {}, { requestId: id })).body.code, 'Bff.OneTimeResponseAlreadyDelivered');
+  await begin();
+  await complete();
+  assert.strictEqual((await json(completions()[0]!)).challengeId, 'd'.repeat(43));
+});
+
+test('a native challenge belongs to its browser, its provider and the binding that began it', async () => {
+  const store = memoryContextStore();
+  const one = native({}, { store });
+  const other = native({}, { store });
+  await one.begin();
+  const elsewhere = await other.complete();
+  assert.deepEqual([elsewhere.status, elsewhere.body.code], [409, 'Bff.ChallengeExpired']);
+  assert.lengthOf(other.completions(), 0);
+
+  // The host knows the binding by the client cookie: under another one it refuses, and the challenge is spent.
+  const moved = native({ 'POST /product/oidc/acme/native/complete': [(request) => (/client=binding-1/.test(request.headers.get('cookie') ?? '') ? nativeDone() : tasselliErrorResponse('Authentication.ExternalRejected', { status: 400 }))] });
+  await moved.begin();
+  await moved.withContext((context) => void (context.cookies[`${prefix}client`] = { value: 'binding-9', path: '/' }));
+  assert.strictEqual((await moved.complete()).body.code, 'Authentication.ExternalRejected');
+  assert.strictEqual((await moved.complete()).body.code, 'Bff.ChallengeExpired');
+
+  const late = native();
+  await late.begin();
+  await late.withContext((context) => void (context.enrollment!.expiresAt = Date.now()));
+  assert.strictEqual((await late.complete()).body.code, 'Bff.ChallengeExpired');
+  assert.lengthOf(late.completions(), 0);
+
+  const table = ceremonyTable({ entries: { ...oidcNative({ provider: 'acme', path: '/product/oidc/acme/native' }), ...oidcNative({ provider: 'other', path: '/product/oidc/other/native' }) } });
+  const two = native({}, { table });
+  await two.begin();
+  assert.strictEqual((await two.op('/oidc/other/native/complete', { nonce: nativeNonce, idToken })).body.code, 'Bff.ChallengeExpired');
+});
+
+test('a native sign-in that waits for its completion is cancelled with the cookie that would complete it', async () => {
+  const { begin, complete, state, cancel, op, withContext, finishes } = native({ 'POST /auth/identity/login/browser/oidc/complete': [tasselliErrorResponse('Authentication.InvalidProof', { status: 401 })] });
+  await begin();
+  await complete();
+  assert.strictEqual((await cancel((await state()).flow)).status, 200);
+  assert.deepEqual(await withContext((context) => [context.pending, Object.keys(context.cookies)]), [undefined, [`${prefix}client`]]);
+  assert.strictEqual((await op('/login/oidc/complete')).status, 401);
+  assert.deepEqual(finishes().map(sentOutcome), [undefined]);
+});
+
+test('a native sign-in and a redirect never share a flow: the one begun last ends the other', async () => {
+  const redirecting = { 'POST /auth/oidc/google/begin': [Response.json({ authorizationUrl: authorizeUrl })], 'GET /auth/oidc/callback/google': [backAtHost('older')] };
+  const callback = (harness: ReturnType<typeof native>) => harness.send(harness.ceremonies.oidcCallback('google'), { url: 'https://app.example/auth/oidc/callback/google?code=c&state=y' });
+  const after = native({ ...redirecting, 'POST /auth/identity/login/browser/oidc/complete': [() => { throw new Error('no answer'); }, () => spent(signedInAnswer())], 'GET /auth/identity/state': [stateAnswer()] });
+  await after.op('/oidc/google/begin');
+  await callback(after);
+  assert.strictEqual((await after.op('/login/oidc/complete')).status, 503, 'the older sign-in holds a step');
+  await after.begin();
+  assert.deepEqual(await after.withContext((context) => [context.pending, context.loginStep, context.oidcOutcome, `${prefix}continuation` in context.cookies]), [undefined, undefined, undefined, false]);
+  await after.complete();
+  assert.strictEqual((await after.op('/login/oidc/complete')).body.state.status, 'authenticated');
+  const [first, second] = after.finishes();
+  assert.deepEqual([sentOutcome(first), sentOutcome(second)], ['older', 'sealed']);
+  assert.notStrictEqual((await json(first!)).requestId, (await json(second!)).requestId, 'a step of its own');
+
+  // Begun in another tab while the sheet of the provider was open, back from its provider and with a step of its own.
+  const between = native({ ...redirecting, 'GET /auth/oidc/callback/google': [backAtHost('older')], 'POST /auth/oidc/google/begin': [Response.json({ authorizationUrl: authorizeUrl })], 'POST /auth/identity/login/browser/oidc/complete': [() => { throw new Error('no answer'); }, () => spent(signedInAnswer())], 'GET /auth/identity/state': [stateAnswer()] });
+  await between.begin();
+  await between.op('/oidc/google/begin');
+  await callback(between);
+  await between.op('/login/oidc/complete');
+  await between.complete();
+  assert.notInclude(between.completions()[0]!.headers.get('cookie') ?? '', 'older');
+  await callback(between);
+  assert.strictEqual(between.calls().filter((call) => call === 'GET /auth/oidc/callback/google').length, 1, 'the older callback finds no flow');
+  assert.strictEqual((await between.op('/login/oidc/complete')).body.state.status, 'authenticated');
+  assert.deepEqual(between.finishes().map(sentOutcome), ['older', 'sealed']);
+  assert.notStrictEqual((await json(between.finishes()[0]!)).requestId, (await json(between.finishes()[1]!)).requestId);
+});
+
+test('the fields and the answer of a native sign-in are bounded, and take what the product adds', async () => {
+  const table = nativeTable({ answer: ['clientId'], fields: { code: field.text(512, { optional: true }) } });
+  const { begin, complete, completions } = native({ 'POST /product/oidc/acme/native/complete': [nativeDone(), nativeDone()] }, { table });
+  const begun = await begin();
+  assert.deepEqual([begun.body.value.clientId, begun.body.value.secret, begun.body.value.challengeId], ['ios', undefined, undefined]);
+  for (const body of [
+    {},
+    { nonce: nativeNonce },
+    { idToken },
+    { nonce: 'n'.repeat(42), idToken },
+    { nonce: `${'n'.repeat(42)}.`, idToken },
+    { nonce: nativeNonce, idToken: 'x'.repeat(16_385) },
+    { nonce: nativeNonce, idToken, challengeId: nativeChallenge },
+    { nonce: nativeNonce, idToken, other: 'x' },
+  ]) {
+    const refused = await complete(newId(), body);
+    assert.deepEqual([refused.status, refused.body.code], [400, 'Bff.InvalidInput']);
+  }
+  assert.lengthOf(completions(), 0, 'and the challenge stays');
+  const longest = 'x'.repeat(16_384);
+  assert.strictEqual((await complete(newId(), { nonce: nativeNonce, idToken: longest, code: 'c1' })).status, 200);
+  assert.deepEqual(await json(completions()[0]!), { nonce: nativeNonce, idToken: longest, code: 'c1', challengeId: nativeChallenge });
+
+  for (const wrong of [{ answer: ['challengeId'] }, { answer: 'value' }, { fields: { nonce: field.text(9) } }, { fields: { idToken: field.text(9) } }, { fields: { challengeId: field.text(9) } }, { provider: 'Acme' }, { path: 'product' }]) {
+    assert.throws(() => nativeTable(wrong as never), TypeError);
+  }
+  const [beginEntry] = Object.values(oidcNative({ provider: 'acme', path: '/x' }));
+  for (const change of [{ answer: 'value' }, { oneTime: undefined }, { access: 'session' }, { nativeProvider: 'A' }]) {
+    assert.throws(() => ceremonyTable({ entries: { '/a': { ...beginEntry!, ...change } as CeremonyEntry } }), TypeError, /nativeProvider/);
+  }
 });

@@ -875,6 +875,63 @@ instead of `oidc.returnPath`, for example the security settings for a link start
 `stepUp: 'proof'` when the product route needs a verification); `returnTarget` must accept it. A callback without its
 flow lands on `oidc.returnPath`.
 
+### Sign in with a provider's native SDK
+
+An app shell, a native app that shows the web app in a web view, can sign in with the provider's own sheet instead of a
+redirect. The web view holds the cookie of the BFF, and the end is the same browser session. A native client with tokens of
+its own does not use the BFF.
+
+```ts
+import { ceremonyTable, field, oidcNative } from '@tasselli/sveltekit-bff/ceremonies';
+
+const ceremonies = ceremonyTable({
+  entries: {
+    // The backend maps /auth/oidc/acme/native/begin and /auth/oidc/acme/native/complete.
+    ...oidcNative({ provider: 'acme', path: '/auth/oidc/acme/native', answer: ['clientId'], fields: { code: field.text(2048, { optional: true }) } }),
+  },
+});
+```
+
+| Operation | Upstream | Browser fields | Notes |
+| --- | --- | --- | --- |
+| `/oidc/<provider>/native/begin` | POST `<path>/begin` | none | start; one-time value `{ nonce, expiresAt }` and the members in `answer` |
+| `/oidc/<provider>/native/complete` | POST `<path>/complete` | `nonce` (43 characters), `idToken` (up to 16,384), and `fields` | no value; spends the challenge before the send |
+
+1. The page calls the begin. The BFF keeps the challenge id: it never reaches the page, and `answer` cannot name it.
+2. The page asks the shell for the provider's sheet with that nonce and gets an ID token.
+3. The page calls the completion. The BFF adds the challenge id.
+4. The host has recorded the login in its continuation cookie, as a callback does. The page calls `/login/oidc/complete`,
+   which signs in or asks for the second factor. The flow waits for it for 5 minutes, and a `cancel` of its scope ends it, as
+   after a redirect. The state carries no `oidc` outcome: the page knows it from the completion's answer.
+
+The begin and the completion end any other sign-in in progress in this browser. Both answers of the host are plain JSON, no
+envelope. The Kit does not look the provider up in the configured `providers`: the host decides.
+
+| The completion sent again | Answer |
+| --- | --- |
+| The same request id, after a success | The first answer, from the receipt |
+| The same request id, after a refusal | 409 `Bff.ChallengeExpired`: the challenge is spent, begin again |
+| The same request id, after a lost answer | 409 `Bff.OutcomeUnknown` |
+| A new request id | 409 `Bff.ChallengeExpired`, nothing sent |
+
+A begin sent again under its request id answers 409 `Bff.OneTimeResponseAlreadyDelivered`: begin under a new one. A browser
+holds one challenge at a time. A passkey begun after the native sign-in replaces it, also one that
+[`passkeyAutofill`](ceremonies-ui.md) starts, so an app shell should leave that option off.
+
+Tasselli maps no native route for a sign-in. The host maps the two over the bridge and binds them to the browser's client:
+
+```csharp
+OidcLoginContext context = TasselliOidcLogin.CreateContext(http, "/");
+OidcNativeChallenge challenge = await bridge.BeginNativeAsync(
+    http, acme, clientId: "ios", context, clientBinding: context.ContextId);
+return Results.Ok(new { challengeId = challenge.Id, challenge.Nonce, challenge.ExpiresAt });
+```
+
+The completion makes the same context and calls `CompleteNativeAsync`, which throws an `InvalidOperationException` with the
+message `Authentication.ExternalRejected` when it refuses. Catch it and answer a 4xx with that code. Left alone it becomes a
+500, which the BFF reads as a lost answer: the page gets a 5xx for a refusal, and `Bff.OutcomeUnknown` when it sends the
+request again.
+
 ### Purposes and outcomes
 
 `oidcBegin({ purpose })` names what the flow is for, as the product's begin route sets it on the Tasselli 0.29
@@ -1035,8 +1092,8 @@ ceremonyTable({
    `stepUpProof: { expiresAt }` (0.4.3, any Tasselli version), so a page that asks for a step-up before its write
    knows it need not go back to the provider; `StepUpDialog` answers such a request at once.
 
-The native completion (`/reauthentication/external/<id>/native/complete`) is not a BFF operation: the BFF holds
-browser sessions only, and Tasselli serves that route to native sessions alone. The state lists linked providers in
+The native completion (`/reauthentication/external/<id>/native/complete`) is not a BFF operation, unlike a
+[sign-in with the native SDK](#sign-in-with-a-providers-native-sdk): the BFF holds browser sessions only, and Tasselli serves that route to native sessions alone. The state lists linked providers in
 `reauthentication.providers` on older hosts too (for a product's own `reauthenticate` flow), so whether to offer the
 flow is the product's choice, made with the list it gives the UI (`reauthenticationProviders` of `StepUpDialog` and
 `SecurityPanel`), not read from the state alone.

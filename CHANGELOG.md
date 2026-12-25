@@ -112,6 +112,11 @@ code.
   not listed, with 403 `Bff.CsrfRejected`: a provider in SvelteKit's `trustedOrigins` reaches its callback alone. Without the
   option nothing changes (RFC 0029). See
   [writes from another origin](docs/content/hooks.md#writes-from-another-origin).
+- `oidcNative({ provider, path })` adds the two operations of a sign-in with a provider's native SDK, for an app shell that
+  shows the web app in a web view. The BFF keeps the challenge, spends it once, and the page finishes with
+  `/login/oidc/complete` as after a redirect. `CeremonyEntry` has the new optional member `nativeProvider`, which it sets
+  (RFC 0029). See
+  [sign in with a provider's native SDK](docs/content/ceremonies.md#sign-in-with-a-providers-native-sdk).
 
 ### @tasselli/sveltekit-presentation
 

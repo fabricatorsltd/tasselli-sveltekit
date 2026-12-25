@@ -205,6 +205,12 @@ export interface CeremonyEntry {
   /** The provider an `oidc-begin` entry starts. */
   readonly provider?: string;
   /**
+   * The provider of a sign-in with its native SDK, on both entries of `oidcNative`: the begin and the completion end any
+   * other sign-in in progress, and a completion the host accepted leaves the browser where the callback of a redirect does,
+   * waiting for `/login/oidc/complete`.
+   */
+  readonly nativeProvider?: string;
+  /**
    * The backend callback of an `oidc-begin` entry's flow, instead of the table's `oidcCallbackPath`: a path with one
    * `{provider}` segment, or a fixed path that names no provider, such as Tasselli's runtime external-login callback
    * `/auth/external/callback`, where the host finds the provider from the protocol state. Every entry of a provider
@@ -952,6 +958,56 @@ export function oidcBegin(options: {
   });
 }
 
+/**
+ * The two operations of a sign-in with a provider's native SDK, for an app shell that shows the web app in a web view:
+ * `/oidc/<provider>/native/begin` answers `{ nonce, expiresAt }` and the members `answer` names, and
+ * `/oidc/<provider>/native/complete` takes `{ nonce, idToken }` and answers no value. The product's host maps
+ * `<path>/begin` and `<path>/complete` over Tasselli's `BeginNativeAsync` and `CompleteNativeAsync`. The Kit holds the
+ * challenge id, which never reaches the page, and spends it before the send: a failure needs a new begin. After the
+ * completion the page calls `/login/oidc/complete`, as after a redirect.
+ */
+export function oidcNative(options: {
+  provider: string;
+  /** The backend route; `/begin` and `/complete` are added. */
+  path: string;
+  /** More members of the begin's answer for the page, such as a client id. */
+  answer?: readonly string[];
+  /** More fields of the completion, such as a single-use code. */
+  fields?: Readonly<Record<string, FieldRule>>;
+}): Readonly<Record<string, CeremonyEntry>> {
+  const { provider, path, answer = [], fields = {} } = options;
+  if (!providerId.test(provider)) throw new TypeError('oidcNative: provider is a provider id.');
+  if (!Array.isArray(answer)) throw new TypeError('oidcNative: answer lists member names.');
+  if (Object.hasOwn(fields, 'nonce') || Object.hasOwn(fields, 'idToken')) throw new TypeError('oidcNative: nonce and idToken have their own rules.');
+  const holds = `oidc-native-${provider}`;
+  return Object.freeze({
+    [`/oidc/${provider}/native/begin`]: entry({
+      kind: 'start',
+      access: 'anonymous',
+      method: 'POST',
+      path: `${path}/begin`,
+      fields: {},
+      holds,
+      answer: ['nonce', 'expiresAt', ...answer],
+      // The receipt would keep the nonce longer than the challenge lives.
+      oneTime: true,
+      envelope: false,
+      nativeProvider: provider,
+    }),
+    [`/oidc/${provider}/native/complete`]: entry({
+      kind: 'write',
+      access: 'anonymous',
+      method: 'POST',
+      path: `${path}/complete`,
+      fields: { ...fields, nonce: field.text(43, { pattern: /^[A-Za-z0-9_-]{43}$/ }), idToken: field.text(16_384) },
+      uses: holds,
+      consume: true,
+      envelope: false,
+      nativeProvider: provider,
+    }),
+  });
+}
+
 /** The operation path of a provider's reauthentication begin, as `providerReauthentication` serves it. */
 export const providerReauthenticationOperation = (provider: string) => `/reauthentication/external/${provider}/begin`;
 
@@ -1254,6 +1310,13 @@ function checkEntry(key: string, value: CeremonyEntry) {
   if (value.answer !== undefined && value.answer !== 'value' && (!Array.isArray(value.answer) || value.answer.some((name) => !fieldName.test(name)))) fail('answer must list member names');
   if (value.kind === 'login' && value.answer !== undefined) fail('a login step answers its outcome');
   if (value.kind === 'oidc-begin' ? !value.provider || !providerId.test(value.provider) : value.provider !== undefined) fail('provider belongs to an oidc-begin entry');
+  if (value.nativeProvider !== undefined) {
+    const begin = value.kind === 'start' && value.oneTime === true && Array.isArray(value.answer) && !value.answer.includes('challengeId') && value.output === undefined;
+    const complete = value.kind === 'write' && value.uses !== undefined && value.consume === true && value.answer === undefined && value.output === undefined;
+    if (typeof value.nativeProvider !== 'string' || !providerId.test(value.nativeProvider) || value.access !== 'anonymous' || value.method !== 'POST' || (!begin && !complete)) {
+      fail('nativeProvider belongs to the entries of oidcNative, whose begin never answers the challengeId');
+    }
+  }
   if (value.kind === 'oidc-begin' && value.answer !== undefined) fail('an oidc-begin entry answers the navigation');
   if (value.callbackPath !== undefined && (value.kind !== 'oidc-begin' || !callbackTemplate(value.callbackPath))) {
     fail('callbackPath belongs to an oidc-begin entry and is an absolute path with at most one {provider} segment');
@@ -1693,6 +1756,13 @@ function dropFlowCookies(context: KitContext<unknown>) {
   for (const name of pending.cookies) if (typeof name === 'string') delete context.cookies[name];
 }
 
+// The cookies a finished provider login waits with: the continuation that will sign the person in, and the bridge
+// cookies its answer brought.
+function returnedCookies(context: KitContext<unknown>, strategy: object, brought: readonly string[]): string[] {
+  const held = (strategy as { [continuationCookieName]?: string })[continuationCookieName];
+  return Object.keys(context.cookies).filter((name) => name === held || brought.includes(name));
+}
+
 // Ends an OIDC flow in progress with its bridge cookies.
 function endFlow(context: KitContext<unknown>) {
   if (context.pending?.kind !== 'oidc') return;
@@ -2038,10 +2108,12 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     const sent = method === 'DELETE' || method === 'GET' ? undefined : body;
     // A step that may sign in sends the browser's user agent, so the session records the person's device.
     const signsIn = value.kind === 'login' || value.kind === 'oidc-resume';
+    // The completion of a native sign-in is counted as the callback of a redirect is.
+    const observed = (signsIn && value.approval !== 'poll') || (value.nativeProvider !== undefined && value.kind === 'write');
     if (value.access === 'anonymous') {
       if (method === 'GET') return session.upstream(event, context, path);
       await session.ensureBinding(event, context);
-      const request: SessionRequestOptions & ObservedOperation = { method, body: sent, onError, ...(signsIn ? { forwardUserAgent: true } : {}), ...(signsIn && value.approval !== 'poll' ? { [observedOperation]: 'sign_in' as const } : {}), ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}), ...(extra.presentRememberedFactor ? { presentRememberedFactor: true } : {}), ...(extra.onResponse ? { onResponse: extra.onResponse } : {}) };
+      const request: SessionRequestOptions & ObservedOperation = { method, body: sent, onError, ...(signsIn ? { forwardUserAgent: true } : {}), ...(observed ? { [observedOperation]: 'sign_in' as const } : {}), ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}), ...(extra.presentRememberedFactor ? { presentRememberedFactor: true } : {}), ...(extra.onResponse ? { onResponse: extra.onResponse } : {}) };
       return session.upstream(event, context, path, request);
     }
     if (value.stepUp) return elevation.stepUpWrite(event, context, path, sent, { method: method as Exclude<HttpMethod, 'GET'>, fresh: true, ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}), ...(value.keepInvalidProof === true ? { keepInvalidProof: true } : {}), ...(onError ? { onError } : {}), ...(value.confirmVerify ? { unspentOn: verifyUnspent, ...(extra.action === undefined ? {} : { action: extra.action }) } : {}), ...(extra.ifMatch === undefined ? {} : { ifMatch: extra.ifMatch }), ...(extra.presentRememberedFactor ? { presentRememberedFactor: true } : {}), ...(value.accountChange ? { accountChange: true } : {}) });
@@ -2570,6 +2642,14 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       spent = context.enrollment;
       if (spendFirst) delete context.enrollment;
     }
+    // A native sign-in ends any other one in progress, as the begin of a redirect does, so nothing of an older flow (its
+    // cookies, the request id of its last step) reaches this one.
+    if (value.nativeProvider !== undefined) {
+      dropFlowCookies(context);
+      if (context.pending?.kind === 'oidc') forgetFlowCookie(event);
+      for (const name of ['pending', 'loginRetry', 'loginStep', 'flowError', 'flowErrorReason', 'oidcOutcome'] as const) delete context[name];
+    }
+    const jar = new Set(Object.keys(context.cookies));
     const step = await stepOf(context, key, value, digest);
     // A repeat is the same body under the held id; an edited code under it is a new attempt that Tasselli checks.
     const repeat = value.requestId === 'step' && context.loginStep?.key === step && context.loginStep.digest === digest;
@@ -2676,6 +2756,15 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     if (value.proof) {
       if (!isObject(answer)) invalid();
       elevation.holdProof(context, { proof: answer.proof, expiresAt: answer.expiresAt, ...(purpose ? { purpose } : {}) }, event);
+      return undefined;
+    }
+    if (value.nativeProvider !== undefined) {
+      // As after a callback: the login waits for its completion with the cookies that will sign the person in.
+      const bridge = session.strategy.isBridgeCookie ?? ((name: string) => tasselliBridgeCookies.some((pattern) => pattern.test(name)));
+      const cookies = returnedCookies(context, session.strategy, Object.keys(context.cookies).filter((name) => !jar.has(name) && bridge(name)));
+      if (cookies.length) {
+        context.pending = { kind: 'oidc', provider: value.nativeProvider, purpose: 'login', phase: 'returned', cookies, cancelNonce: randomToken(), expiresAt: Date.now() + returnLifetimeMs };
+      }
       return undefined;
     }
     // Only after the backend's success: the cookie of a device the person forgot goes, and this one holds nothing to present.
@@ -3124,8 +3213,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           // A login waits for its completion with the cookies that will sign the person in, so whatever ends the flow (a
           // cancel, a new begin, another sign-in, its time) takes them too. A link is done already, and the result of a
           // test stays in the jar for the page that reads it.
-          const held = (strategy as typeof strategy & { [continuationCookieName]?: string })[continuationCookieName];
-          const cookies = purpose === undefined || purpose === 'login' ? Object.keys(context.cookies).filter((name) => name === held || brought.includes(name)) : [];
+          const cookies = purpose === undefined || purpose === 'login' ? returnedCookies(context, strategy, brought) : [];
           if (cookies.length) {
             pending.cookies = cookies;
             pending.phase = 'returned';
