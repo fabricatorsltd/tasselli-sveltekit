@@ -51,6 +51,12 @@ test('code and trace id are read structurally', () => {
   assert.isUndefined(traceOf({ traceId: '' }));
 });
 
+test('the refusals of a file have the Kit\'s words', () => {
+  assert.equal(ceremonyErrorMessage(ui(), { code: 'Bff.BodyIncomplete' }), t('kit.error.upload_incomplete'));
+  assert.equal(ceremonyErrorMessage(ui(), { code: 'Bff.UnsupportedMediaType' }), t('kit.error.upload_type'));
+  assert.equal(ceremonyErrorMessage(ui(), { code: 'Bff.UploadsBusy' }), t('kit.error.uploads_busy'));
+});
+
 test('the codes of an action confirmation have the Kit\'s words, and a mismatch says how many tries are left', () => {
   assert.equal(ceremonyErrorMessage(ui(), { code: 'Bff.ActionConfirmationUnavailable' }), t('kit.error.action_unavailable'));
   assert.equal(ceremonyErrorMessage(ui(), { code: 'Bff.ConfirmationLoop' }), t('kit.error.confirmation_loop'));

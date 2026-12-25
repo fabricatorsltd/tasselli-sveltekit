@@ -823,6 +823,9 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.error.password_policy` | This password does not meet the rules. Choose another one. | `Authentication.PasswordPolicy` |
 | `kit.error.password_write_refused` | The password could not be saved. Nothing was changed. | `Authentication.PasswordWriteRefused` |
 | `kit.error.password_too_long` | This password is too long. Choose a shorter one. | `Bff.PasswordTooLong` |
+| `kit.error.upload_incomplete` | The file did not arrive in full. Send it again. | `Bff.BodyIncomplete`, from a [route that takes a file](transport.md#uploads) |
+| `kit.error.upload_type` | This kind of file is not accepted here. | `Bff.UnsupportedMediaType` |
+| `kit.error.uploads_busy` | Too many files are on their way right now, so this one was not sent. Try again in a moment. | `Bff.UploadsBusy` |
 | `kit.error.flow_expired` | This step expired. Start again. | `Bff.FlowExpired`, `Bff.ChallengeExpired`, `Bff.LoginExpired`, `Authentication.ActionChallengeExpired` |
 | `kit.error.network` | The server could not be reached. Check the connection and try again. | `Bff.NetworkFailure` |
 | `kit.error.outcome_unknown` | The result is not known. Reload the page to see where things stand. | `Bff.OutcomeUnknown`, `Bff.ResponseInterrupted` |
