@@ -108,7 +108,7 @@ const saved = await client.post<Order>('/api/orders', state.csrf, { item: 1 });
   (capped at 300), `traceId`, `params`, `fields` (of a validation error, on a BFF route that
   [names them](transport.md#validation-fields)) and `outcomeUnknown`. `outcomeUnknown` is true when the write may have
   happened anyway: a network failure (`Bff.NetworkFailure`), a cut-off answer (`Bff.ResponseInterrupted`), a 5xx or
-  409 `Bff.OutcomeUnknown`.
+  409 `Bff.OutcomeUnknown`. A 503 `Bff.UploadsBusy` is no such 5xx: the file was not sent.
 
 ### The authentication state and the ceremonies
 

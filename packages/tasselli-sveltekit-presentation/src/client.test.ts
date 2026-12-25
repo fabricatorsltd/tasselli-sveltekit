@@ -86,6 +86,13 @@ test('error envelopes become typed errors with the trace id, retry time and para
   assert.strictEqual(traceCode('0'.repeat(32)), undefined);
 });
 
+test('a file refused for lack of memory was not sent, and carries its wait', async () => {
+  const busy = await requestError(Response.json({ code: 'Bff.UploadsBusy', source: 'bff' }, { status: 503, headers: { 'retry-after': '40' } }));
+  assert.deepEqual([busy.code, busy.status, busy.outcomeUnknown, busy.retryAfterSeconds], ['Bff.UploadsBusy', 503, false, 40]);
+  const lost = await requestError(Response.json({ code: 'Bff.BackendUnavailable', source: 'bff' }, { status: 503 }));
+  assert.isTrue(lost.outcomeUnknown);
+});
+
 test('a cut-off answer to a write is an unknown outcome', async () => {
   const { fetch } = recorder([new Response('{"ok":', { status: 200 })]);
   const error = await rejected(createClient({ fetch }).post('/api/orders', 't'));

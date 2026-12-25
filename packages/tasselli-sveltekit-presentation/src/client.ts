@@ -196,7 +196,8 @@ export async function requestError(response: Response): Promise<AppRequestError>
     body.source === 'backend' ? 'backend' : 'bff',
     response.status,
     {
-      outcomeUnknown: response.status >= 500 || code === 'Bff.OutcomeUnknown',
+      // A file refused for lack of memory was never sent.
+      outcomeUnknown: (response.status >= 500 && code !== 'Bff.UploadsBusy') || code === 'Bff.OutcomeUnknown',
       retryAfterSeconds,
       ...(retryAt === undefined ? {} : { retryAt }),
       traceId: traceCode(body.traceId) ?? traceCode(response.headers.get('x-trace-id')),
