@@ -163,13 +163,21 @@ test('a browser that pauses for longer loses the file, and the backend is free a
   assert.isFalse(await complete);
 });
 
-test('a HEAD request answers the headers of the file; the adapter reads the body and drops it', async () => {
-  const { app, closed, outcomes } = await setup((_request, response) => response.writeHead(200, { 'content-length': 300_000 }).end(Buffer.alloc(300_000)));
+test('a HEAD request answers the headers of the file and lets the backend go', async () => {
+  const { app, closed, outcomes } = await setup((_request, response) => {
+    response.writeHead(200, { 'content-length': 200_000_000 });
+    const push = () => {
+      while (!response.destroyed && response.write(Buffer.alloc(65_536)));
+    };
+    response.on('drain', push);
+    push();
+  });
   const { answer, body, complete } = await download(app, 'HEAD');
   assert.isTrue(await complete);
-  assert.deepEqual([answer.headers['content-length'], body().length], ['300000', 0]);
+  assert.deepEqual([answer.statusCode, answer.headers['content-length'], body().length], [200, '200000000', 0]);
+  assert.match(String(answer.headers['content-security-policy']), /; sandbox$/);
   await until(() => closed.length);
-  assert.deepEqual([closed, outcomes()], [[true], ['ok']]);
+  assert.deepEqual([closed, outcomes()], [[false], ['aborted']]);
 });
 
 test('the backend is asked not to compress, so a file cut short is noticed by its length', async () => {

@@ -302,6 +302,11 @@ export function createHandle(options: HandleOptions): Handle {
     }
     // A public page depends on its URL alone, so a shared cache needs no Cookie or Accept-Language key for it.
     if ((presentation && policy.visibility === 'private') || visitorDependent) addVary(headers, ['Cookie', 'Accept-Language']);
+    if (file && event.request.method === 'HEAD') {
+      // The adapter of Node would read the whole file from the backend to drop it.
+      void response.body?.cancel().catch(() => undefined);
+      return new Response(null, { status: response.status, statusText: response.statusText, headers });
+    }
     return response;
   }
 

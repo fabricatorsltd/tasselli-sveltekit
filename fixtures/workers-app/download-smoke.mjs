@@ -43,8 +43,10 @@ const answers = {
   '/documents/missing/content': (_request, response) => response.writeHead(404, { 'content-type': 'application/json' }).end(JSON.stringify(tasselliErrorBody('Documents.NotFound'))),
 };
 const asked = [];
+const encodings = [];
 const backend = createServer((request, response) => {
   asked.push(request.url);
+  if (request.url === '/documents/picture/content') encodings.push(request.headers['accept-encoding']);
   if (request.url.startsWith('/documents/')) {
     if (!request.headers.cookie?.includes(`access=${access}`)) return response.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify(tasselliErrorBody('Authentication.InvalidSession')));
     response.on('close', () => (closed[request.url.split('/')[2]] = response.writableFinished));
@@ -118,6 +120,7 @@ try {
   const picture = await download('/api/rt/documents/picture?inline');
   assert.deepEqual([picture.status, picture.complete, picture.body.equals(bytes)], [200, true, true]);
   assert.equal(picture.headers['content-length'], String(bytes.length), 'the browser can show how much is left');
+  assert.deepEqual(encodings, ['identity'], 'a compressed file would have no length');
   assert.equal(picture.headers['content-type'], 'image/png');
   assert.equal(picture.headers['content-disposition'], 'inline; filename="a.png"');
   assert.match(picture.headers['content-security-policy'], /; sandbox$/);
@@ -150,7 +153,7 @@ try {
     assert.deepEqual(await outcomes(), ['aborted'], name);
   }
 
-  // A HEAD request gets the headers at once, and the runtime cancels the file nobody reads.
+  // A HEAD request gets the headers at once, and the call to the backend ends.
   delete closed.stalled;
   const head = await download('/api/rt/documents/stalled', { method: 'HEAD' });
   assert.deepEqual([head.status, head.headers['content-length'], head.body.length], [200, String(bytes.length), 0]);
