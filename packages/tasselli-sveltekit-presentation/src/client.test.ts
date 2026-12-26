@@ -239,6 +239,241 @@ test('state takes a refused state (502) as unavailable with its token, so sign-o
   assert.deepEqual([(await rejected(client.state())).code], ['Bff.RequestRejected']);
 });
 
+test('a read with renew: false that finds nobody keeps the person, so a write goes on after they signed in again elsewhere', async () => {
+  const identity = (userId: string) => ({ status: 'authenticated', identity: { userId } });
+  for (const [userId, code] of [['ada', undefined], ['grace', 'Bff.StaleResponse']] as const) {
+    const { fetch } = recorder([
+      Response.json({ csrf: 'none', status: 'anonymous' }),
+      Response.json({ code: 'Bff.CsrfRejected', source: 'bff' }, { status: 403 }),
+      Response.json({ csrf: 'new', ...identity(userId) }),
+      Response.json({ state: { csrf: 'new', ...identity(userId) }, value: 'sent' }),
+    ]);
+    const client = createClient({ fetch, state: { csrf: 'old', ...identity('ada') } as never });
+    await client.state({ renew: false });
+    assert.strictEqual(client.owner(), 'ada');
+    if (code) assert.strictEqual((await rejected(client.operation('/message', { text: 'kept' }))).code, code);
+    else assert.strictEqual((await client.operation('/message', { text: 'kept' })).value, 'sent');
+  }
+});
+
+test('a read with renew: false that finds another person keeps the person and the token of the client: a write of the first is stale and never sent', async () => {
+  const state = (userId: string, csrf: string) => Response.json({ csrf, status: 'authenticated', identity: { userId } });
+  const { calls, fetch } = recorder([state('grace', 'of-grace')]);
+  const client = createClient({ fetch, state: { csrf: 'of-ada', status: 'authenticated', identity: { userId: 'ada' } } as never });
+  const read = await client.state({ renew: false });
+  assert.strictEqual(read.status === 'authenticated' ? read.identity.userId : undefined, 'grace', 'the caller learns it');
+  assert.strictEqual(client.owner(), 'ada');
+  assert.strictEqual((await rejected(client.operation('/message', { text: 'of ada' }))).code, 'Bff.StaleResponse');
+  assert.strictEqual(calls.length, 1, 'only the read');
+});
+
+const personState = (userId: string | null, csrf: string) => (userId === null ? { csrf, status: 'anonymous' } : { csrf, status: 'authenticated', identity: { userId } }) as never as AuthState;
+const refusedToken = () => Response.json({ code: 'Bff.CsrfRejected', source: 'bff' }, { status: 403 });
+const posts = (calls: { init: RequestInit }[]) => calls.filter((call) => call.init.method === 'POST').map((call) => new Headers(call.init.headers).get('x-app-csrf'));
+
+test('a read with renew: false never gives a client without a token the one of another person', async () => {
+  const lapsed = { csrf: 'of-grace', status: 'unavailable', error: { code: 'Bff.SessionNotRenewed', status: 401 } };
+  for (const answer of [Response.json(lapsed), Response.json({ ...lapsed, error: { code: 'Bff.InvalidBackendResponse', status: 502 } }, { status: 502 }), Response.json(personState('grace', 'of-grace'))]) {
+    const { calls, fetch } = recorder([refusedToken(), new Error('offline'), answer, Response.json(personState('grace', 'of-grace'))]);
+    const client = createClient({ fetch, state: personState('ada', 'of-ada') });
+    assert.strictEqual((await rejected(client.operation('/message', { text: 'of ada' }))).code, 'Bff.NetworkFailure');
+    await client.state({ renew: false });
+    assert.strictEqual((await rejected(client.operation('/message', { text: 'of ada' }))).code, 'Bff.StaleResponse');
+    assert.deepEqual(posts(calls), ['of-ada']);
+  }
+});
+
+test('an ordinary state that cannot say who is signed in never gives its token to the page of a person', async () => {
+  const unavailable = { csrf: 'of-grace', status: 'unavailable', error: { code: 'Bff.BackendUnavailable', status: 503 } };
+  const { calls, fetch } = recorder([refusedToken(), Response.json(unavailable), Response.json(personState('ada', 'new')), Response.json({ state: null, value: 'sent' })]);
+  const client = createClient({ fetch, state: personState('ada', 'of-ada') });
+  assert.strictEqual((await rejected(client.operation('/message', { text: 'of ada' }))).code, 'Bff.StaleResponse');
+  assert.deepEqual(posts(calls), ['of-ada']);
+  // Nobody else was seen: the next write asks again and goes out for the same person.
+  assert.strictEqual((await client.operation('/message', { text: 'of ada' })).value, 'sent');
+  assert.deepEqual(posts(calls), ['of-ada', 'new']);
+});
+
+// A page of Ada whose client found Grace: by the read after a refused token, by one of its own, or by one of the notice.
+async function blockedPage(how: 'write' | 'state' | 'notice', later: Response[]) {
+  const grace = () => Response.json(personState('grace', 'of-grace'));
+  const { calls, fetch } = recorder([...(how === 'write' ? [refusedToken()] : []), grace(), ...later]);
+  const client = createClient({ fetch, state: personState('ada', 'of-ada') });
+  if (how === 'write') assert.strictEqual((await rejected(client.operation('/message', { text: 'of ada' }))).code, 'Bff.StaleResponse');
+  else await client.state(how === 'notice' ? { renew: false } : undefined);
+  return { calls, client, sent: calls.length };
+}
+
+async function isBlocked(client: ReturnType<typeof createClient>, calls: unknown[]) {
+  const before = calls.length;
+  const writes = [() => client.operation('/message', { text: 'of ada' }), () => client.operation('/other', {}, { method: 'PUT' }), () => client.prepareRealtime(), () => client.post('/api/orders', 'of-grace', {})];
+  for (const write of writes) {
+    const failure = await rejected(write());
+    assert.deepEqual([failure.code, operationOutcome(failure)], ['Bff.StaleResponse', 'stale']);
+  }
+  assert.isFalse(client.keepalive('/leave'));
+  assert.strictEqual(calls.length, before, 'nothing is sent, not even a read');
+}
+
+test('once another person signed in, every write of the page is refused with nothing sent, whatever the client reads', async () => {
+  for (const how of ['write', 'state', 'notice'] as const) {
+    const grace = () => Response.json(personState('grace', 'of-grace'));
+    const { calls, client } = await blockedPage(how, [grace(), grace(), Response.json(personState(null, 'none')), Response.json(['read'])]);
+    await isBlocked(client, calls);
+    await isBlocked(client, calls);
+    await client.state();
+    await client.state({ renew: false });
+    await isBlocked(client, calls);
+    await client.state();
+    await isBlocked(client, calls);
+    assert.deepEqual(await client.get('/api/orders'), ['read'], 'reads go on');
+  }
+});
+
+test('the page writes again with the state it loaded again, or with a new client', async () => {
+  const done = () => Response.json({ state: null, value: 'sent' });
+  const { calls, client } = await blockedPage('write', [done(), done()]);
+  client.setState({ csrf: 'of-grace', status: 'unavailable', error: { code: 'Bff.BackendUnavailable', status: 503 } });
+  client.setState(null);
+  await isBlocked(client, calls);
+  const known = recorder([done()]);
+  const unblocked = createClient({ fetch: known.fetch, state: personState('ada', 'of-ada') });
+  unblocked.setState({ csrf: 'of-somebody', status: 'unavailable', error: { code: 'Bff.BackendUnavailable', status: 503 } });
+  await unblocked.operation('/message');
+  assert.deepEqual(posts(known.calls), ['of-ada'], 'a state without a person gives no token to the page of one');
+  client.setState(personState('grace', 'reloaded'));
+  assert.strictEqual(client.owner(), 'grace');
+  assert.strictEqual((await client.operation('/message', { text: 'of grace' })).value, 'sent');
+  const { fetch } = recorder([done()]);
+  assert.strictEqual((await createClient({ fetch, state: personState('grace', 'of-grace') }).operation('/message')).value, 'sent');
+  assert.deepEqual(posts(calls), ['of-ada', 'reloaded']);
+});
+
+test('the page writes again when its person is signed in again, whoever finds it', async () => {
+  for (const options of [undefined, { renew: false }] as const) {
+    const { calls, client } = await blockedPage('write', [Response.json(personState('ada', 'again')), Response.json({ state: null, value: 'sent' })]);
+    await client.state(options);
+    assert.strictEqual(client.owner(), 'ada');
+    assert.strictEqual((await client.operation('/message', { text: 'of ada' })).value, 'sent');
+    assert.deepEqual(posts(calls), ['of-ada', 'again']);
+  }
+});
+
+test('a page that nobody else signed in under is never blocked', async () => {
+  const sent = () => Response.json({ state: null, value: 'sent' });
+  const answered = (userId: string | null, csrf: string) => Response.json({ state: personState(userId, csrf) });
+  const steps: Record<string, [AuthState | undefined, Response[], (client: ReturnType<typeof createClient>) => Promise<unknown>]> = {
+    'a sign-in on an anonymous page': [personState(null, 'none'), [answered('ada', 'a')], (client) => client.operation('/login')],
+    'a sign-in elsewhere, seen by an anonymous page': [personState(null, 'none'), [Response.json(personState('ada', 'a'))], (client) => client.state()],
+    'a client that knew nobody': [undefined, [Response.json(personState('ada', 'a'))], (client) => client.state()],
+    'a sign-in of this page as another person': [personState('ada', 'a'), [answered('grace', 'g')], (client) => client.operation('/login')],
+    'a sign-out of this page, then another person': [personState('ada', 'a'), [answered(null, 'none'), Response.json(personState('grace', 'g'))], async (client) => (await client.operation('/logout'), client.state())],
+    'a new session of the same person': [personState('ada', 'a'), [refusedToken(), Response.json(personState('ada', 'b')), sent()], (client) => client.operation('/message')],
+    'a step-up, a renewal and a change of tenant': [personState('ada', 'a'), [answered('ada', 'b'), Response.json(personState('ada', 'b')), Response.json(personState('ada', 'c'))], async (client) => (await client.operation('/step-up'), await client.state(), client.state({ tenantId: 't' }))],
+  };
+  for (const [name, [state, responses, run]] of Object.entries(steps)) {
+    const { calls, fetch } = recorder([...responses, sent()]);
+    const client = createClient({ fetch, ...(state ? { state } : {}) });
+    await run(client);
+    assert.strictEqual((await client.operation('/after')).value, 'sent', name);
+    assert.isTrue(calls.at(-1)!.url.endsWith('/after'), name);
+  }
+});
+
+test('a sign-in of this page as another person does not block it when a read sees that person first', async () => {
+  for (const options of [undefined, { renew: false }] as const) {
+    let answer!: (response: Response) => void;
+    const login = new Promise<Response>((resolve) => (answer = resolve));
+    const fetch = (async (url: string) => (url.endsWith('/login') ? login : url.includes('/state') ? Response.json(personState('grace', 'g')) : Response.json({ state: null, value: 'sent' }))) as unknown as typeof globalThis.fetch;
+    const client = createClient({ fetch, state: personState('ada', 'a') });
+    const signingIn = client.operation('/login').catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await client.state(options);
+    answer(Response.json({ state: personState('grace', 'g') }));
+    await signingIn;
+    assert.strictEqual((await client.operation('/after')).value, 'sent');
+  }
+});
+
+test('a sign-in only begun, given up or answered by a lapse keeps the person of the page, whoever signs in next', async () => {
+  const begun = { csrf: 'of-ada', status: 'second-factor-required', methods: ['totp'], expiresAt: 1 };
+  const given = { csrf: 'of-ada', status: 'anonymous' };
+  const lapsed = { csrf: 'new', status: 'anonymous', sessionError: 'expired-or-revoked' };
+  for (const answers of [[begun], [begun, given], [given], [lapsed]]) {
+    for (const options of [undefined, { renew: false }] as const) {
+      const { calls, fetch } = recorder([...answers.map((state) => Response.json({ state })), Response.json(personState('grace', 'of-grace'))]);
+      const client = createClient({ fetch, state: personState('ada', 'of-ada') });
+      for (const _ of answers) await client.operation('/login/password');
+      await client.state(options);
+      await isBlocked(client, calls);
+    }
+  }
+});
+
+test('an answer that was asked for before the page changed hands neither blocks it nor lifts a block', async () => {
+  for (const options of [undefined, { renew: false }] as const) {
+    for (const how of ['sign-in', 'setState', 'block'] as const) {
+      const reads: ((response: Response) => void)[] = [];
+      const calls: string[] = [];
+      const fetch = (async (url: string) => {
+        calls.push(url);
+        if (url.includes('/state')) return new Promise<Response>((resolve) => reads.push(resolve));
+        return Response.json(url.endsWith('/login') ? { state: personState('grace', 'of-grace') } : { state: null, value: 'sent' });
+      }) as unknown as typeof globalThis.fetch;
+      const client = createClient({ fetch, state: personState('ada', 'of-ada') });
+      const early = client.state(options);
+      if (how === 'sign-in') await client.operation('/login');
+      else if (how === 'setState') client.setState(personState('grace', 'of-grace'));
+      else {
+        const later = client.state(options);
+        reads[1]!(Response.json(personState('grace', 'of-grace')));
+        await later;
+      }
+      reads[0]!(Response.json(personState('ada', 'of-ada')));
+      const answer = await early;
+      assert.strictEqual(answer.status === 'authenticated' ? answer.identity.userId : undefined, 'ada', 'the caller gets its answer');
+      if (how === 'block') await isBlocked(client, calls);
+      else assert.strictEqual((await client.operation('/after')).value, 'sent', how);
+    }
+  }
+});
+
+test('a write under way when another person was seen lifts no block', async () => {
+  let answer!: (response: Response) => void;
+  const calls: string[] = [];
+  const fetch = (async (url: string) => (calls.push(url), url.includes('/state') ? Response.json(personState('grace', 'of-grace')) : new Promise<Response>((resolve) => (answer = resolve)))) as unknown as typeof globalThis.fetch;
+  const client = createClient({ fetch, state: personState('ada', 'of-ada') });
+  const writing = client.operation('/message');
+  while (calls.length === 0) await new Promise((resolve) => setTimeout(resolve));
+  await client.state({ renew: false });
+  answer(Response.json({ state: personState('ada', 'of-ada'), value: 'sent' }));
+  assert.strictEqual((await writing).value, 'sent');
+  await isBlocked(client, calls);
+});
+
+test('a sign-in of the page whose state is unavailable leaves no token, and the read that names the person does not block', async () => {
+  const unknown = (csrf: string) => ({ csrf, status: 'unavailable', error: { code: 'Bff.BackendUnavailable', status: 503 } });
+  const run = async (found: string) => {
+    const { calls, fetch } = recorder([Response.json({ state: unknown('signed-in') }), Response.json(unknown('signed-in')), Response.json(personState('grace', found)), Response.json({ state: null, value: 'sent' })]);
+    const client = createClient({ fetch, state: personState('ada', 'of-ada') });
+    await client.operation('/login');
+    assert.strictEqual((await rejected(client.operation('/message'))).code, 'Bff.StaleResponse', 'nothing says who signed in');
+    await client.state();
+    return { calls, client };
+  };
+  const own = await run('signed-in');
+  assert.strictEqual((await own.client.operation('/message')).value, 'sent');
+  assert.deepEqual(posts(own.calls), ['of-ada', 'signed-in']);
+  const other = await run('of-somebody-else');
+  await isBlocked(other.client, other.calls);
+  // A write whose own token comes back changed nothing: it is still the one of the person.
+  const { calls, fetch } = recorder([Response.json({ state: unknown('of-ada') }), Response.json({ state: null, value: 'sent' })]);
+  const client = createClient({ fetch, state: personState('ada', 'of-ada') });
+  await client.operation('/message');
+  await client.operation('/logout');
+  assert.deepEqual(posts(calls), ['of-ada', 'of-ada']);
+});
+
 test('state with renew: false says so to the BFF, with a tenant too', async () => {
   const { calls, fetch } = recorder([Response.json({ csrf: 'a', status: 'unavailable', error: { code: 'Bff.SessionNotRenewed', status: 401 }, serverTime: '2026-12-26T10:00:00.000Z' }), Response.json({ csrf: 'a', status: 'anonymous' })]);
   const client = createClient({ fetch });

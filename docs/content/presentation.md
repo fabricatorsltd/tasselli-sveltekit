@@ -90,7 +90,7 @@ import { createClient, AppRequestError, errorReference } from '@tasselli/sveltek
 
 const client = createClient(); // apiBase '/api', headers X-App-CSRF and X-App-Request-ID
 
-const state = await client.readState<SessionState>(); // GET /api/state
+const state = await client.readState<SessionState>(); // GET /api/state, once, as the page starts
 const orders = await client.get<Order[]>('/api/orders');
 const saved = await client.post<Order>('/api/orders', state.csrf, { item: 1 });
 ```
@@ -129,11 +129,14 @@ await client.operation('/factors/remove', { factorId }, { method: 'DELETE' });
   in step.
 - `state()` reads `<apiBase>/state` and keeps its `csrf` token. The BFF's 502 for a refused state resolves as the
   `unavailable` state rebuilt from its checked members (`error.code`, `error.status` 502, `csrf`), so sign-out still
-  has a token; any other non-2xx answer throws `AppRequestError`. `state({ tenantId })` reads
+  has a token. An `unavailable` state names nobody, so a client that knows its person keeps the token it has: a write without one
+  ends with `Bff.StaleResponse` until a read says who is signed in. Any other non-2xx answer throws `AppRequestError`. `state({ tenantId })` reads
   `<apiBase>/state?tenantId=<id>`, so `identity.access.reason` names the access policy's refusal of that tenant's entry
   (Tasselli 0.34); an id that is not 1 to 128 characters, is blank, holds a control character or a lone surrogate
   rejects with a `TypeError` before anything is sent. `state({ renew: false })` is for a read the page makes on its own: it
-  [never renews the session](session.md#read-the-state-without-renewing-the-session).
+  [never renews the session](session.md#read-the-state-without-renewing-the-session). Once the client knows its person, such
+  a read changes neither the person nor the token it keeps; when it finds another person, the
+  [page can write nothing more](#when-another-person-signs-in-under-the-page).
 - `createClient({ state })` takes the state the page was rendered with, as its server `load` returned it. The client then has
   the token and the person from the start: the first operation reads no state, and when somebody else signed in in another
   tab meanwhile it ends with `Bff.StaleResponse` and is not sent for them. Without the option the client learns the person
@@ -168,7 +171,8 @@ await client.operation('/factors/remove', { factorId }, { method: 'DELETE' });
 - Ownership: the client remembers the person of the last state it saw (`owner()`, the `identity.userId`, or null). When
   another call sees a different person while an operation runs (an account switch in this tab), that operation's
   answer is discarded with `AppRequestError` `Bff.StaleResponse` and its request id ends; the stale answer changes
-  neither the token nor the owner.
+  neither the token nor the owner. From then on the page
+  [can write nothing more](#when-another-person-signs-in-under-the-page).
 - `AppRequestError.retryAt` is the absolute deadline of a refusal: the BFF's `retryAt` when it sends one within a
   day, else now plus `retryAfterSeconds` (capped at 300). A pending session after a 429 on the state read is the
   `unavailable` state with `error.retryAt`.
@@ -203,3 +207,33 @@ the client of the components:
 
 A public page has no state in its data, and the client then starts without one. Never put the state in a page a cache may
 keep: it names the person and carries the token of one browser.
+
+### When another person signs in under the page
+
+The page shows the data of one person: the one of the state it was given, of a sign-in made with its own client, or else the
+first one the client saw. When a read of the client finds another one, because they signed in in another tab, the client
+refuses every write of the page with `Bff.StaleResponse` and sends nothing: `operation`, `post` and `prepareRealtime` reject,
+`keepalive` returns false. The sign-in and the sign-out of the page are writes too. Reads go on, and what was typed stays on
+the page.
+
+The page writes again:
+
+- after it was loaded again (`location.reload()`), which makes a new client. It is the simplest way, and nothing of the
+  person before is left;
+- after `client.setState(data.auth)`, with the state its own `load` just returned for the person who is signed in now. Call it
+  only when the page shows nothing of the person before, what they typed included: from then on it is sent for the new one;
+- when the client reads that the first person is signed in again. A refused write reads nothing: `SessionEndNotice` does that
+  read, when the tab is shown again or another tab tells it; without it call `client.state()` yourself.
+
+A state the client read by itself never does it for the new person. A new session of the same person, a step-up, another
+tenant, and a sign-in or a sign-out made with the page's own client block nothing. A sign-in that is only begun, or given up,
+leaves the page to its person. A sign-in as another person that does not go
+through the client, such as a form action, needs `setState` with the new data, or a page load. A form that posts without the
+client is not covered: its own token is refused by the BFF.
+
+`post` sends the token you give it. It is refused only after `state()`, an operation or the state of the page named another
+person: `readState()` tells the client nothing. Take the token from the state the page started with, never from a later
+read, whose token can be the one of another person.
+
+A realtime connection does not come back by itself: while the page is blocked its prepare is refused too, and the helper stops
+after its rounds. Build a new connection once the page writes again.

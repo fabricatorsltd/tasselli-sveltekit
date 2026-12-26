@@ -32,6 +32,12 @@ code.
   always passes. **Migration:** replace such a value of the first two before the update, in tests too. Change a refused
   `STATE_KEY` together with the update: everyone signs in again, unless every instance changes at once and has the old key as
   `STATE_KEY_PREVIOUS`. See [change the state key](docs/content/configuration.md#change-the-state-key).
+- `@tasselli/sveltekit-presentation`: once another person signed in under a page (in another tab), the client refuses every
+  write of that page with `Bff.StaleResponse` and sends nothing. Before, it refused the first one only, and the second went out
+  for the new person. **Migration:** on that code load the page again. A page that stays and loads its data for the new person
+  passes the new state to the new `client.setState(state)`; so does one that signs in as another person without the client,
+  for example with a form action. An object of your own typed as `Client` needs `setState`. See
+  [when another person signs in](docs/content/presentation.md#when-another-person-signs-in-under-the-page).
 - `@tasselli/sveltekit-ui`: a product's own step-up handler that offers `deviceKeyApproval` for a confirmable write must
   begin it with the request's new `originalRequestId`. **Migration:** pass it to `beginApproval`; a handler that offers only
   the other methods needs no change.
@@ -169,6 +175,8 @@ code.
   is refused with `Bff.StaleResponse` when another person signed in in another tab meanwhile. See
   [start from the state of the page](docs/content/presentation.md#start-from-the-state-of-the-page).
 - `AuthIdentity` has the optional `session.endsAt` and `serverTime` of Tasselli 0.40.
+- Fixed: a client that knows its person no longer takes the token of an `unavailable` state, which can be the one of another
+  person. When its own was refused and the state cannot say who is signed in, the write ends with `Bff.StaleResponse`.
 - `client.state({ renew: false })` reads the state without renewing the session.
 - `AppRequestError` carries `fields`, the fields of a validation error on a BFF route that names them (RFC 0029).
 - `requestError` reads 503 `Bff.UploadsBusy` as a call that was not sent: `outcomeUnknown` is false (RFC 0028).

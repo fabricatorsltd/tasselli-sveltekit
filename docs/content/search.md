@@ -140,7 +140,9 @@ stops asking and `unavailable.search` is true. A search is an ephemeral operatio
 - the events belong to the person `client.owner()` named when they were recorded. When another person signs in in the
   same tab, or the person signs out, everything held is dropped before any batch, retry or `keepalive`, and the setting
   is read again for whoever is signed in. A batch the client answers with `Bff.StaleResponse` (the person changed during
-  the call) is dropped with everything held and never retried. Events recorded before any state named a person go to
+  the call) is dropped with everything held and never retried. A client whose page
+  [another person signed in under](presentation.md#when-another-person-signs-in-under-the-page) sends no batch at all until the
+  page is loaded again. Events recorded before any state named a person go to
   the first person named; events recorded after a sign-out never go out under the next person.
 
 The retry bounds belong to the host's idempotency rule: a retry counts only when it reaches the store within the host's

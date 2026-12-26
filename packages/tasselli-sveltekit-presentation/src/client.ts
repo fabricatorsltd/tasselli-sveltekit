@@ -2,6 +2,8 @@
 // the same when the same write is retried, so the BFF can tell a retry from a second write. Errors are typed and keep
 // the trace id the BFF attached, to show as a reference.
 
+import { nextPagePerson, nobodyYet, type PageEvent } from './page-person.ts';
+
 export type ErrorSource = 'bff' | 'backend';
 
 /** One field of a validation error: its name and the code of what is wrong. Show your own text for the code. */
@@ -400,15 +402,25 @@ export interface Client {
    */
   operation<V = unknown, P = unknown>(path: string, body?: unknown, options?: OperationOptions): Promise<OperationAnswer<V, P>>;
   /**
+   * Takes the state the page itself loaded again, with its data (its server `load` after `invalidateAll()`): the person of
+   * the page is now the one it names. Once another person signed in under the page, only this, a new client or the first
+   * person signed in again lets it write. An `unavailable` state names no person and changes nothing for a page that has one;
+   * a value without a token is ignored.
+   */
+  setState(state: AuthState | null | undefined): void;
+  /**
    * The signed-in person the client last saw (`identity.userId` of a state), or null. When it changes while an
-   * operation runs, that operation's answer is discarded with `Bff.StaleResponse`.
+   * operation runs, that operation's answer is discarded with `Bff.StaleResponse`. From then on every write of the client is
+   * refused with the same code before anything is sent (see `setState`).
    */
   owner(): string | null;
   /** A JSON read. */
   get<T>(path: string, init?: { signal?: AbortSignal }): Promise<T>;
   /**
    * A JSON write with the CSRF token. Retrying the same path and body within the lifetime reuses the request id
-   * until the BFF gives a definitive answer.
+   * until the BFF gives a definitive answer. Refused with `Bff.StaleResponse` once `state()`, an operation or
+   * the state of the page named another person; `readState()` tells the client nothing, so take the token from the state the
+   * page started with.
    */
   post<T>(path: string, csrf: string, body?: unknown): Promise<T>;
   /**
@@ -424,7 +436,8 @@ export interface Client {
    * gone. It reads no state and awaits nothing, since neither can run during an unload; the answer and any failure are
    * dropped, and a failed send is never repeated, so a write that must happen exactly once does not belong here. `path`
    * is relative to `apiBase` and starts with a single `/`. Returns false, sending nothing, for any other path and when
-   * the client holds no token yet (none came with `state`, and no state or write has completed).
+   * the client holds no token yet (none came with `state`, and no state or write has completed), or once another person
+   * signed in under the page.
    */
   keepalive(path: string, body?: unknown): boolean;
 }
@@ -473,6 +486,10 @@ function keepsId(held: PendingCall, status: number, code: string): boolean {
   return held.lost === true && !settling.has(code);
 }
 
+// The person of a state, null when nobody is signed in, undefined when it is unavailable.
+const whoIn = (value: AuthState<unknown, unknown>): string | null | undefined =>
+  value.status === 'unavailable' ? undefined : value.status === 'authenticated' && typeof value.identity?.userId === 'string' ? value.identity.userId : null;
+
 export function createClient(options: ClientOptions = {}): Client {
   const apiBase = options.apiBase ?? '/api';
   const csrfHeader = options.headers?.csrf ?? 'X-App-CSRF';
@@ -498,10 +515,15 @@ export function createClient(options: ClientOptions = {}): Client {
     }
   }
 
-  let csrf: string | undefined;
+  // The person of the page and the token of its writes: `page-person.ts` has the rule.
+  let core = nobodyYet;
+  const stale = () => new AppRequestError('Bff.StaleResponse', 'bff', 0);
 
   async function state<P, View>(stateOptions?: StateOptions): Promise<AuthState<P, View>> {
     const url = stateUrl(apiBase, stateOptions);
+    const quiet = stateOptions?.renew === false;
+    core = nextPagePerson(core, { type: 'asked' });
+    const ticket = core.asked;
     let response: Response;
     try {
       response = await call(url, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } });
@@ -513,7 +535,7 @@ export function createClient(options: ClientOptions = {}): Client {
     if (response.status === 502) {
       const refused = refusedState(await response.clone().json().catch(() => undefined));
       if (!refused) throw await requestError(response);
-      csrf = refused.csrf;
+      core = nextPagePerson(core, { type: 'read', ticket, quiet, who: undefined, token: refused.csrf });
       return refused as AuthState<P, View>;
     }
     if (!response.ok) throw await requestError(response);
@@ -524,36 +546,61 @@ export function createClient(options: ClientOptions = {}): Client {
       throw new AppRequestError('Bff.InvalidResponse', 'bff', response.status);
     }
     if (!value || typeof value !== 'object' || typeof value.csrf !== 'string') throw new AppRequestError('Bff.InvalidResponse', 'bff', 200);
-    csrf = value.csrf;
-    observe(value);
+    take({ type: 'read', ticket, quiet, who: whoIn(value), token: value.csrf }, value, quiet ? 'read' : 'state');
     return value;
   }
 
-  // The person behind the states this client saw; a change starts a new epoch, which makes answers in flight stale.
-  let owner: string | null | undefined;
-  let epoch = 0;
+  // The token of a write. Refused before anything is sent when the page is blocked, and after the read when that found
+  // another person.
+  async function writeToken(): Promise<string> {
+    if (core.other === undefined && core.token === undefined) await state();
+    // Without a token after the read, nothing says who is signed in now.
+    if (core.other !== undefined || core.token === undefined) throw stale();
+    return core.token;
+  }
+
   // For the Kit's screens that keep one person's data (the notification feed): told when the person is another one or
   // nobody, the first state seen included when nobody is signed in in it. Not part of the client's public surface.
   let changes = 0;
   const watchers = new Set<(signedIn: boolean) => void>();
+  // The last state that says who is signed in, with both clocks at its arrival, for the notice of the session's end.
+  // `loaded`: it came with the page, so it is older than that; `page`: the answer of an operation; `state`: an ordinary
+  // read; `read`: one with `renew: false`. `person` is the one of the page after it, and `blocked` whether another was seen.
+  type SeenState = { value: AuthState<unknown, unknown>; wall: number; mono: number; from: 'loaded' | 'page' | 'state' | 'read'; person: string | null; blocked: boolean };
+  let last: SeenState | undefined;
+  const stateWatchers = new Set<(seen: SeenState) => void>();
   const person = {
     changes: () => changes,
     watch(listener: (signedIn: boolean) => void) {
       watchers.add(listener);
       return () => void watchers.delete(listener);
     },
+    lastState: () => last,
+    watchState(listener: (seen: SeenState) => void) {
+      stateWatchers.add(listener);
+      return () => void stateWatchers.delete(listener);
+    },
   };
-  function observe(value: AuthState<unknown, unknown> | null | undefined) {
-    if (!value || value.status === 'unavailable') return;
-    const seen = value.status === 'authenticated' && typeof value.identity?.userId === 'string' ? value.identity.userId : null;
-    if (owner !== undefined && seen !== owner) epoch += 1;
-    const changed = seen === null ? owner !== null : owner !== undefined && seen !== owner;
-    owner = seen;
-    if (!changed) return;
+
+  // `value` is told to the screens only when it counted.
+  function take(event: PageEvent, value: AuthState<unknown, unknown>, from: SeenState['from']) {
+    const before = core;
+    core = nextPagePerson(core, event);
+    const who = whoIn(value);
+    if (core === before || who === undefined || who !== core.seen) return;
+    last = { value, wall: Date.now(), mono: performance.now(), from, person: core.page ?? null, blocked: core.other !== undefined };
+    for (const listener of [...stateWatchers]) {
+      try {
+        listener(last);
+      } catch {
+        // As below: a screen never fails the call that read the state.
+      }
+    }
+    if (who === before.seen || (who !== null && before.seen === undefined)) return;
     changes += 1;
     for (const listener of [...watchers]) {
       try {
-        listener(seen !== null);
+        listener(who !== null);
       } catch {
         // A screen that fails to forget never fails the call that saw the change.
       }
@@ -562,15 +609,20 @@ export function createClient(options: ClientOptions = {}): Client {
 
   // A failed read leaves an error body where the page expects the state: the client then reads the state itself.
   if (typeof options.state?.csrf === 'string' && options.state.csrf) {
-    csrf = options.state.csrf;
-    observe(options.state);
+    take({ type: 'supplied', who: whoIn(options.state), token: options.state.csrf }, options.state, 'loaded');
+  }
+
+  function answered(value: AuthState<unknown, unknown> | null | undefined, hands: number, sent: string) {
+    if (!value) return;
+    const anonymous = value.status === 'anonymous' && !value.sessionError;
+    take({ type: 'operation', hands, sent, who: whoIn(value), anonymous, token: typeof value.csrf === 'string' ? value.csrf : sent }, value, 'page');
   }
 
   async function operation<V, P>(path: string, body: unknown = {}, request: OperationOptions = {}): Promise<OperationAnswer<V, P>> {
     const method = request.method ?? 'POST';
     const signal = request.signal;
     signal?.throwIfAborted();
-    const started = epoch;
+    const started = core.epoch;
     const serialized = JSON.stringify(body);
     const key = `${method} ${apiBase}${path}:${await sha256(serialized)}`;
     const now = Date.now();
@@ -595,13 +647,20 @@ export function createClient(options: ClientOptions = {}): Client {
       for (const [entry, value] of pending) if (value.id === original) pending.delete(entry);
     };
     for (let attempt = 0; ; attempt++) {
-      const token = csrf ?? (await state()).csrf;
+      let token: string;
+      try {
+        token = await writeToken();
+      } catch (error) {
+        if (error instanceof AppRequestError && error.code === 'Bff.StaleResponse') release();
+        throw error;
+      }
       // Checked before every send: a state read on the way (a CSRF recovery) may have found another person, and the
       // call must never run under them.
-      if (epoch !== started) {
+      if (core.epoch !== started) {
         release();
-        throw new AppRequestError('Bff.StaleResponse', 'bff', 0);
+        throw stale();
       }
+      const { hands } = core;
       let response: Response;
       try {
         response = await call(`${apiBase}${path}`, {
@@ -619,16 +678,18 @@ export function createClient(options: ClientOptions = {}): Client {
         if (signal?.aborted) throw signal.reason instanceof DOMException ? signal.reason : new DOMException('The operation was cancelled.', 'AbortError');
         throw new AppRequestError('Bff.NetworkFailure', 'bff', 0, { outcomeUnknown: true });
       }
-      if (epoch !== started) {
+      if (core.epoch !== started) {
         // Another call saw a different person meanwhile: this answer belongs to the previous one.
         release();
+        // Unless the call was a sign-in of the page, whose person that read saw before the answer came: the page is theirs.
+        if (response.ok) answered(((await readBody(response).catch(() => undefined)) as OperationAnswer | undefined)?.state, hands, token);
         throw new AppRequestError('Bff.StaleResponse', 'bff', response.status);
       }
       if (!response.ok) {
         const error = await requestError(response);
         // A refused token was never admitted, so nothing ran: read the current one and send the same call again.
         if (error.status === 403 && error.code === 'Bff.CsrfRejected' && attempt === 0) {
-          csrf = undefined;
+          core = nextPagePerson(core, { type: 'refused', sent: token });
           continue;
         }
         // A lost call keeps the id: the BFF holds an unknown receipt and answers the retry from it (a login step runs again
@@ -656,15 +717,14 @@ export function createClient(options: ClientOptions = {}): Client {
       }
       release();
       releaseOriginal();
-      if (answer?.state && typeof answer.state.csrf === 'string') csrf = answer.state.csrf;
-      observe(answer?.state);
+      answered(answer?.state, hands, token);
       return answer;
     }
   }
 
   async function prepareRealtime(body: { verify?: boolean } = {}, path = `${apiBase}/realtime/prepare`): Promise<{ expiresAt: number | null }> {
     for (let attempt = 0; ; attempt++) {
-      const token = csrf ?? (await state()).csrf;
+      const token = await writeToken();
       let response: Response;
       try {
         response = await call(path, {
@@ -680,7 +740,7 @@ export function createClient(options: ClientOptions = {}): Client {
       if (!response.ok) {
         const error = await requestError(response);
         if (error.status === 403 && error.code === 'Bff.CsrfRejected' && attempt === 0) {
-          csrf = undefined;
+          core = nextPagePerson(core, { type: 'refused', sent: token });
           continue;
         }
         throw error;
@@ -698,6 +758,7 @@ export function createClient(options: ClientOptions = {}): Client {
   }
 
   function keepalive(path: string, body: unknown = {}): boolean {
+    const csrf = core.other === undefined ? core.token : undefined;
     if (csrf === undefined || typeof path !== 'string' || !/^\/(?![/\\])/.test(path)) return false;
     try {
       const sent = call(`${apiBase}${path}`, {
@@ -715,15 +776,22 @@ export function createClient(options: ClientOptions = {}): Client {
     }
   }
 
+  function setState(value: AuthState | null | undefined) {
+    if (typeof value?.csrf !== 'string' || !value.csrf) return;
+    take({ type: 'supplied', who: whoIn(value), token: value.csrf }, value, 'page');
+  }
+
   const client: Client = {
     readState: <T>() => read<T>(`${apiBase}/state`),
     prepareRealtime,
     keepalive,
     state,
     operation,
-    owner: () => owner ?? null,
+    setState,
+    owner: () => core.seen ?? null,
     get: <T>(path: string, init?: { signal?: AbortSignal }) => read<T>(path, init?.signal),
     async post<T>(path: string, csrf: string, body: unknown = {}): Promise<T> {
+      if (core.other !== undefined) throw stale();
       const serialized = JSON.stringify(body);
       const key = `${path}:${await sha256(serialized)}`;
       const now = Date.now();
