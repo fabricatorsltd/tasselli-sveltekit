@@ -335,6 +335,12 @@ test('a password login signs in and the state reads version 2 through getState',
   assert.equal(identity.authority, 'contract');
   assert.equal(identity.session.assurance, 'primary');
   assert.match(identity.session.id, /^[0-9a-f-]{36}$/);
+  // When the session ends, on the clock of the host (Tasselli 0.40).
+  const endsLater = Date.parse(identity.session.endsAt) - Date.parse(identity.serverTime);
+  if (major > 0 || minor >= 40) assert.isTrue(endsLater > 0 && Date.parse(identity.session.endsAt) <= Date.parse(identity.session.absoluteExpiresAt), `ends ${identity.session.endsAt}, now ${identity.serverTime}`);
+  else assert.deepEqual([identity.session.endsAt, identity.serverTime], [undefined, undefined]);
+  const quiet = await (await b.send(b.bff.getState, { url: `${publicOrigin}/api/state?renew=false` })).json();
+  assert.equal(quiet.identity?.session.id, identity.session.id, 'a read that never renews finds the same session');
   assert.deepEqual(identity.factors, { password: true, totp: false, passkeys: 0, recoveryCodes: false });
   assert.deepEqual(identity.stepUp, { assurance: 'primary', methods: ['primary'] });
   assert.equal(identity.reauthentication.password, true);
@@ -1433,7 +1439,10 @@ test('the /testing session fixtures have the shape of the host\'s answers', asyn
     assert.isNumber(factors.deviceKeys);
     delete factors.deviceKeys;
   }
-  assertSameShape(stateAnswer, { isSuccess: true, value: tasselliAuthenticationState(), error: null });
+  // A host before 0.40 does not say when the session ends: the fixture leaves that out as its documentation says.
+  const older = major === 0 && minor < 40 ? { serverTime: undefined, session: { endsAt: undefined } } : {};
+  const value = JSON.parse(JSON.stringify(tasselliAuthenticationState(older)));
+  assertSameShape(stateAnswer, { isSuccess: true, value, error: null });
 
   // A flat session error: /elevate with a lapsed access token.
   await advanceHostClock(90);
