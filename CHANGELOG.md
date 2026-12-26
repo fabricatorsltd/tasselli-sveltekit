@@ -193,6 +193,9 @@ code.
   now on an element inside `[data-notice]`: a test or a style that looks for the role on the outer element has to change.
 - Fixed: a `ConfirmDialog` with `confirmable` and `tone="danger"` no longer puts focus on Confirm when the challenge arrives,
   where an Enter confirmed it. The text of the challenge takes it, else Cancel.
+- Fixed: a long text in a `Dialog` or a `ConfirmDialog` could not be read from the keyboard in a browser that does not focus
+  a scroll area by itself. While the body overflows and nothing in it scrolls it from the keyboard, the body is a Tab stop
+  with the name of the dialog and a focus ring. The first focus does not change. See [Dialog](docs/content/ui.md#dialog).
 - Fixed: when the second step of `AuthFlow` expires, focus that was in the form moves to the heading. It fell to the page.
 - Fixed: when `navigate` throws, `AuthFlow` shows the failure and unlocks its controls. They stayed locked until a reload.
 - `AuthFlow` and `StepUpDialog` offer "App on your phone" when the state lists the method: the QR code through the

@@ -241,6 +241,10 @@ and ends on the backdrop (a text selection) does not close it. Key repeat is off
 backdrop does not close the dialog (a double click on the trigger opens it and keeps it open), and a dialog closed and
 opened again at once stays open. The page behind does not
 scroll while a dialog is open.
+When the content is longer than the dialog, its body scrolls. A person reads it with the arrow keys once something in it has
+the focus, such as a link or a button. While the body overflows and holds nothing of the kind (text alone, or only fields,
+which use the arrow keys themselves), the body itself is a Tab stop: a `group` named by the title, with a focus ring. It
+follows the content and the size, and changes neither the first focus nor the wrap of Tab.
 Without `showModal` (an old browser) the dialog opens non-modally and stays labelled and closable.
 
 ## ConfirmDialog

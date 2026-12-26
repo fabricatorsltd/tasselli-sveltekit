@@ -14,6 +14,7 @@
   let blocking = $state(false);
   let loading = $state(false);
   let verified = $state(0);
+  let long = $state({ open: false, lines: 60, extra: 'none' as 'none' | 'link' | 'field' });
 
   let refuseOnce = true;
   const refusal = Object.assign(new Error('refused'), { code: 'Bff.StepUpRequired', status: 409 });
@@ -58,6 +59,21 @@
         <button type="button" onclick={() => (blocking = false)}>Answer</button>
       {/snippet}
     </Dialog>
+
+    <button type="button" data-testid="long" onclick={() => (long.open = true)}>Long</button>
+    <Dialog bind:open={long.open} title="Terms" role="alertdialog">
+      <div data-testid="long-text">{#each { length: long.lines } as _, line (line)}<p>Line {line + 1} of the text.</p>{/each}</div>
+      {#if long.extra === 'link'}<a href="#terms">All terms</a>{/if}
+      {#if long.extra === 'field'}<input aria-label="Phrase" />{/if}
+      {#snippet footer()}
+        <button type="button" onclick={() => (long.open = false)}>Accept</button>
+        <button type="button" onclick={() => (long.lines = long.lines === 60 ? 1 : 60)}>Toggle length</button>
+        <button type="button" onclick={() => (long.extra = long.extra === 'none' ? 'link' : long.extra === 'link' ? 'field' : 'none')}>Next content</button>
+      {/snippet}
+    </Dialog>
+    <ConfirmDialog title="Delete everything?" label="Long destructive" tone="danger" action={() => (counts.danger += 1)}>
+      {#snippet children()}{#each { length: 60 } as _, line (line)}<p>Item {line + 1} goes.</p>{/each}{/snippet}
+    </ConfirmDialog>
 
     <section aria-label="Display" data-testid="display">
       <Field label="Email" name="email" type="email" hint="We send the receipt here." error="Enter a valid address." required />

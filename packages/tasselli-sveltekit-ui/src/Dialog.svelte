@@ -31,6 +31,9 @@
   const ui = getUiContext();
   const id = $props.id();
   let element = $state<HTMLDialogElement>();
+  let body = $state<HTMLElement>();
+  // The body overflows and nothing in it scrolls it from the keyboard: it takes the focus itself.
+  let scrolls = $state(false);
   let previous: Element | null = null;
   // Set by whatever asked to close; a close nobody asked for (a form with method=dialog) is `native`.
   let reason: DialogCloseReason | undefined;
@@ -76,7 +79,7 @@
     if (typeof initialFocus === 'string') target = dialog.querySelector<HTMLElement>(initialFocus);
     else if (typeof initialFocus === 'function') target = initialFocus();
     else target = initialFocus;
-    target ??= tabbables(dialog.querySelector('[data-kit-body]') ?? dialog)[0] ?? tabbables(dialog.querySelector('[data-kit-footer]') ?? dialog)[0] ?? tabbables(dialog)[0];
+    target ??= tabbables(dialog.querySelector('[data-kit-body]') ?? dialog)[0] ?? tabbables(dialog.querySelector('[data-kit-footer]') ?? dialog)[0] ?? tabbables(dialog).find((item) => item !== body);
     (target ?? dialog).focus();
   }
 
@@ -85,6 +88,43 @@
     if (!element) return;
     if (open) present();
     else dismiss('method');
+  });
+
+  function measure() {
+    // Not under the person who is reading: without its tabindex the body would lose the focus. Its blur measures again.
+    if (!body || body.ownerDocument.activeElement === body) return;
+    const overflows = body.scrollHeight > body.clientHeight + 1 || body.scrollWidth > body.clientWidth + 1;
+    scrolls = overflows && !tabbables(body).some(leavesArrows);
+  }
+
+  // A focused link or button leaves the arrow keys to the scroll; a field, a list and a radio group use them.
+  function leavesArrows(item: HTMLElement): boolean {
+    if (item instanceof HTMLInputElement) return ['button', 'submit', 'reset', 'image', 'checkbox', 'file'].includes(item.type);
+    return !item.isContentEditable && !['select', 'textarea', 'audio', 'video'].includes(item.localName);
+  }
+
+  // Follows the size of the body and of what is in it, and its content.
+  $effect(() => {
+    if (!open || !body || typeof ResizeObserver === 'undefined') {
+      scrolls = false;
+      return;
+    }
+    const target = body;
+    const sizes = new ResizeObserver(measure);
+    const watch = () => {
+      sizes.disconnect();
+      for (const item of [target, ...target.children]) sizes.observe(item);
+    };
+    const content = new MutationObserver((changes) => {
+      if (changes.some((change) => change.type === 'childList' && change.target === target)) watch();
+      measure();
+    });
+    watch();
+    content.observe(target, { childList: true, subtree: true, characterData: true, attributes: true });
+    return () => {
+      sizes.disconnect();
+      content.disconnect();
+    };
   });
 
   function closed() {
@@ -157,7 +197,16 @@
       <Button small class="kit-dialog__close" aria-label={ui.t('kit.dialog.close')} onclick={() => dismiss('close-button')}><Icon name="close" /></Button>
     {/if}
   </header>
-  <div class="kit-dialog__body" data-kit-body>
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <div
+    bind:this={body}
+    class="kit-dialog__body"
+    data-kit-body
+    tabindex={scrolls ? 0 : undefined}
+    role={scrolls ? 'group' : undefined}
+    aria-labelledby={scrolls ? `${id}-title` : undefined}
+    onblur={() => queueMicrotask(measure)}
+  >
     {#if description}<p id="{id}-description" class="kit-dialog__description">{description}</p>{/if}
     {#if children}{@render children()}{/if}
   </div>
@@ -216,6 +265,10 @@
     overflow: auto;
     overscroll-behavior: contain;
     padding: var(--kit-space-3) var(--kit-space-5) var(--kit-space-4);
+  }
+  .kit-dialog__body:focus-visible {
+    outline: var(--kit-focus-width) solid var(--kit-color-focus);
+    outline-offset: calc(-1 * var(--kit-focus-width));
   }
   .kit-dialog__description {
     margin: 0 0 var(--kit-space-3);
