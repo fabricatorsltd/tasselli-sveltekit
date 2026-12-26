@@ -399,6 +399,11 @@ export interface AuthenticationState<P = unknown> {
     assurance: string;
     authenticatedAt: string;
     absoluteExpiresAt: string;
+    /**
+     * The instant after which the host refuses this session whatever the browser does (Tasselli 0.40); absent on an older
+     * host. Compare it with `serverTime`, never with the clock of the browser. An idle or revoked session ends earlier.
+     */
+    endsAt?: string;
     restriction: { kind: string; expiresAt: string | null } | null;
     elevation: { assurance: string; method: string; expiresAt: string } | null;
   };
@@ -446,6 +451,8 @@ export interface AuthenticationState<P = unknown> {
    * passkey) or `multiFactor`; `maximumAgeSeconds` is how old that proof may be. Absent in `Session` mode.
    */
   accountChange?: { mode: 'freshFactor'; removalLevel: 'matchRemoved' | 'multiFactor'; maximumAgeSeconds: number };
+  /** The host's clock when it read this state (Tasselli 0.40); absent on an older host. */
+  serverTime?: string;
   /** The product slot, after the product validator. */
   product: P | null;
 }
@@ -548,6 +555,7 @@ function parseState(value: unknown): Omit<AuthenticationState, 'product'> & { pr
       assurance: name(session.assurance),
       authenticatedAt: instant(session.authenticatedAt),
       absoluteExpiresAt: instant(session.absoluteExpiresAt),
+      ...(session.endsAt === undefined ? {} : { endsAt: instant(session.endsAt) }),
       restriction: restriction ? { kind: name(restriction.kind), expiresAt: nullableInstant(restriction.expiresAt) } : null,
       elevation: elevation ? { assurance: name(elevation.assurance), method: name(elevation.method), expiresAt: instant(elevation.expiresAt) } : null,
     },
@@ -570,6 +578,7 @@ function parseState(value: unknown): Omit<AuthenticationState, 'product'> & { pr
     ...(state.access === undefined ? {} : { access: parseAccess(state.access) }),
     ...(state.features === undefined ? {} : { features: parseFeatures(state.features) }),
     ...(state.accountChange === undefined ? {} : { accountChange: parseAccountChange(state.accountChange) }),
+    ...(state.serverTime === undefined ? {} : { serverTime: instant(state.serverTime) }),
     product: state.product ?? null,
   };
 }

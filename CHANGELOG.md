@@ -154,6 +154,9 @@ code.
   MiB on Node. One person gets half (RFC 0028).
 - `UpstreamOptions.rawBody` also takes the bytes of such a file, `UploadBytes`, on a route with `upload`; elsewhere they are 503
   `Bff.InvalidConfiguration` (RFC 0028). A string goes on as before.
+- The authentication state carries `session.endsAt`, when the session ends whatever the browser does, and `serverTime`, the
+  clock to compare it with. They need Tasselli 0.40; with an older host both are absent. `tasselliAuthenticationState` in
+  `/testing` has them. See [the authentication state](docs/content/session.md#the-authentication-state).
 - Fixed: the hourly walk of the file store could remove a record written at the very moment it looked at the date of the lapsed
   one it replaced, and that person was signed out.
 
@@ -162,6 +165,7 @@ code.
 - `createClient({ state })` starts from the state the page was rendered with: no state read before the first operation, which
   is refused with `Bff.StaleResponse` when another person signed in in another tab meanwhile. See
   [start from the state of the page](docs/content/presentation.md#start-from-the-state-of-the-page).
+- `AuthIdentity` has the optional `session.endsAt` and `serverTime` of Tasselli 0.40.
 - `AppRequestError` carries `fields`, the fields of a validation error on a BFF route that names them (RFC 0029).
 - `requestError` reads 503 `Bff.UploadsBusy` as a call that was not sent: `outcomeUnknown` is false (RFC 0028).
 - `createClient` reads an action challenge that names `deviceKeyApproval`; it dropped the whole challenge before.

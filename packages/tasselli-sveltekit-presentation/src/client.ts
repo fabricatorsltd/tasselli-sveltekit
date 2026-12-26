@@ -224,6 +224,8 @@ export interface AuthIdentity<P = unknown> {
     assurance: string;
     authenticatedAt: string;
     absoluteExpiresAt: string;
+    /** The instant after which the host refuses this session whatever the browser does (Tasselli 0.40); compare it with `serverTime`, never with the browser's clock. Absent on an older host. */
+    endsAt?: string;
     restriction: { kind: string; expiresAt: string | null } | null;
     elevation: { assurance: string; method: string; expiresAt: string } | null;
   };
@@ -249,6 +251,8 @@ export interface AuthIdentity<P = unknown> {
   features?: { actionConfirmation: boolean };
   /** The account change rule (Tasselli 0.36, RFC 0010), present only in `FreshFactor` mode: each password or factor change needs a step-up begun for it. */
   accountChange?: { mode: 'freshFactor'; removalLevel: 'matchRemoved' | 'multiFactor'; maximumAgeSeconds: number };
+  /** The host's clock when it read this state (Tasselli 0.40); absent on an older host. */
+  serverTime?: string;
   product: P | null;
 }
 

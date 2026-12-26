@@ -85,7 +85,7 @@ envelopes (the fixtures above).
 | `tasselliSessionContext()`, `tasselliSessionGrant()`, `tasselliSessionInfo()` | `{ csrfToken, requestId }`, `{ session, csrfToken }`, the session Info (numeric enums) |
 | `tasselliLoginSignedIn()`, `tasselliLoginSecondFactor()` | the two login values; the second takes `rememberFactorScope` for a host that offers to remember the device (Tasselli 0.34) |
 | `tasselliRememberedFactorCookie()` | the Set-Cookie line a 0.34 login answer writes when it issued a remembered factor |
-| `tasselliAuthenticationState(overrides)` | the authentication state, version 2; `session` overrides merge into the default session; `userId` is `tasselliTestUserId` |
+| `tasselliAuthenticationState(overrides)` | the authentication state, version 2; `session` overrides merge into the default session; `session.endsAt` and `serverTime` are there as from Tasselli 0.40, `undefined` leaves them out; `userId` is `tasselliTestUserId` |
 | `tasselliTestUserId` | `'0f8fad5b-d9cb-469f-a165-70867728950e'`, the subject of the fixtures (state and session info), a lowercase "D" Guid as Tasselli 0.29 writes it |
 
 ```ts

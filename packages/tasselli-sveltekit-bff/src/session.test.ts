@@ -1435,6 +1435,34 @@ test('the access member of Tasselli 0.34 parses with its zone and reason, and st
   assert.notProperty(named.access!.zone, 'networks');
 });
 
+test('session.endsAt and serverTime of Tasselli 0.40 are kept as the host writes them, absent on an older host, and refused as a redacted 502 when malformed', () => {
+  const older = parseAuthenticationState(withState((state) => {
+    delete state.serverTime;
+    delete (state.session as Record<string, unknown>).endsAt;
+  }));
+  assert.notProperty(older, 'serverTime');
+  assert.notProperty(older.session, 'endsAt');
+  const endsAt = '2026-12-26T18:00:00.1234567+00:00';
+  const serverTime = '2026-12-26T10:00:00+00:00';
+  const parsed = parseAuthenticationState(withState((state) => {
+    state.serverTime = serverTime;
+    (state.session as Record<string, unknown>).endsAt = endsAt;
+  }));
+  assert.deepEqual([parsed.session.endsAt, parsed.serverTime], [endsAt, serverTime]);
+  for (const value of [null, '', 'soon', '2026-12-26', '2026-12-26T10:00:00', 1_798_279_200_000, {}]) {
+    for (const change of [(state: Record<string, unknown>) => (state.serverTime = value), (state: Record<string, unknown>) => ((state.session as Record<string, unknown>).endsAt = value)]) {
+      let error: unknown;
+      try {
+        parseAuthenticationState(withState(change));
+      } catch (caught) {
+        error = caught;
+      }
+      assert.instanceOf(error, AppError, JSON.stringify(value));
+      assert.deepEqual([(error as AppError).code, (error as AppError).status, (error as AppError).params], ['Bff.InvalidBackendResponse', 502, undefined], JSON.stringify(value));
+    }
+  }
+});
+
 test('accountChange of Tasselli 0.36 is kept as the host writes it in FreshFactor mode, absent otherwise, and refused as a redacted 502 when malformed', () => {
   assert.notProperty(parseAuthenticationState(capturedState), 'accountChange');
   const change = { mode: 'freshFactor', removalLevel: 'matchRemoved', maximumAgeSeconds: 300 };

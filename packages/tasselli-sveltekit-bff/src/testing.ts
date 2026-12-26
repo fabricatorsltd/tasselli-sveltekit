@@ -438,10 +438,16 @@ export function tasselliRememberedFactorCookie(init: { prefix?: string; secret?:
   return tasselliCookie(`${init.prefix ?? '__Host-tasselli-'}rf`, secret, { maxAge: init.maxAge ?? 7 * 86_400, sameSite: 'Strict' });
 }
 
-/** The authentication state, version 2 (`GET /auth/identity/state` value), with camelCase string enums. */
+/**
+ * The authentication state, version 2 (`GET /auth/identity/state` value), with camelCase string enums.
+ * `session.endsAt` (Tasselli 0.40) is `session.absoluteExpiresAt` unless given; for an older host pass
+ * `serverTime: undefined` and `session: { endsAt: undefined }`.
+ */
 export function tasselliAuthenticationState(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   const now = Date.now();
-  const { session, ...rest } = overrides;
+  const { session: given, ...rest } = overrides;
+  const session = given as Record<string, unknown> | undefined;
+  const absoluteExpiresAt = session?.absoluteExpiresAt ?? new Date(now + 30 * 86_400_000).toISOString();
   return {
     version: 2,
     userId: tasselliTestUserId,
@@ -450,10 +456,11 @@ export function tasselliAuthenticationState(overrides: Record<string, unknown> =
       id: '8f0c1e2a-0000-4000-8000-000000000001',
       assurance: 'primary',
       authenticatedAt: new Date(now).toISOString(),
-      absoluteExpiresAt: new Date(now + 30 * 86_400_000).toISOString(),
+      absoluteExpiresAt,
+      endsAt: absoluteExpiresAt,
       restriction: null,
       elevation: null,
-      ...(session as Record<string, unknown> | undefined),
+      ...session,
     },
     degradedRecovery: false,
     factors: { password: true, totp: false, passkeys: 0, recoveryCodes: false },
@@ -464,6 +471,7 @@ export function tasselliAuthenticationState(overrides: Record<string, unknown> =
     reauthentication: { password: true, providers: [] },
     tenants: [],
     tenantsTruncated: false,
+    serverTime: new Date(now).toISOString(),
     product: null,
     ...rest,
   };

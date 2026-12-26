@@ -6,7 +6,8 @@ import type { KitMessageKey } from './messages.js';
 /** The signed-in person, as far as the screens read it. The presentation client's `AuthIdentity` satisfies it. */
 export interface CeremonyIdentity {
   userId: string;
-  session: { id: string; assurance: string };
+  /** `endsAt` (Tasselli 0.40): the instant after which the host refuses the session; `serverTime` is the clock to compare it with. */
+  session: { id: string; assurance: string; endsAt?: string };
   degradedRecovery: boolean;
   factors: { password: boolean; totp: boolean; passkeys: number; recoveryCodes: boolean };
   /** `factorElsewhere` (Tasselli 0.35): the one factor is a device key of another client, a native app, so the panel offers no enrollment. */
@@ -28,6 +29,8 @@ export interface CeremonyIdentity {
   features?: { actionConfirmation: boolean };
   /** The account change rule (Tasselli 0.36, RFC 0010), present only in `FreshFactor` mode: each password or factor change needs a step-up begun for it. */
   accountChange?: { mode: string; removalLevel: string; maximumAgeSeconds: number };
+  /** The host's clock when it read this state (Tasselli 0.40). */
+  serverTime?: string;
 }
 
 /** The BFF state (`<apiBase>/state`). The presentation client's `AuthState` satisfies it. */

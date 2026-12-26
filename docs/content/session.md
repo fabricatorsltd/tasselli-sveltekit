@@ -486,11 +486,18 @@ write.
 | `unavailable` | `error: { code, status, retryAt? }` | Any other failure; `retryAt` (ms) on a 429 with Retry-After |
 
 `identity` carries `userId`, `authority`, `session` (`id`, `assurance`, `authenticatedAt`, `absoluteExpiresAt`,
-`restriction`, `elevation`), `degradedRecovery`, `factors`, `mfa`, `password` (when reported), `loginMethods`,
+`endsAt`, `restriction`, `elevation`), `serverTime`, `degradedRecovery`, `factors`, `mfa`, `password` (when reported), `loginMethods`,
 `stepUp`, `reauthentication`, `actor` (in an impersonation), `access` (Tasselli 0.34, with `AddTasselliAccess`),
 `features` (Tasselli 0.34, with `AddTasselliActionConfirmation`), `accountChange` (Tasselli 0.36, in `FreshFactor` mode)
 and `product`. Enumerations are the camelCase names the
 state uses; tenants are not part of the Kit state.
+
+`session.endsAt` and `serverTime` (Tasselli 0.40) say when the session ends whatever the browser does, and what time it was
+at the host when it read the state. An older host sends neither, and then both are absent; `null` or anything that is not
+an instant is malformed. Take the time left from the two, `endsAt` minus `serverTime`, and count down from the moment the
+state arrived. Never compare `endsAt` with the clock of the browser, which can be wrong by hours. The end can move: a
+finished setup lifts a restriction, a new session policy changes the maximum age. An idle or a revoked session ends
+earlier. [`SessionEndNotice`](ui.md#sessionendnotice) warns the person before that moment.
 
 `access` is `{ zone, reason }`: `zone` is `{ id, displayName }` (at most 64 and 80 characters) for the host zone the request's
 address is inside, or `null` outside every zone and for an address the policy does not trust; `reason` is `null` unless
@@ -514,7 +521,7 @@ subject's account change mode is `FreshFactor` (RFC 0010): `mode` is `freshFacto
 mode or level, or another age is malformed. In `Session` mode the member is absent (see
 [fresh factor for account changes](ceremonies.md#fresh-factor-for-account-changes)).
 
-The state is Tasselli 0.29's `AuthenticationStateV2`, with the `access` and `features` members of 0.34 and the `accountChange` member of 0.36, and nothing else. `userId`, `session.id` and `actor.userId` must
+The state is Tasselli 0.29's `AuthenticationStateV2`, with the `access` and `features` members of 0.34, the `accountChange` member of 0.36, and `session.endsAt` and `serverTime` of 0.40, and nothing else. `userId`, `session.id` and `actor.userId` must
 be the lowercase "D" text of a Guid, as System.Text.Json writes them; `password` and `actor` are absent when Tasselli
 has none (it never writes them as `null`), so a `null` actor or password is malformed. A version 1 answer (whose
 `userId` was free text), any other spelling of a Guid, a malformed member, a product `stateProduct` refuses or a

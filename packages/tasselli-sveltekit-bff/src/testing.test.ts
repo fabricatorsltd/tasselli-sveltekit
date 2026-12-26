@@ -1,4 +1,5 @@
 import { assert, test } from 'vitest';
+import { parseAuthenticationState } from './session.ts';
 import { defineProductContext } from './context.ts';
 import {
   assertSignInIsolation,
@@ -137,6 +138,13 @@ test('session fixtures write Tasselli 0.29.0 wire shapes', async () => {
   assert.strictEqual(state.version, 2);
   assert.strictEqual(state.session.assurance, 'multiFactor');
   assert.isString(state.session.id, 'overriding one session member keeps the others');
+  const absoluteExpiresAt = '2026-12-31T10:00:00.000Z';
+  const ends = parseAuthenticationState(tasselliAuthenticationState({ session: { absoluteExpiresAt } }));
+  assert.strictEqual(ends.session.endsAt, absoluteExpiresAt, 'the end follows a given absolute expiry');
+  assert.isTrue(Math.abs(Date.parse(ends.serverTime!) - Date.now()) < 5_000);
+  const older = parseAuthenticationState(tasselliAuthenticationState({ serverTime: undefined, session: { endsAt: undefined } }));
+  assert.notProperty(older, 'serverTime');
+  assert.notProperty(older.session, 'endsAt');
 });
 
 type Notes = { mine: { userId: string; text: string }[]; theme: string | null };
