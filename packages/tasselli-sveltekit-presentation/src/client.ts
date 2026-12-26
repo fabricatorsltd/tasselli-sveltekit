@@ -270,7 +270,12 @@ export type AuthState<P = unknown, View = unknown> = (
       sessionErrorCode?: string;
     }
   | { status: 'second-factor-required'; methods: SecondFactorMethod[]; expiresAt: number; rememberFactorOffered?: true; rememberFactorScope?: 'zone' | 'anyNetwork' }
-  | { status: 'unavailable'; error: { code: string; status: number; retryAt?: number } }
+  | {
+      status: 'unavailable';
+      error: { code: string; status: number; retryAt?: number };
+      /** The BFF's clock, in the answer of a read with `renew: false` only. */
+      serverTime?: string;
+    }
 ) & {
   /** The token every write sends in the CSRF header. */
   csrf: string;
@@ -357,17 +362,23 @@ export interface ClientOptions {
 export interface StateOptions {
   /** The tenant whose entry the access policy judges for `access.reason` (Tasselli 0.34). */
   tenantId?: string;
+  /**
+   * `false` for a read the page makes on its own (a timer, a tab shown again): it never renews the session. Once the access
+   * credential lapsed it resolves as `unavailable` with `Bff.SessionNotRenewed`, which says nothing of the session.
+   */
+  renew?: false;
 }
 
 // A tenant id as Tasselli accepts it in `/state?tenantId=`, checked as the BFF checks it: 1 to 128 UTF-16 units, not
 // blank, no control character, and well-formed (under the u flag a surrogate matches only when it is alone).
 function stateUrl(apiBase: string, options: StateOptions | undefined): string {
   const tenantId = options?.tenantId;
-  if (tenantId === undefined) return `${apiBase}/state`;
+  const renew = options?.renew === false ? 'renew=false' : '';
+  if (tenantId === undefined) return `${apiBase}/state${renew && `?${renew}`}`;
   if (typeof tenantId !== 'string' || tenantId.length < 1 || tenantId.length > 128 || tenantId.trim() === '' || /[\p{Cc}\uD800-\uDFFF]/u.test(tenantId)) {
     throw new TypeError('tenantId must be 1 to 128 characters, not blank, with no control character.');
   }
-  return `${apiBase}/state?tenantId=${encodeURIComponent(tenantId)}`;
+  return `${apiBase}/state?tenantId=${encodeURIComponent(tenantId)}${renew && `&${renew}`}`;
 }
 
 export interface Client {
@@ -378,7 +389,7 @@ export interface Client {
    * refused (its 502) resolves as the `unavailable` state with its token; any other failure throws. `tenantId` reads it
    * for that tenant's entry (`<apiBase>/state?tenantId=`), so `identity.access.reason` says why the access policy refuses
    * it (Tasselli 0.34); a value that is not a tenant id (1 to 128 characters, not blank, no control character,
-   * well-formed) rejects with a `TypeError` before anything is sent.
+   * well-formed) rejects with a `TypeError` before anything is sent. `renew: false` never renews the session.
    */
   state<P = unknown, View = unknown>(options?: StateOptions): Promise<AuthState<P, View>>;
   /**

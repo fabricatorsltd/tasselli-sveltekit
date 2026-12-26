@@ -29,6 +29,11 @@ export interface ContextLock {
   afterStored(context: KitContext<unknown>, task: () => Promise<void>): void;
   /** Runs `task` when this call fails, also because its context could not be stored: its caller gets no result then. */
   onFailure(context: KitContext<unknown>, task: () => void): void;
+  /**
+   * This call only looks: what lapsed since the record was stored is no change by itself. Another process may be renewing
+   * the session, and a write that only drops the lapsed credential would make its write lose.
+   */
+  onlyLooks(context: KitContext<unknown>): void;
   /** Marks the session ended in this call: its rotation is stored even when another process wrote the record meanwhile. */
   end(context: KitContext<unknown>): void;
 }

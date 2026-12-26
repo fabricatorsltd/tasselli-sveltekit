@@ -1443,7 +1443,7 @@ test('session.endsAt and serverTime of Tasselli 0.40 are kept as the host writes
   assert.notProperty(older, 'serverTime');
   assert.notProperty(older.session, 'endsAt');
   const endsAt = '2026-12-26T18:00:00.1234567+00:00';
-  const serverTime = '2026-12-26T10:00:00+00:00';
+  const serverTime = '2026-12-26T10:00:00.7654321+00:00';
   const parsed = parseAuthenticationState(withState((state) => {
     state.serverTime = serverTime;
     (state.session as Record<string, unknown>).endsAt = endsAt;

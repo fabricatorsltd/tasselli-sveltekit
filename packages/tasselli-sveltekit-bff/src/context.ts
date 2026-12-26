@@ -325,6 +325,8 @@ interface OpenContext {
   due: boolean;
   /** The session ended in this call (a sign-out): its rotation is stored even when another process wrote meanwhile. */
   ended: boolean;
+  /** The call only looks: what lapsed is not stored as a change by itself. */
+  looks?: true;
   /** What runs once the context is stored and the lock released. */
   after: (() => Promise<void>)[];
   /** What runs when the call fails and its result is lost. */
@@ -701,7 +703,14 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   // leave no record behind. Answers the text to store, or undefined when nothing changed.
   const changed = (context: KitContext<Product>, state: OpenContext): string | undefined => {
     const text = textOf(context);
-    return (context.rotation ?? state.id) !== state.id || text !== state.snapshot ? text : undefined;
+    if ((context.rotation ?? state.id) !== state.id) return text;
+    if (text === state.snapshot) return undefined;
+    if (state.looks) {
+      const read = JSON.parse(state.snapshot) as KitContext<Product>;
+      expire(read);
+      if (JSON.stringify(read) === text) return undefined;
+    }
+    return text;
   };
 
   // Waits for the browser's lock; the returned function releases it. A call gives up when one holder keeps the lock for
@@ -1071,6 +1080,10 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     onFailure: (context, task) => {
       const state = open.get(context as KitContext<Product>);
       if (state) (state.failed ??= []).push(task);
+    },
+    onlyLooks: (context) => {
+      const state = open.get(context as KitContext<Product>);
+      if (state) state.looks = true;
     },
     end: (context) => {
       const state = open.get(context as KitContext<Product>);

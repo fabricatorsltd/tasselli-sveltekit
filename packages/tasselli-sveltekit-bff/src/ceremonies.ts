@@ -1975,7 +1975,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
 
   async function readState(event: RequestEvent, context: KitContext<Product>, options?: StateReadOptions): Promise<CeremonyState<State>> {
     const state = await session.readState(event, context, options);
-    const binding = state.status === 'authenticated' ? await bindingToken(event, context) : undefined;
+    // A read that does not renew tells the page whether the session it knows is still the one held here.
+    const binding = state.status === 'authenticated' || (options?.renew === false && state.status === 'unavailable') ? await bindingToken(event, context) : undefined;
     const flow = state.status === 'anonymous' || state.status === 'second-factor-required' ? await flowToken(event, context) : undefined;
     const held = context.stepUp;
     const proof = state.status === 'authenticated' && held && !held.used && held.action === undefined && held.expiresAt > Date.now() && (held.binding ?? null) === (session.strategy.binding?.(event, context) ?? null) ? { expiresAt: new Date(held.expiresAt).toISOString(), ...(held.purpose === 'accountChange' ? { purpose: 'accountChange' as const } : {}) } : undefined;
@@ -3042,7 +3043,11 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       // `?tenantId=` asks for the access policy's refusal of that tenant's entry; no other member of the query is sent.
       const tenants = event.url.searchParams.getAll('tenantId');
       if (tenants.length > 1) throw new AppError('Bff.InvalidInput', 400);
-      const state = await readState(event, context, tenants.length ? { tenantId: tenants[0] } : undefined);
+      // `?renew=false`: a page reads on its own, and its read never refreshes the session.
+      const renew = event.url.searchParams.getAll('renew');
+      if (renew.length > 1 || (renew.length === 1 && renew[0] !== 'false')) throw new AppError('Bff.InvalidInput', 400);
+      const own = renew.length === 1;
+      const state = await readState(event, context, { ...(tenants.length ? { tenantId: tenants[0] } : {}), ...(own ? { renew: false } : {}) });
       // A state the backend answered but the Kit refused (malformed, version 1, a refused product or snapshot) is a
       // real 502: the redacted unavailable state with the CSRF token, so the person can still sign out, and the error
       // code. No identity, view, shaper or OIDC outcome (a refused snapshot drops the outcome with the identity).
@@ -3050,8 +3055,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         const traceId = visibleTraceId((event.locals as TraceLocals).trace);
         return reply({ status: 'unavailable', error: { code: state.error.code, status: 502 }, csrf: state.csrf, code: state.error.code, source: 'bff', ...(traceId ? { traceId } : {}) }, 502);
       }
-      // The last OIDC flow's outcome, once, for the page it returned to.
-      const outcome = context.oidcOutcome;
+      // The last OIDC flow's outcome, once, for the page it returned to: another tab that reads on its own leaves it.
+      const outcome = own ? undefined : context.oidcOutcome;
       if (outcome) {
         delete context.oidcOutcome;
         if (typeof outcome.expiresAt === 'number' && outcome.expiresAt > Date.now()) {

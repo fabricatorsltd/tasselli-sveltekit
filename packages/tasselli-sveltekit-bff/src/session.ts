@@ -7,7 +7,7 @@ import { continuationCookieName } from './internal/continuation-cookie.ts';
 import { contextLocks } from './internal/context-lock.ts';
 import { headersFrom } from './internal/header-values.ts';
 import { identityListeners, type IdentityListener } from './internal/identity-listeners.ts';
-import { checkElevationReplay, observedOperation, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry, type ObservedOperation, type UpstreamOperation } from './internal/send.ts';
+import { checkElevationReplay, observedOperation, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, shortLimit, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry, type ObservedOperation, type ShortLimit, type UpstreamOperation } from './internal/send.ts';
 import { randomToken } from './internal/crypto.ts';
 import { dropRememberedFactor, holdRememberedFactor, readRememberedFactor, rememberedSecretPattern } from './internal/remembered.ts';
 import { shareable, type SharedRead } from './internal/shared-read.ts';
@@ -474,7 +474,12 @@ export type SessionState<P = unknown> =
       sessionErrorCode?: string;
     }
   | { status: 'second-factor-required'; methods: SecondFactorMethod[]; expiresAt: number; rememberFactorOffered?: true; rememberFactorScope?: RememberFactorScope }
-  | { status: 'unavailable'; error: { code: string; status: number; retryAt?: number } };
+  | {
+      status: 'unavailable';
+      error: { code: string; status: number; retryAt?: number };
+      /** The BFF's clock, in the answer of a read with `renew: false` only. */
+      serverTime?: string;
+    };
 
 /** What `onUnauthorized` learns of the end: the access policy's code when it refused the refresh (`sessionErrorCode`). */
 export interface SessionEnd {
@@ -842,7 +847,7 @@ export interface Session<Product, State = unknown> {
    * The authentication state; never throws for backend failures, which answer `unavailable`. `tenantId` asks the host
    * for the access policy's refusal of that tenant's entry (`access.reason`, Tasselli 0.34); a value that is not a tenant
    * id (1 to 128 characters, not blank, no control character, well-formed) throws 400 `Bff.InvalidInput` before anything
-   * is sent.
+   * is sent. `renew: false` never refreshes the session.
    */
   readState(event: RequestEvent, context: KitContext<Product>, options?: StateReadOptions): Promise<SessionState<State>>;
   /**
@@ -884,12 +889,19 @@ export interface Session<Product, State = unknown> {
 export interface StateReadOptions {
   /** The tenant whose entry the access policy judges for `access.reason` (Tasselli 0.34), sent as `?tenantId=`. */
   tenantId?: string;
+  /**
+   * `false`: the read never renews the session, for a page that reads on its own. Once the access credential lapsed the
+   * answer is `unavailable` with `Bff.SessionNotRenewed`, and nothing is sent. The session goes on.
+   */
+  renew?: false;
 }
 
 // What a pending login tells the page about remembering this device: the offer and where it would count, or nothing.
 const rememberOffer = (pending: SecondFactorPending): { rememberFactorOffered?: true; rememberFactorScope?: RememberFactorScope } =>
   rememberScopes.includes(pending.rememberFactorScope as string) ? { rememberFactorOffered: true, rememberFactorScope: pending.rememberFactorScope } : {};
 
+// How long a read with `renew: false` waits for the host.
+const unrenewedLimitMs = 10_000;
 const clientTokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const secondFactorMethods: readonly SecondFactorMethod[] = ['totp', 'passkey', 'recovery', 'deviceKeyApproval'];
 const lapsedCodes = new Set(['Authentication.InvalidSession', 'Authentication.Unauthorized']);
@@ -1058,7 +1070,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     }
   }
 
-  async function upstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: SessionRequestOptions & ElevationRetry & ElevationReplayGuard & ElevationRecovery & ObservedOperation & BackgroundCall = {}, retried = false): Promise<UpstreamResult<T>> {
+  async function upstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: SessionRequestOptions & ElevationRetry & ElevationReplayGuard & ElevationRecovery & ObservedOperation & BackgroundCall & ShortLimit = {}, retried = false): Promise<UpstreamResult<T>> {
     // A staged checkpoint is stored before anything reaches the backend.
     await lock?.flush(event, context as KitContext<unknown>);
     const write = (request.method ?? 'GET') !== 'GET';
@@ -1542,6 +1554,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     const facts = strategy.inspect(event, context);
     // No credential, no session: asking the backend would only bind the browser and store a context for nothing.
     if (!facts.refreshable && facts.accessExpiresAt === null) return withoutSession(event, context);
+    if (options?.renew === false) return readUnrenewed(event, context, query, facts);
     try {
       await ensureBinding(event, context);
       const read = () => stateValue(event, context, query);
@@ -1568,18 +1581,43 @@ export function createSession<Product = null, State = unknown>(options: SessionO
       if (signedIn) return authenticated(event, context, value);
       return withoutSession(event, context);
     } catch (error) {
-      if (!(error instanceof AppError)) throw error;
-      const retryAt = error.status !== 429 ? undefined : (error.retryAt ?? (error.retryAfterSeconds !== undefined ? Date.now() + error.retryAfterSeconds * 1000 : undefined));
-      return { status: 'unavailable', error: retryAt === undefined ? { code: error.code, status: error.status } : { code: error.code, status: error.status, retryAt } };
+      return unavailable(error);
+    }
+  }
+
+  function unavailable(error: unknown): Extract<SessionState<State>, { status: 'unavailable' }> {
+    if (!(error instanceof AppError)) throw error;
+    const retryAt = error.status !== 429 ? undefined : (error.retryAt ?? (error.retryAfterSeconds !== undefined ? Date.now() + error.retryAfterSeconds * 1000 : undefined));
+    return { status: 'unavailable', error: retryAt === undefined ? { code: error.code, status: error.status } : { code: error.code, status: error.status, retryAt } };
+  }
+
+  // The read of a page on its own (`renew: false`): no refresh, which would keep an idle session alive and, from a refused
+  // place, end it, and no new binding. A lapsed credential proves nothing about the session, so it is not signed out here.
+  // It changes nothing that the next ordinary read should decide, a refused state included, and holds the browser's lock for
+  // a short time: nobody asked for it, and the writes of the person wait behind it.
+  async function readUnrenewed(event: RequestEvent, context: KitContext<Product>, query: string, facts: SessionFacts): Promise<SessionState<State>> {
+    try {
+      lock?.onlyLooks(context as KitContext<unknown>);
+      const lapsed = () => new AppError('Bff.SessionNotRenewed', 401);
+      if (facts.accessExpiresAt === null || facts.accessExpiresAt <= Date.now()) throw lapsed();
+      let value: unknown;
+      try {
+        value = await stateValue(event, context, query, unrenewedLimitMs);
+      } catch (error) {
+        throw sessionLapsed(error) ? lapsed() : error;
+      }
+      return checkedState(event, context, value);
+    } catch (error) {
+      return { ...unavailable(error), serverTime: new Date().toISOString() };
     }
   }
 
   // The value of the state answer, read once per request and credentials (see `stateReads`). A caller that finds a
   // read in flight waits for it, and reads itself when that answer cannot be shared (a failure, or cookies set).
   // A tenant's read (`query`) is shared only with reads of the same tenant: its answer carries that tenant's reason.
-  async function stateValue(event: RequestEvent, context: KitContext<Product>, query = ''): Promise<unknown> {
+  async function stateValue(event: RequestEvent, context: KitContext<Product>, query = '', limitMs?: number): Promise<unknown> {
     const reads = readsOf(event);
-    const sent = query === '' ? {} : { query };
+    const sent = { ...(query === '' ? {} : { query }), ...(limitMs === undefined ? {} : { [shortLimit]: limitMs }) };
     if (reads.wrote) return envelopeValue((await upstream(event, context, paths.state, sent)).data);
     const key = `${requestKey(event, context, paths.state)}${query}`;
     const known = reads.reads.get(key);

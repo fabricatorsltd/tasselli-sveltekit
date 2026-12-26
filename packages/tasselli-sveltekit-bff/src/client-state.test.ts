@@ -15,7 +15,9 @@ const answerInSync: Same<OperationAnswer<unknown, Product>, CeremonyAnswer<Produ
 type EndOf<T extends { session: { endsAt?: unknown }; serverTime?: unknown }> = [T['session']['endsAt'], T['serverTime']];
 const endInSync: Same<EndOf<Pick<AuthIdentity, 'session' | 'serverTime'>>, [string | undefined, string | undefined]> = true;
 const endFromBff: Same<EndOf<Pick<AuthenticationState, 'session' | 'serverTime'>>, [string | undefined, string | undefined]> = true;
+type UnrenewedTime<T extends { status: string }> = 'serverTime' extends keyof Extract<T, { status: 'unavailable' }> ? Extract<T, { status: 'unavailable' }>['serverTime'] : never;
+const unrenewedInSync: Same<[UnrenewedTime<AuthState>, UnrenewedTime<CeremonyState>], [string | undefined, string | undefined]> = true;
 
 test('the client AuthState is the BFF CeremonyState', () => {
-  assert.isTrue(stateInSync && unknownProductInSync && answerInSync && endInSync && endFromBff);
+  assert.isTrue(stateInSync && unknownProductInSync && answerInSync && endInSync && endFromBff && unrenewedInSync);
 });

@@ -44,7 +44,7 @@ export type CeremonyAuthState = (
       sessionErrorCode?: string;
     }
   | { status: 'second-factor-required'; methods: readonly string[]; expiresAt: number; rememberFactorOffered?: true; rememberFactorScope?: 'zone' | 'anyNetwork' }
-  | { status: 'unavailable'; error: { code: string; status: number; retryAt?: number } }
+  | { status: 'unavailable'; error: { code: string; status: number; retryAt?: number }; /** The BFF's clock, after a read that does not renew. */ serverTime?: string }
 ) & {
   csrf: string;
   flowError?: string; flow?: string;

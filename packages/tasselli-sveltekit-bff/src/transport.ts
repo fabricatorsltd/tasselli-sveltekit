@@ -9,7 +9,7 @@ import { entityTag, headersFrom, idempotencyKeyPattern, strongEntityTag } from '
 import { fileBody, fileLength } from './internal/file-body.ts';
 import { bodyError } from './internal/json-body.ts';
 import type { BffConfig, BffSettings } from './internal/settings.ts';
-import { observedOperation, onAmbiguousElevation, retryUndispatchedElevation, type ElevationRecovery, type ElevationRetry, type NotDispatched, type ObservedOperation, type Send, type Upstream, type UpstreamOperation } from './internal/send.ts';
+import { observedOperation, onAmbiguousElevation, retryUndispatchedElevation, shortLimit, type ElevationRecovery, type ElevationRetry, type NotDispatched, type ObservedOperation, type Send, type ShortLimit, type Upstream, type UpstreamOperation } from './internal/send.ts';
 import { defaultSend, forwardedHeaders, safePath } from './internal/target.ts';
 import { onWorkers } from './internal/upload-body.ts';
 import { uploadBudget } from './internal/upload-budget.ts';
@@ -494,7 +494,7 @@ export function createTransport(options: TransportOptions): Transport {
 
   const readAddress = clientAddressReader();
 
-  type CallOptions = UpstreamOptions & ElevationRetry & Pick<ElevationRecovery, typeof onAmbiguousElevation> & ObservedOperation;
+  type CallOptions = UpstreamOptions & ElevationRetry & Pick<ElevationRecovery, typeof onAmbiguousElevation> & ObservedOperation & ShortLimit;
   const observe = options.observe;
   if (observe !== undefined && typeof observe !== 'function') throw new TypeError('observe must be a function.');
 
@@ -626,7 +626,7 @@ export function createTransport(options: TransportOptions): Transport {
     }
 
     // Before the file is taken: an upload that lapsed meanwhile has none any more.
-    const limitMs = route.timeoutMs ?? timeoutMs;
+    const limitMs = Math.min(route.timeoutMs ?? timeoutMs, request[shortLimit] ?? Infinity);
     uploadCalls.get(event.request)?.(limitMs);
     let raw: string | Blob | undefined;
     if (request.rawBody && typeof request.rawBody !== 'string') {

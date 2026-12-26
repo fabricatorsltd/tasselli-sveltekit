@@ -42,6 +42,12 @@ export interface ObservedOperation {
   [observedOperation]?: UpstreamOperation;
 }
 
+// Internal limit of one call, in ms, when it is shorter than the one of its route.
+export const shortLimit = Symbol('shortLimit');
+export interface ShortLimit {
+  [shortLimit]?: number;
+}
+
 /** Where and how one request reaches the backend: a base origin and a fetch (the global one, or a service binding). */
 export interface Upstream {
   origin: string;

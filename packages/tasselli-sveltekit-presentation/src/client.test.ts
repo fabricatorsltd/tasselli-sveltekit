@@ -239,6 +239,15 @@ test('state takes a refused state (502) as unavailable with its token, so sign-o
   assert.deepEqual([(await rejected(client.state())).code], ['Bff.RequestRejected']);
 });
 
+test('state with renew: false says so to the BFF, with a tenant too', async () => {
+  const { calls, fetch } = recorder([Response.json({ csrf: 'a', status: 'unavailable', error: { code: 'Bff.SessionNotRenewed', status: 401 }, serverTime: '2026-12-26T10:00:00.000Z' }), Response.json({ csrf: 'a', status: 'anonymous' })]);
+  const client = createClient({ fetch });
+  const state = await client.state({ renew: false });
+  assert.strictEqual(state.status === 'unavailable' ? state.serverTime : undefined, '2026-12-26T10:00:00.000Z');
+  await client.state({ renew: false, tenantId: 'a b' });
+  assert.deepEqual(calls.map((call) => call.url), ['/api/state?renew=false', '/api/state?tenantId=a%20b&renew=false']);
+});
+
 test('state reads a tenant\'s entry with its id encoded, keeps the token and refuses a value that is not a tenant id', async () => {
   const { calls, fetch } = recorder([
     Response.json({ csrf: 'a', status: 'authenticated', identity: { userId: 'u', access: { zone: null, reason: 'rule' } } }),

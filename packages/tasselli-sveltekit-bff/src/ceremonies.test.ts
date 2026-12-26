@@ -2896,6 +2896,114 @@ test('a product shape answers its own success body and status; errors keep the K
   assert.strictEqual((await op('/notes/broken', {})).status, 500);
 });
 
+test('getState with renew=false never refreshes the session: neither a lapsed credential nor a refused one, from a refused place or not', async () => {
+  const refresh = 'POST /auth/session/browser/refresh';
+  const { send, ceremonies, withContext, calls } = setup({
+    'GET /auth/session/browser/context': [contextAnswer()],
+    'GET /auth/identity/state': [tasselliSuccessResponse(tasselliAuthenticationState()), tasselliErrorResponse('Authentication.Unauthorized', { status: 401 }), tasselliErrorResponse('Authentication.AccessDenied', { status: 403 }), tasselliErrorResponse('Authentication.Unauthorized', { status: 401 }), tasselliSuccessResponse(tasselliAuthenticationState())],
+    [refresh]: [tasselliSessionResponse(tasselliSessionGrant(), { cookies: tasselliGrantCookies({ client: null }) })],
+  });
+  await withContext((context) => signedIn(context));
+  const read = async (query = '?renew=false') => (await send(ceremonies.getState, { url: `https://app.example/api/state${query}` })).json();
+  const good = await read();
+  assert.deepEqual([good.status, 'serverTime' in good], ['authenticated', false]);
+  const lapsed = await read();
+  assert.deepEqual([lapsed.status, lapsed.error, lapsed.binding], ['unavailable', { code: 'Bff.SessionNotRenewed', status: 401 }, good.binding], 'the same session, as far as this browser knows');
+  assert.isTrue(Math.abs(Date.parse(lapsed.serverTime) - Date.now()) < 5_000);
+  const refused = await read();
+  assert.deepEqual([refused.error.code, refused.binding], ['Authentication.AccessDenied', good.binding]);
+  assert.isTrue(await withContext((context) => 'accessRefused' in context), 'the refused place is remembered');
+  await withContext((context) => void (context.cookies[`${prefix}access`]!.expiresAt = Date.now() - 1));
+  const before = calls().length;
+  assert.strictEqual((await read()).error.code, 'Bff.SessionNotRenewed');
+  assert.strictEqual(calls().length, before, 'nothing is sent once the credential lapsed');
+  assert.notInclude(calls(), refresh);
+  for (const query of ['?renew=true', '?renew=', '?renew=false&renew=false']) assert.strictEqual((await read(query)).code, 'Bff.InvalidInput', query);
+  const person = await read('');
+  assert.deepEqual([person.status, calls().includes(refresh)], ['authenticated', true], 'a read of the person renews as before');
+});
+
+test('getState with renew=false stores nothing for a credential that only lapsed, so a refresh in another process keeps its write', async () => {
+  const { store, log, inner } = countedStore();
+  const { send, ceremonies, withContext, browser } = setup({ 'GET /auth/identity/state': [tasselliSuccessResponse(tasselliAuthenticationState())] }, { store });
+  await withContext((context) => signedIn(context));
+  // The page was read before, so the context has its ids.
+  await send(ceremonies.getState, {});
+  await withContext((context) => {
+    context.cookies[`${prefix}access`]!.expiresAt = Date.now() + 20;
+    context.stepUp = { proof: 'p', binding: 'b', expiresAt: Date.now() + 20 } as never;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  // Another process has the record open for a write that renews the session.
+  let opened!: () => void;
+  let answered!: () => void;
+  const reading = new Promise<void>((resolve) => (opened = resolve));
+  const refreshed = createContextLayer({ config: withGoogle, store: inner }).withContext(requestEvent({ method: 'POST', cookies: { '__Host-app-context': browser()! } }), async (context) => {
+    opened();
+    await new Promise<void>((resolve) => (answered = resolve));
+    context.cookies[`${prefix}access`] = { value: 'a2', expiresAt: Date.now() + 300_000, path: '/' };
+  });
+  await reading;
+  log.length = 0;
+  const read = async () => (await send(ceremonies.getState, { url: 'https://app.example/api/state?renew=false' })).json();
+  assert.strictEqual((await read()).error.code, 'Bff.SessionNotRenewed');
+  assert.deepEqual(log.filter((entry) => !entry.startsWith('read')), []);
+  answered();
+  await refreshed;
+  assert.strictEqual(await withContext((context) => context.cookies[`${prefix}access`]?.value), 'a2');
+});
+
+test('getState with renew=false that gets a refused state leaves what the context keeps for the person to the next ordinary read', async () => {
+  const bad = () => tasselliSuccessResponse({ userId: 'nobody' });
+  const { send, ceremonies, withContext } = setup({ 'GET /auth/identity/state': [bad(), bad()] });
+  await withContext((context) => {
+    signedIn(context);
+    context.oidcOutcome = { provider: 'google', purpose: 'login', outcome: 'completed', expiresAt: Date.now() + 60_000 };
+    context.elevatedUntil = Date.now() + 60_000;
+  });
+  const kept = () => withContext((context) => ['oidcOutcome' in context, 'elevatedUntil' in context]);
+  const read = await (await send(ceremonies.getState, { url: 'https://app.example/api/state?renew=false' })).json();
+  assert.deepEqual([read.status, read.error.code], ['unavailable', 'Bff.InvalidBackendResponse']);
+  assert.deepEqual(await kept(), [true, true]);
+  await send(ceremonies.getState, {});
+  assert.deepEqual(await kept(), [false, false], 'an ordinary read forgets them as before');
+});
+
+test('getState with renew=false gives up on a slow host after 10 seconds, and frees the lock of the browser', async () => {
+  // setTimeout is swapped by hand: the workers shim has no vi.
+  const { setTimeout: realSet, clearTimeout: realClear } = globalThis;
+  const timers = new Map<number, { run: () => void; ms: number }>();
+  let last = 0;
+  globalThis.setTimeout = ((run: () => void, ms = 0) => (timers.set(++last, { run, ms }), last)) as unknown as typeof setTimeout;
+  globalThis.clearTimeout = ((id: number) => void timers.delete(id)) as unknown as typeof clearTimeout;
+  try {
+    let asked!: () => void;
+    const reached = new Promise<void>((resolve) => (asked = resolve));
+    const { send, ceremonies, withContext } = setup({ 'GET /auth/identity/state': [() => (asked(), new Promise<Response>(() => {}))] });
+    await withContext((context) => signedIn(context));
+    const reading = send(ceremonies.getState, { url: 'https://app.example/api/state?renew=false' }).then((response) => response.json());
+    await reached;
+    const due = [...timers.values()].filter(({ ms }) => ms <= 10_000);
+    assert.deepEqual(due.map(({ ms }) => ms), [10_000], 'nothing ends the read earlier');
+    due[0]!.run();
+    assert.strictEqual((await reading).status, 'unavailable');
+    await withContext(() => undefined);
+  } finally {
+    Object.assign(globalThis, { setTimeout: realSet, clearTimeout: realClear });
+  }
+});
+
+test('getState with renew=false leaves the outcome of an OIDC flow to the page the flow returned to', async () => {
+  const { send, ceremonies, withContext } = setup({ 'GET /auth/identity/state': [tasselliSuccessResponse(tasselliAuthenticationState()), tasselliSuccessResponse(tasselliAuthenticationState())] });
+  await withContext((context) => {
+    signedIn(context);
+    context.oidcOutcome = { provider: 'google', purpose: 'login', outcome: 'completed', expiresAt: Date.now() + 60_000 };
+  });
+  const read = async (query: string) => (await send(ceremonies.getState, { url: `https://app.example/api/state${query}` })).json();
+  assert.notProperty(await read('?renew=false'), 'oidc');
+  assert.strictEqual((await read('')).oidc.provider, 'google');
+});
+
 test('getState sends one checked tenantId to the host for the access reason, and no other member of the query', async () => {
   const urls: string[] = [];
   const tenantState = (request: Request) => {

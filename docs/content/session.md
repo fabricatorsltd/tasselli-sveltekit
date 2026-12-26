@@ -345,7 +345,7 @@ export const PUT: RequestHandler = (event) =>
 | `renew(event, context)` | `refresh`, and a refusal ends the session as an expiry does and answers 401 `Bff.SessionExpired` (with `params.reason` set to the access policy's code, below); without a refresh credential 401 `Bff.SignInRequired`. The `refresh` ceremony calls it |
 | `authenticatedUpstream(event, context, path, options)` | Refreshes first when the access cookie is missing or expires within 30 seconds, and once after a lapsed session (401 `InvalidSession` or `Unauthorized`), then repeats the call unless it spends a proof |
 | `call(event, context, path, { query })` | A bound GET that refreshes a lapsed session once, unless a second factor or a legacy login (`loginRetry`) is pending |
-| `readState(event, context, { tenantId? })` | The authentication state (below); never throws for backend failures. `tenantId` sends `?tenantId=` to the state route, so `access.reason` names the access policy's refusal of that tenant's entry (Tasselli 0.34); an id that is not 1 to 128 characters, is blank, or holds a control character or a lone surrogate throws 400 `Bff.InvalidInput` before anything is sent. A tenant's read shares an answer only with reads of the same tenant |
+| `readState(event, context, { tenantId?, renew? })` | The authentication state (below); never throws for backend failures. `tenantId` sends `?tenantId=` to the state route, so `access.reason` names the access policy's refusal of that tenant's entry (Tasselli 0.34); an id that is not 1 to 128 characters, is blank, or holds a control character or a lone surrogate throws 400 `Bff.InvalidInput` before anything is sent. A tenant's read shares an answer only with reads of the same tenant. `renew: false` never refreshes the session ([below](#read-the-state-without-renewing-the-session)) |
 | `currentAuth(event, context)` | The signed-in person, or an `AppError` |
 
 A refresh that the backend refuses (400, 401, or 409 `RefreshSuperseded`) ends the session: the access, refresh and
@@ -544,6 +544,27 @@ nothing changes. The refusal carries no detail; to log why the product refused a
 `currentAuth` answers the `identity`, or throws 401 `Bff.SignInRequired` (no session), 401 `Bff.SessionExpired`
 (refresh refused), the 429 of the backend with `retryAfterSeconds`, the refusal of the host's access policy (below), or 503
 `Bff.BackendUnavailable`. It applies no product policy: restrictions, recovery sessions and setup are the product's decision.
+
+### Read the state without renewing the session
+
+A state read refreshes a lapsed session. That is right for a page load, not for a page that reads on its own, on a timer or
+when its tab is shown again: it would keep an idle session alive, and from a refused place it would end it. `renew: false`
+(`?renew=false` on the state route, `client.state({ renew: false })` in the browser) reads without any of that:
+
+- While the access credential lasts, the host is asked as usual. A refusal of the place is remembered (below).
+- Once it lapsed, or the host refuses it, the answer is `unavailable` with `Bff.SessionNotRenewed` (401) and nothing is
+  refreshed. This says nothing of the session: do not sign the person out for it.
+- Every `unavailable` answer of such a read carries `serverTime`, the clock of the BFF, and on the state route `binding`. A
+  page compares that clock with `endsAt`, which is the host's: keep the two servers on the same time (NTP). The
+  same `binding` as before is the same sign-in; another one is a new sign-in.
+- A credential that only lapsed is not taken out of the stored context, so by that alone such a read never makes the refresh
+  of another process lose its write. A state the Kit refuses changes nothing either: the next ordinary read decides.
+- The host has 10 seconds to answer, or less if the state route has a shorter `timeoutMs`: the other requests of the browser
+  wait behind this one.
+- Without a session the answer is `anonymous`, as always. The outcome of an OIDC flow (`oidc`) stays for the next ordinary
+  read, so a second tab does not take it from the page the flow returned to.
+
+Any other value of `renew` is 400 `Bff.InvalidInput`.
 
 ### A refused place
 

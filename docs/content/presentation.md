@@ -132,7 +132,8 @@ await client.operation('/factors/remove', { factorId }, { method: 'DELETE' });
   has a token; any other non-2xx answer throws `AppRequestError`. `state({ tenantId })` reads
   `<apiBase>/state?tenantId=<id>`, so `identity.access.reason` names the access policy's refusal of that tenant's entry
   (Tasselli 0.34); an id that is not 1 to 128 characters, is blank, holds a control character or a lone surrogate
-  rejects with a `TypeError` before anything is sent.
+  rejects with a `TypeError` before anything is sent. `state({ renew: false })` is for a read the page makes on its own: it
+  [never renews the session](session.md#read-the-state-without-renewing-the-session).
 - `createClient({ state })` takes the state the page was rendered with, as its server `load` returned it. The client then has
   the token and the person from the start: the first operation reads no state, and when somebody else signed in in another
   tab meanwhile it ends with `Bff.StaleResponse` and is not sent for them. Without the option the client learns the person

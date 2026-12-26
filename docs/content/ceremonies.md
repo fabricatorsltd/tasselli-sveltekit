@@ -118,13 +118,14 @@ An invalid scope (including a mixed scope, extra fields, or a `session` without 
   OIDC begin or `cancel`. `flowErrorReason: 'factorElsewhere'` comes with it when Tasselli 0.35 refused the login with
   an `MfaSetupRequired` whose one factor is a device key of another client, a native app, and goes with it.
 - `flow` (pending anonymous login only): the opaque scope for the flow shown by this state.
-- `binding` (signed in only): an opaque value of the backend binding, an HMAC under the context's own key. Two reads
+- `binding` (signed in, or `unavailable` for a read with `renew=false`): an opaque value of the backend binding, an HMAC under the context's own key. Two reads
   give the same value while the binding stays, and another after a sign-in or a new client binding. It grants nothing;
   a page names it with its session to scope `cancel`.
 
 A `?tenantId=<id>` in the URL of `getState` is sent on to the host's state read, so `identity.access.reason` names the
 access policy's refusal of that tenant's entry (Tasselli 0.34). Only that member goes; a repeated, blank or malformed
 one (not 1 to 128 characters, a control character, a lone surrogate) answers 400 `Bff.InvalidInput` with nothing sent.
+`?renew=false` is a read that [never renews the session](session.md#read-the-state-without-renewing-the-session).
 
 A state the Kit refuses (`unavailable` with `Bff.InvalidBackendResponse`: malformed, version 1, a subject or actor
 that is not a lowercase Guid, a snapshot `stateProduct` or `stateCheck` refuses) answers HTTP 502 with
