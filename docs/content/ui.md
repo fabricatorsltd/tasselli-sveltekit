@@ -1,7 +1,7 @@
 # Build screens with the UI primitives
 
 `@tasselli/sveltekit-ui` holds the Svelte 5 primitives every product screen needs: `Dialog`,
-`ConfirmDialog`, `Field`, `DataTable`, `Toast`, `Select`, `Notice` and `CopyValue`. They carry no product concept, no brand and no
+`ConfirmDialog`, `Field`, `DataTable`, `Toast`, `Select`, `Notice`, `SessionEndNotice` and `CopyValue`. They carry no product concept, no brand and no
 copy of their own: the theme is a table of CSS custom properties with neutral defaults, the text is the reserved `kit`
 catalog namespace with product overrides, and icons and error messages come from callbacks the product passes. The
 ceremony screens (step-up, sign-in, security and accessibility panels) have [their own guide](ceremonies-ui.md);
@@ -112,6 +112,22 @@ Italian page, or copy the file into the product's catalog as its `it` locale:
 | `kit.notice.copy_label` | Copy error code {code} | `Notice` copy button name |
 | `kit.notice.copied` | Copied | `Notice` |
 | `kit.notice.copy_failed` | Copy failed. Select the code and copy it by hand. | `Notice` |
+| `kit.session_end.region` | End of the session | `SessionEndNotice` |
+| `kit.session_end.warning` | Your session ends in {time}. Using the page does not extend it: sign in again to go on. | `SessionEndNotice` |
+| `kit.session_end.ended` | Your session has ended. What is on this page stays as it is. Sign in again before you send it. | `SessionEndNotice` |
+| `kit.session_end.signed_out` | You are no longer signed in. What is on this page stays as it is. Sign in again before you send it. | `SessionEndNotice` |
+| `kit.session_end.other_person` | Another person has signed in in this browser. This page still belongs to the previous account. | `SessionEndNotice` |
+| `kit.session_end.less_than_minute` | less than a minute | `SessionEndNotice` |
+| `kit.session_end.minute_one` | {count} minute | `SessionEndNotice` |
+| `kit.session_end.minute_other` | {count} minutes | `SessionEndNotice` |
+| `kit.session_end.hour_one` | {count} hour | `SessionEndNotice` |
+| `kit.session_end.hour_other` | {count} hours | `SessionEndNotice` |
+| `kit.session_end.hours_minutes` | {hours} and {minutes} | `SessionEndNotice` |
+| `kit.session_end.sign_in` | Sign in again | `SessionEndNotice` |
+| `kit.session_end.sign_in_tab` | Sign in again in a new tab | `SessionEndNotice` |
+| `kit.session_end.sign_in_here` | Sign in here | `SessionEndNotice` |
+| `kit.session_end.sign_in_here_hint` | Signing in here leaves this page: what you have not saved is lost. | `SessionEndNotice` |
+| `kit.session_end.close` | Close this notice | `SessionEndNotice` |
 
 Every component also takes its visible text as props (`label`, `confirmLabel`, `hint`, `placeholder`, ...), so a
 screen can say something specific without a catalog key.
@@ -480,6 +496,61 @@ its `actions` included, while the region stays in the page:
 A message that is in the page from the start needs no announcement: pass `live={false}` to leave out the role. Changing `kind` on a mounted `Notice` changes its role, which assistive technology does not
 reliably follow either; replace the component instead.
 
+## SessionEndNotice
+
+A session ends at a fixed moment, whatever the person does on the page. `SessionEndNotice` warns before that moment and says
+when it came (WCAG 2.2.1). It needs Tasselli 0.40, whose state says when the session ends
+([`session.endsAt`](session.md#the-authentication-state)); with an older host it shows nothing. Put it once in the layout of
+the signed-in pages, before the content:
+
+```svelte
+<SessionEndNotice state={data.state} signInHref="/sign-in" onEnd={({ reason }) => stopPolling(reason)} />
+```
+
+| Prop | Default | Purpose |
+| --- | --- | --- |
+| `client` | the provider's `client` | Reads the state again. The presentation client also tells the notice of each state it sees, a sign-in on this page included. |
+| `state` | none | The state the page was rendered with. Leave it out when the client was created with it. Each new value counts, so a sign-in through a form action is seen too. Without either, the notice reads the state once when it starts. |
+| `warnAtMs` | `[600_000, 120_000]` | How long before the end to warn. Keep the shortest well over 20 seconds: a person needs the time to act. |
+| `signInHref` | none | The sign-in page, linked in a new tab, which keeps this page, and here, with a line that says what is lost. The page has to let a person who is still signed in sign in again. |
+| `onSignIn()` | none | Signs in again without leaving the page, for example in a dialog. Its button takes the place of the link that leaves the page. The notice goes away after the sign-in and its button with it: give that dialog a `returnFocus`. Not offered for `otherPerson`, where the page can [write nothing more](presentation.md#when-another-person-signs-in-under-the-page): `signInHref` is, when set. |
+| `onEnd({ reason })` | none | Called once for each end of a session: `time`, `signedOut` (closed before its time: a sign-out in another tab, too long without use) or `otherPerson` (another person signed in in this browser). It is called again when a later session ends, and when an end that a wrong clock caused was taken back and the real one comes, and with `otherPerson` when another person signs in after an end. |
+| `class` | none | On the notice. |
+
+Each threshold shows the notice once, with the time left in hours and minutes. Closing it lasts until the next one, and puts
+the focus back where it was. The end shows it again. A new sign-in of the same person takes it away, in this tab or another.
+Signing out on the page itself shows nothing.
+
+**What it does not know.** A session that nobody uses can end earlier, when its idle time is up, and so can one that is revoked:
+the state does not say when, so no warning comes before. The notice then says that the person is no longer signed in, once a
+read finds it.
+
+**What it does not do.** It never takes the focus, never navigates and changes nothing else in the page, so what the person
+wrote stays. It is in the flow of the page and covers nothing; if you make it `sticky` with `class`, set `scroll-padding` on
+the page, or it can hide the field that has the focus. While a modal dialog is open the rest of the page cannot be reached, so
+the notice moves to the top of the dialog and goes back when it closes. The dialog scrolls when it is too small for both, and
+the field that has the focus stays in view.
+
+**Screen readers.** Two live regions are in the page from the start, also in the server's HTML, and are empty. Each stage is
+announced once, politely; the shortest threshold and the end as an `alert`. The minutes that go by are not announced. A stage
+reached in a hidden tab is announced when the tab is shown.
+
+**When it reads.** Before it shows a stage, every two minutes while it warns, and when the tab, the window or the network
+comes back, so also after the computer slept; while no stage is near, a return to the tab or the window reads at most every 30
+seconds. It counts from the clock of the server, so a wrong clock of the computer changes nothing. One that is changed while
+the network is down can show the end too early: the next good read takes it back. An answer that nobody is signed in is asked
+for once more before the end is shown, since a sign-in in another tab can overtake a read. Its reads [never renew the session](session.md#read-the-state-without-renewing-the-session), and it goes on
+with what it knows when one fails. After the end no timer reads. Tabs of one browser read one at a time and share the answer
+(`navigator.locks`, `BroadcastChannel`, by the provider's `apiBase`). A session revoked at the host is seen while its access
+credential still works, or with the next request of the person.
+
+**After the end.** A write through `client.operation` fails with 401 and the page stays; once the person has signed in again
+in another tab, the same write goes through. When another person signed in, no write of the page does: once the client has found
+them each one ends with `Bff.StaleResponse` and is not sent, the sign-in and the sign-out of the page included. What was typed
+stays on the page, and nothing is sent until the page [is loaded again](presentation.md#when-another-person-signs-in-under-the-page).
+On `otherPerson`, offer that: the notice does not reload the page by itself. A native form whose action redirects to the sign-in loses its text, and so does a
+page that navigates on any 401. Use `onEnd` to stop the reads of your own that would do so.
+
 ## CopyValue
 
 A value the person copies (a key, an address, a list of codes), with a copy button and, when asked, a download.
@@ -555,7 +626,7 @@ Types are exported from each component's module:
 
 | Subpath | Runtime | Surface |
 | --- | --- | --- |
-| `/UiProvider.svelte`, `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/CopyValue.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/LinkPassword.svelte`, `/NotificationBell.svelte`, `/NotificationInbox.svelte`, `/NotificationPreferences.svelte`, `/WebhookSubscriptions.svelte`, `/CommandPalette.svelte` | Workers-safe (render on the server, behave in the browser) | the components |
+| `/UiProvider.svelte`, `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/SessionEndNotice.svelte`, `/CopyValue.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/LinkPassword.svelte`, `/NotificationBell.svelte`, `/NotificationInbox.svelte`, `/NotificationPreferences.svelte`, `/WebhookSubscriptions.svelte`, `/CommandPalette.svelte` | Workers-safe (render on the server, behave in the browser) | the components |
 | `/context` | Workers-safe | `setUiContext`, `getUiContext`, `isStepUpRequired`, `stepUpRequiredCode`, `kitErrorMessage`, and the `UiConfig`, `IconResolver`, `ErrorMessage`, `StepUpHandler` types |
 | `/messages` | Workers-safe | `kitMessages`, `kitMessageKeys`, `createTranslate`, `lookupMessage`, `formatMessage` |
 | `/messages/en.json` | file | the English `kit` catalog |

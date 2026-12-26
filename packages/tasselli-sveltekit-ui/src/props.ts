@@ -5,6 +5,7 @@ import type { InstantFormatter, QrRenderer, StepUpRequest, UiConfig } from './co
 import type { CeremonyAuthState, CeremonyClient } from './ceremony.js';
 import type { EmailCodeFormat } from './email-code.js';
 import type { NotificationClient, NotificationFeed, NotificationItem, NotificationScopeChoice, NotificationTypePreference } from './notifications.js';
+import type { SessionEndClient, SessionEndReason } from './session-end.js';
 import type { WebhookAction, WebhookClient, WebhookType } from './webhooks.js';
 
 export interface UiProviderProps extends UiConfig {
@@ -140,6 +141,22 @@ export interface NoticeProps {
   actions?: Snippet;
   /** `false` leaves out the `alert` or `status` role, for a message that is in the page from the start. Default `true`. */
   live?: boolean;
+  class?: string;
+}
+
+export interface SessionEndNoticeProps {
+  /** The BFF client. Default: the provider's `client`. The presentation client also tells the notice of each state it reads. */
+  client?: SessionEndClient;
+  /** The state the page was rendered with, for a page whose client was not created with it. Each new value counts. */
+  state?: CeremonyAuthState | null;
+  /** How long before the end to warn, in ms. Default 10 and 2 minutes; the shortest is announced as an alert. */
+  warnAtMs?: readonly number[];
+  /** The sign-in page. The notice links it in a new tab, which keeps this page, and here, which leaves it. */
+  signInHref?: string;
+  /** Signs in again without a link, for example in a dialog. It takes the place of the link that leaves the page. */
+  onSignIn?: () => void;
+  /** Called once when the session is over. The notice says it and changes nothing else in the page. */
+  onEnd?: (end: { reason: SessionEndReason }) => void;
   class?: string;
 }
 

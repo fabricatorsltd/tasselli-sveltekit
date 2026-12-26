@@ -20,6 +20,7 @@ import NotificationPreferences from './NotificationPreferences.svelte';
 import Notice from './Notice.svelte';
 import SecurityPanel from './SecurityPanel.svelte';
 import Select from './Select.svelte';
+import SessionEndNotice from './SessionEndNotice.svelte';
 import StepUpDialog from './StepUpDialog.svelte';
 import Toast from './Toast.svelte';
 import UiProvider from './UiProvider.svelte';
@@ -42,6 +43,16 @@ describe('server rendering', () => {
     expect(body).toContain('aria-labelledby');
     expect(body).toContain('Rename');
     expect(body).toContain('aria-label="Close"');
+  });
+
+  it('renders of SessionEndNotice only its empty live regions, and reads nothing', () => {
+    const state = vi.fn();
+    const known = { status: 'authenticated', csrf: 'c', identity: { userId: 'u', session: { id: 's', assurance: 'primary', endsAt: '2020-01-01T00:00:00Z' }, serverTime: '2020-01-01T00:00:00Z' } } as never;
+    const { body } = render(SessionEndNotice, { props: { client: { state }, state: known, signInHref: '/sign-in' } });
+    expect(body.replace(/<[^>]*>/g, '').trim()).toBe('');
+    expect(body).toContain('role="status"');
+    expect(body).toContain('role="alert"');
+    expect(state).not.toHaveBeenCalled();
   });
 
   it('renders ConfirmDialog with its trigger and the shift hint', () => {

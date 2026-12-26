@@ -79,7 +79,10 @@
     if (typeof initialFocus === 'string') target = dialog.querySelector<HTMLElement>(initialFocus);
     else if (typeof initialFocus === 'function') target = initialFocus();
     else target = initialFocus;
-    target ??= tabbables(dialog.querySelector('[data-kit-body]') ?? dialog)[0] ?? tabbables(dialog.querySelector('[data-kit-footer]') ?? dialog)[0] ?? tabbables(dialog).find((item) => item !== body);
+    // Not the notice of the session's end, which can be above the body: a person who opens a dialog starts with the dialog.
+    const items = tabbables(dialog).filter((item) => item !== body && !item.closest('[data-session-end]'));
+    const within = (part: string) => items.find((item) => dialog.querySelector(part)?.contains(item));
+    target ??= within('[data-kit-body]') ?? within('[data-kit-footer]') ?? items[0];
     (target ?? dialog).focus();
   }
 
