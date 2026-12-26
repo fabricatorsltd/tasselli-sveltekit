@@ -155,8 +155,15 @@ export interface SessionEndNoticeProps {
   signInHref?: string;
   /** Signs in again without a link, for example in a dialog. It takes the place of the link that leaves the page. */
   onSignIn?: () => void;
-  /** Called once when the session is over. The notice says it and changes nothing else in the page. */
+  /** Called once when the session is over. The notice says it; besides `holdForms` it changes nothing else in the page. */
   onEnd?: (end: { reason: SessionEndReason }) => void;
+  /**
+   * Once the session is over, keeps the browser from posting a form of the page, which would lose what was typed, and shows
+   * the notice. The person sends it again after the sign-in. Default true. It leaves alone a form that a script handles, one
+   * that posts to `signInHref`, and one inside an element with `data-kit-after-end`. A form with a token of the page is
+   * refused after the new sign-in, and its answer replaces the page: send it with `client.operation`.
+   */
+  holdForms?: boolean;
   class?: string;
 }
 

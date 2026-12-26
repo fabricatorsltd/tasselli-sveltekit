@@ -24,6 +24,8 @@ export interface SessionEndView {
   readonly urgent: boolean;
   /** Goes up once for each stage, when a visible page reaches it: the moment to announce it. */
   readonly said: number;
+  /** The person is signed in again after a write was kept back: it has to be sent again. */
+  readonly back?: boolean;
 }
 
 /** The browser's events that make the page read again; tests pass their own. */
@@ -50,6 +52,8 @@ export interface SessionEndWatchOptions {
   page?: SessionEndPageEvents;
   locks?: SessionEndLocks | undefined;
   channel?: ((name: string) => SessionEndChannel) | undefined;
+  /** The forms in the page now: when the session ends, what is in them was written by the person of the page. */
+  forms?(): Iterable<object>;
 }
 
 export interface SessionEndWatch {
@@ -58,7 +62,21 @@ export interface SessionEndWatch {
   observe(state: CeremonyAuthState | null | undefined): void;
   /** Hides the stage on show; the next one shows again. */
   dismiss(): void;
+  /** Somebody writes in `form`: the person of the page. */
+  wrote(form: object): void;
+  /** `form` was emptied: it is nobody's again. */
+  emptied(form: object): void;
+  /** Whether a form has to stay: the session is over, by a stage or by the clock alone, or the person who wrote in the form,
+   * or whose page it was in at the end of the session, is not the one signed in now. */
+  holds(form: object): boolean;
+  /** The page kept `form` back: shows why, also when the notice was closed, and asks the host once more. */
+  hold(form: object): void;
 }
+
+// Whose the forms are: of the person who wrote in them, or whose session ended with them in the page. For as long as the form
+// is there, whatever the page and its notice do meanwhile: new data, a sign-out or another person's sign-in on the page do
+// not empty its fields.
+const writers = new WeakMap<object, string>();
 
 // No timer is longer: a longer one could pass the 32-bit limit of setTimeout, and would notice a sleep too late.
 const tickMs = 60_000;
@@ -175,6 +193,11 @@ export function createSessionEndWatch(client: SessionEndClient | undefined, opti
   let stage: SessionEndView['stage'];
   let hidden: SessionEndView['stage'];
   let said = 0;
+  // The person whose form was kept back, until they are signed in again, and then until the notice that says so goes.
+  let missed: { person: string; form: { isConnected?: boolean } } | undefined;
+  let returned: string | undefined;
+  // A form was kept back while no session of the page is over: the notice says why.
+  let kept = false;
   // A stage reached while nobody looked at the page is announced when it is shown again.
   let unsaid = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -202,8 +225,20 @@ export function createSessionEndWatch(client: SessionEndClient | undefined, opti
   // Whether an answer of about that moment is here already, this tab's or another's.
   const answered = (at: number) => Math.abs(at - answeredAt) < sharedMs || (answeredAt > at && answeredAt <= Date.now());
 
+  // Also by the clock alone: after a sleep a person can be faster than the timer.
+  const ended = () => over !== undefined || (!!seen?.session && left(seen, true) <= 0);
+
+  const holds = (form: object) => running && (ended() || (writers.has(form) && writers.get(form) !== seen?.session?.userId));
+
+  function wrote(form: object) {
+    if (owner !== undefined && !writers.has(form)) writers.set(form, owner);
+  }
+
   function finish(reason: SessionEndReason) {
     over = reason;
+    returned = undefined;
+    kept = false;
+    for (const form of options.forms?.() ?? []) wrote(form);
     // Another person under the page is news also after an end that was told: the page has something else to do.
     if (told && (reason !== 'otherPerson' || told === reason)) return;
     told = reason;
@@ -267,11 +302,29 @@ export function createSessionEndWatch(client: SessionEndClient | undefined, opti
       stage = next;
       unsaid = false;
       if (next !== undefined && next !== hidden) {
-        if (page.visible()) said += 1;
-        else unsaid = true;
+        // A warning for the person signed in now is newer than the press that was kept back.
+        kept = false;
+        announce();
       }
     }
-    show({ stage: next === hidden ? undefined : next, leftMs, urgent: typeof next !== 'number' || next === warnAt[0], said });
+    const person = seen?.session?.userId;
+    if (returned !== person) returned = undefined;
+    if (missed && missed.person === person && !over) {
+      kept = false;
+      // Without the form there is nothing to send again.
+      if (missed.form.isConnected !== false) {
+        returned = person;
+        announce();
+      }
+      missed = undefined;
+    }
+    const on = kept ? (seen?.session ? 'otherPerson' : seen?.session === null ? 'signedOut' : 'time') : next === hidden ? undefined : next;
+    show({ stage: on, leftMs, urgent: typeof on !== 'number' || on === warnAt[0], said, back: returned !== undefined });
+  }
+
+  function announce() {
+    if (page.visible()) said += 1;
+    else unsaid = true;
   }
 
   function schedule(ms: number) {
@@ -335,7 +388,7 @@ export function createSessionEndWatch(client: SessionEndClient | undefined, opti
 
   // Nobody signed in, before the time was up, is asked once more, with the cookie the browser has then. With `why` an answer
   // that is here already is not enough: `nobody`, an ordinary read has just said so and this is the second question; `back`,
-  // the person of the page signed in again, and the client writes again only after a read of its own.
+  // the person of the page may have signed in again, and the client writes again only after a read of its own.
   function read(why?: 'nobody' | 'back'): Promise<boolean> {
     if (why && reading) return reading.then(() => read(why));
     triedAt = performance.now();
@@ -439,8 +492,8 @@ export function createSessionEndWatch(client: SessionEndClient | undefined, opti
       said += 1;
     }
     // Nobody signed in, or a host that does not say when the session ends: there is nothing to look for.
-    if (!over && seen && ((seen.session === null && !owner) || (seen.session && seen.session.endsAt === undefined))) return;
-    if (answered(Date.now()) || (!always && calm())) evaluate();
+    if (!over && missed === undefined && seen && ((seen.session === null && !owner) || (seen.session && seen.session.endsAt === undefined))) return;
+    if (answered(Date.now()) || (!always && missed === undefined && calm())) evaluate();
     else void check();
   }
 
@@ -459,7 +512,11 @@ export function createSessionEndWatch(client: SessionEndClient | undefined, opti
       const unsure = !!fromClient && !!seen && fromClient.session?.id !== seen.session?.id;
       if (fromClient && !unsure && (!seen || fromClient.age <= seen.age)) {
         seen = undefined;
-        take(fromClient, 'page', keeps(known));
+        // The client has seen another person under the page already.
+        if (known.blocked && typeof known.person === 'string') {
+          owner = known.person;
+          take(fromClient, 'read');
+        } else take(fromClient, 'page', keeps(known));
       }
       const stops = [
         page.onVisible(() => comeBack()),
@@ -496,8 +553,25 @@ export function createSessionEndWatch(client: SessionEndClient | undefined, opti
     },
     dismiss() {
       hidden = stage;
+      returned = undefined;
+      kept = false;
       publish(stage);
       evaluate();
+    },
+    wrote,
+    emptied: (form) => void writers.delete(form),
+    holds,
+    hold(form) {
+      if (!holds(form)) return;
+      if (!over && ended()) finish('time');
+      wrote(form);
+      const person = writers.get(form);
+      missed = person === undefined ? undefined : { person, form };
+      kept = !over;
+      hidden = undefined;
+      said += 1;
+      publish(over ?? stage);
+      void check('back');
     },
   };
 }

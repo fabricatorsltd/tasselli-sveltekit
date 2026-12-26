@@ -307,6 +307,98 @@ test('shows nothing for a host that does not say when the session ends', async (
   expect(app.reads).toHaveLength(1);
 });
 
+// A page with forms whose session is over, and what the browser posted from it.
+async function over(context: BrowserContext, query = '?forms') {
+  const posted: string[] = [];
+  await context.route(/\/(orders|sign-out|sign-in)(\?|$)/, (route) => {
+    const request = route.request();
+    posted.push(`${request.method()} ${new URL(request.url()).pathname} ${request.postData() ?? ''}`.trim());
+    return route.fulfill({ contentType: 'text/html', body: '<title>Gone</title>' });
+  });
+  const app = await host(context, { minutes: 1 });
+  const page = await app.open(query);
+  await page.getByLabel('Order').fill('Ten boxes');
+  await app.pass(minute + 1_000);
+  await expect(notice(page)).toContainText('Your session has ended.');
+  return { app, page, posted };
+}
+
+test('keeps a form of the browser on the page after the end, and says when it can be sent again', async ({ context }) => {
+  const { app, page, posted } = await over(context);
+  await page.getByRole('button', { name: 'Close this notice' }).click();
+  await expect(notice(page)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Save order' }).click();
+  await app.pass(1_000);
+  await expect(notice(page)).toBeInViewport();
+  await expect(live(page, 'alert')).toContainText('Your session has ended.');
+  await expect(page.getByLabel('Order')).toHaveValue('Ten boxes');
+  await page.getByLabel('Order').press('Enter');
+  await page.getByRole('button', { name: 'Post from a search' }).click();
+  await app.pass(1_000);
+  expect(posted).toEqual([]);
+
+  app.session = { id: 's2', userId: ada };
+  app.endsAt = app.now + 60 * minute;
+  await page.getByRole('button', { name: 'Save order' }).click();
+  await app.pass(1_000);
+  await expect(notice(page)).toContainText('You are signed in. The form was not sent: send it again.');
+  await expect(live(page, 'alert')).toContainText('The form was not sent');
+  await expect(notice(page).getByRole('link')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Save order' })).toBeFocused();
+  expect(posted).toEqual([]);
+  await page.getByRole('button', { name: 'Save order' }).click();
+  await expect(page).toHaveTitle('Gone');
+  expect(posted).toEqual(['POST /orders action=Ten+boxes&kind=draft']);
+});
+
+test('gives the focus back when its links go and it stays to say that a form was not sent', async ({ context }) => {
+  const { app, page } = await over(context, '?forms');
+  await page.getByRole('button', { name: 'Save order' }).click();
+  await app.pass(3_000);
+  await notice(page).getByRole('link', { name: 'Sign in again in a new tab' }).focus();
+  app.session = { id: 's2', userId: ada };
+  app.endsAt = app.now + 60 * minute;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await app.pass(1_000);
+  await expect(notice(page)).toContainText('The form was not sent');
+  await expect(page.getByRole('button', { name: 'Save order' })).toBeFocused();
+});
+
+test('keeps the form of a person from being sent under another one', async ({ context }) => {
+  const { app, page, posted } = await over(context);
+  app.session = { id: 's2', userId: '7c9e6679-7425-40de-944b-e07fc1f90ae7' };
+  app.endsAt = app.now + 60 * minute;
+  for (let press = 0; press < 2; press += 1) {
+    await page.getByRole('button', { name: 'Save order' }).click();
+    await app.pass(1_000);
+    await expect(notice(page)).toContainText('Another person has signed in');
+  }
+  await expect(page.getByLabel('Order')).toHaveValue('Ten boxes');
+  expect(posted).toEqual([]);
+});
+
+test('leaves alone the forms that a script handles, that sign in or out, or that only read', async ({ context }) => {
+  const { app, page, posted } = await over(context);
+  await page.getByRole('button', { name: 'Save by script' }).click();
+  await expect(page.getByTestId('handled')).toHaveText('1');
+  for (const [name, sent] of [['Sign in natively', 'POST /sign-in'], ['Sign out', 'POST /sign-out'], ['Search', 'GET /orders']] as const) {
+    await expect(notice(page)).toContainText('Your session has ended.');
+    await page.getByRole('button', { name, exact: true }).click();
+    await expect(page).toHaveTitle('Gone');
+    expect(posted.splice(0)).toEqual([sent]);
+    // Loaded again, the page finds out by itself that the session is over still.
+    await page.goBack();
+    await app.pass(1_000);
+  }
+});
+
+test('holds no form when the page says so', async ({ context }) => {
+  const { page, posted } = await over(context, '?forms&free');
+  await page.getByRole('button', { name: 'Save order' }).click();
+  await expect(page).toHaveTitle('Gone');
+  expect(posted).toEqual(['POST /orders action=Ten+boxes&kind=draft']);
+});
+
 test('speaks Italian from the catalog', async ({ context }) => {
   const app = await host(context, { minutes: 9 });
   const page = await app.open('?it');

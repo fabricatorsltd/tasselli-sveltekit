@@ -194,7 +194,8 @@ code.
 
 - `AuthFlow` takes `onBusyChange(activity)`, which tells the page that a sign-in is running and which one (RFC 0029).
 - New component `/SessionEndNotice.svelte` (workers-safe): warns 10 and 2 minutes before the session ends, says when it is
-  over, and offers to sign in again. It needs Tasselli 0.40, and shows nothing with an older host. New messages
+  over, and offers to sign in again. Once it is over, a form that the browser would post stays on the page with what was
+  typed (`holdForms`, on by default). It needs Tasselli 0.40, and shows nothing with an older host. New messages
   `kit.session_end.*`, in English and Italian. Update `@tasselli/sveltekit-bff` and `@tasselli/sveltekit-presentation` with
   it. See [SessionEndNotice](docs/content/ui.md#sessionendnotice).
 - `SecurityPanel` takes `canRemoveFactor(factor)`, which leaves out "Remove" on a row. It hides the button only: the backend

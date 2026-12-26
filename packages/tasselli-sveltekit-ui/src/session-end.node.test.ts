@@ -735,6 +735,253 @@ describe('the session end watch', () => {
     }
   });
 
+  const form = {};
+
+  it('keeps a write back once the session is over, shows a closed end again, and says when it can be sent again', async () => {
+    const page = tab();
+    page.watch.observe(hostState(true));
+    page.watch.start();
+    await pass(59.5 * minute);
+    expect(page.watch.holds({})).toBe(false);
+    page.watch.hold(form);
+    expect(page.view().stage).toBe(2 * minute);
+    await pass(minute);
+    page.watch.dismiss();
+    expect([page.view().stage, page.watch.holds({})]).toEqual([undefined, true]);
+    const { said } = page.view();
+    const before = reads;
+    page.watch.hold(form);
+    expect(page.view()).toMatchObject({ stage: 'time', said: said + 1, back: false });
+    await pass(0);
+    expect(reads).toBe(before + 1);
+    offline = true;
+    page.watch.hold(form);
+    await pass(0);
+    expect(page.view()).toMatchObject({ stage: 'time', back: false });
+    offline = false;
+    session = { id: 's2', userId: ada };
+    endsAt = hostNow() + hour;
+    page.watch.hold(form);
+    page.watch.hold(form);
+    await pass(0);
+    expect(page.view()).toMatchObject({ stage: undefined, back: true });
+    expect([page.watch.holds({}), page.ends]).toEqual([false, ['time']]);
+    page.watch.dismiss();
+    expect(page.view().back).toBe(false);
+  });
+
+  it('says nothing of a write when none was kept back, or when another person signed in', async () => {
+    for (const held of [false, true]) {
+      session = { id: 's1', userId: ada };
+      endsAt = hostNow() + minute;
+      const page = tab();
+      page.watch.observe(hostState(true));
+      const stop = page.watch.start();
+      await pass(1.1 * minute);
+      if (held) page.watch.hold(form);
+      session = held ? { id: 's2', userId: grace } : { id: 's2', userId: ada };
+      endsAt = hostNow() + hour;
+      page.focus();
+      await pass(3_000);
+      page.focus();
+      await pass(0);
+      expect(page.view()).toMatchObject({ stage: held ? 'otherPerson' : undefined, back: false });
+      expect(page.watch.holds({})).toBe(held);
+      stop();
+    }
+  });
+
+  it('is over after a sleep before a timer says so, and stays so until a read names the person', async () => {
+    for (const who of ['nobody', 'unknown', 'same', 'other'] as const) {
+      session = { id: 's1', userId: ada };
+      lapsed = false;
+      endsAt = hostNow() + hour;
+      const page = tab();
+      page.watch.observe(hostState(true));
+      const stop = page.watch.start();
+      await pass(1_000);
+      vi.setSystemTime(Date.now() + 2 * hour);
+      slept += 2 * hour;
+      if (who !== 'nobody') {
+        session = { id: 's2', userId: who === 'same' ? ada : grace };
+        endsAt = hostNow() + hour;
+        lapsed = who === 'unknown';
+      }
+      expect(page.watch.holds({})).toBe(true);
+      page.watch.hold(form);
+      expect(page.view().stage).toBe('time');
+      await pass(0);
+      expect(page.view()).toMatchObject({ nobody: { stage: 'time' }, unknown: { stage: 'time' }, same: { stage: undefined, back: true }, other: { stage: 'otherPerson', back: false } }[who]);
+      expect(page.watch.holds({})).toBe(who !== 'same');
+      stop();
+    }
+  });
+
+  // After Ada's end the page itself changes hands: what she wrote is in `written`, and `fresh` came later.
+  it.each(['time', 'signedOut', 'otherPerson'] as const)('keeps the form of the person whose session ended (%s) through new data of the page', async (reason) => {
+    const [written, fresh] = [{}, {}];
+    const page = tab({ forms: () => [written] });
+    page.watch.observe(hostState(true));
+    page.watch.start();
+    await pass(reason === 'time' ? hour : 40_000);
+    if (reason !== 'time') {
+      session = reason === 'signedOut' ? null : { id: 's2', userId: grace };
+      endsAt = hostNow() + 9 * hour;
+      page.focus();
+      await pass(3_000);
+    }
+    expect(page.view().stage).toBe(reason);
+    if (reason !== 'otherPerson') {
+      session = null;
+      page.watch.observe(hostState());
+      expect(page.watch.holds(written)).toBe(true);
+      page.watch.hold(written);
+      await pass(3_000);
+      expect(page.view()).toMatchObject({ stage: reason, back: false });
+      page.watch.dismiss();
+    }
+    session = { id: 's3', userId: grace };
+    endsAt = hostNow() + 9 * hour;
+    page.watch.observe(hostState());
+    expect(page.view()).toMatchObject({ stage: undefined, back: false });
+    expect([page.watch.holds(written), page.watch.holds(fresh)]).toEqual([true, false]);
+    const { said } = page.view();
+    page.watch.hold(written);
+    await pass(3_000);
+    expect(page.view()).toMatchObject({ stage: 'otherPerson', back: false, said: said + 1 });
+    page.watch.dismiss();
+    expect(page.view().stage).toBeUndefined();
+    expect(page.watch.holds(written)).toBe(true);
+  });
+
+  it.each([null, { id: 's2', userId: grace }])('keeps a form somebody wrote in when the page has news before any read (%j)', async (next) => {
+    for (const asleep of [false, true]) {
+      const [written, untouched] = [{}, {}];
+      session = { id: 's1', userId: ada };
+      endsAt = hostNow() + hour;
+      const page = tab();
+      page.watch.observe(hostState(true));
+      const stop = page.watch.start();
+      page.watch.wrote(written);
+      await pass(1_000);
+      expect(page.watch.holds(written)).toBe(false);
+      if (asleep) {
+        vi.setSystemTime(Date.now() + 2 * hour);
+        slept += 2 * hour;
+      }
+      session = next;
+      endsAt = hostNow() + 3 * minute;
+      page.watch.observe(hostState());
+      expect(page.view().stage).toBe(next ? 10 * minute : undefined);
+      expect([page.watch.holds(written), page.watch.holds(untouched)]).toEqual([true, false]);
+      page.watch.hold(written);
+      await pass(0);
+      expect(page.view().stage).toBe(next ? 'otherPerson' : 'signedOut');
+      // The time of the person signed in now is running out: that is newer.
+      await pass(1.5 * minute);
+      if (next) expect(page.view().stage).toBe(2 * minute);
+      page.watch.emptied(written);
+      expect(page.watch.holds(written)).toBe(false);
+      stop();
+    }
+  });
+
+  it('does not ask to send again a form that has left the page', async () => {
+    const form = { isConnected: true };
+    const page = tab();
+    page.watch.observe(hostState(true));
+    page.watch.start();
+    await pass(hour);
+    page.watch.hold(form);
+    await pass(3_000);
+    form.isConnected = false;
+    session = { id: 's2', userId: ada };
+    endsAt = hostNow() + hour;
+    page.focus();
+    await pass(0);
+    expect(page.view()).toMatchObject({ stage: undefined, back: false });
+  });
+
+  it('keeps the form after the notice starts again, and lets it go once its person is back', async () => {
+    const written = {};
+    const page = tab({ forms: () => [written] });
+    page.watch.observe(hostState(true));
+    const stop = page.watch.start();
+    await pass(hour);
+    expect(page.view().stage).toBe('time');
+    stop();
+    session = null;
+    const again = tab({ forms: () => [written] });
+    again.watch.observe(hostState());
+    again.watch.start();
+    expect(again.watch.holds(written)).toBe(true);
+    again.watch.hold(written);
+    expect(again.view().stage).toBe('signedOut');
+    await pass(3_000);
+    session = { id: 's2', userId: ada };
+    endsAt = hostNow() + hour;
+    again.focus();
+    await pass(0);
+    expect(again.view()).toMatchObject({ stage: undefined, back: true });
+    expect(again.watch.holds(written)).toBe(false);
+  });
+
+  it('keeps the person of a client that refuses its writes, when the notice starts', async () => {
+    session = { id: 's2', userId: grace };
+    const known = { value: hostState(), wall: Date.now(), mono: performance.now(), from: 'read', person: ada, blocked: true };
+    const client = { state: async () => hostState(), [Symbol.for('fabricatorsltd.tasselli-sveltekit-presentation.person')]: { lastState: () => known } };
+    const written = {};
+    const page = tab({ forms: () => [written] }, client);
+    page.watch.start();
+    expect(page.view().stage).toBe('otherPerson');
+    expect(page.watch.holds(written)).toBe(true);
+  });
+
+  it('takes back that the person is signed in when they sign out, or another person signs in on the page', async () => {
+    for (const next of [null, { id: 's3', userId: grace }]) {
+      const written = {};
+      session = { id: 's1', userId: ada };
+      endsAt = hostNow() + minute;
+      const page = tab({ forms: () => [written] });
+      page.watch.observe(hostState(true));
+      const stop = page.watch.start();
+      await pass(minute);
+      page.watch.hold(written);
+      await pass(3_000);
+      session = { id: 's2', userId: ada };
+      endsAt = hostNow() + hour;
+      page.focus();
+      await pass(3_000);
+      expect(page.view().back).toBe(true);
+      session = next;
+      page.watch.observe(hostState());
+      expect(page.view()).toMatchObject({ stage: undefined, back: false });
+      expect(page.watch.holds(written)).toBe(true);
+      stop();
+    }
+  });
+
+  it('announces that a form was not sent when the hidden page is shown again', async () => {
+    const channel = channels();
+    const [page, other] = [tab({ channel }), tab({ channel })];
+    page.watch.observe(hostState(true));
+    page.watch.start();
+    await pass(hour);
+    page.watch.hold({});
+    await pass(3_000);
+    page.hide();
+    const { said } = page.view();
+    session = { id: 's2', userId: ada };
+    endsAt = hostNow() + hour;
+    other.watch.observe(hostState());
+    other.watch.start();
+    await pass(10);
+    expect(page.view()).toMatchObject({ back: true, said });
+    page.show();
+    await pass(0);
+    expect(page.view()).toMatchObject({ back: true, said: said + 1 });
+  });
+
   it('stops with its timers and listeners', async () => {
     const page = tab();
     page.watch.observe(hostState(true));

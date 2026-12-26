@@ -37,6 +37,7 @@
   "kit.session_end.ended": "La sessione è terminata. Il contenuto di questa pagina resta com'è. Accedi di nuovo prima di inviarlo.",
   "kit.session_end.signed_out": "Non hai più l'accesso. Il contenuto di questa pagina resta com'è. Accedi di nuovo prima di inviarlo.",
   "kit.session_end.other_person": "Un'altra persona ha effettuato l'accesso in questo browser. Questa pagina appartiene ancora all'account precedente.",
+  "kit.session_end.back": "Hai effettuato l'accesso. Il modulo non è stato inviato: invialo di nuovo.",
   "kit.session_end.less_than_minute": "meno di un minuto",
   "kit.session_end.minute_one": "{count} minuto",
   "kit.session_end.minute_other": "{count} minuti",

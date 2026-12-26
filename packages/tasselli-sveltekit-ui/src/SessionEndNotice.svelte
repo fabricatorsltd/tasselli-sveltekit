@@ -12,7 +12,7 @@
   // Warns before the session ends and says when it is over. In the flow of the page: it covers nothing and never takes the
   // focus. Two live regions stay in the page, empty, and get the text of each stage once; the notice itself, which counts
   // the minutes, is not live. While a modal dialog is open the rest of the page is inert, so the notice moves into it.
-  let { client: own, state: known, warnAtMs = [600_000, 120_000], signInHref, onSignIn, onEnd, class: className }: SessionEndNoticeProps = $props();
+  let { client: own, state: known, warnAtMs = [600_000, 120_000], signInHref, onSignIn, onEnd, holdForms = true, class: className }: SessionEndNoticeProps = $props();
 
   const ui = getUiContext();
   const id = $props.id();
@@ -22,6 +22,7 @@
   let watch: SessionEndWatch | undefined;
   let root = $state<HTMLElement>();
   let home = $state<HTMLElement>();
+  let links = $state<HTMLElement>();
   let inDialog = $state(false);
   let polite = $state('');
   let assertive = $state('');
@@ -30,10 +31,11 @@
   let handed: SessionEndNoticeProps['state'];
 
   $effect(() => {
-    const started = createSessionEndWatch(client, { warnAtMs: thresholds.split(',').map(Number), apiBase: ui.apiBase, onEnd: (reason) => untrack(() => onEnd?.({ reason })) }, (next) => {
+    const started = createSessionEndWatch(client, { warnAtMs: thresholds.split(',').map(Number), apiBase: ui.apiBase, forms: () => document.querySelectorAll('form'), onEnd: (reason) => untrack(() => onEnd?.({ reason })) }, (next) => {
       if (next.stage === undefined) {
-        giveBack();
-        polite = assertive = '';
+        // The links go also when the notice stays to say that a form was not sent.
+        if (!next.back || links?.contains(document.activeElement)) giveBack();
+        if (!next.back) polite = assertive = '';
       }
       view = next;
     });
@@ -61,8 +63,10 @@
   const endText = { time: 'kit.session_end.ended', signedOut: 'kit.session_end.signed_out', otherPerson: 'kit.session_end.other_person' } as const satisfies Record<SessionEndReason, string>;
   // Under another person the client of the page sends nothing, its sign-in included.
   const signInOnPage = $derived(view.stage === 'otherPerson' ? undefined : onSignIn);
-  const shown = $derived(view.stage !== undefined);
-  const text = $derived(view.stage === undefined ? '' : typeof view.stage === 'number' ? ui.t('kit.session_end.warning', { time: time(view.leftMs) }) : ui.t(endText[view.stage]));
+  const shown = $derived(view.stage !== undefined || !!view.back);
+  const stageText = $derived(view.stage === undefined ? '' : typeof view.stage === 'number' ? ui.t('kit.session_end.warning', { time: time(view.leftMs) }) : ui.t(endText[view.stage]));
+
+  const text = $derived([view.back ? ui.t('kit.session_end.back') : '', stageText].filter(Boolean).join(' '));
 
   function time(ms: number): string {
     const { hours, minutes } = leftParts(ms);
@@ -166,6 +170,51 @@
     };
   });
 
+  // A form the browser itself would post leaves the page, and what was typed is lost at the sign-in. It is the last to
+  // hear of the event: a form that a script handles has been taken from the browser by then, and is left alone. A form kept
+  // here is never sent later by itself: the person sends it again.
+  function submit(event: SubmitEvent) {
+    if (event.defaultPrevented || !(event.target instanceof HTMLFormElement) || !watch?.holds(event.target) || !leaves(event.target, event.submitter)) return;
+    event.preventDefault();
+    watch.hold(event.target);
+    void tick().then(() => root?.scrollIntoView({ block: 'nearest' }));
+  }
+
+  function leaves(form: HTMLFormElement, by: HTMLElement | null): boolean {
+    // Attributes, not properties: a field named `action` or `method` hides the property of the form.
+    const of = (name: string) => by?.getAttribute(`form${name}`) ?? form.getAttribute(name) ?? '';
+    if (of('method').toLowerCase() !== 'post' || form.closest('[data-kit-after-end]') || by?.closest('[data-kit-after-end]')) return false;
+    if (!['', '_self', '_parent', '_top'].includes(of('target').toLowerCase())) return false;
+    try {
+      const to = new URL(of('action') || location.href, document.baseURI);
+      const signIn = signInHref ? new URL(signInHref, document.baseURI) : undefined;
+      return to.origin === location.origin && !(signIn?.origin === to.origin && signIn.pathname === to.pathname);
+    } catch {
+      return false;
+    }
+  }
+
+  $effect(() => {
+    if (!holdForms) return;
+    // Whose a form is has to be known before the page has another person: from the first thing written in it.
+    const formOf = ({ target }: Event) => (target instanceof Element ? ((target as HTMLInputElement).form ?? target.closest('form')) : null);
+    const input = (event: Event) => {
+      const form = formOf(event);
+      if (form) watch?.wrote(form);
+    };
+    const reset = (event: Event) => {
+      if (event.target instanceof HTMLFormElement && !event.defaultPrevented) watch?.emptied(event.target);
+    };
+    window.addEventListener('submit', submit);
+    window.addEventListener('input', input, true);
+    window.addEventListener('reset', reset);
+    return () => {
+      window.removeEventListener('submit', submit);
+      window.removeEventListener('input', input, true);
+      window.removeEventListener('reset', reset);
+    };
+  });
+
   function focusin(event: FocusEvent) {
     const from = event.relatedTarget;
     if (from instanceof HTMLElement && !root?.contains(from)) before = from;
@@ -196,8 +245,8 @@
         <Notice kind="warning" live={false}>
           {#snippet children()}
             <span class="kit-session-end__text">{text}</span>
-            {#if signInHref || signInOnPage}
-              <span class="kit-session-end__actions">
+            {#if view.stage !== undefined && (signInHref || signInOnPage)}
+              <span bind:this={links} class="kit-session-end__actions">
                 {#if signInHref}<a class="kit-session-end__link" href={signInHref} target="_blank" rel="noopener">{ui.t('kit.session_end.sign_in_tab')}</a>{/if}
                 {#if signInOnPage}<Button small onclick={() => signInOnPage?.()}>{ui.t('kit.session_end.sign_in')}</Button>
                 {:else if signInHref}<a class="kit-session-end__link" href={signInHref} aria-describedby="{id}-here">{ui.t('kit.session_end.sign_in_here')}</a>{/if}

@@ -51,6 +51,32 @@ describe('SessionEndNotice', () => {
     expect(screen.getAllByRole('button')).toHaveLength(1);
   });
 
+  it('keeps a form somebody wrote in when the data of the page is of another person, until it is emptied', async () => {
+    const form = document.createElement('form');
+    form.method = 'post';
+    form.innerHTML = '<input aria-label="Order" />';
+    document.body.append(form);
+    // The DOM of the tests has no scrolling.
+    const scroll = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scroll;
+    const press = () => {
+      const event = new SubmitEvent('submit', { bubbles: true, cancelable: true });
+      form.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const { rerender } = render(SessionEndHost, { props: { notice: { state: signedIn(60) } } });
+    await userEvent.setup().type(screen.getByLabelText('Order'), 'Ten boxes');
+    expect(press()).toBe(false);
+    await rerender({ notice: { state: signedIn(90, 's2', 'u2') } });
+    expect(notice()).toBeNull();
+    expect(press()).toBe(true);
+    await waitFor(() => expect(notice()?.textContent).toContain('Another person has signed in'));
+    await waitFor(() => expect(scroll).toHaveBeenCalled());
+    form.reset();
+    expect(press()).toBe(false);
+    form.remove();
+  });
+
   it('says the end, that the session was closed and that another person signed in, each with its reason', async () => {
     for (const [answer, text, reason] of [
       [signedIn(-1), 'Your session has ended.', 'time'],

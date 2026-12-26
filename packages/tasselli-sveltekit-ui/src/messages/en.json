@@ -37,6 +37,7 @@
   "kit.session_end.ended": "Your session has ended. What is on this page stays as it is. Sign in again before you send it.",
   "kit.session_end.signed_out": "You are no longer signed in. What is on this page stays as it is. Sign in again before you send it.",
   "kit.session_end.other_person": "Another person has signed in in this browser. This page still belongs to the previous account.",
+  "kit.session_end.back": "You are signed in. The form was not sent: send it again.",
   "kit.session_end.less_than_minute": "less than a minute",
   "kit.session_end.minute_one": "{count} minute",
   "kit.session_end.minute_other": "{count} minutes",

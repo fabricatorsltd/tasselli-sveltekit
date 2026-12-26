@@ -117,6 +117,7 @@ Italian page, or copy the file into the product's catalog as its `it` locale:
 | `kit.session_end.ended` | Your session has ended. What is on this page stays as it is. Sign in again before you send it. | `SessionEndNotice` |
 | `kit.session_end.signed_out` | You are no longer signed in. What is on this page stays as it is. Sign in again before you send it. | `SessionEndNotice` |
 | `kit.session_end.other_person` | Another person has signed in in this browser. This page still belongs to the previous account. | `SessionEndNotice` |
+| `kit.session_end.back` | You are signed in. The form was not sent: send it again. | `SessionEndNotice` |
 | `kit.session_end.less_than_minute` | less than a minute | `SessionEndNotice` |
 | `kit.session_end.minute_one` | {count} minute | `SessionEndNotice` |
 | `kit.session_end.minute_other` | {count} minutes | `SessionEndNotice` |
@@ -515,6 +516,7 @@ the signed-in pages, before the content:
 | `signInHref` | none | The sign-in page, linked in a new tab, which keeps this page, and here, with a line that says what is lost. The page has to let a person who is still signed in sign in again. |
 | `onSignIn()` | none | Signs in again without leaving the page, for example in a dialog. Its button takes the place of the link that leaves the page. The notice goes away after the sign-in and its button with it: give that dialog a `returnFocus`. Not offered for `otherPerson`, where the page can [write nothing more](presentation.md#when-another-person-signs-in-under-the-page): `signInHref` is, when set. |
 | `onEnd({ reason })` | none | Called once for each end of a session: `time`, `signedOut` (closed before its time: a sign-out in another tab, too long without use) or `otherPerson` (another person signed in in this browser). It is called again when a later session ends, and when an end that a wrong clock caused was taken back and the real one comes, and with `otherPerson` when another person signs in after an end. |
+| `holdForms` | `true` | Once the session is over, a form that the browser would post stays on the page; see [Forms](#forms-after-the-end). |
 | `class` | none | On the notice. |
 
 Each threshold shows the notice once, with the time left in hours and minutes. Closing it lasts until the next one, and puts
@@ -525,11 +527,11 @@ Signing out on the page itself shows nothing.
 the state does not say when, so no warning comes before. The notice then says that the person is no longer signed in, once a
 read finds it.
 
-**What it does not do.** It never takes the focus, never navigates and changes nothing else in the page, so what the person
-wrote stays. It is in the flow of the page and covers nothing; if you make it `sticky` with `class`, set `scroll-padding` on
-the page, or it can hide the field that has the focus. While a modal dialog is open the rest of the page cannot be reached, so
-the notice moves to the top of the dialog and goes back when it closes. The dialog scrolls when it is too small for both, and
-the field that has the focus stays in view.
+**What it does not do.** It never takes the focus, never navigates and, besides [holding forms](#forms-after-the-end), changes
+nothing else in the page, so what the person wrote stays. It is in the flow of the page and covers nothing; if you make it
+`sticky` with `class`, set `scroll-padding` on the page, or it can hide the field that has the focus. While a modal dialog is
+open the rest of the page cannot be reached, so the notice moves to the top of the dialog and goes back when it closes. The
+dialog scrolls when it is too small for both, and the field that has the focus stays in view.
 
 **Screen readers.** Two live regions are in the page from the start, also in the server's HTML, and are empty. Each stage is
 announced once, politely; the shortest threshold and the end as an `alert`. The minutes that go by are not announced. A stage
@@ -548,8 +550,46 @@ credential still works, or with the next request of the person.
 in another tab, the same write goes through. When another person signed in, no write of the page does: once the client has found
 them each one ends with `Bff.StaleResponse` and is not sent, the sign-in and the sign-out of the page included. What was typed
 stays on the page, and nothing is sent until the page [is loaded again](presentation.md#when-another-person-signs-in-under-the-page).
-On `otherPerson`, offer that: the notice does not reload the page by itself. A native form whose action redirects to the sign-in loses its text, and so does a
-page that navigates on any 401. Use `onEnd` to stop the reads of your own that would do so.
+On `otherPerson`, offer that: the notice does not reload the page by itself. A page that navigates on any 401 loses its text: use `onEnd` to stop the reads
+of your own that would do so.
+
+### Forms after the end
+
+A form with `method="post"` that the browser itself sends replaces the page, and after the end its answer is a sign-in or an
+error: what was typed is lost. While the session is over the notice keeps such a form on the page, shows itself again if it was
+closed, and asks the host once more. It never sends the form by itself. When the person is signed in again, in another tab for
+example, it says that the form was not sent and that they can send it again.
+
+It leaves alone:
+
+- a form that a script handles (`preventDefault`): the screens of the Kit, `client.operation` in a handler, and
+  `use:enhance`. With `use:enhance` call `cancel()` in your own function after `onEnd`, if a redirect or an error page would
+  take the text away;
+- a form with `method="get"`, one that opens in another tab or frame, and one that posts to another origin;
+- a form that posts to the path of `signInHref`, and one inside an element with `data-kit-after-end`. **Give that attribute to
+  a sign-in or sign-out form that posts to another path**, or it is held too:
+
+```svelte
+<form method="post" action="/sign-out" data-kit-after-end><button>Sign out</button></form>
+```
+
+A form belongs to the person who wrote in it, or whose session ended while it was in the page, and goes only while that person is
+signed in. Under another person it stays until it is emptied (`reset`) or the page is loaded again, also when the page has new
+data or that person signed in on it.
+
+Limits:
+
+- an end that the page does not know yet, such as a revoked or idle session that no read has found, holds nothing;
+- `form.submit()` in a script fires no event, and a handler that calls `stopPropagation()` hides it: neither form is held;
+- text typed before the page is hydrated, or set by a script, does not tell whose the form is. If new `state` data then names
+  another person before the notice found the end, the form goes;
+- a form that a script empties without `form.reset()` stays with the person who wrote in it first;
+- a form that carries a token of the page is refused after the new sign-in, since its token is the old one, and the answer
+  replaces the page: send it with `client.operation`;
+- without a `client` the notice cannot ask the host. A form then goes again after new `state` data, or once the notice of another
+  tab has told this one of the sign-in.
+
+`holdForms={false}` turns all this off.
 
 ## CopyValue
 
