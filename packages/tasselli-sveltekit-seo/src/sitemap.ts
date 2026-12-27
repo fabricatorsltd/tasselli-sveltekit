@@ -125,6 +125,15 @@ async function settles(work: Promise<unknown>): Promise<boolean> {
   }
 }
 
+/** The path as SvelteKit's router compares it: an address written with escapes it does not need is the same address. */
+function addressOf(pathname: string): string {
+  try {
+    return pathname.split('%25').map(decodeURI).join('%25').replace(/%[0-9a-f]{2}/gi, (escape) => escape.toUpperCase());
+  } catch {
+    return pathname;
+  }
+}
+
 function limitsOf(options: SitemapOptions<never>) {
   const maxUrls = options.maxUrls ?? sitemapLimits.urls;
   const maxBytes = options.maxBytes ?? sitemapLimits.bytes;
@@ -197,7 +206,7 @@ export function sitemapHandler<E extends UrlEvent = UrlEvent>(options: SitemapOp
 
   // The sitemap of an address, from what is held or computed now; a failure is not held.
   async function sitemapOf(event: E, origin: string, wanted: number): Promise<Built> {
-    const key = `${event.url.origin}\n${origin}\n${event.url.pathname}`;
+    const key = `${event.url.origin}\n${origin}\n${addressOf(event.url.pathname)}`;
     for (;;) {
       const found = held.get(key);
       if (found && found.until > Date.now() && (wanted > found.total || found.parts.has(wanted))) return found;
