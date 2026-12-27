@@ -1001,7 +1001,8 @@ test('a forged state is refused by the real host without ending the flow; a deni
   const flow = (await other.state()).flow;
   const cancel = (body: object) => other.send(other.bff.cancel, { method: 'POST', url: `${publicOrigin}/api/cancel`, headers: { origin: publicOrigin, 'sec-fetch-site': 'same-origin', 'x-app-csrf': other.csrf()!, 'content-type': 'application/json' }, body: JSON.stringify(body) });
   assert.match(flow, /^[A-Za-z0-9_-]{43}$/);
-  assert.equal((await cancel({})).status, 200);
+  const unnamed = await cancel({});
+  assert.deepEqual([unnamed.status, (await unnamed.json()).code], [409, 'Bff.FlowRequired']);
   assert.equal((await other.context()).pending?.kind, 'oidc');
   const cancelled = await cancel({ flow });
   assert.equal(cancelled.status, 200);
