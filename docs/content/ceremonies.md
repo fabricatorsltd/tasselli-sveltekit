@@ -101,7 +101,8 @@ its associated challenge, login step and OIDC bridge state. It answers anonymous
 or a context holding session credentials, answers 200 with `{ "state": null }` without a backend request.
 
 Bodyless and `{}` still work for legacy signed-in callers. In an anonymous context they return current state
-without cancelling. Present an existing flow with its scope. If the state has no flow (for example, an already
+without cancelling: a sign-in begun there, at a provider too, can still be finished until it expires. So a sign-in page of
+your own sends the `flow` of the state it shows. Present an existing flow with its scope. If the state has no flow (for example, an already
 expired or pre-upgrade flow), `AuthFlow` returns to login locally. Preserve `flow` in a custom state projection.
 An invalid scope (including a mixed scope, extra fields, or a `session` without `binding`) answers 400
 `Bff.InvalidInput`. A nonempty body with another media type answers 415 `Bff.JsonRequired`.
