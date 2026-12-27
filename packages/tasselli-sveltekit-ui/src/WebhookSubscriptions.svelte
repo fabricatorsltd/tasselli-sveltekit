@@ -884,6 +884,7 @@
                 title={ui.t('kit.webhooks.disable_title', { name })}
                 description={ui.t(offers('enable') ? 'kit.webhooks.disable_text' : 'kit.webhooks.disable_text_no_enable')}
                 confirmLabel={ui.t('kit.webhooks.disable')}
+                item={row.id}
                 action={() => setEnabled(row, false)}
                 onDone={async (answer) => {
                   failure = undefined;
@@ -918,6 +919,7 @@
                 title={ui.t('kit.webhooks.rotate_title', { name })}
                 description={ui.t('kit.webhooks.rotate_text')}
                 confirmLabel={ui.t('kit.webhooks.rotate')}
+                item={row.id}
                 action={() => rotate(row)}
                 onDone={(value) => rotated(value as string)}
               >
@@ -932,6 +934,7 @@
                 description={ui.t('kit.webhooks.delete_text')}
                 confirmLabel={ui.t('kit.webhooks.delete')}
                 tone="danger"
+                item={row.id}
                 action={() => remove(row)}
                 onDone={() => deleted(row)}
                 returnFocus={() => heading}
@@ -1000,6 +1003,7 @@
                       description={ui.t('kit.webhooks.secret_end_text')}
                       confirmLabel={ui.t('kit.webhooks.secret_end')}
                       tone="danger"
+                      item={entry.id}
                       action={() => endSecret(editing, entry.id)}
                       onDone={secretEnded}
                     >

@@ -527,6 +527,55 @@ describe('ConfirmDialog: what was confirmed', () => {
     await waitFor(() => expect(view.sent).toEqual(['B']));
   });
 
+  const changed = 'This changed while you were confirming. Check it and confirm again.';
+
+  it.each([
+    ['its item', { title: 'Delete?', item: 'A' }, { title: 'Delete?', item: 'B' }],
+    ['the title, without an item', { title: 'Delete invoice A?' }, { title: 'Delete invoice B?' }],
+    ['the description, without an item', { title: 'Delete?', description: 'Invoice A' }, { title: 'Delete?', description: 'Invoice B' }],
+  ])('runs nothing on Confirm when %s changed since the dialog opened, and asks again', async (_what, first, next) => {
+    const action = vi.fn(async () => 'done');
+    const confirm = { label: 'Delete', typed: { phrase: 'delete' }, action, ...first } as ConfirmDialogProps;
+    const view = render(Host, { props: { confirm } });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    await user.keyboard('delete');
+    await view.rerender({ confirm: { ...confirm, ...next } });
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+    const dialog = screen.getByRole('alertdialog');
+    await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toBe(changed));
+    expect(action).not.toHaveBeenCalled();
+    expect((within(dialog).getByRole('textbox') as HTMLInputElement).value).toBe('');
+    await user.type(within(dialog).getByRole('textbox'), 'delete{Enter}');
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(dialogOf()).toBeNull());
+  });
+
+  it('takes the item of each opening', async () => {
+    const action = vi.fn(async () => 'done');
+    const confirm = { title: 'Delete?', label: 'Delete', item: 'A', action } as ConfirmDialogProps;
+    const view = render(Host, { props: { confirm } });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await view.rerender({ confirm: { ...confirm, item: 'B' } });
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+  });
+
+  it('runs at once for the same item when only its words changed, before Confirm and during the step-up', async () => {
+    const view = waiting({ item: 'A' });
+    await view.user.click(view.trigger);
+    await view.move('A, paid');
+    await view.user.keyboard('delete{Enter}');
+    await waitFor(() => expect(view.stepUp).toHaveBeenCalled());
+    await view.move('A, sent');
+    view.answer();
+    await waitFor(() => expect(view.sent).toEqual(['A, sent']));
+    await waitFor(() => expect(dialogOf()).toBeNull());
+  });
+
   it('runs the action again after the step-up while the question is the same', async () => {
     const view = waiting();
     await typeAndConfirm(view.user, view.trigger);

@@ -85,8 +85,10 @@
   const hintText = $derived(hint ?? ui.t('kit.confirm.shift_skip'));
   const typedOk = $derived(mode === 'challenge' ? !challenge?.phrase || phraseMatches({ phrase: challenge.phrase.text, caseSensitive: challenge.phrase.caseSensitive }, phrase) : !typed || phraseMatches(typed, phrase));
   const errorText = $derived(moved ? ui.t('kit.confirm.action_notice_changed') : failure ? ceremonyErrorMessage(ui, failure.error) : '');
-  // What the person was asked. The action reads the page when it runs, so after a wait it runs only for the same question.
-  const question = () => JSON.stringify([title, description, typed?.phrase, resumeKey, item]);
+  // What the person is asked about: the item, or without one the words. The action reads the page when it runs, so it runs only
+  // for what the dialog opened with, also after a step-up.
+  const question = () => JSON.stringify(item === undefined ? [title, description, typed?.phrase, resumeKey] : { item });
+  let opened: string | undefined;
   // The resource's name comes from the host and may carry bidi controls: it is isolated, and a blank one is left out.
   const targetText = $derived.by(() => {
     if (!challenge) return '';
@@ -120,12 +122,22 @@
     else begin();
   }
 
+  // Something else is here now: nothing runs, and the person is asked about that.
+  function askAgain() {
+    failure = undefined;
+    phrase = '';
+    moved = true;
+    opened = question();
+    open = true;
+  }
+
   async function execute(fromDialog: boolean) {
     if (pending) return;
+    const asked = question();
+    if (fromDialog && opened !== undefined && opened !== asked) return askAgain();
     pending = true;
     failure = undefined;
     moved = false;
-    const asked = question();
     const opening = closings;
     let changed = false;
     let closed = false;
@@ -145,12 +157,7 @@
     const outcome = await runAction(() => action(), { isStepUp, stepUp: again });
     pending = false;
     if (closed) return;
-    if (changed) {
-      phrase = '';
-      moved = true;
-      open = true;
-      return;
-    }
+    if (changed) return askAgain();
     // The dialog was closed and opened again while this ran: what is on screen now is another question.
     const reopened = open && closings !== opening;
     if (outcome.status === 'done') {
@@ -277,6 +284,7 @@
     if (!open) {
       closings += 1;
       asked = false;
+      opened = undefined;
       // What was typed and what failed belong to this opening, however it closed and however the next one starts.
       untrack(() => {
         phrase = '';
@@ -289,6 +297,7 @@
       });
       return;
     }
+    untrack(() => (opened ??= question()));
     if (!confirmable || asked) return;
     asked = true;
     untrack(() => void ask());

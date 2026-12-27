@@ -269,9 +269,8 @@ code.
 - `AuthFlow` takes `loginIdentifier="email"` for a host that finds an account by its address only: the field is labelled
   "Email" on the sign-in, email link and password reset screens, and a value without `@` is marked instead of sent. Without
   it nothing changes. New messages `kit.auth.login_email` and `kit.auth.login_not_email`, in English and Italian.
-- `ConfirmDialog` takes `item`, the id of what the action is about: a step-up under way when it changes runs nothing and the dialog
-  asks again. One that left the page runs nothing more. **Migration:** keep the dialog mounted until the step-up ends, also inside a menu that
-  closes. See [ConfirmDialog](docs/content/ui.md#confirmdialog).
+- `ConfirmDialog` takes `item`, the id of what the action is about. When it, or without it the words, changed since the dialog opened,
+  Confirm runs nothing and the dialog asks again. **Migration:** keep the dialog mounted until the step-up ends. See [ConfirmDialog](docs/content/ui.md#confirmdialog).
 - `WorkflowActions` takes `item`, the id of the entity: after a step-up the move is sent only for the same entity in the same state.
 - The notification feed empties as soon as `SessionEndNotice`, or any read with `renew: false`, finds another person signed in. It was at the
   next read of the feed. Update the presentation package with it.

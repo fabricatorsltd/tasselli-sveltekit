@@ -799,6 +799,7 @@
               requiresStepUp
               isStepUp={changeRefusal}
               stepUp={changeStepUp}
+              item={factor.id}
               action={() => removeFactor(factor)}
               onDone={() => saidAfterClose(ui.t('kit.security.removed'))}
               returnFocus={() => listHeading}
@@ -989,6 +990,7 @@
                   title={ui.t('kit.security.session_current_title')}
                   description={ui.t('kit.security.session_current_text')}
                   confirmLabel={ui.t('kit.security.revoke_confirm')}
+                  item={entry.id}
                   action={() => endSession(entry)}
                   onDone={signedOut}
                 >
@@ -1002,6 +1004,7 @@
                   description={ui.t('kit.security.session_revoke_text')}
                   confirmLabel={ui.t('kit.security.revoke_confirm')}
                   requiresStepUp
+                  item={entry.id}
                   action={() => endSession(entry)}
                   onDone={async () => !(await signedOut()) && saidAfterClose(ui.t('kit.security.session_revoked'))}
                   returnFocus={() => sessionsHeading}

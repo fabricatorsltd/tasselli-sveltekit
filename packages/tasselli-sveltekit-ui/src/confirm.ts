@@ -63,8 +63,8 @@ export interface ConfirmDialogBase {
   isStepUp?: (error: unknown) => boolean;
   /**
    * What the action is about, as an id of the product: the item, with its revision when it has one. It is not shown. Give it
-   * when `title` and `description` do not name the item: a step-up under way when it changes runs nothing, and the dialog
-   * asks again.
+   * when `title` and `description` do not name the item. When it changes while the dialog is open or during a step-up, nothing
+   * runs and the dialog asks again. With it the words may change freely; without it any change of the words counts.
    */
   item?: string | number;
   /** Called with the action's result once it succeeded, from the dialog or after a skip. */
