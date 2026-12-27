@@ -54,6 +54,7 @@
   "kit.error.too_many_attempts": "Too many attempts. Wait a moment and try again.",
   "kit.error.account_blocked": "This account cannot be used right now. Contact support.",
   "kit.error.factor_exists": "This method is already set up.",
+  "kit.error.last_login_method": "This is your only way to sign in. Add another one first, then remove it.",
   "kit.error.flow_expired": "This step expired. Start again.",
   "kit.error.network": "The server could not be reached. Check the connection and try again.",
   "kit.error.outcome_unknown": "The result is not known. Reload the page to see where things stand.",

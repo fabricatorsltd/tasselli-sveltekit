@@ -54,6 +54,7 @@
   "kit.error.too_many_attempts": "Troppi tentativi. Attendi un momento e riprova.",
   "kit.error.account_blocked": "Questo account non può essere usato in questo momento. Contatta l'assistenza.",
   "kit.error.factor_exists": "Questo metodo è già configurato.",
+  "kit.error.last_login_method": "È il tuo unico modo per accedere. Aggiungine prima un altro, poi rimuovilo.",
   "kit.error.flow_expired": "Questo passaggio è scaduto. Ricomincia.",
   "kit.error.network": "Il server non è raggiungibile. Controlla la connessione e riprova.",
   "kit.error.outcome_unknown": "Il risultato non è noto. Ricarica la pagina per vedere a che punto sei.",

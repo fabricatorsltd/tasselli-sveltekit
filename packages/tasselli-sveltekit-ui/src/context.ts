@@ -132,6 +132,7 @@ const codeMessages: Readonly<Record<string, KitMessageKey>> = {
   'Authentication.AccountNotLinked': 'kit.error.account_not_linked',
   'Authentication.ReauthenticationRejected': 'kit.error.reauthentication_rejected',
   'Authentication.FactorAlreadyExists': 'kit.error.factor_exists',
+  'Authentication.LastLoginMethod': 'kit.error.last_login_method',
   'Authentication.PasswordPolicy': 'kit.error.password_policy',
   'Authentication.PasswordWriteRefused': 'kit.error.password_write_refused',
   'Authentication.AccessDenied': 'kit.error.access_denied',

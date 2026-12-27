@@ -751,6 +751,17 @@ describe('SecurityPanel: removing a method', () => {
   });
 });
 
+describe('SecurityPanel: the last way to sign in', () => {
+  it('says why the method stays when the host refuses to remove it', async () => {
+    const { user, client } = mount({ state: withFactors(), factors: factorList, handlers: { '/factors/remove': () => Promise.reject(failure('Authentication.LastLoginMethod', { status: 409 })) } });
+    await user.click(await screen.findByRole('button', { name: 'Remove \u2068Phone\u2069' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove' }));
+    expect(await screen.findByText(/This is your only way to sign in\. Add another one first/)).toBeTruthy();
+    expect(client.count('/factors/remove')).toBe(1);
+    expect(screen.getByText('Phone')).toBeTruthy();
+  });
+});
+
 describe('SecurityPanel: renaming a method', () => {
   it('offers it only when the product asks', async () => {
     mount({ state: withFactors(), factors: factorList });

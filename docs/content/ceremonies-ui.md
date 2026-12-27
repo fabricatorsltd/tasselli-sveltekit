@@ -820,6 +820,7 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.error.too_many_attempts` | Too many attempts. Wait a moment and try again. | `Authentication.AttemptsExceeded`, `Authentication.ActionConfirmationLimit` |
 | `kit.error.account_blocked` | This account cannot be used right now. Contact support. | `Authentication.AccountBlocked` |
 | `kit.error.factor_exists` | This method is already set up. | `Authentication.FactorAlreadyExists` |
+| `kit.error.last_login_method` | This is your only way to sign in. Add another one first, then remove it. | `Authentication.LastLoginMethod`, from the removal of a passkey (Tasselli 0.40) or of a linked provider |
 | `kit.error.password_policy` | This password does not meet the rules. Choose another one. | `Authentication.PasswordPolicy` |
 | `kit.error.password_write_refused` | The password could not be saved. Nothing was changed. | `Authentication.PasswordWriteRefused` |
 | `kit.error.password_too_long` | This password is too long. Choose a shorter one. | `Bff.PasswordTooLong` |

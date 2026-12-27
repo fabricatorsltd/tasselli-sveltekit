@@ -240,6 +240,8 @@ code.
   English and Italian, are read only with an action hidden: `unverified_hint_no_verify`, `verify_failed_no_log`,
   `verify_waiting_no_log`, `disable_text_no_enable`, `confirm_unknown_no_rotate`, `test_started_no_log`, `recover_not_active`
   and `error_limit_no_remove`.
+- `SecurityPanel` says why a method stays when it is the only way to sign in (`Authentication.LastLoginMethod`, which Tasselli
+  0.40 also answers to the removal of a passkey). New message `kit.error.last_login_method`, in English and Italian.
 - New messages `kit.auth.method_approval` and `kit.approval.*`, in English and Italian. A product with a catalog of its own in
   another language translates them.
 - Fixed: in the delivery log of `WebhookSubscriptions`, keyboard focus stays in the dialog after "Send again", whose button goes

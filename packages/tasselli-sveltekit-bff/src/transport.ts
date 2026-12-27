@@ -346,7 +346,7 @@ const observedBackendCodes = new Set(
     'ApprovalExpired', 'ApprovalRefused', 'AttemptsExceeded', 'ClientRejected', 'Conflict', 'CsrfRejected', 'Denied', 'ElevationUnavailable', 'EmailConfirmationExhausted',
     'EmailConfirmationExpired', 'EmailConfirmationUsed', 'EmailConfirmationWrongCode', 'Expired', 'ExternalRejected', 'Forbidden',
     'InvalidCredentials', 'InvalidInput', 'InvalidLoginInformation', 'InvalidProof', 'InvalidRefreshToken', 'InvalidRequest',
-    'InvalidSession', 'MfaLoginRequired', 'MfaSetupRequired', 'NotFound', 'PasswordPolicy', 'PasswordWriteRefused', 'RateLimited',
+    'InvalidSession', 'LastLoginMethod', 'MfaLoginRequired', 'MfaSetupRequired', 'NotFound', 'PasswordPolicy', 'PasswordWriteRefused', 'RateLimited',
     'ReauthenticationRejected', 'ReauthenticationRequired', 'RefreshConflict', 'RefreshSuperseded', 'RevocationDenied',
     'SessionRestricted', 'SessionRevoked', 'StepUpRequired', 'Unauthorized',
   ].map((code) => `Authentication.${code}`).concat('Backend.RateLimited', 'Backend.RequestFailed'),
