@@ -204,6 +204,11 @@
       "svelte": "./dist/WebhookSubscriptions.svelte",
       "default": "./dist/WebhookSubscriptions.svelte"
     },
+    "./workflows": {
+      "types": "./dist/workflows.d.ts",
+      "svelte": "./dist/workflows.js",
+      "default": "./dist/workflows.js"
+    },
     "./CommandPalette.svelte": {
       "types": "./dist/CommandPalette.svelte.d.ts",
       "svelte": "./dist/CommandPalette.svelte",
@@ -253,6 +258,7 @@
       "./NotificationPreferences.svelte": "workers-safe",
       "./webhooks": "workers-safe",
       "./WebhookSubscriptions.svelte": "workers-safe",
+      "./workflows": "workers-safe",
       "./CommandPalette.svelte": "workers-safe",
       "./shortcuts": "workers-safe"
     }
