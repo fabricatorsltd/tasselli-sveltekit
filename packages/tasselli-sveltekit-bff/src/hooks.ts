@@ -248,11 +248,11 @@ export function createHandle(options: HandleOptions): Handle {
   const ownCallbackBases = (crossOriginWrites ?? []).filter((path) => path.endsWith(ownCallbackRoute)).map((path) => path.slice(0, -ownCallbackRoute.length));
   const takesCrossOrigin = (path: string) => crossOriginPaths?.has(path) || ownCallbackBases.some((base) => path.startsWith(base) && ownCallback.test(path.slice(base.length)));
   const isApi = (pathname: string) => pathname === routes.apiBase || pathname.startsWith(`${routes.apiBase}/`);
-  // The template is the same for every page: each placeholder it lacks is named once.
   const omitted: unknown = options.omittedPlaceholders ?? [];
   if (!Array.isArray(omitted) || !omitted.every((name) => placeholderNames.includes(name))) {
     throw new TypeError(`omittedPlaceholders must list names among ${placeholderNames.join(', ')}.`);
   }
+  // The template is the same for every page: each placeholder it lacks is named once.
   const lacking = new Set<string>(omitted);
   const warnMissing = (names: readonly string[]) => {
     const told = names.filter((name) => !lacking.has(name));

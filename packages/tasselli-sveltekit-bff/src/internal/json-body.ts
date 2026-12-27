@@ -25,7 +25,8 @@ export const readChunk = (reader: ReadableStreamDefaultReader<Uint8Array>) =>
 
 /**
  * The bytes of a body, or undefined when there are none. 413 above `limit`, without reading further. The rest is left alone:
- * to cancel it closes the connection on Node, and the client would never see the answer. SvelteKit drains it afterwards.
+ * to cancel it closes the connection on Node, and the client would never see the answer. On Node SvelteKit drains it
+ * afterwards; on Workers the runtime drops it.
  */
 async function readBytes(request: Request, limit: number): Promise<Uint8Array | undefined> {
   const declared = request.headers.get('content-length');

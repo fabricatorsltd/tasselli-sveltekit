@@ -181,6 +181,9 @@ upgrades through a VPC binding, the bytes `bufferedAmount` counts on Cloudflare'
 | `protocols` | none | Subprotocols the gate accepts and forwards; SignalR offers none |
 | `trace`, `hostCheck` | as `createHandle` | The handle runs before `createHandle`, so it repeats its trace trust and host check |
 
+A request that the runtime drops before its connection opens keeps its place under `limits` for `maxLifetimeMs`, twice
+`handshakeTimeoutMs` and one minute: about 16 minutes with the defaults.
+
 ## What the gate checks
 
 In this order; each refusal is a JSON error answer with the request's trace id and nothing of the backend:
