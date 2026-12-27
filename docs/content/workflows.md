@@ -130,7 +130,8 @@ JavaScript number changes when the definition is edited in a browser.
 ## The buttons of an entity
 
 The host has no route for the moves of an entity: the product writes one, which knows the entity and who may read it, and
-answers with what `IWorkflows.ViewAsync` returned.
+answers with what `IWorkflows.ViewAsync` returned. Give `ViewAsync` the language of the person: the names of the states and
+the transitions, and the message of a refused one, come in that language and the Kit shows them as they are.
 
 ```svelte
 <script lang="ts">
