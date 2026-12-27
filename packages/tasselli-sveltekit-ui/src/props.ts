@@ -720,6 +720,11 @@ export interface WorkflowEditorProps {
   /** Called after a write succeeded: a workflow created, a draft saved or thrown away, a version published. */
   onChange?: () => void;
   /**
+   * Called when there begins to be work that leaving would lose, and when there is none left, also as the editor goes away.
+   * For a product that asks before a navigation; the browser's own question on closing the page needs nothing.
+   */
+  onDirty?: (dirty: boolean) => void;
+  /**
    * The BFF confirms the publication (`createWorkflows({ confirm: true })`): it goes through a confirmable `ConfirmDialog`,
    * which shows the host's challenge, verifies it and sends the same write again. A `client` given here must then also be
    * the BFF client of the dialog, as the presentation client is. Default false.
@@ -731,7 +736,8 @@ export interface WorkflowEditorProps {
 export interface WorkflowActionsProps {
   /**
    * What `IWorkflows.ViewAsync` returned, as the product's route answered it; `readWorkflowView` says which forms it takes.
-   * Bindable: it follows a view that `onMove` or `onReload` answers.
+   * Bindable: it follows a view that `onMove` or `onReload` answers. An answer that comes once another view took its place is
+   * dropped, so give each entity a component of its own (`{#key}`).
    */
   view: unknown;
   /**
@@ -741,7 +747,7 @@ export interface WorkflowActionsProps {
    * route compares the two to tell that somebody else moved it first.
    */
   onMove: (transition: WorkflowTransitionView, from: WorkflowState) => unknown | Promise<unknown>;
-  /** Reads the view again. Called after a move that answered nothing, and after one that another person's move refused. */
+  /** Reads the view again and answers it. Called after a move that answered nothing, and after one that another person's move refused. */
   onReload?: () => unknown | Promise<unknown>;
   /** Locks the buttons, for example while a form of the page is being saved. */
   disabled?: boolean;

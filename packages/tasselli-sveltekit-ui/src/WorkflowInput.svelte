@@ -20,15 +20,22 @@
   let { label, value, type = 'multiline', hint, error, maxlength, min, step, lang, required = false, oninput }: Props = $props();
 
   const id = $props.id();
+  // What was typed last, and the value it became: while that is still the value, the field shows what was typed.
+  let typed = $state.raw<{ text: string; value: string }>();
+  const shown = $derived(typed && typed.value === value ? typed.text : value);
+  function take(text: string) {
+    oninput(text);
+    typed = { text, value };
+  }
   const describedby = $derived([hint ? `${id}-hint` : undefined, `${id}-error`].filter(Boolean).join(' '));
 </script>
 
 <div class="kit-flow-input">
   <label class="kit-flow-input__label" for="{id}-input">{label}{#if required}<span aria-hidden="true"> *</span>{/if}</label>
   {#if type === 'multiline'}
-    <textarea id="{id}-input" class="kit-flow-input__control" rows="3" {lang} {maxlength} {required} {value} aria-invalid={error ? true : undefined} aria-describedby={describedby} oninput={(event) => oninput(event.currentTarget.value)}></textarea>
+    <textarea id="{id}-input" class="kit-flow-input__control" rows="3" {lang} {maxlength} {required} value={shown} aria-invalid={error ? true : undefined} aria-describedby={describedby} oninput={(event) => take(event.currentTarget.value)}></textarea>
   {:else}
-    <input id="{id}-input" class="kit-flow-input__control" {type} {min} {step} {required} {value} aria-invalid={error ? true : undefined} aria-describedby={describedby} oninput={(event) => oninput(event.currentTarget.value)} />
+    <input id="{id}-input" class="kit-flow-input__control" {type} {min} {step} {required} value={shown} aria-invalid={error ? true : undefined} aria-describedby={describedby} oninput={(event) => take(event.currentTarget.value)} />
   {/if}
   {#if hint}<p id="{id}-hint" class="kit-flow-input__hint">{hint}</p>{/if}
   <p id="{id}-error" class="kit-flow-input__error" aria-live="polite">{error ?? ''}</p>

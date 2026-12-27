@@ -76,7 +76,7 @@ the provider's handler and needs no prop.
 | Prop | Default | Meaning |
 | --- | --- | --- |
 | `client` | the provider's | The BFF client. |
-| `scope` | none | Sent as `?scope=`. |
+| `scope` | none | Sent as `?scope=`. Another scope loads its own workflows and drops unsaved work without a question: ask before you change it, with `onDirty`. |
 | `kind`, `variant` | the first kind, no variant | What to open first. |
 | `kindLabel`, `permissionLabel`, `webhookLabel` | the key | Names for the person: the host sends only the keys. |
 | `describe` | the host's words | The description of a mark, a trigger or an action in the person's language, by `(what, key, description)`. |
@@ -84,6 +84,7 @@ the provider's handler and needs no prop.
 | `formatInstant` | the provider's | Formats the dates of the versions. |
 | `headingLevel` | 2 | 2 to 4. The sections are one level below. |
 | `onChange` | none | Called after every write that succeeded. |
+| `onDirty` | none | Called with `true` when leaving begins to lose work, and with `false` when it no longer does. |
 | `confirm` | `false` | The BFF confirms the publication. |
 
 The lists are the editor, and work with the keyboard alone. The diagram beside them is drawn from the same definition and
@@ -101,9 +102,27 @@ only shows; a screen reader gets it as a list of the states, each with where it 
   can be taken away.
 - **A published state can be retired, not removed.** An earlier version used as a draft gets the states published since as
   retired ones.
-- **Keys** are made from the name, can change until they are published, and are fixed afterwards.
+- **A workflow somebody else removed** (a variant that was never published) keeps its drawing on the page: create the
+  workflow again and show it there.
+- **A publication whose answer was lost** is not sent twice: the page says so and reads the version in force.
+- **Keys** are made from the name, can change until they are published, and are fixed afterwards. While a key is refused
+  nothing is saved, published or closed.
 - Unsaved changes are asked about before another workflow opens, and by the browser before the page goes away. A
-  navigation inside SvelteKit asks nothing, and the unsaved changes are lost.
+  navigation inside SvelteKit is the product's to ask about, with `onDirty`:
+
+```svelte
+<script lang="ts">
+  import { beforeNavigate } from '$app/navigation';
+  import WorkflowEditor from '@tasselli/sveltekit-ui/WorkflowEditor.svelte';
+  let dirty = false;
+  // A navigation that unloads the page already raises the browser's question.
+  beforeNavigate((navigation) => {
+    if (dirty && !navigation.willUnload && !confirm('Leave without saving the workflow?')) navigation.cancel();
+  });
+</script>
+
+<WorkflowEditor onDirty={(value) => (dirty = value)} />
+```
 
 A value of type instant is entered in the time zone of the browser and stored in UTC. A number beyond the precision of a
 JavaScript number changes when the definition is edited in a browser.
@@ -118,24 +137,32 @@ answers with what `IWorkflows.ViewAsync` returned.
   import WorkflowActions from '@tasselli/sveltekit-ui/WorkflowActions.svelte';
   import { client } from '$lib/client';
   let { data } = $props();
-  const url = `/tickets/${data.ticket.id}/moves`;
 </script>
 
-<WorkflowActions
-  view={data.workflow}
-  onMove={(transition, from) => client.operation(url, { transition: transition.key, from: from.key }, { method: 'POST' })}
-  onReload={() => client.get(`/api/tickets/${data.ticket.id}/workflow`)}
-/>
+<!-- SvelteKit keeps the page and changes `data` when a link leads to another ticket: the key gives each its own buttons,
+     and the addresses are built when they are used. -->
+{#key data.ticket.id}
+  <WorkflowActions
+    view={data.workflow}
+    onMove={(transition, from) =>
+      client.operation(`/tickets/${data.ticket.id}/moves`, { transition: transition.key, from: from.key }, { method: 'POST' })}
+    onReload={() => client.get(`/api/tickets/${data.ticket.id}/workflow`)}
+  />
+{/key}
 ```
 
 | Prop | Default | Meaning |
 | --- | --- | --- |
-| `view` | required | The `WorkflowView` as the route answered it. Bindable. |
+| `view` | required | The `WorkflowView` as the route answered it. Bindable. With another `view` in its place, whatever a move or a reading for the one before still answers is dropped, a failure included. |
 | `onMove` | required | Makes the move, called with the transition and the state on the page. Answer the new view, or nothing with an `onReload`. |
-| `onReload` | none | Reads the view again. |
+| `onReload` | none | Reads the view again and answers it. |
 | `disabled` | `false` | Locks the buttons. |
 | `label` | `kit.workflows.actions_label` | Names the group for assistive technology. |
 
+- Answer the view, do not replace it: when a callback changes `view` itself, for example with `invalidateAll`, the buttons
+  follow it but the page does not say that the move was made, or why it was not.
+- A move that was made is never shown as a failure. When its answer is no view and the reading after it fails, the page says
+  that the entity was moved, locks the buttons of the state before and offers to read again.
 - A button whose conditions are not met stays, with the message of the transition beside it, and does nothing.
 - `Workflows.Changed` and `Workflows.OtherState` mean that somebody else moved the entity first: the view is read again and
   the page says in which state it is now. The move is not sent again.
@@ -187,7 +214,10 @@ On 422 `Workflows.Invalid` read the workflow again: its draft carries the proble
 | `kit.workflows.has_draft` | Draft | `WorkflowEditor` |
 | `kit.workflows.unsaved` | Unsaved changes | `WorkflowEditor` |
 | `kit.workflows.nameless` | No name | `WorkflowEditor` |
-| `kit.workflows.conflict` | Somebody else saved this workflow after you opened it. Your changes are still here and were not saved. Read it again to see theirs: yours are kept aside. | `WorkflowEditor` |
+| `kit.workflows.conflict` | This workflow changed after you opened it, so nothing was saved or published. Read it again to see it as it is now. | `WorkflowEditor` |
+| `kit.workflows.conflict_own` | This workflow changed after you opened it. Your changes are still here and were not saved. Read it again to see it as it is now: yours are kept aside. | `WorkflowEditor` |
+| `kit.workflows.gone` | This workflow is not there any more. | `WorkflowEditor` |
+| `kit.workflows.gone_text` | This workflow was removed after you opened it. Your drawing is kept until you leave: create the workflow again, then show it. | `WorkflowEditor` |
 | `kit.workflows.read_again` | Read again | `WorkflowEditor`, `WorkflowActions` |
 | `kit.workflows.read_done` | This is the workflow as it is now. | `WorkflowEditor` |
 | `kit.workflows.aside` | On the screen: {name}. The other drawings are kept until you save one or leave. | `WorkflowEditor` |
@@ -195,6 +225,7 @@ On 422 `Workflows.Invalid` read the workflow again: its draft carries the proble
 | `kit.workflows.on_screen` | On the screen: {name}. | `WorkflowEditor` |
 | `kit.workflows.source_own` | my changes | `WorkflowEditor` |
 | `kit.workflows.source_latest` | the latest saved | `WorkflowEditor` |
+| `kit.workflows.source_removed` | the removed workflow | `WorkflowEditor` |
 | `kit.workflows.source_version` | version {number}, not saved | `WorkflowEditor` |
 | `kit.workflows.source_numbered` | {name} ({number}) | `WorkflowEditor` |
 | `kit.workflows.problems_one` | {count} problem | `WorkflowEditor` |
@@ -237,6 +268,7 @@ On 422 `Workflows.Invalid` read the workflow again: its draft carries the proble
 | `kit.workflows.key` | Key | `WorkflowEditor` |
 | `kit.workflows.key_hint` | How the application calls it. It cannot change once published. | `WorkflowEditor` |
 | `kit.workflows.key_fixed` | Published, so it cannot change. | `WorkflowEditor` |
+| `kit.workflows.key_refused` | Correct the key first, or put the old one back. | `WorkflowEditor` |
 | `kit.workflows.start` | Start | `WorkflowEditor` |
 | `kit.workflows.start_state` | New items start in | `WorkflowEditor` |
 | `kit.workflows.start_effects` | What happens when an item is created: | `WorkflowEditor` |
@@ -299,7 +331,7 @@ On 422 `Workflows.Invalid` read the workflow again: its draft carries the proble
 | `kit.workflows.op_after` | is after | `WorkflowEditor` |
 | `kit.workflows.op_on` | is on | `WorkflowEditor` |
 | `kit.workflows.op_older_than` | is longer ago than | `WorkflowEditor` |
-| `kit.workflows.op_within` | is within the last | `WorkflowEditor` |
+| `kit.workflows.op_within` | is no further from now than | `WorkflowEditor` |
 | `kit.workflows.op_one_of` | is one of | `WorkflowEditor` |
 | `kit.workflows.op_any_of` | has at least one of | `WorkflowEditor` |
 | `kit.workflows.op_all_of` | has all of | `WorkflowEditor` |
@@ -336,7 +368,7 @@ On 422 `Workflows.Invalid` read the workflow again: its draft carries the proble
 | `kit.workflows.placeholder_insert_label` | Insert the value into: {name} | `WorkflowEditor` |
 | `kit.workflows.webhook_type` | Webhook type | `WorkflowEditor` |
 | `kit.workflows.action` | Action | `WorkflowEditor` |
-| `kit.workflows.action_permission` | Whoever publishes needs the permission: {name} | `WorkflowEditor` |
+| `kit.workflows.action_permission` | Every move that runs this needs the permission: {name}. So does a move that the application makes. | `WorkflowEditor` |
 | `kit.workflows.diagram` | Diagram | `WorkflowEditor` |
 | `kit.workflows.outline_move` | {name} leads to {to} | `WorkflowEditor` |
 | `kit.workflows.outline_end` | nothing leads out of it | `WorkflowEditor` |
@@ -363,7 +395,7 @@ On 422 `Workflows.Invalid` read the workflow again: its draft carries the proble
 | `kit.workflows.publish_title` | Publish this workflow? | `WorkflowEditor` |
 | `kit.workflows.publish_text` | It takes effect at once, also for the items that already exist. | `WorkflowEditor` |
 | `kit.workflows.publish_problems` | Settle the problems first, then publish. | `WorkflowEditor` |
-| `kit.workflows.publish_unknown` | The answer did not arrive. The version shown here is the one in force now. | `WorkflowEditor` |
+| `kit.workflows.publish_unknown` | It is not known whether your publication arrived. The version shown here is the one in force now. | `WorkflowEditor` |
 | `kit.workflows.published` | Version {number} is published. | `WorkflowEditor` |
 | `kit.workflows.discard` | Discard | `WorkflowEditor` |
 | `kit.workflows.discard_title` | Discard the draft? | `WorkflowEditor` |
@@ -424,13 +456,14 @@ On 422 `Workflows.Invalid` read the workflow again: its draft carries the proble
 | `kit.workflows.state_label` | State | `WorkflowActions` |
 | `kit.workflows.not_ready` | Something is still missing. | `WorkflowActions` |
 | `kit.workflows.moved` | Moved to {name}. | `WorkflowActions` |
+| `kit.workflows.moved_unread` | Moved to {name}. This page still shows the state before. | `WorkflowActions` |
 | `kit.workflows.moved_first` | Somebody else moved this first. It is now in {name}. | `WorkflowActions` |
 | `kit.workflows.error_changed` | Somebody else moved this first. Read it again. | every `ui.errorMessage` |
 | `kit.workflows.error_not_allowed` | You may not make this move. | every `ui.errorMessage` |
 | `kit.workflows.error_condition` | The conditions for this move are not met. | every `ui.errorMessage` |
 | `kit.workflows.error_broken` | This workflow needs an administrator before anything can move. | every `ui.errorMessage` |
 | `kit.workflows.error_not_configured` | There is no published workflow for this yet. | every `ui.errorMessage` |
-| `kit.workflows.error_draft_changed` | Somebody else saved this workflow after you opened it. Read it again. | every `ui.errorMessage` |
+| `kit.workflows.error_draft_changed` | This workflow changed after you opened it. Read it again. | every `ui.errorMessage` |
 | `kit.workflows.error_invalid` | The workflow has problems that must be settled first. | every `ui.errorMessage` |
 | `kit.workflows.error_invalid_request` | The request was not understood. | every `ui.errorMessage` |
 | `kit.workflows.error_limit` | There are too many workflows already. | every `ui.errorMessage` |

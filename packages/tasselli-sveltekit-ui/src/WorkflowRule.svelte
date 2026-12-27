@@ -68,6 +68,7 @@
     { value: 'W', key: 'kit.workflows.unit_weeks' },
   ];
   const duration = $derived(readDuration(rule.value));
+  // The unit while there is no amount: an emptied field keeps it.
   let unit = $state<DurationUnit>('D');
   const shownUnit = $derived(duration?.unit ?? unit);
 
@@ -160,7 +161,7 @@
             <WorkflowInput label={ui.t('kit.workflows.condition_value')} type="datetime-local" value={localTime} hint={ui.t('kit.workflows.own_time')} {error} oninput={setInstant} />
           {:else if input === 'duration'}
             <div class="kit-flow-rule__duration">
-              <WorkflowInput label={ui.t('kit.workflows.condition_amount')} type="number" min={0} step="1" value={duration ? String(duration.amount) : ''} {error} oninput={(text) => { const amount = number(text); setValue(amount === undefined || amount < 0 || !Number.isInteger(amount) ? undefined : writeDuration(amount, shownUnit)); }} />
+              <WorkflowInput label={ui.t('kit.workflows.condition_amount')} type="number" min={0} step="1" value={duration ? String(duration.amount) : ''} {error} oninput={(text) => { const amount = number(text); unit = shownUnit; setValue(amount === undefined || amount < 0 || !Number.isInteger(amount) ? undefined : writeDuration(amount, shownUnit)); }} />
               <Select label={ui.t('kit.workflows.condition_unit')} fill options={units.map((item) => ({ value: item.value, label: ui.t(item.key) }))} value={shownUnit} onchange={(value) => { unit = value as DurationUnit; if (duration) setValue(writeDuration(duration.amount, unit)); }} />
             </div>
           {:else if input === 'options'}

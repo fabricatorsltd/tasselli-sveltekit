@@ -33,6 +33,8 @@ import {
   writeDuration,
   type Drawing,
 } from './workflow-definition.js';
+import en from './messages/en.json' with { type: 'json' };
+import it_ from './messages/it.json' with { type: 'json' };
 import { layoutWorkflow, wrapName } from './workflow-diagram.js';
 import { readWorkflowView, workflowApi, type WorkflowApi, type WorkflowDetail, type WorkflowField, type WorkflowKind } from './workflows.js';
 
@@ -288,8 +290,9 @@ describe('conditions', () => {
 
   it('write durations as the server reads them', () => {
     expect([readDuration('P14D'), readDuration('PT90M'), readDuration('P1DT2H'), readDuration('P2W'), readDuration('PT0M'), readDuration('P1M'), readDuration(3)]).toEqual([
-      { amount: 14, unit: 'D' }, { amount: 90, unit: 'M' }, { amount: 26, unit: 'H' }, { amount: 2, unit: 'W' }, { amount: 0, unit: 'D' }, undefined, undefined,
+      { amount: 14, unit: 'D' }, { amount: 90, unit: 'M' }, { amount: 26, unit: 'H' }, { amount: 2, unit: 'W' }, { amount: 0, unit: 'M' }, undefined, undefined,
     ]);
+    expect([readDuration('PT24H'), readDuration('PT60M'), readDuration('P7D')]).toEqual([{ amount: 24, unit: 'H' }, { amount: 60, unit: 'M' }, { amount: 7, unit: 'D' }]);
     expect([writeDuration(14, 'D'), writeDuration(3, 'H')]).toEqual(['P14D', 'PT3H']);
   });
 });
@@ -306,6 +309,15 @@ describe('what a kind offers', () => {
   it('names the placeholders, without the state before at the start', () => {
     expect(placeholders(kind(), true)).toEqual(['subject', 'open-tasks', 'priority', 'area', 'due', 'answered', 'move.to']);
     expect(placeholders(kind(), false).slice(-2)).toEqual(['move.from', 'move.to']);
+  });
+});
+
+describe('the words', () => {
+  it('say what the host does', () => {
+    // `within` looks both ways, and the permission of an action is asked at every move, a trigger included.
+    expect([en['kit.workflows.op_within'], it_['kit.workflows.op_within']]).toEqual(['is no further from now than', 'dista da adesso non più di']);
+    for (const text of [en['kit.workflows.action_permission'], it_['kit.workflows.action_permission']]) expect(text).not.toMatch(/publish|pubblic/i);
+    expect(it_['kit.workflows.who_everyone']).toBe("Chiunque possa vedere l'elemento");
   });
 });
 

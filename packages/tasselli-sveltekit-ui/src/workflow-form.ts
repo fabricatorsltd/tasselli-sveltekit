@@ -16,6 +16,8 @@ export interface WorkflowForm {
   errorAt(path: Path): string | undefined;
   /** A change that a screen reader could miss, for the status line. */
   say(text: string): void;
+  /** Holds the drawing back from being saved, or lets it go: what a field shows was refused and is not in the drawing. */
+  hold(refused: boolean): void;
   /** Moves focus to the control of a place once the page has it. */
   focus(path: Path): Promise<void>;
   label(text: WorkflowText, key: string): string;

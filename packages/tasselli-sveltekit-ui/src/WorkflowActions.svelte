@@ -4,7 +4,7 @@
   import { runAction } from './confirm.js';
   import { getUiContext } from './context.js';
   import type { WorkflowActionsProps } from './props.js';
-  import { readWorkflowView, type WorkflowTransitionView } from './workflows.js';
+  import { readWorkflowView, type WorkflowTransitionView, type WorkflowView } from './workflows.js';
   import Button from './Button.svelte';
   import Feedback from './Feedback.svelte';
 
@@ -17,15 +17,23 @@
   const id = $props.id();
   const shown = $derived(readWorkflowView(view));
   const waiting = $derived(shown.transitions.filter((transition) => !transition.allowed));
-  let moving = $state<string>();
-  let reading = $state(false);
-  let status = $state('');
-  let failure = $state<unknown>();
-  // The view on the page is not the one of the entity any more, and it could not be read again.
-  let stale = $state(false);
+  // What a move said, and the work under way, belong to the view they were for: another one in its place, of another entity
+  // perhaps, shows neither, and an answer that comes after it is dropped.
+  interface Note {
+    on: unknown;
+    status?: string;
+    failure?: unknown;
+    /** The view on the page is not the one of the entity any more, and it could not be read again. */
+    stale?: 'moved' | 'refused' | undefined;
+  }
+  let note = $state.raw<Note>();
+  let work = $state.raw<{ on: unknown; key?: string }>();
+  const said = $derived(note?.on === view ? note : undefined);
+  const working = $derived(work?.on === view ? work : undefined);
   let place = $state<HTMLElement>();
   let root = $state<HTMLElement>();
-  const locked = $derived(disabled || moving !== undefined || reading);
+  // After a move that could not be read again the buttons are those of the state before.
+  const locked = $derived(disabled || working !== undefined || said?.stale === 'moved');
 
   const codeOf = (error: unknown) => (typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined);
   const traceOf = (error: unknown) => (typeof error === 'object' && error !== null && typeof (error as { traceId?: unknown }).traceId === 'string' ? (error as { traceId: string }).traceId : undefined);
@@ -34,56 +42,96 @@
   const outdated = new Set<unknown>([...movedFirst, 'Workflows.ConditionNotMet', 'Workflows.NotAllowed']);
 
   // Another view takes buttons away: focus goes to the state when it was on one that left.
-  async function show(next: unknown) {
+  async function show(next: WorkflowView | undefined) {
     const focused = root?.contains(document.activeElement);
-    if (next !== undefined && next !== null) view = readWorkflowView(next);
-    stale = false;
+    if (next) view = next;
     await tick();
     if (focused && !root?.contains(document.activeElement)) place?.focus();
   }
 
-  async function move(transition: WorkflowTransitionView) {
-    if (locked || !transition.allowed) return;
-    moving = transition.key;
-    status = '';
-    failure = undefined;
-    const before = view;
-    const from = shown.state;
+  /** What an answer holds: a view, or undefined for nothing and for anything else. */
+  function viewIn(answer: unknown): WorkflowView | undefined {
     try {
-      const outcome = await runAction(() => onMove(transition, from), { stepUp: ui.stepUp });
-      if (outcome.status === 'failed') throw outcome.error;
-      if (outcome.value !== undefined && outcome.value !== null) await show(outcome.value);
-      else if (onReload && view === before) await show(await onReload());
-      else await show(undefined);
-      status = ui.t('kit.workflows.moved', { name: transition.to.label });
-    } catch (error) {
-      failure = error;
-      if (outdated.has(codeOf(error))) {
-        stale = true;
-        if (onReload) await reload(true);
-      }
-    } finally {
-      moving = undefined;
+      return readWorkflowView(answer);
+    } catch {
+      return undefined;
     }
   }
 
-  async function reload(quiet = false) {
-    if (!onReload || reading) return;
-    reading = true;
+  async function move(transition: WorkflowTransitionView) {
+    if (locked || !transition.allowed) return;
+    const before = view;
+    const from = shown.state;
+    const mine = { on: before, key: transition.key };
+    work = mine;
+    note = undefined;
+    const outcome = await runAction(() => onMove(transition, from), { stepUp: ui.stepUp });
+    if (view === before) {
+      if (outcome.status === 'done') await moved(before, transition.to.label, outcome.value);
+      else await refused(before, outcome.error);
+    }
+    if (work === mine) work = undefined;
+  }
+
+  // The move is made, whatever happens to the reading after it.
+  async function moved(before: unknown, name: string, answer: unknown) {
+    let next = viewIn(answer);
+    const isNothing = answer === undefined || answer === null;
+    let isRead = next !== undefined || (isNothing && !onReload);
+    if (!next && onReload) {
+      try {
+        const again = await onReload();
+        next = again === undefined || again === null ? undefined : readWorkflowView(again);
+        isRead = true;
+      } catch {
+        // Said below, with a button that reads it again.
+      }
+      if (view !== before) return;
+    }
+    await show(next);
+    note = isRead ? { on: view, status: ui.t('kit.workflows.moved', { name }) } : { on: view, status: ui.t('kit.workflows.moved_unread', { name }), stale: 'moved' };
+  }
+
+  async function refused(before: unknown, error: unknown) {
+    if (!outdated.has(codeOf(error))) return void (note = { on: before, failure: error });
+    if (onReload) {
+      try {
+        const again = await onReload();
+        if (view !== before) return;
+        await show(again === undefined || again === null ? undefined : readWorkflowView(again));
+        note = { on: view, failure: error };
+        return;
+      } catch {
+        // The refusal is what the person needs to know; the button reads it again.
+      }
+      if (view !== before) return;
+    }
+    note = { on: before, failure: error, stale: 'refused' };
+  }
+
+  async function reload() {
+    if (!onReload || working) return;
+    const before = view;
+    const mine = { on: before };
+    work = mine;
     try {
-      await show(await onReload());
-      if (!quiet) failure = undefined;
+      const again = await onReload();
+      if (view !== before) return;
+      await show(again === undefined || again === null ? undefined : readWorkflowView(again));
+      note = undefined;
     } catch (error) {
-      if (!quiet) failure = error;
+      // After a move that was made the words stay: this failure is only of the reading.
+      if (view === before && said?.stale !== 'moved') note = { on: before, failure: error, stale: 'refused' };
     } finally {
-      reading = false;
+      if (work === mine) work = undefined;
     }
   }
 
   // Said once the view was read again, so the words fit what is on the page.
   const failureText = $derived.by(() => {
+    const failure = said?.failure;
     if (failure === undefined) return '';
-    if (movedFirst.has(codeOf(failure)) && ui.known(failure) === undefined) return stale ? ui.t('kit.workflows.error_changed') : ui.t('kit.workflows.moved_first', { name: shown.state.label });
+    if (movedFirst.has(codeOf(failure)) && ui.known(failure) === undefined) return said?.stale ? ui.t('kit.workflows.error_changed') : ui.t('kit.workflows.moved_first', { name: shown.state.label });
     return ui.errorMessage(failure);
   });
 </script>
@@ -96,7 +144,7 @@
   {#if shown.transitions.length > 0}
     <div class="kit-flow-actions__buttons">
       {#each shown.transitions as transition (transition.key)}
-        <Button aria-disabled={locked || !transition.allowed || undefined} aria-busy={moving === transition.key || undefined} aria-describedby={transition.allowed ? undefined : `${id}-${transition.key}`} onclick={() => void move(transition)}><bdi>{transition.label}</bdi></Button>
+        <Button aria-disabled={locked || !transition.allowed || undefined} aria-busy={working?.key === transition.key || undefined} aria-describedby={transition.allowed ? undefined : `${id}-${transition.key}`} onclick={() => void move(transition)}><bdi>{transition.label}</bdi></Button>
       {/each}
     </div>
   {/if}
@@ -107,8 +155,8 @@
       {/each}
     </ul>
   {/if}
-  <Feedback error={failureText} code={movedFirst.has(codeOf(failure)) ? undefined : traceOf(failure)} {status} />
-  {#if stale && onReload && !reading && moving === undefined}<div><Button small onclick={() => void reload()}>{ui.t('kit.workflows.read_again')}</Button></div>{/if}
+  <Feedback error={failureText} code={movedFirst.has(codeOf(said?.failure)) ? undefined : traceOf(said?.failure)} status={said?.status ?? ''} />
+  {#if said?.stale && onReload && !working}<div><Button small onclick={() => void reload()}>{ui.t('kit.workflows.read_again')}</Button></div>{/if}
 </div>
 
 <style>

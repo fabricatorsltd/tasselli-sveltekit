@@ -351,8 +351,13 @@ export function countConditions(rule: unknown): number {
 const minutesOf = { W: 7 * 24 * 60, D: 24 * 60, H: 60, M: 1 } as const;
 export type DurationUnit = keyof typeof minutesOf;
 
-/** `P14D` or `PT90M` as an amount of its largest whole unit; undefined for what the server does not read as a duration. */
+/**
+ * A duration as an amount and a unit: `PT24H` stays 24 hours, as somebody wrote it. One of several parts is given in the
+ * largest unit that holds it whole. Undefined for what is no duration in these units.
+ */
 export function readDuration(value: unknown): { amount: number; unit: DurationUnit } | undefined {
+  const single = /^P(?:(\d+)([WD])|T(\d+)([HM]))$/.exec(wordOf(value));
+  if (single) return { amount: Number(single[1] ?? single[3]), unit: (single[2] ?? single[4]) as DurationUnit };
   const match = /^P(?=[0-9T])(?:(\d{1,6})W)?(?:(\d{1,6})D)?(?:T(?=\d)(?:(\d{1,6})H)?(?:(\d{1,8})M)?)?$/.exec(wordOf(value));
   if (!match) return undefined;
   const minutes = (['W', 'D', 'H', 'M'] as const).reduce((sum, unit, index) => sum + Number(match[index + 1] ?? 0) * minutesOf[unit], 0);

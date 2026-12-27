@@ -59,7 +59,7 @@
   // diagram beside them that only shows. What is typed changes the drawing on the screen; "Save" sends the whole of it with
   // the revision it was read with, and the answer brings the problems, each shown at its place. A revision that somebody
   // else has passed is refused by the host: the screen says so, and reading again keeps both drawings.
-  let { client, scope, kind: firstKind, variant: firstVariant, kindLabel, permissionLabel, webhookLabel, describe, locale, formatInstant, headingLevel = 2, onChange, confirm = false, class: className }: WorkflowEditorProps = $props();
+  let { client, scope, kind: firstKind, variant: firstVariant, kindLabel, permissionLabel, webhookLabel, describe, locale, formatInstant, headingLevel = 2, onChange, onDirty, confirm = false, class: className }: WorkflowEditorProps = $props();
 
   const ui = getUiContext();
   const id = $props.id();
@@ -96,8 +96,8 @@
   let saved = $state.raw<WorkflowDefinition>();
   let busy = $state<'save' | 'publish' | 'create' | 'read'>();
   let conflict = $state(false);
-  /** What a drawing is: the last one the host saved, changes of the person, or an earlier version by its number. */
-  type Source = 'latest' | 'own' | number;
+  /** What a drawing is: the last one the host saved, changes of the person, one whose workflow is gone, or an earlier version by its number. */
+  type Source = 'latest' | 'own' | 'removed' | number;
   let source = $state.raw<Source>('latest');
   /** The drawings that are not on the screen and nowhere else, so that nothing the person drew is lost. */
   let aside = $state.raw<readonly { drawing: Drawing; source: Source }[]>([]);
@@ -106,7 +106,10 @@
 
   const dirty = $derived(drawing !== undefined && drawing.definition !== saved);
   const hasDraft = $derived(detail?.workflow.hasDraft === true);
-  const hasChanges = $derived(dirty || aside.length > 0);
+  /** A field of the open entry shows something that was refused, so it is not in the drawing. */
+  let held = $state(false);
+  const unsaved = $derived(dirty || held);
+  const hasChanges = $derived(unsaved || aside.length > 0);
   const current = $derived(workflows.find((item) => item.kind === chosen.kind && (item.variant ?? '') === chosen.variant));
   const shared = $derived(workflows.find((item) => item.kind === chosen.kind && item.variant === null));
 
@@ -114,6 +117,17 @@
   const codeOf = (error: unknown) => (typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined);
   const traceOf = (error: unknown) => (typeof error === 'object' && error !== null && typeof (error as { traceId?: unknown }).traceId === 'string' ? (error as { traceId: string }).traceId : undefined);
   const isConflict = (error: unknown) => codeOf(error) === 'Workflows.DraftChanged';
+
+  const isGone = (error: unknown) => codeOf(error) === 'Workflows.NotFound';
+
+  // The product hears of a change only, and at the end that nothing is left to lose.
+  let told = false;
+  $effect(() => {
+    const next = hasChanges;
+    untrack(() => {
+      if (next !== told) onDirty?.((told = next));
+    });
+  });
 
   // The same text twice in a row would not be announced again.
   async function say(text: string) {
@@ -238,7 +252,10 @@
 
   // Opens the entry a place is in, and moves focus to its control, or to the nearest one around it.
   async function focus(path: Path) {
-    if ((path[0] === 'states' || path[0] === 'transitions') && typeof path[1] === 'number') open = path.slice(0, 2);
+    if ((path[0] === 'states' || path[0] === 'transitions') && typeof path[1] === 'number') {
+      if (open && !samePath(open, path.slice(0, 2)) && stopped()) return;
+      open = path.slice(0, 2);
+    }
     await tick();
     for (let place = path; place.length > 0; place = place.slice(0, -1)) {
       const text = placeText(place);
@@ -248,6 +265,14 @@
       return;
     }
     heading?.focus();
+  }
+
+  // A refused key would be lost with its field, and the old one published for good: the person settles it first.
+  function stopped(): boolean {
+    if (!held || !open) return false;
+    void focus([...open, 'key']);
+    void say(ui.t('kit.workflows.key_refused'));
+    return true;
   }
 
   function apply(change: (drawing: Drawing) => Drawing) {
@@ -274,6 +299,7 @@
     apply,
     errorAt,
     say: (text) => void say(text),
+    hold: (refused) => (held = refused),
     focus,
     label: (text, key) => textIn(text, language) || key,
     languageName,
@@ -289,6 +315,7 @@
     void start();
     return () => {
       gone = true;
+      if (told) onDirty?.(false);
     };
   });
 
@@ -365,29 +392,65 @@
       // The custom fields are those of the variant.
       const offered = variant ? await here(api.kinds(variant)) : undefined;
       if (offered) kind = offered.kinds.find((item) => item.key === name) ?? kind;
-      const workflow = current;
-      if (workflow) {
-        const base = workflow.version === null && shared && shared.id !== workflow.id ? shared : undefined;
-        const [found, common] = await here(Promise.all([api.get(workflow.id), base ? api.get(base.id) : undefined]));
-        published = (found.current ?? common?.current)?.definition;
-        take(found);
-      }
+      if (current) take(await here(latest(current)));
     } catch (error) {
-      failure = { error, retry: () => ((failure = undefined), void read()) };
+      if (isGone(error) && current) await vanished(current.id);
+      else failure = { error, retry: () => ((failure = undefined), void read()) };
     } finally {
       loading = false;
     }
   }
 
+  interface Latest {
+    found: WorkflowDetail;
+    /** The workflow of every variant, for one that has no version of its own: its states are the published ones. */
+    common?: WorkflowDetail | undefined;
+  }
+  async function latest(workflow: WorkflowSummary): Promise<Latest> {
+    const base = workflow.version === null && shared && shared.id !== workflow.id ? shared : undefined;
+    const [found, common] = await Promise.all([api!.get(workflow.id), base ? api!.get(base.id) : undefined]);
+    return { found, common };
+  }
+  function know({ found, common }: Latest) {
+    published = (found.current ?? common?.current)?.definition;
+    workflows = workflows.map((item) => [found, common].find((other) => other?.workflow.id === item.id)?.workflow ?? item);
+  }
+
+  // The workflow is not there any more: somebody else threw it away before it had a version. The drawing is kept, and goes
+  // on the screen again once the variant has a workflow.
+  async function vanished(id: string) {
+    if (!api) return;
+    failure = undefined;
+    try {
+      const listed = await here(api.list());
+      workflows = listed.workflows;
+      if (current?.id === id) return void (failure = { error: { code: 'Workflows.NotFound' }, retry: () => ((failure = undefined), void read()) });
+      aside = [...(drawing ? [{ drawing, source: dirty ? source : ('removed' as const) }] : []), ...aside.filter((item) => item.source !== 'latest')];
+      detail = undefined;
+      drawing = undefined;
+      saved = undefined;
+      published = undefined;
+      conflict = false;
+      open = undefined;
+      publishOpen = false;
+      historyOpen = false;
+      if (current) await read();
+      await say(ui.t('kit.workflows.gone'));
+      heading?.focus();
+    } catch (error) {
+      failure = { error, retry: () => void vanished(id) };
+    }
+  }
+
   /** Puts what the host answered on the screen. */
-  function take(found: WorkflowDetail) {
+  function take(answer: Latest) {
+    const { found } = answer;
     detail = found;
-    if (found.current) published = found.current.definition;
+    know(answer);
     const content = found.draft ?? found.current;
     saved = content?.definition ?? {};
     source = 'latest';
     drawing = { definition: saved, problems: placed(content?.problems ?? []) };
-    workflows = workflows.map((item) => (item.id === found.workflow.id ? found.workflow : item));
     // The entry that was open may be another one now.
     open = undefined;
   }
@@ -430,7 +493,7 @@
       await say(ui.t('kit.workflows.created'));
       heading?.focus();
     } catch (error) {
-      failure = { error };
+      failure = { error, retry: () => void create() };
     } finally {
       busy = undefined;
     }
@@ -438,14 +501,15 @@
 
   // ---- saving ----------------------------------------------------------------------------------------------------
 
-  function refused(error: unknown) {
+  async function refused(error: unknown) {
     if (isConflict(error)) conflict = true;
+    else if (isGone(error) && detail) return vanished(detail.workflow.id);
     else failure = { error };
   }
 
   /** Whether the host has what is on the screen now. */
   async function save(): Promise<boolean> {
-    if (!api || !drawing || !detail || busy) return false;
+    if (!api || !drawing || !detail || busy || stopped()) return false;
     failure = undefined;
     if (limits && sizeOf(drawing.definition) > limits.bytes) {
       failure = { error: { code: 'Workflows.Invalid' } };
@@ -469,23 +533,34 @@
         source = 'latest';
       }
       onChange?.();
+      // A state published since in the shared workflow: read which one, to offer it back.
+      if (answer.workflow.version === null && found.some((problem) => problem.code === 'Workflows.Problem.RemovedState')) await readShared();
       await say(found.length === 0 ? ui.t('kit.workflows.saved') : ui.t('kit.workflows.saved_with_problems', { problems: problemCount(found.length) }));
       return drawing.definition === saved;
     } catch (error) {
-      refused(error);
+      await refused(error);
       return false;
     } finally {
       busy = undefined;
     }
   }
 
+  async function readShared() {
+    if (!api || !detail || !shared) return;
+    try {
+      know({ found: detail, common: await here(api.get(shared.id)) });
+    } catch (error) {
+      failure = { error, retry: () => ((failure = undefined), void readShared()) };
+    }
+  }
+
   // Reads what the host has now. What is on the screen is set aside, never thrown away, unless the two are the same.
   async function readAgain() {
-    if (!api || !detail || !drawing || busy) return;
+    if (!api || !detail || !drawing || busy || stopped()) return;
     busy = 'read';
     failure = undefined;
     try {
-      const found = await here(api.get(detail.workflow.id));
+      const found = await here(latest(detail.workflow));
       // What the host had before is worth nothing now; what the person changed is.
       const kept = [...(dirty ? [{ drawing, source }] : []), ...aside.filter((item) => item.source !== 'latest')];
       take(found);
@@ -494,7 +569,7 @@
       await say(ui.t('kit.workflows.read_done'));
       heading?.focus();
     } catch (error) {
-      failure = { error };
+      await refused(error);
     } finally {
       busy = undefined;
     }
@@ -503,13 +578,13 @@
   /** Puts a drawing that was aside on the screen, and the one on the screen in its place. */
   async function swap(index: number) {
     const next = aside[index];
-    if (!next || !drawing) return;
+    if (!next || !drawing || stopped()) return;
     aside = aside.map((item, place) => (place === index ? { drawing: drawing!, source } : item));
     ({ drawing, source } = next);
     open = undefined;
     await say(ui.t('kit.workflows.on_screen', { name: sourceName(source) }));
   }
-  const sourceName = (what: Source) => (what === 'own' ? ui.t('kit.workflows.source_own') : what === 'latest' ? ui.t('kit.workflows.source_latest') : ui.t('kit.workflows.source_version', { number: what }));
+  const sourceName = (what: Source) => (what === 'own' ? ui.t('kit.workflows.source_own') : what === 'latest' ? ui.t('kit.workflows.source_latest') : what === 'removed' ? ui.t('kit.workflows.source_removed') : ui.t('kit.workflows.source_version', { number: what }));
   // Two drawings of the person's own get a number.
   const asideName = (index: number) => {
     const { source: what } = aside[index]!;
@@ -525,7 +600,7 @@
 
   // The host publishes a revision, so what is on the screen is saved first and nothing is published that was not looked at.
   async function publish() {
-    if (!canPublish || busy) return;
+    if (!canPublish || busy || stopped()) return;
     failure = undefined;
     if (dirty && !(await save())) return;
     if (!drawing || !detail) return;
@@ -538,14 +613,15 @@
     publishOpen = true;
   }
 
-  // A publication whose outcome is unknown, or that was done already, comes back as no value: the workflow is read again.
+  // A publication whose outcome is unknown, or that was done already, comes back as no value: the workflow is read again,
+  // or a second try would find its own first one and look like the work of somebody else.
   async function sendPublication(call?: ActionCall): Promise<WorkflowVersion | undefined> {
     if (!api || !publishing) throw new TypeError('The workflow editor needs the BFF client.');
     try {
       return await here(api.publish(publishing.id, publishing.revision, call));
     } catch (error) {
       const failed = error as { code?: unknown; outcomeUnknown?: unknown } | undefined;
-      if (confirm && (failed?.code === 'Bff.OneTimeResponseAlreadyDelivered' || failed?.code === 'Bff.OutcomeUnknown' || failed?.outcomeUnknown === true)) return undefined;
+      if (failed?.code === 'Bff.OneTimeResponseAlreadyDelivered' || failed?.code === 'Bff.OutcomeUnknown' || failed?.outcomeUnknown === true) return undefined;
       throw error;
     }
   }
@@ -553,7 +629,8 @@
   async function publicationDone(value: unknown) {
     const version = value as WorkflowVersion | undefined;
     onChange?.();
-    await reread();
+    const isRead = await reread();
+    if (!version && !isRead) return;
     await say(version ? ui.t('kit.workflows.published', { number: version.number }) : ui.t('kit.workflows.publish_unknown'));
   }
 
@@ -561,18 +638,24 @@
   function publicationRefused(error: unknown) {
     if (isConflict(error)) conflict = true;
     else if (codeOf(error) === 'Workflows.Invalid') void reread();
+    else if (isGone(error) && detail) void vanished(detail.workflow.id);
   }
 
   /** The workflow again, after a write. Changes made on the screen meanwhile keep the revision they began with. */
-  async function reread() {
-    if (!api || !detail) return;
+  async function reread(): Promise<boolean> {
+    if (!api || !detail) return false;
     const before = drawing;
     try {
-      const found = await here(api.get(detail.workflow.id));
-      if (before && before.definition !== saved) return void (conflict = found.workflow.revision !== detail.workflow.revision);
-      take(found);
+      const answer = await here(latest(detail.workflow));
+      if (before && before.definition !== saved) {
+        know(answer);
+        conflict = answer.found.workflow.revision !== detail.workflow.revision;
+      } else take(answer);
+      return true;
     } catch (error) {
-      failure = { error, retry: () => ((failure = undefined), void reread()) };
+      if (isGone(error)) await vanished(detail.workflow.id);
+      else failure = { error, retry: () => ((failure = undefined), void reread()) };
+      return false;
     }
   }
 
@@ -642,6 +725,8 @@
   function takeVersion() {
     const { shown } = history;
     if (!shown || !drawing) return;
+    if (held) historyOpen = false;
+    if (stopped()) return;
     const retired = missingStates(shown.definition, published).length;
     // What was on the screen and nowhere else can be brought back.
     if (dirty) aside = [{ drawing, source }, ...aside];
@@ -655,14 +740,16 @@
   // ---- the lists -------------------------------------------------------------------------------------------------
 
   const isOpen = (section: string, index: number) => open?.[0] === section && open[1] === index;
-  const toggle = (section: 'states' | 'transitions', index: number) => (open = isOpen(section, index) ? undefined : [section, index]);
+  function toggle(section: 'states' | 'transitions', index: number) {
+    if (!stopped()) open = isOpen(section, index) ? undefined : [section, index];
+  }
 
   let stateDraft = $state('');
   let transitionDraft = $state('');
 
   async function addState(event: SubmitEvent) {
     event.preventDefault();
-    if (!drawing || !limits || live >= limits.states) return;
+    if (!drawing || !limits || live >= limits.states || stopped()) return;
     const name = stateDraft.trim();
     const index = states.length;
     const key = keyFrom(name, states.map((state) => wordOf(state.key)), 'state');
@@ -676,7 +763,7 @@
 
   async function addTransition(event: SubmitEvent) {
     event.preventDefault();
-    if (!drawing || !limits || transitions.length >= limits.transitions) return;
+    if (!drawing || !limits || transitions.length >= limits.transitions || stopped()) return;
     const name = transitionDraft.trim();
     const index = transitions.length;
     const key = keyFrom(name, transitions.map((transition) => wordOf(transition.key)), 'transition');
@@ -687,7 +774,7 @@
 
   async function move(section: 'states' | 'transitions', index: number, to: number) {
     const count = section === 'states' ? states.length : transitions.length;
-    if (to < 0 || to >= count) return;
+    if (to < 0 || to >= count || stopped()) return;
     apply((before) => moveItem(before, [section], index, to));
     if (open?.[0] === section) open = open[1] === index ? [section, to] : open[1] === to ? [section, index] : open;
     void say(ui.t('kit.workflows.moved_to', { place: to + 1, count }));
@@ -696,6 +783,7 @@
   }
 
   async function remove(section: 'states' | 'transitions', index: number) {
+    if (!isOpen(section, index) && stopped()) return;
     const name = nameOf((section === 'states' ? states : transitions)[index] ?? {}, language) || nameless;
     apply((before) => (section === 'states' ? removeState(before, index) : removeItem(before, [section], index)));
     if (open?.[0] === section) open = open[1] === index ? undefined : (open[1] as number) > index ? [section, (open[1] as number) - 1] : open;
@@ -787,6 +875,7 @@
   {#if loading && !drawing}
     <p class="kit-flow__text" role="status">{ui.t('kit.table.loading')}</p>
   {:else if kinds && !failure && !drawing}
+    {#if aside.length > 0}<Notice kind="warning" text={ui.t('kit.workflows.gone_text')} />{/if}
     {#if chosen.variant && shared?.version}
       <p class="kit-flow__text">{ui.t('kit.workflows.uses_shared')}</p>
       <div><Button tone="primary" aria-disabled={busy !== undefined || undefined} onclick={() => void create()}>{ui.t('kit.workflows.create')}</Button></div>
@@ -799,11 +888,11 @@
     <p class="kit-flow__state">
       <span class="kit-flow__mark">{detail.workflow.version ? ui.t('kit.workflows.version_of', { number: detail.workflow.version.number, date: instantText(detail.workflow.version.at) }) : ui.t('kit.workflows.never_published')}</span>
       {#if hasDraft}<span class="kit-flow__mark">{ui.t('kit.workflows.has_draft')}</span>{/if}
-      {#if dirty}<span class="kit-flow__mark kit-flow__mark--strong">{ui.t('kit.workflows.unsaved')}</span>{/if}
+      {#if unsaved}<span class="kit-flow__mark kit-flow__mark--strong">{ui.t('kit.workflows.unsaved')}</span>{/if}
     </p>
 
     {#if conflict}
-      <Notice kind="warning" text={ui.t('kit.workflows.conflict')}>
+      <Notice kind="warning" text={ui.t(unsaved ? 'kit.workflows.conflict_own' : 'kit.workflows.conflict')}>
         {#snippet actions()}<Button small aria-disabled={busy !== undefined || undefined} onclick={() => void readAgain()}>{ui.t('kit.workflows.read_again')}</Button>{/snippet}
       </Notice>
     {/if}
@@ -965,7 +1054,7 @@
 
     <div class="kit-flow__bar" role="group" aria-label={ui.t('kit.workflows.bar')}>
       <div class="kit-flow__buttons">
-        <Button tone={dirty ? 'primary' : 'neutral'} aria-disabled={!dirty || busy !== undefined || undefined} onclick={() => dirty && void save()}>{ui.t('kit.workflows.save')}</Button>
+        <Button tone={unsaved ? 'primary' : 'neutral'} aria-disabled={!unsaved || busy !== undefined || undefined} onclick={() => unsaved && void save()}>{ui.t('kit.workflows.save')}</Button>
         <Button tone={dirty || !canPublish ? 'neutral' : 'primary'} aria-haspopup="dialog" aria-disabled={!canPublish || busy !== undefined || undefined} onclick={() => void publish()}>{ui.t('kit.workflows.publish')}</Button>
         {#if dirty || hasDraft}
           <ConfirmDialog
@@ -975,7 +1064,7 @@
             tone="danger"
             action={discard}
             onDone={() => void discarded()}
-            onError={(error) => isConflict(error) && (conflict = true)}
+            onError={(error) => (isConflict(error) || isGone(error)) && void refused(error)}
             returnFocus={() => heading}
           >
             {#snippet trigger(props)}<Button {...props}>{ui.t('kit.workflows.discard')}</Button>{/snippet}
