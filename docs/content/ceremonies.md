@@ -100,9 +100,9 @@ specific to the browser context, current binding and pending flow. A successful 
 its associated challenge, login step and OIDC bridge state. It answers anonymous state. A stale or foreign flow,
 or a context holding session credentials, answers 200 with `{ "state": null }` without a backend request.
 
-Bodyless and `{}` still work for legacy signed-in callers. In an anonymous context they return current state
-without cancelling: a sign-in begun there, at a provider too, can still be finished until it expires. So a sign-in page of
-your own sends the `flow` of the state it shows. Present an existing flow with its scope. If the state has no flow (for example, an already
+Bodyless and `{}` still work for legacy signed-in callers. In an anonymous context they return current state, and answer 409
+`Bff.FlowRequired` while the state shows a `flow`: that sign-in, at a provider too, goes on until a cancel names it or it
+expires. So a sign-in page of your own sends the `flow` of the state it shows. If the state has no flow (for example, an already
 expired or pre-upgrade flow), `AuthFlow` returns to login locally. Preserve `flow` in a custom state projection.
 An invalid scope (including a mixed scope, extra fields, or a `session` without `binding`) answers 400
 `Bff.InvalidInput`. A nonempty body with another media type answers 415 `Bff.JsonRequired`.
@@ -1218,6 +1218,7 @@ continuation is refused as an unknown field; another browser has no flow.
 | `Bff.OutcomeUnknown`, 409 | A retry of a write whose outcome is unknown, without `retry` or a key the page chose |
 | `Bff.OneTimeResponseAlreadyDelivered`, 409 | A retry of a one-time answer |
 | `Bff.BindingChanged`, 409 | A replay under another backend binding; a bridge continuation used under another binding; a provider reauthentication completed under another binding than its callback's |
+| `Bff.FlowRequired`, 409 | A `cancel` without a session that does not name the sign-in under way |
 | `Bff.FlowExpired`, 409 | A second factor or an OIDC callback without its flow; a bridge entry without a returned flow; a provider reauthentication completion without its flow back from the provider |
 | `Bff.ChallengeExpired`, 409 | A completion without its held challenge, or a step-up completion whose challenge is held under another binding; a verification or a resume with no held write; a confirmable write whose ticket the session could not send again |
 | `Bff.ActionConfirmationUnavailable`, 409 | A confirmable first call while the state does not say the host can challenge; nothing was sent |

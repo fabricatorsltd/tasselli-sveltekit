@@ -3178,7 +3178,12 @@ test('anonymous cancel requires the live flow of this context and binding, and d
   assert.isTrue(await first.withContext((context) => Boolean(context.enrollment && context.loginStep)));
   const beforeCancel = first.calls().length;
 
-  for (const body of [undefined, {}, { flow: stale }, { flow: foreign }]) {
+  for (const body of [undefined, {}]) {
+    const refused = await cancel(first, body);
+    assert.deepEqual([refused.status, (await refused.json()).code], [409, 'Bff.FlowRequired']);
+    assert.strictEqual(await held(), 'second-factor');
+  }
+  for (const body of [{ flow: stale }, { flow: foreign }]) {
     assert.strictEqual((await cancel(first, body)).status, 200);
     assert.strictEqual(await held(), 'second-factor');
   }
@@ -3208,6 +3213,10 @@ test('anonymous cancel requires the live flow of this context and binding, and d
   assert.strictEqual((await (await cancel(first, { flow: rebound })).json()).state.status, 'anonymous');
   assert.deepEqual(await first.withContext((context) => [context.pending, context.enrollment, context.loginStep, context.stepUp?.token]), [undefined, undefined, undefined, 'proof']);
   assert.deepEqual(await (await cancel(first, { flow: rebound })).json(), { state: null });
+  for (const body of [undefined, {}]) {
+    const nothingPending = await cancel(first, body);
+    assert.deepEqual([nothingPending.status, (await nothingPending.json()).state.status], [200, 'anonymous']);
+  }
   assert.strictEqual(first.calls().length, beforeCancel);
   assert.strictEqual(await second.withContext((context) => context.pending?.kind), 'second-factor');
 });

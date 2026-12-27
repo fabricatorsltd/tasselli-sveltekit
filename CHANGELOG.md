@@ -184,6 +184,8 @@ code.
   confirmation of the publication is served with `stepUp` or `confirm`. See [workflows](docs/content/workflows.md).
 - `fileResponse` cuts a file name of more than 200 characters before its extension.
 - While `STATE_KEY_PREVIOUS` is set, each start logs one `[config]` warning: unset it once the lifetime of a context has passed.
+- `cancel` without a session and without the `flow` of a sign-in under way answers 409 `Bff.FlowRequired`; it was 200, with nothing
+  cancelled. **Migration:** a sign-in page of your own sends `{ "flow": "<state flow>" }`, as `AuthFlow` does.
 
 ### @tasselli/sveltekit-presentation
 

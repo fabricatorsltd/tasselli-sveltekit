@@ -3100,7 +3100,11 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       if (scope.session !== undefined) {
         const state = await readState(event, context);
         if (state.status !== 'authenticated' || state.identity.session.id !== scope.session || state.binding === undefined || state.binding !== scope.binding) return reply({ state });
-      } else if (!hasSession(event, context)) return reply({ state: await readState(event, context) });
+      } else if (!hasSession(event, context)) {
+        // The sign-in under way stays: only a cancel that names it ends it, and the page must not believe otherwise.
+        if ((await flowToken(event, context)) !== undefined) throw new AppError('Bff.FlowRequired', 409);
+        return reply({ state: await readState(event, context) });
+      }
       dropFlowCookies(context);
       if (context.pending?.kind === 'oidc') forgetFlowCookie(event);
       for (const name of ['pending', 'enrollment', 'stepUp', 'loginRetry', 'loginStep', 'flowError', 'flowErrorReason'] as const) delete context[name];
