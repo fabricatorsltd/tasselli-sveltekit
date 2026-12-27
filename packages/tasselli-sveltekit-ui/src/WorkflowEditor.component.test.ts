@@ -421,6 +421,18 @@ describe('WorkflowEditor: what the person is told and asked', () => {
     expect(sent[0]!.body.definition.transitions[0].when.all[0].value).toBe('PT245H');
   });
 
+  it('marks no arrow of the diagram for an open state whose key is empty', async () => {
+    const first = drawn();
+    const states = [...first.states, { key: '', label: { en: 'Blank' }, category: 'to-do' }];
+    const { user } = mount(undefined, {}, {}, [], { ...first, states, transitions: [{ key: 'go', from: '*', to: 'new', label: { en: 'Go' } }] });
+    const marked = () => document.querySelectorAll('.kit-flow-diagram__edge--active').length;
+    await press(user, 'Edit \u2068New\u2069');
+    await waitFor(() => expect(marked()).toBe(1));
+    await press(user, 'Edit \u2068Blank\u2069');
+    await screen.findByRole('textbox', { name: 'Key' });
+    expect(marked()).toBe(0);
+  });
+
   it('discards nothing after the step-up once another scope is on the page', async () => {
     let answer!: (verified: boolean) => void;
     const config = { stepUp: vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve))) };

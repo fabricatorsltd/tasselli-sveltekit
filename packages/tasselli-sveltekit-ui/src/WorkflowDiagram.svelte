@@ -18,10 +18,12 @@
     active?: string | undefined;
     list?: boolean;
   }
-  let { definition, locale, label, transition, active, list = false }: Props = $props();
+  let { definition, locale, label, transition, active: given, list = false }: Props = $props();
 
   const ui = getUiContext();
   const id = $props.id();
+  // A state whose key is still empty has no place in the drawing.
+  const active = $derived(given || undefined);
   const layout = $derived(layoutWorkflow(definition, locale));
   const names: Readonly<Record<WorkflowCategory, KitMessageKey>> = { 'to-do': 'kit.workflows.category_to_do', 'in-progress': 'kit.workflows.category_in_progress', done: 'kit.workflows.category_done' };
   const isActive = (edge: { from: string; to: string; transitions: number[] }) => (transition !== undefined && edge.transitions.includes(transition)) || (active !== undefined && (edge.from === active || edge.to === active));
