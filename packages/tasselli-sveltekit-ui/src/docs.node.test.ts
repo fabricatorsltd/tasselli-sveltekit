@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -12,6 +12,15 @@ const webhooks = await readFile(join(root, '../../docs/content/webhooks.md'), 'u
 const workflows = await readFile(join(root, '../../docs/content/workflows.md'), 'utf8');
 const search = await readFile(join(root, '../../docs/content/search-ui.md'), 'utf8');
 const css = await readFile(join(root, 'src/theme.css'), 'utf8');
+
+describe('the examples of the guides', () => {
+  it('give the client of a screen the state of its page', async () => {
+    const guides = join(root, '../../docs/content');
+    for (const name of await readdir(guides)) {
+      for (const [block] of (await readFile(join(guides, name), 'utf8')).matchAll(/```svelte\n.*?\n```/gs)) expect(block, name).not.toMatch(/createClient\((?!\{ state:)/);
+    }
+  });
+});
 
 describe('docs/content/ui.md', () => {
   it('documents every theme property of theme.css in its table, and only those', () => {

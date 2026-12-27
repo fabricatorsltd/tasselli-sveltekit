@@ -8,14 +8,16 @@ it. The palette follows the WAI-ARIA combobox pattern with a listbox popup, insi
 ```svelte
 <!-- src/routes/+layout.svelte -->
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { goto } from '$app/navigation';
   import { createClient } from '@tasselli/sveltekit-presentation/client';
   import { createSearchClient, createUsageRecorder } from '@tasselli/sveltekit-presentation/search-client';
   import CommandPalette from '@tasselli/sveltekit-ui/CommandPalette.svelte';
   import { createShortcuts, defaultOpenKeys } from '@tasselli/sveltekit-ui/shortcuts';
 
-  const client = createClient();
+  let { data } = $props();
+  // `data.auth` is the state the page was rendered with: the client writes for its person and for nobody else.
+  const client = createClient({ state: untrack(() => data.auth) });
   const search = createSearchClient(client);
   const recorder = createUsageRecorder(client);
   let open = $state(false);
@@ -40,6 +42,8 @@ it. The palette follows the WAI-ARIA combobox pattern with a listbox popup, insi
   }}
 />
 ```
+
+The client [starts from the state of the page](presentation.md#start-from-the-state-of-the-page).
 
 The palette navigates nowhere and records nothing: `onselect` gets the item (`source`, `id`, `title`, `subtitle`, `link`,
 `group`, `shortcut`, `usage`) after the palette closed. Titles and subtitles are rendered as text, never as HTML, each in its own `<bdi>`. Without a

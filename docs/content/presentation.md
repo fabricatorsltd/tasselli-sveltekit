@@ -88,7 +88,8 @@ Options for every cookie helper: `localeCookie`, `localeSourceCookie`, `maxAge` 
 ```ts
 import { createClient, AppRequestError, errorReference } from '@tasselli/sveltekit-presentation/client';
 
-const client = createClient(); // apiBase '/api', headers X-App-CSRF and X-App-Request-ID
+// apiBase '/api', headers X-App-CSRF and X-App-Request-ID; a page with the state in its data passes it, as below.
+const client = createClient();
 
 const state = await client.readState<SessionState>(); // GET /api/state, once, as the page starts
 const orders = await client.get<Order[]>('/api/orders');
@@ -115,7 +116,7 @@ const saved = await client.post<Order>('/api/orders', state.csrf, { item: 1 });
 ```ts
 import { createClient, type AuthState } from '@tasselli/sveltekit-presentation/client';
 
-const client = createClient();
+const client = createClient(); // or with the state of the page, `createClient({ state: data.auth })`: then no read is needed
 const state: AuthState<ProductState> = await client.state(); // GET /api/state, keeps state.csrf
 const login = await client.operation<{ status: string }>('/login/password', { login, password }); // POST /api/login/password
 if (login.state?.status === 'second-factor-required') await client.operation('/login/second-factor/totp', { code });

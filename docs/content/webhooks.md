@@ -159,17 +159,22 @@ forgets it when the dialog closes. An answer that was lost cannot be read again:
 
 ```svelte
 <script lang="ts">
+  import { untrack } from 'svelte';
   import UiProvider from '@tasselli/sveltekit-ui/UiProvider.svelte';
   import WebhookSubscriptions from '@tasselli/sveltekit-ui/WebhookSubscriptions.svelte';
   import { createClient } from '@tasselli/sveltekit-presentation/client';
 
-  const client = createClient();
+  let { data } = $props();
+  // `data.auth` is the state the page was rendered with: the client writes for its person and for nobody else.
+  const client = createClient({ state: untrack(() => data.auth) });
 </script>
 
 <UiProvider {client}>
   <WebhookSubscriptions />
 </UiProvider>
 ```
+
+The client [starts from the state of the page](presentation.md#start-from-the-state-of-the-page).
 
 It reads `GET /api/webhooks/subscriptions` and `/api/webhooks/types` (`apiBase` is the provider's, default `/api`) and
 writes through the client's `operation`, which sends the CSRF token and the methods `POST`, `PATCH` and `DELETE`.

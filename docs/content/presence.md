@@ -120,7 +120,7 @@ the snapshot at each `changed` it receives.
 import { createClient } from '@tasselli/sveltekit-presentation/client';
 import { trackPresence } from '@tasselli/sveltekit-presentation/presence-client';
 
-const client = createClient();
+const client = createClient({ state: data.auth }); // the state the page was rendered with
 const stop = trackPresence(client, {
   type: 'order',
   id: order.id,

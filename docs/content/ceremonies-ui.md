@@ -12,12 +12,14 @@ messages come from the product's `UiProvider`. They are written against the pres
 ```svelte
 <!-- src/routes/+layout.svelte -->
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { createClient } from '@tasselli/sveltekit-presentation/client';
   import UiProvider from '@tasselli/sveltekit-ui/UiProvider.svelte';
   import StepUpDialog from '@tasselli/sveltekit-ui/StepUpDialog.svelte';
 
-  let { children } = $props();
-  const client = createClient(); // browser only: it reads `crypto`; create it where the page runs
+  let { data, children } = $props();
+  // `data.auth` is the state the page was rendered with: the client writes for its person and for nobody else.
+  const client = createClient({ state: untrack(() => data.auth) });
 </script>
 
 <UiProvider {client}>
@@ -25,6 +27,10 @@ messages come from the product's `UiProvider`. They are written against the pres
   <StepUpDialog />
 </UiProvider>
 ```
+
+The client [starts from the state of the page](presentation.md#start-from-the-state-of-the-page), which the
+server `load` of the layout returns as `data.auth` ([how it reads it](#authflow)). Its writes need a secure context: HTTPS or
+`localhost`.
 
 `client` and `apiBase` are `UiProvider` props. The ceremony components take their own `client` prop too, which wins. The
 type is `CeremonyClient` (from `/ceremony`): the three members the components call (`state()`, `operation()`, `get()`),

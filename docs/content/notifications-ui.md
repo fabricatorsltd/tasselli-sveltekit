@@ -13,6 +13,7 @@ feed per page and hand it to the components:
 ```svelte
 <!-- src/routes/+layout.svelte -->
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { createClient } from '@tasselli/sveltekit-presentation/client';
   import { realtimeConnectionOptions } from '@tasselli/sveltekit-presentation/realtime-client';
   import { HubConnectionBuilder } from '@microsoft/signalr';
@@ -21,7 +22,8 @@ feed per page and hand it to the components:
   import { createNotificationFeed, signalrLive } from '@tasselli/sveltekit-ui/notifications';
 
   let { data, children } = $props();
-  const client = createClient();
+  // `data.auth` is the state the page was rendered with: the client writes for its person and for nobody else.
+  const client = createClient({ state: untrack(() => data.auth) });
 
   // The relay source: the realtime client helper builds the connection, the source watches the scope on it and ends
   // it through the helper's stop.
@@ -41,6 +43,7 @@ feed per page and hand it to the components:
 </UiProvider>
 ```
 
+The client [starts from the state of the page](presentation.md#start-from-the-state-of-the-page).
 Give the feed and the ceremony components one client, as above. The feed then empties the inbox as soon as that client
 sees that the person signed out or changed, also when a read of [`SessionEndNotice`](ui.md#sessionendnotice) finds another
 person, who signed in in another tab. A feed also empties when a read or a mark answers 401, and keeps what it

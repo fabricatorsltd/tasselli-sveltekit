@@ -107,7 +107,7 @@ any request body logging of the host or a proxy: the body is the query.
 import { createClient } from '@tasselli/sveltekit-presentation/client';
 import { createSearchClient, createUsageRecorder } from '@tasselli/sveltekit-presentation/search-client';
 
-const client = createClient();
+const client = createClient({ state: data.auth }); // the state the page was rendered with
 const search = createSearchClient(client);
 const answer = await search.search('inv 142'); // undefined when superseded, skipped or unavailable
 const recorder = createUsageRecorder(client);

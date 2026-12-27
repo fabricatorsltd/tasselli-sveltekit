@@ -52,7 +52,7 @@ import { HubConnectionBuilder } from '@microsoft/signalr';
 import { createClient } from '@tasselli/sveltekit-presentation/client';
 import { realtimeConnectionOptions } from '@tasselli/sveltekit-presentation/realtime-client';
 
-const client = createClient();
+const client = createClient({ state: data.auth }); // the state the page was rendered with
 const options = realtimeConnectionOptions('notices', {
   prepare: (body) => client.prepareRealtime(body),
   onSignedOut: () => showSignedOut(),
