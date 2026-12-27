@@ -299,6 +299,21 @@ const checks = {
     assert.equal(verified.status, 200, verified.text);
   },
 
+  'a socket whose request ended during the handshake keeps its place for the longest life of a connection, and no longer': async () => {
+    const { cookie } = await signedInBrowser();
+    const connect = (query) => request(`/api/rt/connect?${query}`, { headers: { cookie } });
+    silence('/hubs/notices');
+    const dropped = await Promise.all(Array.from({ length: 6 }, () => connect('answer=500')));
+    assert.deepEqual(dropped.map(({ status }) => status), Array(6).fill(202), dropped[0].text);
+    await asked.promise;
+    silence();
+    const refused = await connect('later=960000');
+    assert.deepEqual([refused.status, JSON.parse(refused.text).code], [429, 'Bff.RateLimited']);
+    // Past the caps: the session, which has lapsed by then, is what refuses it.
+    const free = await connect('later=981000');
+    assert.deepEqual([free.status, JSON.parse(free.text).code], [401, 'Bff.RefreshRequired']);
+  },
+
   'the sitemap is served after a request that was calculating it ended first': async () => {
     assert.equal((await request('/sitemap.xml?leave=0')).status, 202);
     for (let visit = 0; visit < 2; visit++) {

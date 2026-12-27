@@ -673,6 +673,29 @@ test("prepare with verify: 'refresh' ends a revoked session on a backend without
   assert.deepEqual(fake.calls.map((request) => new URL(request.url).pathname), ['/auth/session/browser/refresh']);
 });
 
+test('the place of a request that never ended is free again after the longest life of a connection, and not before', async () => {
+  const { bff, realtime } = setup({}, { limits: { perContext: 1 }, handshakeTimeoutMs: 10_000, maxLifetimeMs: 100_000 });
+  const id = await browser(bff);
+  const dropped = sink();
+  let reached!: () => void;
+  const connecting = new Promise<void>((resolve) => (reached = resolve));
+  dropped.during = () => (reached(), new Promise<void>(() => undefined));
+  void realtime.handle({ event: upgrade(id, { sink: dropped }), resolve: resolved });
+  await connecting;
+  const clock = Date.now;
+  const connect = async (later: number) => {
+    Date.now = () => clock() + later;
+    try {
+      return (await realtime.handle({ event: upgrade(id, { sink: sink() }), resolve: resolved })).status;
+    } finally {
+      Date.now = clock;
+    }
+  };
+  assert.deepEqual([await connect(170_000), await connect(181_000)], [429, 204]);
+  dropped.admissions[0]!.ended('upstream');
+  assert.strictEqual(await connect(181_000), 429, 'the late end of the dropped one frees nothing twice');
+});
+
 test('an unexpected failure in the gate answers 500 without detail and releases its place', async () => {
   const { bff, realtime } = setup({}, { limits: { perContext: 1 } });
   const id = await browser(bff);

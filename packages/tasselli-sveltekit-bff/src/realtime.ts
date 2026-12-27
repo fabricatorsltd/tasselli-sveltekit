@@ -221,7 +221,9 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
   const customSend = internals.send !== undefined;
   if (options.customSend !== undefined && options.customSend !== customSend) throw new TypeError(`realtime customSend is ${customSend}: createBff ${customSend ? 'got' : 'did not get'} a send port.`);
   const names = internals.headers;
-  const limiter = createRealtimeLimiter(limits);
+  // A place whose release never ran (a request the runtime dropped during the gate or the handshake) frees itself once no
+  // connection could still be using it: the gate, the handshake, the longest life and a margin.
+  const limiter = createRealtimeLimiter(limits, { expireMs: 2 * handshakeTimeoutMs + maxLifetimeMs + 60_000 });
   const readAddress = clientAddressReader();
   const send = internals.send ?? defaultSend(bff.config, internals.bindings);
   const session = bff.session;
