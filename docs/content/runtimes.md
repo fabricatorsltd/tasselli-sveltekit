@@ -242,12 +242,25 @@ A development server that runs in the Workers runtime has no files for `fileCont
 second Worker beside it. `developmentContextStore()` keeps the records in the memory of the server instead:
 
 ```ts
+// src/lib/server/bff.ts
+import { env, waitUntil } from 'cloudflare:workers';
 import { dev } from '$app/env';
+import { createBff } from '@tasselli/sveltekit-bff';
+import { bffConfigFromBindings } from '@tasselli/sveltekit-bff/config';
 import { developmentContextStore } from '@tasselli/sveltekit-bff/context/development';
 import { durableObjectContextStore } from '@tasselli/sveltekit-bff/context/durable-object';
+import { routes } from './routes';
 
+export const config = bffConfigFromBindings({ envPrefix: 'APP_', bindings: () => env, sealedContext: true, contextStore: 'shared' });
 const store = dev ? developmentContextStore() : durableObjectContextStore(() => env.CONTEXT_STORE);
+export const bff = createBff({ config, store, bindings: () => env, routes, waitUntil });
 ```
+
+| Command | `dev` | The store |
+| --- | --- | --- |
+| `vite dev` | `true` | `developmentContextStore()`, in memory |
+| `vite build`, which imports the module and has no binding | `false` | `durableObjectContextStore`, whose function is not called |
+| The deployed Worker | `false` | `durableObjectContextStore`, which reads the binding at each use |
 
 The records survive the reload of a module and not a restart, which signs everyone out. The configuration stays the one of
 production, `contextStore: 'shared'` included. On Node, use `fileContextStore` in `vite dev` too.
