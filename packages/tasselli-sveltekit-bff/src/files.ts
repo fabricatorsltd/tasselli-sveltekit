@@ -56,7 +56,20 @@ function fileName(disposition: string | null): string {
   }
   // Without lone surrogates too, which cannot be encoded, and with the path separators as browsers write them.
   const clean = (name: string | undefined) => name?.replace(/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/gu, '').replace(/[/\\]/g, '_').trim();
-  return clean(extended) || clean(plain) || '';
+  return shortened(clean(extended) || clean(plain) || '');
+}
+
+// Beyond this a file system refuses or cuts the name anyway, and a proxy may refuse the header: a letter can take 9 bytes there.
+const longestName = 200;
+const longestExtension = 20;
+
+/** The name in at most 200 characters, cut before its extension. */
+function shortened(name: string): string {
+  const characters = [...name];
+  if (characters.length <= longestName) return name;
+  const dot = characters.lastIndexOf('.');
+  const extension = dot > 0 && characters.length - dot <= longestExtension ? characters.slice(dot) : [];
+  return characters.slice(0, longestName - extension.length).join('').trimEnd() + extension.join('');
 }
 
 function disposition(kind: 'inline' | 'attachment', name: string): string {

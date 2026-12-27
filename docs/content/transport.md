@@ -324,7 +324,8 @@ export const GET: RequestHandler = async (event) => {
 - **An `<img>`** shows an attachment too, so a picture on a page needs no `inline`.
 - **A text in another charset** than UTF-8 shows wrong characters; saved, it is intact.
 - **The file name** loses control and direction characters, and `/` and `\` become `_`. A name that is not plain ASCII, or
-  holds a quote or a percent sign, goes in `filename*` as UTF-8, with a plain one beside it.
+  holds a quote or a percent sign, goes in `filename*` as UTF-8, with a plain one beside it. One of more than 200 characters is
+  cut before its extension.
 - **`createHandle` keeps these headers** and adds its others, as long as nobody touches them. Change one, in a handle of your
   own or with `event.setHeaders`, and the file can lose its sandbox. See
   [the headers of a file](hooks.md#the-headers-of-a-file).
@@ -341,6 +342,10 @@ orderly way, nobody can tell. On Workers each download that breaks or runs out o
 
 A browser that stops reading on Node can keep its own connection open after the limit, until it reads on or closes it; the
 call to the backend has ended by then.
+
+**Downloads at the same time** are not counted: each holds one connection to the backend until it ends, also a slow one, which goes
+on as long as every chunk is taken within `timeoutMs`. Limit the open connections of a client at the edge or in the proxy, and
+serve large files that many people take from an object storage.
 
 A `HEAD` request gets the headers of the file, and `createHandle` ends the call to the backend. Without `createHandle`, the
 adapter of Node reads the whole file from the backend, drops it and only then answers.

@@ -101,3 +101,18 @@ test('a 204 stays empty, and a result without a file is a mistake of the route',
     assert.deepEqual([(error as AppError).code, (error as AppError).status], ['Bff.InvalidConfiguration', 503]);
   }
 });
+
+test('a long file name is cut to 200 characters and keeps its extension', () => {
+  const nameOf = (name: string) => {
+    const header = disposition(`attachment; filename*=UTF-8''${encodeURIComponent(name)}`)!;
+    assert.isBelow(header.length, 3_000, name.slice(0, 5));
+    const encoded = /filename\*=UTF-8''(.*)$/.exec(header)?.[1];
+    return encoded === undefined ? /filename="(.*)"$/.exec(header)![1]! : decodeURIComponent(encoded);
+  };
+  assert.strictEqual(nameOf(`${'a'.repeat(196)}.pdf`), `${'a'.repeat(196)}.pdf`);
+  assert.strictEqual(nameOf(`${'a'.repeat(197)}.pdf`), `${'a'.repeat(196)}.pdf`);
+  assert.strictEqual(nameOf(`${'\u8cc7'.repeat(1_000)}.xlsx`), `${'\u8cc7'.repeat(195)}.xlsx`);
+  assert.strictEqual(nameOf(`${'\u{1f600}'.repeat(300)}.png`), `${'\u{1f600}'.repeat(196)}.png`, 'no half of a character');
+  assert.strictEqual(nameOf(`report.${'x'.repeat(300)}`), `report.${'x'.repeat(193)}`, 'that is no extension');
+  assert.strictEqual(nameOf('b'.repeat(300)), 'b'.repeat(200));
+});
