@@ -272,3 +272,25 @@ test('forwardPublicOrigin is on for true alone, and only with a backend binding'
   for (const wrong of ['1', 'yes', 'TRUE', 1, null]) assert.deepEqual(issues(config, { ...bound, APP_FORWARD_PUBLIC_ORIGIN: wrong }), ['APP_FORWARD_PUBLIC_ORIGIN must be true or false']);
   assert.deepEqual(issues(config, { ...valid, APP_FORWARD_PUBLIC_ORIGIN: 'true' }), ['APP_FORWARD_PUBLIC_ORIGIN needs APP_BACKEND_BINDING'], 'on the network the backend has an address of its own');
 });
+
+test('a previous state key is named in the log once, and never its value', () => {
+  const original = console.warn;
+  const logged: string[] = [];
+  console.warn = (message: string) => void logged.push(message);
+  try {
+    const env = { ...valid, APP_STATE_KEY: 'k'.padEnd(43, '01234') };
+    const previous = 'o'.padEnd(43, '56789');
+    const shared = fromBindings({ sealedContext: true, contextStore: 'shared' });
+    shared(onPlatform(env));
+    shared(onPlatform({ ...env, APP_STATE_KEY_PREVIOUS: env.APP_STATE_KEY }));
+    assert.deepEqual(logged, []);
+    shared(onPlatform({ ...env, APP_STATE_KEY_PREVIOUS: previous }));
+    shared(onPlatform({ ...env, APP_STATE_KEY_PREVIOUS: previous }));
+    shared(onPlatform({ ...env, APP_STATE_KEY_PREVIOUS: previous, APP_DEFAULT_LOCALE: 'de' }));
+    assert.strictEqual(logged.length, 1);
+    assert.match(logged[0]!, /^\[config\] APP_STATE_KEY_PREVIOUS is set: /);
+    assert.notInclude(logged[0]!, previous);
+  } finally {
+    console.warn = original;
+  }
+});

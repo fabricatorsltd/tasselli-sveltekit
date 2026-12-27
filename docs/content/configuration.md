@@ -85,7 +85,8 @@ sealed under `STATE_KEY`, and a stored context moves to it with its next write.
   know the key of a record takes the browser for a new visitor, and signs that person out for good.
 - Unset the previous key once the lifetime of a context (`lifetimeMs`, 30 days by default) has passed since the last instance
   took the new one. A context without a write in that time has expired by then. A device the person chose to remember may be
-  asked for the second factor once more.
+  asked for the second factor once more. Nothing unsets it for you: while it is set, each start logs one `[config]` warning, when
+  the settings are read first.
 - **Do not set a key that may have leaked** as the previous one: whoever holds it could go on opening and making what it
   seals. Replace it alone, and everyone signs in again.
 

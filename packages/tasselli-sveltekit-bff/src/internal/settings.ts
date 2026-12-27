@@ -274,6 +274,7 @@ export function defineBffConfig(read: (event: Pick<RequestEvent, 'platform'>) =>
     throw new TypeError("contextStore is 'file' or 'shared' and needs sealedContext: true.");
   }
   const cache = new Map<string, Readonly<BffSettings> | readonly string[]>();
+  let told = false;
   return (event) => {
     let input: unknown;
     let key: string;
@@ -290,6 +291,11 @@ export function defineBffConfig(read: (event: Pick<RequestEvent, 'platform'>) =>
       verdict = Array.isArray(result) ? Object.freeze([...result]) : Object.freeze(result as BffSettings);
       if (cache.size >= cacheSize) cache.delete(cache.keys().next().value!);
       cache.set(key, verdict);
+      // Nothing ends it but the host, so each start says that it is still there.
+      if (!told && !Array.isArray(verdict) && (verdict as BffSettings).store?.previousKey !== undefined) {
+        told = true;
+        console.warn(`[config] ${options.labels?.stateKeyPrevious ?? 'stateKeyPrevious'} is set: that key goes on opening contexts and admitting pages until it is unset. Unset it once the lifetime of a context (30 days by default) has passed since the last instance took the new key.`);
+      }
     }
     if (Array.isArray(verdict)) throw new BffConfigurationError(verdict);
     return verdict as Readonly<BffSettings>;
