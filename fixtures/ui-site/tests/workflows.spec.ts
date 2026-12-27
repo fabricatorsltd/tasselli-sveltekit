@@ -118,12 +118,12 @@ test('a draft somebody else saved is never overwritten, and neither drawing is l
   await button(page, 'Add state').click();
   at.elsewhere((theirs) => (theirs.states[0].label.en = 'Theirs'));
   await button(page, 'Save draft').click();
-  await expect(page.getByText(/Somebody else saved this workflow/)).toBeVisible();
+  await expect(page.getByText(/This workflow changed after you opened it/)).toBeVisible();
   await expect(button(page, /^Edit .*Mine/)).toBeVisible();
   await shot(page, 'conflict');
   // Pressing again does not get through either.
   await button(page, 'Save draft').click();
-  await expect(page.getByText(/Somebody else saved this workflow/)).toBeVisible();
+  await expect(page.getByText(/This workflow changed after you opened it/)).toBeVisible();
   expect(puts(at.sent).map((item) => item.revision)).toEqual([3, 3]);
   await button(page, 'Read again').click();
   await expect(button(page, /^Edit .*Theirs/)).toBeVisible();
@@ -146,7 +146,7 @@ test('a publication that lost the race says so and publishes nothing', async ({ 
   at.elsewhere(() => {});
   const dialog = page.getByRole('alertdialog', { name: 'Publish this workflow?' });
   await dialog.getByRole('button', { name: 'Publish' }).click();
-  await expect(dialog.getByText(/Somebody else saved this workflow/)).toBeVisible();
+  await expect(dialog.getByText(/This workflow changed after you opened it/)).toBeVisible();
   await page.keyboard.press('Escape');
   await button(page, 'Read again').click();
   await expect(page.getByText('This is the workflow as it is now.')).toBeVisible();
@@ -188,7 +188,7 @@ test('a placeholder goes where the caret was, and an action asks for its setting
   // The first list in the page is the one of the start.
   expect(start.then).toHaveLength(1);
   await page.getByRole('combobox', { name: 'Action', exact: true }).selectOption('assign-team');
-  await expect(page.getByText('Whoever publishes needs the permission: tickets.assign')).toBeVisible();
+  await expect(page.getByText('Every move that runs this needs the permission: tickets.assign. So does a move that the application makes.')).toBeVisible();
   await page.getByRole('combobox', { name: 'Team', exact: true }).selectOption('support');
   await button(page, 'Save draft').click();
   await expect.poll(() => puts(at.sent).at(-1).definition.start.then).toEqual([{ action: 'assign-team', parameters: { team: 'support' } }]);
@@ -206,6 +206,36 @@ test('an earlier version becomes unsaved changes, with the states published sinc
   await button(page, 'Save draft').click();
   await expect.poll(() => puts(at.sent).length).toBe(1);
   expect(puts(at.sent)[0].definition.states.map((state: any) => [state.key, state.retired])).toEqual([['new', undefined], ['working', undefined], ['waiting', true], ['closed', true]]);
+});
+
+test('a draft somebody else saved is not thrown away either', async ({ page }) => {
+  const at = await host(page);
+  at.elsewhere(() => {});
+  await page.goto(url);
+  await expect(page.getByText('Draft', { exact: true })).toBeVisible();
+  at.elsewhere((theirs) => (theirs.states[0].label.en = 'Theirs'));
+  await button(page, 'Discard').click();
+  const dialog = page.getByRole('alertdialog', { name: 'Discard the draft?' });
+  await dialog.getByRole('button', { name: 'Discard' }).click();
+  await expect(dialog.getByText('This workflow changed after you opened it. Read it again.')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await button(page, 'Read again').click();
+  await expect(button(page, /^Edit .*Theirs/)).toBeVisible();
+});
+
+test('a duration stays as it is typed', async ({ page }) => {
+  const plain = definition();
+  plain.transitions[3].when.all = [{ field: 'answered', is: 'older-than', value: 'PT3H' }];
+  const at = await host(page, { definition: plain });
+  await page.goto(url);
+  await button(page, /^Edit .*Close\W*$/).click();
+  const amount = page.getByRole('spinbutton', { name: 'Amount' });
+  await amount.fill('');
+  await amount.pressSequentially('245');
+  await expect(amount).toHaveValue('245');
+  await expect(page.getByRole('combobox', { name: 'Unit' })).toHaveValue('H');
+  await button(page, 'Save draft').click();
+  await expect.poll(() => puts(at.sent).at(-1)?.definition.transitions[3].when.all[0].value).toBe('PT245H');
 });
 
 test('a variant gets its own workflow, and loses it with the draft', async ({ page }) => {

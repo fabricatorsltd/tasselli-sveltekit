@@ -6,7 +6,7 @@ type Json = Record<string, any>;
 const label = (en: string, it = en) => ({ en, it });
 const all = ['empty', 'not-empty'];
 
-export const limits = { workflows: 64, bytes: 262144, states: 64, transitions: 256, who: 20, conditions: 20, levels: 3, effects: 10, recipients: 20, languages: 16, options: 100, keyLength: 64, titleLength: 160, textLength: 1000 };
+export const limits = { bytes: 262144, states: 64, transitions: 256, who: 20, conditions: 20, levels: 3, effects: 10, recipients: 20, languages: 16, options: 256, keyLength: 64, titleLength: 160, textLength: 1000 };
 
 export const kind = (more: Json = {}): Json => ({
   key: 'ticket',
@@ -72,7 +72,7 @@ export interface Host {
 const at = '2026-12-20T09:30:00Z';
 export async function host(page: Page, options: { kind?: Json; definition?: Json; answers?: Parameters<typeof bff>[1] } = {}): Promise<Host> {
   const first = options.definition ?? definition();
-  const workflow: Json = { id: 'w1', kind: 'ticket', variant: null, revision: 3, version: { number: 2, by: 'u1', at }, versions: [{ number: 2, by: 'u1', at, definition: first }, { number: 1, by: 'u1', at: '2026-11-02T08:00:00Z', definition: { ...first, states: first.states.slice(0, 2), transitions: first.transitions.slice(0, 1) } }] };
+  const workflow: Json = { id: 'w1', kind: 'ticket', variant: null, revision: 3, version: { number: 2, at }, versions: [{ number: 2, at, definition: first }, { number: 1, at: '2026-11-02T08:00:00Z', definition: { ...first, states: first.states.slice(0, 2), transitions: first.transitions.slice(0, 1) } }] };
   const it: Host = { workflows: [workflow], check: () => [], sent: [], elsewhere: () => {} };
   it.elsewhere = (change) => {
     const next = structuredClone(workflow.draft ?? workflow.versions[0].definition);
@@ -92,14 +92,15 @@ export async function host(page: Page, options: { kind?: Json; definition?: Json
       Object.assign(workflow, { draft: body.definition, revision: workflow.revision + 1 });
       return { body: detail(workflow) };
     },
-    'DELETE /workflows/w1/draft': () => {
+    'DELETE /workflows/w1/draft': (_, _seen, query) => {
+      if (query.get('revision') !== String(workflow.revision) || !workflow.draft) return stale;
       delete workflow.draft;
       workflow.revision += 1;
       return { status: 204 };
     },
     'POST /workflows/w1/publish': (body) => {
-      if (body.revision !== workflow.revision) return stale;
-      const version = { number: workflow.version.number + 1, by: 'u1', at };
+      if (body.revision !== workflow.revision || !workflow.draft) return stale;
+      const version = { number: workflow.version.number + 1, at };
       workflow.versions.unshift({ ...version, definition: workflow.draft });
       delete workflow.draft;
       Object.assign(workflow, { version, revision: workflow.revision + 1 });
@@ -113,7 +114,8 @@ export async function host(page: Page, options: { kind?: Json; definition?: Json
       return { body: detail(made) };
     },
     'GET /workflows/w2': () => ({ body: detail(it.workflows[1]!) }),
-    'DELETE /workflows/w2/draft': () => {
+    'DELETE /workflows/w2/draft': (_, _seen, query) => {
+      if (query.get('revision') !== String(it.workflows[1]!.revision)) return stale;
       it.workflows.pop();
       return { status: 204 };
     },

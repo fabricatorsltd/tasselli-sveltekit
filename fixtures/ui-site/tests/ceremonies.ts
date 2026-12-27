@@ -25,21 +25,22 @@ export interface Seen {
   body: unknown;
 }
 
-type Answer = { status?: number; body?: unknown } | ((body: any, seen: Seen[]) => { status?: number; body?: unknown });
+type Answer = { status?: number; body?: unknown } | ((body: any, seen: Seen[], query: URLSearchParams) => { status?: number; body?: unknown });
 
 /** Answers `/api/...` calls: a map from `"METHOD /path"` to an answer. Anything else fails the test. Records what was sent. */
 export async function bff(page: Page, answers: Record<string, Answer>): Promise<Seen[]> {
   const seen: Seen[] = [];
   await page.route('**/api/**', async (route: Route) => {
     const request = route.request();
-    const path = new URL(request.url()).pathname.replace(/^\/api/, '');
+    const { pathname, searchParams } = new URL(request.url());
+    const path = pathname.replace(/^\/api/, '');
     const key = `${request.method()} ${path}`;
     const text = request.postData();
     const body = text ? JSON.parse(text) : undefined;
     seen.push({ method: request.method(), path, body });
     const answer = answers[key];
     if (!answer) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'Test.Unexpected', detail: key }) });
-    const { status = 200, body: payload } = typeof answer === 'function' ? answer(body, seen) : answer;
+    const { status = 200, body: payload } = typeof answer === 'function' ? answer(body, seen, searchParams) : answer;
     if (status === 204) return route.fulfill({ status });
     return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(payload ?? {}) });
   });
