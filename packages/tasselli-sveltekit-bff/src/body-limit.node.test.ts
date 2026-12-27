@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { Agent, createServer, request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { RequestHandler } from '@sveltejs/kit';
-import { getRequest } from '@sveltejs/kit/node';
+import { getRequest, setResponse } from '@sveltejs/kit/node';
 import { afterEach, assert, beforeEach, test, vi } from 'vitest';
 import { ceremonyTable } from './ceremonies.ts';
 import { defineBffConfig } from './config.ts';
@@ -53,7 +53,7 @@ async function post(handler: RequestHandler, { id, csrf }: { id: string; csrf: s
       const event = requestEvent({ url: 'https://app.example/api/x', method: 'POST', headers, cookies: { '__Host-app-context': id } });
       Object.assign(event, { request: await getRequest({ request: req, base: 'https://app.example', bodySizeLimit: limit }) });
       const response = await handler(event as never);
-      res.writeHead(response.status, { 'content-type': 'application/json' }).end(await response.text());
+      await setResponse(res, response);
     })();
   });
   server.listen(0, '127.0.0.1');
@@ -112,6 +112,22 @@ test('a kept connection serves the next request after a 413, and a body under th
       assert.deepEqual([answers.map(({ status }) => status), connections], [[413, 200], 1], `${size}, chunked: ${chunked}`);
     }
   }
+});
+
+test('a body over the limit of the route alone answers 413 while it still arrives, and the connection serves the next one', async () => {
+  const session = await setup();
+  const { bff, fake } = session;
+  const notifications = createNotifications(bff, { scope: () => 'company:42' });
+  for (const [label, handler] of [
+    ['a JSON route', notifications.readAll],
+    ['a ceremony', bff.operation('/login/password')],
+  ] as const) {
+    for (const chunked of [false, true]) {
+      const { answers, connections } = await post(handler, session, [JSON.stringify({ pad: 'x'.repeat(300_000) }), '[]'], 524_288, chunked);
+      assert.deepEqual([answers.map(({ status, body }) => [status, body.code]), connections], [[[413, 'Bff.InputTooLarge'], [400, 'Bff.InvalidInput']], 1], `${label}, chunked: ${chunked}`);
+    }
+  }
+  assert.strictEqual(fake.calls.length, 0);
 });
 
 test('another failure stays 500 Bff.Unexpected, one with the status 413 alone included', async () => {

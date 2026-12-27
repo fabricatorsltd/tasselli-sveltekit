@@ -108,6 +108,8 @@ code.
   new confirmation when the refusal came before the endpoint. A product's `consume` completion keeps its challenge in the same
   case. See [confirm a product write](docs/content/ceremonies.md#confirm-a-product-write).
 - Fixed: a body over adapter-node's `BODY_SIZE_LIMIT` answers 413 `Bff.InputTooLarge`, with no log line; it was 500 `Bff.Unexpected`.
+- Fixed: on Node, a body without a declared length that is over the limit of a JSON route or a ceremony answers 413
+  `Bff.InputTooLarge`; the connection closed before the client got the answer.
 - Stored contexts are sealed under a subkey of `STATE_KEY`, and records sealed before still open. **Migration:** after a
   rollback to an earlier version people sign in again and the product state in the context starts over.
 - `createBff` and `createSession` take `waitUntil`, for Cloudflare Workers: with `waitUntil` from `cloudflare:workers` a

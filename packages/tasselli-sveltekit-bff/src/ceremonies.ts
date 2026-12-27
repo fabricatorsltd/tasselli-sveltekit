@@ -1656,10 +1656,8 @@ async function readLimited(request: Request, max: number): Promise<string> {
     const { done, value } = await readChunk(reader);
     if (done) break;
     size += value.byteLength;
-    if (size > max) {
-      await reader.cancel().catch(() => undefined);
-      throw new AppError('Bff.InputTooLarge', 413);
-    }
+    // The rest is left alone: to cancel it closes the connection on Node, and the client would never see the answer.
+    if (size > max) throw new AppError('Bff.InputTooLarge', 413);
     chunks.push(value);
   }
   const bytes = new Uint8Array(size);

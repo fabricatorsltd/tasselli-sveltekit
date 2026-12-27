@@ -23,7 +23,10 @@ export const readChunk = (reader: ReadableStreamDefaultReader<Uint8Array>) =>
     throw bodyError(error);
   });
 
-/** The bytes of a body, or undefined when there are none. 413 above `limit`, without reading further. */
+/**
+ * The bytes of a body, or undefined when there are none. 413 above `limit`, without reading further. The rest is left alone:
+ * to cancel it closes the connection on Node, and the client would never see the answer. SvelteKit drains it afterwards.
+ */
 async function readBytes(request: Request, limit: number): Promise<Uint8Array | undefined> {
   const declared = request.headers.get('content-length');
   if (declared !== null && Number(declared) > limit) throw new AppError('Bff.InputTooLarge', 413);
@@ -35,10 +38,7 @@ async function readBytes(request: Request, limit: number): Promise<Uint8Array | 
     const { done, value } = await readChunk(reader);
     if (done) break;
     size += value.byteLength;
-    if (size > limit) {
-      await reader.cancel().catch(() => undefined);
-      throw new AppError('Bff.InputTooLarge', 413);
-    }
+    if (size > limit) throw new AppError('Bff.InputTooLarge', 413);
     chunks.push(value);
   }
   if (size === 0) return undefined;
