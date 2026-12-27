@@ -89,9 +89,11 @@
       if (work === mine) work = undefined;
       return;
     }
-    if (view === before) {
-      if (outcome.status === 'done') await moved(before, transition.to.label, outcome.value);
-      else await refused(before, outcome.error);
+    // The same entity in the same state, read again meanwhile, is still the one that was moved.
+    const now = about !== undefined && item === about && shown.state.key === from.key ? view : before;
+    if (view === now) {
+      if (outcome.status === 'done') await moved(now, transition.to.label, outcome.value);
+      else await refused(now, outcome.error);
     }
     if (work === mine) work = undefined;
   }

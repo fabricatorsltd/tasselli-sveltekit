@@ -155,7 +155,7 @@ the transitions, and the message of a refused one, come in that language and the
 
 | Prop | Default | Meaning |
 | --- | --- | --- |
-| `view` | required | The `WorkflowView` as the route answered it. Bindable. With another `view` in its place, whatever a move or a reading for the one before still answers is dropped, a failure included. |
+| `view` | required | The `WorkflowView` as the route answered it. Bindable. With another `view` in its place, whatever a move or a reading for the one before still answers is dropped, a failure included, unless `item` and the state are the same. |
 | `onMove` | required | Makes the move, called with the transition and the state on the page. Answer the new view, or nothing with an `onReload`. |
 | `onReload` | none | Reads the view again and answers it. |
 | `item` | none | The id of the entity, which the view does not carry: see the step-up below. |

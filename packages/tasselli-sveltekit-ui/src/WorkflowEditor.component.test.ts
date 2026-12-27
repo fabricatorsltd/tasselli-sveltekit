@@ -556,6 +556,7 @@ describe('WorkflowActions', () => {
   it('sends the move after the step-up when the page only read the same entity again', async () => {
     expect(await whileVerifying({ item: 'A' }, { view: structuredClone(view) })).toBe(2);
     expect(screen.queryByText(askAgain)).toBeNull();
+    expect(screen.getByText('Moved to Closed.')).toBeTruthy();
   });
 
   it('sends one move for two presses', async () => {
