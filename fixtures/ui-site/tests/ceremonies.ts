@@ -40,6 +40,7 @@ export async function bff(page: Page, answers: Record<string, Answer>): Promise<
     const answer = answers[key];
     if (!answer) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'Test.Unexpected', detail: key }) });
     const { status = 200, body: payload } = typeof answer === 'function' ? answer(body, seen) : answer;
+    if (status === 204) return route.fulfill({ status });
     return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(payload ?? {}) });
   });
   return seen;
