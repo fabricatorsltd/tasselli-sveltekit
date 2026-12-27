@@ -149,6 +149,11 @@
       "svelte": "./dist/webhooks.js",
       "default": "./dist/webhooks.js"
     },
+    "./workflows": {
+      "types": "./dist/workflows.d.ts",
+      "svelte": "./dist/workflows.js",
+      "default": "./dist/workflows.js"
+    },
     "./search": {
       "types": "./dist/search.d.ts",
       "svelte": "./dist/search.js",
@@ -188,6 +193,7 @@
       "./notifications": "workers-safe",
       "./presence": "workers-safe",
       "./webhooks": "workers-safe",
+      "./workflows": "workers-safe",
       "./search": "workers-safe",
       "./unsubscribe-worker": "workers-only"
     },
