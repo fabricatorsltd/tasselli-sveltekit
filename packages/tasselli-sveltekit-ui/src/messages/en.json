@@ -120,6 +120,8 @@
   "kit.auth.method_recovery": "Recovery code",
   "kit.auth.code_recovery": "Recovery code",
   "kit.auth.login": "Username or email",
+  "kit.auth.login_email": "Email",
+  "kit.auth.login_not_email": "Type the full email address, such as name@example.com.",
   "kit.auth.submit_login": "Sign in",
   "kit.auth.signed_in": "You are signed in.",
   "kit.auth.unavailable": "Sign-in is not available right now. Try again later.",

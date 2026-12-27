@@ -55,6 +55,47 @@ describe('AuthFlow: an ended session', () => {
   });
 });
 
+describe('AuthFlow: a host that accepts only an email', () => {
+  const invalid = () => screen.getByLabelText('Email').getAttribute('aria-invalid');
+
+  it('asks for an email on every screen and does not send a username', async () => {
+    const client = fakeClient({ '/password-reset/request': { state: null }, '/login/email-link': { state: null } });
+    const user = mount(client, { loginIdentifier: 'email' });
+    expect(screen.queryByLabelText('Username or email')).toBeNull();
+    expect(screen.getByLabelText('Email').getAttribute('inputmode')).toBe('email');
+    expect(screen.getByLabelText('Email').getAttribute('autocomplete')).toBe('username');
+    await user.type(screen.getByLabelText('Email'), 'ada');
+    await user.type(screen.getByLabelText('Password'), 'correct horse{Enter}');
+    expect(invalid()).toBe('true');
+    for (const [link, path] of [['Forgot your password?', '/password-reset/request'], ['Email me a sign-in link', '/login/email-link']] as const) {
+      await user.click(screen.getByRole('button', { name: link }));
+      await user.clear(screen.getByLabelText('Email'));
+      await user.type(screen.getByLabelText('Email'), 'ada{Enter}');
+      expect(invalid()).toBe('true');
+      expect(screen.getByText('Type the full email address, such as name@example.com.')).toBeTruthy();
+      expect(client.calls).toEqual([]);
+      await user.type(screen.getByLabelText('Email'), '@example.com');
+      expect(invalid()).toBeNull();
+      await user.type(screen.getByLabelText('Email'), '{Enter}');
+      await waitFor(() => expect(client.calls.map((call) => [call.path, call.body])).toEqual([[path, { login: 'ada@example.com' }]]));
+      client.calls.length = 0;
+      await user.click(screen.getByRole('button', { name: 'Back to sign in' }));
+    }
+  });
+
+  it('says an empty field is empty, and does not ask for the passkeys of a username', async () => {
+    stubPasskeys();
+    const client = fakeClient();
+    const user = mount(client, { loginIdentifier: 'email', passkeyByLogin: true });
+    await user.type(screen.getByLabelText('Password'), 'correct horse{Enter}');
+    expect(screen.getByText('Fill in this field.')).toBeTruthy();
+    await user.type(screen.getByLabelText('Email'), 'ada');
+    await user.click(await screen.findByRole('button', { name: 'Sign in with a passkey' }));
+    expect(screen.getByText('Type the full email address, such as name@example.com.')).toBeTruthy();
+    expect(client.calls).toEqual([]);
+  });
+});
+
 describe('AuthFlow: password login', () => {
   it('shows the sign-in screen with labelled fields and does not take focus on load', () => {
     mount(fakeClient());

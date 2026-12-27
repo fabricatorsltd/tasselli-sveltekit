@@ -211,6 +211,7 @@ History API call; the call keeps `history.state`, so the router's data stays int
 | `providers`, `providerLabel` | none, the id | The providers to offer. |
 | `providerPath(provider)` | `/oidc/<id>/begin` | The ceremony operation that begins a provider's login: the product's `oidcBegin` entry. |
 | `passkeys`, `emailLink`, `passwordReset` | `true` | Switch a way off. |
+| `loginIdentifier` | `username-or-email` | What the host accepts in the login field, on the sign-in, email link and password reset screens. With `email` the field is labelled "Email", and a value without `@` is marked in the form and not sent. Set it when the host finds an account by its address only: it answers a reset for a username as it answers any other, and no message goes out. |
 | `passkeyByLogin` | `false` | With the login field filled, the passkey button runs `/login/passkey/identifier` with `{ login }` and then its `/complete`: options listing that person's passkeys (the BFF's `passkeyIdentifierLogin`), so a passkey the browser cannot offer by itself signs in. With the field empty it stays discoverable. |
 | `passkeyAutofill` | `false` | From 0.4.5. Offers the person's passkeys in the autofill of the login field (conditional mediation), where the browser can. The request ends when the person signs in another way. Every visible sign-in page begins a passkey login (`/login/passkey`), which stores a challenge, when it loads, after a step that failed (a wrong password) and when the challenge expires: limit anonymous requests before you turn it on. These begins count toward Tasselli's `PasskeyLoginNetworkLimit` (30 a minute per client network), which the passkey button needs too: raise it for people who share a network address. One browser holds one challenge, so with two sign-in tabs the pick in the older one is refused once as expired. |
 | `headingLevel` | `1` | The level of the heading. |
@@ -899,6 +900,8 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.auth.method_recovery` | Recovery code | `AuthFlow`, `StepUpDialog`, `SecurityPanel` |
 | `kit.auth.code_recovery` | Recovery code | `AuthFlow`, `StepUpDialog`, `SecurityPanel` |
 | `kit.auth.login` | Username or email | `AuthFlow` |
+| `kit.auth.login_email` | Email | `AuthFlow` with `loginIdentifier="email"` |
+| `kit.auth.login_not_email` | Type the full email address, such as name@example.com. | `AuthFlow` with `loginIdentifier="email"`, a login without `@` |
 | `kit.auth.submit_login` | Sign in | `AuthFlow` |
 | `kit.auth.signed_in` | You are signed in. | `AuthFlow` |
 | `kit.auth.unavailable` | Sign-in is not available right now. Try again later. | `AuthFlow`, for an `unavailable` state; one refused by the host's access policy shows `kit.error.access_denied` or `kit.error.access_unavailable` instead |

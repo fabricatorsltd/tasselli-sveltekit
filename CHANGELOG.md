@@ -262,6 +262,9 @@ code.
   diagram beside them shows the drawing. A draft that somebody else saved is never overwritten. New `WorkflowActions`: the
   state and the buttons of one entity. New entry `/workflows`: `workflowApi`, `readWorkflowView` and the types. New messages
   `kit.workflows.*`, in English and Italian. See [workflows](docs/content/workflows.md).
+- `AuthFlow` takes `loginIdentifier="email"` for a host that finds an account by its address only: the field is labelled
+  "Email" on the sign-in, email link and password reset screens, and a value without `@` is marked instead of sent. Without
+  it nothing changes. New messages `kit.auth.login_email` and `kit.auth.login_not_email`, in English and Italian.
 
 ### @tasselli/sveltekit-seo
 

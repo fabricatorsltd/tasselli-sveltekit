@@ -120,6 +120,8 @@
   "kit.auth.method_recovery": "Codice di recupero",
   "kit.auth.code_recovery": "Codice di recupero",
   "kit.auth.login": "Nome utente o email",
+  "kit.auth.login_email": "Email",
+  "kit.auth.login_not_email": "Scrivi l'indirizzo email completo, ad esempio nome@example.com.",
   "kit.auth.submit_login": "Accedi",
   "kit.auth.signed_in": "Hai effettuato l'accesso.",
   "kit.auth.unavailable": "L'accesso non è disponibile in questo momento. Riprova più tardi.",

@@ -287,6 +287,11 @@ export interface AuthFlowProps {
   /** Offer the passkey login. Default true; it shows only where the browser supports WebAuthn. */
   passkeys?: boolean;
   /**
+   * What the host accepts in the login field. With `email` the field is labelled "Email" and a value without `@` is
+   * marked instead of sent, on every screen that asks for a login. Default `username-or-email`.
+   */
+  loginIdentifier?: 'username-or-email' | 'email';
+  /**
    * With the login field filled, the passkey button asks `/login/passkey/identifier` for options limited to that
    * person's passkeys (the BFF's `passkeyIdentifierLogin` entries), so a passkey the browser cannot offer by itself
    * signs in; with the field empty it signs in with a discoverable passkey as before. Default false.

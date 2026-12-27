@@ -23,6 +23,7 @@
     providers = [],
     providerLabel = (provider: string) => provider,
     providerPath = (provider: string) => `/oidc/${provider}/begin`,
+    loginIdentifier = 'username-or-email',
     passkeys = true,
     passkeyByLogin = false,
     passkeyAutofill = false,
@@ -121,6 +122,8 @@
   });
   const autofilling = $derived(passkeyAutofill && passkeys && autofillReady && api !== undefined && screen === 'login' && !signedIn && !locked);
   const title = $derived(titles[screen]);
+  const emailOnly = $derived(loginIdentifier === 'email');
+  const loginLabel = $derived(ui.t(emailOnly ? 'kit.auth.login_email' : 'kit.auth.login'));
   const labels = $derived<Record<string, string>>({ totp: ui.t('kit.auth.method_totp'), passkey: ui.t('kit.auth.method_passkey'), recovery: ui.t('kit.auth.method_recovery'), deviceKeyApproval: ui.t('kit.auth.method_approval') });
   const errorText = $derived.by(() => {
     if (spent) return ui.t('kit.auth.reset_refused');
@@ -355,11 +358,16 @@
   }
 
   // An empty required field is the person's to fill in: it is marked beside the field and nothing is sent.
+  // Where only an email signs in, a username would be answered as if a message were on its way.
+  const notEmail = (value: string) => emailOnly && !value.includes('@');
   function complete(...fields: Array<[string, string]>): boolean {
-    missing = Object.fromEntries(fields.filter(([, value]) => value.trim() === '').map(([name]) => [name, true]));
+    missing = Object.fromEntries(fields.filter(([name, value]) => value.trim() === '' || (name === 'login' && notEmail(value))).map(([name]) => [name, true]));
     return Object.keys(missing).length === 0;
   }
-  const required = (name: string) => (missing[name] ? ui.t('kit.error.required') : undefined);
+  const required = (name: string) => {
+    if (!missing[name]) return undefined;
+    return ui.t(name === 'login' && login.trim() !== '' ? 'kit.auth.login_not_email' : 'kit.error.required');
+  };
   const cause = (name: string) => (failure && blamed.includes(name) ? `${id}-error` : undefined);
   // A field the person edits loses its own mark and its link to the failure line; the failure line stays.
   function edited(name: string) {
@@ -392,6 +400,7 @@
   async function passkeyLogin() {
     if (locked) return;
     const named = passkeyByLogin ? login.trim() : '';
+    if (named && !complete(['login', login])) return;
     const path = named ? '/login/passkey/identifier' : '/login/passkey';
     await run(
       'passkey',
@@ -636,7 +645,7 @@
     {/if}
   {:else if screen === 'login'}
     <form class="kit-auth__form" method="POST" onsubmit={signIn}>
-      <Field label={ui.t('kit.auth.login')} name="{id}-login" bind:value={login} autocomplete={passkeyAutofill ? 'username webauthn' : 'username'} maxlength={254} error={required('login')} aria-describedby={cause('login')} oninput={() => edited('login')} />
+      <Field label={loginLabel} inputmode={emailOnly ? 'email' : undefined} name="{id}-login" bind:value={login} autocomplete={passkeyAutofill ? 'username webauthn' : 'username'} maxlength={254} error={required('login')} aria-describedby={cause('login')} oninput={() => edited('login')} />
       <Field label={ui.t('kit.auth.password')} name="{id}-password" type={passwordType('password')} bind:value={password} autocomplete="current-password" error={required('password')} aria-describedby={cause('password')} oninput={() => edited('password')} suffix={passwordSuffix ? passwordReveal : undefined} />
       <Button type="submit" disabled={!mounted} tone="primary" aria-disabled={locked}>{ui.t('kit.auth.submit_login')}</Button>
     </form>
@@ -661,7 +670,7 @@
   {:else if screen === 'email-link'}
     <form class="kit-auth__form" method="POST" onsubmit={requestLink}>
       <p class="kit-auth__text">{ui.t('kit.auth.email_link_text')}</p>
-      <Field label={ui.t('kit.auth.login')} name="{id}-login" bind:value={login} autocomplete="username" maxlength={254} error={required('login')} aria-describedby={cause('login')} oninput={() => edited('login')} />
+      <Field label={loginLabel} inputmode={emailOnly ? 'email' : undefined} name="{id}-login" bind:value={login} autocomplete="username" maxlength={254} error={required('login')} aria-describedby={cause('login')} oninput={() => edited('login')} />
       <Button type="submit" disabled={!mounted} tone="primary" aria-disabled={locked}>{ui.t('kit.auth.send_link')}</Button>
     </form>
     <div class="kit-auth__links">
@@ -680,7 +689,7 @@
   {:else if screen === 'reset-request'}
     <form class="kit-auth__form" method="POST" onsubmit={requestReset}>
       <p class="kit-auth__text">{ui.t('kit.auth.reset_text')}</p>
-      <Field label={ui.t('kit.auth.login')} name="{id}-login" bind:value={login} autocomplete="username" maxlength={254} error={required('login')} aria-describedby={cause('login')} oninput={() => edited('login')} />
+      <Field label={loginLabel} inputmode={emailOnly ? 'email' : undefined} name="{id}-login" bind:value={login} autocomplete="username" maxlength={254} error={required('login')} aria-describedby={cause('login')} oninput={() => edited('login')} />
       <Button type="submit" disabled={!mounted} tone="primary" aria-disabled={locked}>{ui.t('kit.auth.send_reset')}</Button>
     </form>
     <div class="kit-auth__links">
