@@ -16,7 +16,9 @@ export interface DiagramNode {
 }
 
 export interface DiagramEdge {
+  /** Unique among the lines and the short arrows together. */
   id: string;
+  /** The key of a state, never empty, or '' for a transition from every state. */
   from: string;
   to: string;
   /** The transitions between the two, by index. */
@@ -86,7 +88,8 @@ export function layoutWorkflow(definition: WorkflowDefinition, language: string 
   const edges = new Map<string, DiagramEdge>();
   const anywhere = new Map<string, DiagramEdge>();
   const join = (into: Map<string, DiagramEdge>, from: string, to: string, index: number, d: () => string) => {
-    const id = `${from} ${to}`;
+    // A draft can hold any text as a key.
+    const id = JSON.stringify([from, to]);
     const known = into.get(id);
     if (known) known.transitions.push(index);
     else into.set(id, { id, from, to, transitions: [index], d: d() });
@@ -94,7 +97,7 @@ export function layoutWorkflow(definition: WorkflowDefinition, language: string 
   transitionsOf(definition).forEach((transition, index) => {
     const to = nodes.get(wordOf(transition.to));
     if (!to) return;
-    if (startsAnywhere(transition)) return join(anywhere, '*', to.key, index, () => `M ${to.x + 22} ${to.y - 14} L ${to.x + 22} ${to.y - 2}`);
+    if (startsAnywhere(transition)) return join(anywhere, '', to.key, index, () => `M ${to.x + 22} ${to.y - 14} L ${to.x + 22} ${to.y - 2}`);
     for (const key of new Set(fromOf(transition))) {
       const from = nodes.get(key);
       if (from && from !== to) join(edges, key, to.key, index, () => curve(from, to));

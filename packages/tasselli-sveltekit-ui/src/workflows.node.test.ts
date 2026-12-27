@@ -343,6 +343,15 @@ describe('the diagram', () => {
     expect(edges.map((edge) => [edge.from, edge.to, edge.transitions])).toEqual([['new', 'closed', [0, 2]], ['waiting', 'closed', [0]]]);
     expect(anywhere.map((edge) => edge.to)).toEqual(['new']);
   });
+  it('draws each line once whatever text the keys of a draft hold', () => {
+    const keys = ['*', '', 'a', 'a b', 'b', 'b c', 'c'];
+    const { edges, anywhere } = layoutWorkflow({ states: keys.map((key) => ({ key })), transitions: [{ from: '*', to: 'a' }, { from: ['*'], to: 'a' }, { from: ['a b'], to: 'c' }, { from: ['a'], to: 'b c' }] }, 'en');
+    const lines = [...edges, ...anywhere];
+    expect(lines.length).toBeGreaterThanOrEqual(3);
+    expect(new Set(lines.map((line) => line.id)).size).toBe(lines.length);
+    expect(lines.filter((line) => line.from === 'a b')).toHaveLength(1);
+    expect(lines.filter((line) => line.from === 'a')).toHaveLength(1);
+  });
   it('keeps a long name on two lines', () => {
     expect(wrapName('Waiting for the supplier to answer the second question')).toEqual(['Waiting for the', 'supplier to answ...']);
     expect(wrapName('Donaudampfschifffahrtsgesellschaftskapitan')).toEqual(['Donaudampfschifffah', 'rtsgesellschafts...']);
