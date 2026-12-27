@@ -2,7 +2,6 @@ import type { Snippet } from 'svelte';
 import { isStepUpRequired, type StepUpHandler } from './context.js';
 import type { ActionChallenge, CeremonyAuthState, CeremonyClient } from './ceremony.js';
 import type { KitMessageKey } from './messages.js';
-import { withoutBidiControls } from './isolate.js';
 
 export { isStepUpRequired, stepUpRequiredCode } from './context.js';
 
@@ -162,13 +161,22 @@ export function isSkipKey(event: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'altKe
   return event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && (event.key === 'Enter' || event.key === ' ');
 }
 
+// What nobody sees: format characters (soft hyphen, zero-width and bidirectional ones, byte order mark, tags), the
+// grapheme joiner, the Hangul fillers and the variation selectors. Tasselli leaves out the same ones.
+const INVISIBLE = /\p{Cf}|[\u034F\u115F\u1160\u180B-\u180F\u3164\uFE00-\uFE0F\uFFA0\u{E0100}-\u{E01EF}]/gu;
+
+function visiblePhrase(text: string): string {
+  const visible = text.replace(INVISIBLE, '');
+  return (visible.trim() === '' ? text : visible).normalize('NFC').trim();
+}
+
 /**
- * Whether what the person typed satisfies the confirmation. The bidi embeddings, overrides and isolates are removed from
- * both sides first, as `isolate` removes them from the phrase it shows.
+ * Whether what the person typed satisfies the confirmation. Characters nobody sees are left out on both sides, as
+ * Tasselli leaves them out: the person types what the phrase shows. A phrase of such characters only is kept as it is.
  */
 export function phraseMatches(typed: TypedConfirmation, input: string): boolean {
-  const wanted = withoutBidiControls(typed.phrase).trim();
-  const given = withoutBidiControls(input).trim();
+  const wanted = visiblePhrase(typed.phrase);
+  const given = visiblePhrase(input);
   return wanted.length > 0 && (typed.caseSensitive ? given === wanted : given.toLowerCase() === wanted.toLowerCase());
 }
 

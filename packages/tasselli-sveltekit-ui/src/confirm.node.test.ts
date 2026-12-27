@@ -72,6 +72,14 @@ describe('phraseMatches', () => {
     expect(phraseMatches({ phrase: '\u202e\u2069' }, '')).toBe(false);
     expect(phraseMatches({ phrase: '\u202egnp.exe' }, 'exe.png')).toBe(false);
   });
+
+  it('leaves out what nobody sees, on both sides, and composes accents', () => {
+    expect(phraseMatches({ phrase: 'Ac\u200bme\u00ad Ltd\ufeff', caseSensitive: true }, 'Acme Ltd')).toBe(true);
+    expect(phraseMatches({ phrase: 'Acme', caseSensitive: true }, 'Ac\ufe0fme\u{e0100}')).toBe(true);
+    expect(phraseMatches({ phrase: 'Caff\u00e8', caseSensitive: true }, 'Caffe\u0300')).toBe(true);
+    expect(phraseMatches({ phrase: '\u200b' }, '\u200b')).toBe(true);
+    expect(phraseMatches({ phrase: '\u200b' }, 'a')).toBe(false);
+  });
 });
 
 describe('isStepUpRequired', () => {
