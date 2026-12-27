@@ -29,9 +29,11 @@
     changed?: boolean;
   }
   let note = $state.raw<Note>();
-  let work = $state.raw<{ on: unknown; key?: string }>();
+  let work = $state.raw<{ on: unknown; key?: string; item?: string | number | undefined; state?: string }>();
   const said = $derived(note?.on === view ? note : undefined);
-  const working = $derived(work?.on === view ? work : undefined);
+  // With `item` a newer view of the same entity in the same state is not another one: its buttons wait for the move too.
+  const isSame = (on: unknown, about: string | number | undefined, state: string | undefined) => on === view || (about !== undefined && item === about && shown.state.key === state);
+  const working = $derived(work && isSame(work.on, work.item, work.state) ? work : undefined);
   let place = $state<HTMLElement>();
   let root = $state<HTMLElement>();
   let gone = false;
@@ -67,7 +69,7 @@
     const before = view;
     const from = shown.state;
     const about = item;
-    const mine = { on: before, key: transition.key };
+    const mine = { on: before, key: transition.key, item, state: from.key };
     work = mine;
     note = undefined;
     // `onMove` reads the page when it runs, so after a step-up it runs again only for the entity the person pressed the button
@@ -79,7 +81,7 @@
       (async (request) => {
         const verified = await handler(request);
         if (verified !== true) return verified;
-        changed = gone || item !== about || (view !== before && (about === undefined || shown.state.key !== from.key));
+        changed = gone || item !== about || !isSame(before, about, from.key);
         return !changed;
       });
     const outcome = await runAction(() => onMove(transition, from), { stepUp: again });
@@ -89,9 +91,8 @@
       if (work === mine) work = undefined;
       return;
     }
-    // The same entity in the same state, read again meanwhile, is still the one that was moved.
-    const now = about !== undefined && item === about && shown.state.key === from.key ? view : before;
-    if (view === now) {
+    if (isSame(before, about, from.key)) {
+      const now = view;
       if (outcome.status === 'done') await moved(now, transition.to.label, outcome.value);
       else await refused(now, outcome.error);
     }

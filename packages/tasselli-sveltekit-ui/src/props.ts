@@ -742,7 +742,7 @@ export interface WorkflowActionsProps {
   /**
    * What `IWorkflows.ViewAsync` returned, as the product's route answered it; `readWorkflowView` says which forms it takes.
    * Bindable: it follows a view that `onMove` or `onReload` answers. An answer that comes once another view took its place is
-   * dropped, so give each entity a component of its own (`{#key}`).
+   * dropped, unless `item` and the state are the same, so give each entity a component of its own (`{#key}`).
    */
   view: unknown;
   /**

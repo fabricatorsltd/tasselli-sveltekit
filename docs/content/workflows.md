@@ -136,8 +136,10 @@ the transitions, and the message of a refused one, come in that language and the
 ```svelte
 <script lang="ts">
   import WorkflowActions from '@tasselli/sveltekit-ui/WorkflowActions.svelte';
-  import { client } from '$lib/client';
+  import { getUiContext } from '@tasselli/sveltekit-ui/context';
   let { data } = $props();
+  // The client of the `UiProvider`, which knows whose page this is.
+  const client = getUiContext().client!;
 </script>
 
 <!-- SvelteKit keeps the page and changes `data` when a link leads to another ticket: the key gives each its own buttons,

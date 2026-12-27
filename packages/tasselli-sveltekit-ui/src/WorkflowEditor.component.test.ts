@@ -559,6 +559,19 @@ describe('WorkflowActions', () => {
     expect(screen.getByText('Moved to Closed.')).toBeTruthy();
   });
 
+  it('sends one move when the page reads the same entity again while it is on its way', async () => {
+    let done = (_: unknown) => {};
+    const onMove = vi.fn(() => new Promise((resolve) => (done = resolve)));
+    const { rerender } = render(WorkflowHost, { props: { actions: { view, onMove, item: 'A' } } });
+    const user = userEvent.setup();
+    await press(user, 'Close');
+    await rerender({ actions: { view: structuredClone(view), onMove, item: 'A' } });
+    await press(user, 'Close');
+    expect(onMove).toHaveBeenCalledTimes(1);
+    done(after);
+    await screen.findByText('Moved to Closed.');
+  });
+
   it('sends one move for two presses', async () => {
     let done = (_: unknown) => {};
     const onMove = vi.fn(() => new Promise((resolve) => (done = resolve)));

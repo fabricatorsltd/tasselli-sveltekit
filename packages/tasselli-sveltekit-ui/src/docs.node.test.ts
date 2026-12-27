@@ -17,7 +17,7 @@ describe('the examples of the guides', () => {
   it('give the client of a screen the state of its page', async () => {
     const guides = join(root, '../../docs/content');
     for (const name of await readdir(guides)) {
-      for (const [block] of (await readFile(join(guides, name), 'utf8')).matchAll(/```svelte\n.*?\n```/gs)) expect(block, name).not.toMatch(/createClient\((?!\{ state:)/);
+      for (const [block] of (await readFile(join(guides, name), 'utf8')).matchAll(/```svelte\n.*?\n```/gs)) expect(block, name).not.toMatch(/createClient\((?!\{ state:)|\$lib\/client/);
     }
   });
 });
