@@ -129,6 +129,7 @@ const codeMessages: Readonly<Record<string, KitMessageKey>> = {
   'Authentication.ApprovalRefused': 'kit.approval.refused',
   'Authentication.ApprovalExpired': 'kit.approval.expired',
   'Authentication.AccountBlocked': 'kit.error.account_blocked',
+  'Authentication.SessionLimit': 'kit.error.session_limit',
   'Authentication.AccountNotLinked': 'kit.error.account_not_linked',
   'Authentication.ReauthenticationRejected': 'kit.error.reauthentication_rejected',
   'Authentication.FactorAlreadyExists': 'kit.error.factor_exists',

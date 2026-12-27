@@ -826,6 +826,7 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.error.invalid_proof` | That code was not accepted. It may be wrong, expired or already used. | `Authentication.InvalidProof` |
 | `kit.error.too_many_attempts` | Too many attempts. Wait a moment and try again. | `Authentication.AttemptsExceeded`, `Authentication.ActionConfirmationLimit` |
 | `kit.error.account_blocked` | This account cannot be used right now. Contact support. | `Authentication.AccountBlocked` |
+| `kit.error.session_limit` | This account is signed in on too many devices. Sign out on one of them, then try again. | `Authentication.SessionLimit`: the account has all the sessions the host allows |
 | `kit.error.factor_exists` | This method is already set up. | `Authentication.FactorAlreadyExists` |
 | `kit.error.last_login_method` | This is your only way to sign in. Add another one first, then remove it. | `Authentication.LastLoginMethod`, from the removal of a passkey (Tasselli 0.40) or of a linked provider |
 | `kit.error.password_policy` | This password does not meet the rules. Choose another one. | `Authentication.PasswordPolicy` |

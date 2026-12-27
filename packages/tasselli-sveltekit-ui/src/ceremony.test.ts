@@ -17,7 +17,7 @@ test('the product wins, then the Kit words for a ceremony code, then the generic
 });
 
 test('the codes the ceremonies produce each have a message', () => {
-  for (const code of ['Authentication.InvalidCredentials', 'Authentication.AttemptsExceeded', 'Authentication.AccountBlocked', 'Authentication.FactorAlreadyExists', 'Bff.FlowExpired', 'Bff.ChallengeExpired', 'Bff.LoginExpired', 'Bff.NetworkFailure', 'Bff.OutcomeUnknown', 'Bff.ResponseInterrupted', 'Bff.OneTimeResponseAlreadyDelivered', 'Authentication.AccessDenied', 'Authentication.AccessPolicyUnavailable', 'Authentication.MfaSetupRequired', 'Authentication.MfaLoginRequired', 'Bff.SessionExpired', 'Bff.SignInRequired']) {
+  for (const code of ['Authentication.InvalidCredentials', 'Authentication.AttemptsExceeded', 'Authentication.AccountBlocked', 'Authentication.SessionLimit', 'Authentication.FactorAlreadyExists', 'Bff.FlowExpired', 'Bff.ChallengeExpired', 'Bff.LoginExpired', 'Bff.NetworkFailure', 'Bff.OutcomeUnknown', 'Bff.ResponseInterrupted', 'Bff.OneTimeResponseAlreadyDelivered', 'Authentication.AccessDenied', 'Authentication.AccessPolicyUnavailable', 'Authentication.MfaSetupRequired', 'Authentication.MfaLoginRequired', 'Bff.SessionExpired', 'Bff.SignInRequired']) {
     assert.notEqual(ceremonyErrorMessage(ui(), { code }), t('kit.error.generic'), code);
   }
 });

@@ -53,6 +53,7 @@
   "kit.error.invalid_proof": "Il codice non è stato accettato. Potrebbe essere sbagliato, scaduto o già usato.",
   "kit.error.too_many_attempts": "Troppi tentativi. Attendi un momento e riprova.",
   "kit.error.account_blocked": "Questo account non può essere usato in questo momento. Contatta l'assistenza.",
+  "kit.error.session_limit": "Questo account ha effettuato l'accesso su troppi dispositivi. Esci da uno di questi, poi riprova.",
   "kit.error.factor_exists": "Questo metodo è già configurato.",
   "kit.error.last_login_method": "È il tuo unico modo per accedere. Aggiungine prima un altro, poi rimuovilo.",
   "kit.error.flow_expired": "Questo passaggio è scaduto. Ricomincia.",

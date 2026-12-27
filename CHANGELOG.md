@@ -271,6 +271,8 @@ code.
 - The notification feed empties as soon as `SessionEndNotice`, or any read with `renew: false`, finds another person signed in. It was at the
   next read of the feed. Update the presentation package with it.
 - `AuthFlow` empties the password, the code and the new password whenever its screen changes, also when the product changes `mode`.
+- New message `kit.error.session_limit`, in English and Italian, for `Authentication.SessionLimit`: the account has all the sessions the host
+  allows. It was the generic text.
 
 ### @tasselli/sveltekit-seo
 
