@@ -10,7 +10,7 @@ never call the global `fetch` and read configuration per request. Each `package.
 | `@tasselli/sveltekit-presentation/realtime-client` | Workers-safe; runs in the browser with the product's `@microsoft/signalr` |
 | `@tasselli/sveltekit-presentation/presence-client` | Workers-safe; runs in the browser |
 | `@tasselli/sveltekit-presentation/search-client` | Workers-safe; runs in the browser |
-| `@tasselli/sveltekit-bff` (root, `createBff`), `/config`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing`, `/realtime`, `/notifications`, `/presence`, `/webhooks`, `/search` | Workers-safe (`/realtime` relays on Workers; on Node it needs `/node-server`) |
+| `@tasselli/sveltekit-bff` (root, `createBff`), `/config`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/testing`, `/realtime`, `/notifications`, `/presence`, `/webhooks`, `/workflows`, `/search` | Workers-safe (`/realtime` relays on Workers; on Node it needs `/node-server`) |
 | `@tasselli/sveltekit-seo/policy`, `/head`, `/schema`, `/sitemap`, `/robots`, `/llms`, `/vitals`, `/Seo.svelte` | Workers-safe (`/vitals` runs in the browser) |
 | `@tasselli/sveltekit-bff/config/node` | Node only (`process.env`) |
 | `@tasselli/sveltekit-bff/context/file-store` | Node only (sealed files) |

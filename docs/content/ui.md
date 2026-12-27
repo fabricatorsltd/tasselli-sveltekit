@@ -666,7 +666,7 @@ Types are exported from each component's module:
 
 | Subpath | Runtime | Surface |
 | --- | --- | --- |
-| `/UiProvider.svelte`, `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/SessionEndNotice.svelte`, `/CopyValue.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/LinkPassword.svelte`, `/NotificationBell.svelte`, `/NotificationInbox.svelte`, `/NotificationPreferences.svelte`, `/WebhookSubscriptions.svelte`, `/CommandPalette.svelte` | Workers-safe (render on the server, behave in the browser) | the components |
+| `/UiProvider.svelte`, `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/SessionEndNotice.svelte`, `/CopyValue.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/LinkPassword.svelte`, `/NotificationBell.svelte`, `/NotificationInbox.svelte`, `/NotificationPreferences.svelte`, `/WebhookSubscriptions.svelte`, `/WorkflowEditor.svelte`, `/WorkflowActions.svelte`, `/CommandPalette.svelte` | Workers-safe (render on the server, behave in the browser) | the components |
 | `/context` | Workers-safe | `setUiContext`, `getUiContext`, `isStepUpRequired`, `stepUpRequiredCode`, `kitErrorMessage`, and the `UiConfig`, `IconResolver`, `ErrorMessage`, `StepUpHandler` types |
 | `/messages` | Workers-safe | `kitMessages`, `kitMessageKeys`, `createTranslate`, `lookupMessage`, `formatMessage` |
 | `/messages/en.json` | file | the English `kit` catalog |
@@ -682,6 +682,7 @@ Types are exported from each component's module:
 | `/preferences` | Workers-safe | `AccessibilityEditor`: the account, device and conflict logic behind `AccessibilityPanel` |
 | `/notifications` | Workers-safe | `createNotificationFeed`, `signalrLive`, `eventSourceLive`, `checkedNotificationLink`, `notificationErrorKey`, `backoff`, the item, page, preference and client types; see [show the notification inbox](notifications-ui.md) |
 | `/webhooks` | Workers-safe | `webhookQuery`, `webhookRecoveryPeriods`, the subscription, delivery, attempt, recovery, action and client types; see [let tenants manage their outbound webhooks](webhooks.md) |
+| `/workflows` | Workers-safe | `workflowApi`, `readWorkflowView`, the kind, workflow, version, problem, view and client types; see [let an administrator draw workflows](workflows.md) |
 | `/shortcuts` | Workers-safe | `createShortcuts`, `defaultOpenKeys`, `describeKeys`, `ariaKeys`, `parseKeys`, `isCharacterShortcut`, `isMacPlatform`, `sequenceGapMs`, `paletteDialogClass`; see [the command palette](search-ui.md) |
 | `/theme.css` | file | the default theme |
 

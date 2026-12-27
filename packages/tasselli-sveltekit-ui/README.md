@@ -15,12 +15,13 @@ subpath. The ceremony screens call the operations of `@tasselli/sveltekit-bff` (
   `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/SessionEndNotice.svelte`, `/CopyValue.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`,
   `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/EmailConfirmationCode.svelte`,
   `/EmailCodeInput.svelte`, `/LinkPassword.svelte`,
-  `/NotificationBell.svelte`, `/NotificationInbox.svelte`, `/NotificationPreferences.svelte`, `/WebhookSubscriptions.svelte`, and `/UiProvider.svelte`, which passes copy, icons, the
+  `/NotificationBell.svelte`, `/NotificationInbox.svelte`, `/NotificationPreferences.svelte`, `/WebhookSubscriptions.svelte`, `/WorkflowEditor.svelte`, `/WorkflowActions.svelte`, and `/UiProvider.svelte`, which passes copy, icons, the
   error-message callback, the step-up handler, the BFF client, the QR renderer and the toaster to everything below it.
 - `/context`, `/messages` (and `/messages/en.json` and `/messages/it.json`, the English and Italian `kit` catalogs; `/messages/it` exports the Italian one as `kitMessagesIt`), `/toast` (`createToaster`), `/confirm`
   (the shift skip rule and `runAction`), `/focus`, `/ceremony` (the client type and failure text), `/passkeys` (WebAuthn
   codecs), `/stepup` (the step-up operations, and from 0.4.2 the provider verification of Tasselli 0.33), `/preferences` (`AccessibilityEditor`), `/link` (`captureLinkToken`, `takeLinkToken`),
   `/notifications` (`createNotificationFeed`, `signalrLive`, `eventSourceLive`), `/webhooks` (the webhook screen's types and helpers),
+  `/workflows` (`workflowApi`, `readWorkflowView` and the types of the workflow screens),
   `/theme.css`.
 
 Peer dependencies: `svelte` ^5.57.3, and optionally `@tasselli/sveltekit-presentation` (needed only by

@@ -7,6 +7,7 @@ import type { EmailCodeFormat } from './email-code.js';
 import type { NotificationClient, NotificationFeed, NotificationItem, NotificationScopeChoice, NotificationTypePreference } from './notifications.js';
 import type { SessionEndClient, SessionEndReason } from './session-end.js';
 import type { WebhookAction, WebhookClient, WebhookType } from './webhooks.js';
+import type { WorkflowClient, WorkflowState, WorkflowTransitionView } from './workflows.js';
 
 export interface UiProviderProps extends UiConfig {
   children: Snippet;
@@ -690,6 +691,62 @@ export interface WebhookSubscriptionsProps {
    * version adds shows until it is listed here. Default none.
    */
   hiddenActions?: readonly WebhookAction[];
+  class?: string;
+}
+
+export interface WorkflowEditorProps {
+  /** The BFF client. Default: the provider's `client` (the presentation client, which sends the PUT and DELETE of these writes). */
+  client?: WorkflowClient;
+  /** The scope to manage, sent as `?scope=`. Default none: the product's scope callback picks. */
+  scope?: string;
+  /** The kind of entity to open first. Default: the first one that the host answers. */
+  kind?: string;
+  /** The variant to open first. Default: the workflow of every variant without one of its own. */
+  variant?: string;
+  /** The name of a kind for the person. The host has only its key, which is the default. */
+  kindLabel?: (kind: string) => string | undefined;
+  /** The name of a permission. The host has only its id, which is the default. */
+  permissionLabel?: (permission: string) => string | undefined;
+  /** The name of a webhook type. The host has only its key, which is the default. */
+  webhookLabel?: (type: string) => string | undefined;
+  /** The description of a mark, a trigger or an action in the person's language. Default: the words of the code of the host. */
+  describe?: (what: 'mark' | 'trigger' | 'action', key: string, description: string) => string | undefined;
+  /** The language of the names in the lists and the diagram. Default: the document's. */
+  locale?: string;
+  /** Formats the instants. Default: the provider's `formatInstant`, else the browser's `Intl` in the document language. */
+  formatInstant?: InstantFormatter;
+  /** The level of the editor's heading, 2 to 4; its sections are one below. Default 2. */
+  headingLevel?: 2 | 3 | 4;
+  /** Called after a write succeeded: a workflow created, a draft saved or thrown away, a version published. */
+  onChange?: () => void;
+  /**
+   * The BFF confirms the publication (`createWorkflows({ confirm: true })`): it goes through a confirmable `ConfirmDialog`,
+   * which shows the host's challenge, verifies it and sends the same write again. A `client` given here must then also be
+   * the BFF client of the dialog, as the presentation client is. Default false.
+   */
+  confirm?: boolean;
+  class?: string;
+}
+
+export interface WorkflowActionsProps {
+  /**
+   * What `IWorkflows.ViewAsync` returned, as the product's route answered it; `readWorkflowView` says which forms it takes.
+   * Bindable: it follows a view that `onMove` or `onReload` answers.
+   */
+  view: unknown;
+  /**
+   * Makes the move through the product's own route. Answer the new view, or nothing when the product gives a new `view` or
+   * an `onReload`. A rejection is explained; one for a missing step-up goes to the provider's handler, then the move is sent
+   * once more. `from` is the state on the page: a transition from any state is allowed wherever the entity is now, so the
+   * route compares the two to tell that somebody else moved it first.
+   */
+  onMove: (transition: WorkflowTransitionView, from: WorkflowState) => unknown | Promise<unknown>;
+  /** Reads the view again. Called after a move that answered nothing, and after one that another person's move refused. */
+  onReload?: () => unknown | Promise<unknown>;
+  /** Locks the buttons, for example while a form of the page is being saved. */
+  disabled?: boolean;
+  /** Names the group for assistive technology, for example with the entity. Default: the catalog message `kit.workflows.actions_label`. */
+  label?: string;
   class?: string;
 }
 

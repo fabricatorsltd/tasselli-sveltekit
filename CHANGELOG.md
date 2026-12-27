@@ -179,6 +179,9 @@ code.
   [read the state without renewing the session](docs/content/session.md#read-the-state-without-renewing-the-session).
 - Fixed: the hourly walk of the file store could remove a record written at the very moment it looked at the date of the lapsed
   one it replaced, and that person was signed out.
+- New entry `/workflows`: `createWorkflows` and `workflowRoutes` serve the management routes of the workflows an administrator
+  draws (RFC 0023), which need a Tasselli host that maps them. A definition passes as it is, and a step-up or an action
+  confirmation of the publication is served with `stepUp` or `confirm`. See [workflows](docs/content/workflows.md).
 
 ### @tasselli/sveltekit-presentation
 
@@ -254,6 +257,11 @@ code.
   another language translates them.
 - Fixed: in the delivery log of `WebhookSubscriptions`, keyboard focus stays in the dialog after "Send again", whose button goes
   away; it fell to the page behind.
+- New `WorkflowEditor`: an administrator draws the states, the transitions, their conditions and what happens after, sees each
+  problem at its place, publishes, and starts again from an earlier version. The lists work with the keyboard alone and a
+  diagram beside them shows the drawing. A draft that somebody else saved is never overwritten. New `WorkflowActions`: the
+  state and the buttons of one entity. New entry `/workflows`: `workflowApi`, `readWorkflowView` and the types. New messages
+  `kit.workflows.*`, in English and Italian. See [workflows](docs/content/workflows.md).
 
 ### @tasselli/sveltekit-seo
 

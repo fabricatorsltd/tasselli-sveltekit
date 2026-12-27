@@ -209,6 +209,16 @@
       "svelte": "./dist/workflows.js",
       "default": "./dist/workflows.js"
     },
+    "./WorkflowActions.svelte": {
+      "types": "./dist/WorkflowActions.svelte.d.ts",
+      "svelte": "./dist/WorkflowActions.svelte",
+      "default": "./dist/WorkflowActions.svelte"
+    },
+    "./WorkflowEditor.svelte": {
+      "types": "./dist/WorkflowEditor.svelte.d.ts",
+      "svelte": "./dist/WorkflowEditor.svelte",
+      "default": "./dist/WorkflowEditor.svelte"
+    },
     "./CommandPalette.svelte": {
       "types": "./dist/CommandPalette.svelte.d.ts",
       "svelte": "./dist/CommandPalette.svelte",
@@ -259,6 +269,8 @@
       "./webhooks": "workers-safe",
       "./WebhookSubscriptions.svelte": "workers-safe",
       "./workflows": "workers-safe",
+      "./WorkflowActions.svelte": "workers-safe",
+      "./WorkflowEditor.svelte": "workers-safe",
       "./CommandPalette.svelte": "workers-safe",
       "./shortcuts": "workers-safe"
     }

@@ -25,6 +25,8 @@ import StepUpDialog from './StepUpDialog.svelte';
 import Toast from './Toast.svelte';
 import UiProvider from './UiProvider.svelte';
 import WebhookSubscriptions from './WebhookSubscriptions.svelte';
+import WorkflowActions from './WorkflowActions.svelte';
+import WorkflowEditor from './WorkflowEditor.svelte';
 import { createNotificationFeed } from './notifications.js';
 import { createToaster } from './toast.js';
 
@@ -187,6 +189,16 @@ describe('server rendering', () => {
     const less = render(WebhookSubscriptions, { props: { hiddenActions: ['create', 'update', 'rotate', 'deliveries', 'recover'] } }).body;
     expect(less).toContain('Webhooks');
     expect(less).not.toMatch(/<dialog|Add an endpoint/);
+  });
+
+  it('renders WorkflowEditor for the server without a workflow, and WorkflowActions with its view', () => {
+    const editor = render(WorkflowEditor, { props: {} }).body;
+    expect(editor).toContain('Workflows');
+    expect(editor).toContain('Loading');
+    const state = { key: 'new', label: 'New', category: 0, marks: [], retired: false };
+    const { body } = render(WorkflowActions, { props: { view: { state, transitions: [{ key: 'close', label: 'Close', to: state, allowed: false, message: 'Not yet.' }] }, onMove: () => undefined } });
+    expect(body).toMatch(/<button[^>]*aria-disabled="true"/);
+    expect(body).toContain('Not yet.');
   });
 
   it('renders AccessibilityPanel for the server with the preferences the server rendered', () => {

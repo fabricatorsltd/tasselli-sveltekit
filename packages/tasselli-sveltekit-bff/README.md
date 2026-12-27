@@ -213,6 +213,15 @@ when another process changes the session.
   confirmation on its four routes, verified by the table's `actionConfirmation()` entry. See
   [webhooks](../../docs/content/webhooks.md).
 
+## `/workflows` (Workers-safe)
+
+- `createWorkflows(bff, { scope, upstream })`: one route handler per management route of Tasselli's workflows (`kinds`,
+  `list`, `create`, `get`, `saveDraft`, `discardDraft`, `publish`, `versions`, `version`), through the sealed session.
+  `scope(event, context)` names the scope of each request and has no default. A definition passes as it is; everything
+  else of an answer is rebuilt from checked fields. `Workflows.*` codes pass through. Pass `workflowRoutes()` in
+  `createBff({ routes })`. `stepUp: true` or `confirm: true` serve a step-up or an action confirmation on `publish`. See
+  [workflows](../../docs/content/workflows.md).
+
 ## `/search` (Workers-safe)
 
 - `createSearch(bff, { upstream, usageUpstream, usage, minimumQueryLength, maximumQueryLength, maximumResults, maximumReadLimit })`:

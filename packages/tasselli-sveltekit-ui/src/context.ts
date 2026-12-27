@@ -174,6 +174,17 @@ const codeMessages: Readonly<Record<string, KitMessageKey>> = {
   'Webhooks.NotVerified': 'kit.webhooks.error_not_verified',
   'Webhooks.NotRedeliverable': 'kit.webhooks.error_not_redeliverable',
   'Webhooks.LastSecret': 'kit.webhooks.error_last_secret',
+  'Workflows.NotAllowed': 'kit.workflows.error_not_allowed',
+  'Workflows.OtherState': 'kit.workflows.error_changed',
+  'Workflows.ConditionNotMet': 'kit.workflows.error_condition',
+  'Workflows.Changed': 'kit.workflows.error_changed',
+  'Workflows.Broken': 'kit.workflows.error_broken',
+  'Workflows.NotConfigured': 'kit.workflows.error_not_configured',
+  'Workflows.DraftChanged': 'kit.workflows.error_draft_changed',
+  'Workflows.Invalid': 'kit.workflows.error_invalid',
+  'Workflows.InvalidRequest': 'kit.workflows.error_invalid_request',
+  'Workflows.LimitReached': 'kit.workflows.error_limit',
+  'Workflows.NotFound': 'kit.workflows.error_not_found',
 };
 
 // The causes a refused refresh can name (`params.reason` of 401 `Bff.SessionExpired`) that have words of their own.

@@ -120,7 +120,10 @@ function curve(from: DiagramNode, to: DiagramNode): string {
     const forward = to.y > from.y;
     const side = forward ? from.x + nodeWidth : from.x;
     const bend = Math.min(columnGap / 2 - 4, 14 + Math.abs(to.y - from.y) / 24) * (forward ? 1 : -1);
-    return `M ${side} ${from.y + down} C ${side + bend} ${from.y + down}, ${side + bend} ${to.y + up}, ${side + (forward ? 2 : -2)} ${to.y + up}`;
+    // Near the corners, clear of the lines between columns.
+    const leaves = from.y + nodeHeight - 7;
+    const enters = to.y + 7;
+    return `M ${side} ${leaves} C ${side + bend} ${leaves}, ${side + bend} ${enters}, ${side + (forward ? 2 : -2)} ${enters}`;
   }
   const forward = to.x > from.x;
   const at = forward ? up : down;

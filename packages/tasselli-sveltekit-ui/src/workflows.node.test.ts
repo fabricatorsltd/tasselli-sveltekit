@@ -194,6 +194,7 @@ describe('states', () => {
     expect(missingStates(old, definition()).map((state) => state.key)).toEqual(['waiting', 'closed']);
     const next = withPublishedStates(old, definition());
     expect((next.states as { key: string; retired?: boolean }[]).map((state) => [state.key, state.retired])).toEqual([['new', undefined], ['waiting', true], ['closed', true]]);
+    expect(next).toMatchObject({ later: 'kept', transitions: definition().transitions });
     expect(withPublishedStates(definition(), undefined)).toEqual(definition());
   });
 
