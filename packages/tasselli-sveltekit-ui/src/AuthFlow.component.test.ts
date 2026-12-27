@@ -1024,7 +1024,7 @@ describe('AuthFlow: password suffix', () => {
     settle({ state: anonymous() });
   });
 
-  it('hides the password when the screen changes, by its own links or by a bound mode', async () => {
+  it('hides and empties the password when the screen changes, by its own links or by a bound mode', async () => {
     const { component } = render(AuthHost, { props: { config: { client: fakeClient() }, flow: { passwordSuffix: eye([]) as never } } });
     const user = userEvent.setup();
     await user.type(input('Password'), 'pw');
@@ -1040,8 +1040,21 @@ describe('AuthFlow: password suffix', () => {
     await waitFor(() => expect(heading().textContent).toBe('Sign in with an email link'));
     component.setMode('login');
     await waitFor(() => expect(heading().textContent).toBe('Sign in'));
-    expect(input('Password').value).toBe('pw');
+    expect(input('Password').value).toBe('');
     expect(input('Password').type).toBe('password');
+  });
+
+  it('empties the code and the new password too when the product changes the screen, and keeps the login', async () => {
+    const { component } = render(AuthHost, { props: { config: { client: fakeClient() }, mode: 'reset-complete', token: 'abc' } });
+    const user = userEvent.setup();
+    await user.type(input('New password'), 'secret');
+    component.setMode('login');
+    await waitFor(() => expect(heading().textContent).toBe('Sign in'));
+    await user.type(input('Username or email'), 'ada');
+    component.setMode('reset-complete');
+    await waitFor(() => expect(input('New password').value).toBe(''));
+    component.setMode('login');
+    await waitFor(() => expect(input('Username or email').value).toBe('ada'));
   });
 
   it('renders the password field as before without the snippet', () => {

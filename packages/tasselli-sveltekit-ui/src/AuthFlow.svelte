@@ -205,10 +205,15 @@
     void tick().then(() => heading?.focus());
   });
 
-  // A screen of its own or one the product binds through `mode`: no password field keeps a revealed value.
+  // A screen of its own or one the product binds through `mode`: no password field keeps a revealed value, and no secret
+  // that was typed waits for its screen to come back. What a page held before it ran stays on the first screen.
+  let shownScreen = untrack(() => screen);
   $effect(() => {
-    void screen;
+    const next = screen;
     visible = {};
+    if (next === shownScreen) return;
+    shownScreen = next;
+    password = code = newPassword = '';
   });
 
   // The tick to remember the device is for one second step: it goes when that step starts or ends, however it ends.
