@@ -270,9 +270,11 @@ code.
 - `WorkflowActions` takes `item`, the id of the entity: after a step-up the move is sent only for the same entity in the same state.
 - The notification feed empties as soon as `SessionEndNotice`, or any read with `renew: false`, finds another person signed in. It was at the
   next read of the feed. Update the presentation package with it.
+- `AuthFlow` empties the password, the code and the new password whenever its screen changes, also when the product changes `mode`.
 
 ### @tasselli/sveltekit-seo
 
+- `sitemapHandler` keeps one sitemap for an address however its path is escaped: `/%73itemap.xml` is `/sitemap.xml`.
 
 ## 0.9.4 (2026-12-25)
 
