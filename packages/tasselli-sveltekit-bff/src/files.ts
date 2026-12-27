@@ -8,6 +8,7 @@ import { flowAccess } from './internal/flow-context.ts';
 import { mediaTypeOf } from './internal/header-values.ts';
 import { recordName } from './internal/record-name.ts';
 import { admitUpload, holdUpload, uploadGates, type AdmittedUpload, type UploadBytes, type UploadGate } from './internal/upload.ts';
+import { forwarded } from './internal/upload-budget.ts';
 import type { Session } from './session.ts';
 import type { HttpMethod, Transport, UpstreamResult } from './transport.ts';
 
@@ -178,7 +179,7 @@ export async function withUpload<T, Product = unknown, State = unknown>(
 export async function forwardUpload<T>(transport: Transport, event: RequestEvent, path: string, action: (file: UploadedBody) => Promise<T>, options: UploadOptions = {}): Promise<T> {
   const gate = gateOf(transport);
   const admitted = admitUpload(gate, event.request, options.method ?? (event.request.method as HttpMethod), path, false);
-  const held = holdUpload(gate, event.request, admitted, 'forwarded');
+  const held = holdUpload(gate, event.request, admitted, forwarded);
   try {
     await held.read();
     held.sending();

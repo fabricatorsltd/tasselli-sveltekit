@@ -4,6 +4,10 @@ import { bodyError } from './json-body.ts';
 const blockSize = 65_536;
 const idleMs = 30_000;
 const totalMs = 5 * 60_000;
+// A file keeps its part of the memory while it is read, so one that cannot arrive in the 5 minutes ends early: it falls behind
+// a quarter of the average speed it needs. For 10 MiB that is about 70 kbit/s, and in proportion less for a smaller file.
+// A slow phone that may still finish is let on: only one that would have to become four times faster is not.
+const slowest = 4;
 
 const incomplete = () => new AppError('Bff.BodyIncomplete', 400);
 
@@ -24,7 +28,7 @@ function byteReader(body: ReadableStream<Uint8Array>): ReadableStreamBYOBReader 
  * The whole body of a request as a `Blob`: at most `declared` bytes, or `maxBytes` when the request declares no length. The
  * bytes go into blocks of one size and no chunk is kept, so a file in tiny chunks costs no more. `arrived` runs with every
  * read that brought bytes. 413 for a body over `maxBytes`, 400 `Bff.BodyIncomplete` for one that stops for 30 seconds, takes over 5
- * minutes, breaks off or does not have the length it declared.
+ * minutes or falls far behind the speed that needs, breaks off or does not have the length it declared.
  *
  * A read that fails leaves the rest of the body alone: to cancel it closes the connection on Node, and the browser would
  * never see the answer.
@@ -116,7 +120,9 @@ export function readUploadBody(request: Request, maxBytes: number, declared: num
     };
     const leave = () => fail(incomplete());
     const watch = () => {
-      const left = Math.min(last + idleMs, begun + totalMs) - Date.now();
+      // When what has arrived is too little. A block of tolerance, since Workers tells of whole blocks only.
+      const tooSlow = begun + Math.max(idleMs, ((size + blockSize) / limit) * slowest * totalMs);
+      const left = Math.min(last + idleMs, begun + totalMs, tooSlow) - Date.now();
       if (left <= 0) return fail(incomplete());
       timer = setTimeout(watch, left);
       (timer as { unref?: () => void }).unref?.();

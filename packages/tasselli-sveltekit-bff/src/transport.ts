@@ -312,7 +312,8 @@ export interface TransportOptions {
   timeoutMs?: number;
   /**
    * The memory the files of `upload` routes may take together in this transport, three times the size of each. Defaults to
-   * 64 MiB on Workers and 256 MiB on Node. One person gets half of it, in which three times the largest `maxBytes` must fit.
+   * 64 MiB on Workers and 256 MiB on Node. Three times the largest `maxBytes` must fit in half of it. One person gets a
+   * quarter, or what one file of that size takes when it is more.
    */
   uploadBudgetBytes?: number;
   /**
@@ -810,7 +811,7 @@ export function createTransport(options: TransportOptions): Transport {
   }
 
   const transport: Transport = { upstream };
-  uploadGates.set(transport, { route: (method, path) => routeOf(method, path, ''), budget: uploadBudget(uploadBudgetBytes) });
+  uploadGates.set(transport, { route: (method, path) => routeOf(method, path, ''), budget: uploadBudget(uploadBudgetBytes, Math.max(0, ...options.routes.map((route) => route.upload?.maxBytes ?? 0))) });
   return transport;
 }
 

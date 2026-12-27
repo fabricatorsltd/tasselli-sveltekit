@@ -14,16 +14,25 @@ export interface Reservation {
 }
 
 export interface UploadBudget {
-  /** A part for a file of `size` bytes, until `lifeMs` from now. 429 when the half of its owner is full, 503 when the whole is. */
+  /** A part for a file of `size` bytes, until `lifeMs` from now. 429 when the share of its owner is full, 503 when the whole is. */
   reserve(owner: string, size: number, lifeMs: number): Reservation;
   /** Moves the end to `lifeMs` from now; with `later`, only when that is later. False when the part is gone. */
   renew(part: Reservation, lifeMs: number, later?: boolean): boolean;
   release(part: Reservation): void;
 }
 
-export function uploadBudget(total: number): UploadBudget {
+/** The owner of every upload without a session. */
+export const forwarded = 'forwarded';
+
+/**
+ * One person gets a quarter, or what the largest file of the routes (`largest` bytes) takes when that is more, and never more
+ * than half: with the 64 MiB of Workers one file of 10 MiB is already almost half. The uploads without a session, of all
+ * clients together, get half.
+ */
+export function uploadBudget(total: number, largest: number): UploadBudget {
   const parts = new Set<Reservation>();
   const half = Math.floor(total / 2);
+  const share = Math.min(half, Math.max(Math.floor(total / 4), largest * memoryFactor));
   const drop = (now: number) => {
     for (const part of parts) if (part.ends <= now) parts.delete(part);
   };
@@ -36,7 +45,7 @@ export function uploadBudget(total: number): UploadBudget {
       const own = all.filter((part) => part.owner === owner);
       const full = (held: Reservation[], limit: number) => held.reduce((sum, part) => sum + part.bytes, bytes) > limit;
       const wait = (held: Reservation[]) => ({ retryAfterSeconds: Math.min(300, Math.max(1, Math.ceil((Math.min(...held.map((part) => part.ends)) - now) / 1000))) });
-      if (full(own, half)) throw new AppError('Bff.RateLimited', 429, wait(own));
+      if (full(own, owner === forwarded ? half : share)) throw new AppError('Bff.RateLimited', 429, wait(own));
       if (full(all, total)) throw new AppError('Bff.UploadsBusy', 503, wait(all));
       const part = { owner, bytes, ends: now + lifeMs };
       parts.add(part);

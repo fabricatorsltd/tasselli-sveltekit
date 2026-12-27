@@ -262,7 +262,7 @@ test('a body that breaks off, or whose browser leaves, is 400 and nothing is sen
 
 test('Retry-After is the end of the first file in the way, and at most 300 seconds', () => {
   fakeClock();
-  const shared = uploadBudget(60);
+  const shared = uploadBudget(60, 10);
   shared.reserve('a', 5, 50_000);
   shared.reserve('a', 5, 20_000);
   shared.reserve('b', 10, 10_000);
@@ -274,9 +274,9 @@ test('Retry-After is the end of the first file in the way, and at most 300 secon
     }
     return undefined;
   };
-  assert.deepEqual(refusal('a'), [429, 20], 'the own ones, when the half is full');
+  assert.deepEqual(refusal('a'), [429, 20], 'the own ones, when the share is full');
   assert.deepEqual(refusal('c'), [503, 10], 'all of them, when the whole is');
-  const long = uploadBudget(60);
+  const long = uploadBudget(60, 10);
   long.reserve('a', 10, 900_000);
   assert.deepEqual(refusal('a', long), [429, 300]);
 });
@@ -286,7 +286,7 @@ test('reading ends after 30 seconds without a byte, and after 5 minutes in all',
   const clock = fakeClock();
   const silent = fed();
   let ended: unknown;
-  const first = failure(forward(fileEvent(silent.stream))).then((value) => (ended = value));
+  const first = failure(forward(fileEvent(silent.stream, { headers: { 'content-length': '1000' } }))).then((value) => (ended = value));
   silent.send(randomBytes(10));
   await turn();
   await clock.advance(29_000);
@@ -299,7 +299,7 @@ test('reading ends after 30 seconds without a byte, and after 5 minutes in all',
 
   const slow = fed();
   ended = undefined;
-  const second = failure(forward(fileEvent(slow.stream))).then((value) => (ended = value));
+  const second = failure(forward(fileEvent(slow.stream, { headers: { 'content-length': '1000' } }))).then((value) => (ended = value));
   for (let seconds = 0; seconds < 280; seconds += 20) {
     slow.send(randomBytes(10));
     await turn();
@@ -312,6 +312,43 @@ test('reading ends after 30 seconds without a byte, and after 5 minutes in all',
   await clock.advance(1_000);
   assert.deepEqual(await second, [400, 'Bff.BodyIncomplete']);
   assert.strictEqual(calls.length, 0);
+});
+
+test('a file that falls far behind the speed the 5 minutes need ends early, and a slow phone goes on', async () => {
+  const { calls, forward } = setup();
+  const clock = fakeClock();
+  // One chunk each second, at `rate` bytes a second for a file of `size`: how many seconds it is read, and what it gets.
+  const readFor = async (size: number, rate: (second: number) => number, declared = true) => {
+    const body = fed();
+    let answer: unknown;
+    const upload = forward(fileEvent(body.stream, { headers: declared ? { 'content-length': String(size) } : {} })).then(
+      () => (answer = 'sent'),
+      ({ status, code }: AppError) => (answer = [status, code]),
+    );
+    const chunk = new Uint8Array(size);
+    let sent = 0;
+    let seconds = 0;
+    for (; answer === undefined; seconds++) {
+      const next = Math.min(size, sent + rate(seconds));
+      if (next > sent) body.send(chunk.slice(sent, next));
+      if (next === size && sent < size) body.close();
+      sent = next;
+      await turn();
+      if (answer === undefined) await clock.advance(1_000);
+    }
+    await upload;
+    return [answer, seconds];
+  };
+  const incomplete = [400, 'Bff.BodyIncomplete'];
+  assert.deepEqual(await readFor(10 * MiB, () => 1), [incomplete, 30], 'a few bytes at a time');
+  assert.deepEqual(await readFor(10 * MiB, () => 1, false), [incomplete, 30], 'without a length it counts as the largest file');
+  const [answer, seconds] = await readFor(10 * MiB, () => 7_000);
+  assert.deepEqual(answer, incomplete, '56 kbit/s');
+  assert.isBelow(seconds as number, 60);
+  assert.strictEqual((await readFor(10 * MiB, (second) => (second < 120 ? 9_500 : 90_000)))[0], 'sent', 'two minutes at 76 kbit/s, then a better network');
+  assert.strictEqual((await readFor(MiB, () => 4_000))[0], 'sent', '32 kbit/s for a file of 1 MiB');
+  assert.strictEqual((await readFor(50_000, () => 200))[0], 'sent', 'a small file at any speed that ends in time');
+  assert.strictEqual(calls.length, 3);
 });
 
 test('bytes go only to a route with upload, which checks them again before the send', async () => {
@@ -718,7 +755,24 @@ test('a refresh during the read passes, and so does one the send needs: the same
   }
 });
 
-test('one person gets half of the budget over all browsers, and a full budget is 503', async () => {
+test('one person gets a quarter of the budget, one file of the largest size, or at most half; the uploads without a session half', () => {
+  const most = (total: number, largest: number, owner = 'person:a') => {
+    const budget = uploadBudget(total, largest);
+    let bytes = 0;
+    try {
+      for (;;) {
+        budget.reserve(owner, 1, 1_000);
+        bytes += 3;
+      }
+    } catch {
+      return bytes;
+    }
+  };
+  assert.deepEqual([most(1_200, 10), most(1_200, 150), most(1_200, 200), most(1_200, 10, 'forwarded')], [300, 450, 600, 600]);
+  assert.strictEqual(most(60, 10), 30, 'a small budget still takes the largest file of each person');
+});
+
+test('one person gets their share of the budget over all browsers, and a full budget is 503', async () => {
   const clock = fakeClock();
   const kit = await browsers(undefined, { uploadBudgetBytes: 60 * MiB });
   const [first, second, stranger, third] = [await kit.person(), await kit.person(), await kit.person(otherUser), await kit.person('11111111-1111-4111-8111-111111111111')];
@@ -739,8 +793,8 @@ test('one person gets half of the budget over all browsers, and a full budget is
   await kit.send(kit.event(second, randomBytes(1)));
 });
 
-test('while the person is not known, one browser gets half', async () => {
-  const kit = await browsers(undefined, { uploadBudgetBytes: 120 * MiB });
+test('while the person is not known, one browser gets the share of a person', async () => {
+  const kit = await browsers(undefined, { uploadBudgetBytes: 240 * MiB });
   const [first, second] = [await kit.person(), await kit.person()];
   for (const browser of [first, second]) await kit.other(browser, async (_event, context) => void delete context.subject);
   const bodies = [fed(), fed(), fed()];
@@ -1207,7 +1261,7 @@ test('with stepUp, an exchange without an answer holds no memory', async () => {
   await until(() => kit.exchanges());
   const largest = fed();
   largest.close();
-  assert.strictEqual((await kit.send(kit.event(elsewhere, largest.stream))).status, 200, 'the half of the person is free');
+  assert.strictEqual((await kit.send(kit.event(elsewhere, largest.stream))).status, 200, 'the share of the person is free');
 });
 
 test('a step-up write takes a file in place of the input, with its type, and only under a window', async () => {

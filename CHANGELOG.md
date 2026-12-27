@@ -168,7 +168,7 @@ code.
   as before (RFC 0028). See [a file that needs a step-up](docs/content/transport.md#uploads-step-up).
 - `forwardUpload` in `/files` passes on a body without a session, such as a signed webhook, with its bytes unchanged (RFC 0028).
 - `createBff` and `createTransport` take `uploadBudgetBytes`, the memory all uploads may take together: 64 MiB on Workers and 256
-  MiB on Node. One person gets half (RFC 0028).
+  MiB on Node. One person gets a quarter, or one file of the largest `maxBytes`; a file too slow for the 5 minutes ends early (RFC 0028).
 - `UpstreamOptions.rawBody` also takes the bytes of such a file, `UploadBytes`, on a route with `upload`; elsewhere they are 503
   `Bff.InvalidConfiguration` (RFC 0028). A string goes on as before.
 - The authentication state carries `session.endsAt`, when the session ends whatever the browser does, and `serverTime`, the

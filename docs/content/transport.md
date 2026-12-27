@@ -429,23 +429,29 @@ keep their own limits.
 A file counts three times its declared length, or three times `maxBytes` without one, from before the first byte until the action
 has ended. `uploadBudgetBytes` is what all uploads of a transport may count together.
 
-- **One person gets half** of it, over all their browsers, and every call of `forwardUpload` together gets half. On Workers that
-  is one file of 10 MiB at a time, so a page sends several large files one after the other. `createTransport` throws when the
-  largest `maxBytes` does not fit in the half.
-- **A full half** is 429 `Bff.RateLimited`, **a full budget** 503 `Bff.UploadsBusy`. Nothing was read or sent. `Retry-After` is
+- **One person gets a quarter** of it, over all their browsers, or one file of the largest `maxBytes` when that takes more. With the
+  defaults and files of 10 MiB, that is two files at a time on Node and one on Workers, so a page sends several large files one
+  after the other. Every call of `forwardUpload` together gets half. `createTransport` throws when the largest `maxBytes` does
+  not fit in the half.
+- **A full share** is 429 `Bff.RateLimited`, **a full budget** 503 `Bff.UploadsBusy`. Nothing was read or sent. `Retry-After` is
   an estimate: when the first of the files in the way ends if nothing more of it moves. It can end sooner, or later.
 - **Each transport has a budget of its own**, in each process or isolate. Use the one of the BFF for everything; an application with a second one divides
   the memory between them.
-- Two accounts with slow files can keep the budget full for the others. Limit such clients at the edge.
+- On Workers two accounts that send files of 10 MiB fill the budget of an isolate, on Node it takes four. A smaller `maxBytes`
+  leaves room for more people. Limit how many uploads a client may begin at the edge.
 
 ### Time limits
 
 | While the file | It ends |
 | --- | --- |
-| is read | after 30 seconds without a byte, 5 minutes in all, or when the browser leaves: 400 `Bff.BodyIncomplete` |
+| is read | after 30 seconds without a byte, 5 minutes in all, when it is far too slow for those, or when the browser leaves: 400 `Bff.BodyIncomplete` |
 | waits for the lock | after 110 seconds: 503 `Bff.UploadsBusy`, nothing sent |
 | is sent | with the `timeoutMs` of the route: 503 `Bff.BackendUnavailable`, as any call without an answer |
 
+- **Far too slow** is below a quarter of the average speed that the 5 minutes need, after the first 30 seconds: about 70 kbit/s for
+  a file of 10 MiB and 7 kbit/s for one of 1 MiB. Such a file would arrive in time only if the connection became more than
+  four times faster, and it holds memory that others wait for. To arrive, 10 MiB need about 280 kbit/s. A file without a declared
+  length counts as one of `maxBytes`; browsers declare it.
 - On Workers the runtime fills a block of 64 KiB before the BFF sees it, so there it is 30 seconds without a full block: a
   connection slower than about 17 kbit/s loses the upload.
 - The action has 10 seconds to start its first backend call, and at least as long between two. After that the file is gone, and
@@ -542,11 +548,11 @@ Failures throw `AppError` (`code`, `status`, `source`, `retryAfterSeconds`, `ret
 | --- | --- |
 | Route, method or query not registered; unsafe path | `Bff.RouteRejected`, 404 |
 | Malformed idempotency key; an upload to an `idempotent` route without one | `Bff.InvalidRequest`, 400 |
-| An upload that stopped, broke off or is not as long as it declared | `Bff.BodyIncomplete`, 400 |
+| An upload that stopped, was far too slow, broke off or is not as long as it declared | `Bff.BodyIncomplete`, 400 |
 | An upload over the `maxBytes` of its route | `Bff.InputTooLarge`, 413 |
 | An upload of a type the route does not list, or with a `Content-Encoding` | `Bff.UnsupportedMediaType`, 415 |
 | An upload whose session ended or changed while it was read | `Bff.BindingChanged`, 409 |
-| An upload beyond the half of the memory that one person gets, with `Retry-After` | `Bff.RateLimited`, 429 |
+| An upload beyond the share of the memory that one person gets, with `Retry-After` | `Bff.RateLimited`, 429 |
 | An upload when the memory for all is full, with `Retry-After`, or that waited too long for the lock; nothing was sent | `Bff.UploadsBusy`, 503 |
 | `withUpload` or the bytes of a file on a route without `upload` | `Bff.InvalidConfiguration`, 503 |
 | An upload with `stepUp: true` without a window or a proof that opens one, or whose window ended before the send | `Bff.StepUpRequired`, 409 |
