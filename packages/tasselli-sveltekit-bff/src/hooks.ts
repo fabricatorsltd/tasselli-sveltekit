@@ -6,7 +6,7 @@ import { AppError } from './internal/app-error.ts';
 import { answerError } from './internal/error-response.ts';
 import { fileHeaderNames, isFileAnswer } from './internal/file-headers.ts';
 import { ownCallback, ownCallbackRoute } from './internal/own-callback.ts';
-import { pageFiller } from './internal/page-placeholders.ts';
+import { pageFiller, placeholderNames } from './internal/page-placeholders.ts';
 import { BffConfigurationError, type BffConfig, type BffSettings } from './internal/settings.ts';
 import { traceFromRequest, visibleTraceId, type TraceLocals, type TraceTrust } from './trace.ts';
 
@@ -103,6 +103,11 @@ export interface HandleOptions {
    * the same for every visitor, so its markup cannot come from the visitor.
    */
   pageMarkup?: (event: RequestEvent, context: { visibility: Visibility }) => PageMarkup | undefined;
+  /**
+   * The page placeholders that `app.html` leaves out on purpose, for example `['lang']` when the app sets `lang` itself:
+   * no `[page]` warning names them. One that is there after all is filled as usual.
+   */
+  omittedPlaceholders?: readonly ('lang' | 'timezone' | 'robots' | 'attributes' | 'head')[];
   /**
    * The HTML answered for a page the handle itself fails: 503 for an invalid configuration, 500 when the presentation
    * or the Paraglide middleware fails. Defaults to the status and the trace id.
@@ -244,7 +249,11 @@ export function createHandle(options: HandleOptions): Handle {
   const takesCrossOrigin = (path: string) => crossOriginPaths?.has(path) || ownCallbackBases.some((base) => path.startsWith(base) && ownCallback.test(path.slice(base.length)));
   const isApi = (pathname: string) => pathname === routes.apiBase || pathname.startsWith(`${routes.apiBase}/`);
   // The template is the same for every page: each placeholder it lacks is named once.
-  const lacking = new Set<string>();
+  const omitted: unknown = options.omittedPlaceholders ?? [];
+  if (!Array.isArray(omitted) || !omitted.every((name) => placeholderNames.includes(name))) {
+    throw new TypeError(`omittedPlaceholders must list names among ${placeholderNames.join(', ')}.`);
+  }
+  const lacking = new Set<string>(omitted);
   const warnMissing = (names: readonly string[]) => {
     const told = names.filter((name) => !lacking.has(name));
     if (!told.length) return;

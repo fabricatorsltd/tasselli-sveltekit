@@ -8,7 +8,7 @@ export interface PageValues {
 
 type Name = keyof PageValues;
 
-const names: readonly Name[] = ['lang', 'timezone', 'robots', 'attributes', 'head'];
+export const placeholderNames: readonly Name[] = ['lang', 'timezone', 'robots', 'attributes', 'head'];
 
 // What the scan stops at. The parts that can repeat never overlap, so a page costs one pass.
 const tokens = /<!--|-->|<\/?[A-Za-z][A-Za-z0-9-]*|=[\t\n\f\r ]*["']|["'>]|%kit\.(lang|timezone|robots|attributes|head)%/g;
@@ -86,7 +86,7 @@ export function pageFiller(values: () => PageValues, missing: (names: readonly N
     if (done) {
       const { filled } = page;
       page = start();
-      const left = names.filter((name) => !filled.has(name) && values()[name] !== '');
+      const left = placeholderNames.filter((name) => !filled.has(name) && values()[name] !== '');
       if (left.length) missing(left);
     }
     return text;

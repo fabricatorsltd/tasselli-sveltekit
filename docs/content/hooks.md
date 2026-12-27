@@ -90,7 +90,12 @@ wrote is never read as a placeholder. When a page has a value for a placeholder 
 The warning also comes to an app that left placeholders out on purpose, for example because it sets `lang` itself: a private
 page always has a value for `%kit.lang%`, `%kit.timezone%` and `%kit.robots%`. It comes once per server process, and on
 Cloudflare Workers once per isolate, so again whenever the platform starts one. Nothing else changes: the page is sent without
-the value, and `X-Robots-Tag` still goes out as a header. No option turns the warning off.
+the value, and `X-Robots-Tag` still goes out as a header. Name those placeholders in `omittedPlaceholders`, and the warning
+stays for the others:
+
+```ts
+export const handle = createHandle({ config, omittedPlaceholders: ['lang'] });
+```
 
 ## Options
 
@@ -106,6 +111,7 @@ the value, and `X-Robots-Tag` still goes out as a header. No option turns the wa
 | `presentation.account` | off | The signed-in person's saved language and zone, found while the page loads, decide the same render; see [the account language](#the-account-language-in-the-same-render). Private routes only |
 | `pageMarkup(event, { visibility })` | none | `{ attributes, head }` for the page, for example theme attributes; [`accessibilityMarkup`](accessibility.md#put-the-preferences-in-the-first-html) builds them from the person's accessibility preferences. On a public route `event` is a view of the URL alone: `url`, `params`, `route`, `locals.presentation`; no cookies, no request headers, no `platform`; `getClientAddress`, `fetch`, `setHeaders` and cookie writes throw |
 | `errorPage(status, traceId)` | status and trace id only | The HTML for pages the handle itself fails (503 invalid configuration, 500 presentation or Paraglide failure); pass the product's catalog-translated page |
+| `omittedPlaceholders` | none | The page placeholders that `app.html` leaves out on purpose, among `lang`, `timezone`, `robots`, `attributes` and `head`: the `[page]` warning does not name them; any other name throws `TypeError` |
 | `hostCheck` | `'header'` | `'url'` compares the request URL instead of the Host header. Use `'url'` on Cloudflare Workers, where the URL carries the Host the edge received; keep `'header'` on Node, where the URL may come from the adapter's ORIGIN setting |
 | `crossOriginWrites` | not checked | The exact paths that take a write from another origin, or the route of the own return addresses; every other path refuses one. See [writes from another origin](#writes-from-another-origin) |
 | `securityHeaders` | none | Headers to add, or remove with `null`; [a file](#the-headers-of-a-file) keeps its own |

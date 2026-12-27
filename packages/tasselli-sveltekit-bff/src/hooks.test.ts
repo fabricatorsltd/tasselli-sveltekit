@@ -125,6 +125,30 @@ test('a placeholder app.html lacks is named once in the log, when a page has a v
   }
 });
 
+test('omittedPlaceholders keeps the ones left out on purpose out of the log, and only those', async () => {
+  const original = console.warn;
+  const logged: string[] = [];
+  console.warn = (message: string) => void logged.push(message);
+  try {
+    const visit = async (omittedPlaceholders: HandleOptions['omittedPlaceholders'], template: string) => {
+      const handle = createHandle({ config, omittedPlaceholders });
+      const response = await handle({ event: requestEvent({ url: 'https://app.example/' }), resolve: async (_event, opts) => new Response(await opts?.transformPageChunk?.({ html: template, done: true })) });
+      return response.text();
+    };
+    const bare = '<html><head>%kit.robots%</head><body></body></html>';
+    await visit(['lang', 'timezone'], bare);
+    assert.deepEqual(logged, []);
+    await visit(['lang'], bare);
+    assert.lengthOf(logged, 1);
+    assert.include(logged[0], '%kit.timezone%');
+    assert.notInclude(logged[0], '%kit.lang%');
+    assert.include(await visit(['lang'], '<html lang="%kit.lang%" data-timezone="%kit.timezone%"><head>%kit.robots%</head><body></body></html>'), '<html lang="en"', 'one that is there is filled');
+  } finally {
+    console.warn = original;
+  }
+  for (const wrong of [['language'], 'lang', ['%kit.lang%']]) assert.throws(() => createHandle({ config, omittedPlaceholders: wrong as never }), TypeError, /omittedPlaceholders/);
+});
+
 test('the head of a page is read once and its content not at all, whatever placeholders it has', () => {
   const original = RegExp.prototype.exec;
   let read = 0;

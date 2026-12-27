@@ -107,6 +107,8 @@ code.
   `Authentication.AccessPolicyUnavailable`) was dropped with its ticket. It stays held, and its `/resume` finishes it with no
   new confirmation when the refusal came before the endpoint. A product's `consume` completion keeps its challenge in the same
   case. See [confirm a product write](docs/content/ceremonies.md#confirm-a-product-write).
+- `createHandle({ omittedPlaceholders: ['lang'] })` names the page placeholders that `app.html` leaves out on purpose, and the
+  `[page]` warning does not come for them. See [what the handle does](docs/content/hooks.md#what-the-handle-does).
 - Fixed: a body over adapter-node's `BODY_SIZE_LIMIT` answers 413 `Bff.InputTooLarge`, with no log line; it was 500 `Bff.Unexpected`.
 - Fixed: on Node, a body without a declared length that is over the limit of a JSON route or a ceremony answers 413
   `Bff.InputTooLarge`; the connection closed before the client got the answer.
