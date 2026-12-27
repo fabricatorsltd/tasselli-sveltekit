@@ -262,7 +262,8 @@ export interface CeremonyEntry {
   readonly flowContinuation?: string;
   /**
    * The upstream route's error answers may name the person a bulk operation stopped at (`userId`); see
-   * `RouteMatcher.errorUserId`. A canonical lowercase Guid reaches the browser as `userId` of the error.
+   * `RouteMatcher.errorUserId`. A canonical lowercase Guid reaches the browser as `userId` of the error, for this entry
+   * alone when another one calls the same route.
    */
   readonly errorUserId?: boolean;
   /** The upstream route's validation errors may name their fields to the browser; see `RouteMatcher.errorFields`. */
@@ -1461,7 +1462,8 @@ export function ceremonyTable(options: CeremonyTableOptions = {}): CeremonyTable
     const id = `${route.method} ${route.path.source}`;
     const known = routes.get(id);
     if (known && known.route.errorFields !== route.errorFields) throw new TypeError(`Ceremony ${key}: errorFields differs from ${known.key}, which calls the same backend route.`);
-    routes.set(id, { key, route });
+    // errorUserId was released without that rule: the route keeps the person, and `operation` leaves it to the entries that ask.
+    routes.set(id, { key, route: known?.route.errorUserId ? { ...route, errorUserId: true } : route });
   };
   for (const [key, value] of Object.entries(entries)) {
     if (sessionFunctions.has(value.kind) || value.resumes) continue;
@@ -1939,11 +1941,12 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return lock ? lock.withContext(event, action as (context: KitContext<unknown>) => Promise<T>) : layer.withContext(event, action);
   };
 
-  async function respond(event: RequestEvent, what: string, action: (context: KitContext<Product>) => Promise<Response>): Promise<Response> {
+  async function respond(event: RequestEvent, what: string, action: (context: KitContext<Product>) => Promise<Response>, entry?: CeremonyEntry): Promise<Response> {
     try {
       return await lockedContext(event, action);
     } catch (error) {
       logUnexpected(event, what, error);
+      if (entry && !entry.errorUserId && error instanceof AppError) delete (error as { userId?: string }).userId;
       return answerError(error, event);
     }
   }
@@ -3035,7 +3038,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
         remember(context, { id, path: key, digest: await digestOf(context, raw), ...settled });
         // A stateless one-time answer goes out as committed, with no state read after it.
         return shaped(value.shape, { state: startsCeremony || value.stateless ? null : await readState(event, context), ...(answer === undefined ? {} : { value: answer }), replayed: false, requestId: id });
-      });
+      }, value);
   }
 
   const getState: RequestHandler = (event) =>

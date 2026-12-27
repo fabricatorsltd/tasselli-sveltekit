@@ -582,7 +582,8 @@ A bulk operation that stops at one person (for example a role assignment for sev
 on a route marked `errorUserId: true` (a ceremony entry takes `errorUserId: true` for its route), a top-level `userId`
 of the error body that is a canonical lowercase "D" Guid becomes `AppError.userId`. Any other spelling, any other
 type and any other route drop it, and it passes no other member of the body (a name, an email address). The presentation
-client exposes it as `AppRequestError.userId`, so the screen names the person from its own data.
+client exposes it as `AppRequestError.userId`, so the screen names the person from its own data. Of two ceremony entries on one
+backend route, only the one that declares it answers with `userId`.
 
 <a id="validation-fields"></a>A form can mark the field a backend refused: on a route marked `errorFields: true` (a
 ceremony entry takes `errorFields: true` for its `write` or `read`), the fields of a validation error reach the browser.

@@ -5397,7 +5397,18 @@ test('two operations on one backend route agree on errorFields, or the table nam
   assert.deepEqual(both.routes.map((route) => route.errorFields), [true]);
   assert.lengthOf(make({ errorFields: true }, { method: 'PUT' })().routes, 2, 'another method is another route');
   assert.lengthOf(make({ errorFields: true }, { path: '/customers/{id}/name' })().routes, 2);
-  // errorUserId was released without this rule: the last entry decides.
-  assert.deepEqual(make({ errorUserId: true }, {})().routes.map((route) => route.errorUserId), [undefined]);
-  assert.deepEqual(make({}, { errorUserId: true })().routes.map((route) => route.errorUserId), [true]);
+});
+
+test('of two operations on one backend route, the one with errorUserId names the person and the other does not, in either order', async () => {
+  const person = '6f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5';
+  const entry = { kind: 'write', access: 'session', method: 'POST', path: '/roles/assignments', fields: { roleId: field.text(40) } } as const;
+  const [naming, plain] = [{ '/naming': { ...entry, errorUserId: true } }, { '/plain': entry }];
+  for (const entries of [{ ...naming, ...plain }, { ...plain, ...naming }]) {
+    const table = ceremonyTable({ enable: [], entries });
+    const refusal = () => new Response(JSON.stringify({ code: 'Roles.VersionConflict', userId: person }), { status: 409, headers: { 'content-type': 'application/json' } });
+    const { op, withContext } = setup({ 'POST /roles/assignments': [refusal(), refusal()] }, { table });
+    await withContext((context) => signedIn(context));
+    const answers = [await op('/naming', { roleId: 'r1' }), await op('/plain', { roleId: 'r1' })];
+    assert.deepEqual(answers.map(({ status, body }) => [status, body.code, body.userId]), [[409, 'Roles.VersionConflict', person], [409, 'Roles.VersionConflict', undefined]], Object.keys(entries).join());
+  }
 });
