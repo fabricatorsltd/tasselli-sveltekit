@@ -312,7 +312,10 @@ export interface AuthFlowProps {
   navigate?: (url: string) => void;
   /** Called with the authenticated state once the person is signed in; the product navigates. */
   onSignedIn?: (state: CeremonyAuthState) => void;
-  /** Called when a login ends in `Authentication.AccountNotLinked`, with the handle the product's sign-up route takes. */
+  /**
+   * Called when a login ends in `Authentication.AccountNotLinked`, with the
+   * `provider` that has no account here and, when the host offers a registration, the handle the product's sign-up route takes.
+   */
   onAccountNotLinked?: (params: Readonly<Record<string, string | number>> | undefined) => void;
   /**
    * Called when the flow gets busy, with what runs, and with `undefined` when it is idle again or goes away while busy.

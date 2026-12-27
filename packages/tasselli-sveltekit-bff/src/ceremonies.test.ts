@@ -1102,7 +1102,9 @@ test('an identity without an account keeps its flow through the registration, wh
       'POST /auth/identity/login/browser/oidc/complete': [notLinked, () => (cancels ? tasselliErrorResponse('Authentication.InvalidProof', { status: 401 }) : spent(signedInAnswer()))],
       'POST /product/register': [registered],
     }, { table });
-    assert.strictEqual((await op('/login/oidc/complete')).body.code, 'Authentication.AccountNotLinked');
+    const refused = await op('/login/oidc/complete');
+    assert.strictEqual(refused.body.code, 'Authentication.AccountNotLinked');
+    assert.deepEqual(refused.body.params, { registration, registrationExpiresAt: lapses, provider: 'google' });
     assert.isAtLeast(await withContext((context) => context.pending!.expiresAt), Date.parse(lapses), 'the person has the time the host gives');
     assert.strictEqual((await op('/register', { name: 'Ada' })).status, 200);
     if (cancels) assert.strictEqual((await cancel((await state()).flow)).body.state.status, 'anonymous');
@@ -1128,6 +1130,19 @@ test('AccountNotLinked reaches the browser with the registration handle', async 
     assert.strictEqual(refused.body.code, 'Authentication.AccountNotLinked');
     assert.isUndefined(refused.body.params, malformed);
   }
+});
+
+test('AccountNotLinked names the provider also when the host offers no registration and the flow ends', async () => {
+  const notLinked = () => spent(tasselliErrorResponse('Authentication.AccountNotLinked', { status: 403 }));
+  const { op, state } = await returned({ 'POST /auth/identity/login/browser/oidc/complete': [notLinked] });
+  const refused = await op('/login/oidc/complete');
+  assert.deepEqual([refused.status, refused.body.code, refused.body.params], [403, 'Authentication.AccountNotLinked', { provider: 'google' }]);
+  assert.isUndefined((await state()).flow);
+
+  const app = native({ 'POST /auth/identity/login/browser/oidc/complete': [notLinked] });
+  await app.begin();
+  await app.complete();
+  assert.deepEqual((await app.op('/login/oidc/complete')).body.params, { provider: 'acme' });
 });
 
 test('cancel needs an admitted write and drops only the named flow', async () => {

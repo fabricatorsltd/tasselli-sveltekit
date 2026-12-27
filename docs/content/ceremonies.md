@@ -319,8 +319,9 @@ Upstream paths are under `/auth/identity/`. `credential` is the WebAuthn respons
   reads `anonymous` with `flowError: 'Authentication.InvalidProof'` and the login starts over. A first wrong code
   keeps the pending login.
 - Every answer goes through `session.establishSession`: signed in, or a second factor required.
-- 403 `Authentication.AccountNotLinked` reaches the browser with `params: { registration, registrationExpiresAt }`,
-  the handle the product's sign-up route takes.
+- 403 `Authentication.AccountNotLinked` reaches the browser with `params: { registration, registrationExpiresAt, provider }`:
+  the handle the product's sign-up route takes, and the provider of the sign-in that has no account. A host that offers no
+  registration leaves `provider` alone; `provider` is missing when no sign-in with a provider is in progress.
 
 ### Challenges and proofs
 

@@ -134,6 +134,9 @@ code.
   `/login/oidc/complete` as after a redirect. `CeremonyEntry` has the new optional member `nativeProvider`, which it sets
   (RFC 0029). See
   [sign in with a provider's native SDK](docs/content/ceremonies.md#sign-in-with-a-providers-native-sdk).
+- `Authentication.AccountNotLinked` names in `params.provider` the provider of the sign-in that has no account, and
+  `onAccountNotLinked` of `AuthFlow` receives it. When the host offers no registration, `params` was missing and now holds
+  `provider` alone: **Migration:** check `params?.registration`, not `params`, before you open a sign-up page.
 - `bff.oidcOwnCallback()`, for `GET` and `POST` at `src/routes/auth/external/return/[address]/+server.ts`, serves the runtime
   providers that return on an address of their own (Tasselli's `UseOwnCallback`), and forwards the answer to the address it
   arrived on. Mount it before a host turns the option on; the table stays as it is, and without the route nothing

@@ -2697,6 +2697,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     const take = value.kind === 'login' ? (headers: Headers) => void (issued = session.strategy.takeRememberedFactor?.(headers) ?? issued) : undefined;
     const present = held !== undefined && !skipRemembered;
 
+    // The provider of the login in progress; read now, because a refusal can end its flow.
+    const provider = value.kind === 'login' && context.pending?.kind === 'oidc' && typeof context.pending.provider === 'string' ? context.pending.provider : undefined;
     let notLinked: Record<string, string> | undefined;
     const onError = (data: unknown) => {
       const error = isObject(data) && isObject(data.error) ? data.error : undefined;
@@ -2739,8 +2741,8 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
           delete context.flowErrorReason;
         }
         if (key === providerCompletion) refuseReturn(context as KitContext<unknown>, error.code === 'Authentication.AccountNotLinked' ? notLinked?.registrationExpiresAt : undefined);
-        if (error.code === 'Authentication.AccountNotLinked' && notLinked) {
-          throw new AppError(error.code, error.status, { source: 'backend', params: notLinked });
+        if (error.code === 'Authentication.AccountNotLinked' && (notLinked || provider)) {
+          throw new AppError(error.code, error.status, { source: 'backend', params: { ...notLinked, ...(provider ? { provider } : {}) } });
         }
       }
       if (value.refusal && error instanceof AppError && error.source === 'backend' && uniformStatuses.has(error.status) && !ownMeaning.has(error.code)) {
