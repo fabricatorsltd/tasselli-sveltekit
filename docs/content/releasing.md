@@ -46,19 +46,21 @@ version:
 
 ## The publish workflow
 
-A push of the tag `v<version>`, or a manual run on that tag, starts four jobs:
+A push of the tag `v<version>`, or a manual run on that tag, starts five jobs:
 
 1. `gate` (read only): the ref is a `v<semver>` tag, its commit is on `main` or on the `release/X.Y` branch of that
    version, and the `ci` run of that commit on that branch passed. A release branch also needs an active branch ruleset
    on `refs/heads/release/*` that restricts creation, update, deletion and force pushes. The gate also reads the repository settings below and stops unless the `npmjs-push` environment exists with
    required reviewers and only `v*` tags deploying to it, and an active tag ruleset on `refs/tags/v*` restricts
    creation, update and deletion. Otherwise the run stops; fix the cause and run it again on the tag.
-2. `verify` (read only): `npm ci`, build, `test:dist`, unit tests and the preflight with the tag. The tarballs and
-   `SHA256SUMS` are uploaded as the run's artifact.
-3. `supply-chain` (read only): EUProvGuard 1.4.0, pinned by SHA-256, scans the root `package-lock.json` (every
+2. `pack` (read only): `npm ci --ignore-scripts`, build and the preflight with the tag. No install script of a dependency and no
+   test runs here. The tarballs and `SHA256SUMS` are uploaded as the run's artifact, the one that is published.
+3. `verify` (read only): `npm ci`, a build of its own, `test:dist`, unit tests and the preflight again. Its `SHA256SUMS` must be
+   those of `pack`: otherwise the run stops, and the log shows which tarball differs.
+4. `supply-chain` (read only): EUProvGuard 1.4.0, pinned by SHA-256, scans the root `package-lock.json` (every
    workspace package and tool) against OSV and EUVD and runs its source analysis. Any open CVE, open source finding or
    incomplete scan stops the release; the SBOM and the text report are uploaded either way.
-4. `publish`: waits in the `npmjs-push` environment for a reviewer. It checks out only the publish script and its
+5. `publish`: waits in the `npmjs-push` environment for a reviewer. It checks out only the publish script and its
    rules, installs nothing, checks each tarball against `SHA256SUMS`, reads names and versions from the tarballs,
    checks them against the tag, and runs `npm publish` per tarball in dependency order. Only this job has
    `id-token: write`. A version already on the registry with the same bytes is skipped, so a run again after a partial
@@ -81,7 +83,9 @@ Set these up in this order, and the first two before the first `v*` tag is pushe
 a job names and that does not exist yet, without any protection; the gate refuses to go on in that case, but only the
 settings themselves make the publish job wait for a reviewer.
 
-- GitHub environment `npmjs-push`: required reviewers, deployment tags limited to `v*`, no branches.
+- GitHub environment `npmjs-push`: required reviewers, deployment tags limited to `v*`, no branches. Name at least two reviewers,
+  turn "Prevent self-review" on and "Allow administrators to bypass configured protection rules" off, so that a second person
+  approves each release. The gate does not check these two.
 - A tag ruleset on `refs/tags/v*` that restricts creation, update and deletion to maintainers.
 - Before the first patch from a release branch: a branch ruleset on `refs/heads/release/*` that restricts creation,
   update, deletion and force pushes to maintainers.

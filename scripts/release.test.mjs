@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join, parse, resolve } from 'node:path';
@@ -232,6 +232,19 @@ describe('the publish gate', processes, () => {
     expect(script).toContain('repos/$REPOSITORY/environments/npmjs-push"');
     expect(script).toContain('repos/$REPOSITORY/environments/npmjs-push/deployment-branch-policies"');
     expect([...workflow.matchAll(/environments\/([\w-]+)/g)].map((match) => match[1])).toEqual(['npmjs-push', 'npmjs-push']);
+  });
+
+  it('publishes the tarballs of the job that runs no install script, once the tested build has the same bytes', () => {
+    const jobs = new Map(workflow.slice(workflow.indexOf('\njobs:\n') + 7).split(/^  (?=[a-z-]+:\n)/m).slice(1).map((job) => [job.slice(0, job.indexOf(':')), job]));
+    expect(jobs.get('pack')).toContain('npm ci --ignore-scripts\n');
+    expect(jobs.get('pack')).not.toMatch(/npm (test|run (?!build))/);
+    expect(jobs.get('verify')).toContain('diff "$RUNNER_TEMP/tested/SHA256SUMS" "$RUNNER_TEMP/release/SHA256SUMS"');
+    for (const job of ['verify', 'publish']) expect(jobs.get(job)).toContain('artifact-ids: ${{ needs.pack.outputs.artifact_id }}');
+    expect(jobs.get('publish')).toContain('needs: [gate, pack, verify, supply-chain]');
+    // Every action is pinned by commit, in all the workflows.
+    for (const file of readdirSync(join(root, '.github', 'workflows'))) {
+      for (const [line] of readFileSync(join(root, '.github', 'workflows', file), 'utf8').matchAll(/uses: .*/g)) expect(line, file).toMatch(/@[0-9a-f]{40} # v/);
+    }
   });
 
   it.skipIf(!hasJq)('passes with the npmjs-push environment reviewed, v* tags only and an active v* tag ruleset', async () => {
