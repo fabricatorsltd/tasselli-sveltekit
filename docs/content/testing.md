@@ -95,6 +95,14 @@ const { send } = fakeSend([
 ]);
 ```
 
+## The context store
+
+`memoryContextStore()` keeps the contexts in memory with the version rules of the real stores, and `records` shows what is
+stored. It takes both settings of `contextStore`, so a test runs on the configuration of production, `'shared'` included. For
+the same reason nothing refuses it in a deployment, where every process or isolate would have records of its own and people
+would be signed out: never import it outside tests. For `vite dev` see
+[choose the store](runtimes.md#a-development-server-without-durable-objects).
+
 ## Product state isolation
 
 `assertSignInIsolation(productContext, { state, firstUserId, secondUserId, view })` throws unless a second person

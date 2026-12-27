@@ -153,7 +153,10 @@ export interface MemoryContextStore extends ContextStore {
   readonly records: ReadonlyMap<string, StoredContext>;
 }
 
-/** An in-memory ContextStore with the same version rules as the real stores. */
+/**
+ * An in-memory ContextStore with the same version rules as the real stores, for tests only: each process or isolate has its
+ * own records. It has no `singleNode`, so the tests of a product with `contextStore: 'shared'` run on it too.
+ */
 export function memoryContextStore(): MemoryContextStore {
   const records = new Map<string, StoredContext>();
   const version = (id: string) => records.get(id)?.version ?? null;
