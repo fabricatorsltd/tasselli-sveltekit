@@ -142,7 +142,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '24'
+          # The same in pack and verify: another release can compress the tarballs differently.
+          node-version: '24.24.0'
           package-manager-cache: false
       - run: npm ci --ignore-scripts
       - run: npm run build
@@ -173,7 +174,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '24'
+          # The same in pack and verify: another release can compress the tarballs differently.
+          node-version: '24.24.0'
           package-manager-cache: false
       - run: npm ci
       - run: npm run build

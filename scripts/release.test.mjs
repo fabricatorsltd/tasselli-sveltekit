@@ -241,6 +241,9 @@ describe('the publish gate', processes, () => {
     expect(jobs.get('verify')).toContain('diff "$RUNNER_TEMP/tested/SHA256SUMS" "$RUNNER_TEMP/release/SHA256SUMS"');
     for (const job of ['verify', 'publish']) expect(jobs.get(job)).toContain('artifact-ids: ${{ needs.pack.outputs.artifact_id }}');
     expect(jobs.get('publish')).toContain('needs: [gate, pack, verify, supply-chain]');
+    const versions = ['pack', 'verify'].map((job) => jobs.get(job).match(/node-version: '(\d+\.\d+\.\d+)'/)?.[1]);
+    expect(versions[0]).toBeTruthy();
+    expect(versions[1]).toBe(versions[0]);
     // Every action is pinned by commit, in all the workflows.
     for (const file of readdirSync(join(root, '.github', 'workflows'))) {
       for (const [line] of readFileSync(join(root, '.github', 'workflows', file), 'utf8').matchAll(/uses: .*/g)) expect(line, file).toMatch(/@[0-9a-f]{40} # v/);

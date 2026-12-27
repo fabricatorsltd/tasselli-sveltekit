@@ -56,7 +56,8 @@ A push of the tag `v<version>`, or a manual run on that tag, starts five jobs:
 2. `pack` (read only): `npm ci --ignore-scripts`, build and the preflight with the tag. No install script of a dependency and no
    test runs here. The tarballs and `SHA256SUMS` are uploaded as the run's artifact, the one that is published.
 3. `verify` (read only): `npm ci`, a build of its own, `test:dist`, unit tests and the preflight again. Its `SHA256SUMS` must be
-   those of `pack`: otherwise the run stops, and the log shows which tarball differs.
+   those of `pack`: otherwise the run stops, and the log shows which tarball differs. Both jobs name one exact version of Node,
+   since another can compress the same files differently: raise the two together.
 4. `supply-chain` (read only): EUProvGuard 1.4.0, pinned by SHA-256, scans the root `package-lock.json` (every
    workspace package and tool) against OSV and EUVD and runs its source analysis. Any open CVE, open source finding or
    incomplete scan stops the release; the SBOM and the text report are uploaded either way.
