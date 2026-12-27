@@ -682,6 +682,24 @@ describe('the session end watch', () => {
     expect([one.view().stage, calls]).toEqual([undefined, ['?renew=false']]);
   });
 
+  it('lets its client read once when another tab tells of another person', async () => {
+    const channel = channels();
+    const { calls, client } = bff();
+    const [one, two] = [tab({ channel }, client as SessionEndClient), tab({ channel })];
+    one.watch.observe(hostState(true));
+    one.watch.start();
+    two.watch.start();
+    await pass(100);
+    session = { id: 's9', userId: grace };
+    calls.length = 0;
+    two.watch.observe(hostState(true));
+    await pass(100);
+    expect([one.view().stage, calls]).toEqual(['otherPerson', ['?renew=false']]);
+    two.watch.observe(hostState(true));
+    await pass(100);
+    expect(calls).toHaveLength(1);
+  });
+
   it('keeps the person of the page when a sign-in is only begun on it, and says when another one signs in', async () => {
     for (const ended of [false, true]) {
       session = { id: 's1', userId: ada };

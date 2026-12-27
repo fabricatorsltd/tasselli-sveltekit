@@ -458,8 +458,11 @@ export function createSessionEndWatch(client: SessionEndClient | undefined, opti
     // The person of the page is back. The client writes again only after a read of its own, and the notice stays until then.
     if (client && over === 'otherPerson' && session && session.userId === owner) return void check('back');
     if (heard.answered) answeredAt = Math.max(answeredAt, heard.wall);
+    const before = over;
     take({ session, server: heard.server, wall: heard.wall, mono: performance.now() - Math.max(0, Date.now() - heard.wall), age: heard.age, binding: heard.binding }, 'read');
     evaluate();
+    // The client learns of another person only from a read of its own: with it the screens over it empty at once.
+    if (client && before !== 'otherPerson' && over === 'otherPerson') void check('back');
   }
 
   function fromPage(next: Seen | undefined, from: 'page' | 'read' = 'page', kept = false) {

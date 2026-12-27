@@ -795,7 +795,7 @@ describe('the inbox of one person', () => {
     const client = createClient({
       fetch: async (input, init) => {
         const path = String(input);
-        if (path === '/api/state') return json(state());
+        if (path.startsWith('/api/state')) return json(state());
         if (init?.method === 'POST') {
           person = path === '/api/logout' ? null : nextPerson;
           return json({ state: state() });
@@ -854,6 +854,53 @@ describe('the inbox of one person', () => {
     await settle();
     expect(titles(feed)).toEqual(['Notice 9']);
     stop();
+  });
+
+  it('empties at once when a read that does not renew the session finds another person, and reads for them once', async () => {
+    const { client, become, switches, answer } = bff({ [firstPerson]: first([entry(3), entry(2)]), [nextPerson]: first([entry(9)]) });
+    await client.state();
+    const feed = createNotificationFeed(client, { page: fakePage() });
+    const stop = feed.start();
+    feed.showList();
+    await settle();
+    expect(titles(feed)).toEqual(['Notice 3', 'Notice 2']);
+    let emptied = 0;
+    feed.subscribe((state) => (emptied += Number(!state.listed && !state.loading)));
+    emptied = 0;
+    become(nextPerson);
+    switches.held = true;
+    await client.state({ renew: false });
+    expect(feed.current()).toMatchObject({ items: [], unread: 0, counted: false });
+    answer();
+    await settle();
+    expect(titles(feed)).toEqual(['Notice 9']);
+    // The same person again, by any read, is no news.
+    await client.state({ renew: false });
+    await client.state();
+    await settle();
+    expect([titles(feed), emptied]).toEqual([['Notice 9'], 1]);
+    // The person of the page is back: what the other one had is gone as well.
+    become(firstPerson);
+    await client.state({ renew: false });
+    expect(titles(feed)).toEqual([]);
+    await settle();
+    expect(titles(feed)).toEqual(['Notice 3', 'Notice 2']);
+    stop();
+  });
+
+  it('empties when the other person signed out again', async () => {
+    const { client, become } = bff({ [firstPerson]: first([entry(3)]), [nextPerson]: first([entry(9)]) });
+    await client.state();
+    const feed = createNotificationFeed(client, { page: fakePage() });
+    feed.showList();
+    await settle();
+    become(nextPerson);
+    await client.state({ renew: false });
+    await settle();
+    expect(titles(feed)).toEqual(['Notice 9']);
+    become(null);
+    await client.state();
+    expect(titles(feed)).toEqual([]);
   });
 
   it('catches up with a change of person it had nobody watching for', async () => {

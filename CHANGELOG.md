@@ -268,6 +268,8 @@ code.
 - `ConfirmDialog` takes `item`, the id of what the action is about: a step-up under way when it changes runs nothing and the dialog
   asks again. A dialog that left the page runs nothing more either. See [ConfirmDialog](docs/content/ui.md#confirmdialog).
 - `WorkflowActions` takes `item`, the id of the entity: after a step-up the move is sent only for the same entity in the same state.
+- The notification feed empties as soon as `SessionEndNotice`, or any read with `renew: false`, finds another person signed in. It was at the
+  next read of the feed. Update the presentation package with it.
 
 ### @tasselli/sveltekit-seo
 

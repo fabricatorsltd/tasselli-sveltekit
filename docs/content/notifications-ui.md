@@ -42,7 +42,8 @@ feed per page and hand it to the components:
 ```
 
 Give the feed and the ceremony components one client, as above. The feed then empties the inbox as soon as that client
-sees that the person signed out or changed. A feed also empties when a read or a mark answers 401, and keeps what it
+sees that the person signed out or changed, also when a read of [`SessionEndNotice`](ui.md#sessionendnotice) finds another
+person, who signed in in another tab. A feed also empties when a read or a mark answers 401, and keeps what it
 holds on any other failure. A sign-out the client does not see (another tab, a session that expired, a product that
 signs out with its own call) is known only at the next read: in such a product create the feed and the bell inside
 `{#key userId}`.

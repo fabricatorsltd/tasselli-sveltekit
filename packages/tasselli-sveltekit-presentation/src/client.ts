@@ -562,6 +562,8 @@ export function createClient(options: ClientOptions = {}): Client {
   // For the Kit's screens that keep one person's data (the notification feed): told when the person is another one or
   // nobody, the first state seen included when nobody is signed in in it. Not part of the client's public surface.
   let changes = 0;
+  // Whom those screens heard of last: also a person found by a read with `renew: false`, which `core.seen` leaves out.
+  let told: string | null | undefined;
   const watchers = new Set<(signedIn: boolean) => void>();
   // The last state that says who is signed in, with both clocks at its arrival, for the notice of the session's end.
   // `loaded`: it came with the page, so it is older than that; `page`: the answer of an operation; `state`: an ordinary
@@ -587,7 +589,10 @@ export function createClient(options: ClientOptions = {}): Client {
     const before = core;
     core = nextPagePerson(core, event);
     const who = whoIn(value);
-    if (core === before || who === undefined || who !== core.seen) return;
+    if (core === before || who === undefined || (who !== core.seen && who !== core.other)) return;
+    // The screens empty before anything else of the page hears of it.
+    tellPerson(who);
+    if (who !== core.seen) return;
     last = { value, wall: Date.now(), mono: performance.now(), from, person: core.page ?? null, blocked: core.other !== undefined };
     for (const listener of [...stateWatchers]) {
       try {
@@ -596,7 +601,13 @@ export function createClient(options: ClientOptions = {}): Client {
         // As below: a screen never fails the call that read the state.
       }
     }
-    if (who === before.seen || (who !== null && before.seen === undefined)) return;
+  }
+
+  function tellPerson(who: string | null) {
+    const first = told === undefined;
+    if (who === told) return;
+    told = who;
+    if (first && who !== null) return;
     changes += 1;
     for (const listener of [...watchers]) {
       try {
