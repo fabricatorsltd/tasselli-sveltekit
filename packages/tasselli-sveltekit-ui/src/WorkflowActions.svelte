@@ -1,8 +1,8 @@
 <script lang="ts">
   import './theme.css';
-  import { tick } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { runAction } from './confirm.js';
-  import { getUiContext } from './context.js';
+  import { getUiContext, type StepUpHandler } from './context.js';
   import type { WorkflowActionsProps } from './props.js';
   import { readWorkflowView, type WorkflowTransitionView, type WorkflowView } from './workflows.js';
   import Button from './Button.svelte';
@@ -11,7 +11,7 @@
   // The state of one entity and the transitions this person may make, from the view that a route of the product answers.
   // The server decides every move again, so a button here is an offer: one whose conditions are not met stays in the page
   // with the reason, and a move that fails because somebody else moved first reads the view again and says so.
-  let { view = $bindable(), onMove, onReload, disabled = false, label, class: className }: WorkflowActionsProps = $props();
+  let { view = $bindable(), onMove, onReload, item, disabled = false, label, class: className }: WorkflowActionsProps = $props();
 
   const ui = getUiContext();
   const id = $props.id();
@@ -25,6 +25,8 @@
     failure?: unknown;
     /** The view on the page is not the one of the entity any more, and it could not be read again. */
     stale?: 'moved' | 'refused' | undefined;
+    /** The person verified their identity for a move of what was here before: it was not made. */
+    changed?: boolean;
   }
   let note = $state.raw<Note>();
   let work = $state.raw<{ on: unknown; key?: string }>();
@@ -32,6 +34,8 @@
   const working = $derived(work?.on === view ? work : undefined);
   let place = $state<HTMLElement>();
   let root = $state<HTMLElement>();
+  let gone = false;
+  onMount(() => () => void (gone = true));
   // After a move that could not be read again the buttons are those of the state before.
   const locked = $derived(disabled || working !== undefined || said?.stale === 'moved');
 
@@ -62,10 +66,29 @@
     if (locked || !transition.allowed) return;
     const before = view;
     const from = shown.state;
+    const about = item;
     const mine = { on: before, key: transition.key };
     work = mine;
     note = undefined;
-    const outcome = await runAction(() => onMove(transition, from), { stepUp: ui.stepUp });
+    // `onMove` reads the page when it runs, so after a step-up it runs again only for the entity the person pressed the button
+    // of, in the state they saw.
+    let changed = false;
+    const handler = ui.stepUp;
+    const again: StepUpHandler | undefined =
+      handler &&
+      (async (request) => {
+        const verified = await handler(request);
+        if (verified !== true) return verified;
+        changed = gone || item !== about || (view !== before && (about === undefined || shown.state.key !== from.key));
+        return !changed;
+      });
+    const outcome = await runAction(() => onMove(transition, from), { stepUp: again });
+    if (gone) return;
+    if (changed) {
+      if (!working || work === mine) note = { on: view, changed: true };
+      if (work === mine) work = undefined;
+      return;
+    }
     if (view === before) {
       if (outcome.status === 'done') await moved(before, transition.to.label, outcome.value);
       else await refused(before, outcome.error);
@@ -129,6 +152,7 @@
 
   // Said once the view was read again, so the words fit what is on the page.
   const failureText = $derived.by(() => {
+    if (said?.changed) return ui.t('kit.confirm.action_notice_changed');
     const failure = said?.failure;
     if (failure === undefined) return '';
     if (movedFirst.has(codeOf(failure)) && ui.known(failure) === undefined) return said?.stale ? ui.t('kit.workflows.error_changed') : ui.t('kit.workflows.moved_first', { name: shown.state.label });

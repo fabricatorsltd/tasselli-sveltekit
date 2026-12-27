@@ -61,6 +61,12 @@ export interface ConfirmDialogBase {
   stepUp?: StepUpHandler;
   /** Replaces `isStepUpRequired`: which failures are step-up refusals. */
   isStepUp?: (error: unknown) => boolean;
+  /**
+   * What the action is about, as an id of the product: the item, with its revision when it has one. It is not shown. Give it
+   * when `title` and `description` do not name the item: a step-up under way when it changes runs nothing, and the dialog
+   * asks again.
+   */
+  item?: string | number;
   /** Called with the action's result once it succeeded, from the dialog or after a skip. */
   onDone?: (value: unknown) => void;
   /** Called with a failure that is not a step-up refusal. Without it the dialog opens and shows the message. */

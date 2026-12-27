@@ -296,6 +296,7 @@ Wraps the trigger and the action it confirms. A plain press opens a dialog with 
 | `isStepUp` | `isStepUpRequired` | Which failures are step-up refusals. |
 | `confirmable` | `false` | Tasselli 0.34 action confirmation: opening the dialog runs `action` and shows the host's challenge; see [Confirm through the host](#confirm-through-the-host). |
 | `resume`, `resumeKey` | none | With `confirmable`: the BFF operation that sends the held write again (`<operation>/resume`), and what tells the dialogs of one operation on a page apart (a row id). |
+| `item` | none | What the action is about, as an id of yours (with the revision, when there is one). It is not shown: a step-up under way when it changes runs nothing, and the dialog asks again. |
 | `verify` | `/action-confirmations/verify` | With `confirmable`: the BFF operation that verifies a challenge. |
 | `client` | the provider's | With `confirmable`: the BFF client that reads the capability, verifies and resumes, as the ceremony components take it. With no client at all the dialog shows a failure, calls `onError` with a `TypeError` and runs nothing, as `StepUpDialog` does: it does not fall back to the classic flow, which would hide that the host's challenge is never used. |
 | `onDone(value)`, `onError(error)` | none | `onError` takes a failure that is not a step-up refusal; without it the dialog shows the message. |
@@ -311,9 +312,10 @@ double click, so a double click on the trigger never confirms. The error line is
 description, so the message of a failed skip is read when the dialog opens.
 
 `action` reads the page when it runs. In a list, give each row its own dialog with a keyed `{#each}`, so a dialog never
-moves to another row. When `title`, `description`, `typed.phrase` or `resumeKey` change while the person verifies their
-identity, the action does not run: the dialog says that it changed (`kit.confirm.action_notice_changed`), empties the
-typed phrase and waits for a new Confirm. A dialog closed during the verification runs nothing.
+moves to another row. When `title`, `description`, `typed.phrase`, `resumeKey` or `item` change while the person verifies
+their identity, the action does not run: the dialog says that it changed (`kit.confirm.action_notice_changed`), empties the
+typed phrase and waits for a new Confirm. A question that does not name the item, such as "Delete?", needs `item` for this:
+`item={invoice.id}`. A dialog closed during the verification, or that left the page with a navigation, runs nothing.
 
 A name inside `title`, `description` or `typed` may be written by someone else. The dialog removes the bidirectional
 embeddings and overrides (U+202A to U+202E) from the title, the description and the label, and shows a phrase that is

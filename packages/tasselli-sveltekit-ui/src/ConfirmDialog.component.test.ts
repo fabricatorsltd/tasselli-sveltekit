@@ -535,6 +535,56 @@ describe('ConfirmDialog: what was confirmed', () => {
     await waitFor(() => expect(view.sent).toEqual(['A']));
     await waitFor(() => expect(dialogOf()).toBeNull());
   });
+
+  it('runs nothing when the item changed under a question that does not name it, and asks again', async () => {
+    let answer!: (verified: boolean) => void;
+    const stepUp = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    const action = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValue('done');
+    const confirm = { title: 'Delete?', label: 'Delete', item: 'A', action } as ConfirmDialogProps;
+    const view = render(Host, { props: { confirm, config: { stepUp } } });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(stepUp).toHaveBeenCalled());
+    await view.rerender({ confirm: { ...confirm, item: 'B' }, config: { stepUp } });
+    answer(true);
+    await waitFor(() => expect(within(screen.getByRole('alertdialog')).getByRole('alert').textContent).toBe('This changed while you were confirming. Check it and confirm again.'));
+    expect(action).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+  });
+
+  it.each(['from the dialog', 'after a skip'])('runs nothing once the dialog left the page during the step-up, %s', async (how) => {
+    let answer!: (verified: boolean) => void;
+    const stepUp = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    const action = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValue('done');
+    const onDone = vi.fn();
+    const view = render(Host, { props: { confirm: { title: 'Delete?', label: 'Delete', shiftSkip: true, action, onDone } as ConfirmDialogProps, config: { stepUp } } });
+    const user = userEvent.setup();
+    const trigger = screen.getByRole('button', { name: 'Delete' });
+    if (how === 'after a skip') await skip(user, trigger);
+    else {
+      await user.click(trigger);
+      await user.click(screen.getByRole('button', { name: 'Confirm' }));
+    }
+    await waitFor(() => expect(stepUp).toHaveBeenCalled());
+    view.unmount();
+    answer(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it('reports an action that took its own dialog off the page', async () => {
+    let settle!: (value: string) => void;
+    const onDone = vi.fn();
+    const confirm = { title: 'Delete?', label: 'Delete', open: true, action: () => new Promise<string>((resolve) => (settle = resolve)), onDone } as ConfirmDialogProps;
+    const view = render(Host, { props: { confirm } });
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Confirm' }));
+    view.unmount();
+    settle('done');
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith('done'));
+  });
 });
 
 describe('ConfirmDialog: one opening', () => {

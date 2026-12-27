@@ -663,6 +663,9 @@
 
   const removesWorkflow = $derived(hasDraft && detail?.workflow.version === null);
 
+  // What a confirmation is about: this revision of this workflow in this scope.
+  const confirmed = $derived(JSON.stringify([scope, detail?.workflow.id, detail?.workflow.revision]));
+
   async function discard(): Promise<void> {
     if (!api || !detail || !hasDraft) return;
     await here(api.discardDraft(detail.workflow.id, detail.workflow.revision));
@@ -1062,6 +1065,7 @@
             description={ui.t(removesWorkflow ? 'kit.workflows.discard_text_workflow' : hasDraft ? 'kit.workflows.discard_text' : 'kit.workflows.discard_text_changes')}
             confirmLabel={ui.t('kit.workflows.discard')}
             tone="danger"
+            item={confirmed}
             action={discard}
             onDone={() => void discarded()}
             onError={(error) => (isConflict(error) || isGone(error)) && void refused(error)}
@@ -1083,7 +1087,7 @@
   {#if confirm}
     <ConfirmDialog bind:open={publishOpen} title={ui.t('kit.workflows.publish_title')} confirmLabel={ui.t('kit.workflows.publish')} confirmable client={own as unknown as CeremonyClient | undefined} action={sendPublication} onDone={(value) => void publicationDone(value)} onError={publicationRefused} returnFocus={() => heading} />
   {:else}
-    <ConfirmDialog bind:open={publishOpen} title={ui.t('kit.workflows.publish_title')} description={ui.t('kit.workflows.publish_text')} confirmLabel={ui.t('kit.workflows.publish')} action={() => sendPublication()} onDone={(value) => void publicationDone(value)} onError={publicationRefused} returnFocus={() => heading} />
+    <ConfirmDialog bind:open={publishOpen} title={ui.t('kit.workflows.publish_title')} description={ui.t('kit.workflows.publish_text')} confirmLabel={ui.t('kit.workflows.publish')} item={confirmed} action={() => sendPublication()} onDone={(value) => void publicationDone(value)} onError={publicationRefused} returnFocus={() => heading} />
   {/if}
   <Dialog bind:open={historyOpen} title={ui.t('kit.workflows.versions')} description={ui.t('kit.workflows.versions_text')} returnFocus={() => heading}>
     <div class="kit-flow__history">

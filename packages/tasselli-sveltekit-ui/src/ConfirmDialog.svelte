@@ -45,6 +45,7 @@
     confirmable = false,
     resume,
     resumeKey,
+    item,
     verify = actionConfirmationVerifyPath,
     client,
   }: ConfirmDialogProps = $props();
@@ -85,7 +86,7 @@
   const typedOk = $derived(mode === 'challenge' ? !challenge?.phrase || phraseMatches({ phrase: challenge.phrase.text, caseSensitive: challenge.phrase.caseSensitive }, phrase) : !typed || phraseMatches(typed, phrase));
   const errorText = $derived(moved ? ui.t('kit.confirm.action_notice_changed') : failure ? ceremonyErrorMessage(ui, failure.error) : '');
   // What the person was asked. The action reads the page when it runs, so after a wait it runs only for the same question.
-  const question = () => JSON.stringify([title, description, typed?.phrase, resumeKey]);
+  const question = () => JSON.stringify([title, description, typed?.phrase, resumeKey, item]);
   // The resource's name comes from the host and may carry bidi controls: it is isolated, and a blank one is left out.
   const targetText = $derived.by(() => {
     if (!challenge) return '';
@@ -129,13 +130,14 @@
     let changed = false;
     let closed = false;
     const handler: StepUpHandler | undefined = stepUp ?? ui.stepUp;
-    // The action runs again after a step-up only for what the person confirmed, in the dialog they confirmed it in.
+    // The action runs again after a step-up only for what the person confirmed, in the dialog they confirmed it in: one that
+    // left the page meanwhile, with its row or with a navigation, asks for nothing any more.
     const again: StepUpHandler | undefined =
       handler &&
       (async (request) => {
         const verified = await handler(request);
         if (verified !== true) return verified;
-        closed = fromDialog && closings !== opening;
+        closed = destroyed || (fromDialog && closings !== opening);
         changed = !closed && question() !== asked;
         return !closed && !changed;
       });

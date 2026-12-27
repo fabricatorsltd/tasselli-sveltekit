@@ -420,6 +420,22 @@ describe('WorkflowEditor: what the person is told and asked', () => {
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]!.body.definition.transitions[0].when.all[0].value).toBe('PT245H');
   });
+
+  it('discards nothing after the step-up once another scope is on the page', async () => {
+    let answer!: (verified: boolean) => void;
+    const config = { stepUp: vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve))) };
+    const { user, sent, client, onChange, rerender } = mount(() => refused('Bff.StepUpRequired'), { scope: 'one' }, config);
+    await press(user, 'Discard');
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(config.stepUp).toHaveBeenCalled());
+    client.get.mockClear();
+    await rerender({ config, editor: { client: client as unknown as WorkflowClient, onChange, scope: 'two' } });
+    await waitFor(() => expect(client.get).toHaveBeenCalledTimes(3));
+    await screen.findByRole('button', { name: 'Discard' });
+    answer(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sent).toHaveLength(1);
+  });
 });
 
 describe('WorkflowActions', () => {
@@ -505,6 +521,41 @@ describe('WorkflowActions', () => {
     expect(screen.getByText('Waiting')).toBeTruthy();
     expect(screen.queryByText(/Moved to|moved this first/)).toBeNull();
     expect(onReload).not.toHaveBeenCalled();
+  });
+
+  // A step-up that waits until the test answers, while the page gets other props.
+  async function whileVerifying(first: object, next: object | undefined) {
+    let answer!: (verified: boolean) => void;
+    const stepUp = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    const onMove = vi.fn().mockRejectedValueOnce(refused('Bff.StepUpRequired')).mockResolvedValue(after);
+    const shown = render(WorkflowHost, { props: { config: { stepUp }, actions: { view, onMove, ...first } } });
+    await press(userEvent.setup(), 'Close');
+    await waitFor(() => expect(stepUp).toHaveBeenCalled());
+    if (next) await shown.rerender({ config: { stepUp }, actions: { view, onMove, ...first, ...next } });
+    else shown.unmount();
+    answer(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return onMove.mock.calls.length;
+  }
+  const askAgain = 'This changed while you were confirming. Check it and confirm again.';
+
+  it.each([
+    ['another view came', {}, { view: structuredClone(view) }],
+    ['another entity came with the same view', { item: 'A' }, { item: 'B' }],
+    ['the same entity is in another state', { item: 'A' }, { view: { ...view, state: state('waiting', 'Waiting') } }],
+  ])('does not send a move after the step-up when %s, and says so', async (_, first, next) => {
+    expect(await whileVerifying(first, next)).toBe(1);
+    expect(screen.getByRole('alert').textContent).toBe(askAgain);
+    expect(screen.getByRole('button', { name: 'Close' }).getAttribute('aria-disabled')).toBeNull();
+  });
+
+  it('does not send a move after the step-up when its buttons left the page', async () => {
+    expect(await whileVerifying({ item: 'A' }, undefined)).toBe(1);
+  });
+
+  it('sends the move after the step-up when the page only read the same entity again', async () => {
+    expect(await whileVerifying({ item: 'A' }, { view: structuredClone(view) })).toBe(2);
+    expect(screen.queryByText(askAgain)).toBeNull();
   });
 
   it('sends one move for two presses', async () => {

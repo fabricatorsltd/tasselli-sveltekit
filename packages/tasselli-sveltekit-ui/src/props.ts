@@ -754,6 +754,11 @@ export interface WorkflowActionsProps {
   onMove: (transition: WorkflowTransitionView, from: WorkflowState) => unknown | Promise<unknown>;
   /** Reads the view again and answers it. Called after a move that answered nothing, and after one that another person's move refused. */
   onReload?: () => unknown | Promise<unknown>;
+  /**
+   * The id of the entity. A move that waits for a step-up is sent afterwards only when the page still shows the same entity in
+   * the same state. Without it any other `view` counts as another entity, also a newer one of the same.
+   */
+  item?: string | number;
   /** Locks the buttons, for example while a form of the page is being saved. */
   disabled?: boolean;
   /** Names the group for assistive technology, for example with the entity. Default: the catalog message `kit.workflows.actions_label`. */

@@ -265,6 +265,9 @@ code.
 - `AuthFlow` takes `loginIdentifier="email"` for a host that finds an account by its address only: the field is labelled
   "Email" on the sign-in, email link and password reset screens, and a value without `@` is marked instead of sent. Without
   it nothing changes. New messages `kit.auth.login_email` and `kit.auth.login_not_email`, in English and Italian.
+- `ConfirmDialog` takes `item`, the id of what the action is about: a step-up under way when it changes runs nothing and the dialog
+  asks again. A dialog that left the page runs nothing more either. See [ConfirmDialog](docs/content/ui.md#confirmdialog).
+- `WorkflowActions` takes `item`, the id of the entity: after a step-up the move is sent only for the same entity in the same state.
 
 ### @tasselli/sveltekit-seo
 

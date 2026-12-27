@@ -144,6 +144,7 @@ the transitions, and the message of a refused one, come in that language and the
      and the addresses are built when they are used. -->
 {#key data.ticket.id}
   <WorkflowActions
+    item={data.ticket.id}
     view={data.workflow}
     onMove={(transition, from) =>
       client.operation(`/tickets/${data.ticket.id}/moves`, { transition: transition.key, from: from.key }, { method: 'POST' })}
@@ -157,6 +158,7 @@ the transitions, and the message of a refused one, come in that language and the
 | `view` | required | The `WorkflowView` as the route answered it. Bindable. With another `view` in its place, whatever a move or a reading for the one before still answers is dropped, a failure included. |
 | `onMove` | required | Makes the move, called with the transition and the state on the page. Answer the new view, or nothing with an `onReload`. |
 | `onReload` | none | Reads the view again and answers it. |
+| `item` | none | The id of the entity, which the view does not carry: see the step-up below. |
 | `disabled` | `false` | Locks the buttons. |
 | `label` | `kit.workflows.actions_label` | Names the group for assistive technology. |
 
@@ -170,7 +172,9 @@ the transitions, and the message of a refused one, come in that language and the
 - `MoveAsync` checks the transition against the state the entity has now, not against the one the person saw. A transition
   from any state, or from several, can still be allowed after somebody else moved the entity. Send `from`, and answer 409
   `Workflows.OtherState` in the route when it is not the state of the entity.
-- A move that needs a step-up goes to the provider's handler and is sent once more.
+- A move that needs a step-up goes to the provider's handler and is sent once more, if the page still shows the same `item` in
+  the same state. Otherwise the page says that it changed, and the person presses again. Without `item` any other `view` stops
+  the move, so give it when the page reads its data again by itself or after a step-up.
 - The buttons are an offer. The host decides every move again.
 
 `readWorkflowView(value)` from `/workflows` reads the view: the category as the number or the name of the .NET enum, or as
