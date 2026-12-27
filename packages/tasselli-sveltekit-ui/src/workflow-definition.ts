@@ -70,7 +70,22 @@ export function parsePath(text: string): Path {
   return path;
 }
 
-export const placed = (problems: readonly WorkflowProblem[]): PlacedProblem[] => problems.map(({ code, max, path }) => ({ code, max, path: parsePath(path) }));
+/**
+ * The problems at their paths. The host calls an effect without its choice an invalid entry, and an empty value an invalid
+ * one: for the person drawing, both are a control still to fill in.
+ */
+export function placed(problems: readonly WorkflowProblem[], definition: WorkflowDefinition): PlacedProblem[] {
+  return problems.map(({ code, max, path: text }) => {
+    const path = parsePath(text);
+    const value = valueAt(definition, path);
+    if (code === 'Workflows.Problem.InvalidEntry' && path.at(-2) === 'then') {
+      const [member, ...others] = Object.entries(objectOf(value)).filter(([name]) => name !== 'parameters');
+      if (member && others.length === 0 && (member[0] === 'action' || member[0] === 'webhook') && member[1] === '') return { code: 'Workflows.Problem.Missing', max, path: [...path, member[0]] };
+    }
+    const empty = value === '' || (Array.isArray(value) && value.length === 0);
+    return { code: code === 'Workflows.Problem.InvalidValue' && empty ? 'Workflows.Problem.Missing' : code, max, path };
+  });
+}
 
 const starts = (path: Path, start: Path) => start.length <= path.length && start.every((item, index) => item === path[index]);
 export const samePath = (one: Path, other: Path) => one.length === other.length && starts(one, other);

@@ -62,7 +62,7 @@ const definition = () => ({
   ],
   later: 'kept',
 });
-const drawing = (...paths: string[]): Drawing => ({ definition: definition(), problems: placed(paths.map((path) => ({ code: 'Workflows.Problem.UnknownRole', path, max: null }))) });
+const drawing = (...paths: string[]): Drawing => ({ definition: definition(), problems: placed(paths.map((path) => ({ code: 'Workflows.Problem.UnknownRole', path, max: null })), definition()) });
 const paths = (value: Drawing) => value.problems.map((problem) => problem.path.join('/'));
 
 const field = (key: string, type: WorkflowField['type'], operators: string[], texts = true): WorkflowField => ({ key, label: { und: key }, type, options: [], operators: ['empty', 'not-empty', ...operators], texts });
@@ -234,6 +234,20 @@ describe('problems', () => {
     expect(placeOf(parsePath(path), definition()).join('/')).toBe(place);
   });
 
+  it('of a choice not made yet are at its control, as something to fill in', () => {
+    const read = (code: string, path: string, item: Record<string, unknown>) =>
+      placed([{ code: `Workflows.Problem.${code}`, path, max: null }], { transitions: [{ then: [item], when: { all: [item] } }] }).map((problem) => `${problem.code.slice(18)} ${problem.path.slice(2).join('/')}`)[0];
+    const effect = '$.transitions[0].then[0]';
+    expect(read('InvalidEntry', effect, { action: '' })).toBe('Missing then/0/action');
+    expect(read('InvalidEntry', effect, { action: '', parameters: {} })).toBe('Missing then/0/action');
+    expect(read('InvalidEntry', effect, { webhook: '' })).toBe('Missing then/0/webhook');
+    for (const other of [{}, { action: '', webhook: '' }, { action: '', later: 1 }, { action: 'close' }, { later: '' }]) expect(read('InvalidEntry', effect, other)).toBe('InvalidEntry then/0');
+    const value = '$.transitions[0].when.all[0].value';
+    expect(read('InvalidValue', value, { field: 'due', is: 'on', value: '' })).toBe('Missing when/all/0/value');
+    expect(read('InvalidValue', value, { field: 'priority', is: 'one-of', value: [] })).toBe('Missing when/all/0/value');
+    expect(read('InvalidValue', value, { field: 'open-tasks', is: 'less', value: 'a' })).toBe('InvalidValue when/all/0/value');
+  });
+
   it('follow their entry when it moves, and go with it when it goes', () => {
     const start = drawing('$.states[0].key', '$.states[1].key', '$.states[2].key', '$.states', '$.transitions[0].to');
     expect(paths(moveItem(start, ['states'], 0, 2))).toEqual(['states/2/key', 'states/0/key', 'states/1/key', 'states', 'transitions/0/to']);
@@ -250,7 +264,7 @@ describe('problems', () => {
         { code: 'Workflows.Problem.RemovedState', path: '$.states', max: null },
         { code: 'Workflows.Problem.TooLong', path: '$.states[0].label.en', max: 160 },
         { code: 'Workflows.Problem.TooLong', path: '$.states[0].label.it', max: 160 },
-      ]),
+      ], definition()),
     };
     expect(paths(addItem(start, ['transitions', 1, 'who'], { everyone: true }))).toEqual(['states', 'states/0/label/en', 'states/0/label/it']);
     expect(paths(editText(start, ['states', 0, 'label'], 'en', 'New'))).toEqual(['transitions/1', 'states', 'states/0/label/it']);

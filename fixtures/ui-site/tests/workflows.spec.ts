@@ -111,6 +111,18 @@ test('each problem is shown where it is, and leads there', async ({ page }) => {
   expect(at.sent.some((item) => item.path.endsWith('/publish'))).toBe(false);
 });
 
+test('an effect whose action is not chosen yet leads to the list of actions', async ({ page }) => {
+  const at = await host(page);
+  at.elsewhere((next) => (next.transitions[1].then = [{ action: '' }]));
+  // As the host answers it: the whole effect, not its action.
+  at.check = () => [{ code: 'Workflows.Problem.InvalidEntry', path: '$.transitions[1].then[0]', max: null }];
+  await page.goto(url);
+  await button(page, /^Transition .*Ask the customer/).click();
+  const action = page.getByRole('combobox', { name: 'Action', exact: true });
+  await expect(action).toBeFocused();
+  await expect(action).toHaveAccessibleDescription('Fill this in.');
+});
+
 test('a draft somebody else saved is never overwritten, and neither drawing is lost', async ({ page }) => {
   const at = await host(page);
   await page.goto(url);

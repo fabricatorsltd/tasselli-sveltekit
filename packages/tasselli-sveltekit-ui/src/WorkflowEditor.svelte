@@ -450,7 +450,7 @@
     const content = found.draft ?? found.current;
     saved = content?.definition ?? {};
     source = 'latest';
-    drawing = { definition: saved, problems: placed(content?.problems ?? []) };
+    drawing = { definition: saved, problems: placed(content?.problems ?? [], saved) };
     // The entry that was open may be another one now.
     open = undefined;
   }
@@ -526,7 +526,7 @@
       saved = sent.definition;
       conflict = false;
       aside = [];
-      const found = placed(answer.draft?.problems ?? []);
+      const found = placed(answer.draft?.problems ?? [], sent.definition);
       // What was typed while it was on its way stays, unsaved, and its problems are those of the next save.
       if (drawing === sent) {
         drawing = { definition: sent.definition, problems: found };
@@ -672,7 +672,7 @@
     failure = undefined;
     if (!hasDraft && drawing && saved) {
       const content = detail?.current;
-      drawing = { definition: saved, problems: placed(content?.problems ?? []) };
+      drawing = { definition: saved, problems: placed(content?.problems ?? [], saved) };
       aside = [];
       source = 'latest';
       open = undefined;
