@@ -816,6 +816,29 @@ describe('WorkflowActions', () => {
     expect([box().value, onMove.mock.calls.length]).toEqual(['', 0]);
   });
 
+  it('closes the dialog when the page changed the view in place to another state', async () => {
+    const onMove = vi.fn(async () => after);
+    const { component } = render(WorkflowHost, { props: { live: structuredClone(waiting), actions: { view: undefined, onMove } } });
+    const user = userEvent.setup();
+    await ask(user, 'Why');
+    (component as unknown as { change(next: object): void }).change({ state: state('waiting', 'Waiting') });
+    await waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+    expect([screen.getByRole('alert').textContent, onMove.mock.calls.length]).toEqual([askAgain, 0]);
+  });
+
+  it('does not send a move after the step-up when the page changed the view in place to another state', async () => {
+    let answer!: (verified: boolean) => void;
+    const stepUp = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    const onMove = vi.fn().mockRejectedValueOnce(refused('Bff.StepUpRequired')).mockResolvedValue(after);
+    const { component } = render(WorkflowHost, { props: { config: { stepUp }, live: structuredClone(view), actions: { view: undefined, onMove } } });
+    await press(userEvent.setup(), 'Close');
+    await waitFor(() => expect(stepUp).toHaveBeenCalled());
+    (component as unknown as { change(next: object): void }).change({ state: state('waiting', 'Waiting') });
+    answer(true);
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(askAgain));
+    expect(onMove).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the dialog when the page only read the same entity again', async () => {
     const onMove = vi.fn(async (..._: unknown[]) => after);
     const { rerender } = render(WorkflowHost, { props: { actions: { view: waiting, onMove, item: 'A' } } });

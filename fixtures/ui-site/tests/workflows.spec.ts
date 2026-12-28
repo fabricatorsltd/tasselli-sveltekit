@@ -460,6 +460,29 @@ test('the buttons of an entity: a refused reason closes the dialog, with focus b
   expect(reads).toBe(2);
 });
 
+test('the buttons of an entity: a state that changes under the step-up drops the reason, with focus on the new state', async ({ page }) => {
+  let reads = 0;
+  const sent = await bff(page, {
+    'GET /state': { body: authenticated() },
+    'GET /tickets/7/workflow': () => ({ body: (reads += 1) === 1 ? passable : { state: { ...working, key: 'waiting', label: 'Waiting' }, transitions: [] } }),
+    'POST /tickets/7/moves': refusal('Bff.StepUpRequired'),
+    'POST /reauthentication/password': { body: { state: null } },
+  });
+  await page.goto(`${url}?ticket`);
+  await button(page, 'Close').click();
+  await reasonDialog(page).getByRole('textbox', { name: /^Reason/ }).fill('Why');
+  await reasonDialog(page).getByRole('button', { name: 'Confirm' }).click();
+  const password = page.getByRole('dialog', { name: 'Verify your identity' }).getByLabel('Password');
+  await expect(password).toBeFocused();
+  await page.evaluate(() => void (location.hash = 'again'));
+  await expect(reasonDialog(page)).toHaveCount(0);
+  await password.fill('right');
+  await password.press('Enter');
+  await expect(page.getByText('This changed while you were confirming. Check it and confirm again.')).toBeVisible();
+  await expect(page.getByText('State Waiting')).toBeFocused();
+  expect(sent.filter((item) => item.path === '/tickets/7/moves')).toHaveLength(1);
+});
+
 test('who may pass the conditions is chosen under them, and goes away with the last one', async ({ page }) => {
   const at = await host(page);
   await page.goto(url);

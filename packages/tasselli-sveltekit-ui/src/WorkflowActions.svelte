@@ -46,8 +46,9 @@
   let reason = $state('');
   let reasonError = $state<string>();
   const reasonLength = 1000;
-  // The same transition in the view on the page, while that is still of the same entity in the same state.
-  const asked = $derived(asking && item === asking.item && isSame(asking.on, asking.item, asking.state) ? shown.transitions.find((transition) => transition.key === asking!.transition.key && (transition.allowed || transition.canOverride)) : undefined);
+  // The same transition in the view on the page, while that is still of the same entity in the same state. A view that was
+  // changed in place is the same object in another state.
+  const asked = $derived(asking && item === asking.item && shown.state.key === asking.state && isSame(asking.on, asking.item, asking.state) ? shown.transitions.find((transition) => transition.key === asking!.transition.key && (transition.allowed || transition.canOverride)) : undefined);
   let field = $state<HTMLElement>();
   let place = $state<HTMLElement>();
   let root = $state<HTMLElement>();
@@ -68,6 +69,12 @@
     if (next) view = next;
     await tick();
     if (focused && !root?.contains(document.activeElement)) place?.focus();
+  }
+
+  // The step-up gives focus back to what it opened over, which may have left the page meanwhile.
+  async function land() {
+    await tick();
+    if (!gone && document.activeElement === document.body) place?.focus();
   }
 
   /** What an answer holds: a view, or undefined for nothing and for anything else. */
@@ -125,13 +132,15 @@
     // `onMove` reads the page when it runs, so after a step-up it runs again only for the entity the person pressed the button
     // of, in the state they saw.
     let changed = false;
+    let hasVerified = false;
     const handler = ui.stepUp;
     const again: StepUpHandler | undefined =
       handler &&
       (async (request) => {
         const verified = await handler(request);
+        hasVerified = true;
         if (verified !== true) return verified;
-        changed = gone || item !== about || !isSame(before, about, from.key) || (why !== undefined && !asked);
+        changed = gone || item !== about || shown.state.key !== from.key || !isSame(before, about, from.key) || (why !== undefined && !asked);
         return !changed;
       });
     const outcome = await runAction(() => (why === undefined ? onMove(transition, from) : onMove(transition, from, why)), { stepUp: again });
@@ -139,7 +148,7 @@
     if (changed) {
       if (!working || work === mine) note = { on: view, changed: true };
       if (work === mine) work = undefined;
-      return;
+      return land();
     }
     if (isSame(before, about, from.key)) {
       const now = view;
@@ -148,6 +157,7 @@
       if (outcome.status === 'done') await moved(now, transition.to.label, outcome.value);
       else await refused(now, outcome.error);
     }
+    if (hasVerified) await land();
     if (work === mine) work = undefined;
   }
 

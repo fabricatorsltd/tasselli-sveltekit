@@ -176,7 +176,8 @@ the transitions, and the message of a refused one, come in that language and the
   most, and the move. The route takes `reason` from the body and gives it to `IWorkflows.MoveAsync`. An `onMove` that leaves it
   out still works for every other move, and this one is refused with `Workflows.ConditionNotMet`. The reason is free text of a
   person: keep it out of addresses and logs. A failure that can be tried again keeps it in the dialog. It is dropped, and the
-  dialog closes, when the page shows another `item` or state; without `item`, with any other `view`. A step-up at a provider
+  dialog closes, when the page shows another `item` or state, or no longer offers
+  the transition; without `item`, with any other `view`. A step-up at a provider
   that takes the page away loses it.
 - `Workflows.Changed` and `Workflows.OtherState` mean that somebody else moved the entity first: the view is read again and
   the page says in which state it is now. The move is not sent again.

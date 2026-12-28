@@ -749,7 +749,8 @@ export interface WorkflowActionsProps {
    * Makes the move through the product's own route. Answer the new view, or nothing when the product gives a new `view` or
    * an `onReload`. A rejection is explained; one for a missing step-up goes to the provider's handler, then the move is sent
    * once more. `from` is the state on the page: a transition from any state is allowed wherever the entity is now, so the
-   * route compares the two to tell that somebody else moved it first. `reason` comes only for a transition with `canOverride`,
+   * route compares the two to tell that somebody else moved it first. `reason` comes only from the
+   * dialog of a transition with `canOverride`; with `item` a newer view may allow the transition meanwhile, and it still comes. It is
    * trimmed and of 1,000 characters at most: send it in the body, never in an address, for `IWorkflows.MoveAsync`.
    */
   onMove: (transition: WorkflowTransitionView, from: WorkflowState, reason?: string) => unknown | Promise<unknown>;
