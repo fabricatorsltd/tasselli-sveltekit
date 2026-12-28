@@ -76,9 +76,20 @@ describe('phraseMatches', () => {
   it('leaves out what nobody sees, on both sides, and composes accents', () => {
     expect(phraseMatches({ phrase: 'Ac\u200bme\u00ad Ltd\ufeff', caseSensitive: true }, 'Acme Ltd')).toBe(true);
     expect(phraseMatches({ phrase: 'Acme', caseSensitive: true }, 'Ac\ufe0fme\u{e0100}')).toBe(true);
+    expect(phraseMatches({ phrase: 'A\u17b4c\u17b5m\u2065e\ufff0\ufff8\u{e0fff}', caseSensitive: true }, 'Acme')).toBe(true);
     expect(phraseMatches({ phrase: 'Caff\u00e8', caseSensitive: true }, 'Caffe\u0300')).toBe(true);
     expect(phraseMatches({ phrase: '\u200b' }, '\u200b')).toBe(true);
     expect(phraseMatches({ phrase: '\u200b' }, 'a')).toBe(false);
+  });
+
+  it('reads every space, and a run of them, as one plain space', () => {
+    for (const space of ['\u00a0', '\u2007', '\u202f', '\u3000', '\t', '\u2028', '\u0085', '  ', ' \u200b\u00a0']) {
+      expect(phraseMatches({ phrase: `Acme${space}Ltd`, caseSensitive: true }, 'Acme Ltd')).toBe(true);
+      expect(phraseMatches({ phrase: 'Acme Ltd', caseSensitive: true }, `Acme${space}Ltd`)).toBe(true);
+    }
+    expect(phraseMatches({ phrase: 'Acme\u00a0Ltd' }, 'AcmeLtd')).toBe(false);
+    expect(phraseMatches({ phrase: '\u00a0' }, '')).toBe(false);
+    expect(phraseMatches({ phrase: '\u200b\u0085' }, '\u200b')).toBe(true);
   });
 });
 

@@ -162,17 +162,22 @@ export function isSkipKey(event: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'altKe
 }
 
 // What nobody sees: format characters (soft hyphen, zero-width and bidirectional ones, byte order mark, tags), the
-// grapheme joiner, the Hangul fillers and the variation selectors. Tasselli leaves out the same ones.
-const INVISIBLE = /\p{Cf}|[\u034F\u115F\u1160\u180B-\u180F\u3164\uFE00-\uFE0F\uFFA0\u{E0100}-\u{E01EF}]/gu;
+// grapheme joiner, the Hangul fillers, two Khmer vowels, the variation selectors and the code points Unicode keeps for
+// more of them. Tasselli leaves out the same ones.
+const INVISIBLE = /\p{Cf}|[\u034F\u115F\u1160\u17B4\u17B5\u180B-\u180F\u2065\u3164\uFE00-\uFE0F\uFFA0\uFFF0-\uFFF8\u{E0000}-\u{E0FFF}]/gu;
+
+// A page shows every space, and a run of them, as one plain space. Tasselli reads them the same way.
+const SPACES = /[\p{Z}\t\n\v\f\r\u0085]+/gu;
 
 function visiblePhrase(text: string): string {
-  const visible = text.replace(INVISIBLE, '');
-  return (visible.trim() === '' ? text : visible).normalize('NFC').trim();
+  const visible = text.replace(INVISIBLE, '').replace(SPACES, ' ');
+  return (visible.trim() === '' ? text.replace(SPACES, ' ') : visible).normalize('NFC').trim();
 }
 
 /**
  * Whether what the person typed satisfies the confirmation. Characters nobody sees are left out on both sides, as
- * Tasselli leaves them out: the person types what the phrase shows. A phrase of such characters only is kept as it is.
+ * Tasselli leaves them out, and every space counts as a plain one: the person types what the phrase shows. A phrase of
+ * invisible characters only is kept as it is.
  */
 export function phraseMatches(typed: TypedConfirmation, input: string): boolean {
   const wanted = visiblePhrase(typed.phrase);
