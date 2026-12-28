@@ -116,8 +116,8 @@ code.
   no longer gets `userId` in an error because of its neighbour.
 - Fixed: the place under the realtime `limits` of a request that the runtime dropped before its connection opened is free again
   after the longest life of a connection.
-- Stored contexts are sealed under a subkey of `STATE_KEY`, and records sealed before still open. **Migration:** after a
-  rollback to an earlier version people sign in again and the product state in the context starts over.
+- A context sealed under a subkey of `STATE_KEY` opens too. This version still seals as 0.9 does, so instances on both
+  versions share the contexts during a release and after a rollback; the version after this one seals under the subkey.
 - `createBff` and `createSession` take `waitUntil`, for Cloudflare Workers: with `waitUntil` from `cloudflare:workers` a
   refresh of the session goes on until its credentials are stored, also when its request ends first, for example because a
   layout load redirects or throws while the page load refreshes. Without it the credentials are lost with the request, and a

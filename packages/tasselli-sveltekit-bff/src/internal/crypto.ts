@@ -82,7 +82,7 @@ const flowLabel = encoder.encode('tasselli-sveltekit oidc flow v1');
 const rememberedLabel = encoder.encode('tasselli-sveltekit remembered factor v1');
 const recordLabel = encoder.encode('tasselli-sveltekit record v1');
 
-// AES-256-GCM under a subkey of the state key per label, for the records of the store and for the cookies the browser holds
+// AES-256-GCM under a subkey of the state key per label, for the records of the store (read only, see `seal`) and for the cookies the browser holds
 // as ciphertext only: the OIDC flow cookie never shows the context id it names, and the remembered factor cookie never
 // shows the secret. A label seals only its own values: a value of one does not open as another.
 function subKey(stateKey: string, label: Uint8Array<ArrayBuffer>, name: string): Promise<CryptoKey> {
@@ -99,13 +99,15 @@ function subKey(stateKey: string, label: Uint8Array<ArrayBuffer>, name: string):
 }
 
 /**
- * AES-256-GCM under the state key's subkey for records, with the browser id as additional data, so a record cannot be
- * replayed under another id. Layout: iv (12 bytes), tag (16 bytes), ciphertext. `json` is the value as JSON text.
+ * AES-256-GCM with the browser id as additional data, so a record cannot be replayed under another id. Layout: iv
+ * (12 bytes), tag (16 bytes), ciphertext. `json` is the value as JSON text. It still seals under the state key itself:
+ * during a release instances on 0.9 read these records, and they do not know the subkey. The version after 0.10 seals
+ * under the subkey, which `unseal` opens from now on.
  */
 export async function seal(key: string, browserId: string, json: string): Promise<Uint8Array> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const encrypted = new Uint8Array(
-    await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(browserId) }, await subKey(key, recordLabel, 'record'), encoder.encode(json)),
+    await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(browserId) }, await aesKey(key), encoder.encode(json)),
   );
   const tag = encrypted.subarray(encrypted.length - 16);
   const ciphertext = encrypted.subarray(0, encrypted.length - 16);
@@ -117,9 +119,9 @@ export async function seal(key: string, browserId: string, json: string): Promis
 }
 
 /**
- * The value sealed under this key and browser id; throws when the bytes were changed or sealed otherwise. A record sealed
- * under the state key itself (0.9.2 and before) opens too, and gets the subkey with its next write; so does one sealed
- * under the `previous` state key.
+ * The value sealed under this key and browser id; throws when the bytes were changed or sealed otherwise. It opens a
+ * record sealed under the state key itself and one under its subkey for records, which a later version writes. One sealed
+ * under the `previous` state key opens too, and gets the current key with its next write.
  */
 export async function unseal(key: string, browserId: string, sealed: Uint8Array, previous?: string): Promise<unknown> {
   if (sealed.length < 28) throw new TypeError('Sealed record too short.');
@@ -128,7 +130,7 @@ export async function unseal(key: string, browserId: string, sealed: Uint8Array,
   joined.set(sealed.subarray(28), 0);
   joined.set(sealed.subarray(12, 28), sealed.length - 28);
   const open = (opener: CryptoKey) => crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(browserId) }, opener, joined);
-  const openUnder = async (stateKey: string) => open(await subKey(stateKey, recordLabel, 'record')).catch(async () => open(await aesKey(stateKey)));
+  const openUnder = async (stateKey: string) => open(await aesKey(stateKey)).catch(async () => open(await subKey(stateKey, recordLabel, 'record')));
   const plain = await openUnder(key).catch((error: unknown) => {
     if (previous === undefined) throw error;
     return openUnder(previous);

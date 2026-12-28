@@ -113,7 +113,7 @@ test('the context layer reads files sealed in the earlier file layout (iv, tag, 
   assert.deepEqual(seen, { csrf: false, binding: 'bind' }, 'the stored token of the earlier layout is dropped; the token now derives from the id');
 });
 
-test('a record is sealed under a subkey of its own; one sealed under the state key itself opens and moves to the subkey with its next write', async () => {
+test('a record is sealed as an instance on 0.9 reads it; one that a later version sealed under the subkey opens too', async () => {
   directory = await mkdtemp(join(tmpdir(), 'kit-store-'));
   const id = 'e'.repeat(43);
   const file = join(directory, `${createHash('sha256').update(id).digest('hex')}.sealed`);
@@ -141,12 +141,12 @@ test('a record is sealed under a subkey of its own; one sealed under the state k
     if (change) context.refreshRetry = randomBytes(4).toString('hex');
     return context.cookies.access?.value;
   });
-  await write(stateKey, 'earlier');
-  assert.strictEqual(await open(), 'earlier');
-  assert.strictEqual(await opens(stateKey), 'earlier', 'a read writes nothing');
+  await write(recordKey, 'later');
+  assert.strictEqual(await open(), 'later');
+  assert.strictEqual(await opens(recordKey), 'later', 'a read writes nothing');
   await open(true);
-  assert.deepEqual([await opens(stateKey), await opens(recordKey)], [undefined, 'earlier']);
-  assert.strictEqual(await open(), 'earlier');
+  assert.deepEqual([await opens(stateKey), await opens(recordKey)], ['later', undefined]);
+  assert.strictEqual(await open(), 'later');
   await write(randomBytes(32), 'another key');
   assert.isUndefined(await open());
 });
