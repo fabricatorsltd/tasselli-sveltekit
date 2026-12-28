@@ -88,6 +88,17 @@ test('parsePage reads what a crawler reads', () => {
   assert.deepEqual(page.alternates, [{ hreflang: 'en', href: 'https://x.example/en' }]);
 });
 
+test('parsePage ends a script at an end tag with white space', () => {
+  assert.deepEqual(parsePage('<script>one()</script ><script>two()</script\n>').scripts, ['one()', 'two()']);
+});
+
+test('a long robots.txt or sitemap is read in one pass', () => {
+  const long = 200_000;
+  assert.deepEqual(parseSitemap(`${'<url>a'.repeat(long)}`), { kind: 'urlset', urls: [], xhtmlNamespace: false });
+  const robots = `User-agent: *\nDisallow: /api/ ${'#'.repeat(long)}\rend\n`;
+  assert.deepEqual(checkRobotsTxt(robots, { agents: [], aiCrawlers: { ...defaultAiCrawlers }, publicPages: false }), []);
+});
+
 test('robots.txt: the served text must match the configured policy for every token of the table', () => {
   const expectation = { agents: aiAgents.agents, aiCrawlers: { ...defaultAiCrawlers }, sitemap: `${origin}/sitemap.xml`, publicPages: true };
   assert.deepEqual(checkRobotsTxt(robotsTxt({ routes, sitemap: `${origin}/sitemap.xml` }), expectation), []);

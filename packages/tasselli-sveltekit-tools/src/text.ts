@@ -82,8 +82,13 @@ export const wordLists: Readonly<Record<string, { words: readonly string[]; lett
 });
 
 // The escape markers count only inside a comment (//, /* or <!--), never in copy that happens to name them.
-const ignoreLine = /(?:\/\/|\/\*|<!--).*\bkit-text-ignore(?!-next-line)\b/;
-const ignoreNextLine = /(?:\/\/|\/\*|<!--).*\bkit-text-ignore-next-line\b/;
+const ignoreLine = /\bkit-text-ignore(?!-next-line)\b/;
+const ignoreNextLine = /\bkit-text-ignore-next-line\b/;
+const commentStart = /\/\/|\/\*|<!--/;
+const inComment = (line: string, mark: RegExp) => {
+  const at = line.search(commentStart);
+  return at !== -1 && mark.test(line.slice(at));
+};
 const markupFile = /\.(?:svelte|html)$/;
 const scriptFile = /\.(?:[cm]?[jt]s)$/;
 // Svelte template nodes; anything else reached from the template is an ESTree expression.
@@ -342,7 +347,7 @@ export function findUncataloguedTextInSource(source: string, file: string, optio
     while (starts[line + 1]! <= at) line++;
     const own = lines[line] ?? '';
     const previous = lines[line - 1] ?? '';
-    if (ignoreLine.test(own) || ignoreNextLine.test(previous)) continue;
+    if (inComment(own, ignoreLine) || inComment(previous, ignoreNextLine)) continue;
     const key = `${at}:${hit.text}`;
     if (seen.has(key)) continue;
     seen.add(key);

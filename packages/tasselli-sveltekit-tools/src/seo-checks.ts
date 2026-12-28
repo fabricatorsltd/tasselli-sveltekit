@@ -110,7 +110,7 @@ export function parsePage(html: string): PageInfo {
     const href = attributes(match[0]).href;
     if (href !== undefined) info.links.push(href);
   }
-  for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+  for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\b[^>]*>/gi)) {
     const type = attributes(`<script ${match[1]}>`).type?.toLowerCase();
     if (type === 'application/ld+json') info.jsonLd.push(match[2]!);
     else if (!type || type === 'module' || type === 'text/javascript') info.scripts.push(match[2]!);
@@ -196,7 +196,7 @@ function parseRobots(text: string): { groups: RobotsGroup[]; sitemaps: string[] 
   let current: RobotsGroup | undefined;
   let collecting = false;
   for (const raw of text.split(/\r?\n/)) {
-    const line = raw.replace(/#.*$/, '').trim();
+    const line = raw.split('#', 1)[0]!.trim();
     if (line === '') continue;
     const [key, ...rest] = line.split(':');
     const value = rest.join(':').trim();
@@ -283,8 +283,9 @@ export type ParsedSitemap = { kind: 'urlset'; urls: SitemapUrl[]; xhtmlNamespace
 /** Parses the sitemap or sitemap index the Kit generates (and any sitemap written with the same element layout). */
 export function parseSitemap(xml: string): ParsedSitemap {
   if (/<sitemapindex\b/.test(xml)) return { kind: 'index', sitemaps: [...xml.matchAll(/<sitemap>\s*<loc>([^<]+)<\/loc>/g)].map((match) => decode(match[1]!)) };
-  const urls = [...xml.matchAll(/<url>([\s\S]*?)<\/url>/g)].map((match) => {
-    const body = match[1]!;
+  const bodies = xml.split('</url>').slice(0, -1).filter((part) => part.includes('<url>'));
+  const urls = bodies.map((part) => {
+    const body = part.slice(part.indexOf('<url>'));
     return {
       loc: decode(/<loc>([^<]+)<\/loc>/.exec(body)?.[1] ?? ''),
       lastmod: /<lastmod>([^<]+)<\/lastmod>/.exec(body)?.[1],

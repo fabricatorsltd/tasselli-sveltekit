@@ -73,6 +73,10 @@ test('escape comments silence one line', () => {
   assert.deepEqual(scan('<p>Kept</p> <!-- kit-text-ignore-next-line -->\n<p>Dropped</p>', 'Page.svelte'), ['1:4 text Kept'], 'next-line does not silence its own line');
 });
 
+test('a long line is searched for an escape comment in one pass', () => {
+  assert.deepEqual(scan(`alert('Shown'); // ${'/*'.repeat(200_000)}`, 'notify.ts'), ['1:7 sink Shown']);
+});
+
 test('script strings are copy when passed to a UI sink', () => {
   const source = [
     "import { error } from '@sveltejs/kit';",

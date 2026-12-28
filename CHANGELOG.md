@@ -289,6 +289,10 @@ code.
 
 - `sitemapHandler` keeps one sitemap for an address however its path is escaped: `/%73itemap.xml` is `/sitemap.xml`.
 
+### @tasselli/sveltekit-tools
+
+- The text scan and the SEO checks read a very long line, robots.txt or sitemap in one pass, and `parsePage` ends a script at `</script >` too.
+
 ## 0.9.4 (2026-12-25)
 
 Corrections for Cloudflare Workers. No API, message or markup hook changes: update the packages of the Kit together.
