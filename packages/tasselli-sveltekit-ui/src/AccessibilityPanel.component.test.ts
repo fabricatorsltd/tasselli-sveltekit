@@ -156,10 +156,14 @@ describe('AccessibilityPanel: with an account', () => {
     const { user, applied, storage } = mount({ account: account.api, owner });
     await waitFor(() => expect(radio('Text size', '125%').checked).toBe(true));
     expect(status()).toBe('Saved to your account.');
+    // The account answers when the test says so, or on a slow machine it can answer before the status is read.
+    let answer = () => {};
+    account.behavior.write = (overrides) => new Promise((resolve) => (answer = () => resolve(record(overrides, 3))));
     await user.click(radio('Text size', '175%'));
     expect(status()).toBe('Not saved to your account yet.');
     expect(applied.at(-1)).toEqual({ textScale: 175 });
     await waitFor(() => expect(account.writes).toEqual([{ textScale: 175 }]));
+    answer();
     await waitFor(() => expect(status()).toBe('Saved to your account.'));
     expect(storage.loadAccount(owner)?.revision).toBe(3);
   });
