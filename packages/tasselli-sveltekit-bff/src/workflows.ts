@@ -78,6 +78,8 @@ export interface WorkflowKind {
   mail: boolean;
   /** Whether something can happen at the start. */
   startEffects: boolean;
+  /** Whether a transition may let somebody pass its conditions with a reason: the host has the audit trail that keeps it. False with an older host. */
+  overrides: boolean;
   maximumWorkflows: number;
 }
 
@@ -283,6 +285,7 @@ function kind(value: unknown): WorkflowKind {
     notifications: flag(value.notifications),
     mail: flag(value.mail),
     startEffects: flag(value.startEffects),
+    overrides: value.overrides === true,
     maximumWorkflows: value.maximumWorkflows,
   };
 }

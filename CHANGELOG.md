@@ -181,7 +181,8 @@ code.
   one it replaced, and that person was signed out.
 - New entry `/workflows`: `createWorkflows` and `workflowRoutes` serve the management routes of the workflows an administrator
   draws (RFC 0023), which need a Tasselli host that maps them. A definition passes as it is, and a step-up or an action
-  confirmation of the publication is served with `stepUp` or `confirm`. See [workflows](docs/content/workflows.md).
+  confirmation of the publication is served with `stepUp` or `confirm`. A kind says with `overrides` whether conditions can be
+  passed with a reason. See [workflows](docs/content/workflows.md).
 - `fileResponse` cuts a file name of more than 200 characters before its extension.
 - While `STATE_KEY_PREVIOUS` is set, each start logs one `[config]` warning: unset it once the lifetime of a context has passed.
 - `cancel` without a session and without the `flow` of a sign-in under way answers 409 `Bff.FlowRequired`; it was 200, with nothing

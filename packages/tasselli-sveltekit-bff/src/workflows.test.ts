@@ -76,6 +76,7 @@ const kind = (overrides: Record<string, unknown> = {}) => ({
   notifications: true,
   mail: false,
   startEffects: true,
+  overrides: true,
   maximumWorkflows: 64,
   ...overrides,
 });
@@ -186,7 +187,7 @@ test('refusals pass with their code; a problem list stays with the backend, and 
     [`PUT ${at}/draft${q}`]: [changed()],
     [`POST ${at}/publish${q}`]: [tasselliErrorResponse('Workflows.Invalid', { status: 422, error: { errors: [{ code: 'Workflows.Problem.Missing', description: 'secret words', field: '$.start.to', max: null }] } })],
     [`GET ${at}${q}`]: [tasselliSuccessResponse(detail({ draft: { definition: [], problems: [] } })), tasselliSuccessResponse(detail({ workflow: summary({ id: 'x' }) }))],
-    [`GET /workflows/kinds${q}`]: [tasselliSuccessResponse({ kinds: [kind({ fields: [{ ...kind().fields[0], type: 'moneyAmount' }] })], limits }), tasselliSuccessResponse({ kinds: [kind()], limits: {} })],
+    [`GET /workflows/kinds${q}`]: [tasselliSuccessResponse({ kinds: [kind({ fields: [{ ...kind().fields[0], type: 'moneyAmount' }], overrides: undefined })], limits }), tasselliSuccessResponse({ kinds: [kind()], limits: {} })],
   });
   const who = await browser(bff);
   const p = { params: { id } };
@@ -197,6 +198,8 @@ test('refusals pass with their code; a problem list stays with the backend, and 
   for (let turn = 0; turn < 2; turn += 1) assert.strictEqual((await workflows.get(get(who, '/x', { id }) as never)).status, 502);
   const kinds = await answer(await workflows.kinds(get(who) as never));
   assert.strictEqual(kinds.body.kinds[0].fields[0].type, 'unknown');
+  // A host from before the conditions could be passed says nothing about it.
+  assert.strictEqual(kinds.body.kinds[0].overrides, false);
   assert.strictEqual((await workflows.kinds(get(who) as never)).status, 502);
   assert.deepEqual(logged, []);
 });
