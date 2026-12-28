@@ -909,7 +909,7 @@
   "kit.workflows.problem_retired_state": "Questo stato è ritirato: nulla può entrarvi.",
   "kit.workflows.problem_removed_state": "Manca uno stato pubblicato. Riportalo come ritirato.",
   "kit.workflows.problem_nobody_can": "Nessuno può fare questa transizione. Aggiungi chi può, o quando la fa l'applicazione.",
-  "kit.workflows.problem_audit_required": "L'applicazione non ha un registro delle attività in cui conservare i motivi.",
+  "kit.workflows.problem_audit_required": "L'applicazione non può conservare i motivi in un registro delle attività.",
   "kit.workflows.problem_unknown_permission": "L'applicazione non ha più questo permesso.",
   "kit.workflows.problem_unknown_role": "Questo ruolo non esiste più.",
   "kit.workflows.problem_unknown_trigger": "L'applicazione non ha più questo evento.",

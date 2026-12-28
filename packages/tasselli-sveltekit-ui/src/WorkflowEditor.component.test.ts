@@ -503,12 +503,27 @@ describe('WorkflowEditor: who may pass the conditions', () => {
     expect(sent[0]!.body.definition.transitions[0]).toEqual(close);
   });
 
+  it('show what is missing for them, until they are taken away', async () => {
+    const { when: _, who: __, ...rest } = close;
+    const { user, stored } = await open({ ...rest, trigger: 'answered', override: { who: [{ role: 'lead' }] } }, { overrides: true });
+    stored.problems = ['who', 'when'].map((name) => ({ code: 'Workflows.Problem.Missing', path: `$.transitions[0].${name}`, max: null }));
+    await user.click(screen.getByRole('checkbox', { name: 'From any state' }));
+    await press(user, 'Save draft');
+    // Each at its place, and in the list above.
+    await waitFor(() => expect(screen.getAllByText('Fill this in.')).toHaveLength(4));
+    const add = screen.getByRole('button', { name: 'Add a condition' });
+    expect(document.getElementById(add.getAttribute('aria-describedby')!)!.textContent).toBe('Fill this in.');
+    await user.click(box()!);
+    expect(screen.queryByText('Fill this in.')).toBeNull();
+    expect(screen.queryByRole('heading', { name: /problem/ })).toBeNull();
+  });
+
   it('show the problem of the host at the check', async () => {
     const { user, stored } = await open({ ...close, override: { who: [] } }, { overrides: true });
     stored.problems = [{ code: 'Workflows.Problem.AuditRequired', path: '$.transitions[0].override', max: null }, { code: 'Workflows.Problem.Missing', path: '$.transitions[0].override.who', max: null }];
     await user.click(screen.getByRole('checkbox', { name: 'From any state' }));
     await press(user, 'Save draft');
-    await waitFor(() => expect(document.getElementById(box()!.getAttribute('aria-describedby')!.split(' ')[1]!)!.textContent).toBe('The application has no audit trail to keep the reasons in.'));
+    await waitFor(() => expect(document.getElementById(box()!.getAttribute('aria-describedby')!.split(' ')[1]!)!.textContent).toBe('The application cannot keep the reasons in an audit trail.'));
     expect(within(people()!).getByText('Fill this in.')).toBeTruthy();
   });
 });

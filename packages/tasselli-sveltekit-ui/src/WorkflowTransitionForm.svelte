@@ -2,7 +2,7 @@
   import './theme.css';
   import { tick } from 'svelte';
   import { getUiContext } from './context.js';
-  import { addItem, edit, leadTo, listOf, objectOf, placeText, removeItem, startsAnywhere, statesOf, transitionsOf, valueAt, wordOf, type Path } from './workflow-definition.js';
+  import { addItem, edit, leadTo, listOf, objectOf, placeText, removeItem, removeOverride, startsAnywhere, statesOf, transitionsOf, valueAt, wordOf, type Path } from './workflow-definition.js';
   import { getWorkflowForm } from './workflow-form.js';
   import Button from './Button.svelte';
   import Select from './Select.svelte';
@@ -64,7 +64,7 @@
   let passBox = $state<HTMLElement>();
   // Where the host does not offer it, the box goes away with the check.
   async function letPass(on: boolean) {
-    form.apply((drawing) => edit(drawing, [...path, 'override'], on ? { who: [] } : undefined));
+    form.apply((drawing) => (on ? edit(drawing, [...path, 'override'], { who: [] }) : removeOverride(drawing, path)));
     await tick();
     if (!passBox) await form.focus([...path, 'when']);
   }
@@ -114,7 +114,8 @@
   {:else}
     <div data-kit-path={placeText([...path, 'when'])} class="kit-flow-line">
       <span class="kit-flow-check__hint">{ui.t('kit.workflows.conditions_none')}</span>
-      {#if form.kind.fields.length > 0}<Button small onclick={() => void addRules()}>{ui.t('kit.workflows.condition_add')}</Button>{/if}
+      {#if form.kind.fields.length > 0}<Button small aria-describedby="{id}-when-error" onclick={() => void addRules()}>{ui.t('kit.workflows.condition_add')}</Button>{/if}
+      <p id="{id}-when-error" class="kit-flow-check__error" aria-live="polite">{form.errorAt([...path, 'when']) ?? ''}</p>
     </div>
   {/if}
   {#if hasRules || transition.message !== undefined}

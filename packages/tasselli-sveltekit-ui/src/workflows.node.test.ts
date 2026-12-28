@@ -22,6 +22,7 @@ import {
   readDuration,
   removeItem,
   removeLanguage,
+  removeOverride,
   removeRule,
   removeState,
   renameState,
@@ -148,6 +149,17 @@ describe('who may pass the conditions', () => {
     expect(paths(none)).toEqual(['transitions/1/trigger']);
     // The drawing before still has both.
     expect(valueAt(one.definition, ['transitions', 0])).toMatchObject({ when: {}, override: {} });
+  });
+
+  it('takes along what was missing only for it, and nothing else', () => {
+    const missing = (transition: object) => {
+      const definition = { transitions: [{ key: 'a', override: { who: [{ role: 'lead' }] }, ...transition }, {}] };
+      const problems = ['[0].who', '[0].when', '[0].to', '[1].who'].map((path) => ({ code: 'Workflows.Problem.Missing', path: `$.transitions${path}`, max: null }));
+      return paths(removeOverride({ definition, problems: placed(problems, definition) }, ['transitions', 0]));
+    };
+    expect(missing({})).toEqual(['transitions/0/to', 'transitions/1/who']);
+    // A null is refused with or without it.
+    expect(missing({ when: null })).toEqual(['transitions/0/when', 'transitions/0/to', 'transitions/1/who']);
   });
 
   it('stays as an empty list, so that the host says it is missing', () => {

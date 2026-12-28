@@ -463,7 +463,7 @@ On 422 `Workflows.Invalid` read the workflow again: its draft carries the proble
 | `kit.workflows.problem_retired_state` | This state is retired: nothing can enter it. | `WorkflowEditor` |
 | `kit.workflows.problem_removed_state` | A published state is missing. Bring it back as retired. | `WorkflowEditor` |
 | `kit.workflows.problem_nobody_can` | Nobody can make this transition. Add who may, or what the application does it for. | `WorkflowEditor` |
-| `kit.workflows.problem_audit_required` | The application has no audit trail to keep the reasons in. | `WorkflowEditor` |
+| `kit.workflows.problem_audit_required` | The application cannot keep the reasons in an audit trail. | `WorkflowEditor` |
 | `kit.workflows.problem_unknown_permission` | The application no longer has this permission. | `WorkflowEditor` |
 | `kit.workflows.problem_unknown_role` | This role does not exist any more. | `WorkflowEditor` |
 | `kit.workflows.problem_unknown_trigger` | The application no longer has this event. | `WorkflowEditor` |

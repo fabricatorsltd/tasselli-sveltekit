@@ -336,10 +336,17 @@ export function chooseOperator(drawing: Drawing, path: Path, operator: string, f
   return before === valueForm(field, operator) ? next : edit(next, [...path, 'value'], undefined);
 }
 
+/** Takes away who may pass the conditions of a transition. Without them it needs neither conditions nor who may make it, so what was missing there only for them is settled. */
+export function removeOverride(drawing: Drawing, transition: Path): Drawing {
+  const next = edit(drawing, [...transition, 'override'], undefined);
+  const needed = ['who', 'when'].map((name): Path => [...transition, name]).filter((path) => valueAt(next.definition, path) !== null);
+  return { ...next, problems: next.problems.filter((problem) => problem.code !== 'Workflows.Problem.Missing' || !needed.some((path) => samePath(problem.path, path))) };
+}
+
 /** Takes a condition or a group away, and each group that is left with nothing in it. Who may pass the conditions goes with the last one. */
 export function removeRule(drawing: Drawing, path: Path): Drawing {
   const index = path.at(-1);
-  if (typeof index !== 'number') return edit(edit(drawing, path, undefined), [...path.slice(0, -1), 'override'], undefined);
+  if (typeof index !== 'number') return removeOverride(edit(drawing, path, undefined), path.slice(0, -1));
   const list = path.slice(0, -1);
   if (listOf(valueAt(drawing.definition, list)).length <= 1) return removeRule(drawing, list.slice(0, -1));
   return removeItem(drawing, list, index);
