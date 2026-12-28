@@ -208,6 +208,7 @@
     RetiredState: 'kit.workflows.problem_retired_state',
     RemovedState: 'kit.workflows.problem_removed_state',
     NobodyCan: 'kit.workflows.problem_nobody_can',
+    AuditRequired: 'kit.workflows.problem_audit_required',
     UnknownPermission: 'kit.workflows.problem_unknown_permission',
     UnknownRole: 'kit.workflows.problem_unknown_role',
     UnknownTrigger: 'kit.workflows.problem_unknown_trigger',

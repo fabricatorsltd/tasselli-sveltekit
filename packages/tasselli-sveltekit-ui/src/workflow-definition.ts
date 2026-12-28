@@ -101,7 +101,7 @@ const places = new RegExp(
     'languages(?:/#)?',
     'start/to',
     'states(?:/#(?:/key|/category|/label/[^/]*|/marks/#)?)?',
-    'transitions(?:/#(?:/key|/to|/trigger|/from(?:/#)?|/who(?:/#)?|/label/[^/]*|/message/[^/]*)?)?',
+    'transitions(?:/#(?:/key|/to|/trigger|/from(?:/#)?|/who(?:/#)?|/label/[^/]*|/message/[^/]*|/override(?:/who(?:/#)?)?)?)?',
     'transitions/#/when(?:/(?:all|any)/#)*(?:/field|/is|/value(?:/#)?)?',
     `${effect}(?:/#(?:/webhook|/action|/mail/to|/notify/to(?:/#)?|/(?:mail|notify)/(?:title|text)/[^/]*|/parameters/[^/]*)?)?`,
   ].join('|')})$`,
@@ -153,13 +153,14 @@ export function edit(drawing: Drawing, path: Path, value: unknown): Drawing {
 
 // Lists that a definition can go without. An empty one of the others stays, so that the server says it is missing.
 const optionalLists = new Set<string | number | undefined>(['who', 'marks', 'then']);
+const isOptional = (list: Path) => optionalLists.has(list.at(-1)) && list.at(-2) !== 'override';
 
 /** Takes an entry out of a list. The entries after it move up, and their problems with them. */
 export function removeItem(drawing: Drawing, list: Path, index: number): Drawing {
   const left = listOf(valueAt(drawing.definition, list)).filter((_, at) => at !== index);
   const own = [...list, index];
   return {
-    definition: change(drawing.definition, list, left.length === 0 && optionalLists.has(list.at(-1)) ? undefined : left),
+    definition: change(drawing.definition, list, left.length === 0 && isOptional(list) ? undefined : left),
     problems: drawing.problems
       .filter((problem) => !starts(problem.path, own) && !(settled.has(problem.code) && samePath(problem.path, list)))
       .map((problem) => moved(problem, list, (at) => (at > index ? at - 1 : at))),
@@ -335,10 +336,10 @@ export function chooseOperator(drawing: Drawing, path: Path, operator: string, f
   return before === valueForm(field, operator) ? next : edit(next, [...path, 'value'], undefined);
 }
 
-/** Takes a condition or a group away, and each group that is left with nothing in it. */
+/** Takes a condition or a group away, and each group that is left with nothing in it. Who may pass the conditions goes with the last one. */
 export function removeRule(drawing: Drawing, path: Path): Drawing {
   const index = path.at(-1);
-  if (typeof index !== 'number') return edit(drawing, path, undefined);
+  if (typeof index !== 'number') return edit(edit(drawing, path, undefined), [...path.slice(0, -1), 'override'], undefined);
   const list = path.slice(0, -1);
   if (listOf(valueAt(drawing.definition, list)).length <= 1) return removeRule(drawing, list.slice(0, -1));
   return removeItem(drawing, list, index);

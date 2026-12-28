@@ -12,7 +12,7 @@
   if (query.has('it')) document.documentElement.lang = 'it';
   const client = createClient();
   const ticket = query.has('ticket') ? client.get<WorkflowView>('/api/tickets/7/workflow') : undefined;
-  const move = (key: string, from: string) => client.operation<WorkflowView>('/tickets/7/moves', { transition: key, from }, { method: 'POST' });
+  const move = (key: string, from: string, reason?: string) => client.operation<WorkflowView>('/tickets/7/moves', { transition: key, from, reason }, { method: 'POST' });
   const permissions: Record<string, string> = { 'tickets.close': 'Close tickets' };
 </script>
 
@@ -21,7 +21,7 @@
     {#if ticket}
       {#await ticket then view}
         <h1>Ticket 7</h1>
-        <WorkflowActions {view} onMove={(transition, from) => move(transition.key, from.key)} onReload={() => client.get('/api/tickets/7/workflow')} />
+        <WorkflowActions {view} onMove={(transition, from, reason) => move(transition.key, from.key, reason)} onReload={() => client.get('/api/tickets/7/workflow')} />
       {/await}
     {:else}
       <WorkflowEditor kind="ticket" kindLabel={(kind) => (kind === 'ticket' ? 'Tickets' : undefined)} permissionLabel={(permission) => permissions[permission]} />

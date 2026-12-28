@@ -75,7 +75,7 @@ const fields = [
   field('answered', 'instant', ['before', 'within']),
   field('assignee', 'person', ['actor', 'not-actor'], false),
 ];
-const kind = (more: Partial<WorkflowKind> = {}): WorkflowKind => ({ key: 'ticket', languages: [], variants: [], fields, permissions: [], roles: [], marks: [], triggers: [], actions: [], webhooks: [], notifications: false, mail: false, startEffects: false, maximumWorkflows: 64, ...more });
+const kind = (more: Partial<WorkflowKind> = {}): WorkflowKind => ({ key: 'ticket', languages: [], variants: [], fields, permissions: [], roles: [], marks: [], triggers: [], actions: [], webhooks: [], notifications: false, mail: false, startEffects: false, overrides: false, maximumWorkflows: 64, ...more });
 
 describe('the types', () => {
   it('are the shapes the BFF answers, and every handler has its call', () => {
@@ -125,6 +125,44 @@ describe('the view of an entity', () => {
     expect(view.transitions[0]).toMatchObject({ key: 'close', label: 'close', allowed: false, message: null });
     expect(() => readWorkflowView({ state: state(0) })).toThrow(TypeError);
     expect(() => readWorkflowView({ state: null, transitions: [] })).toThrow(TypeError);
+  });
+  it('lets the conditions be passed only where the host says so for a transition that is not allowed', () => {
+    const read = (more: object) => readWorkflowView({ state: state(0), transitions: [{ key: 'close', label: 'Close', to: state(2), allowed: false, message: null, ...more }] }).transitions[0]!.canOverride;
+    expect([{ canOverride: true }, {}, { canOverride: 'true' }, { canOverride: 1 }, { canOverride: true, allowed: true }].map(read)).toEqual([true, false, false, false, false]);
+  });
+});
+
+describe('who may pass the conditions', () => {
+  const passed = (...where: string[]): Drawing => {
+    const before = drawing(...where);
+    return { ...before, definition: edit(before, ['transitions', 0, 'override'], { who: [{ role: 'lead' }] }).definition };
+  };
+
+  it('goes away with the last condition in one change, with its problems', () => {
+    const before = passed('$.transitions[0].override.who[0]', '$.transitions[1].trigger');
+    const one = removeRule(before, ['transitions', 0, 'when', 'all', 0]);
+    expect(valueAt(one.definition, ['transitions', 0, 'override'])).toEqual({ who: [{ role: 'lead' }] });
+    const none = removeRule(one, ['transitions', 0, 'when', 'all', 0, 'any', 0]);
+    expect(valueAt(none.definition, ['transitions', 0])).not.toHaveProperty('when');
+    expect(valueAt(none.definition, ['transitions', 0])).not.toHaveProperty('override');
+    expect(paths(none)).toEqual(['transitions/1/trigger']);
+    // The drawing before still has both.
+    expect(valueAt(one.definition, ['transitions', 0])).toMatchObject({ when: {}, override: {} });
+  });
+
+  it('stays as an empty list, so that the host says it is missing', () => {
+    expect(valueAt(removeItem(passed(), ['transitions', 0, 'override', 'who'], 0).definition, ['transitions', 0, 'override'])).toEqual({ who: [] });
+  });
+
+  it('shows a problem at its own place', () => {
+    const place = (path: string) => placeOf(parsePath(path), definition()).join('/');
+    expect(['$.transitions[0].override', '$.transitions[0].override.who', '$.transitions[0].override.who[1]', '$.transitions[0].override.who[1].role', '$.transitions[0].override.later'].map(place)).toEqual([
+      'transitions/0/override',
+      'transitions/0/override/who',
+      'transitions/0/override/who/1',
+      'transitions/0/override/who/1',
+      'transitions/0/override',
+    ]);
   });
 });
 

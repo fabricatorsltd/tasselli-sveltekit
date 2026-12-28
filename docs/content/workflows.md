@@ -100,6 +100,9 @@ only shows; a screen reader gets it as a list of the states, each with where it 
 - **What the host does not offer is not shown**: no mail without a sender of mail, no roles without the interface that
   names them. What a definition already names and the host no longer offers stays in the page, with its problem, so that it
   can be taken away.
+- **Conditions can be passed with a reason** when the host has the audit trail, which keeps the reasons. Under the conditions
+  the administrator checks "Can be passed with a reason" and chooses who may; each of them must also be among those who may
+  make the transition. Removing the last condition takes this away with it.
 - **A published state can be retired, not removed.** An earlier version used as a draft gets the states published since as
   retired ones.
 - **A workflow somebody else removed** (a variant that was never published) keeps its drawing on the page: create the
@@ -148,8 +151,8 @@ the transitions, and the message of a refused one, come in that language and the
   <WorkflowActions
     item={data.ticket.id}
     view={data.workflow}
-    onMove={(transition, from) =>
-      client.operation(`/tickets/${data.ticket.id}/moves`, { transition: transition.key, from: from.key }, { method: 'POST' })}
+    onMove={(transition, from, reason) =>
+      client.operation(`/tickets/${data.ticket.id}/moves`, { transition: transition.key, from: from.key, reason }, { method: 'POST' })}
     onReload={() => client.get(`/api/tickets/${data.ticket.id}/workflow`)}
   />
 {/key}
@@ -158,7 +161,7 @@ the transitions, and the message of a refused one, come in that language and the
 | Prop | Default | Meaning |
 | --- | --- | --- |
 | `view` | required | The `WorkflowView` as the route answered it. Bindable. With another `view` in its place, whatever a move or a reading for the one before still answers is dropped, a failure included, unless `item` and the state are the same. |
-| `onMove` | required | Makes the move, called with the transition and the state on the page. Answer the new view, or nothing with an `onReload`. |
+| `onMove` | required | Makes the move, called with the transition and the state on the page, and with the reason when the person wrote one. Answer the new view, or nothing with an `onReload`. |
 | `onReload` | none | Reads the view again and answers it. |
 | `item` | none | The id of the entity, which the view does not carry: see the step-up below. |
 | `disabled` | `false` | Locks the buttons. |
@@ -169,6 +172,12 @@ the transitions, and the message of a refused one, come in that language and the
 - A move that was made is never shown as a failure. When its answer is no view and the reading after it fails, the page says
   that the entity was moved, locks the buttons of the state before and offers to read again.
 - A button whose conditions are not met stays, with the message of the transition beside it, and does nothing.
+- Where the view says `canOverride`, that button opens a dialog instead: the message, a required reason of 1,000 characters at
+  most, and the move. The route takes `reason` from the body and gives it to `IWorkflows.MoveAsync`. An `onMove` that leaves it
+  out still works for every other move, and this one is refused with `Workflows.ConditionNotMet`. The reason is free text of a
+  person: keep it out of addresses and logs. A failure that can be tried again keeps it in the dialog. It is dropped, and the
+  dialog closes, when the page shows another `item` or state; without `item`, with any other `view`. A step-up at a provider
+  that takes the page away loses it.
 - `Workflows.Changed` and `Workflows.OtherState` mean that somebody else moved the entity first: the view is read again and
   the page says in which state it is now. The move is not sent again.
 - `MoveAsync` checks the transition against the state the entity has now, not against the one the person saw. A transition
@@ -198,6 +207,7 @@ On 422 `Workflows.Invalid` read the workflow again: its draft carries the proble
 | `Workflows.InvalidRequest` (400) | The host could not read the request. |
 | `Workflows.Changed`, `Workflows.OtherState` (409) | Somebody else moved the entity first. |
 | `Workflows.ConditionNotMet` (409) | The conditions of the transition are not met. |
+| `Workflows.ReasonTooLong` (422) | The reason has more than 1,000 characters. |
 | `Workflows.NotAllowed` (403) | The person may not make the transition. |
 | `Workflows.Broken` (409) | The published workflow no longer fits the application. |
 
@@ -351,6 +361,11 @@ On 422 `Workflows.Invalid` read the workflow again: its draft carries the proble
 | `kit.workflows.unit_weeks` | Weeks | `WorkflowEditor` |
 | `kit.workflows.message` | Message when the conditions are not met | `WorkflowEditor` |
 | `kit.workflows.message_hint` | Shown beside the button. Say what is missing. | `WorkflowEditor` |
+| `kit.workflows.override` | Can be passed with a reason | `WorkflowEditor` |
+| `kit.workflows.override_hint` | When the conditions are not met, some people may still make the move. The reason they write is kept in the audit trail. | `WorkflowEditor` |
+| `kit.workflows.override_who` | Who may pass the conditions | `WorkflowEditor` |
+| `kit.workflows.override_who_add` | Add who may pass the conditions | `WorkflowEditor` |
+| `kit.workflows.override_who_hint` | One of these is enough. They must also be among those who may make the transition. | `WorkflowEditor` |
 | `kit.workflows.effects` | What happens after | `WorkflowEditor` |
 | `kit.workflows.effects_none` | The application offers nothing to do here. | `WorkflowEditor` |
 | `kit.workflows.effect_add` | Add something that happens | `WorkflowEditor` |
@@ -430,13 +445,13 @@ On 422 `Workflows.Invalid` read the workflow again: its draft carries the proble
 | `kit.workflows.leave_text` | The changes on this page are not saved, and are lost if you open another workflow. | `WorkflowEditor` |
 | `kit.workflows.problem_malformed` | The workflow cannot be read. | `WorkflowEditor` |
 | `kit.workflows.problem_too_large` | The workflow is too large. Shorten or remove something. | `WorkflowEditor` |
-| `kit.workflows.problem_missing` | Fill this in. | `WorkflowEditor` |
+| `kit.workflows.problem_missing` | Fill this in. | `WorkflowEditor`, `WorkflowActions` |
 | `kit.workflows.problem_invalid_key` | Use letters, digits, hyphens and underscores, 64 at most. | `WorkflowEditor` |
 | `kit.workflows.problem_duplicate` | This is already in use. | `WorkflowEditor` |
 | `kit.workflows.problem_invalid_entry` | The application cannot read this. | `WorkflowEditor` |
 | `kit.workflows.problem_too_many` | There are too many. At most: {max}. | `WorkflowEditor` |
 | `kit.workflows.problem_too_deep` | The groups are nested too deep. Levels at most: {max}. | `WorkflowEditor` |
-| `kit.workflows.problem_too_long` | This text is too long. Characters at most: {max}. | `WorkflowEditor` |
+| `kit.workflows.problem_too_long` | This text is too long. Characters at most: {max}. | `WorkflowEditor`, `WorkflowActions` |
 | `kit.workflows.problem_invalid_text` | This text has characters that are not allowed. | `WorkflowEditor` |
 | `kit.workflows.problem_invalid_placeholder` | A value in braces does not exist, or a brace is not closed. | `WorkflowEditor` |
 | `kit.workflows.problem_unknown_language` | This language is not in the list, or is not offered. | `WorkflowEditor` |
@@ -447,6 +462,7 @@ On 422 `Workflows.Invalid` read the workflow again: its draft carries the proble
 | `kit.workflows.problem_retired_state` | This state is retired: nothing can enter it. | `WorkflowEditor` |
 | `kit.workflows.problem_removed_state` | A published state is missing. Bring it back as retired. | `WorkflowEditor` |
 | `kit.workflows.problem_nobody_can` | Nobody can make this transition. Add who may, or what the application does it for. | `WorkflowEditor` |
+| `kit.workflows.problem_audit_required` | The application has no audit trail to keep the reasons in. | `WorkflowEditor` |
 | `kit.workflows.problem_unknown_permission` | The application no longer has this permission. | `WorkflowEditor` |
 | `kit.workflows.problem_unknown_role` | This role does not exist any more. | `WorkflowEditor` |
 | `kit.workflows.problem_unknown_trigger` | The application no longer has this event. | `WorkflowEditor` |
@@ -462,12 +478,17 @@ On 422 `Workflows.Invalid` read the workflow again: its draft carries the proble
 | `kit.workflows.actions_label` | State and next steps | `WorkflowActions` |
 | `kit.workflows.state_label` | State | `WorkflowActions` |
 | `kit.workflows.not_ready` | Something is still missing. | `WorkflowActions` |
+| `kit.workflows.override_offer` | You can still do it if you write a reason. | `WorkflowActions` |
+| `kit.workflows.override_title` | {name}: write a reason | `WorkflowActions` |
+| `kit.workflows.override_reason` | Reason | `WorkflowActions` |
+| `kit.workflows.override_reason_hint` | It is kept in the audit trail with this move. Characters at most: {max}. | `WorkflowActions` |
 | `kit.workflows.moved` | Moved to {name}. | `WorkflowActions` |
 | `kit.workflows.moved_unread` | Moved to {name}. This page still shows the state before. | `WorkflowActions` |
 | `kit.workflows.moved_first` | Somebody else moved this first. It is now in {name}. | `WorkflowActions` |
 | `kit.workflows.error_changed` | Somebody else moved this first. Read it again. | every `ui.errorMessage` |
 | `kit.workflows.error_not_allowed` | You may not make this move. | every `ui.errorMessage` |
 | `kit.workflows.error_condition` | The conditions for this move are not met. | every `ui.errorMessage` |
+| `kit.workflows.error_reason_too_long` | The reason is too long. Shorten it. | every `ui.errorMessage` |
 | `kit.workflows.error_broken` | This workflow needs an administrator before anything can move. | every `ui.errorMessage` |
 | `kit.workflows.error_not_configured` | There is no published workflow for this yet. | every `ui.errorMessage` |
 | `kit.workflows.error_draft_changed` | This workflow changed after you opened it. Read it again. | every `ui.errorMessage` |

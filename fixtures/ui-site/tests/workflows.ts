@@ -29,6 +29,7 @@ export const kind = (more: Json = {}): Json => ({
   notifications: true,
   mail: true,
   startEffects: true,
+  overrides: true,
   maximumWorkflows: 64,
   ...more,
 });

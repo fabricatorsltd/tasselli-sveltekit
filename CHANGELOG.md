@@ -273,6 +273,10 @@ code.
 - `ConfirmDialog` takes `item`, the id of what the action is about. When it, or without it the words, changed since the dialog opened,
   Confirm runs nothing and the dialog asks again. **Migration:** keep the dialog mounted until the step-up ends. See [ConfirmDialog](docs/content/ui.md#confirmdialog).
 - `WorkflowActions` takes `item`, the id of the entity: after a step-up the move is sent only for the same entity in the same state.
+- Conditions passed with a reason, with a Tasselli 0.40 host that has the audit trail: `WorkflowEditor` lets the administrator allow
+  it for a transition and choose who may, and `WorkflowActions` asks those people for the reason in a dialog and gives it to `onMove`
+  as a third argument. `WorkflowTransitionView` has `canOverride` and `WorkflowKind` has `overrides`, both false with an older host.
+  New messages `kit.workflows.override*`, `problem_audit_required` and `error_reason_too_long`, in English and Italian. See [the buttons of an entity](docs/content/workflows.md#the-buttons-of-an-entity).
 - The notification feed empties as soon as `SessionEndNotice`, or any read with `renew: false`, finds another person signed in. It was at the
   next read of the feed. Update the presentation package with it.
 - `AuthFlow` empties the password, the code and the new password whenever its screen changes, also when the product changes `mode`.

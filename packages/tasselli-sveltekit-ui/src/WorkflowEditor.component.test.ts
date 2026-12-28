@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import WorkflowHost from '../test/WorkflowHost.svelte';
@@ -18,7 +18,7 @@ interface Sent {
 }
 
 // A host with one published workflow and a draft at revision 4. `write` may refuse a write, or change what is stored.
-function mount(write: (call: Sent, stored: { revision: number; number: number; draft?: WorkflowDefinition; problems: unknown[] }) => unknown = () => undefined, props: Partial<WorkflowEditorProps> = {}, config = {}, fields: object[] = [], first: WorkflowDefinition = drawn()) {
+function mount(write: (call: Sent, stored: { revision: number; number: number; draft?: WorkflowDefinition; problems: unknown[] }) => unknown = () => undefined, props: Partial<WorkflowEditorProps> = {}, config = {}, fields: object[] = [], first: WorkflowDefinition = drawn(), more: object = {}) {
   const sent: Sent[] = [];
   const stored = { revision: 4, draft: first as WorkflowDefinition | undefined, problems: [] as unknown[], number: 2 };
   const summary = () => ({ id: 'w1', kind: 'ticket', variant: null, version: { number: stored.number, at }, hasDraft: stored.draft !== undefined, revision: stored.revision });
@@ -26,7 +26,7 @@ function mount(write: (call: Sent, stored: { revision: number; number: number; d
   const client = {
     get: vi.fn(async (path: string) => {
       const name = path.split('?')[0]!;
-      return structuredClone(name.endsWith('/kinds') ? { kinds: [{ ...kind, fields }], limits } : name.endsWith('/workflows') ? { workflows: [summary()] } : detail());
+      return structuredClone(name.endsWith('/kinds') ? { kinds: [{ ...kind, fields, ...more }], limits } : name.endsWith('/workflows') ? { workflows: [summary()] } : detail());
     }),
     state: async () => ({ status: 'authenticated', csrf: 'c', identity: { userId: 'u1', features: { actionConfirmation: true } } }),
     operation: async (path: string, body: any, options: { method?: string; confirmable?: boolean } = {}) => {
@@ -450,6 +450,69 @@ describe('WorkflowEditor: what the person is told and asked', () => {
   });
 });
 
+describe('WorkflowEditor: who may pass the conditions', () => {
+  const subject = { key: 'subject', label: { en: 'Subject' }, type: 'text', options: [], operators: ['empty', 'not-empty'], texts: true };
+  const roles = [{ key: 'lead', label: { en: 'Lead' } }];
+  const close = { key: 'go', from: '*', to: 'new', label: { en: 'Go' }, who: [{ everyone: true }], when: { all: [{ field: 'subject', is: 'not-empty' }] } };
+  const open = async (transition: object, more: object, write?: Parameters<typeof mount>[0]) => {
+    const at = mount(write, {}, {}, [subject], { ...drawn(), transitions: [transition] }, { roles, ...more });
+    await press(at.user, 'Edit \u2068Go\u2069');
+    return at;
+  };
+  const box = () => screen.queryByRole('checkbox', { name: 'Can be passed with a reason' }) as HTMLInputElement | null;
+  const people = () => screen.queryByRole('group', { name: 'Who may pass the conditions' });
+
+  it('are chosen under the conditions, and go away with the last one', async () => {
+    const { user, sent } = await open(close, { overrides: true });
+    expect([box()!.checked, people()]).toEqual([false, null]);
+    await user.click(box()!);
+    expect(document.activeElement).toBe(box());
+    await user.selectOptions(within(people()!).getByRole('combobox'), 'role:lead');
+    await user.click(within(people()!).getByRole('button', { name: 'Add who may pass the conditions' }));
+    await press(user, 'Save draft');
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]!.body.definition.transitions[0]).toEqual({ ...close, override: { who: [{ role: 'lead' }] } });
+    await press(user, 'Remove the condition');
+    expect([box(), people()]).toEqual([null, null]);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add a condition' }));
+    await press(user, 'Save draft');
+    await waitFor(() => expect(sent).toHaveLength(2));
+    const { when: _, ...rest } = close;
+    expect(sent[1]!.body.definition.transitions[0]).toEqual(rest);
+  });
+
+  it('are not offered without conditions, or by a host that does not say it can', async () => {
+    const { user, unmount } = await open(close, {});
+    expect(box()).toBeNull();
+    unmount();
+    const { when: _, ...rest } = close;
+    await open(rest, { overrides: true });
+    expect(box()).toBeNull();
+    await press(user, 'Add a condition');
+    expect(box()).not.toBeNull();
+  });
+
+  it('can be taken away where the host does not offer them any more', async () => {
+    const { user, sent } = await open({ ...close, override: { who: [{ role: 'lead' }] } }, { overrides: false });
+    expect([box()!.checked, within(people()!).getByText('Role: Lead') !== null]).toEqual([true, true]);
+    await user.click(box()!);
+    expect([box(), people()]).toEqual([null, null]);
+    await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+    await press(user, 'Save draft');
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]!.body.definition.transitions[0]).toEqual(close);
+  });
+
+  it('show the problem of the host at the check', async () => {
+    const { user, stored } = await open({ ...close, override: { who: [] } }, { overrides: true });
+    stored.problems = [{ code: 'Workflows.Problem.AuditRequired', path: '$.transitions[0].override', max: null }, { code: 'Workflows.Problem.Missing', path: '$.transitions[0].override.who', max: null }];
+    await user.click(screen.getByRole('checkbox', { name: 'From any state' }));
+    await press(user, 'Save draft');
+    await waitFor(() => expect(document.getElementById(box()!.getAttribute('aria-describedby')!.split(' ')[1]!)!.textContent).toBe('The application has no audit trail to keep the reasons in.'));
+    expect(within(people()!).getByText('Fill this in.')).toBeTruthy();
+  });
+});
+
 describe('WorkflowActions', () => {
   const state = (key: string, label: string, category = 1) => ({ key, label, category, marks: [], retired: false });
   const view = { state: state('working', 'Working'), transitions: [{ key: 'close', label: 'Close', to: state('closed', 'Closed', 2), allowed: true, message: null }] };
@@ -594,5 +657,223 @@ describe('WorkflowActions', () => {
     done(after);
     await screen.findByText('Moved to Closed.');
     expect(onMove).toHaveBeenCalledTimes(1);
+  });
+
+  // The conditions of "Close" are not met, and this person may pass them.
+  const offer = { ...view.transitions[0]!, allowed: false, canOverride: true, message: 'Finish the tasks first.' };
+  const waiting = { ...view, transitions: [offer] };
+  const dialog = () => screen.queryByRole('dialog');
+  const box = () => within(dialog()!).getByRole('textbox', { name: /^Reason/ }) as HTMLTextAreaElement;
+  const send = (user: ReturnType<typeof userEvent.setup>) => user.click(within(dialog()!).getByRole('button', { name: 'Confirm' }));
+  const ask = async (user: ReturnType<typeof userEvent.setup>, reason?: string) => {
+    await press(user, 'Close');
+    await waitFor(() => expect(dialog()).not.toBeNull());
+    if (reason) await user.type(box(), reason);
+  };
+
+  it('asks for the reason and sends it trimmed, as a third argument', async () => {
+    const onMove = vi.fn(async () => after);
+    render(WorkflowHost, { props: { actions: { view: waiting, onMove } } });
+    const button = screen.getByRole('button', { name: 'Close' });
+    expect([button.getAttribute('aria-disabled'), button.getAttribute('aria-haspopup')]).toEqual([null, 'dialog']);
+    expect(document.getElementById(button.getAttribute('aria-describedby')!)!.textContent).toBe('Finish the tasks first. You can still do it if you write a reason.');
+    const user = userEvent.setup();
+    await ask(user, '  The customer called.  ');
+    expect(onMove).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: '\u2068Close\u2069: write a reason' }).textContent).toContain('Finish the tasks first.');
+    await send(user);
+    await screen.findByText('Moved to Closed.');
+    expect(onMove.mock.calls).toEqual([[expect.objectContaining({ key: 'close' }), expect.objectContaining({ key: 'working' }), 'The customer called.']]);
+    expect(dialog()).toBeNull();
+  });
+
+  it('gives a move without a reason two arguments, and leaves a button nobody may pass as it was', async () => {
+    const onMove = vi.fn(async (..._: unknown[]) => after);
+    render(WorkflowHost, { props: { actions: { view: { ...view, transitions: [...view.transitions, { ...offer, key: 'drop', label: 'Drop', canOverride: undefined }] }, onMove } } });
+    const user = userEvent.setup();
+    const drop = screen.getByRole('button', { name: 'Drop' });
+    expect([drop.getAttribute('aria-disabled'), drop.getAttribute('aria-haspopup')]).toEqual(['true', null]);
+    expect(document.getElementById(drop.getAttribute('aria-describedby')!)!.textContent).toBe('Finish the tasks first.');
+    await user.click(drop);
+    expect(document.querySelector('dialog')).toBeNull();
+    await press(user, 'Close');
+    await screen.findByText('Moved to Closed.');
+    expect(onMove.mock.calls.map((call) => call.length)).toEqual([2]);
+  });
+
+  it.each([
+    ['blank', '   ', 'Fill this in.'],
+    ['too long', 'x'.repeat(1001), 'This text is too long. Characters at most: 1000.'],
+  ])('sends nothing with a reason that is %s, and says so at the field', async (_, text, words) => {
+    const onMove = vi.fn(async () => after);
+    render(WorkflowHost, { props: { actions: { view: waiting, onMove } } });
+    const user = userEvent.setup();
+    await ask(user);
+    await user.click(box());
+    await user.paste(text);
+    await send(user);
+    expect(onMove).not.toHaveBeenCalled();
+    expect([box().getAttribute('aria-invalid'), document.activeElement === box()]).toEqual(['true', true]);
+    expect(box().getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)!.textContent)).toContain(words);
+    await user.clear(box());
+    await user.paste('x'.repeat(1000));
+    expect(box().getAttribute('aria-invalid')).toBeNull();
+    await send(user);
+    await waitFor(() => expect(onMove).toHaveBeenCalledTimes(1));
+  });
+
+  it('takes no press from the second click of the double click that opened the dialog', async () => {
+    const onMove = vi.fn(async () => after);
+    render(WorkflowHost, { props: { actions: { view: waiting, onMove } } });
+    const user = userEvent.setup();
+    await ask(user);
+    const confirm = within(dialog()!).getByRole('button', { name: 'Confirm' });
+    await fireEvent.click(confirm, { detail: 2 });
+    expect(box().getAttribute('aria-invalid')).toBeNull();
+    await fireEvent.click(confirm, { detail: 1 });
+    expect(box().getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('sends one move for two presses in the dialog', async () => {
+    let done = (_: unknown) => {};
+    const onMove = vi.fn(() => new Promise((resolve) => (done = resolve)));
+    render(WorkflowHost, { props: { actions: { view: waiting, onMove } } });
+    const user = userEvent.setup();
+    await ask(user, 'Why');
+    await send(user);
+    await send(user);
+    await user.click(within(dialog()!).getByRole('button', { name: 'Cancel' }));
+    expect(dialog()).not.toBeNull();
+    done(after);
+    await screen.findByText('Moved to Closed.');
+    expect(onMove).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the reason through a failure and a step-up, and shows the failure in the dialog only', async () => {
+    const stepUp = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+    const onMove = vi.fn().mockRejectedValueOnce(refused('Workflows.ReasonTooLong', { status: 422 })).mockRejectedValueOnce(refused('Bff.StepUpRequired')).mockRejectedValueOnce(refused('Bff.StepUpRequired')).mockResolvedValue(after);
+    render(WorkflowHost, { props: { config: { stepUp }, actions: { view: waiting, onMove } } });
+    const user = userEvent.setup();
+    await ask(user, 'Why');
+    const alerts = () => screen.getAllByRole('alert').map((alert) => [dialog()?.contains(alert) === true, alert.textContent !== '']);
+    for (const count of [1, 2]) {
+      await send(user);
+      await waitFor(() => expect(onMove).toHaveBeenCalledTimes(count));
+      await waitFor(() => expect(alerts()).toEqual([[false, false], [true, true]]));
+      if (count === 1) expect(within(dialog()!).getByRole('alert').textContent).toBe('The reason is too long. Shorten it.');
+      expect(box().value).toBe('Why');
+    }
+    await send(user);
+    await screen.findByText('Moved to Closed.');
+    expect(onMove.mock.calls.map((call) => call[2])).toEqual(['Why', 'Why', 'Why', 'Why']);
+    expect(stepUp).toHaveBeenCalledTimes(2);
+  });
+
+  it('forgets the reason and the failure of a dialog that was cancelled', async () => {
+    render(WorkflowHost, { props: { actions: { view: waiting, onMove: async () => { throw refused('Bff.NetworkFailure', { status: 0 }); } } } });
+    const user = userEvent.setup();
+    await ask(user, 'Why');
+    await send(user);
+    await waitFor(() => expect(within(dialog()!).getByRole('alert').textContent).not.toBe(''));
+    await user.click(within(dialog()!).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+    expect(screen.getByRole('alert').textContent).toBe('');
+    await ask(user);
+    expect([box().value, within(dialog()!).getByRole('alert').textContent]).toEqual(['', '']);
+  });
+
+  it.each(['Workflows.ConditionNotMet', 'Workflows.NotAllowed'])('closes the dialog and reads the view again after %s', async (code) => {
+    const onReload = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ ...view, transitions: [{ ...offer, canOverride: false }] });
+    render(WorkflowHost, { props: { actions: { view: waiting, onMove: async () => { throw refused(code); }, onReload } } });
+    const user = userEvent.setup();
+    await ask(user, 'Why');
+    await send(user);
+    // The view could not be read, and the page says why, with nothing in front of it.
+    await waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+    expect(screen.getByRole('alert').textContent).not.toBe('');
+    await press(user, 'Read again');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Close' }).getAttribute('aria-disabled')).toBe('true'));
+    expect([dialog(), onReload.mock.calls.length]).toEqual([null, 2]);
+  });
+
+  it.each([
+    ['another view came', {}, { view: structuredClone(waiting) }],
+    ['another entity came with the same view', { item: 'A' }, { item: 'B' }],
+    ['the entity is in another state', { item: 'A' }, { view: { ...waiting, state: state('waiting', 'Waiting') } }],
+    ['the transition is no longer offered', { item: 'A' }, { view: { ...waiting, transitions: [{ ...offer, canOverride: false }] } }],
+  ])('closes the dialog and drops the reason when %s', async (_, first, next) => {
+    const onMove = vi.fn(async () => after);
+    const { rerender } = render(WorkflowHost, { props: { actions: { view: waiting, onMove, ...first } } });
+    const user = userEvent.setup();
+    await ask(user, 'Why');
+    await rerender({ actions: { view: waiting, onMove, ...first, ...next } });
+    await waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+    expect(screen.getByRole('alert').textContent).toBe(askAgain);
+    // The first one again does not bring the dialog back.
+    await rerender({ actions: { view: waiting, onMove, ...first } });
+    expect(document.querySelector('dialog')).toBeNull();
+    await ask(user);
+    expect([box().value, onMove.mock.calls.length]).toEqual(['', 0]);
+  });
+
+  it('keeps the dialog when the page only read the same entity again', async () => {
+    const onMove = vi.fn(async (..._: unknown[]) => after);
+    const { rerender } = render(WorkflowHost, { props: { actions: { view: waiting, onMove, item: 'A' } } });
+    const user = userEvent.setup();
+    await ask(user, 'Why');
+    await rerender({ actions: { view: { ...waiting, transitions: [{ ...offer, message: 'One task left.' }] }, onMove, item: 'A' } });
+    expect(within(dialog()!).getByText(/One task left/)).toBeTruthy();
+    await send(user);
+    await screen.findByText('Moved to Closed.');
+    expect(onMove.mock.calls[0]![2]).toBe('Why');
+  });
+
+  it.each([
+    ['another entity', { item: 'B' }],
+    ['a view without the offer', { view: { ...waiting, transitions: [{ ...offer, canOverride: false }] } }],
+  ])('does not send the reason after a step-up to %s', async (_, next) => {
+    let answer!: (verified: boolean) => void;
+    const config = { stepUp: vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve))) };
+    const onMove = vi.fn().mockRejectedValueOnce(refused('Bff.StepUpRequired')).mockResolvedValue(after);
+    const { rerender } = render(WorkflowHost, { props: { config, actions: { view: waiting, onMove, item: 'A' } } });
+    const user = userEvent.setup();
+    await ask(user, 'Why');
+    await send(user);
+    await waitFor(() => expect(config.stepUp).toHaveBeenCalled());
+    await rerender({ config, actions: { view: waiting, onMove, item: 'A', ...next } });
+    answer(true);
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(askAgain));
+    expect([onMove.mock.calls.length, document.querySelector('dialog')]).toEqual([1, null]);
+  });
+
+  it.each([
+    ['another entity', { item: 'B', view: { state: state('waiting', 'Waiting'), transitions: [] } }],
+    ['the new state of the same one', { item: 'A', view: after }],
+  ])('does not ask to confirm again a move that was sent from a newer view, with %s on the page', async (_, next) => {
+    let done = (_: unknown) => {};
+    const onMove = vi.fn(() => new Promise((resolve) => (done = resolve)));
+    const { rerender } = render(WorkflowHost, { props: { actions: { view: waiting, onMove, item: 'A' } } });
+    const user = userEvent.setup();
+    await ask(user, 'Why');
+    await rerender({ actions: { view: structuredClone(waiting), onMove, item: 'A' } });
+    await send(user);
+    expect(onMove).toHaveBeenCalledTimes(1);
+    await rerender({ actions: { onMove, ...next } });
+    done(after);
+    await waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+    expect(screen.getByRole('alert').textContent).toBe('');
+  });
+
+  it('does not ask to confirm again when the page went on while the move was on its way', async () => {
+    let done = (_: unknown) => {};
+    const onMove = vi.fn(() => new Promise((resolve) => (done = resolve)));
+    const { rerender } = render(WorkflowHost, { props: { actions: { view: waiting, onMove, item: 'A' } } });
+    const user = userEvent.setup();
+    await ask(user, 'Why');
+    await send(user);
+    await rerender({ actions: { view: { state: state('waiting', 'Waiting'), transitions: [] }, onMove, item: 'B' } });
+    done(after);
+    await waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+    expect([screen.getByRole('alert').textContent, screen.queryByText(/Moved to/), screen.getByText('Waiting') !== null]).toEqual(['', null, true]);
   });
 });

@@ -1,5 +1,6 @@
 <script lang="ts">
   import './theme.css';
+  import { tick } from 'svelte';
   import { getUiContext } from './context.js';
   import { addItem, edit, leadTo, listOf, objectOf, placeText, removeItem, startsAnywhere, statesOf, transitionsOf, valueAt, wordOf, type Path } from './workflow-definition.js';
   import { getWorkflowForm } from './workflow-form.js';
@@ -11,8 +12,8 @@
   import WorkflowRule from './WorkflowRule.svelte';
   import WorkflowTexts from './WorkflowTexts.svelte';
 
-  // One transition: from where to where, who may make it or what makes it, its conditions with the message for the person,
-  // and what happens after. Not exported.
+  // One transition: from where to where, who may make it or what makes it, its conditions with the message for the person
+  // and who may pass them, and what happens after. Not exported.
   let { index, published, headingLevel }: { index: number; published: boolean; headingLevel: number } = $props();
 
   const ui = getUiContext();
@@ -41,10 +42,10 @@
     const name = (['person', 'role', 'permission'] as const).find((item) => typeof entry[item] === 'string');
     return name ? `${name}:${entry[name] as string}` : JSON.stringify(value);
   };
-  function addPerson(choice: string) {
+  function addPerson(list: Path, choice: string) {
     const at = choice.indexOf(':');
     const name = choice.slice(0, at);
-    form.apply((drawing) => addItem(drawing, [...path, 'who'], { [name]: name === 'everyone' ? true : choice.slice(at + 1) }));
+    form.apply((drawing) => addItem(drawing, list, { [name]: name === 'everyone' ? true : choice.slice(at + 1) }));
   }
 
   const trigger = $derived(wordOf(transition.trigger));
@@ -54,6 +55,18 @@
   async function addRules() {
     form.apply((drawing) => edit(drawing, [...path, 'when'], { all: [{ field: '', is: '' }] }));
     await form.focus([...path, 'when', 'all', 0, 'field']);
+  }
+
+  // One that is there already stays in the page where the host does not offer it, so that it can be taken away.
+  const canPass = $derived(Object.hasOwn(transition, 'override'));
+  const passers = $derived<Path>([...path, 'override', 'who']);
+  const passError = $derived(form.errorAt([...path, 'override']));
+  let passBox = $state<HTMLElement>();
+  // Where the host does not offer it, the box goes away with the check.
+  async function letPass(on: boolean) {
+    form.apply((drawing) => edit(drawing, [...path, 'override'], on ? { who: [] } : undefined));
+    await tick();
+    if (!passBox) await form.focus([...path, 'when']);
   }
 </script>
 
@@ -85,7 +98,7 @@
   addLabel={ui.t('kit.workflows.who_add')}
   max={form.limits.who}
   hint={ui.t(form.kind.triggers.length > 0 ? 'kit.workflows.who_hint_trigger' : 'kit.workflows.who_hint')}
-  onadd={addPerson}
+  onadd={(choice) => addPerson([...path, 'who'], choice)}
   onremove={(place) => form.apply((drawing) => removeItem(drawing, [...path, 'who'], place))}
 />
 {#if form.kind.triggers.length > 0 || transition.trigger !== undefined}
@@ -106,6 +119,29 @@
   {/if}
   {#if hasRules || transition.message !== undefined}
     <WorkflowTexts legend={ui.t('kit.workflows.message')} path={[...path, 'message']} multiline optional maxlength={form.limits.textLength} hint={ui.t('kit.workflows.message_hint')} />
+  {/if}
+  {#if canPass || (hasRules && form.kind.overrides)}
+    <div bind:this={passBox} data-kit-path={placeText([...path, 'override'])}>
+      <label class="kit-flow-check">
+        <input type="checkbox" checked={canPass} aria-describedby="{id}-pass-hint {id}-pass-error" onchange={(event) => void letPass(event.currentTarget.checked)} />
+        <span>{ui.t('kit.workflows.override')}</span>
+      </label>
+      <p id="{id}-pass-hint" class="kit-flow-check__hint">{ui.t('kit.workflows.override_hint')}</p>
+      <p id="{id}-pass-error" class="kit-flow-check__error" aria-live="polite">{passError ?? ''}</p>
+    </div>
+    {#if canPass}
+      <WorkflowPicker
+        legend={ui.t('kit.workflows.override_who')}
+        path={passers}
+        chosen={listOf(valueAt(form.drawing.definition, passers)).map(entryOf)}
+        options={people}
+        addLabel={ui.t('kit.workflows.override_who_add')}
+        max={form.limits.who}
+        hint={ui.t('kit.workflows.override_who_hint')}
+        onadd={(choice) => addPerson(passers, choice)}
+        onremove={(place) => form.apply((drawing) => removeItem(drawing, passers, place))}
+      />
+    {/if}
   {/if}
 </section>
 
@@ -147,8 +183,13 @@
     margin-block-start: 0.3em;
     accent-color: var(--kit-color-accent);
   }
-  .kit-flow-check__hint {
+  .kit-flow-check__hint,
+  .kit-flow-check__error {
+    margin: 0;
     color: var(--kit-color-text-muted);
     font-size: var(--kit-font-size-small);
+  }
+  .kit-flow-check__error {
+    color: var(--kit-color-error);
   }
 </style>

@@ -178,6 +178,7 @@ const codeMessages: Readonly<Record<string, KitMessageKey>> = {
   'Workflows.NotAllowed': 'kit.workflows.error_not_allowed',
   'Workflows.OtherState': 'kit.workflows.error_changed',
   'Workflows.ConditionNotMet': 'kit.workflows.error_condition',
+  'Workflows.ReasonTooLong': 'kit.workflows.error_reason_too_long',
   'Workflows.Changed': 'kit.workflows.error_changed',
   'Workflows.Broken': 'kit.workflows.error_broken',
   'Workflows.NotConfigured': 'kit.workflows.error_not_configured',

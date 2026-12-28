@@ -1,16 +1,20 @@
 <script lang="ts">
   import './theme.css';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { runAction } from './confirm.js';
   import { getUiContext, type StepUpHandler } from './context.js';
+  import { isolate } from './isolate.js';
   import type { WorkflowActionsProps } from './props.js';
   import { readWorkflowView, type WorkflowTransitionView, type WorkflowView } from './workflows.js';
   import Button from './Button.svelte';
+  import Dialog from './Dialog.svelte';
   import Feedback from './Feedback.svelte';
+  import WorkflowInput from './WorkflowInput.svelte';
 
   // The state of one entity and the transitions this person may make, from the view that a route of the product answers.
   // The server decides every move again, so a button here is an offer: one whose conditions are not met stays in the page
-  // with the reason, and a move that fails because somebody else moved first reads the view again and says so.
+  // with the reason, and a move that fails because somebody else moved first reads the view again and says so. Where the
+  // person may pass the conditions, the button asks them for a reason in a dialog, and the move carries it.
   let { view = $bindable(), onMove, onReload, item, disabled = false, label, class: className }: WorkflowActionsProps = $props();
 
   const ui = getUiContext();
@@ -27,13 +31,24 @@
     stale?: 'moved' | 'refused' | undefined;
     /** The person verified their identity for a move of what was here before: it was not made. */
     changed?: boolean;
+    /** Shown in the dialog that asks for the reason, which stays open. */
+    inDialog?: boolean;
   }
   let note = $state.raw<Note>();
-  let work = $state.raw<{ on: unknown; key?: string; item?: string | number | undefined; state?: string }>();
+  let work = $state.raw<{ on: unknown; key?: string; item?: string | number | undefined; state?: string; asked?: unknown }>();
   const said = $derived(note?.on === view ? note : undefined);
   // With `item` a newer view of the same entity in the same state is not another one: its buttons wait for the move too.
   const isSame = (on: unknown, about: string | number | undefined, state: string | undefined) => on === view || (about !== undefined && item === about && shown.state.key === state);
   const working = $derived(work && isSame(work.on, work.item, work.state) ? work : undefined);
+  // The transition whose reason the dialog asks for, and what it was opened on; kept until the dialog has closed.
+  let asking = $state.raw<{ on: unknown; item: string | number | undefined; state: string; transition: WorkflowTransitionView }>();
+  let open = $state(false);
+  let reason = $state('');
+  let reasonError = $state<string>();
+  const reasonLength = 1000;
+  // The same transition in the view on the page, while that is still of the same entity in the same state.
+  const asked = $derived(asking && item === asking.item && isSame(asking.on, asking.item, asking.state) ? shown.transitions.find((transition) => transition.key === asking!.transition.key && (transition.allowed || transition.canOverride)) : undefined);
+  let field = $state<HTMLElement>();
   let place = $state<HTMLElement>();
   let root = $state<HTMLElement>();
   let gone = false;
@@ -64,12 +79,47 @@
     }
   }
 
-  async function move(transition: WorkflowTransitionView) {
-    if (locked || !transition.allowed) return;
+  function press(transition: WorkflowTransitionView) {
+    if (locked) return;
+    if (transition.allowed) return void move(transition);
+    if (!transition.canOverride) return;
+    note = undefined;
+    reason = '';
+    reasonError = undefined;
+    asking = { on: view, item, state: shown.state.key, transition };
+    open = true;
+  }
+
+  function confirm(event: MouseEvent) {
+    // Not the second click of a double click on the button that opened the dialog, which lands here.
+    if (event.detail > 1 || locked || !asked) return;
+    const text = reason.trim();
+    reasonError = text === '' ? ui.t('kit.workflows.problem_missing') : text.length > reasonLength ? ui.t('kit.workflows.problem_too_long', { max: reasonLength }) : undefined;
+    if (reasonError) return field?.querySelector('textarea')?.focus();
+    void move(asked, text);
+  }
+
+  // The reason was written for one entity in one state: it goes away with them. A move on its way says itself what came of it.
+  $effect(() => {
+    if (!open || asked) return;
+    untrack(() => {
+      open = false;
+      reason = '';
+      if (work?.asked !== asking) note = { on: view, changed: true };
+    });
+  });
+
+  function closed() {
+    asking = undefined;
+    reason = '';
+  }
+
+  async function move(transition: WorkflowTransitionView, why?: string) {
+    if (locked) return;
     const before = view;
     const from = shown.state;
     const about = item;
-    const mine = { on: before, key: transition.key, item, state: from.key };
+    const mine = { on: before, key: transition.key, item, state: from.key, asked: why === undefined ? undefined : asking };
     work = mine;
     note = undefined;
     // `onMove` reads the page when it runs, so after a step-up it runs again only for the entity the person pressed the button
@@ -81,10 +131,10 @@
       (async (request) => {
         const verified = await handler(request);
         if (verified !== true) return verified;
-        changed = gone || item !== about || !isSame(before, about, from.key);
+        changed = gone || item !== about || !isSame(before, about, from.key) || (why !== undefined && !asked);
         return !changed;
       });
-    const outcome = await runAction(() => onMove(transition, from), { stepUp: again });
+    const outcome = await runAction(() => (why === undefined ? onMove(transition, from) : onMove(transition, from, why)), { stepUp: again });
     if (gone) return;
     if (changed) {
       if (!working || work === mine) note = { on: view, changed: true };
@@ -93,6 +143,8 @@
     }
     if (isSame(before, about, from.key)) {
       const now = view;
+      // What comes next is said on the page, and focus goes back to it.
+      if (outcome.status === 'done' || outdated.has(codeOf(outcome.error))) open = false;
       if (outcome.status === 'done') await moved(now, transition.to.label, outcome.value);
       else await refused(now, outcome.error);
     }
@@ -119,7 +171,7 @@
   }
 
   async function refused(before: unknown, error: unknown) {
-    if (!outdated.has(codeOf(error))) return void (note = { on: before, failure: error });
+    if (!outdated.has(codeOf(error))) return void (note = { on: before, failure: error, inDialog: open });
     if (onReload) {
       try {
         const again = await onReload();
@@ -171,19 +223,33 @@
   {#if shown.transitions.length > 0}
     <div class="kit-flow-actions__buttons">
       {#each shown.transitions as transition (transition.key)}
-        <Button aria-disabled={locked || !transition.allowed || undefined} aria-busy={working?.key === transition.key || undefined} aria-describedby={transition.allowed ? undefined : `${id}-${transition.key}`} onclick={() => void move(transition)}><bdi>{transition.label}</bdi></Button>
+        <Button aria-disabled={locked || !(transition.allowed || transition.canOverride) || undefined} aria-haspopup={transition.canOverride ? 'dialog' : undefined} aria-busy={working?.key === transition.key || undefined} aria-describedby={transition.allowed ? undefined : `${id}-${transition.key}`} onclick={() => press(transition)}><bdi>{transition.label}</bdi></Button>
       {/each}
     </div>
   {/if}
   {#if waiting.length > 0}
     <ul class="kit-flow-actions__reasons">
       {#each waiting as transition (transition.key)}
-        <li><strong><bdi>{transition.label}</bdi></strong> <span id="{id}-{transition.key}"><bdi>{transition.message ?? ui.t('kit.workflows.not_ready')}</bdi></span></li>
+        <li><strong><bdi>{transition.label}</bdi></strong> <span id="{id}-{transition.key}"><bdi>{transition.message ?? ui.t('kit.workflows.not_ready')}</bdi>{#if transition.canOverride}{' '}{ui.t('kit.workflows.override_offer')}{/if}</span></li>
       {/each}
     </ul>
   {/if}
-  <Feedback error={failureText} code={movedFirst.has(codeOf(said?.failure)) ? undefined : traceOf(said?.failure)} status={said?.status ?? ''} />
+  <Feedback error={said?.inDialog ? '' : failureText} code={movedFirst.has(codeOf(said?.failure)) ? undefined : traceOf(said?.failure)} status={said?.status ?? ''} />
   {#if said?.stale && onReload && !working}<div><Button small onclick={() => void reload()}>{ui.t('kit.workflows.read_again')}</Button></div>{/if}
+  {#if asking}
+    {@const transition = asked ?? asking.transition}
+    {@const pending = working !== undefined}
+    <Dialog bind:open title={ui.t('kit.workflows.override_title', { name: isolate(transition.label) })} description={isolate(transition.message ?? ui.t('kit.workflows.not_ready'))} dismissible={!pending} closeButton={!pending} returnFocus={() => place} onclose={closed}>
+      <div bind:this={field}>
+        <WorkflowInput label={ui.t('kit.workflows.override_reason')} value={reason} required hint={ui.t('kit.workflows.override_reason_hint', { max: reasonLength })} error={reasonError} oninput={(text) => { reason = text; reasonError = undefined; }} />
+      </div>
+      <Feedback error={said?.inDialog ? failureText : ''} code={traceOf(said?.failure)} status={pending ? ui.t('kit.confirm.working') : ''} />
+      {#snippet footer()}
+        <Button aria-disabled={pending || undefined} onclick={() => !pending && (open = false)}>{ui.t('kit.confirm.cancel')}</Button>
+        <Button tone="primary" aria-disabled={locked || undefined} onclick={confirm}>{ui.t('kit.confirm.confirm')}</Button>
+      {/snippet}
+    </Dialog>
+  {/if}
 </div>
 
 <style>

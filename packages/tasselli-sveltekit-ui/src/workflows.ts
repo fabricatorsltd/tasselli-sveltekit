@@ -65,6 +65,8 @@ export interface WorkflowKind {
   mail: boolean;
   /** Whether something can happen at the start. */
   startEffects: boolean;
+  /** Whether a transition may let somebody pass its conditions with a reason: the host has the audit trail that keeps it. False with an older host. */
+  overrides: boolean;
   maximumWorkflows: number;
 }
 
@@ -180,12 +182,14 @@ export interface WorkflowState {
   retired: boolean;
 }
 
-/** A button of an entity. One that is not allowed yet says why, in the words of the administrator. */
+/** A button of an entity. One whose conditions are not met says why, in the words of the administrator. */
 export interface WorkflowTransitionView {
   key: string;
   label: string;
   to: WorkflowState;
   allowed: boolean;
+  /** The conditions are not met, and this person may still make the move by writing a reason. */
+  canOverride: boolean;
   message: string | null;
 }
 
@@ -221,7 +225,7 @@ export function readWorkflowView(value: unknown): WorkflowView {
     state: stateOf(value.state),
     transitions: value.transitions.map((item: unknown) => {
       if (!isObject(item) || typeof item.key !== 'string') throw new TypeError('A transition of the workflow view has no key.');
-      return { key: item.key, label: typeof item.label === 'string' && item.label.trim() ? item.label : item.key, to: stateOf(item.to), allowed: item.allowed === true, message: typeof item.message === 'string' && item.message.trim() ? item.message : null };
+      return { key: item.key, label: typeof item.label === 'string' && item.label.trim() ? item.label : item.key, to: stateOf(item.to), allowed: item.allowed === true, canOverride: item.canOverride === true && item.allowed !== true, message: typeof item.message === 'string' && item.message.trim() ? item.message : null };
     }),
   };
 }

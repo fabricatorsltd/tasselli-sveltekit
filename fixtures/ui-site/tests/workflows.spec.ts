@@ -387,3 +387,102 @@ test('the buttons of an entity: somebody else moved it first', async ({ page }) 
   expect(await fits(page)).toBe(true);
   await shot(page, 'actions-moved');
 });
+
+const passable = { state: working, transitions: [{ ...ready.transitions[0], canOverride: true }, ready.transitions[1]] };
+const reasonDialog = (page: Page) => page.getByRole('dialog', { name: /Close.*: write a reason/ });
+
+test('the buttons of an entity: a reason passes the conditions, with the keyboard alone', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
+  const sent = await bff(page, { 'GET /state': { body: authenticated() }, 'GET /tickets/7/workflow': { body: passable }, 'POST /tickets/7/moves': { body: { state: closed, transitions: [] } } });
+  await page.goto(`${url}?ticket`);
+  const close = await tabTo(page, 'Close');
+  await expect(close).toHaveAccessibleDescription('Finish the open tasks first. You can still do it if you write a reason.');
+  await shot(page, 'override-offer');
+  await page.keyboard.press('Enter');
+  const dialog = reasonDialog(page);
+  await expect(dialog).toHaveAccessibleDescription(/Finish the open tasks first\./);
+  const reason = dialog.getByRole('textbox', { name: /^Reason/ });
+  await expect(reason).toBeFocused();
+  // Escape leaves nothing behind, and focus is on the button again.
+  await page.keyboard.type('Draft');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(reason).toHaveValue('');
+  await tabTo(page, 'Confirm');
+  await page.keyboard.press('Enter');
+  await expect(reason).toBeFocused();
+  await expect(reason).toHaveAccessibleDescription(/Fill this in\./);
+  await shot(page, 'override-missing', false);
+  await page.keyboard.type('The customer called.');
+  await tabTo(page, 'Confirm');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Moved to Closed.')).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText('State Closed')).toBeFocused();
+  const moves = sent.filter((item) => item.method === 'POST');
+  expect(moves.map((item) => [item.path, item.body])).toEqual([['/tickets/7/moves', { transition: 'close', from: 'working', reason: 'The customer called.' }]]);
+  expect(page.url()).not.toContain('customer');
+  expect(errors).toEqual([]);
+});
+
+test('the buttons of an entity: a double click opens the dialog, and one in it makes one move', async ({ page }) => {
+  const sent = await bff(page, { 'GET /state': { body: authenticated() }, 'GET /tickets/7/workflow': { body: passable }, 'POST /tickets/7/moves': { body: { state: closed, transitions: [] } } });
+  await page.setViewportSize({ width: 320, height: 600 });
+  await page.goto(`${url}?ticket`);
+  await button(page, 'Close').dblclick();
+  const dialog = reasonDialog(page);
+  await expect(dialog).toBeVisible();
+  const reason = dialog.getByRole('textbox', { name: /^Reason/ });
+  await expect(reason).not.toHaveAttribute('aria-invalid', 'true');
+  await reason.fill('Why');
+  expect(await fits(page)).toBe(true);
+  await shot(page, 'override-narrow', false);
+  await dialog.getByRole('button', { name: 'Confirm' }).dblclick();
+  await expect(page.getByText('Moved to Closed.')).toBeVisible();
+  expect(sent.filter((item) => item.method === 'POST')).toHaveLength(1);
+});
+
+test('the buttons of an entity: a refused reason closes the dialog, with focus back on the button', async ({ page }) => {
+  let reads = 0;
+  await bff(page, { 'GET /state': { body: authenticated() }, 'GET /tickets/7/workflow': () => ({ body: (reads += 1) === 1 ? passable : ready }), 'POST /tickets/7/moves': refusal('Workflows.ConditionNotMet') });
+  await page.goto(`${url}?ticket`);
+  await button(page, 'Close').click();
+  const dialog = reasonDialog(page);
+  await dialog.getByRole('textbox', { name: /^Reason/ }).fill('Why');
+  await dialog.getByRole('button', { name: 'Confirm' }).click();
+  await expect(page.getByText('The conditions for this move are not met.')).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  await expect(button(page, 'Close')).toBeFocused();
+  await expect(button(page, 'Close')).toHaveAttribute('aria-disabled', 'true');
+  expect(reads).toBe(2);
+});
+
+test('who may pass the conditions is chosen under them, and goes away with the last one', async ({ page }) => {
+  const at = await host(page);
+  await page.goto(url);
+  await button(page, /^Edit .*Close\W*$/).click();
+  const pass = await tabTo(page, 'Can be passed with a reason', 'checkbox');
+  await page.keyboard.press('Space');
+  await expect(pass).toBeChecked();
+  const who = page.getByRole('group', { name: 'Who may pass the conditions' });
+  await tabTo(page, 'Add who may pass the conditions', 'combobox');
+  await page.keyboard.type('Role: Team');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await expect(who.getByRole('listitem')).toHaveText(/Role: Team lead/);
+  await shot(page, 'override-editor');
+  await page.setViewportSize({ width: 320, height: 800 });
+  expect(await fits(page)).toBe(true);
+  await shot(page, 'override-editor-narrow');
+  await button(page, 'Save draft').click();
+  await expect.poll(() => puts(at.sent).at(-1)?.definition.transitions[3].override).toEqual({ who: [{ role: 'lead' }] });
+  await button(page, 'Remove all the conditions').click();
+  await expect(pass).toHaveCount(0);
+  await expect(button(page, 'Add a condition')).toBeFocused();
+  await button(page, 'Save draft').click();
+  await expect.poll(() => puts(at.sent).length).toBe(2);
+  expect(Object.keys(puts(at.sent)[1].definition.transitions[3])).toEqual(['key', 'from', 'to', 'label', 'who', 'message', 'later']);
+});
