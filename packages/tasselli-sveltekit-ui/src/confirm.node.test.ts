@@ -80,6 +80,10 @@ describe('phraseMatches', () => {
     expect(phraseMatches({ phrase: 'Caff\u00e8', caseSensitive: true }, 'Caffe\u0300')).toBe(true);
     expect(phraseMatches({ phrase: '\u200b' }, '\u200b')).toBe(true);
     expect(phraseMatches({ phrase: '\u200b' }, 'a')).toBe(false);
+    for (const none of ['\ufffe', '\uffff', '\ufdd0', '\u{1fffe}']) {
+      expect(phraseMatches({ phrase: `Ac${none}me`, caseSensitive: true }, 'Acme')).toBe(true);
+      expect(phraseMatches({ phrase: none }, '')).toBe(false);
+    }
   });
 
   it('reads every space, and a run of them, as one plain space', () => {

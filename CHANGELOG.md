@@ -282,8 +282,9 @@ code.
 - `AuthFlow` empties the password, the code and the new password whenever its screen changes, also when the product changes `mode`.
 - New message `kit.error.session_limit`, in English and Italian, for `Authentication.SessionLimit`: the account has all the sessions the host
   allows. It was the generic text.
-- `phraseMatches`, and the phrase field of a confirmation with it, leaves out every character nobody sees, as Tasselli 0.40
-  does, reads every kind of space as a plain one and compares accents in one form: the person types what the phrase shows.
+- `phraseMatches`, and the phrase field of a confirmation with it, leaves out every character nobody sees and every
+  noncharacter, as Tasselli 0.40 does, reads every kind of space as a plain one and compares accents in one form: the
+  person types what the phrase shows.
 
 ### @tasselli/sveltekit-seo
 
