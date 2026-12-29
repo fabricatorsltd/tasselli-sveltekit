@@ -9,7 +9,7 @@ import { realtimeSinkKey, realtimeSinkVersion } from './internal/realtime-sink.t
 import { recordName } from './internal/record-name.ts';
 import { rememberedCookieName } from './internal/remembered.ts';
 import { google, providerRegistry } from './providers.ts';
-import { createSession, sealedContext, tasselliBridgeCookies, tasselliSessionPaths } from './session.ts';
+import { createSession, sealedContext, tasselliSessionPaths } from './session.ts';
 import { fakeSend, memoryContextStore, requestEvent, tasselliCookie, tasselliSessionContext, tasselliSessionResponse } from './testing.ts';
 import { tasselliHeaders } from './transport.ts';
 
@@ -59,16 +59,16 @@ test('the session takes the cookies of the default prefix and the CSRF header of
   const session = createSession({ layer, transport: { config, routes: [] }, session: strategy });
   const headers = new Headers();
   const names = ['access', 'refresh', 'client', 'context', 'continuation', 'reauthentication'].map((name) => `__Host-tasselli-${name}`);
-  for (const name of [...names, '__Host-tasselli.oidc.a', '__Host-tasselli.external.a', '__Host-tasselli-rf', '__Host-other']) headers.append('set-cookie', tasselliCookie(name, 'v', { maxAge: 60 }));
+  const bridge = ['__Host-tasselli.oidc.a', '__Host-tasselli.external.a'];
+  for (const name of [...names, ...bridge, '__Host-tasselli-rf', '__Host-other']) headers.append('set-cookie', tasselliCookie(name, 'v', { maxAge: 60 }));
   const event = requestEvent({ method: 'POST', headers: { origin: 'https://app.example', 'x-app-csrf': csrf }, cookies: { '__Host-app-context': browser } });
   await layer.withContext(event, async (context) => {
     strategy.acceptResponse(event, context, headers, tasselliSessionPaths.login);
-    assert.includeMembers(Object.keys(context.cookies), names.filter((name) => !name.endsWith('continuation')));
+    assert.includeMembers(Object.keys(context.cookies), [...names, ...bridge]);
     assert.notInclude(Object.keys(context.cookies), '__Host-tasselli-rf');
     assert.notInclude(Object.keys(context.cookies), '__Host-other');
     session.admitWrite(event, context);
   });
-  assert.strictEqual(tasselliBridgeCookies.length > 0, true);
 });
 
 test('a provider flow leaves the same cookie, asked for with the same headers', async () => {
