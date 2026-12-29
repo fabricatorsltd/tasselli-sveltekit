@@ -2,6 +2,7 @@
 // the component, which owns `open` and tells the store when the dialog opened or closed.
 import { describe, expect, it, vi } from 'vitest';
 import { authenticated, failure, fakeClient } from '../../test/fixtures.js';
+import type { CeremonyAnswer, CeremonyAuthState } from '../ceremony.js';
 import { createTranslate } from '../messages.js';
 import { createConfirmation, type ConfirmationHost } from './confirmation.js';
 
@@ -137,6 +138,139 @@ describe('a held write never runs after the dialog closed', () => {
     expect(action).toHaveBeenCalledTimes(1);
     expect(host.onDone).not.toHaveBeenCalled();
     expect(store.current().pending).toBe(false);
+  });
+
+  it('asks the host for no challenge when it closed while the capability was read', async () => {
+    const state = later<CeremonyAuthState>();
+    const action = vi.fn(async () => 'deleted');
+    const { host, store } = dialog({ action, confirmable: true, client: { ...fakeClient(), state: () => state.promise } });
+    store.begin();
+    host.open = false;
+    state.resolve(capable);
+    await settled();
+    expect(action).not.toHaveBeenCalled();
+    expect(store.current()).toMatchObject({ mode: 'classic', pending: false });
+  });
+
+  it('sends no write when it closed while the challenge was verified', async () => {
+    const verified = later<CeremonyAnswer>();
+    const action = vi.fn().mockRejectedValueOnce(challenged()).mockResolvedValue('deleted');
+    const { host, store } = await challengeShown({ action, client: fakeClient({ [verify]: () => verified.promise }, capable) });
+    store.confirm();
+    host.open = false;
+    verified.resolve({ state: null } as CeremonyAnswer);
+    await settled();
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(host.onDone).not.toHaveBeenCalled();
+    expect(store.current()).toMatchObject({ mode: 'classic', pending: false });
+  });
+
+  it('verifies and sends nothing when it closed during the step-up of a challenge', async () => {
+    const stepped = later<boolean>();
+    const client = fakeClient({ [verify]: () => Promise.reject(refusal()) }, capable);
+    const action = vi.fn().mockRejectedValueOnce(challenged()).mockResolvedValue('deleted');
+    const { host, store } = await challengeShown({ action, client, stepUp: () => stepped.promise });
+    store.confirm();
+    await settled();
+    host.open = false;
+    stepped.resolve(true);
+    await settled();
+    expect(client.count(verify)).toBe(1);
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(store.current()).toMatchObject({ mode: 'classic', pending: false, failure: undefined });
+  });
+
+  it('asks for no fresh challenge when the held one expired after it closed', async () => {
+    const verified = later<CeremonyAnswer>();
+    const action = vi.fn().mockRejectedValue(challenged());
+    const { host, store } = await challengeShown({ action, client: fakeClient({ [verify]: () => verified.promise }, capable) });
+    store.confirm();
+    host.open = false;
+    verified.reject(failure('Bff.ChallengeExpired', { status: 409 }));
+    await settled();
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(store.current()).toMatchObject({ mode: 'classic', pending: false });
+  });
+});
+
+describe('back from a provider', () => {
+  it('sends the held write only while the dialog it opened is open', async () => {
+    for (const stays of [true, false]) {
+      const back = { provider: 'google', session: 's1', resume: { kind: 'action', operation: '/delete/resume', originalRequestId: 'r1' }, expiresAt: Date.now() + 60_000 };
+      vi.stubGlobal('sessionStorage', { getItem: () => JSON.stringify(back), removeItem: () => {} });
+      const completed = later<CeremonyAnswer>();
+      const client = fakeClient({ '/reauthentication/external/complete': () => completed.promise, '/delete/resume': () => Promise.reject(challenged()) }, capable);
+      const action = vi.fn(async () => 'deleted');
+      const { host, store } = dialog({ action, confirmable: true, client, resume: '/delete/resume' });
+      const returned = store.returned();
+      await settled();
+      expect(host.open).toBe(true);
+      if (!stays) host.open = false;
+      completed.resolve({ state: null } as CeremonyAnswer);
+      await returned;
+      vi.unstubAllGlobals();
+      expect(client.count('/delete/resume')).toBe(stays ? 1 : 0);
+      expect(action).not.toHaveBeenCalled();
+      expect(store.current()).toMatchObject({ mode: stays ? 'challenge' : 'classic', pending: false });
+    }
+  });
+});
+
+describe('an answer that arrives after the dialog closed', () => {
+  it('reports a write that was already sent, and leaves the next opening alone', async () => {
+    const sent = later<unknown>();
+    const next = later<unknown>();
+    const action = vi.fn().mockRejectedValueOnce(challenged()).mockReturnValueOnce(sent.promise).mockReturnValueOnce(next.promise);
+    const { host, store } = await challengeShown({ action });
+    store.confirm();
+    await settled();
+    host.open = false;
+    host.open = true;
+    await settled();
+    expect(action).toHaveBeenCalledTimes(3);
+    sent.resolve('deleted');
+    await settled();
+    expect(host.onDone).toHaveBeenCalledWith('deleted');
+    expect(host.open).toBe(true);
+    expect(store.current()).toMatchObject({ mode: 'asking', pending: true });
+    next.reject(challenged());
+    await settled();
+    expect(store.current()).toMatchObject({ mode: 'challenge', pending: false });
+  });
+
+  it('keeps an opening waiting when a classic run of an earlier one ends', async () => {
+    const sent = later<unknown>();
+    const state = later<CeremonyAuthState>();
+    const client = { ...fakeClient(), state: vi.fn().mockResolvedValueOnce(authenticated()).mockReturnValueOnce(state.promise) };
+    const action = vi.fn(() => sent.promise);
+    const { host, store } = dialog({ action, confirmable: true, client });
+    store.begin();
+    await settled();
+    store.confirm();
+    host.open = false;
+    host.open = true;
+    sent.resolve('done');
+    await settled();
+    expect(store.current()).toMatchObject({ mode: 'asking', pending: true });
+    store.confirm();
+    expect(action).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a failure of it, and shows no challenge of it', async () => {
+    const lost = failure('Bff.NetworkFailure', { status: 0 });
+    for (const [answer, told] of [[lost, 1], [challenged('changed'), 0]] as const) {
+      const sent = later<unknown>();
+      const { host, store } = await challengeShown({ action: vi.fn().mockRejectedValueOnce(challenged()).mockReturnValueOnce(sent.promise) });
+      vi.mocked(host.shown).mockClear();
+      store.confirm();
+      await settled();
+      host.open = false;
+      sent.reject(answer);
+      await settled();
+      expect(host.onError).toHaveBeenCalledTimes(told);
+      expect(host.shown).not.toHaveBeenCalled();
+      expect(store.current()).toMatchObject({ mode: 'classic', pending: false, failure: undefined, challenge: undefined });
+    }
   });
 });
 

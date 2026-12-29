@@ -88,6 +88,8 @@ export function createConfirmation(host: ConfirmationHost): Confirmation {
   const listeners = new Set<(state: ConfirmationState) => void>();
   // Counts the closings, so a verification that outlives its opening runs nothing.
   let closings = 0;
+  // Counts what was started: only the last start says when the dialog stops waiting.
+  let starts = 0;
   // Set once the page came back from a provider verification: it has no body of its own to send, so the BFF's held write
   // is sent again by `resume`, under the request id of the first send.
   let resumedFrom: string | undefined;
@@ -99,6 +101,18 @@ export function createConfirmation(host: ConfirmationHost): Confirmation {
   function set(next: Partial<ConfirmationState>) {
     state = { ...state, ...next };
     for (const listener of [...listeners]) listener(state);
+  }
+
+  // One run of the flow. `over`: its dialog closed or left the page, so it sends nothing more and draws nothing.
+  function start() {
+    const opening = closings;
+    const mine = ++starts;
+    return {
+      over: () => destroyed || closings !== opening,
+      end: () => {
+        if (mine === starts) set({ pending: false });
+      },
+    };
   }
 
   // Something else is here now: nothing runs, and the person is asked about that.
@@ -113,6 +127,7 @@ export function createConfirmation(host: ConfirmationHost): Confirmation {
     const asked = host.question;
     if (fromDialog && question !== undefined && question !== asked) return askAgain();
     set({ pending: true, failure: undefined, moved: false });
+    const running = start();
     const opening = closings;
     let changed = false;
     let closed = false;
@@ -134,7 +149,7 @@ export function createConfirmation(host: ConfirmationHost): Confirmation {
       return action();
     };
     const outcome = await runAction(run, { isStepUp: host.isStepUp, stepUp: again });
-    set({ pending: false });
+    running.end();
     if (closed) return;
     if (changed) return askAgain();
     // The dialog was closed and opened again while this ran: what is on screen now is another question.
@@ -156,9 +171,16 @@ export function createConfirmation(host: ConfirmationHost): Confirmation {
   }
 
   // What a confirmable send came to, for the open dialog.
-  function settle(outcome: ConfirmableOutcome, reason?: string) {
+  function settle(outcome: ConfirmableOutcome, running: ReturnType<typeof start>, reason?: string) {
     if (destroyed) return;
-    set({ pending: false });
+    running.end();
+    if (running.over()) {
+      // The write was on its way when the dialog closed: the page hears what it came to, and the dialog stays as it is.
+      const { onDone, onError } = host;
+      if (outcome.status === 'done' || outcome.status === 'completed') onDone?.(outcome.status === 'done' ? outcome.value : undefined);
+      else if (outcome.status === 'failed') onError?.(outcome.error);
+      return;
+    }
     if (outcome.status === 'done' || outcome.status === 'completed') {
       host.open = false;
       const { onDone } = host;
@@ -185,11 +207,12 @@ export function createConfirmation(host: ConfirmationHost): Confirmation {
   // Opened in confirmable mode: the capability is read from the checked state, then the action runs for its challenge.
   async function ask(reason?: string) {
     set({ pending: true, failure: undefined, challenge: undefined, notice: '', mode: 'asking' });
+    const running = start();
     const { client } = host;
     // Without a client the host's capability cannot be read, and a quiet classic dialog would hide that the host's
     // challenge is never used: the dialog fails as a ceremony component without a client does, and nothing is sent.
     if (!client) {
-      settle({ status: 'failed', error: new TypeError('ConfirmDialog with confirmable needs a client: pass `client` or give the UiProvider one.') });
+      settle({ status: 'failed', error: new TypeError('ConfirmDialog with confirmable needs a client: pass `client` or give the UiProvider one.') }, running);
       return;
     }
     if (resumedFrom === undefined) {
@@ -197,18 +220,18 @@ export function createConfirmation(host: ConfirmationHost): Confirmation {
       try {
         can = confirmsActions(await client.state());
       } catch (error) {
-        if (destroyed) return;
+        if (running.over()) return running.end();
         set({ pending: false, mode: 'classic', failure: { error } });
         return;
       }
-      if (destroyed) return;
+      if (running.over()) return running.end();
       if (!can) {
         // An older host, or one without the guard: the classic dialog, so no write goes out before a confirmation.
         set({ pending: false, mode: 'classic' });
         return;
       }
     }
-    settle(await sendConfirmable(send), reason);
+    settle(await sendConfirmable(send), running, reason);
   }
 
   // Confirm in a challenge: verify it (a step-up refusal goes to the handler, limited to the methods that meet the
@@ -218,10 +241,16 @@ export function createConfirmation(host: ConfirmationHost): Confirmation {
     const { client } = host;
     if (state.pending || !current || !client) return;
     set({ pending: true, failure: undefined });
+    const running = start();
     const handler = host.stepUp;
-    const wrapped: StepUpHandler | undefined = handler && ((request) => handler({ ...request, ...stepUpFor(current, host.resume === undefined ? undefined : { operation: host.resume, key: host.resumeKey }) }));
+    const wrapped: StepUpHandler | undefined =
+      handler &&
+      (async (request) => {
+        const verified = await handler({ ...request, ...stepUpFor(current, host.resume === undefined ? undefined : { operation: host.resume, key: host.resumeKey }) });
+        return verified === true && !running.over();
+      });
     const verified = await runAction(() => client.operation(host.verify, { originalRequestId: current.originalRequestId, ...(current.phrase ? { phrase: state.phrase } : {}) }), { isStepUp: host.isStepUp, stepUp: wrapped });
-    if (destroyed) return;
+    if (running.over()) return running.end();
     if (verified.status === 'failed') {
       const code = errorCode(verified.error);
       // The challenge ended (expired, locked, another binding): the person starts over with a fresh one.
@@ -237,7 +266,7 @@ export function createConfirmation(host: ConfirmationHost): Confirmation {
       }
       return;
     }
-    settle(await sendConfirmable(send));
+    settle(await sendConfirmable(send), running);
   }
 
   return {
@@ -291,19 +320,21 @@ export function createConfirmation(host: ConfirmationHost): Confirmation {
       resumedFrom = back.resume.originalRequestId;
       set({ mode: 'asking', pending: true });
       host.open = true;
+      const running = start();
       // The provider refused (or the person cancelled there): its own code, and nothing to resume.
       const refused = reauthenticationRefusal(signedIn);
       if (refused) {
-        settle({ status: 'failed', error: refused });
+        settle({ status: 'failed', error: refused }, running);
         return;
       }
       try {
         await completeProviderVerification(client);
       } catch (error) {
-        settle({ status: 'failed', error });
+        settle({ status: 'failed', error }, running);
         return;
       }
-      settle(await sendConfirmable(send));
+      if (running.over()) return running.end();
+      settle(await sendConfirmable(send), running);
     },
     destroy() {
       destroyed = true;
