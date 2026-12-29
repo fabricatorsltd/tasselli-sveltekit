@@ -1,10 +1,27 @@
-import type { Cookies } from '@sveltejs/kit';
-
 // A person's saved language drives the UI language on every device. When the server reads it, it writes it into the
 // UI locale cookie (Paraglide's by default) together with a source cookie holding the same value, which marks the UI
 // cookie as written from the account rather than chosen on this device.
 
-export type LocaleCookies = Pick<Cookies, 'get' | 'set' | 'delete'>;
+/** The attributes a cookie is written with, as SvelteKit's `cookies.set` takes them. */
+interface CookieAttributes {
+  encode?: (value: string) => string;
+  maxAge?: number;
+  expires?: Date;
+  domain?: string;
+  path?: string;
+  httpOnly?: boolean;
+  secure?: boolean;
+  partitioned?: boolean;
+  priority?: 'low' | 'medium' | 'high';
+  sameSite?: boolean | 'lax' | 'strict' | 'none';
+}
+
+/** The cookies of a request: SvelteKit's `event.cookies` is one. */
+export interface LocaleCookies {
+  get: (name: string, options?: { decode?: (value: string) => string | undefined }) => string | undefined;
+  set: (name: string, value: string, options?: CookieAttributes) => void;
+  delete: (name: string, options?: CookieAttributes) => void;
+}
 
 export interface LocaleCookieOptions {
   /** The UI locale cookie. Defaults to Paraglide's `PARAGLIDE_LOCALE`. */
@@ -39,7 +56,7 @@ function names(options: LocaleCookieOptions) {
  * apply its own default.
  */
 export function chosenLocale(
-  cookies: Pick<Cookies, 'get'> | undefined,
+  cookies: Pick<LocaleCookies, 'get'> | undefined,
   options: LocaleCookieOptions & { locales: readonly string[]; preferred?: string | null | undefined },
 ): string | undefined {
   const { locales, preferred } = options;
