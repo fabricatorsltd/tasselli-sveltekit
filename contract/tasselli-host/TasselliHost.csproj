@@ -79,6 +79,17 @@
   <ItemGroup Condition="'$(TasselliSearch)' == 'true'">
     <PackageReference Include="Tasselli.Search.AspNetCore" Version="$(TasselliVersion)" />
   </ItemGroup>
+  <!-- Workflows need Tasselli.Workflows.* (Tasselli 0.40 and later); older builds leave them out. -->
+  <PropertyGroup Condition="'$(TasselliWorkflows)' == 'true'">
+    <DefineConstants>$(DefineConstants);TASSELLI_WORKFLOWS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TasselliWorkflows)' != 'true'">
+    <Compile Remove="Workflows.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TasselliWorkflows)' == 'true'">
+    <PackageReference Include="Tasselli.Workflows.AspNetCore" Version="$(TasselliVersion)" />
+    <PackageReference Include="Tasselli.Workflows.EntityFrameworkCore" Version="$(TasselliVersion)" />
+  </ItemGroup>
   <!-- The fresh factor for account changes (AccountChange.Mode) exists from 0.36; the host turns it on for its own run only. -->
   <PropertyGroup Condition="'$(TasselliAccountChange)' == 'true'">
     <DefineConstants>$(DefineConstants);TASSELLI_ACCOUNT_CHANGE</DefineConstants>

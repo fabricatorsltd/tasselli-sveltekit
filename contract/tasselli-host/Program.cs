@@ -146,6 +146,9 @@ ContractWebhooks.AddServices(services);
 #if TASSELLI_SEARCH
 ContractSearch.AddServices(services);
 #endif
+#if TASSELLI_WORKFLOWS
+ContractWorkflows.AddServices(services);
+#endif
 // The user agent a login sends is recorded, so the session list shows the browser the BFF forwards.
 services.AddTasselliSessionHttp(options =>
 {
@@ -394,7 +397,7 @@ app.UseAuthorization();
 app.UseTasselliActionConfirmation();
 #endif
 // One rate limiter in the pipeline for the inbox, presence, webhook and search routes alike.
-#if TASSELLI_NOTIFICATIONS || TASSELLI_PRESENCE || TASSELLI_WEBHOOKS || TASSELLI_SEARCH
+#if TASSELLI_NOTIFICATIONS || TASSELLI_PRESENCE || TASSELLI_WEBHOOKS || TASSELLI_SEARCH || TASSELLI_WORKFLOWS
 app.UseRateLimiter();
 #endif
 app.MapTasselliSessions();
@@ -421,6 +424,9 @@ ContractWebhooks.Map(app);
 #endif
 #if TASSELLI_SEARCH
 ContractSearch.Map(app);
+#endif
+#if TASSELLI_WORKFLOWS
+ContractWorkflows.Map(app);
 #endif
 #if TASSELLI_NOTIFICATIONS
 ContractNotifications.Map(app);
@@ -1038,6 +1044,9 @@ internal sealed class ContractContext(DbContextOptions<ContractContext> options)
 #endif
 #if TASSELLI_WEBHOOKS
         modelBuilder.ApplyTasselliWebhooks();
+#endif
+#if TASSELLI_WORKFLOWS
+        ContractWorkflows.Model(modelBuilder);
 #endif
 #if TASSELLI_REMEMBERED_FACTOR
         modelBuilder.ApplyConfiguration(new RememberedFactorConfiguration());
