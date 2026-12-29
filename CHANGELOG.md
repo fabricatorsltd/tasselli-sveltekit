@@ -3,6 +3,18 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## Unreleased
+
+**Migration:** from 0.10.0 nothing is to be done. From 0.9 or earlier, never let an older instance run beside this version:
+it cannot open a context this version wrote, takes the browser for a new visitor, and that person signs in again. Stop every
+older instance first, or update all of them to 0.10.0 and then to this version.
+
+### Changes
+
+- `@tasselli/sveltekit-bff`: stored contexts are sealed under a subkey of `STATE_KEY` for records alone. A context sealed
+  before still opens, and moves to the subkey with its next write. A rollback to 0.10.0 keeps the sessions; one to an earlier
+  version does not.
+
 ## 0.10.0 (2026-12-29)
 
 The Kit side of Tasselli 0.40, and it still works with every release from 0.32.0: workflows that an administrator draws, the

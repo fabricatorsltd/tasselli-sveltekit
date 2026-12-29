@@ -41,7 +41,7 @@ afterEach(async () => {
 });
 
 const key = randomBytes(32).toString('base64url');
-const configFor = (dir: string) =>
+const configFor = (dir: string, more: { stateKeyPrevious?: string } = {}) =>
   defineBffConfig(
     () => ({
       publicOrigin: 'https://app.example',
@@ -50,6 +50,7 @@ const configFor = (dir: string) =>
       locales: ['en'],
       baseLocale: 'en',
       stateDirectory: dir,
+      ...more,
       stateKey: key,
       singleNode: 'true',
     }),
@@ -113,7 +114,7 @@ test('the context layer reads files sealed in the earlier file layout (iv, tag, 
   assert.deepEqual(seen, { csrf: false, binding: 'bind' }, 'the stored token of the earlier layout is dropped; the token now derives from the id');
 });
 
-test('a record is sealed as an instance on 0.9 reads it; one that a later version sealed under the subkey opens too', async () => {
+test('a record is sealed under a subkey of its own; one sealed under the state key itself opens and moves to the subkey with its next write', async () => {
   directory = await mkdtemp(join(tmpdir(), 'kit-store-'));
   const id = 'e'.repeat(43);
   const file = join(directory, `${createHash('sha256').update(id).digest('hex')}.sealed`);
@@ -136,17 +137,23 @@ test('a record is sealed as an instance on 0.9 reads it; one that a later versio
       return undefined;
     }
   };
-  const layer = createContextLayer({ config: configFor(directory), store: fileContextStore({ directory }) });
+  const store = fileContextStore({ directory });
+  const layer = createContextLayer({ config: configFor(directory), store });
   const open = (change = false) => layer.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => {
     if (change) context.refreshRetry = randomBytes(4).toString('hex');
     return context.cookies.access?.value;
   });
-  await write(recordKey, 'later');
-  assert.strictEqual(await open(), 'later');
-  assert.strictEqual(await opens(recordKey), 'later', 'a read writes nothing');
+  await write(stateKey, 'earlier');
+  assert.strictEqual(await open(), 'earlier');
+  assert.strictEqual(await opens(stateKey), 'earlier', 'a read writes nothing');
   await open(true);
-  assert.deepEqual([await opens(stateKey), await opens(recordKey)], ['later', undefined]);
-  assert.strictEqual(await open(), 'later');
+  assert.deepEqual([await opens(stateKey), await opens(recordKey)], [undefined, 'earlier']);
+  assert.strictEqual(await open(), 'earlier');
+  const previous = randomBytes(32);
+  await write(previous, 'before the change');
+  const changed = createContextLayer({ config: configFor(directory, { stateKeyPrevious: previous.toString('base64url') }), store });
+  const kept = await changed.withContext(requestEvent({ cookies: { '__Host-app-context': id } }), async (context) => context.cookies.access?.value);
+  assert.strictEqual(kept, 'before the change', 'the previous key opens the earlier seal too');
   await write(randomBytes(32), 'another key');
   assert.isUndefined(await open());
 });
