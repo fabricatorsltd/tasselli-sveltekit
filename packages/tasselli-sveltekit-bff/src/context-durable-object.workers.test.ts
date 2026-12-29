@@ -2,7 +2,7 @@
 import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
 import { createContextLayer, namespacedStore } from './context.ts';
-import { durableObjectContextStore, type ContextObjectNamespace } from './context-durable-object.ts';
+import { ContextStoreObject, durableObjectContextStore, type ContextObjectNamespace } from './context-durable-object.ts';
 import { recordLifetimes } from './internal/record-lifetime.ts';
 import { recordName } from './internal/record-name.ts';
 import { requestEvent } from './testing.ts';
@@ -281,4 +281,21 @@ test('a late binding that throws or is no namespace is a missing one; a callable
   assert.isNull(await durableObjectContextStore(callable as never).read(id()));
   assert.throws(() => durableObjectContextStore(undefined as never), TypeError);
   assert.throws(() => durableObjectContextStore((() => undefined) as never, { pruneAfterMs: 0 }), /pruneAfterMs/);
+});
+
+test('the object keeps its record under the storage key of before, and nothing else', async () => {
+  // The binding shows no storage of its objects, so this object gets one that can be listed.
+  const entries = new Map<string, unknown>();
+  const object = new ContextStoreObject({
+    storage: {
+      get: async (key) => entries.get(key),
+      put: async (key, value) => void entries.set(key, value),
+      deleteAll: async () => entries.clear(),
+      setAlarm: async () => undefined,
+      deleteAlarm: async () => undefined,
+    },
+  });
+  const store = durableObjectContextStore({ idFromName: (name) => name, get: () => ({ fetch: (input, init) => object.fetch(new Request(input, init)) }) });
+  assert.strictEqual(await store.write(id(), bytes(1), null), 1);
+  assert.deepEqual([...entries.keys()], ['record'], 'another key loses every record stored before a deploy');
 });
