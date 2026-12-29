@@ -20,7 +20,8 @@ older instance first, or update all of them to 0.10.0 and then to this version.
 ### Fixes
 
 - `@tasselli/sveltekit-ui`: a `ConfirmDialog` with `confirmable` that the page closes while the person verifies sends nothing
-  more. Once it says that the action cannot be confirmed, Enter in the phrase field runs nothing.
+  more, and what arrives late from a closed opening no longer changes the dialog opened again. Once it says that the action
+  cannot be confirmed, Enter in the phrase field runs nothing.
 
 ## 0.10.0 (2026-12-29)
 
