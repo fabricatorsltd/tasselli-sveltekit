@@ -108,25 +108,26 @@ test('a rotation racing a write: never both, and a losing rotation leaves no new
 });
 
 test('a record not written for the prune period reads as absent, and its alarm deletes the object storage', async () => {
-  // A 1 s period with 400 ms of slack on each side, so a loaded host does not turn a stall into a failure.
-  const store = durableObjectContextStore(namespace(), { pruneAfterMs: 1000 });
-  const key = id();
-  await store.write(key, bytes(1), null);
-  assert.deepEqual(await store.read(key), { sealed: bytes(1), version: 1 });
-  await sleep(600);
-  assert.strictEqual(await store.write(key, bytes(2), 1), 2, 'a write renews the period');
-  await sleep(600);
-  assert.deepEqual(await store.read(key), { sealed: bytes(2), version: 2 }, 'still live after the renewal, past the first period');
-  await sleep(700);
-  assert.isNull(await store.read(key), 'past the period it is gone for readers at once');
-  assert.strictEqual(await store.write(key, bytes(3), null), 1, 'and may be created again');
-
+  // A 4 s period with 1.6 s of slack on each side: on Windows the storage of a new object can take over 400 ms.
+  const store = durableObjectContextStore(namespace(), { pruneAfterMs: 4000 });
   const pruned = id();
   await store.write(pruned, bytes(1), null);
   // The object refuses a foreign key while it holds a record; once the alarm cleared it, it holds none.
   assert.strictEqual((await direct(pruned, 'read', { 'x-context-key': 'someone-else' })).status, 403);
+
+  const key = id();
+  await store.write(key, bytes(1), null);
+  assert.deepEqual(await store.read(key), { sealed: bytes(1), version: 1 });
+  await sleep(2400);
+  assert.strictEqual(await store.write(key, bytes(2), 1), 2, 'a write renews the period');
+  await sleep(2400);
+  assert.deepEqual(await store.read(key), { sealed: bytes(2), version: 2 }, 'still live after the renewal, past the first period');
+  await sleep(2800);
+  assert.isNull(await store.read(key), 'past the period it is gone for readers at once');
+  assert.strictEqual(await store.write(key, bytes(3), null), 1, 'and may be created again');
+
   let status = 403;
-  for (let attempt = 0; attempt < 80 && status === 403; attempt++) {
+  for (let attempt = 0; attempt < 120 && status === 403; attempt++) {
     await sleep(100);
     status = (await direct(pruned, 'read', { 'x-context-key': 'someone-else' })).status;
   }
@@ -137,7 +138,7 @@ test('a record with a time of its own reads as absent after it, and its alarm de
   const store = durableObjectContextStore(namespace());
   const short = (...values: number[]) => {
     const sealed = bytes(...values);
-    recordLifetimes.set(sealed, 1000);
+    recordLifetimes.set(sealed, 4000);
     return sealed;
   };
   const [key, renewed, from, moved] = [id(), id(), id(), id()];
@@ -150,7 +151,7 @@ test('a record with a time of its own reads as absent after it, and its alarm de
   // The object refuses a foreign key while it holds a record; once the alarm cleared it, it holds none.
   for (const name of [key, moved]) {
     let status = 403;
-    for (let attempt = 0; attempt < 80 && status === 403; attempt++) {
+    for (let attempt = 0; attempt < 120 && status === 403; attempt++) {
       await sleep(100);
       status = (await direct(name, 'read', { 'x-context-key': 'someone-else' })).status;
     }
