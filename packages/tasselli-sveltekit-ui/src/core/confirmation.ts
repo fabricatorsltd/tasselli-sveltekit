@@ -60,7 +60,7 @@ export interface Confirmation {
   type(phrase: string): void;
   /** Runs the action at once, without the dialog. */
   skip(): void;
-  /** Confirm: runs the action, or verifies the challenge and sends the write again. Nothing while the phrase is missing. */
+  /** Confirm: runs the action, or verifies the challenge and sends the write again. Nothing while the phrase is missing, or when nothing can be confirmed. */
   confirm(): void;
   /** The dialog is open, however it was opened. A confirmable one asks the action for its challenge, once for each opening. */
   opened(): void;
@@ -282,7 +282,7 @@ export function createConfirmation(host: ConfirmationHost): Confirmation {
     type: (phrase) => set({ phrase }),
     skip: () => void execute(false),
     confirm() {
-      if (!phraseGiven(state, host.typed)) return;
+      if (state.mode === 'failed' || !phraseGiven(state, host.typed)) return;
       if (state.mode === 'challenge') void confirmChallenge();
       else void execute(true);
     },

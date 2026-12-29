@@ -89,6 +89,32 @@ describe('a held write never runs twice', () => {
   });
 });
 
+describe('Confirm once nothing can be confirmed', () => {
+  // The phrase field stays on the page then, and Enter in it is a Confirm.
+  it('runs nothing without a client', async () => {
+    const action = vi.fn(async () => 'done');
+    const { host, store } = dialog({ action, confirmable: true, typed: { phrase: 'Acme' } });
+    store.begin();
+    expect(store.current().mode).toBe('failed');
+    store.type('Acme');
+    store.confirm();
+    await settled();
+    expect(action).not.toHaveBeenCalled();
+    expect(host.open).toBe(true);
+  });
+
+  it('does not send a verified write again when its answer was lost', async () => {
+    const action = vi.fn().mockRejectedValueOnce(challenged()).mockRejectedValueOnce(failure('Bff.NetworkFailure', { status: 0 })).mockResolvedValue('deleted');
+    const { store } = await challengeShown({ action, typed: { phrase: 'Acme' } });
+    store.confirm();
+    await vi.waitFor(() => expect(store.current()).toMatchObject({ mode: 'failed', pending: false }));
+    store.type('Acme');
+    store.confirm();
+    await settled();
+    expect(action).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('a held write never runs for a question that changed', () => {
   it('asks again when the question changed before Confirm', async () => {
     const action = vi.fn(async () => 'done');
