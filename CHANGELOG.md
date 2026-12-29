@@ -14,6 +14,13 @@ older instance first, or update all of them to 0.10.0 and then to this version.
 - `@tasselli/sveltekit-bff`: stored contexts are sealed under a subkey of `STATE_KEY` for records alone. A context sealed
   before still opens, and moves to the subkey with its next write. A rollback to 0.10.0 keeps the sessions; one to an earlier
   version does not.
+- The code of the BFF, of the SEO head and of the interface that does not need SvelteKit or Svelte is now kept apart from the
+  rest inside each package (RFC 0018, first two parts). Imports, exports, types and behavior are the same.
+
+### Fixes
+
+- `@tasselli/sveltekit-ui`: a `ConfirmDialog` with `confirmable` that the page closes while the person verifies sends nothing
+  more. Once it says that the action cannot be confirmed, Enter in the phrase field runs nothing.
 
 ## 0.10.0 (2026-12-29)
 
