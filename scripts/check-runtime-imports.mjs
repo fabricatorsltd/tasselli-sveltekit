@@ -1,8 +1,10 @@
 // Fails when a runtime module of a Kit package (source or dist) imports a Node built-in, reads process or Buffer, or
 // calls the global fetch. Subpaths marked "node-only" in package.json are exempt from the Node checks; packages whose
 // subpaths are all "build-time" (dev dependencies that never ship to production) are skipped.
+// It also fails when the framework-free code (core and internal, source and dist, declarations included) imports
+// SvelteKit or Svelte, types included, itself or through a relative import.
 import { readFile, readdir } from 'node:fs/promises';
-import { join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { isNodeBuiltin, nodeOnlyFiles } from './runtime-guard.mjs';
 
 const root = resolve(import.meta.dirname, '..');
@@ -14,8 +16,43 @@ const nodeGlobals = /(?<![.\w$])(?:process|Buffer|__dirname|__filename)\b(?!\s*:
 // any other reference to the global is not.
 const globalFetch = /(?<![.\w$])(?<!\basync\s+)fetch\b(?!\s*:)|\b(?:globalThis|self|window)\s*\.\s*fetch\b/;
 
+const framework = /^(?:@sveltejs\/|svelte(?:\/|$)|\$(?:app|env)\/)/;
+const reference = /^\/\/\/\s*<reference\s+(?:types|path)\s*=\s*(['"])([^'"]+)\1/gm;
+
 const problems = [];
 let checked = 0;
+let frameworkFree = 0;
+const seen = new Set();
+
+// Only whole-line and block comments are dropped, so a '//' inside a string never hides code after it.
+const code = (text) => text.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/(?!.*kit-allow-global-fetch).*$/gm, '');
+
+// The file behind a relative import: a declaration leads to declarations, a module to a module.
+async function readImport(from, id) {
+  const path = resolve(dirname(from), id);
+  const stem = path.replace(/(?:\.d)?\.(?:ts|js|mjs)$/, '');
+  const candidates = from.endsWith('.d.ts') ? [`${stem}.d.ts`, `${stem}/index.d.ts`] : [path, `${stem}.ts`, `${stem}.js`, `${path}/index.ts`, `${path}/index.js`];
+  for (const file of candidates) {
+    try {
+      return [file, await readFile(file, 'utf8')];
+    } catch {
+      // The next candidate.
+    }
+  }
+  return [];
+}
+
+async function frameworkImports(file, text, chain) {
+  seen.add(file);
+  const ids = [...code(text).matchAll(specifier), ...text.matchAll(reference)].map((match) => match[2]);
+  for (const id of ids) {
+    if (framework.test(id)) problems.push(`${chain}: imports "${id}" in framework-free code`);
+    if (!id.startsWith('.')) continue;
+    const [next, source] = await readImport(file, id);
+    if (next && !seen.has(next)) await frameworkImports(next, source, `${chain} > ${relative(root, next)}`);
+  }
+}
+
 for (const name of await readdir(join(root, 'packages'))) {
   const directory = join(root, 'packages', name);
   const runtime = Object.values(JSON.parse(await readFile(join(directory, 'package.json'), 'utf8')).fabricators?.runtime ?? {});
@@ -28,10 +65,14 @@ for (const name of await readdir(join(root, 'packages'))) {
       continue;
     }
     for (const entry of entries) {
-      if (!/\.(?:ts|js|mjs|svelte)$/.test(entry) || entry.endsWith('.d.ts') || /\.test\.ts$/.test(entry)) continue;
+      if (!/\.(?:ts|js|mjs|svelte)$/.test(entry) || /\.test\.ts$/.test(entry)) continue;
       const file = join(directory, folder, entry);
-      // Only whole-line and block comments are dropped, so a '//' inside a string never hides code after it.
-      const source = (await readFile(file, 'utf8')).replace(/\/\*[\s\S]*?\*\/|^\s*\/\/(?!.*kit-allow-global-fetch).*$/gm, '');
+      if (/^(?:core|internal)$/.test(entry.split(sep)[0])) {
+        frameworkFree++;
+        if (!seen.has(file)) await frameworkImports(file, await readFile(file, 'utf8'), relative(root, file));
+      }
+      if (entry.endsWith('.d.ts')) continue;
+      const source = code(await readFile(file, 'utf8'));
       checked++;
       const where = relative(root, file);
       const exempt = nodeOnly.has(file);
@@ -51,5 +92,5 @@ if (problems.length) {
   console.error(problems.join('\n'));
   process.exitCode = 1;
 } else {
-  console.log(`runtime imports: ${checked} files checked, ${nodeOnly.size} node-only entry files exempt`);
+  console.log(`runtime imports: ${checked} files checked, ${nodeOnly.size} node-only entry files exempt, ${frameworkFree} files free of SvelteKit`);
 }
