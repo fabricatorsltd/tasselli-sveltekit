@@ -1,14 +1,14 @@
-import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
+import type { BffEvent, BffHandler } from './event.ts';
 import type { KitContext } from './context.ts';
 import type { Bff } from './index.ts';
-import { background } from './internal/access-refusal.ts';
-import { AppError } from './internal/app-error.ts';
-import { answerError } from './internal/error-response.ts';
-import { bffInternals } from './internal/bff-internals.ts';
-import type { HubConnector } from './internal/hub-protocol.ts';
-import { hubStream, sharedStreamTiming, type HubStreamDefaults, type HubStreamOptions } from './internal/hub-stream.ts';
-import { exactMembers, readJsonBody } from './internal/json-body.ts';
-import { safePath } from './internal/target.ts';
+import { background } from '../internal/access-refusal.ts';
+import { AppError } from '../internal/app-error.ts';
+import { answerError } from '../internal/error-response.ts';
+import { bffInternals } from '../internal/bff-internals.ts';
+import type { HubConnector } from '../internal/hub-protocol.ts';
+import { hubStream, sharedStreamTiming, type HubStreamDefaults, type HubStreamOptions } from '../internal/hub-stream.ts';
+import { exactMembers, readJsonBody } from '../internal/json-body.ts';
+import { safePath } from '../internal/target.ts';
 import { envelopeValue } from './session.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 import type { RouteMatcher } from './transport.ts';
@@ -18,7 +18,7 @@ import type { RouteMatcher } from './transport.ts';
 // sealed session and answers a body rebuilt from checked fields. The tenant, company and app of the resource are the
 // host's (IPresenceScopeSource): the browser names only a type and an id, and the BFF has no scope callback.
 
-export type { HubConnectRequest as PresenceHubConnectRequest, HubConnectResult as PresenceHubConnectResult, HubSocket as PresenceHubSocket, HubConnector as PresenceHubConnector } from './internal/hub-protocol.ts';
+export type { HubConnectRequest as PresenceHubConnectRequest, HubConnectResult as PresenceHubConnectResult, HubSocket as PresenceHubSocket, HubConnector as PresenceHubConnector } from '../internal/hub-protocol.ts';
 
 /** `viewing`, or `editing` when the page has unsaved changes. */
 export type PresenceState = 'viewing' | 'editing';
@@ -57,19 +57,19 @@ export interface PresenceStreamOptions extends HubStreamOptions {
 }
 
 /** The route handlers; each checks its method and answers 404 `Bff.RouteRejected` for another. */
-export interface Presence {
+export interface Presence<E extends BffEvent = BffEvent> {
   /** POST, route parameters `type` and `id`, body `{ clientId, state }`: 200 `PresenceSnapshot`. */
-  beat: RequestHandler;
+  beat: BffHandler<E>;
   /** POST, route parameters `type` and `id`, body `{ clientId }`: 204. */
-  leave: RequestHandler;
+  leave: BffHandler<E>;
   /** GET, route parameters `type` and `id`, optional `?clientId=`: 200 `PresenceSnapshot`. */
-  read: RequestHandler;
+  read: BffHandler<E>;
   /**
    * GET, route parameters `type` and `id`: `text/event-stream` with `event: presence` (`data: {}`) for each change of
    * the resource while the upstream hub watches it, or one `event: denied` (stop), or only a `retry:` (reconnect
    * later). A cross-site request answers 403.
    */
-  stream: RequestHandler;
+  stream: BffHandler<E>;
 }
 
 /** The numbers of the presence stream: those of the notification stream, and the presence hub's path. The caps are shared with the notification stream of the same BFF. */
@@ -124,7 +124,7 @@ export function presenceRoutes(upstream = '/presence'): RouteMatcher[] {
   ];
 }
 
-function resourceOf(event: RequestEvent): { type: string; id: string } {
+function resourceOf<E extends BffEvent = BffEvent>(event: E): { type: string; id: string } {
   const { type, id } = event.params;
   // `.` and `..` fit the grammar but a URL reads them as dot segments.
   if (typeof type !== 'string' || !typePattern.test(type) || typeof id !== 'string' || !idPattern.test(id) || /^\.{1,2}$/.test(id)) badInput();
@@ -157,7 +157,7 @@ function snapshot(data: unknown): PresenceSnapshot {
  * The presence routes for one `createBff`. Throws `TypeError` at creation for an invalid `upstream` or stream option
  * and when the BFF's routes do not include `presenceRoutes(upstream)`.
  */
-export function createPresence<Product, State = unknown>(bff: Bff<Product, State>, options: PresenceOptions = {}): Presence {
+export function createPresence<Product, State = unknown, E extends BffEvent = BffEvent>(bff: Bff<Product, State, E>, options: PresenceOptions = {}): Presence<E> {
   const internals = bffInternals.get(bff);
   if (!internals) throw new TypeError('createPresence needs the BFF that createBff returned.');
   if (typeof options !== 'object' || options === null) throw new TypeError('createPresence needs an options object.');
@@ -178,12 +178,12 @@ export function createPresence<Product, State = unknown>(bff: Bff<Product, State
   const { session, layer } = bff;
   const strategy = session.strategy;
 
-  function signedIn(event: RequestEvent, context: KitContext<Product>) {
+  function signedIn(event: E, context: KitContext<Product>) {
     const facts = strategy.inspect(event, context);
     if (facts.accessExpiresAt === null && !facts.refreshable) throw new AppError('Bff.SignInRequired', 401);
   }
 
-  function route(method: 'GET' | 'POST', what: string, action: (event: RequestEvent, context: KitContext<Product>) => Promise<Response>): RequestHandler {
+  function route(method: 'GET' | 'POST', what: string, action: (event: E, context: KitContext<Product>) => Promise<Response>): BffHandler<E> {
     return async (event) => {
       try {
         // SvelteKit hands a HEAD to the GET export and drops the body.

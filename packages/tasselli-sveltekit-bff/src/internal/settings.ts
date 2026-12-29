@@ -1,4 +1,4 @@
-import type { RequestEvent } from '@sveltejs/kit';
+import type { BffEvent } from '../core/event.ts';
 import { AppError } from './app-error.ts';
 import { headerCarries } from './header-values.ts';
 import {
@@ -85,7 +85,7 @@ export interface BffConfigOptions {
 }
 
 /** Reads the validated settings for a request. Invalid settings throw BffConfigurationError on every call. */
-export type BffConfig = (event: Pick<RequestEvent, 'platform'>) => Readonly<BffSettings>;
+export type BffConfig<E extends BffEvent = BffEvent> = (event: Pick<E, 'platform'>) => Readonly<BffSettings>;
 
 /** Configuration that cannot be used. The host answers 503 `Bff.InvalidConfiguration` and logs `issues`. */
 export class BffConfigurationError extends AppError {
@@ -269,7 +269,7 @@ const cacheSize = 8;
  * Builds the `config(event)` function. `read` returns the raw settings of a request; each distinct value is
  * validated once and cached, so a source that returns the same values on every request costs one key comparison.
  */
-export function defineBffConfig(read: (event: Pick<RequestEvent, 'platform'>) => BffSettingsInput, options: BffConfigOptions = {}): BffConfig {
+export function defineBffConfig<E extends BffEvent = BffEvent>(read: (event: Pick<E, 'platform'>) => BffSettingsInput, options: BffConfigOptions = {}): BffConfig<E> {
   if (options.contextStore !== undefined && (!options.sealedContext || !['file', 'shared'].includes(options.contextStore))) {
     throw new TypeError("contextStore is 'file' or 'shared' and needs sealedContext: true.");
   }
@@ -333,11 +333,11 @@ export interface EnvironmentConfigOptions extends Omit<BffConfigOptions, 'labels
 const prefixPattern = /^[A-Z][A-Z0-9_]*_$/;
 
 /** Shared by the platform and the Node adapters. `variable` reads one variable; on Node a secret can come from a file. */
-export function environmentConfig(
-  environment: (event: Pick<RequestEvent, 'platform'>) => Record<string, unknown> | undefined,
+export function environmentConfig<E extends BffEvent = BffEvent>(
+  environment: (event: Pick<E, 'platform'>) => Record<string, unknown> | undefined,
   options: EnvironmentConfigOptions,
   variable: (env: Record<string, unknown>, name: string) => unknown = (env, name) => env[name],
-): BffConfig {
+): BffConfig<E> {
   const { envPrefix = 'APP_', ...rest } = options;
   if (!prefixPattern.test(envPrefix)) throw new TypeError('envPrefix must be upper case and end with an underscore.');
   const fields = (Object.keys(environmentNames) as BffSettingsField[]).filter(

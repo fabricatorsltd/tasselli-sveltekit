@@ -1,6 +1,7 @@
 import type { Cookies, RequestEvent } from '@sveltejs/kit';
 import type { ContextStore, IdentityEvent, IdentityEventInfo, ProductContextDefinition, StoredContext } from './context.ts';
-import type { Send, Upstream } from './internal/send.ts';
+import type { Upstream } from './internal/send.ts';
+import type { Send } from './transport.ts';
 
 export type { Send, Upstream };
 

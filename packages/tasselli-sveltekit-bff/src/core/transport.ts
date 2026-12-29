@@ -1,24 +1,24 @@
-import type { RequestEvent } from '@sveltejs/kit';
+import type { BffEvent } from './event.ts';
 import { chosenLocale } from '@tasselli/sveltekit-presentation/locale';
-import { AppError } from './internal/app-error.ts';
-import { errorFieldList, type ErrorField } from './internal/field-errors.ts';
-import { callLimit, type CallLimit } from './internal/call-limit.ts';
-import { clientAddressReader } from './internal/client-address.ts';
-import { answerError, canonicalGuid, errorOrigin } from './internal/error-response.ts';
-import { entityTag, headersFrom, idempotencyKeyPattern, strongEntityTag } from './internal/header-values.ts';
-import { fileBody, fileLength } from './internal/file-body.ts';
-import { bodyError } from './internal/json-body.ts';
-import type { BffConfig, BffSettings } from './internal/settings.ts';
-import { observedOperation, onAmbiguousElevation, retryUndispatchedElevation, shortLimit, type ElevationRecovery, type ElevationRetry, type NotDispatched, type ObservedOperation, type Send, type ShortLimit, type Upstream, type UpstreamOperation } from './internal/send.ts';
-import { defaultSend, forwardedHeaders, safePath } from './internal/target.ts';
-import { onWorkers } from './internal/upload-body.ts';
-import { uploadBudget } from './internal/upload-budget.ts';
-import { checkUpload, checkUploadRoute, uploadCalls, uploadGates, type UploadBytes } from './internal/upload.ts';
+import { AppError } from '../internal/app-error.ts';
+import { errorFieldList, type ErrorField } from '../internal/field-errors.ts';
+import { callLimit, type CallLimit } from '../internal/call-limit.ts';
+import { clientAddressReader } from '../internal/client-address.ts';
+import { answerError, canonicalGuid, errorOrigin } from '../internal/error-response.ts';
+import { entityTag, headersFrom, idempotencyKeyPattern, strongEntityTag } from '../internal/header-values.ts';
+import { fileBody, fileLength } from '../internal/file-body.ts';
+import { bodyError } from '../internal/json-body.ts';
+import type { BffConfig, BffSettings } from '../internal/settings.ts';
+import { observedOperation, onAmbiguousElevation, retryUndispatchedElevation, shortLimit, type ElevationRecovery, type ElevationRetry, type NotDispatched, type ObservedOperation, type Send, type ShortLimit, type Upstream, type UpstreamOperation } from '../internal/send.ts';
+import { defaultSend, forwardedHeaders, safePath } from '../internal/target.ts';
+import { onWorkers } from '../internal/upload-body.ts';
+import { uploadBudget } from '../internal/upload-budget.ts';
+import { checkUpload, checkUploadRoute, uploadCalls, uploadGates, type UploadBytes } from '../internal/upload.ts';
 import { childTraceparent, isTraceId, traceFromRequest, visibleTraceId, type Trace, type TraceLocals } from './trace.ts';
 
-export type { ErrorField } from './internal/field-errors.ts';
-export { AppError, type ActionChallengeView, type AppErrorDetails, type ErrorSource } from './internal/app-error.ts';
-export type { Dispatch, NotDispatched, Send, Upstream, UpstreamOperation } from './internal/send.ts';
+export type { ErrorField } from '../internal/field-errors.ts';
+export { AppError, type ActionChallengeView, type AppErrorDetails, type ErrorSource } from '../internal/app-error.ts';
+export type { Dispatch, NotDispatched, Send, Upstream, UpstreamOperation } from '../internal/send.ts';
 
 // The runtime-neutral transport core. Every backend request is built from scratch: browser headers, cookies and
 // Authorization never become backend authority. A request reaches the backend only when a registered route matcher
@@ -284,30 +284,30 @@ export interface UpstreamObservation {
   backendTraceId?: string;
 }
 
-export interface TransportOptions {
-  config: BffConfig;
+export interface TransportOptions<E extends BffEvent = BffEvent> {
+  config: BffConfig<E>;
   /**
    * The send port. Defaults to the configured backend target: the global fetch against `backendOrigin`, or, with
    * `backendBinding`, the `fetch` of that binding in `bindings(event)`.
    */
-  send?: Send;
+  send?: Send<E>;
   /**
    * Returns the platform bindings of a request, where the default send port finds the binding `backendBinding`
    * names. On Cloudflare with SvelteKit 3 that is the `env` from `cloudflare:workers`: `bindings: () => env`.
    */
-  bindings?: (event: RequestEvent) => unknown;
+  bindings?: (event: E) => unknown;
   /** The upstream routes the product calls; anything else answers 404 `Bff.RouteRejected`. */
   routes: readonly RouteMatcher[];
   idempotency?: { header?: string };
   headers?: Partial<TransportHeaderNames>;
   responseHeaders?: readonly string[];
   /** Product headers added after the Kit's own; they cannot replace a header the Kit set. */
-  extraHeaders?: (event: RequestEvent, request: UpstreamRequest) => HeadersInit | undefined;
+  extraHeaders?: (event: E, request: UpstreamRequest) => HeadersInit | undefined;
   /**
    * The presentation to forward. Defaults to the zone the request resolved (`locals.presentation`) and, as
    * `x-locale`, the language the person chose (`chosenLocale`); without a choice the backend applies its default.
    */
-  presentation?: (event: RequestEvent, settings: Readonly<BffSettings>) => { locale?: string | undefined; timeZone?: string | undefined };
+  presentation?: (event: E, settings: Readonly<BffSettings>) => { locale?: string | undefined; timeZone?: string | undefined };
   /** Milliseconds before an upstream call is abandoned with 503 `Bff.BackendUnavailable`. Defaults to 30000. */
   timeoutMs?: number;
   /**
@@ -325,8 +325,8 @@ export interface TransportOptions {
   observe?: (observation: UpstreamObservation) => void;
 }
 
-export interface Transport {
-  upstream<T = unknown>(event: RequestEvent, path: string, options?: UpstreamOptions): Promise<UpstreamResult<T>>;
+export interface Transport<E extends BffEvent = BffEvent> {
+  upstream<T = unknown>(event: E, path: string, options?: UpstreamOptions): Promise<UpstreamResult<T>>;
 }
 
 const methods = new Set<HttpMethod>(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
@@ -437,7 +437,7 @@ const wholeMatch = (pattern: RegExp) => new RegExp(`^(?:${pattern.source})$`, pa
 const maxRouteTimeoutMs = 600_000;
 
 /** Builds the transport for the product's routes. Invalid route matchers throw at creation. */
-export function createTransport(options: TransportOptions): Transport {
+export function createTransport<E extends BffEvent = BffEvent>(options: TransportOptions<E>): Transport<E> {
   const names: TransportHeaderNames = { ...tasselliHeaders, ...options.headers };
   const idempotencyHeader = options.idempotency?.header ?? 'Idempotency-Key';
   for (const value of [...Object.values(names), idempotencyHeader]) {
@@ -488,7 +488,7 @@ export function createTransport(options: TransportOptions): Transport {
   const timeoutMs = options.timeoutMs ?? 30_000;
   const presentation =
     options.presentation ??
-    ((event: RequestEvent, settings: Readonly<BffSettings>) => ({
+    ((event: E, settings: Readonly<BffSettings>) => ({
       locale: chosenLocale(event.cookies, { locales: settings.presentation.locales }),
       timeZone: (event.locals as { presentation?: { timeZone?: string } }).presentation?.timeZone ?? settings.presentation.defaultTimeZone,
     }));
@@ -533,7 +533,7 @@ export function createTransport(options: TransportOptions): Transport {
     }
   }
 
-  function upstream<T>(event: RequestEvent, path: string, request: CallOptions = {}): Promise<UpstreamResult<T>> {
+  function upstream<T>(event: E, path: string, request: CallOptions = {}): Promise<UpstreamResult<T>> {
     if (!observe) return call<T>(event, path, request, undefined);
     const started = clock();
     const probe: Probe = { dispatched: false };
@@ -553,7 +553,7 @@ export function createTransport(options: TransportOptions): Transport {
     );
   }
 
-  async function call<T>(event: RequestEvent, path: string, request: CallOptions, probe: Probe | undefined): Promise<UpstreamResult<T>> {
+  async function call<T>(event: E, path: string, request: CallOptions, probe: Probe | undefined): Promise<UpstreamResult<T>> {
     const method = request.method ?? 'GET';
     const query = request.query ?? '';
     const route = routeOf(method, path, query);
@@ -810,7 +810,7 @@ export function createTransport(options: TransportOptions): Transport {
     }
   }
 
-  const transport: Transport = { upstream };
+  const transport: Transport<E> = { upstream };
   uploadGates.set(transport, { route: (method, path) => routeOf(method, path, ''), budget: uploadBudget(uploadBudgetBytes, Math.max(0, ...options.routes.map((route) => route.upload?.maxBytes ?? 0))) });
   return transport;
 }
@@ -822,7 +822,7 @@ export function createTransport(options: TransportOptions): Transport {
  * errors answer 500 `Bff.Unexpected` without detail, and one line in the log gives the trace id, the error's class and
  * where it was thrown, never its message.
  */
-export function errorResponse(error: unknown, event: Pick<RequestEvent, 'locals'>): Response {
+export function errorResponse(error: unknown, event: Pick<BffEvent, 'locals'>): Response {
   if (!(bodyError(error) instanceof AppError)) console.error(`[trace ${visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown'}] Unexpected error: ${errorOrigin(error)}`);
   return answerError(error, event);
 }

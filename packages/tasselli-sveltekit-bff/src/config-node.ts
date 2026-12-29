@@ -2,7 +2,8 @@
 // '@tasselli/sveltekit-bff/config'.
 import { isUtf8 } from 'node:buffer';
 import { readFileSync } from 'node:fs';
-import { BffConfigurationError, environmentConfig, type BffConfig, type EnvironmentConfigOptions } from './internal/settings.ts';
+import { BffConfigurationError, environmentConfig, type EnvironmentConfigOptions } from './internal/settings.ts';
+import type { BffConfig } from './config.ts';
 
 declare const process: { env: Record<string, string | undefined> };
 

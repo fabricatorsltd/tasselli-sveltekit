@@ -1,14 +1,14 @@
-import type { RequestEvent } from '@sveltejs/kit';
 import { AppError } from './app-error.ts';
 import { errorFieldList } from './field-errors.ts';
 import { bodyError } from './json-body.ts';
-import { visibleTraceId, type TraceLocals } from '../trace.ts';
+import type { BffEvent } from '../core/event.ts';
+import { visibleTraceId, type TraceLocals } from '../core/trace.ts';
 
 /** A Guid in Tasselli's "D" spelling, the only one a user id is passed on in. */
 export const canonicalGuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** The answer of `errorResponse`, for a caller that logs an unexpected error itself. */
-export function answerError(error: unknown, event: Pick<RequestEvent, 'locals'>): Response {
+export function answerError(error: unknown, event: Pick<BffEvent, 'locals'>): Response {
   const failure = bodyError(error);
   const known = failure instanceof AppError ? failure : new AppError('Bff.Unexpected', 500);
   const traceId = visibleTraceId((event.locals as TraceLocals).trace);

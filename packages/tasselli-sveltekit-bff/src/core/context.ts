@@ -1,12 +1,12 @@
-import type { RequestEvent } from '@sveltejs/kit';
-import { AppError } from './internal/app-error.ts';
-import { constantTimeEqual, csrfTokenFor, randomToken, seal, unseal } from './internal/crypto.ts';
-import { contextLocks, type SessionView } from './internal/context-lock.ts';
-import { flowAccess } from './internal/flow-context.ts';
-import { recordLifetimes } from './internal/record-lifetime.ts';
-import { digestStores, recordName } from './internal/record-name.ts';
-import { shareable, type SharedRead } from './internal/shared-read.ts';
-import type { BffConfig } from './internal/settings.ts';
+import type { BffEvent } from './event.ts';
+import { AppError } from '../internal/app-error.ts';
+import { constantTimeEqual, csrfTokenFor, randomToken, seal, unseal } from '../internal/crypto.ts';
+import { contextLocks, type ContextLock, type SessionView } from '../internal/context-lock.ts';
+import { flowAccess, type FlowAccess } from '../internal/flow-context.ts';
+import { recordLifetimes } from '../internal/record-lifetime.ts';
+import { digestStores, recordName } from '../internal/record-name.ts';
+import { shareable, type SharedRead } from '../internal/shared-read.ts';
+import type { BffConfig } from '../internal/settings.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 
 // The sealed per-browser server context. The browser holds only an opaque id in an HttpOnly __Host- cookie; the
@@ -226,8 +226,8 @@ const noProduct = defineProductContext<null>({ initial: () => null, validate: ()
 // ---------------------------------------------------------------------------------------------------------------------
 // The layer
 
-export interface ContextOptions<Product> {
-  config: BffConfig;
+export interface ContextOptions<Product, E extends BffEvent = BffEvent> {
+  config: BffConfig<E>;
   store: ContextStore;
   product?: Readonly<ProductContextDefinition<Product>>;
   /**
@@ -253,7 +253,7 @@ export interface ContextOpenOptions {
   cookieless?: boolean;
 }
 
-export interface ContextLayer<Product> {
+export interface ContextLayer<Product, E extends BffEvent = BffEvent> {
   /**
    * Opens this browser's context, runs `action`, then seals and stores it when it changed. A GET or HEAD request of a
    * browser with a stored context opens it without waiting: calls of one browser run side by side, and a call that
@@ -267,24 +267,24 @@ export interface ContextLayer<Product> {
    * kept beyond one, since calls on the same `cookies` object share the new browser's id and its record. The cookie is
    * a browser-session cookie while a backend cookie in the context has no expiry.
    */
-  withContext<T>(event: RequestEvent, action: (context: KitContext<Product>) => Promise<T>, options?: ContextOpenOptions): Promise<T>;
+  withContext<T>(event: E, action: (context: KitContext<Product>) => Promise<T>, options?: ContextOpenOptions): Promise<T>;
   /**
    * Stores the context now, before an upstream call whose outcome must survive a crash. In a call opened side by side
    * (a GET or HEAD request), a field this call and another changed since it opened answers 409 `Bff.ContextConflict`,
    * even when both changed it to the same value, so two calls never both claim the same one-time state.
    */
-  checkpoint(event: RequestEvent, context: KitContext<Product>): Promise<void>;
+  checkpoint(event: E, context: KitContext<Product>): Promise<void>;
   /**
    * Moves the context to a new browser id, and so a new CSRF token, with a full lifetime; used on every sign-in. The
    * cookie is set when the context is stored.
    */
-  rotateContext(event: RequestEvent, context: KitContext<Product>): void;
+  rotateContext(event: E, context: KitContext<Product>): void;
   /**
    * The synchronizer token the browser sends as X-App-CSRF: an HMAC of the browser id (after a rotation, the new one)
    * under a subkey of the state key, so it is never stored. For a new browser it sets the context cookie, without
    * storing a record.
    */
-  csrfToken(event: RequestEvent, context: KitContext<Product>): Promise<string>;
+  csrfToken(event: E, context: KitContext<Product>): Promise<string>;
   /** Compares a token the browser sent with the token of the id it presented, in constant time. */
   matchesCsrf(context: KitContext<Product>, candidate: string): boolean;
   /** Applies an identity event: the product hook decides what product state survives. */
@@ -357,7 +357,7 @@ interface Turn {
 // The least a call waits for the ones in front of it: that a request ended long ago shows only once its call is waited for.
 const noticeMs = 1_000;
 
-function failure(event: RequestEvent, operation: string, error: unknown): never {
+function failure<E extends BffEvent = BffEvent>(event: E, operation: string, error: unknown): never {
   const traceId = visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown';
   const name = (error as { code?: unknown })?.code ?? (error instanceof Error ? error.name : 'unknown');
   console.error(`[trace ${traceId}] Context ${operation} failed: ${String(name)}`);
@@ -471,7 +471,7 @@ function mergeJar(base: unknown, ours: unknown, theirs: unknown): Record<string,
   return merged;
 }
 
-export function createContextLayer<Product = null>(options: ContextOptions<Product>): ContextLayer<Product> {
+export function createContextLayer<Product = null, E extends BffEvent = BffEvent>(options: ContextOptions<Product, E>): ContextLayer<Product, E> {
   const product = (options.product ?? noProduct) as Readonly<ProductContextDefinition<Product>>;
   const lifetime = options.lifetimeMs ?? 30 * 86_400_000;
   // The context cookie counts it in whole seconds.
@@ -494,7 +494,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     remove: async (id) => named.remove(await nameOf(id)),
   };
 
-  const storeSettings = (event: RequestEvent) => {
+  const storeSettings = (event: E) => {
     const { store: settings, publicOrigin } = options.config(event);
     // A single-node store behind settings that declare a shared one would let instances diverge: refused.
     if (!settings || (settings.kind === 'shared' && options.store.singleNode)) throw new AppError('Bff.InvalidConfiguration', 503);
@@ -505,7 +505,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     return settings;
   };
 
-  const setCookie = (event: RequestEvent, id: string, transient: boolean) => {
+  const setCookie = (event: E, id: string, transient: boolean) => {
     // Lax by default: no cross-site subrequest or form post carries it. An OIDC form_post reaches its flow through the
     // flow's own short-lived cookie instead (ceremonies.ts). `none` is the product's explicit choice for a cross-site
     // frame; every write still needs an exact Origin and the synchronizer token.
@@ -521,21 +521,21 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   // The id a new browser gets, per request: SvelteKit runs the server loads of one render in parallel, each with its
   // own copy of the event but the request's one cookie jar, and the cookie is set only later. Every load of the
   // request takes this id, so they queue behind each other and hand out tokens for the id the cookie will name.
-  const minted = new WeakMap<RequestEvent['cookies'], string>();
+  const minted = new WeakMap<E['cookies'], string>();
 
   // The records this layer read or stored during one request (per `event.cookies` object), by id: the parallel loads
   // of one render read the store once. A shared open (a GET or HEAD read) starts from it for a few seconds; a locked open
   // reads the store again unless the id was minted by this request, which no other request knows yet; a merge always reads
   // the store.
-  const seen = new WeakMap<RequestEvent['cookies'], Map<string, SharedRead<StoredContext | null>>>();
-  const recordsOf = (event: RequestEvent) => {
+  const seen = new WeakMap<E['cookies'], Map<string, SharedRead<StoredContext | null>>>();
+  const recordsOf = (event: E) => {
     let records = seen.get(event.cookies);
     if (!records) seen.set(event.cookies, (records = new Map()));
     return records;
   };
   // The CSRF tokens computed during one request, by id and key: the parallel loads of one render compute one.
-  const tokens = new WeakMap<RequestEvent['cookies'], Map<string, Promise<string>>>();
-  const csrfOf = (event: RequestEvent, id: string, key = storeSettings(event).key): Promise<string> => {
+  const tokens = new WeakMap<E['cookies'], Map<string, Promise<string>>>();
+  const csrfOf = (event: E, id: string, key = storeSettings(event).key): Promise<string> => {
     let known = tokens.get(event.cookies);
     if (!known) tokens.set(event.cookies, (known = new Map()));
     let token = known.get(`${id} ${key}`);
@@ -544,13 +544,13 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   };
   // What a page of this browser may send: its token under the state key, and under the previous one while it is set, since a
   // page opened before the key changed holds that one.
-  const presentedTokens = (event: RequestEvent, id: string): Promise<string[]> => {
+  const presentedTokens = (event: E, id: string): Promise<string[]> => {
     const { key, previousKey } = storeSettings(event);
     return Promise.all([key, ...(previousKey === undefined ? [] : [previousKey])].map((stateKey) => csrfOf(event, id, stateKey)));
   };
-  const remember = (event: RequestEvent, id: string, stored: StoredContext | null) => void recordsOf(event).set(id, { answer: Promise.resolve(stored), at: Date.now() });
+  const remember = (event: E, id: string, stored: StoredContext | null) => void recordsOf(event).set(id, { answer: Promise.resolve(stored), at: Date.now() });
 
-  const browserId = (event: RequestEvent): { id: string; known: boolean } => {
+  const browserId = (event: E): { id: string; known: boolean } => {
     const current = event.cookies.get(storeSettings(event).contextCookie);
     if (current && browserIdPattern.test(current)) return { id: current, known: true };
     let id = minted.get(event.cookies);
@@ -564,7 +564,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
 
   const fresh = (): KitContext<Product> => ({ schema: 1, expiresAt: Date.now() + lifetime, cookies: {}, product: product.initial() });
 
-  const rotateContext = (_event: RequestEvent, context: KitContext<Product>) => {
+  const rotateContext = (_event: E, context: KitContext<Product>) => {
     const state = open.get(context);
     context.rotation = state?.next ?? randomToken();
     if (state) {
@@ -586,7 +586,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     }
   }
 
-  async function read(event: RequestEvent, id: string): Promise<StoredContext | null> {
+  async function read(event: E, id: string): Promise<StoredContext | null> {
     let stored: StoredContext | null;
     try {
       stored = await store.read(id);
@@ -599,7 +599,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
 
   // The record this request last read or stored under `id` a few seconds ago at most, or one read now, shared by the calls
   // that ask meanwhile.
-  function cachedRead(event: RequestEvent, id: string): Promise<StoredContext | null> {
+  function cachedRead(event: E, id: string): Promise<StoredContext | null> {
     const records = recordsOf(event);
     const known = records.get(id);
     if (known && shareable(known)) return known.answer;
@@ -611,7 +611,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     return reading.answer;
   }
 
-  async function load(event: RequestEvent, id: string, stored?: StoredContext | null): Promise<{ context: KitContext<Product>; version: number | null; discarded: boolean; stored: boolean }> {
+  async function load(event: E, id: string, stored?: StoredContext | null): Promise<{ context: KitContext<Product>; version: number | null; discarded: boolean; stored: boolean }> {
     if (stored === undefined) stored = await read(event, id);
     if (!stored) return { context: fresh(), version: null, discarded: false, stored: false };
     let value: Partial<KitContext<Product>>;
@@ -665,7 +665,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   const textOf = (context: KitContext<Product>) => JSON.stringify(recordOf(context));
 
   // How the session functions on this layer find a session. Without them the layer cannot tell, and no record is short.
-  const views: SessionView[] = [];
+  const views: SessionView<E>[] = [];
 
   // Whether a new browser would read the same product state, so that nothing is lost with it.
   const asRead = (state: unknown) => validated((JSON.parse(JSON.stringify({ state })) as { state?: unknown }).state);
@@ -674,7 +674,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   // How long the store must keep the record as it is now, or undefined for the store's usual time: that is for a session,
   // for product state and for anything without an end of its own. Any other record is kept for hours, and longer when
   // something in it lasts longer.
-  function lifetimeOf(event: RequestEvent, context: KitContext<Product>): number | undefined {
+  function lifetimeOf(event: E, context: KitContext<Product>): number | undefined {
     if (!views.length || views.some((view) => view.signedIn(event, context as KitContext<unknown>))) return undefined;
     const now = Date.now();
     let until = now + withoutSessionMs;
@@ -692,7 +692,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   }
 
   // Seals the record for `id`, with a note of how long the store keeps it when that is not its usual time.
-  async function sealRecord(event: RequestEvent, context: KitContext<Product>, id: string, text: string): Promise<Uint8Array> {
+  async function sealRecord(event: E, context: KitContext<Product>, id: string, text: string): Promise<Uint8Array> {
     const kept = lifetimeOf(event, context);
     const sealed = await seal(storeSettings(event).key, id, text);
     if (kept !== undefined) recordLifetimes.set(sealed, kept);
@@ -715,7 +715,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
 
   // Waits for the browser's lock; the returned function releases it. A call gives up when one holder keeps the lock for
   // longer than any call of the Kit can take: it answers 503 and leaves the queue, and the holder keeps the lock.
-  async function acquire(event: RequestEvent, id: string): Promise<() => void> {
+  async function acquire(event: E, id: string): Promise<() => void> {
     const lock: Lock = locks.get(id) ?? { tail: undefined, since: 0 };
     locks.set(id, lock);
     let finish!: () => void;
@@ -765,7 +765,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
 
   // Runs `section` holding the lock of the id the request's cookie names now: when another call of the request rotated
   // the context meanwhile, this call follows it to the new id.
-  async function withLock<T>(event: RequestEvent, state: OpenContext, section: () => Promise<T>): Promise<T> {
+  async function withLock<T>(event: E, state: OpenContext, section: () => Promise<T>): Promise<T> {
     for (;;) {
       const id = state.id;
       const release = await acquire(event, id);
@@ -792,7 +792,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   // Under the lock: takes into `context` what other calls stored since it was read, keeping what this call changed.
   // A record that went away meanwhile (rotated or removed by another request, expired, unreadable) is never written
   // again under this id: 409.
-  async function rebase(event: RequestEvent, context: KitContext<Product>, state: OpenContext, claim: boolean): Promise<void> {
+  async function rebase(event: E, context: KitContext<Product>, state: OpenContext, claim: boolean): Promise<void> {
     const stored = await read(event, state.id);
     if (!state.moved && (stored?.version ?? null) === state.version) return;
     const theirs = await load(event, state.id, stored);
@@ -817,7 +817,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
 
   // Seals and stores the record under the version this call holds; false when another writer stored first. `snapshot`
   // is the text of the context as it is now, so nothing may run between taking it and this call.
-  async function write(event: RequestEvent, context: KitContext<Product>, state: OpenContext, snapshot = textOf(context)): Promise<boolean> {
+  async function write(event: E, context: KitContext<Product>, state: OpenContext, snapshot = textOf(context)): Promise<boolean> {
     const target = context.rotation ?? state.id;
     // Checked before anything is sealed or stored: a refused write leaves the store as it was.
     if (state.cookieless && (target !== state.id || !state.known || !state.stored || transientJar(context) !== state.transient)) throw cookieRequired();
@@ -835,7 +835,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   }
 
   // Takes a stored write into the open context: the cookie, the id and version it holds, the request's records.
-  function stored(event: RequestEvent, context: KitContext<Product>, state: OpenContext, target: string, sealed: Uint8Array, version: number, snapshot: string) {
+  function stored(event: E, context: KitContext<Product>, state: OpenContext, target: string, sealed: Uint8Array, version: number, snapshot: string) {
     if (target !== state.id) remember(event, state.id, null);
     remember(event, target, { sealed, version });
     const transient = transientJar(context);
@@ -854,7 +854,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   // Stores an ended session after its write lost to another process (a call of another instance stored the record
   // meanwhile): the old record is removed whatever it holds now, then the ended context is stored under its new id.
   // What the other call stored is dropped on purpose: merging it could bring back the credentials just forgotten.
-  async function storeEnded(event: RequestEvent, context: KitContext<Product>, state: OpenContext): Promise<void> {
+  async function storeEnded(event: E, context: KitContext<Product>, state: OpenContext): Promise<void> {
     context.rotation ??= randomToken();
     const target = context.rotation;
     const snapshot = textOf(context);
@@ -876,7 +876,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   // Holding the lock, the version read is the one to write over. A call opened side by side takes the lock now and
   // merges with what was stored meanwhile, retrying a write that lost to another process; a checkpoint (`claim`)
   // never retries and treats any field both changed as a conflict.
-  async function persist(event: RequestEvent, context: KitContext<Product>, state: OpenContext, claim = false): Promise<void> {
+  async function persist(event: E, context: KitContext<Product>, state: OpenContext, claim = false): Promise<void> {
     const text = changed(context, state);
     if (text === undefined) {
       state.due = false;
@@ -903,7 +903,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     });
   }
 
-  async function run<T>(event: RequestEvent, context: KitContext<Product>, state: OpenContext, action: (context: KitContext<Product>) => Promise<T>): Promise<T> {
+  async function run<T>(event: E, context: KitContext<Product>, state: OpenContext, action: (context: KitContext<Product>) => Promise<T>): Promise<T> {
     expire(context);
     open.set(context, state);
     try {
@@ -927,7 +927,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   // `presented` opens a stored context by an id the request named outside the context cookie (an OIDC flow cookie):
   // only an existing record `admit` accepts, as the browser that holds its cookie. `locked` holds the lock for the
   // whole action whatever the request method.
-  async function openContext<T>(event: RequestEvent, action: (context: KitContext<Product>) => Promise<T>, presented?: { id: string; admit: (context: KitContext<Product>) => boolean }, locked = false, cookieless = false): Promise<T> {
+  async function openContext<T>(event: E, action: (context: KitContext<Product>) => Promise<T>, presented?: { id: string; admit: (context: KitContext<Product>) => boolean }, locked = false, cookieless = false): Promise<T> {
     const after: (() => Promise<void>)[] = [];
     try {
       return await openStored(event, action, after, presented, locked, cookieless);
@@ -936,7 +936,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     }
   }
 
-  async function openStored<T>(event: RequestEvent, action: (context: KitContext<Product>) => Promise<T>, after: (() => Promise<void>)[], presented: { id: string; admit: (context: KitContext<Product>) => boolean } | undefined, locked: boolean, cookieless: boolean): Promise<T> {
+  async function openStored<T>(event: E, action: (context: KitContext<Product>) => Promise<T>, after: (() => Promise<void>)[], presented: { id: string; admit: (context: KitContext<Product>) => boolean } | undefined, locked: boolean, cookieless: boolean): Promise<T> {
     const { id, known } = presented ? { id: presented.id, known: true } : browserId(event);
     const method = event.request.method;
     // A read of a stored context opens without the lock: the record is merged under the lock only if the call changed
@@ -975,10 +975,10 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     }
   }
 
-  const withContext = <T>(event: RequestEvent, action: (context: KitContext<Product>) => Promise<T>, options: ContextOpenOptions = {}): Promise<T> =>
+  const withContext = <T>(event: E, action: (context: KitContext<Product>) => Promise<T>, options: ContextOpenOptions = {}): Promise<T> =>
     openContext(event, action, undefined, false, options.cookieless === true);
 
-  async function exclusive<T>(event: RequestEvent, context: KitContext<Product>, section: () => Promise<T>): Promise<T> {
+  async function exclusive<T>(event: E, context: KitContext<Product>, section: () => Promise<T>): Promise<T> {
     const state = open.get(context);
     if (!state) throw new TypeError('exclusive needs a context opened by withContext.');
     if (state.holding) return section();
@@ -992,7 +992,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
     });
   }
 
-  async function checkpoint(event: RequestEvent, context: KitContext<Product>): Promise<void> {
+  async function checkpoint(event: E, context: KitContext<Product>): Promise<void> {
     const state = open.get(context);
     if (!state) throw new TypeError('checkpoint needs a context opened by withContext.');
     await persist(event, context, state, true);
@@ -1001,14 +1001,14 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   // A checkpoint that may wait for the next backend send: holding the lock, no call of this process stores meanwhile
   // and a write of another process makes it fail all the same, so two checkpoints with no send between them are one
   // write. A call opened side by side stores it now.
-  async function stage(event: RequestEvent, context: KitContext<Product>): Promise<void> {
+  async function stage(event: E, context: KitContext<Product>): Promise<void> {
     const state = open.get(context);
     if (!state) throw new TypeError('stage needs a context opened by withContext.');
     if (state.holding) state.due = true;
     else await persist(event, context, state, true);
   }
 
-  async function flush(event: RequestEvent, context: KitContext<Product>): Promise<void> {
+  async function flush(event: E, context: KitContext<Product>): Promise<void> {
     const state = open.get(context);
     if (state?.due) await persist(event, context, state, true);
   }
@@ -1024,7 +1024,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
       .catch(() => undefined);
   }
 
-  async function csrfToken(event: RequestEvent, context: KitContext<Product>): Promise<string> {
+  async function csrfToken(event: E, context: KitContext<Product>): Promise<string> {
     const state = open.get(context);
     if (!state) throw new TypeError('csrfToken needs a context opened by withContext.');
     if (!context.rotation && state.shared && !state.holding) {
@@ -1060,15 +1060,17 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
   }
 
   const layer = { withContext, checkpoint, rotateContext, identityEvent, csrfToken, matchesCsrf, product };
-  flowAccess.set(layer, {
+  // The layer's events are E; the maps keep them as any BffEvent and hand each layer its own back.
+  const access: FlowAccess<E> = {
     id: (context) => {
       const state = open.get(context as KitContext<Product>);
       return state && (context.rotation ?? state.id);
     },
     openedId: (context) => open.get(context as KitContext<Product>)?.opened,
     open: (event, id, admit, action) => openContext(event, action as (context: KitContext<Product>) => Promise<never>, { id, admit: admit as (context: KitContext<Product>) => boolean }),
-  });
-  contextLocks.set(layer, {
+  };
+  flowAccess.set(layer, access);
+  const lock: ContextLock<E> = {
     recognise: (view) => void views.push(view),
     waitAtLeast: (milliseconds) => void (waitLimitMs = Math.max(waitLimitMs, milliseconds || 0)),
     exclusive: (event, context, section) => exclusive(event, context as KitContext<Product>, section),
@@ -1089,6 +1091,7 @@ export function createContextLayer<Product = null>(options: ContextOptions<Produ
       const state = open.get(context as KitContext<Product>);
       if (state) state.ended = true;
     },
-  });
+  };
+  contextLocks.set(layer, lock);
   return layer;
 }

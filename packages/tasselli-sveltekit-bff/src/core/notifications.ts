@@ -1,19 +1,19 @@
-import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
+import type { BffEvent, BffHandler } from './event.ts';
 import type { KitContext } from './context.ts';
 import type { Bff } from './index.ts';
-import { background, holdRenewal } from './internal/access-refusal.ts';
-import { AppError } from './internal/app-error.ts';
-import { answerError } from './internal/error-response.ts';
-import { bffInternals } from './internal/bff-internals.ts';
-import type { HubConnector } from './internal/hub-protocol.ts';
-import { hubStream, sharedStreamTiming } from './internal/hub-stream.ts';
-import { exactMembers, readJsonBody } from './internal/json-body.ts';
-import { safePath } from './internal/target.ts';
+import { background, holdRenewal } from '../internal/access-refusal.ts';
+import { AppError } from '../internal/app-error.ts';
+import { answerError } from '../internal/error-response.ts';
+import { bffInternals } from '../internal/bff-internals.ts';
+import type { HubConnector } from '../internal/hub-protocol.ts';
+import { hubStream, sharedStreamTiming } from '../internal/hub-stream.ts';
+import { exactMembers, readJsonBody } from '../internal/json-body.ts';
+import { safePath } from '../internal/target.ts';
 import { envelopeValue } from './session.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 import type { RouteMatcher } from './transport.ts';
 
-export type { HubConnectRequest as NotificationHubConnectRequest, HubConnectResult as NotificationHubConnectResult, HubSocket as NotificationHubSocket, HubConnector as NotificationHubConnector } from './internal/hub-protocol.ts';
+export type { HubConnectRequest as NotificationHubConnectRequest, HubConnectResult as NotificationHubConnectResult, HubSocket as NotificationHubSocket, HubConnector as NotificationHubConnector } from '../internal/hub-protocol.ts';
 
 // The browser's inbox through the BFF: each route opens the browser's context, asks the product which scope the
 // request reads, calls Tasselli's inbox routes (MapTasselliNotifications) with the sealed session, and answers a body
@@ -52,7 +52,7 @@ export interface NotificationPreferences {
   types: Array<{ type: string; category: string | null; mandatory: boolean; channels: { inApp: NotificationSetting; mail: NotificationSetting } }>;
 }
 
-export interface NotificationsOptions<Product> {
+export interface NotificationsOptions<Product, E extends BffEvent = BffEvent> {
   /** The backend prefix of `MapTasselliNotifications`. Default `/notifications`. */
   upstream?: string;
   /**
@@ -60,7 +60,7 @@ export interface NotificationsOptions<Product> {
    * browser sent (a query parameter) is used only when this callback admits it. Null, undefined, a malformed scope or
    * one under `tasselli:` answers 404 `Bff.RouteRejected` without a backend call.
    */
-  scope: (event: RequestEvent, context: KitContext<Product>) => string | null | undefined | Promise<string | null | undefined>;
+  scope: (event: E, context: KitContext<Product>) => string | null | undefined | Promise<string | null | undefined>;
   /** Origins (bare https) a notification link may name besides the public origin. Default none. */
   links?: { allowedOrigins?: readonly string[] };
   /** The server-sent event fallback of the notification hub (`stream`). Off by default. */
@@ -83,28 +83,28 @@ export interface NotificationStreamOptions {
 }
 
 /** The route handlers; each checks its method and answers 404 `Bff.RouteRejected` for another. */
-export interface Notifications {
+export interface Notifications<E extends BffEvent = BffEvent> {
   /** GET `?after=&limit=` (limit 1 to 50, default 20): a `NotificationPage`. */
-  list: RequestHandler;
+  list: BffHandler<E>;
   /** GET: `{ unread, capped }`, at most 999. */
-  unread: RequestHandler;
+  unread: BffHandler<E>;
   /** GET: `{ scopes: [{ scope, label }] }`, the scopes the person may select. */
-  scopes: RequestHandler;
+  scopes: BffHandler<E>;
   /** GET: `NotificationPreferences` of the scope. */
-  preferences: RequestHandler;
+  preferences: BffHandler<E>;
   /** POST, route parameter `id`: 204. */
-  read: RequestHandler;
+  read: BffHandler<E>;
   /** POST: 204. */
-  readAll: RequestHandler;
+  readAll: BffHandler<E>;
   /** PUT `{ channel, setting }`, route parameter `type`: 204. */
-  setPreference: RequestHandler;
+  setPreference: BffHandler<E>;
   /** PUT `{ enabled, hour, weekday }`: 204. */
-  setDigest: RequestHandler;
+  setDigest: BffHandler<E>;
   /**
    * GET: `text/event-stream` of the scope's notices (`event: inbox`, `data: {}`) while the upstream hub watches it, or
    * one `event: denied` (stop), or only a `retry:` (reconnect later). A cross-site request answers 403.
    */
-  stream: RequestHandler;
+  stream: BffHandler<E>;
 }
 
 /** The fixed numbers of the stream (NT 10.2): heartbeat, renewal floor, lifetime cap and reconnect delay. */
@@ -289,7 +289,7 @@ function preferenceList(data: unknown): NotificationPreferences {
  * The inbox routes for one `createBff`. Throws `TypeError` at creation without a `scope` callback, for an invalid
  * `upstream` or allowlisted origin, and when the BFF's routes do not include `notificationRoutes(upstream)`.
  */
-export function createNotifications<Product, State = unknown>(bff: Bff<Product, State>, options: NotificationsOptions<Product>): Notifications {
+export function createNotifications<Product, State = unknown, E extends BffEvent = BffEvent>(bff: Bff<Product, State, E>, options: NotificationsOptions<Product, E>): Notifications<E> {
   const internals = bffInternals.get(bff);
   if (!internals) throw new TypeError('createNotifications needs the BFF that createBff returned.');
   if (!options || typeof options.scope !== 'function') throw new TypeError('createNotifications needs scope, the callback that names the scope of a request.');
@@ -317,23 +317,23 @@ export function createNotifications<Product, State = unknown>(bff: Bff<Product, 
   const { session, layer } = bff;
   const strategy = session.strategy;
 
-  function signedIn(event: RequestEvent, context: KitContext<Product>) {
+  function signedIn(event: E, context: KitContext<Product>) {
     const facts = strategy.inspect(event, context);
     if (facts.accessExpiresAt === null && !facts.refreshable) throw new AppError('Bff.SignInRequired', 401);
   }
 
-  async function scopeQuery(event: RequestEvent, context: KitContext<Product>): Promise<string> {
+  async function scopeQuery(event: E, context: KitContext<Product>): Promise<string> {
     return `?scope=${encodeURIComponent(checkedScope(await options.scope(event, context)))}`;
   }
 
   // A page reads its count and the first page of its list on its own, after each reconnect of the stream; a later page is
   // the person's request. Checked before the scope callback, which may read the state and renew.
-  const inboxQuery = (event: RequestEvent, context: KitContext<Product>) => {
+  const inboxQuery = (event: E, context: KitContext<Product>) => {
     holdRenewal(context, strategy.inspect(event, context));
     return scopeQuery(event, context);
   };
 
-  function route(method: 'GET' | 'POST' | 'PUT', what: string, action: (event: RequestEvent, context: KitContext<Product>) => Promise<Response>): RequestHandler {
+  function route(method: 'GET' | 'POST' | 'PUT', what: string, action: (event: E, context: KitContext<Product>) => Promise<Response>): BffHandler<E> {
     return async (event) => {
       try {
         // SvelteKit hands a HEAD to the GET export and drops the body.
@@ -353,9 +353,9 @@ export function createNotifications<Product, State = unknown>(bff: Bff<Product, 
 
   const reply = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: noStore });
   const done = () => new Response(null, { status: 204, headers: { 'cache-control': 'private, no-store' } });
-  const publicOrigin = (event: RequestEvent) => bff.config(event).publicOrigin;
+  const publicOrigin = (event: E) => bff.config(event).publicOrigin;
 
-  async function write(event: RequestEvent, context: KitContext<Product>, path: string, method: 'POST' | 'PUT', body: Record<string, unknown>) {
+  async function write(event: E, context: KitContext<Product>, path: string, method: 'POST' | 'PUT', body: Record<string, unknown>) {
     const query = await scopeQuery(event, context);
     await session.authenticatedUpstream(event, context, path, { method, query, body });
     return done();

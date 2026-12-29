@@ -1,18 +1,18 @@
-import type { RequestEvent } from '@sveltejs/kit';
+import type { BffEvent } from './event.ts';
 import type { KitContext } from './context.ts';
 import type { Elevation } from './elevation.ts';
-import { AppError } from './internal/app-error.ts';
-import { elevationWindows, windowOpen } from './internal/elevation-window.ts';
-import { fixedFileHeaders } from './internal/file-headers.ts';
-import { flowAccess } from './internal/flow-context.ts';
-import { mediaTypeOf } from './internal/header-values.ts';
-import { recordName } from './internal/record-name.ts';
-import { admitUpload, holdUpload, uploadGates, type AdmittedUpload, type UploadBytes, type UploadGate } from './internal/upload.ts';
-import { forwarded } from './internal/upload-budget.ts';
+import { AppError } from '../internal/app-error.ts';
+import { elevationWindows, windowOpen } from '../internal/elevation-window.ts';
+import { fixedFileHeaders } from '../internal/file-headers.ts';
+import { flowAccess } from '../internal/flow-context.ts';
+import { mediaTypeOf } from '../internal/header-values.ts';
+import { recordName } from '../internal/record-name.ts';
+import { admitUpload, holdUpload, uploadGates, type AdmittedUpload, type UploadBytes, type UploadGate } from '../internal/upload.ts';
+import { forwarded } from '../internal/upload-budget.ts';
 import type { Session } from './session.ts';
 import type { HttpMethod, Transport, UpstreamResult } from './transport.ts';
 
-export type { UploadBytes } from './internal/upload.ts';
+export type { UploadBytes } from '../internal/upload.ts';
 
 // Files between the browser and the backend. The backend often repeats what the uploader wrote, so neither its type nor
 // its file name reaches the browser as it came.
@@ -123,7 +123,7 @@ export interface SessionUploadOptions extends UploadOptions {
   stepUp?: boolean;
 }
 
-function gateOf(transport: Transport): UploadGate {
+function gateOf<E extends BffEvent = BffEvent>(transport: Transport<E>): UploadGate {
   const gate = uploadGates.get(transport);
   // A transport of another make has no budget to keep the file in.
   if (!gate) throw new AppError('Bff.InvalidConfiguration', 503);
@@ -140,9 +140,9 @@ const uploadedBody = (rawBody: UploadBytes, { contentType, idempotencyKey }: Adm
  * within 10 seconds; the file is there until it ends, also for a repeat after a refresh. With `stepUp: true` the file goes
  * with an elevation window, never with a proof.
  */
-export async function withUpload<T, Product = unknown, State = unknown>(
-  bff: { readonly session: Session<Product, State>; readonly elevation?: Elevation<Product> },
-  event: RequestEvent,
+export async function withUpload<T, Product = unknown, State = unknown, E extends BffEvent = BffEvent>(
+  bff: { readonly session: Session<Product, State, E>; readonly elevation?: Elevation<Product, E> },
+  event: E,
   path: string,
   action: (context: KitContext<Product>, file: UploadedBody) => Promise<T>,
   options: SessionUploadOptions = {},
@@ -189,7 +189,7 @@ export async function withUpload<T, Product = unknown, State = unknown>(
  * Takes a body that comes without a session, such as a signed webhook, and runs `action` with its bytes unchanged. It checks
  * neither a session nor CSRF, only the route, the type and the length. All its calls together get half of the budget.
  */
-export async function forwardUpload<T>(transport: Transport, event: RequestEvent, path: string, action: (file: UploadedBody) => Promise<T>, options: UploadOptions = {}): Promise<T> {
+export async function forwardUpload<T, E extends BffEvent = BffEvent>(transport: Transport<E>, event: E, path: string, action: (file: UploadedBody) => Promise<T>, options: UploadOptions = {}): Promise<T> {
   const gate = gateOf(transport);
   const admitted = admitUpload(gate, event.request, options.method ?? (event.request.method as HttpMethod), path, false);
   const held = holdUpload(gate, event.request, admitted, forwarded);

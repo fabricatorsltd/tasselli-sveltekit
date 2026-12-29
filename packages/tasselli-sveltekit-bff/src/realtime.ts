@@ -11,7 +11,7 @@ import { flowAccess } from './internal/flow-context.ts';
 import { headersFrom } from './internal/header-values.ts';
 import { identityListeners } from './internal/identity-listeners.ts';
 import { readText } from './internal/json-body.ts';
-import { createRealtimeLimiter, discard, relayWorkersSockets, workersQueuedBytes, type WorkersSocket } from './internal/realtime-relay.ts';
+import { createRealtimeLimiter, type RealtimeAdmission, type RealtimeEndCause, discard, relayWorkersSockets, workersQueuedBytes, type WorkersSocket } from './internal/realtime-relay.ts';
 import { realtimeSinkKey, realtimeSinkVersion } from './internal/realtime-sink.ts';
 import { BffConfigurationError, type BffSettings } from './internal/settings.ts';
 import { defaultSend, forwardedHeaders, safePath } from './internal/target.ts';
@@ -75,29 +75,7 @@ export interface RealtimeOptions {
   hostCheck?: 'header' | 'url';
 }
 
-/** Why a connection ended, as the close log line names it. */
-export type RealtimeEndCause = 'expiry' | 'signOut' | 'signIn' | 'idle' | 'limit' | 'upstream' | 'browser' | 'shutdown';
-
-/** What the gate admitted: the upstream handshake and the callbacks a relay calls. Built by the gate only. */
-export interface RealtimeAdmission {
-  readonly hub: string;
-  /** The upstream hub URL, http or https. */
-  readonly url: string;
-  /** The upstream handshake headers, built from scratch. On Node they include the browser's key and version. */
-  readonly headers: Readonly<Record<string, string>>;
-  /** The subprotocol accepted from the browser, if any. */
-  readonly protocol: string | undefined;
-  readonly traceId: string;
-  /** When the BFF ends the connection (ms since the epoch). */
-  readonly closeAt: number;
-  readonly handshakeTimeoutMs: number;
-  readonly idleTimeoutMs: number;
-  readonly bufferedBytes: number;
-  /** Registers the end function the gate calls on a sign-out of the browser. */
-  opened(end: (cause: RealtimeEndCause) => void): void;
-  /** Releases the caps and writes the close log line; called once. */
-  ended(cause: RealtimeEndCause, bytes?: { up: number; down: number }): void;
-}
+export type { RealtimeAdmission, RealtimeEndCause };
 
 /** The answer of the Node server wrapper to an admission: 101 once it relays, else the upstream status (0: no answer). */
 export interface RealtimeConnectResult {

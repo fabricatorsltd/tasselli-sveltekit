@@ -1,6 +1,6 @@
-import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
-import type { KitContext } from '../context.ts';
-import type { Bff } from '../index.ts';
+import type { BffEvent, BffHandler } from '../core/event.ts';
+import type { KitContext } from '../core/context.ts';
+import type { Bff } from '../core/index.ts';
 import { holdRenewal, isAccessRefusal, isPlaceRefusal, noteHandshake, placeRefused, readAccessRefusal } from './access-refusal.ts';
 import { AppError } from './app-error.ts';
 import { bffInternals } from './bff-internals.ts';
@@ -13,8 +13,8 @@ import { identityListeners } from './identity-listeners.ts';
 import { createRealtimeLimiter } from './realtime-relay.ts';
 import { BffConfigurationError } from './settings.ts';
 import { defaultSend, forwardedHeaders, safePath } from './target.ts';
-import { childTraceparent, visibleTraceId, type TraceLocals } from '../trace.ts';
-import { forwardedUserAgent } from '../transport.ts';
+import { childTraceparent, visibleTraceId, type TraceLocals } from '../core/trace.ts';
+import { forwardedUserAgent } from '../core/transport.ts';
 
 // The server-sent event fallback of a hub that pushes content-free notices, shared by the notification stream and the
 // presence stream: admission checks, caps, eviction, lifetime and the `retry` and `denied` rules are one piece of code,
@@ -87,7 +87,7 @@ export interface HubStreamOptions {
 }
 
 /** What one kind of stream is: its hub, its event, its Watch call and its words in the log and the errors. */
-export interface HubStreamKind<Product> {
+export interface HubStreamKind<Product, E extends BffEvent = BffEvent> {
   defaults: HubStreamDefaults;
   /** The words of the log lines and the configuration error: `notification` or `presence`. */
   label: string;
@@ -103,7 +103,7 @@ export interface HubStreamKind<Product> {
   /** A pushed target that ends the watch, when the hub has one (presence). */
   deniedTarget?: string;
   /** The arguments of the Watch call, from the request and the context; they run inside the admission checks. */
-  watchArguments: (event: RequestEvent, context: KitContext<Product>) => Promise<string[]>;
+  watchArguments: (event: E, context: KitContext<Product>) => Promise<string[]>;
 }
 
 function discardSocket(socket: WorkersHubSocketSource | null | undefined) {
@@ -132,8 +132,8 @@ interface SharedStreams {
 // notification stream and presence stream count against the same limits and the oldest of either gives way.
 const shared = new WeakMap<object, SharedStreams>();
 
-function sharedStreams<Product, State>(
-  bff: Bff<Product, State>,
+function sharedStreams<Product, State, E extends BffEvent = BffEvent>(
+  bff: Bff<Product, State, E>,
   limits: Record<string, number>,
   defaults: HubStreamDefaults,
   listeners: NonNullable<ReturnType<typeof identityListeners.get>>,
@@ -183,7 +183,7 @@ function sharedStreams<Product, State>(
 }
 
 /** The server-sent event fallback (NT 10.2, RT 2.3): one upstream hub connection per browser stream. */
-export function hubStream<Product, State>(bff: Bff<Product, State>, options: HubStreamOptions | undefined, kind: HubStreamKind<Product>): RequestHandler {
+export function hubStream<Product, State, E extends BffEvent = BffEvent>(bff: Bff<Product, State, E>, options: HubStreamOptions | undefined, kind: HubStreamKind<Product, E>): BffHandler<E> {
   if (options !== undefined && (typeof options !== 'object' || options === null)) throw new TypeError('stream must be an object.');
   if (!options?.enabled) return async (event) => answerError(new AppError('Bff.RouteRejected', 404), event);
   const defaults = kind.defaults;
@@ -216,7 +216,7 @@ export function hubStream<Product, State>(bff: Bff<Product, State>, options: Hub
   const log = (traceId: string, line: string) => console.info(`[trace ${traceId}] ${kind.label[0]!.toUpperCase()}${kind.label.slice(1)} stream ${line}`);
 
   // The upstream socket: the product's connector to the configured origin, or the send port on Workers.
-  async function open(event: RequestEvent, headers: Record<string, string>, origin: string | undefined) {
+  async function open(event: E, headers: Record<string, string>, origin: string | undefined) {
     if (connect) {
       if (origin === undefined) throw new AppError('Bff.InvalidConfiguration', 503);
       return connect({ url: new URL(hub, origin).href, headers, timeoutMs: defaults.handshakeTimeoutMs });

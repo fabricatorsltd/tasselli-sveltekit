@@ -1,8 +1,8 @@
-import type { RequestEvent } from '@sveltejs/kit';
-import type { KitContext } from '../context.ts';
+import type { BffEvent } from '../core/event.ts';
+import type { KitContext } from '../core/context.ts';
 
 /** Spends a held proof on the window a file needs; throws when none is open after it. */
-export type OpenWindow = (event: RequestEvent, context: KitContext<any>) => Promise<void>;
+export type OpenWindow<E extends BffEvent = BffEvent> = (event: E, context: KitContext<any>) => Promise<void>;
 
 // By the elevation whose strategy opens windows. Kept off the public Elevation, so a test double of it still fits.
 export const elevationWindows = new WeakMap<object, OpenWindow>();

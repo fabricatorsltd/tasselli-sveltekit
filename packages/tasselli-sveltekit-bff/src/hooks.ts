@@ -7,7 +7,8 @@ import { answerError } from './internal/error-response.ts';
 import { fileHeaderNames, isFileAnswer } from './internal/file-headers.ts';
 import { ownCallback, ownCallbackRoute } from './internal/own-callback.ts';
 import { pageFiller, placeholderNames } from './internal/page-placeholders.ts';
-import { BffConfigurationError, type BffConfig, type BffSettings } from './internal/settings.ts';
+import { BffConfigurationError, type BffSettings } from './internal/settings.ts';
+import type { BffConfig } from './config.ts';
 import { traceFromRequest, visibleTraceId, type TraceLocals, type TraceTrust } from './trace.ts';
 
 /** Headers set on every response the handle produces. */

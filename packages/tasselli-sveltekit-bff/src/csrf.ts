@@ -1,4 +1,4 @@
-import type { IdentityEvent, KitContext } from './context.ts';
+import type { IdentityEvent, KitContext } from './core/context.ts';
 import { AppError } from './internal/app-error.ts';
 
 // CSRF strategies: how upstream writes prove they come from the browser the backend bound. The session functions

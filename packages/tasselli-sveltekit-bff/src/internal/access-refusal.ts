@@ -1,6 +1,6 @@
-import type { RequestEvent } from '@sveltejs/kit';
-import type { ContextOpenOptions, KitContext } from '../context.ts';
-import type { Bff } from '../index.ts';
+import type { BffEvent } from '../core/event.ts';
+import type { ContextOpenOptions, KitContext } from '../core/context.ts';
+import type { Bff } from '../core/index.ts';
 import { AppError } from './app-error.ts';
 
 // The access policy's two answers to a request it does not let through: a Deny, and a policy it cannot read. From Tasselli
@@ -111,7 +111,7 @@ export function holdRenewal(context: KitContext<unknown>, facts?: { refreshable:
  * Keeps in the context what a hub handshake said of the place, once the context it was sent from is closed: only for the
  * credential (`cookie`) it was sent with.
  */
-export async function noteHandshake<Product, State>(bff: Bff<Product, State>, event: RequestEvent, handshake: { hub: string; cookie: string }, refused: boolean, options?: ContextOpenOptions): Promise<void> {
+export async function noteHandshake<Product, State, E extends BffEvent = BffEvent>(bff: Bff<Product, State, E>, event: E, handshake: { hub: string; cookie: string }, refused: boolean, options?: ContextOpenOptions): Promise<void> {
   await bff.layer.withContext(event, async (context) => {
     if (new Headers(bff.session.strategy.requestHeaders(event, context, handshake.hub)).get('cookie') === handshake.cookie) notePlace(context, refused);
   }, options);

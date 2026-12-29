@@ -1,4 +1,4 @@
-import type { RequestEvent } from '@sveltejs/kit';
+import type { BffEvent } from './event.ts';
 
 // W3C trace context per request, like a Cloudflare Ray ID: the BFF starts a trace, forwards it to the backend with a
 // new span on every call, and shows the trace id as the reference of any error. Tasselli answers with its own id in
@@ -79,7 +79,7 @@ export function visibleTraceId(trace: Trace | undefined): string | undefined {
  * of the trace (same trace and span), and every other local still reaches the request's locals. The copy reaches
  * the read through its `event` argument only; code that calls `getRequestEvent()` sees the request's own trace.
  */
-export function quietly<T>(event: RequestEvent, read: (event: RequestEvent) => Promise<T>): Promise<T | undefined> {
+export function quietly<T, E extends BffEvent = BffEvent>(event: E, read: (event: E) => Promise<T>): Promise<T | undefined> {
   const locals = event.locals as TraceLocals & Record<PropertyKey, unknown>;
   const own = locals.trace ? { ...locals.trace } : undefined;
   const view = new Proxy(locals, {
@@ -90,7 +90,7 @@ export function quietly<T>(event: RequestEvent, read: (event: RequestEvent) => P
   });
   let run: Promise<T>;
   try {
-    run = read(Object.create(event, { locals: { value: view } }) as RequestEvent);
+    run = read(Object.create(event, { locals: { value: view } }) as E);
   } catch {
     return Promise.resolve(undefined);
   }

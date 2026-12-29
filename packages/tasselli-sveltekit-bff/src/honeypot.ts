@@ -1,8 +1,8 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import type { Handle } from '@sveltejs/kit/hooks';
 import { honeypotSource, plainAddress } from './internal/client-address.ts';
-import type { BffConfig } from './internal/settings.ts';
-import type { Send } from './internal/send.ts';
+import type { BffConfig } from './config.ts';
+import type { Send } from './transport.ts';
 import type { TraceLocals } from './trace.ts';
 import { createTransport, type TransportHeaderNames } from './transport.ts';
 

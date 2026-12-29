@@ -1,11 +1,11 @@
-import type { RequestEvent } from '@sveltejs/kit';
-import type { KitContext } from '../context.ts';
+import type { BffEvent } from '../core/event.ts';
+import type { KitContext } from '../core/context.ts';
 
 // What the session functions and the ceremonies need from the context layer and no product gets: the per-browser lock
 // of this process, and what the layer needs to know of the session. Kept off the public ContextLayer.
-export interface ContextLock {
+export interface ContextLock<E extends BffEvent = BffEvent> {
   /** Tells the layer how to find a session in a context, so the record of a browser without one is kept for hours only. */
-  recognise(view: SessionView): void;
+  recognise(view: SessionView<E>): void;
   /** Tells the layer how long one call may hold the lock, so that a call waiting for it does not give up before. */
   waitAtLeast(milliseconds: number): void;
   /**
@@ -13,13 +13,13 @@ export interface ContextLock {
    * and what the section changed is stored before the lock is released. Inside a call that already holds the lock,
    * runs `section` as it is.
    */
-  exclusive<T>(event: RequestEvent, context: KitContext<unknown>, section: () => Promise<T>): Promise<T>;
+  exclusive<T>(event: E, context: KitContext<unknown>, section: () => Promise<T>): Promise<T>;
   /** Opens the context holding the browser's lock for the whole action, whatever the request method. */
-  withContext<T>(event: RequestEvent, action: (context: KitContext<unknown>) => Promise<T>): Promise<T>;
+  withContext<T>(event: E, action: (context: KitContext<unknown>) => Promise<T>): Promise<T>;
   /** A checkpoint that may wait until the next backend send (`flush`) or the end of the call. */
-  stage(event: RequestEvent, context: KitContext<unknown>): Promise<void>;
+  stage(event: E, context: KitContext<unknown>): Promise<void>;
   /** Stores a staged checkpoint; the session calls it before every backend send. */
-  flush(event: RequestEvent, context: KitContext<unknown>): Promise<void>;
+  flush(event: E, context: KitContext<unknown>): Promise<void>;
   /** Mints the id of the next rotation and warms its store beside the backend call that may lead to it. */
   prepareRotation(context: KitContext<unknown>): void;
   /**
@@ -38,8 +38,8 @@ export interface ContextLock {
   end(context: KitContext<unknown>): void;
 }
 
-export interface SessionView {
-  signedIn(event: RequestEvent, context: KitContext<unknown>): boolean;
+export interface SessionView<E extends BffEvent = BffEvent> {
+  signedIn(event: E, context: KitContext<unknown>): boolean;
   /** The backend cookie a browser holds before it signs in too, and gets again with its next call. */
   bindingCookie: string | undefined;
 }

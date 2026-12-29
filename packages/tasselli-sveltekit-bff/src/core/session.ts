@@ -1,16 +1,16 @@
-import type { RequestEvent } from '@sveltejs/kit';
+import type { BffEvent } from './event.ts';
 import { identityContextFields, type BackendCookie, type ContextLayer, type IdentityEvent, type IdentityEventInfo, type KitContext } from './context.ts';
-import { tasselliSession, type CsrfStrategy } from './csrf.ts';
-import { accessRefusalError, background, holdRenewal, isPlaceRefusal, notePlace, withoutRenewal, type BackgroundCall } from './internal/access-refusal.ts';
-import { AppError } from './internal/app-error.ts';
-import { continuationCookieName } from './internal/continuation-cookie.ts';
-import { contextLocks } from './internal/context-lock.ts';
-import { headersFrom } from './internal/header-values.ts';
-import { identityListeners, type IdentityListener } from './internal/identity-listeners.ts';
-import { checkElevationReplay, observedOperation, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, shortLimit, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry, type ObservedOperation, type ShortLimit, type UpstreamOperation } from './internal/send.ts';
-import { randomToken } from './internal/crypto.ts';
-import { dropRememberedFactor, holdRememberedFactor, readRememberedFactor, rememberedSecretPattern } from './internal/remembered.ts';
-import { shareable, type SharedRead } from './internal/shared-read.ts';
+import { tasselliSession, type CsrfStrategy } from '../csrf.ts';
+import { accessRefusalError, background, holdRenewal, isPlaceRefusal, notePlace, withoutRenewal, type BackgroundCall } from '../internal/access-refusal.ts';
+import { AppError } from '../internal/app-error.ts';
+import { continuationCookieName } from '../internal/continuation-cookie.ts';
+import { contextLocks, type SessionView } from '../internal/context-lock.ts';
+import { headersFrom } from '../internal/header-values.ts';
+import { identityListeners, type IdentityListener } from '../internal/identity-listeners.ts';
+import { checkElevationReplay, observedOperation, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, shortLimit, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry, type ObservedOperation, type ShortLimit, type UpstreamOperation } from '../internal/send.ts';
+import { randomToken } from '../internal/crypto.ts';
+import { dropRememberedFactor, holdRememberedFactor, readRememberedFactor, rememberedSecretPattern } from '../internal/remembered.ts';
+import { shareable, type SharedRead } from '../internal/shared-read.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 import { createTransport, type RouteMatcher, type Transport, type TransportOptions, type UpstreamOptions, type UpstreamResult } from './transport.ts';
 
@@ -73,7 +73,7 @@ export interface SessionFacts {
   accessExpiresAt: number | null;
 }
 
-export interface SessionStrategy {
+export interface SessionStrategy<E extends BffEvent = BffEvent> {
   readonly paths: Readonly<SessionPaths>;
   /** The upstream routes the strategy owns; `createSession` registers them with the transport. */
   readonly routes: readonly RouteMatcher[];
@@ -83,25 +83,25 @@ export interface SessionStrategy {
    * shared state read of a request on them, so a per-call signature or proof (a DPoP proof, a signed nonce) defeats
    * both and makes every waiting call refresh again.
    */
-  requestHeaders(event: RequestEvent, context: KitContext<unknown>, path: string): HeadersInit | undefined;
+  requestHeaders(event: E, context: KitContext<unknown>, path: string): HeadersInit | undefined;
   /**
    * Takes the session state the answer of `path` carries (Set-Cookie), on success and failure answers alike. A
    * contract violation throws 502 `Bff.InvalidBackendResponse` and leaves the held state as it was. `bindingChanged`
    * tells the session functions to drop everything bound to the previous binding (the CSRF token and a held proof).
    */
-  acceptResponse(event: RequestEvent, context: KitContext<unknown>, headers: Headers, path: string): { bindingChanged: boolean };
+  acceptResponse(event: E, context: KitContext<unknown>, headers: Headers, path: string): { bindingChanged: boolean };
   /** Whether an upstream failure says the binding itself is unusable, recovered by binding again and one retry. */
   bindingRejected(error: AppError): boolean;
-  inspect(event: RequestEvent, context: KitContext<unknown>): SessionFacts;
+  inspect(event: E, context: KitContext<unknown>): SessionFacts;
   /**
    * A value that changes exactly when the backend binding changes (for Tasselli a random id renewed when a login or a
    * new binding replaces the client cookie, not when a refresh reseals it), or null without one. The ceremonies keep its digest with a receipt, so a replay under another binding is refused.
    */
-  binding?(event: RequestEvent, context: KitContext<unknown>): string | null;
+  binding?(event: E, context: KitContext<unknown>): string | null;
   /** Forgets the backend session: its credentials only (an expired session), or everything including the binding. */
-  forget(event: RequestEvent, context: KitContext<unknown>, scope: 'credentials' | 'all'): void;
+  forget(event: E, context: KitContext<unknown>, scope: 'credentials' | 'all'): void;
   /** Called on every identity event, after the Kit's own clears. */
-  identityEvent?(event: RequestEvent, context: KitContext<unknown>, name: IdentityEvent): void;
+  identityEvent?(event: E, context: KitContext<unknown>, name: IdentityEvent): void;
   /**
    * Whether a held cookie belongs to an external login flow (correlation, nonce, intent) rather than to the session.
    * The ceremonies tie such cookies to the flow that set them. Without it, `tasselliBridgeCookies` decides.
@@ -234,7 +234,7 @@ function stateQuery(options: StateReadOptions = {}): string {
  * Owns the `/auth/session/browser/*` routes and the authentication state route. Needs the context store settings
  * (`sealedContext: true` in the configuration).
  */
-export function sealedContext(options: SealedContextOptions = {}): SessionStrategy {
+export function sealedContext<E extends BffEvent = BffEvent>(options: SealedContextOptions = {}): SessionStrategy<E> {
   const prefix = options.cookiePrefix ?? '__Host-tasselli-';
   if (!prefixPattern.test(prefix)) throw new TypeError('cookiePrefix must start with __Host- and end with a hyphen.');
   const paths = Object.freeze({ ...tasselliSessionPaths, ...options.paths });
@@ -287,7 +287,7 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
     [continuationCookieName]: names.continuation,
     paths,
     routes: Object.freeze(routes),
-    requestHeaders(_event: RequestEvent, context: KitContext<unknown>, path: string) {
+    requestHeaders(_event: E, context: KitContext<unknown>, path: string) {
       const now = Date.now();
       const value = Object.entries(context.cookies)
         .filter(([name, cookie]) => {
@@ -301,7 +301,7 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
         .join('; ');
       return value ? { Cookie: value } : undefined;
     },
-    acceptResponse(_event: RequestEvent, context: KitContext<unknown>, headers: Headers, path: string) {
+    acceptResponse(_event: E, context: KitContext<unknown>, headers: Headers, path: string) {
       const lines = headers.getSetCookie();
       if (!lines.length) return { bindingChanged: false };
       const now = Date.now();
@@ -345,16 +345,16 @@ export function sealedContext(options: SealedContextOptions = {}): SessionStrate
     bindingRejected(error: AppError) {
       return error.status === 403 && error.code === 'Authentication.ClientRejected';
     },
-    inspect(_event: RequestEvent, context: KitContext<unknown>): SessionFacts {
+    inspect(_event: E, context: KitContext<unknown>): SessionFacts {
       const access = context.cookies[names.access];
       return { bound: !!context.cookies[names.client], refreshable: !!context.cookies[names.refresh], accessExpiresAt: access ? (access.expiresAt ?? Infinity) : null };
     },
-    binding(_event: RequestEvent, context: KitContext<unknown>) {
+    binding(_event: E, context: KitContext<unknown>) {
       // The client cookie value changes with every grant, so the binding is a stable id renewed only on a real change.
       if (!context.cookies[names.client]) return null;
       return (context.bindingId ??= randomToken());
     },
-    forget(_event: RequestEvent, context: KitContext<unknown>, scope: 'credentials' | 'all') {
+    forget(_event: E, context: KitContext<unknown>, scope: 'credentials' | 'all') {
       if (scope === 'all') {
         context.cookies = {};
         delete context.bindingId;
@@ -722,12 +722,12 @@ export function envelopeValue(data: unknown): unknown {
 // ---------------------------------------------------------------------------------------------------------------------
 // The session functions
 
-export interface SessionOptions<Product, State = unknown> {
-  layer: ContextLayer<Product>;
+export interface SessionOptions<Product, State = unknown, E extends BffEvent = BffEvent> {
+  layer: ContextLayer<Product, E>;
   /** The product's transport options; the session strategy's routes are added to `routes`. */
-  transport: TransportOptions;
+  transport: TransportOptions<E>;
   /** Defaults to `sealedContext()`. */
-  session?: SessionStrategy;
+  session?: SessionStrategy<E>;
   /** Defaults to `tasselliSession()`. */
   csrf?: CsrfStrategy;
   /**
@@ -736,7 +736,7 @@ export interface SessionOptions<Product, State = unknown> {
    * across processes), the request then fails with 409 `Bff.ContextConflict`, so keep it free of outside effects. `end.code`
    * names the access policy's refusal (`Authentication.MfaLoginRequired`, Tasselli 0.34) when the refresh was refused for it.
    */
-  onUnauthorized?: (event: RequestEvent, context: KitContext<Product>, end: SessionEnd) => void | Promise<void>;
+  onUnauthorized?: (event: E, context: KitContext<Product>, end: SessionEnd) => void | Promise<void>;
   /** Checks the `product` member of the authentication state; undefined rejects the answer (502). */
   stateProduct?: (value: unknown) => State | undefined;
   /**
@@ -764,7 +764,7 @@ export interface SessionOptions<Product, State = unknown> {
    * read. A throw is logged (its code or error name, with the trace id) and the call goes on, since the backend change
    * already happened. A login also renews the binding and reports here before its `signIn` event.
    */
-  onBindingChange?: (event: RequestEvent, context: KitContext<Product>, change: { path: string; bound: boolean }) => void;
+  onBindingChange?: (event: E, context: KitContext<Product>, change: { path: string; bound: boolean }) => void;
   /**
    * Keeps a refresh alive until its outcome is stored, after the answer too, for example `waitUntil` from
    * `cloudflare:workers`. Without it Workers may drop the credentials with the request, and the person signs in again.
@@ -804,10 +804,10 @@ export interface SessionRequestOptions extends UpstreamOptions {
   presentRememberedFactor?: boolean;
 }
 
-export interface Session<Product, State = unknown> {
-  readonly layer: ContextLayer<Product>;
-  readonly transport: Transport;
-  readonly strategy: SessionStrategy;
+export interface Session<Product, State = unknown, E extends BffEvent = BffEvent> {
+  readonly layer: ContextLayer<Product, E>;
+  readonly transport: Transport<E>;
+  readonly strategy: SessionStrategy<E>;
   /**
    * True when the product checks the snapshot (`stateCheck` or `stateProduct`). The ceremonies then read the state before every
    * signed-in operation and refuse it, as the state is refused, when the state does not name a person. `createSession`
@@ -816,73 +816,73 @@ export interface Session<Product, State = unknown> {
   readonly checksState?: boolean;
   readonly csrf: CsrfStrategy;
   /** An upstream call carrying the backend session, and the CSRF token on writes; a CSRF rejection rebinds and retries once. */
-  upstream<T = unknown>(event: RequestEvent, context: KitContext<Product>, path: string, options?: SessionRequestOptions): Promise<UpstreamResult<T>>;
+  upstream<T = unknown>(event: E, context: KitContext<Product>, path: string, options?: SessionRequestOptions): Promise<UpstreamResult<T>>;
   /** Makes sure the browser is bound and holds a fresh CSRF token. */
-  ensureBinding(event: RequestEvent, context: KitContext<Product>): Promise<void>;
+  ensureBinding(event: E, context: KitContext<Product>): Promise<void>;
   /** Renews the access credential with a request id checkpointed before the send, so a retry after a crash reuses it. */
-  refresh(event: RequestEvent, context: KitContext<Product>): Promise<void>;
+  refresh(event: E, context: KitContext<Product>): Promise<void>;
   /**
    * `refresh`, and a refusal (400, 401, RefreshSuperseded) ends the session as an expiry does (`sessionExpired`,
    * `onUnauthorized`) and answers 401 `Bff.SessionExpired`, with `params.reason` when the access policy refused it
    * (`Authentication.MfaLoginRequired`). Without a refresh credential: 401 `Bff.SignInRequired`.
    */
-  renew?(event: RequestEvent, context: KitContext<Product>): Promise<void>;
+  renew?(event: E, context: KitContext<Product>): Promise<void>;
   /**
    * An upstream call for a signed-in person: refreshes first when the access credential is missing or expires within
    * 30 seconds, and once after a lapsed session (401 InvalidSession or Unauthorized), then repeats the call unless it
    * spends a proof (`proof`, `headers`), which answers 409 `Bff.StepUpRequired` instead. A refresh that fails ends the
    * session (`sessionExpired`, `onUnauthorized`) and answers 401 `Bff.SessionExpired`.
    */
-  authenticatedUpstream<T = unknown>(event: RequestEvent, context: KitContext<Product>, path: string, options?: SessionRequestOptions): Promise<UpstreamResult<T>>;
+  authenticatedUpstream<T = unknown>(event: E, context: KitContext<Product>, path: string, options?: SessionRequestOptions): Promise<UpstreamResult<T>>;
   /**
    * A bound GET that refreshes a lapsed session once and repeats the read. `ifNoneMatch` makes it a conditional read
    * on a `conditional` route: a 304 answers `status: 304` with no data.
    */
-  call<T = unknown>(event: RequestEvent, context: KitContext<Product>, path: string, options?: { query?: string; ifNoneMatch?: string; parse?: (data: unknown) => T }): Promise<UpstreamResult<T>>;
+  call<T = unknown>(event: E, context: KitContext<Product>, path: string, options?: { query?: string; ifNoneMatch?: string; parse?: (data: unknown) => T }): Promise<UpstreamResult<T>>;
   /** Takes a login answer value: signed in, second factor required, or a legacy `{ userId, proof }` to exchange. */
-  establishSession(event: RequestEvent, context: KitContext<Product>, login: unknown): Promise<LoginOutcome>;
+  establishSession(event: E, context: KitContext<Product>, login: unknown): Promise<LoginOutcome>;
   /** Exchanges the held `{ userId, proof }` for a session; repeated with the same request id after a failure. */
-  completeSession(event: RequestEvent, context: KitContext<Product>): Promise<LoginOutcome>;
+  completeSession(event: E, context: KitContext<Product>): Promise<LoginOutcome>;
   /**
    * The authentication state; never throws for backend failures, which answer `unavailable`. `tenantId` asks the host
    * for the access policy's refusal of that tenant's entry (`access.reason`, Tasselli 0.34); a value that is not a tenant
    * id (1 to 128 characters, not blank, no control character, well-formed) throws 400 `Bff.InvalidInput` before anything
    * is sent. `renew: false` never refreshes the session.
    */
-  readState(event: RequestEvent, context: KitContext<Product>, options?: StateReadOptions): Promise<SessionState<State>>;
+  readState(event: E, context: KitContext<Product>, options?: StateReadOptions): Promise<SessionState<State>>;
   /**
    * The signed-in person, or 401 `Bff.SignInRequired` / `Bff.SessionExpired`, 429, the access policy's refusal of this request
    * (403 `Authentication.AccessDenied`, 503 `Authentication.AccessPolicyUnavailable`; the session is kept), or 503
    * `Bff.BackendUnavailable`.
    */
-  currentAuth(event: RequestEvent, context: KitContext<Product>): Promise<AuthenticationState<State>>;
-  signOut(event: RequestEvent, context: KitContext<Product>): Promise<void>;
+  currentAuth(event: E, context: KitContext<Product>): Promise<AuthenticationState<State>>;
+  signOut(event: E, context: KitContext<Product>): Promise<void>;
   /**
    * Ends every session of the person, this one included. When the backend asks for a step-up, use the `revokeAll` of
    * `/elevation` instead, which sends a held proof once.
    */
-  revokeAll(event: RequestEvent, context: KitContext<Product>): Promise<void>;
+  revokeAll(event: E, context: KitContext<Product>): Promise<void>;
   /** Ends every other session of the person; with a step-up, the `revokeOthers` of `/elevation`. */
-  revokeOthers(event: RequestEvent, context: KitContext<Product>): Promise<void>;
+  revokeOthers(event: E, context: KitContext<Product>): Promise<void>;
   /**
    * The person's live sessions in this application (Tasselli 0.30 and later), checked by `parseSessionList`: a bound GET
    * that refreshes a lapsed session once, as `call` does. A host without the route answers 404, which passes as it is.
    */
-  listSessions?(event: RequestEvent, context: KitContext<Product>): Promise<SessionList>;
+  listSessions?(event: E, context: KitContext<Product>): Promise<SessionList>;
   /**
    * Ends one session of the person by its id. The current session (the state's `session.id`) is signed out as `signOut`
    * does, through the logout path, and answers `signedOut: true`; any other goes to `revokeSession`. An id that is not a
    * lowercase Guid answers 400 `Bff.InvalidInput` before anything is sent. With a step-up, the `revokeSession` of
    * `/elevation`.
    */
-  revokeSession?(event: RequestEvent, context: KitContext<Product>, sessionId: string): Promise<{ signedOut: boolean }>;
+  revokeSession?(event: E, context: KitContext<Product>, sessionId: string): Promise<{ signedOut: boolean }>;
   /**
    * Admits a browser write to a BFF route: an Origin equal to the public origin, no cross-site Sec-Fetch-Site, and the
    * context's CSRF token in the `clientHeaders.csrf` header. Throws 403 `Bff.CsrfRejected` otherwise.
    */
-  admitWrite(event: RequestEvent, context: KitContext<Product>): void;
+  admitWrite(event: E, context: KitContext<Product>): void;
   /** Forgets the session after the backend ended it (sign-out, revoke-all, a finished security reset) and rotates the context. */
-  endSession(event: RequestEvent, context: KitContext<Product>, reason: SignOutReason): void;
+  endSession(event: E, context: KitContext<Product>, reason: SignOutReason): void;
 }
 
 /** Options of a state read. */
@@ -925,11 +925,11 @@ const expiredState = (code: string | undefined): Extract<SessionState, { status:
   ({ status: 'anonymous', sessionError: 'expired-or-revoked', ...(code ? { sessionErrorCode: code } : {}) });
 const sessionExpiredError = (code: string | undefined) => new AppError('Bff.SessionExpired', 401, code ? { params: { reason: code } } : {});
 
-export function createSession<Product = null, State = unknown>(options: SessionOptions<Product, State>): Session<Product, State> {
+export function createSession<Product = null, State = unknown, E extends BffEvent = BffEvent>(options: SessionOptions<Product, State, E>): Session<Product, State, E> {
   const { layer } = options;
   const strategy = options.session ?? sealedContext();
-  const accessCookie = (strategy as SessionStrategy & { [accessCookieName]?: string })[accessCookieName];
-  const refreshCookie = (strategy as SessionStrategy & { [refreshCookieName]?: string })[refreshCookieName];
+  const accessCookie = (strategy as SessionStrategy<E> & { [accessCookieName]?: string })[accessCookieName];
+  const refreshCookie = (strategy as SessionStrategy<E> & { [refreshCookieName]?: string })[refreshCookieName];
   const csrf = options.csrf ?? tasselliSession();
   const transport = createTransport({ ...options.transport, routes: [...options.transport.routes, ...strategy.routes] });
   const paths = strategy.paths;
@@ -941,26 +941,27 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(clientCsrfHeader)) throw new TypeError(`"${clientCsrfHeader}" is not a valid header name.`);
   // The layer's per-browser lock; a layer of another make runs the section as it is.
   const lock = contextLocks.get(layer);
-  lock?.recognise({
+  const view: SessionView<E> = {
     signedIn: (event, context) => {
       const facts = strategy.inspect(event, context);
       return facts.refreshable || facts.accessExpiresAt !== null;
     },
-    bindingCookie: (strategy as SessionStrategy & { [clientCookieName]?: string })[clientCookieName],
-  });
+    bindingCookie: (strategy as SessionStrategy<E> & { [clientCookieName]?: string })[clientCookieName],
+  };
+  lock?.recognise(view);
   // The longest call of the Kit: a sign-in on a slow backend (its binding, a login, the exchange of its proof and the
   // state, each up to the time limit) and one call to the slowest route.
   const callMs = options.transport.timeoutMs ?? 30_000;
   lock?.waitAtLeast(4 * callMs + Math.max(callMs, ...options.transport.routes.map((route) => route.timeoutMs ?? 0)) + 30_000);
-  const exclusive = <T>(event: RequestEvent, context: KitContext<Product>, section: () => Promise<T>): Promise<T> =>
+  const exclusive = <T>(event: E, context: KitContext<Product>, section: () => Promise<T>): Promise<T> =>
     lock ? lock.exclusive(event, context as KitContext<unknown>, section) : section();
   // Every header the strategy sends to `path`, in one string: what a call to it carries for this session.
-  const requestKey = (event: RequestEvent, context: KitContext<Product>, path: string) =>
+  const requestKey = (event: E, context: KitContext<Product>, path: string) =>
     JSON.stringify([...headersFrom(strategy.requestHeaders(event, context, path))].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   // The credential a refresh spends: when another call changed it, that call refreshed (or signed in or out). For the
   // sealed strategy the refresh cookie's value, whatever its expiry, so an access cookie lapsing while the call waits
   // is never taken for a refresh; for another strategy every header it sends to the refresh path.
-  const credentials = (event: RequestEvent, context: KitContext<Product>) =>
+  const credentials = (event: E, context: KitContext<Product>) =>
     refreshCookie ? (context.cookies[refreshCookie]?.value ?? '') : requestKey(event, context, paths.refresh);
 
   // The state reads of one request (per `event.cookies`, shared by the hook and the parallel loads of a render): one
@@ -968,13 +969,13 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   // whose answer was lost may still change the state, and a later check must see it. A refresh or a login that
   // succeeds is no such write: it replaces the credentials, and with them the key of the next read. Only a 200 answer
   // that set no cookie is shared, and only for a few seconds: a request that stays open asks again.
-  const stateReads = new WeakMap<RequestEvent['cookies'], { wrote: boolean; reads: Map<string, SharedRead<{ value: unknown } | undefined>> }>();
-  const readsOf = (event: RequestEvent) => {
+  const stateReads = new WeakMap<E['cookies'], { wrote: boolean; reads: Map<string, SharedRead<{ value: unknown } | undefined>> }>();
+  const readsOf = (event: E) => {
     let reads = stateReads.get(event.cookies);
     if (!reads) stateReads.set(event.cookies, (reads = { wrote: false, reads: new Map() }));
     return reads;
   };
-  const wrote = (event: RequestEvent) => {
+  const wrote = (event: E) => {
     const reads = readsOf(event);
     reads.wrote = true;
     reads.reads.clear();
@@ -992,9 +993,9 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     notePlace(context, false);
   };
 
-  const listeners = new Set<IdentityListener>();
+  const listeners = new Set<IdentityListener<E>>();
 
-  function emit(event: RequestEvent, context: KitContext<Product>, name: IdentityEvent, info?: IdentityEventInfo) {
+  function emit(event: E, context: KitContext<Product>, name: IdentityEvent, info?: IdentityEventInfo) {
     // A withheld product state is the state the product's hooks decide on.
     if (context.heldProduct !== undefined) {
       context.product = context.heldProduct;
@@ -1029,7 +1030,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   // How long after such a refusal the next primary login leaves the remembered factor out: about one sign-in, as long as a
   // login step is held. Kept in the factor's own cookie, so it survives a sign-out, a rotation or an expiry on the way.
   const skipRememberedMs = 5 * 60_000;
-  async function skipRememberedFactor(event: RequestEvent) {
+  async function skipRememberedFactor(event: E) {
     const store = options.transport.config(event).store;
     const held = await readRememberedFactor(event, store);
     if (store && held) await holdRememberedFactor(event, store, { ...held, skipUntil: Math.min(held.expiresAt, Date.now() + skipRememberedMs) });
@@ -1052,14 +1053,14 @@ export function createSession<Product = null, State = unknown>(options: SessionO
 
   // Logs the replaced session out at the host, which would keep it until it expires. The new session is stored by then and
   // nothing here can touch it: the answer's cookies are not read, and a failure is reported and changes nothing.
-  async function endReplaced(event: RequestEvent, headers: Headers) {
+  async function endReplaced(event: E, headers: Headers) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_resolve, reject) => (timer = setTimeout(() => reject(new AppError('Bff.BackendUnavailable', 503)), replacedLogoutMs)));
     try {
       const request: UpstreamOptions & ObservedOperation = { method: 'POST', headers, [observedOperation]: 'sign_out' };
       // On a copy of the trace: the answer of the sign-in names the host's trace of the sign-in, not of this call.
       const { trace, ...locals } = event.locals as TraceLocals;
-      await Promise.race([transport.upstream({ ...event, locals: { ...locals, ...(trace ? { trace: { ...trace } } : {}) } } as RequestEvent, paths.logout, request), late]);
+      await Promise.race([transport.upstream({ ...event, locals: { ...locals, ...(trace ? { trace: { ...trace } } : {}) } } as E, paths.logout, request), late]);
     } catch (error) {
       // 401 and 403: the host ended it by itself.
       if (error instanceof AppError && (error.status === 401 || error.status === 403)) return;
@@ -1070,7 +1071,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     }
   }
 
-  async function upstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: SessionRequestOptions & ElevationRetry & ElevationReplayGuard & ElevationRecovery & ObservedOperation & BackgroundCall & ShortLimit = {}, retried = false): Promise<UpstreamResult<T>> {
+  async function upstream<T>(event: E, context: KitContext<Product>, path: string, request: SessionRequestOptions & ElevationRetry & ElevationReplayGuard & ElevationRecovery & ObservedOperation & BackgroundCall & ShortLimit = {}, retried = false): Promise<UpstreamResult<T>> {
     // A staged checkpoint is stored before anything reaches the backend.
     await lock?.flush(event, context as KitContext<unknown>);
     const write = (request.method ?? 'GET') !== 'GET';
@@ -1146,7 +1147,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     }
   }
 
-  async function ensureBinding(event: RequestEvent, context: KitContext<Product>) {
+  async function ensureBinding(event: E, context: KitContext<Product>) {
     if (strategy.inspect(event, context).bound && csrf.current(context)) return;
     // Single-flight: a call that waited for the lock finds the binding another call stored.
     await exclusive(event, context, async () => {
@@ -1186,9 +1187,9 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   const endings = new WeakMap<KitContext<Product>, Promise<{ grant?: Grant; end?: SessionEnd }>>();
 
   /** Renews the credentials; undefined when another call of this browser renewed them while this one waited. */
-  const refresh = (event: RequestEvent, context: KitContext<Product>) => shared(refreshes, context, () => sendRefresh(event, context));
+  const refresh = (event: E, context: KitContext<Product>) => shared(refreshes, context, () => sendRefresh(event, context));
 
-  async function sendRefresh(event: RequestEvent, context: KitContext<Product>): Promise<Grant> {
+  async function sendRefresh(event: E, context: KitContext<Product>): Promise<Grant> {
     const held = credentials(event, context);
     const heldCookie = refreshCookie ? context.cookies[refreshCookie] : undefined;
     const renewal: Promise<Grant> = exclusive(event, context, async () => {
@@ -1230,7 +1231,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     return renewal;
   }
 
-  async function sessionExpired(event: RequestEvent, context: KitContext<Product>, code?: string) {
+  async function sessionExpired(event: E, context: KitContext<Product>, code?: string) {
     strategy.forget(event, context, 'credentials');
     delete context.refreshRetry;
     clearIdentity(context);
@@ -1242,7 +1243,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   }
 
   /** `refresh`, and a refusal ends the session, once for the calls that share it. */
-  const refreshOrEnd = (event: RequestEvent, context: KitContext<Product>) => shared(endings, context, async () => {
+  const refreshOrEnd = (event: E, context: KitContext<Product>) => shared(endings, context, async () => {
     try {
       return { grant: await refresh(event, context) };
     } catch (error) {
@@ -1256,7 +1257,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     }
   });
 
-  async function endExpired(event: RequestEvent, context: KitContext<Product>, code: string | undefined) {
+  async function endExpired(event: E, context: KitContext<Product>, code: string | undefined) {
     try {
       await sessionExpired(event, context, code);
     } finally {
@@ -1265,7 +1266,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     }
   }
 
-  async function renew(event: RequestEvent, context: KitContext<Product>) {
+  async function renew(event: E, context: KitContext<Product>) {
     const { grant, end } = await refreshOrEnd(event, context);
     if (end) throw sessionExpiredError(end.code);
     // Another call of this browser ended the session while this one waited (a refused refresh, a sign-out); that call
@@ -1274,7 +1275,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     return grant;
   }
 
-  async function authenticatedUpstream<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: SessionRequestOptions & ElevationRetry & ElevationReplayGuard & ElevationRecovery & BackgroundCall = {}): Promise<UpstreamResult<T>> {
+  async function authenticatedUpstream<T>(event: E, context: KitContext<Product>, path: string, request: SessionRequestOptions & ElevationRetry & ElevationReplayGuard & ElevationRecovery & BackgroundCall = {}): Promise<UpstreamResult<T>> {
     const { [retryLapsedElevation]: retryLapse, ...send } = request;
     const unattended = send[withoutRenewal];
     if (unattended) holdRenewal(context, strategy.inspect(event, context), 30_000);
@@ -1323,7 +1324,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     }
   }
 
-  async function call<T>(event: RequestEvent, context: KitContext<Product>, path: string, request: { query?: string; ifNoneMatch?: string; parse?: (data: unknown) => T } & BackgroundCall = {}): Promise<UpstreamResult<T>> {
+  async function call<T>(event: E, context: KitContext<Product>, path: string, request: { query?: string; ifNoneMatch?: string; parse?: (data: unknown) => T } & BackgroundCall = {}): Promise<UpstreamResult<T>> {
     const unattended = request[withoutRenewal];
     if (unattended) holdRenewal(context, strategy.inspect(event, context));
     await ensureBinding(event, context);
@@ -1340,7 +1341,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     }
   }
 
-  function signedIn(event: RequestEvent, context: KitContext<Product>, userId: string | undefined, impersonation: boolean): LoginOutcome {
+  function signedIn(event: E, context: KitContext<Product>, userId: string | undefined, impersonation: boolean): LoginOutcome {
     // A signed-in answer that left no session credential behind signed nobody in.
     if (!strategy.inspect(event, context).refreshable) invalid();
     delete context.loginRetry;
@@ -1366,7 +1367,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
 
   // The subject a grant names: absent, or the lowercase Guid of the state. Any other value is a backend fault; its
   // cookies are already in the jar, so they are dropped before the 502 and no session stays under the pre-login id.
-  const grantUser = (event: RequestEvent, context: KitContext<Product>, grant: Record<string, unknown>) => {
+  const grantUser = (event: E, context: KitContext<Product>, grant: Record<string, unknown>) => {
     const session = grant.session;
     const userId = isObject(session) ? session.userId : undefined;
     if (userId === undefined) return undefined;
@@ -1378,7 +1379,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
 
   const impersonates = (grant: unknown) => isObject(grant) && isObject(grant.session) && isObject(grant.session.actor);
 
-  async function completeSession(event: RequestEvent, context: KitContext<Product>): Promise<LoginOutcome> {
+  async function completeSession(event: E, context: KitContext<Product>): Promise<LoginOutcome> {
     const retry = context.loginRetry;
     if (!retry || typeof retry.userId !== 'string' || typeof retry.proof !== 'string' || typeof retry.requestId !== 'string') throw new AppError('Bff.LoginExpired', 409);
     await ensureBinding(event, context);
@@ -1397,7 +1398,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     return signedIn(event, context, isObject(result.data) ? (grantUser(event, context, result.data) ?? retry.userId) : retry.userId, impersonates(result.data));
   }
 
-  async function establishSession(event: RequestEvent, context: KitContext<Product>, login: unknown): Promise<LoginOutcome> {
+  async function establishSession(event: E, context: KitContext<Product>, login: unknown): Promise<LoginOutcome> {
     if (!isObject(login)) invalid();
     // The grant's cookies are already applied: a signed-in answer completes the sign-in, even when its body is thin.
     if (login.status === 'signedIn' || (login.status === undefined && isObject(login.session))) {
@@ -1447,14 +1448,14 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     invalid();
   }
 
-  function noSession(event: RequestEvent, context: KitContext<Product>) {
+  function noSession(event: E, context: KitContext<Product>) {
     delete context.preferredLocale;
     delete context.elevatedUntil;
     delete context.freshProof;
     emit(event, context, 'noSession');
   }
 
-  function authenticated(event: RequestEvent, context: KitContext<Product>, value: unknown): SessionState<State> {
+  function authenticated(event: E, context: KitContext<Product>, value: unknown): SessionState<State> {
     try {
       return checkedState(event, context, value);
     } catch (error) {
@@ -1486,7 +1487,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
 
   // An accepted state of `userId`: a withheld product state comes back, and state kept for another subject ends as
   // it would on expiry, so it never reaches the pages of the next person.
-  function acceptSubject(event: RequestEvent, context: KitContext<Product>, userId: string) {
+  function acceptSubject(event: E, context: KitContext<Product>, userId: string) {
     const known = context.subject;
     if (context.heldProduct !== undefined) {
       context.product = context.heldProduct;
@@ -1499,7 +1500,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     }
   }
 
-  function checkedState(event: RequestEvent, context: KitContext<Product>, value: unknown): SessionState<State> {
+  function checkedState(event: E, context: KitContext<Product>, value: unknown): SessionState<State> {
     const parsed = parseState(value);
     // The host answers the state to a session it lets through.
     notePlace(context, false);
@@ -1540,7 +1541,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     return options.stateView ? { status: 'authenticated', identity, view } : { status: 'authenticated', identity };
   }
 
-  function withoutSession(event: RequestEvent, context: KitContext<Product>): SessionState<State> {
+  function withoutSession(event: E, context: KitContext<Product>): SessionState<State> {
     noSession(event, context);
     const pending = context.pending;
     if (pending?.kind === 'second-factor') {
@@ -1549,7 +1550,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     return { status: 'anonymous' };
   }
 
-  async function readState(event: RequestEvent, context: KitContext<Product>, options?: StateReadOptions): Promise<SessionState<State>> {
+  async function readState(event: E, context: KitContext<Product>, options?: StateReadOptions): Promise<SessionState<State>> {
     const query = stateQuery(options);
     const facts = strategy.inspect(event, context);
     // No credential, no session: asking the backend would only bind the browser and store a context for nothing.
@@ -1595,7 +1596,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   // place, end it, and no new binding. A lapsed credential proves nothing about the session, so it is not signed out here.
   // It changes nothing that the next ordinary read should decide, a refused state included, and holds the browser's lock for
   // a short time: nobody asked for it, and the writes of the person wait behind it.
-  async function readUnrenewed(event: RequestEvent, context: KitContext<Product>, query: string, facts: SessionFacts): Promise<SessionState<State>> {
+  async function readUnrenewed(event: E, context: KitContext<Product>, query: string, facts: SessionFacts): Promise<SessionState<State>> {
     try {
       lock?.onlyLooks(context as KitContext<unknown>);
       const lapsed = () => new AppError('Bff.SessionNotRenewed', 401);
@@ -1615,7 +1616,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   // The value of the state answer, read once per request and credentials (see `stateReads`). A caller that finds a
   // read in flight waits for it, and reads itself when that answer cannot be shared (a failure, or cookies set).
   // A tenant's read (`query`) is shared only with reads of the same tenant: its answer carries that tenant's reason.
-  async function stateValue(event: RequestEvent, context: KitContext<Product>, query = '', limitMs?: number): Promise<unknown> {
+  async function stateValue(event: E, context: KitContext<Product>, query = '', limitMs?: number): Promise<unknown> {
     const reads = readsOf(event);
     const sent = { ...(query === '' ? {} : { query }), ...(limitMs === undefined ? {} : { [shortLimit]: limitMs }) };
     if (reads.wrote) return envelopeValue((await upstream(event, context, paths.state, sent)).data);
@@ -1643,7 +1644,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     }
   }
 
-  async function currentAuth(event: RequestEvent, context: KitContext<Product>): Promise<AuthenticationState<State>> {
+  async function currentAuth(event: E, context: KitContext<Product>): Promise<AuthenticationState<State>> {
     const state = await readState(event, context);
     if (state.status === 'authenticated') return state.identity;
     if (state.status === 'unavailable') {
@@ -1657,7 +1658,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
   }
 
   // `closed`: the backend ended the session itself, so the ended context is stored even over a write of another process.
-  function endSession(event: RequestEvent, context: KitContext<Product>, reason: SignOutReason, closed = true) {
+  function endSession(event: E, context: KitContext<Product>, reason: SignOutReason, closed = true) {
     strategy.forget(event, context, 'all');
     csrf.forget(context);
     clearIdentity(context);
@@ -1669,7 +1670,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     emit(event, context, reason);
   }
 
-  async function signOut(event: RequestEvent, context: KitContext<Product>) {
+  async function signOut(event: E, context: KitContext<Product>) {
     // Only a logout the backend answered ends the session there: without one, a write that loses answers 409.
     let closed = strategy.inspect(event, context).refreshable;
     if (closed) {
@@ -1688,24 +1689,24 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     endSession(event, context, 'signOut', closed);
   }
 
-  async function revokeAll(event: RequestEvent, context: KitContext<Product>) {
+  async function revokeAll(event: E, context: KitContext<Product>) {
     await authenticatedUpstream(event, context, paths.revokeAll, { method: 'POST' });
     endSession(event, context, 'revokeAll');
   }
 
-  async function revokeOthers(event: RequestEvent, context: KitContext<Product>) {
+  async function revokeOthers(event: E, context: KitContext<Product>) {
     // The host keeps the grant this device presents and revokes the others.
     await authenticatedUpstream(event, context, paths.revokeOthers, { method: 'POST', presentRememberedFactor: true });
   }
 
-  async function listSessions(event: RequestEvent, context: KitContext<Product>): Promise<SessionList> {
+  async function listSessions(event: E, context: KitContext<Product>): Promise<SessionList> {
     if (!paths.sessions) throw new AppError('Bff.InvalidConfiguration', 503);
     const result = await call(event, context, paths.sessions, { parse: parseSessionList });
     if (result.status !== 200 || !result.data) invalid();
     return result.data;
   }
 
-  async function revokeSession(event: RequestEvent, context: KitContext<Product>, sessionId: string) {
+  async function revokeSession(event: E, context: KitContext<Product>, sessionId: string) {
     const target = sessionRevokePath(paths, sessionId);
     if ((await currentAuth(event, context)).session.id === sessionId) {
       await signOut(event, context);
@@ -1715,7 +1716,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     return { signedOut: false };
   }
 
-  function admitWrite(event: RequestEvent, context: KitContext<Product>) {
+  function admitWrite(event: E, context: KitContext<Product>) {
     const headers = event.request.headers;
     const token = headers.get(clientCsrfHeader);
     if (
@@ -1729,7 +1730,7 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     }
   }
 
-  const session: Session<Product, State> = {
+  const session: Session<Product, State, E> = {
     layer,
     transport,
     strategy,
@@ -1756,6 +1757,6 @@ export function createSession<Product = null, State = unknown>(options: SessionO
     admitWrite,
     endSession,
   };
-  identityListeners.set(session, listeners);
+  identityListeners.set(session, listeners as Set<IdentityListener>);
   return session;
 }

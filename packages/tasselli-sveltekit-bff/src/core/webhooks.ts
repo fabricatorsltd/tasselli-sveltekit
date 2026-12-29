@@ -1,12 +1,12 @@
-import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
+import type { BffEvent, BffHandler } from './event.ts';
 import type { KitContext } from './context.ts';
 import type { Bff } from './index.ts';
-import { AppError } from './internal/app-error.ts';
-import { answerError } from './internal/error-response.ts';
-import { bffInternals } from './internal/bff-internals.ts';
-import { confirmedWrites } from './internal/confirmed-write.ts';
-import { readJsonBody } from './internal/json-body.ts';
-import { safePath } from './internal/target.ts';
+import { AppError } from '../internal/app-error.ts';
+import { answerError } from '../internal/error-response.ts';
+import { bffInternals } from '../internal/bff-internals.ts';
+import { confirmedWrites } from '../internal/confirmed-write.ts';
+import { readJsonBody } from '../internal/json-body.ts';
+import { safePath } from '../internal/target.ts';
 import { envelopeValue } from './session.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 import type { RouteMatcher } from './transport.ts';
@@ -118,7 +118,7 @@ export interface WebhookRecovery {
   hasMore: boolean;
 }
 
-export interface WebhooksOptions<Product> {
+export interface WebhooksOptions<Product, E extends BffEvent = BffEvent> {
   /** The backend prefix of `MapTasselliWebhooks`. Default `/webhooks`. */
   upstream?: string;
   /**
@@ -127,7 +127,7 @@ export interface WebhooksOptions<Product> {
    * scope or one under `tasselli:` answers 404 `Bff.RouteRejected` without a backend call. Tasselli's `IWebhookAccess`
    * decides again whether the person may manage it.
    */
-  scope: (event: RequestEvent, context: KitContext<Product>) => string | null | undefined | Promise<string | null | undefined>;
+  scope: (event: E, context: KitContext<Product>) => string | null | undefined | Promise<string | null | undefined>;
   /**
    * The host put a step-up (`RequireTasselliAssurance`) on the `Changes` group of `MapTasselliWebhooks`. `create`,
    * `update`, `rotate` and `recoverAcrossUrlChange` then go through the BFF's `elevation.stepUpWrite`: a held step-up
@@ -158,29 +158,29 @@ export interface WebhooksOptions<Product> {
 }
 
 /** The route handlers; each checks its method and answers 404 `Bff.RouteRejected` for another. Route parameters are `id` and, for `expireSecret`, `secretId`. */
-export interface Webhooks {
+export interface Webhooks<E extends BffEvent = BffEvent> {
   /** GET: `{ types: WebhookType[] }`, the types the scope may select. */
-  types: RequestHandler;
+  types: BffHandler<E>;
   /** GET: `{ subscriptions: WebhookSubscription[] }`. */
-  list: RequestHandler;
+  list: BffHandler<E>;
   /** GET: one `WebhookSubscription`. */
-  get: RequestHandler;
+  get: BffHandler<E>;
   /** POST `WebhookSubscriptionInput`: 201 `{ subscription, secret }`. The secret is in this answer only. */
-  create: RequestHandler;
+  create: BffHandler<E>;
   /** PATCH `WebhookSubscriptionInput` and `version`: the `WebhookSubscription`. The URL is always sent. */
-  update: RequestHandler;
+  update: BffHandler<E>;
   /** POST `{ version }`: the `WebhookSubscription`. */
-  enable: RequestHandler;
+  enable: BffHandler<E>;
   /** POST `{ version }`: the `WebhookSubscription`. */
-  disable: RequestHandler;
+  disable: BffHandler<E>;
   /** DELETE: 204. The subscription goes with its secrets, deliveries and attempts. */
-  remove: RequestHandler;
+  remove: BffHandler<E>;
   /** POST: 201 `{ secret }`, a new signing secret; the older ones end after the host's overlap. The secret is in this answer only. */
-  rotate: RequestHandler;
+  rotate: BffHandler<E>;
   /** DELETE, route parameters `id` and `secretId`: 204. Ends one secret at once; the last live one is refused (409 `Webhooks.LastSecret`). */
-  expireSecret: RequestHandler;
+  expireSecret: BffHandler<E>;
   /** POST: 202 `{ deliveryId }`, a ping; the result is read from the delivery log. */
-  test: RequestHandler;
+  test: BffHandler<E>;
   /**
    * POST `{}`: 202 `{ deliveryId }`, a signed challenge the endpoint must echo; the result is read from the delivery log
    * (`GET` the `delivery`), and the subscription becomes active when it is confirmed. The host maps the route only with
@@ -189,17 +189,17 @@ export interface Webhooks {
    * `Webhooks.TestPending` while a test or a challenge is pending or less than a minute old, `Webhooks.Conflict`
    * for an address already verified.
    */
-  verify: RequestHandler;
+  verify: BffHandler<E>;
   /** POST `{ since }` (ISO 8601): `WebhookRecovery`. Never reaches a message older than the last URL change. */
-  recover: RequestHandler;
+  recover: BffHandler<E>;
   /** POST `{ since }`: `WebhookRecovery`, across the last URL change. */
-  recoverAcrossUrlChange: RequestHandler;
+  recoverAcrossUrlChange: BffHandler<E>;
   /** GET `?state=&type=&after=&limit=` (limit 1 to 100, default 50), route parameter `id` of the subscription: a `WebhookDeliveryPage`. */
-  deliveries: RequestHandler;
+  deliveries: BffHandler<E>;
   /** GET, route parameter `id` of the delivery: `{ delivery, attempts }`. */
-  delivery: RequestHandler;
+  delivery: BffHandler<E>;
   /** POST, route parameter `id` of the delivery: 202 `{}`. */
-  redeliver: RequestHandler;
+  redeliver: BffHandler<E>;
 }
 
 const guidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -487,7 +487,7 @@ type Verb = 'GET' | 'POST' | 'PATCH' | 'DELETE';
  * The webhook management routes for one `createBff`. Throws `TypeError` at creation without a `scope` callback, for an
  * invalid `upstream`, and when the BFF's routes do not include `webhookRoutes(upstream)`.
  */
-export function createWebhooks<Product, State = unknown>(bff: Bff<Product, State>, options: WebhooksOptions<Product>): Webhooks {
+export function createWebhooks<Product, State = unknown, E extends BffEvent = BffEvent>(bff: Bff<Product, State, E>, options: WebhooksOptions<Product, E>): Webhooks<E> {
   const internals = bffInternals.get(bff);
   if (!internals) throw new TypeError('createWebhooks needs the BFF that createBff returned.');
   if (!options || typeof options.scope !== 'function') throw new TypeError('createWebhooks needs scope, the callback that names the scope of a request.');
@@ -539,18 +539,18 @@ export function createWebhooks<Product, State = unknown>(bff: Bff<Product, State
   if (stepUp && elevation.strategy.header === null) throw new TypeError('stepUp needs a step-up strategy with a header.');
   const strategy = session.strategy;
 
-  function signedIn(event: RequestEvent, context: KitContext<Product>) {
+  function signedIn(event: E, context: KitContext<Product>) {
     const facts = strategy.inspect(event, context);
     if (facts.accessExpiresAt === null && !facts.refreshable) throw new AppError('Bff.SignInRequired', 401);
   }
 
-  async function scopeQuery(event: RequestEvent, context: KitContext<Product>): Promise<string> {
+  async function scopeQuery(event: E, context: KitContext<Product>): Promise<string> {
     return `?scope=${encodeURIComponent(checkedScope(await options.scope(event, context)))}`;
   }
 
   // A confirmed change runs under the lock the ceremonies hold, as the verification of its challenge does.
-  function route(method: Verb, what: string, action: (event: RequestEvent, context: KitContext<Product>) => Promise<Response>, confirmed = false): RequestHandler {
-    const open = confirmed && confirms ? (event: RequestEvent, run: (context: KitContext<Product>) => Promise<Response>) => confirms.withContext(event, run as (context: KitContext<unknown>) => Promise<Response>) : layer.withContext.bind(layer);
+  function route(method: Verb, what: string, action: (event: E, context: KitContext<Product>) => Promise<Response>, confirmed = false): BffHandler<E> {
+    const open = confirmed && confirms ? (event: E, run: (context: KitContext<Product>) => Promise<Response>) => confirms.withContext(event, run as (context: KitContext<unknown>) => Promise<Response>) : layer.withContext.bind(layer);
     return async (event) => {
       try {
         // SvelteKit hands a HEAD to the GET export and drops the body.
@@ -572,19 +572,19 @@ export function createWebhooks<Product, State = unknown>(bff: Bff<Product, State
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: noStore });
   const done = () => new Response(null, { status: 204, headers: { 'cache-control': 'private, no-store' } });
 
-  function identifier(event: RequestEvent, name = 'id'): string {
+  function identifier(event: E, name = 'id'): string {
     const value = event.params[name];
     if (typeof value !== 'string' || !guidPattern.test(value)) rejected();
     return value;
   }
 
-  async function read<T>(event: RequestEvent, context: KitContext<Product>, path: string, parse: (data: unknown) => T, extra = ''): Promise<T> {
+  async function read<T>(event: E, context: KitContext<Product>, path: string, parse: (data: unknown) => T, extra = ''): Promise<T> {
     const query = (await scopeQuery(event, context)) + extra;
     const result = await session.call(event, context, path, { query, parse });
     return result.data as T;
   }
 
-  async function write<T>(event: RequestEvent, context: KitContext<Product>, method: 'POST' | 'PATCH' | 'DELETE', path: string, body: Record<string, unknown> | undefined, parse: (data: unknown) => T): Promise<T> {
+  async function write<T>(event: E, context: KitContext<Product>, method: 'POST' | 'PATCH' | 'DELETE', path: string, body: Record<string, unknown> | undefined, parse: (data: unknown) => T): Promise<T> {
     const query = await scopeQuery(event, context);
     const result = await session.authenticatedUpstream(event, context, path, { method, query, ...(body === undefined ? {} : { body }) });
     return parse(result.data);
@@ -592,7 +592,7 @@ export function createWebhooks<Product, State = unknown>(bff: Bff<Product, State
 
   // A write of the Changes group. With `stepUp` the proof goes in the header (a route without an elevation window still
   // takes it); the answer is parsed and returned, never kept. Without it, the plain write above.
-  async function change<T>(event: RequestEvent, context: KitContext<Product>, method: 'POST' | 'PATCH', path: string, body: Record<string, unknown>, parse: (data: unknown) => T): Promise<T> {
+  async function change<T>(event: E, context: KitContext<Product>, method: 'POST' | 'PATCH', path: string, body: Record<string, unknown>, parse: (data: unknown) => T): Promise<T> {
     if (confirms) {
       // The scope and the body are built here once; the digest of the receipt binds them to the request id.
       const query = await scopeQuery(event, context);
@@ -612,10 +612,10 @@ export function createWebhooks<Product, State = unknown>(bff: Bff<Product, State
     return parse(result.data);
   }
 
-  const subscriptionPath = (event: RequestEvent) => `${upstream}/subscriptions/${identifier(event)}`;
-  const emptyBody = async (event: RequestEvent) => void onlyMembers((await readBody(event.request)) ?? {}, []);
+  const subscriptionPath = (event: E) => `${upstream}/subscriptions/${identifier(event)}`;
+  const emptyBody = async (event: E) => void onlyMembers((await readBody(event.request)) ?? {}, []);
 
-  async function recoverWith(event: RequestEvent, context: KitContext<Product>, suffix: 'recover' | 'recover-across-url-change') {
+  async function recoverWith(event: E, context: KitContext<Product>, suffix: 'recover' | 'recover-across-url-change') {
     const path = subscriptionPath(event);
     const body = onlyMembers(await readBody(event.request), ['since']);
     const since = typeof body.since === 'string' && instantPattern.test(body.since) ? Date.parse(body.since) : Number.NaN;
@@ -624,7 +624,7 @@ export function createWebhooks<Product, State = unknown>(bff: Bff<Product, State
     return reply(suffix === 'recover' ? await write(event, context, 'POST', `${path}/${suffix}`, sent, recovery) : await change(event, context, 'POST', `${path}/${suffix}`, sent, recovery));
   }
 
-  async function toggle(event: RequestEvent, context: KitContext<Product>, verb: 'enable' | 'disable') {
+  async function toggle(event: E, context: KitContext<Product>, verb: 'enable' | 'disable') {
     const path = subscriptionPath(event);
     const body = onlyMembers(await readBody(event.request), ['version']);
     return reply(await write(event, context, 'POST', `${path}/${verb}`, { version: versionOf(body.version) }, (data) => subscription(envelopeValue(data))));

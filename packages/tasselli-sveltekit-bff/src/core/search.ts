@@ -1,12 +1,12 @@
-import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
+import type { BffEvent, BffHandler } from './event.ts';
 import type { KitContext } from './context.ts';
 import type { Bff } from './index.ts';
-import { background } from './internal/access-refusal.ts';
-import { AppError } from './internal/app-error.ts';
-import { answerError } from './internal/error-response.ts';
-import { bffInternals } from './internal/bff-internals.ts';
-import { readJsonBody } from './internal/json-body.ts';
-import { safePath } from './internal/target.ts';
+import { background } from '../internal/access-refusal.ts';
+import { AppError } from '../internal/app-error.ts';
+import { answerError } from '../internal/error-response.ts';
+import { bffInternals } from '../internal/bff-internals.ts';
+import { readJsonBody } from '../internal/json-body.ts';
+import { safePath } from '../internal/target.ts';
 import { envelopeValue } from './session.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 import type { RouteMatcher } from './transport.ts';
@@ -83,19 +83,19 @@ export interface SearchOptions {
 }
 
 /** The route handlers; each checks its method and answers 404 `Bff.RouteRejected` for another. */
-export interface Search {
+export interface Search<E extends BffEvent = BffEvent> {
   /** POST, body `{ query, limit? }`: 200 `SearchAnswer`. The call is aborted when the browser abandons the request. */
-  search: RequestHandler;
+  search: BffHandler<E>;
   /** POST, body `{ events: [{ kind, id }] }`: 204. */
-  events: RequestHandler;
+  events: BffHandler<E>;
   /** GET, optional `?kind=&limit=`: 200 `UsageList`. */
-  frequent: RequestHandler;
+  frequent: BffHandler<E>;
   /** GET, optional `?kind=&limit=`: 200 `UsageList`. */
-  recent: RequestHandler;
+  recent: BffHandler<E>;
   /** POST, body `{ items: [{ kind, id }] }` or `{ all: true }`: 204. */
-  forget: RequestHandler;
+  forget: BffHandler<E>;
   /** GET: 200 `{ enabled }`. POST, body `{ enabled }`: 204. A session of staff acting as the person answers 409 `Impersonation.ActorRefused`. */
-  settings: RequestHandler;
+  settings: BffHandler<E>;
 }
 
 const kinds = new Set<string>(['page', 'action', 'record']);
@@ -251,7 +251,7 @@ function keyList(value: unknown, limit: number): Array<{ kind: UsageKind; id: st
  * The search and usage routes for one `createBff`. Throws `TypeError` at creation for an invalid option and when the
  * BFF's routes do not include `searchRoutes(upstream)`, or `usageRoutes(usageUpstream)` unless `usage` is false.
  */
-export function createSearch<Product, State = unknown>(bff: Bff<Product, State>, options: SearchOptions = {}): Search {
+export function createSearch<Product, State = unknown, E extends BffEvent = BffEvent>(bff: Bff<Product, State, E>, options: SearchOptions = {}): Search<E> {
   const internals = bffInternals.get(bff);
   if (!internals) throw new TypeError('createSearch needs the BFF that createBff returned.');
   if (typeof options !== 'object' || options === null) throw new TypeError('createSearch needs an options object.');
@@ -291,12 +291,12 @@ export function createSearch<Product, State = unknown>(bff: Bff<Product, State>,
   const { session, layer } = bff;
   const strategy = session.strategy;
 
-  function signedIn(event: RequestEvent, context: KitContext<Product>) {
+  function signedIn(event: E, context: KitContext<Product>) {
     const facts = strategy.inspect(event, context);
     if (facts.accessExpiresAt === null && !facts.refreshable) throw new AppError('Bff.SignInRequired', 401);
   }
 
-  function route(methods: readonly ('GET' | 'POST')[], what: string, action: (event: RequestEvent, context: KitContext<Product>, method: 'GET' | 'POST') => Promise<Response>, enabled = true): RequestHandler {
+  function route(methods: readonly ('GET' | 'POST')[], what: string, action: (event: E, context: KitContext<Product>, method: 'GET' | 'POST') => Promise<Response>, enabled = true): BffHandler<E> {
     return async (event) => {
       try {
         // SvelteKit hands a HEAD to the GET export and drops the body.

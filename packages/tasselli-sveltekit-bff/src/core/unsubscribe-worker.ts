@@ -1,7 +1,7 @@
-import type { RequestEvent } from '@sveltejs/kit';
-import { callLimit } from './internal/call-limit.ts';
-import { BffConfigurationError, type BffConfig } from './internal/settings.ts';
-import { defaultSend, forwardedHeaders } from './internal/target.ts';
+import type { BffEvent } from './event.ts';
+import { callLimit } from '../internal/call-limit.ts';
+import { BffConfigurationError, type BffConfig } from '../internal/settings.ts';
+import { defaultSend, forwardedHeaders } from '../internal/target.ts';
 import {
   answerUnsubscribe,
   checkUnsubscribePrefix,
@@ -11,20 +11,20 @@ import {
   unsubscribeAnswerHeaders,
   unsubscribeTimeoutMs,
   type UnsubscribeSend,
-} from './internal/unsubscribe.ts';
+} from '../internal/unsubscribe.ts';
 
 // The one-click unsubscribe forwarder as a Worker module of its own (NT 9.6). adapter-cloudflare's generated Worker
 // has no custom entry, and SvelteKit refuses a cross-site form POST without Origin before any hook, so the product
 // deploys this Worker on a route for the unsubscribe prefix of its domain. It forwards through a service binding or
 // to the backend origin, as the BFF's transport does.
 
-export interface UnsubscribeWorkerOptions {
+export interface UnsubscribeWorkerOptions<E extends BffEvent = BffEvent> {
   /**
    * The BFF configuration, called with `{ platform: { env } }` for each request: the backend target and the BFF
    * secret are read from it (`bffConfigFromBindings({ bindings: (event) => event.platform?.env })`, or with the `env`
    * of `cloudflare:workers`).
    */
-  config: BffConfig;
+  config: BffConfig<E>;
   /** The public path prefix the mail's unsubscribe URL names. Default `/notifications/unsubscribe/`. */
   prefix?: string;
   /** The backend prefix of `MapTasselliNotificationUnsubscribe`. Default: the same as `prefix`. */
@@ -46,7 +46,7 @@ export interface UnsubscribeWorker {
  * option. A POST under the prefix answers an empty 200 (or a 429 with Retry-After), a GET the backend's 303 to the
  * preferences page or 404; anything else 404. The token in the path is never logged.
  */
-export function createUnsubscribeWorker(options: UnsubscribeWorkerOptions): UnsubscribeWorker {
+export function createUnsubscribeWorker<E extends BffEvent = BffEvent>(options: UnsubscribeWorkerOptions<E>): UnsubscribeWorker {
   if (!options || typeof options.config !== 'function') throw new TypeError('createUnsubscribeWorker needs config, the BFF configuration function.');
   const prefix = checkUnsubscribePrefix(options.prefix ?? defaultUnsubscribePrefix, 'prefix');
   const upstream = checkUnsubscribePrefix(options.upstream ?? prefix, 'upstream');
@@ -63,7 +63,7 @@ export function createUnsubscribeWorker(options: UnsubscribeWorkerOptions): Unsu
       const empty = (status: number, headers: Readonly<Record<string, string>>) => new Response(null, { status, headers });
       if (!url.pathname.startsWith(prefix)) return empty(404, unsubscribeAnswerHeaders);
       // Only what the forwarder needs of an event: the platform for the configuration and the bindings.
-      const event = { platform: { env }, locals: {} } as unknown as RequestEvent;
+      const event = { platform: { env }, locals: {} } as unknown as E;
       let settings;
       let target;
       try {

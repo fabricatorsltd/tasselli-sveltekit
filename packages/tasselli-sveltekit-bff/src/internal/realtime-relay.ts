@@ -1,7 +1,30 @@
-import type { RealtimeAdmission, RealtimeEndCause } from '../realtime.ts';
 
 // The pieces of the realtime relay that need no request: the connection caps and the Workers message relay. Internal;
 // `/realtime` builds them, tests reach them here.
+
+/** Why a connection ended, as the close log line names it. */
+export type RealtimeEndCause = 'expiry' | 'signOut' | 'signIn' | 'idle' | 'limit' | 'upstream' | 'browser' | 'shutdown';
+
+/** What the gate admitted: the upstream handshake and the callbacks a relay calls. Built by the gate only. */
+export interface RealtimeAdmission {
+  readonly hub: string;
+  /** The upstream hub URL, http or https. */
+  readonly url: string;
+  /** The upstream handshake headers, built from scratch. On Node they include the browser's key and version. */
+  readonly headers: Readonly<Record<string, string>>;
+  /** The subprotocol accepted from the browser, if any. */
+  readonly protocol: string | undefined;
+  readonly traceId: string;
+  /** When the BFF ends the connection (ms since the epoch). */
+  readonly closeAt: number;
+  readonly handshakeTimeoutMs: number;
+  readonly idleTimeoutMs: number;
+  readonly bufferedBytes: number;
+  /** Registers the end function the gate calls on a sign-out of the browser. */
+  opened(end: (cause: RealtimeEndCause) => void): void;
+  /** Releases the caps and writes the close log line; called once. */
+  ended(cause: RealtimeEndCause, bytes?: { up: number; down: number }): void;
+}
 
 /** The close reason the Workers relay sends with 1008 when the browser signed out; the client helper stops on it. */
 export const realtimeSignedOutReason = 'Bff.SignedOut';

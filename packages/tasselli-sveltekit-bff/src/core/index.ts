@@ -1,20 +1,20 @@
-import type { RequestHandler } from '@sveltejs/kit';
+import type { BffEvent, BffHandler } from './event.ts';
 import { ceremonyTable, createCeremonies, type Ceremonies, type CeremoniesOptions, type CeremonyTable } from './ceremonies.ts';
 import { createContextLayer, type ContextLayer, type ContextStore, type ProductContextDefinition } from './context.ts';
-import type { CsrfStrategy } from './csrf.ts';
+import type { CsrfStrategy } from '../csrf.ts';
 import { createElevation, type Elevation, type ElevationOptions } from './elevation.ts';
-import { bffInternals } from './internal/bff-internals.ts';
-import { headerField } from './internal/header-values.ts';
-import type { BffConfig } from './internal/settings.ts';
-import { providerRegistry, type Provider, type ProviderRegistry } from './providers.ts';
+import { bffInternals, type BffInternals } from '../internal/bff-internals.ts';
+import { headerField } from '../internal/header-values.ts';
+import type { BffConfig } from '../internal/settings.ts';
+import { providerRegistry, type Provider, type ProviderRegistry } from '../providers.ts';
 import { createSession, type Session, type SessionOptions, type SessionStrategy } from './session.ts';
 import { tasselliHeaders, type RouteMatcher, type Transport, type TransportOptions } from './transport.ts';
 
 // One factory for the whole BFF: the context layer, the session with its transport, step-up and the ceremonies,
 // built from one options object. Workers-safe: the store is passed in, so the Node file store is never imported.
 
-export interface BffOptions<Product, State = unknown> extends Omit<TransportOptions, 'routes'> {
-  config: BffConfig;
+export interface BffOptions<Product, State = unknown, E extends BffEvent = BffEvent> extends Omit<TransportOptions<E>, 'routes'> {
+  config: BffConfig<E>;
   /** The context store, for example `fileContextStore` from `/context/file-store` (Node). */
   store: ContextStore;
   /** The product's slot in the context. */
@@ -31,51 +31,51 @@ export interface BffOptions<Product, State = unknown> extends Omit<TransportOpti
   /** The identity providers, or a registry. */
   providers?: readonly Provider[] | ProviderRegistry;
   /** Defaults to `sealedContext()`. */
-  session?: SessionStrategy;
+  session?: SessionStrategy<E>;
   /** Defaults to `tasselliSession()`. */
   csrf?: CsrfStrategy;
-  onUnauthorized?: SessionOptions<Product, State>['onUnauthorized'];
-  stateProduct?: SessionOptions<Product, State>['stateProduct'];
-  stateCheck?: SessionOptions<Product, State>['stateCheck'];
-  stateView?: SessionOptions<Product, State>['stateView'];
-  preferredLocale?: SessionOptions<Product, State>['preferredLocale'];
-  onBindingChange?: SessionOptions<Product, State>['onBindingChange'];
+  onUnauthorized?: SessionOptions<Product, State, E>['onUnauthorized'];
+  stateProduct?: SessionOptions<Product, State, E>['stateProduct'];
+  stateCheck?: SessionOptions<Product, State, E>['stateCheck'];
+  stateView?: SessionOptions<Product, State, E>['stateView'];
+  preferredLocale?: SessionOptions<Product, State, E>['preferredLocale'];
+  onBindingChange?: SessionOptions<Product, State, E>['onBindingChange'];
   /** Keeps a refresh alive until its outcome is stored, for example `waitUntil` from `cloudflare:workers`. */
-  waitUntil?: SessionOptions<Product, State>['waitUntil'];
+  waitUntil?: SessionOptions<Product, State, E>['waitUntil'];
   /** Headers between the browser and the BFF. Default `X-App-CSRF`, `X-App-Request-ID` and `X-App-Action-Expected`. */
   clientHeaders?: { csrf?: string; requestId?: string; actionExpected?: string };
   /** `strategy` defaults to `elevation()`; `proofLifetimeMs` to 60 seconds. */
-  stepUp?: Pick<ElevationOptions<Product>, 'strategy' | 'proofLifetimeMs' | 'replayElevation'>;
+  stepUp?: Pick<ElevationOptions<Product, E>, 'strategy' | 'proofLifetimeMs' | 'replayElevation'>;
   /** Validates where a login or a step-up returns to. */
   returnTarget?: (view: string) => string | undefined;
   /** The ceremony table. Defaults to `ceremonyTable()`: every Tasselli ceremony. */
   ceremonies?: CeremonyTable;
-  oidc?: CeremoniesOptions<Product, State>['oidc'];
-  receipts?: CeremoniesOptions<Product, State>['receipts'];
-  shapeState?: CeremoniesOptions<Product, State>['shapeState'];
+  oidc?: CeremoniesOptions<Product, State, E>['oidc'];
+  receipts?: CeremoniesOptions<Product, State, E>['receipts'];
+  shapeState?: CeremoniesOptions<Product, State, E>['shapeState'];
 }
 
-export interface Bff<Product, State = unknown> {
-  readonly config: BffConfig;
-  readonly layer: ContextLayer<Product>;
-  readonly session: Session<Product, State>;
-  readonly transport: Transport;
-  readonly elevation: Elevation<Product>;
-  readonly ceremonies: Ceremonies;
+export interface Bff<Product, State = unknown, E extends BffEvent = BffEvent> {
+  readonly config: BffConfig<E>;
+  readonly layer: ContextLayer<Product, E>;
+  readonly session: Session<Product, State, E>;
+  readonly transport: Transport<E>;
+  readonly elevation: Elevation<Product, E>;
+  readonly ceremonies: Ceremonies<E>;
   readonly providers: ProviderRegistry;
-  operation(path: string): RequestHandler;
-  getState: RequestHandler;
-  navigate: RequestHandler;
-  oidcCallback(provider?: string): RequestHandler;
-  oidcOwnCallback(): RequestHandler;
-  cancel: RequestHandler;
+  operation(path: string): BffHandler<E>;
+  getState: BffHandler<E>;
+  navigate: BffHandler<E>;
+  oidcCallback(provider?: string): BffHandler<E>;
+  oidcOwnCallback(): BffHandler<E>;
+  cancel: BffHandler<E>;
 }
 
-export function createBff<Product = null, State = unknown>(options: BffOptions<Product, State>): Bff<Product, State> {
+export function createBff<Product = null, State = unknown, E extends BffEvent = BffEvent>(options: BffOptions<Product, State, E>): Bff<Product, State, E> {
   const { config, store, product, lifetimeMs, contextCookie, routes, providers, session: strategy, csrf, onUnauthorized, stateProduct, stateCheck, stateView, preferredLocale, onBindingChange, waitUntil, clientHeaders, stepUp, returnTarget, ceremonies: table, oidc, receipts, shapeState } = options;
   if (typeof config !== 'function') throw new TypeError('createBff needs config, the config(event) function.');
   if (!store || typeof store.read !== 'function') throw new TypeError('createBff needs a context store.');
-  const transport: Omit<TransportOptions, 'config' | 'routes'> = {
+  const transport: Omit<TransportOptions<E>, 'config' | 'routes'> = {
     send: options.send,
     bindings: options.bindings,
     idempotency: options.idempotency,
@@ -121,8 +121,8 @@ export function createBff<Product = null, State = unknown>(options: BffOptions<P
     const first = allRoutes.find((route) => route.method === entry.method && route.path.test(sample));
     if (!first?.conditional) throw new TypeError(`Ceremony ${key}: a product route for ${entry.method} ${entry.path} is listed first without conditional: true.`);
   }
-  const layer = createContextLayer<Product>({ config, store, ...(product ? { product } : {}), ...(lifetimeMs === undefined ? {} : { lifetimeMs }), ...(contextCookie === undefined ? {} : { contextCookie }) });
-  const session = createSession<Product, State>({
+  const layer = createContextLayer<Product, E>({ config, store, ...(product ? { product } : {}), ...(lifetimeMs === undefined ? {} : { lifetimeMs }), ...(contextCookie === undefined ? {} : { contextCookie }) });
+  const session = createSession<Product, State, E>({
     layer,
     transport: { ...transport, config, routes: allRoutes },
     session: strategy,
@@ -136,8 +136,8 @@ export function createBff<Product = null, State = unknown>(options: BffOptions<P
     ...(waitUntil ? { waitUntil } : {}),
     clientHeaders: { csrf: clientHeaders?.csrf },
   });
-  const elevation = createElevation<Product>({ session, strategy: stepUp?.strategy, returnTarget, proofLifetimeMs: stepUp?.proofLifetimeMs, replayElevation: stepUp?.replayElevation });
-  const ceremonies = createCeremonies<Product, State>({
+  const elevation = createElevation<Product, E>({ session, strategy: stepUp?.strategy, returnTarget, proofLifetimeMs: stepUp?.proofLifetimeMs, replayElevation: stepUp?.replayElevation });
+  const ceremonies = createCeremonies<Product, State, E>({
     config,
     session,
     elevation,
@@ -149,7 +149,7 @@ export function createBff<Product = null, State = unknown>(options: BffOptions<P
     ...(shapeState ? { shapeState } : {}),
     clientHeaders: { requestId: clientHeaders?.requestId, actionExpected: clientHeaders?.actionExpected },
   });
-  const bff: Bff<Product, State> = {
+  const bff: Bff<Product, State, E> = {
     config,
     layer,
     session,
@@ -164,6 +164,7 @@ export function createBff<Product = null, State = unknown>(options: BffOptions<P
     oidcOwnCallback: ceremonies.oidcOwnCallback,
     cancel: ceremonies.cancel,
   };
-  bffInternals.set(bff, { send: options.send, bindings: options.bindings, headers: Object.freeze({ ...tasselliHeaders, ...options.headers }), routes: Object.freeze([...allRoutes, ...session.strategy.routes]) });
+  const internals: BffInternals<E> = { send: options.send, bindings: options.bindings, headers: Object.freeze({ ...tasselliHeaders, ...options.headers }), routes: Object.freeze([...allRoutes, ...session.strategy.routes]) };
+  bffInternals.set(bff, internals as BffInternals);
   return bff;
 }

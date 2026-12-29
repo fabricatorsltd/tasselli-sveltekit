@@ -1,22 +1,22 @@
-import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
+import type { BffEvent, BffHandler } from './event.ts';
 import type { ContextLayer, HeldAction, KitContext } from './context.ts';
 import type { Elevation } from './elevation.ts';
-import { isAccessRefusal, refusedBeforeEndpoint } from './internal/access-refusal.ts';
-import { AppError, type ActionChallengeView } from './internal/app-error.ts';
-import { constantTimeEqual, hmacSha256, randomToken, sealFlow, sha256Hex, unsealFlow } from './internal/crypto.ts';
-import { confirmedWrites, type ConfirmedWrite } from './internal/confirmed-write.ts';
-import { contextLocks } from './internal/context-lock.ts';
-import { continuationCookieName } from './internal/continuation-cookie.ts';
-import { answerError } from './internal/error-response.ts';
-import { flowAccess } from './internal/flow-context.ts';
-import { headerField, idempotencyKeyPattern, strongEntityTag } from './internal/header-values.ts';
-import { readChunk } from './internal/json-body.ts';
-import { ownCallback, ownCallbackPath } from './internal/own-callback.ts';
-import { observedOperation, type ObservedOperation } from './internal/send.ts';
-import { dropRememberedFactor, holdRememberedFactor, readRememberedFactor } from './internal/remembered.ts';
-import type { BffConfig } from './internal/settings.ts';
-import { linkPageHeaders, tasselliLinkToken } from './links.ts';
-import type { ProviderRegistry } from './providers.ts';
+import { isAccessRefusal, refusedBeforeEndpoint } from '../internal/access-refusal.ts';
+import { AppError, type ActionChallengeView } from '../internal/app-error.ts';
+import { constantTimeEqual, hmacSha256, randomToken, sealFlow, sha256Hex, unsealFlow } from '../internal/crypto.ts';
+import { confirmedWrites, type ConfirmedWrite, type ConfirmedWrites } from '../internal/confirmed-write.ts';
+import { contextLocks } from '../internal/context-lock.ts';
+import { continuationCookieName } from '../internal/continuation-cookie.ts';
+import { answerError } from '../internal/error-response.ts';
+import { flowAccess } from '../internal/flow-context.ts';
+import { headerField, idempotencyKeyPattern, strongEntityTag } from '../internal/header-values.ts';
+import { readChunk } from '../internal/json-body.ts';
+import { ownCallback, ownCallbackPath } from '../internal/own-callback.ts';
+import { observedOperation, type ObservedOperation } from '../internal/send.ts';
+import { dropRememberedFactor, holdRememberedFactor, readRememberedFactor } from '../internal/remembered.ts';
+import type { BffConfig } from '../internal/settings.ts';
+import { linkPageHeaders, tasselliLinkToken } from '../links.ts';
+import type { ProviderRegistry } from '../providers.ts';
 import { envelopeValue, parseSessionList, tasselliBridgeCookies, tasselliSessionPaths, type AuthenticationState, type SecondFactorMethod, type SecondFactorPending, type Session, type SessionRequestOptions, type SessionState, type StateReadOptions } from './session.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 import { type HttpMethod, type RouteMatcher, type UpstreamOptions, type UpstreamResult } from './transport.ts';
@@ -871,16 +871,16 @@ const formToken = /^[A-Za-z0-9_-]{20,64}$/;
  * refusals). The forms post `csrf` and `requestId` (from `load`) and, for `code`, the typed `code`. The challenge id
  * never leaves the BFF. `bff` is `createBff`'s answer; pass `headers` when `clientHeaders` renames the BFF's headers.
  */
-export function emailConfirmationForm<Product>(
-  bff: { layer: ContextLayer<Product>; operation(path: string): RequestHandler },
+export function emailConfirmationForm<Product, E extends BffEvent = BffEvent>(
+  bff: { layer: ContextLayer<Product, E>; operation(path: string): BffHandler<E> },
   options: { request?: string; code?: string; headers?: { csrf?: string; requestId?: string } } = {},
-): { load: (event: RequestEvent) => Promise<EmailConfirmationFormPage>; actions: { request: (event: RequestEvent) => Promise<EmailConfirmationFormResult>; code: (event: RequestEvent) => Promise<EmailConfirmationFormResult> } } {
+): { load: (event: E) => Promise<EmailConfirmationFormPage>; actions: { request: (event: E) => Promise<EmailConfirmationFormResult>; code: (event: E) => Promise<EmailConfirmationFormResult> } } {
   const csrfHeader = options.headers?.csrf ?? 'X-App-CSRF';
   const requestIdHeader = options.headers?.requestId ?? 'X-App-Request-ID';
   if (!headerName.test(csrfHeader) || !headerName.test(requestIdHeader)) throw new TypeError('emailConfirmationForm: invalid header name.');
   const handlers = { request: bff.operation(options.request ?? emailConfirmationCodeOperations.request), code: bff.operation(options.code ?? emailConfirmationCodeOperations.code) };
 
-  const load = (event: RequestEvent) =>
+  const load = (event: E) =>
     bff.layer.withContext(event, async (context): Promise<EmailConfirmationFormPage> => {
       // The page carries the synchronizer token: never cached, even on a route a product declared public.
       event.setHeaders({ 'cache-control': 'private, no-store' });
@@ -893,7 +893,7 @@ export function emailConfirmationForm<Product>(
       return { csrf: await bff.layer.csrfToken(event, context), requestIds: { request: randomToken(), code: randomToken() }, confirmation };
     });
 
-  async function submit(event: RequestEvent, step: 'request' | 'code'): Promise<EmailConfirmationFormResult> {
+  async function submit(event: E, step: 'request' | 'code'): Promise<EmailConfirmationFormResult> {
     let form: FormData;
     try {
       // The size is checked before the form is read, as for every other body.
@@ -917,7 +917,7 @@ export function emailConfirmationForm<Product>(
     headers.set(csrfHeader, csrf);
     headers.set(requestIdHeader, requestId);
     const request = new Request(event.request.url, { method: 'POST', headers, body: JSON.stringify(body) });
-    const response = await handlers[step]({ ...event, request } as RequestEvent);
+    const response = await handlers[step]({ ...event, request } as E);
     let answer: Record<string, unknown> = {};
     try {
       const parsed: unknown = await response.json();
@@ -1527,10 +1527,10 @@ export interface CeremonyAnswer<State = unknown> {
   value?: unknown;
 }
 
-export interface CeremoniesOptions<Product, State = unknown> {
-  config: BffConfig;
-  session: Session<Product, State>;
-  elevation: Elevation<Product>;
+export interface CeremoniesOptions<Product, State = unknown, E extends BffEvent = BffEvent> {
+  config: BffConfig<E>;
+  session: Session<Product, State, E>;
+  elevation: Elevation<Product, E>;
   /** Defaults to `ceremonyTable()`: every Tasselli ceremony. */
   table?: CeremonyTable;
   /** Validates the OIDC return path; it must accept `oidc.returnPath`. */
@@ -1563,28 +1563,28 @@ export interface CeremoniesOptions<Product, State = unknown> {
   shapeState?: (reply: CeremonyReply<State>) => CeremonyShaped;
 }
 
-export interface Ceremonies {
+export interface Ceremonies<E extends BffEvent = BffEvent> {
   readonly table: CeremonyTable;
   /** The handler of one operation: POST (DELETE too for a DELETE entry), or GET for a read. Unknown paths throw. */
-  operation(path: string): RequestHandler;
+  operation(path: string): BffHandler<E>;
   /** GET: the browser state, `CeremonyState`. `?tenantId=` adds the access policy's refusal of that tenant's entry as `access.reason` (Tasselli 0.34); a repeated or malformed one answers 400 `Bff.InvalidInput`, and no other member of the query is sent. */
-  getState: RequestHandler;
+  getState: BffHandler<E>;
   /** GET: 303 to the held authorization URL once, else to the OIDC return path. */
-  navigate: RequestHandler;
+  navigate: BffHandler<E>;
   /**
    * GET and POST (form_post): forwards the provider callback, then 303 to the OIDC return path. Without `provider`, the
    * handler of the table's fixed callback (`sharedCallbackPath`): the provider is the one of the flow in progress.
    */
-  oidcCallback(provider?: string): RequestHandler;
+  oidcCallback(provider?: string): BffHandler<E>;
   /**
    * GET and POST (form_post) for the providers of the fixed callback that return on an address of their own (Tasselli's
    * `UseOwnCallback`), mounted at `auth/external/return/[address]` under the public path base. It forwards as
    * `oidcCallback()` does, to `/auth/external/return/` and the last segment of the address the browser asked for. A
    * segment other than 64 lowercase hexadecimal characters goes to `oidc.returnPath` and changes nothing.
    */
-  oidcOwnCallback(): RequestHandler;
+  oidcOwnCallback(): BffHandler<E>;
   /** POST: cancels a pending anonymous flow or the held work of a signed-in session. */
-  cancel: RequestHandler;
+  cancel: BffHandler<E>;
 }
 
 interface Receipt {
@@ -1803,7 +1803,7 @@ function refuseReturn(context: KitContext<unknown>, registrationExpiresAt: strin
   } else if (!pending.cookies.some((name) => typeof name === 'string' && Object.hasOwn(context.cookies, name))) delete context.pending;
 }
 
-function logUnexpected(event: RequestEvent, what: string, error: unknown) {
+function logUnexpected<E extends BffEvent = BffEvent>(event: E, what: string, error: unknown) {
   if (error instanceof AppError) return;
   const traceId = visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown';
   console.error(`[trace ${traceId}] ${what} failed: ${error instanceof Error ? error.name : 'unknown'}`);
@@ -1899,7 +1899,7 @@ class ApprovalWaiting {
   }
 }
 
-export function createCeremonies<Product, State = unknown>(options: CeremoniesOptions<Product, State>): Ceremonies {
+export function createCeremonies<Product, State = unknown, E extends BffEvent = BffEvent>(options: CeremoniesOptions<Product, State, E>): Ceremonies<E> {
   const { session, elevation } = options;
   const layer = session.layer;
   const table = options.table ?? ceremonyTable();
@@ -1936,12 +1936,12 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
 
   // Every ceremony holds the browser's lock for its whole run, whatever the method: a one-time step (a flow, an OIDC
   // outcome, a receipt) is found by one request only. A layer of another make opens as it does.
-  const lockedContext = <T>(event: RequestEvent, action: (context: KitContext<Product>) => Promise<T>): Promise<T> => {
+  const lockedContext = <T>(event: E, action: (context: KitContext<Product>) => Promise<T>): Promise<T> => {
     const lock = contextLocks.get(layer);
     return lock ? lock.withContext(event, action as (context: KitContext<unknown>) => Promise<T>) : layer.withContext(event, action);
   };
 
-  async function respond(event: RequestEvent, what: string, action: (context: KitContext<Product>) => Promise<Response>, entry?: CeremonyEntry): Promise<Response> {
+  async function respond(event: E, what: string, action: (context: KitContext<Product>) => Promise<Response>, entry?: CeremonyEntry): Promise<Response> {
     try {
       return await lockedContext(event, action);
     } catch (error) {
@@ -1953,12 +1953,12 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
 
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: noStore });
 
-  const flowCookie = (event: RequestEvent) => {
+  const flowCookie = (event: E) => {
     const store = options.config(event).store;
     return store ? `${store.contextCookie}-oidc` : undefined;
   };
   // Drops the flow cookie the browser sent, once its flow ended here.
-  const forgetFlowCookie = (event: RequestEvent) => {
+  const forgetFlowCookie = (event: E) => {
     const name = flowCookie(event);
     if (name && event.cookies.get(name) !== undefined) event.cookies.delete(name, flowCookieOptions);
   };
@@ -1974,7 +1974,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return reply(out.body ?? null, status);
   }
 
-  async function readState(event: RequestEvent, context: KitContext<Product>, options?: StateReadOptions): Promise<CeremonyState<State>> {
+  async function readState(event: E, context: KitContext<Product>, options?: StateReadOptions): Promise<CeremonyState<State>> {
     const state = await session.readState(event, context, options);
     // A read that does not renew tells the page whether the session it knows is still the one held here.
     const binding = state.status === 'authenticated' || (options?.renew === false && state.status === 'unavailable') ? await bindingToken(event, context) : undefined;
@@ -1986,7 +1986,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
 
   // The binding a signed-in page sees: keyed by the context's salt and kept apart from the receipts' binding digest,
   // so it tells only whether two reads saw the same binding.
-  async function bindingToken(event: RequestEvent, context: KitContext<Product>): Promise<string | undefined> {
+  async function bindingToken(event: E, context: KitContext<Product>): Promise<string | undefined> {
     const binding = session.strategy.binding?.(event, context);
     return binding ? digestOf(context, `cancel-binding:${binding}`) : undefined;
   }
@@ -1995,17 +1995,17 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   // checked against guesses without the context.
   const digestOf = (context: KitContext<Product>, value: string) => hmacSha256((context.requestSalt ??= randomToken()), value);
 
-  async function bindingDigest(event: RequestEvent, context: KitContext<Product>): Promise<string | undefined> {
+  async function bindingDigest(event: E, context: KitContext<Product>): Promise<string | undefined> {
     const binding = session.strategy.binding?.(event, context);
     return binding ? digestOf(context, binding) : undefined;
   }
 
-  const hasSession = (event: RequestEvent, context: KitContext<Product>) => {
+  const hasSession = (event: E, context: KitContext<Product>) => {
     const facts = session.strategy.inspect(event, context);
     return facts.refreshable || facts.accessExpiresAt !== null;
   };
 
-  async function flowToken(event: RequestEvent, context: KitContext<Product>): Promise<string | undefined> {
+  async function flowToken(event: E, context: KitContext<Product>): Promise<string | undefined> {
     const pending = context.pending;
     if (hasSession(event, context) || !pending || pending.expiresAt <= Date.now() || typeof pending.cancelNonce !== 'string') return;
     if (pending.kind !== 'second-factor' && (pending.kind !== 'oidc' || pending.purpose !== 'login')) return;
@@ -2019,7 +2019,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return pending.continuation;
   }
 
-  async function challengeOf(event: RequestEvent, context: KitContext<Product>, name: string, value: CeremonyEntry): Promise<string> {
+  async function challengeOf(event: E, context: KitContext<Product>, name: string, value: CeremonyEntry): Promise<string> {
     const held = context.enrollment;
     if (held?.kind !== name || typeof held.challengeId !== 'string' || held.expiresAt <= Date.now()) throw new AppError('Bff.ChallengeExpired', 409);
     // A challenge issued with a product continuation belongs to the completion that sends it, and only to that one.
@@ -2036,7 +2036,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   // The continuation of the bridge flow back from its provider, under the binding it was issued to, in the order the
   // bridge runs: the resume right after the callback (`returned`), the registration entries only after a resume asked
   // for one (`registration`).
-  async function flowContinuationOf(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry): Promise<string> {
+  async function flowContinuationOf(event: E, context: KitContext<Product>, value: CeremonyEntry): Promise<string> {
     const pending = context.pending;
     const phase = value.kind === 'oidc-resume' ? 'returned' : 'registration';
     if (pending?.kind !== 'oidc' || typeof pending.continuation !== 'string' || pending.phase !== phase || pending.expiresAt <= Date.now()) throw new AppError('Bff.FlowExpired', 409);
@@ -2050,7 +2050,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   // The proof write of a provider reauthentication: the flow that came back from its provider, under the binding it
   // began under, spent before the send. Tasselli's handoff is single use too; this keeps a write without its flow
   // (expired, spent, never begun) from reaching the backend.
-  async function spendHandoff(event: RequestEvent, context: KitContext<Product>) {
+  async function spendHandoff(event: E, context: KitContext<Product>) {
     const pending = context.pending;
     if (pending?.kind !== 'oidc' || pending.handoff !== true || pending.phase !== 'returned' || pending.expiresAt <= Date.now()) throw new AppError('Bff.FlowExpired', 409);
     const same = pending.binding === ((await bindingDigest(event, context)) ?? null);
@@ -2060,7 +2060,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
 
   // A resume answer: a sign-in or second factor through the session; otherwise only the product's status reaches the
   // browser, and a proof is held server-side.
-  async function resumed(event: RequestEvent, context: KitContext<Product>, answer: unknown, value: CeremonyEntry): Promise<unknown> {
+  async function resumed(event: E, context: KitContext<Product>, answer: unknown, value: CeremonyEntry): Promise<unknown> {
     if (!isObject(answer) || typeof answer.status !== 'string' || !statusName.test(answer.status) || answer.status.length > 40) invalid();
     if (answer.status === 'signedIn' || answer.status === 'secondFactorRequired') return session.establishSession(event, context, answer);
     const required = (value.proofStatuses ?? ['reauthenticated']).includes(answer.status);
@@ -2116,7 +2116,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   // A completion whose step holds the challenge of another of its methods: refused before anything is stored or sent,
   // leaving that challenge for its own completion. Only a live challenge started under the current binding counts;
   // anything else falls through to the expiry answer of `challengeOf`.
-  async function admitChallenge(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry) {
+  async function admitChallenge(event: E, context: KitContext<Product>, value: CeremonyEntry) {
     if (!value.alternatives) return;
     // With no binding to match (a signed-out browser), no challenge is live here: `challengeOf` answers it as expired.
     const binding = await bindingDigest(event, context);
@@ -2127,7 +2127,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     throw new AppError('Bff.ChallengeMethodMismatch', 400);
   }
 
-  async function call(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, path: string, body: unknown, onError?: UpstreamOptions['onError'], idempotencyKey?: string, extra: Pick<SessionRequestOptions, 'actionExpected' | 'actionTicket' | 'proof' | 'presentRememberedFactor' | 'onResponse' | 'ifMatch'> & { action?: string } = {}): Promise<UpstreamResult> {
+  async function call(event: E, context: KitContext<Product>, value: CeremonyEntry, path: string, body: unknown, onError?: UpstreamOptions['onError'], idempotencyKey?: string, extra: Pick<SessionRequestOptions, 'actionExpected' | 'actionTicket' | 'proof' | 'presentRememberedFactor' | 'onResponse' | 'ifMatch'> & { action?: string } = {}): Promise<UpstreamResult> {
     const method = value.method as HttpMethod;
     const sent = method === 'DELETE' || method === 'GET' ? undefined : body;
     // A step that may sign in sends the browser's user agent, so the session records the person's device.
@@ -2169,7 +2169,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   type BeginAnswer = Pick<UpstreamResult, 'status' | 'data' | 'location'>;
 
   // The begin of a test: a 422 with a JSON object is the host's answer that it cannot begin one, with the reason.
-  async function beginTest(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry): Promise<BeginAnswer> {
+  async function beginTest(event: E, context: KitContext<Product>, value: CeremonyEntry): Promise<BeginAnswer> {
     let body: unknown;
     try {
       return await call(event, context, value, value.path, {}, (data) => void (body = data));
@@ -2179,7 +2179,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     }
   }
 
-  async function oidcStart(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, fields: Record<string, unknown> = {}): Promise<unknown> {
+  async function oidcStart(event: E, context: KitContext<Product>, value: CeremonyEntry, fields: Record<string, unknown> = {}): Promise<unknown> {
     const provider = value.provider!;
     const test = value.purpose === 'test';
     // A test comes before the provider is offered to people, so the configured list does not decide it.
@@ -2277,7 +2277,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   }
 
   // Tasselli 0.30 email confirmation: the request keeps a Code-mode challenge id server-side, bound to the binding.
-  async function emailRequest(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, path: string): Promise<EmailConfirmationRequested> {
+  async function emailRequest(event: E, context: KitContext<Product>, value: CeremonyEntry, path: string): Promise<EmailConfirmationRequested> {
     const now = Date.now();
     const held = context.emailConfirmation;
     if (held && held.resendAt > now) throw new AppError('Bff.ResendTooSoon', 429, { retryAfterSeconds: Math.max(1, Math.ceil((held.resendAt - now) / 1000)) });
@@ -2318,7 +2318,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     else delete context.emailConfirmation;
   }
 
-  async function emailCode(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, path: string, fields: Record<string, unknown>): Promise<unknown> {
+  async function emailCode(event: E, context: KitContext<Product>, value: CeremonyEntry, path: string, fields: Record<string, unknown>): Promise<unknown> {
     const held = context.emailConfirmation;
     const usable = held?.mode === 'code' && typeof held.challengeId === 'string' && (held.codeFormat === 'numeric' || held.codeFormat === 'alphanumeric') && held.expiresAt > Date.now();
     if (!usable || held.binding !== (await bindingDigest(event, context))) {
@@ -2343,7 +2343,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   // Action confirmation (Tasselli 0.34): the challenge a confirmable write is answered with, held under the request id
   // the browser sent it with, and the ticket the verification earns.
 
-  const bindingOfRequest = (event: RequestEvent, context: KitContext<Product>) => session.strategy.binding?.(event, context) ?? null;
+  const bindingOfRequest = (event: E, context: KitContext<Product>) => session.strategy.binding?.(event, context) ?? null;
 
   const heldOf = (context: KitContext<Product>, requestId: string): HeldAction | undefined => context.actionChallenges?.find((held) => held.requestId === requestId && held.expiresAt > Date.now());
 
@@ -2363,7 +2363,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   }
 
   // The held write of a request id, under the binding it was held under: another binding ends it.
-  function heldUnder(event: RequestEvent, context: KitContext<Product>, requestId: string): HeldAction | undefined {
+  function heldUnder(event: E, context: KitContext<Product>, requestId: string): HeldAction | undefined {
     const held = heldOf(context, requestId);
     if (held && held.binding !== bindingOfRequest(event, context)) {
       dropHeld(context, requestId);
@@ -2374,7 +2374,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
 
   // Whether the host says it can challenge (the `features` flag of the checked state). A state that cannot be read, or
   // names no person, refuses the call as `requirePerson` would.
-  async function confirmsActions(event: RequestEvent, context: KitContext<Product>): Promise<boolean> {
+  async function confirmsActions(event: E, context: KitContext<Product>): Promise<boolean> {
     const state = await session.readState(event, context);
     if (state.status === 'unavailable') throw new AppError(state.error.code, state.error.status);
     if (state.status !== 'authenticated') throw new AppError('Bff.SignInRequired', 401);
@@ -2403,7 +2403,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   // Everything a confirmable write settles before its send: the held write of its request id (the same operation,
   // method, body and binding), the capability for a first call that asks for the guard, the operation key and the
   // ticket, which leaves the context before the send so it goes out at most once.
-  async function beginConfirmed(event: RequestEvent, context: KitContext<Product>, key: string, fields: Record<string, unknown>, digest: string, { requestId, asked, resumed, key: chosen }: Confirmation): Promise<ConfirmedSend> {
+  async function beginConfirmed(event: E, context: KitContext<Product>, key: string, fields: Record<string, unknown>, digest: string, { requestId, asked, resumed, key: chosen }: Confirmation): Promise<ConfirmedSend> {
     const held = heldUnder(event, context, requestId);
     if (held) {
       if (held.operation !== key || (!resumed && held.method !== event.request.method) || held.digest !== digest) throw new AppError('Bff.RequestConflict', 409);
@@ -2431,7 +2431,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   // What a confirmable write's refusal means: a challenge is held and answered, a ticket the host found already used
   // counts as committed, and any other refusal after a ticket went out ends the held write, but the access policy's: the
   // write did not run, so it stays held, with the ticket when nothing can have read it and else for a new confirmation.
-  function settleConfirmed(event: RequestEvent, context: KitContext<Product>, key: string, fields: Record<string, unknown>, digest: string, requestId: string, sent: ConfirmedSend, error: unknown, raw: { data: unknown; status: number } | undefined): never {
+  function settleConfirmed(event: E, context: KitContext<Product>, key: string, fields: Record<string, unknown>, digest: string, requestId: string, sent: ConfirmedSend, error: unknown, raw: { data: unknown; status: number } | undefined): never {
     if (!(error instanceof AppError)) throw error;
     const hostCode = error.source === 'backend' ? error.code : undefined;
     if (hostCode === 'Authentication.ActionConfirmationRequired' && error.status === 403) {
@@ -2480,7 +2480,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   // One send of a confirmable write, for an entry of the table and for a product route outside it (`ConfirmedWrite`):
   // everything is settled and stored before it, `send` makes the call, and its refusal is read. Only the request is ever
   // held: the answer goes back to the caller and nowhere else, so a secret in it is for that one answer.
-  async function sendConfirmed(event: RequestEvent, context: KitContext<Product>, key: string, fields: Record<string, unknown>, digest: string, confirmation: Confirmation, send: (confirmed: ConfirmedSend, onError: NonNullable<UpstreamOptions['onError']>) => Promise<UpstreamResult>): Promise<UpstreamResult> {
+  async function sendConfirmed(event: E, context: KitContext<Product>, key: string, fields: Record<string, unknown>, digest: string, confirmation: Confirmation, send: (confirmed: ConfirmedSend, onError: NonNullable<UpstreamOptions['onError']>) => Promise<UpstreamResult>): Promise<UpstreamResult> {
     const confirmed = await beginConfirmed(event, context, key, fields, digest, confirmation);
     // The ticket is out of the context from here.
     await layer.checkpoint(event, context);
@@ -2498,7 +2498,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
 
   // The verification: the held challenge, the phrase it asks for and the step-up proof the assurance needs; the ticket
   // the host answers is held and never leaves the Kit.
-  async function verifyConfirmation(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, fields: Record<string, unknown>): Promise<undefined> {
+  async function verifyConfirmation(event: E, context: KitContext<Product>, value: CeremonyEntry, fields: Record<string, unknown>): Promise<undefined> {
     const held = heldUnder(event, context, fields.originalRequestId as string);
     if (!held) throw new AppError('Bff.ChallengeExpired', 409);
     const phrase = fields.phrase;
@@ -2532,7 +2532,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
 
   // The begin of a QR approval (Tasselli 0.39): the code goes to the browser, and its id stays held with the binding that
   // asked and what it is for. A new code replaces the held one, as it does at the host.
-  async function approvalBegin(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry, path: string, fields: Record<string, unknown>): Promise<DeviceKeyApproval> {
+  async function approvalBegin(event: E, context: KitContext<Product>, value: CeremonyEntry, path: string, fields: Record<string, unknown>): Promise<DeviceKeyApproval> {
     const purpose = fields.purpose === 'accountChange' ? ('accountChange' as const) : undefined;
     let action: string | undefined;
     if (fields.originalRequestId !== undefined) {
@@ -2572,7 +2572,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
 
   // One poll of a QR approval. Only the answer that ends it changes the context: a waiting one keeps the held code and,
   // at sign-in, the backend request id the code was first polled with.
-  async function approvalPoll(event: RequestEvent, context: KitContext<Product>, key: string, value: CeremonyEntry, path: string, fields: Record<string, unknown>, digest: string): Promise<unknown> {
+  async function approvalPoll(event: E, context: KitContext<Product>, key: string, value: CeremonyEntry, path: string, fields: Record<string, unknown>, digest: string): Promise<unknown> {
     const id = await challengeOf(event, context, value.uses!, value);
     // Another tab began a newer code: this one is not polled in its place.
     if (fields.approvalId !== id) throw new AppError('Bff.ChallengeExpired', 409);
@@ -2626,7 +2626,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return undefined;
   }
 
-  async function execute(event: RequestEvent, context: KitContext<Product>, key: string, value: CeremonyEntry, fields: Record<string, unknown>, digest: string, idempotencyKey?: string, confirmation?: Confirmation): Promise<unknown> {
+  async function execute(event: E, context: KitContext<Product>, key: string, value: CeremonyEntry, fields: Record<string, unknown>, digest: string, idempotencyKey?: string, confirmation?: Confirmation): Promise<unknown> {
     if (value.kind === 'sign-out') return void (await session.signOut(event, context));
     if (value.kind === 'refresh') return void (await (session.renew ?? session.refresh)(event, context));
     if (value.kind === 'revoke-all') return void (await elevation.revokeAll(event, context));
@@ -2805,7 +2805,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   // One state read, before any upstream call of a signed-in operation, when the product checks the snapshot or the
   // entry has restrictions or a policy. A refused or malformed state refuses the operation with the state's own answer;
   // a restricted session or a policy refusal answers 403.
-  async function requirePerson(event: RequestEvent, context: KitContext<Product>, value: CeremonyEntry) {
+  async function requirePerson(event: E, context: KitContext<Product>, value: CeremonyEntry) {
     const policy = value.restrictions !== undefined || value.allow !== undefined;
     if (value.access !== 'session' || (!session.checksState && !policy)) return;
     const state = await session.readState(event, context);
@@ -2842,7 +2842,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   // The key a page chose, as the backend sees it: bound to the person and the operation, so a key another person chose, or
   // the same one on another operation, is another write there whatever the backend keys its answers by. It holds no salt of
   // the context: the same key names the same write after a new sign-in, in another tab or on another process.
-  async function boundKey(event: RequestEvent, context: KitContext<Product>, operation: string, chosen: string): Promise<string> {
+  async function boundKey(event: E, context: KitContext<Product>, operation: string, chosen: string): Promise<string> {
     const person = context.subject ?? (await session.currentAuth(event, context)).userId;
     return sha256Hex(`idempotency-key:${person}:${operation}:${chosen}`);
   }
@@ -2857,7 +2857,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
   // with. The digest binds the method, the path, the query and the body as sent, so a repeat under the id that changes any
   // of them is a conflict. The receipt keeps only the outcome: a repeat after the answer went out is 409
   // `Bff.OneTimeResponseAlreadyDelivered`, after a lost answer 409 `Bff.OutcomeUnknown`, and the write is never sent again.
-  async function confirmedWrite(event: RequestEvent, context: KitContext<Product>, write: ConfirmedWrite): Promise<UpstreamResult> {
+  async function confirmedWrite(event: E, context: KitContext<Product>, write: ConfirmedWrite): Promise<UpstreamResult> {
     const id = event.request.headers.get(requestIdHeader);
     if (id === null || !requestIdPattern.test(id)) throw new AppError('Bff.InvalidRequestId', 400);
     const key = `${write.method} ${write.path}${write.query}`;
@@ -2894,7 +2894,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return result;
   }
 
-  function operation(key: string): RequestHandler {
+  function operation(key: string): BffHandler<E> {
     const value = table.entries[key];
     if (!value) throw new TypeError(`Ceremony ${key} is not in the table.`);
     const startsCeremony = value.kind === 'start' || value.kind === 'oidc-begin';
@@ -3041,7 +3041,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       }, value);
   }
 
-  const getState: RequestHandler = (event) =>
+  const getState: BffHandler<E> = (event) =>
     respond(event, 'State read', async (context) => {
       // `?tenantId=` asks for the access policy's refusal of that tenant's entry; no other member of the query is sent.
       const tenants = event.url.searchParams.getAll('tenantId');
@@ -3071,7 +3071,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
       return options.shapeState && state.status !== 'unavailable' ? shaped(options.shapeState, { state, replayed: false }) : reply(state);
     });
 
-  const cancel: RequestHandler = (event) =>
+  const cancel: BffHandler<E> = (event) =>
     respond(event, 'Cancel', async (context) => {
       if (event.request.method !== 'POST') throw new AppError('Bff.MethodNotAllowed', 405);
       session.admitWrite(event, context);
@@ -3122,7 +3122,7 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return pending!.handoff === true && isReturnPath(wanted) ? wanted : returnPath;
   };
 
-  const navigate: RequestHandler = async (event) => {
+  const navigate: BffHandler<E> = async (event) => {
     try {
       return await lockedContext(event, async (context) => {
         const pending = context.pending;
@@ -3147,23 +3147,23 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     return oidcProviders.filter((id) => table.callbackPath(id) === shared);
   };
 
-  function oidcCallback(provider?: string): RequestHandler {
+  function oidcCallback(provider?: string): BffHandler<E> {
     if (provider === undefined) return callbackHandler(fixedCallbackProviders());
     if (!oidcProviders.includes(provider)) throw new TypeError(`No oidc-begin ceremony starts provider ${provider}.`);
     if (table.callbackPath(provider) === table.sharedCallbackPath) throw new TypeError(`Provider ${provider} returns to the fixed OIDC callback; mount oidcCallback() there.`);
     return callbackHandler([provider], { provider });
   }
 
-  const oidcOwnCallback = (): RequestHandler => callbackHandler(fixedCallbackProviders(), { own: true });
+  const oidcOwnCallback = (): BffHandler<E> => callbackHandler(fixedCallbackProviders(), { own: true });
 
-  function callbackHandler(served: readonly string[], { provider, own = false }: { provider?: string; own?: boolean } = {}): RequestHandler {
+  function callbackHandler(served: readonly string[], { provider, own = false }: { provider?: string; own?: boolean } = {}): BffHandler<E> {
     // The origins a provider's form_post may come from: its authorization hosts over HTTPS, or its loopback origin.
     const originsOf = (id: string) => {
       const found = options.providers?.get(id);
       return found ? (found.localOrigin ? [found.localOrigin] : found.authorizeHosts.map((host) => `https://${host}`)) : [];
     };
     const servedOrigins = new Set(served.flatMap(originsOf));
-    const handle = async (event: RequestEvent, context: KitContext<Product>, arrived: string | undefined) => {
+    const handle = async (event: E, context: KitContext<Product>, arrived: string | undefined) => {
       // Only a flow still at its provider takes a callback. A bridge flow that already came back (phase `returned`
       // or `registration`) has spent its correlation: a callback now is forged or replayed, reaches no backend and
       // changes neither its outcome nor flowError.
@@ -3318,11 +3318,12 @@ export function createCeremonies<Product, State = unknown>(options: CeremoniesOp
     };
   }
 
-  const ceremonies: Ceremonies = { table, operation, getState, navigate, oidcCallback, oidcOwnCallback, cancel };
-  confirmedWrites.set(ceremonies, {
+  const ceremonies: Ceremonies<E> = { table, operation, getState, navigate, oidcCallback, oidcOwnCallback, cancel };
+  const confirmed: ConfirmedWrites<E> = {
     verifies: Object.values(table.entries).some((value) => value.confirmVerify),
-    withContext: <T>(event: RequestEvent, action: (context: KitContext<unknown>) => Promise<T>) => lockedContext(event, action as (context: KitContext<Product>) => Promise<T>),
+    withContext: <T>(event: E, action: (context: KitContext<unknown>) => Promise<T>) => lockedContext(event, action as (context: KitContext<Product>) => Promise<T>),
     send: (event, context, write) => confirmedWrite(event, context as KitContext<Product>, write),
-  });
+  };
+  confirmedWrites.set(ceremonies, confirmed);
   return ceremonies;
 }

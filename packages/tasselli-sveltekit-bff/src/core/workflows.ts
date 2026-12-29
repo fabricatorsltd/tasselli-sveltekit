@@ -1,12 +1,12 @@
-import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
+import type { BffEvent, BffHandler } from './event.ts';
 import type { KitContext } from './context.ts';
 import type { Bff } from './index.ts';
-import { AppError } from './internal/app-error.ts';
-import { answerError } from './internal/error-response.ts';
-import { bffInternals } from './internal/bff-internals.ts';
-import { confirmedWrites } from './internal/confirmed-write.ts';
-import { readJsonBody } from './internal/json-body.ts';
-import { safePath } from './internal/target.ts';
+import { AppError } from '../internal/app-error.ts';
+import { answerError } from '../internal/error-response.ts';
+import { bffInternals } from '../internal/bff-internals.ts';
+import { confirmedWrites } from '../internal/confirmed-write.ts';
+import { readJsonBody } from '../internal/json-body.ts';
+import { safePath } from '../internal/target.ts';
 import { envelopeValue } from './session.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 import type { RouteMatcher } from './transport.ts';
@@ -139,7 +139,7 @@ export interface WorkflowDetail {
   draft: WorkflowContent | null;
 }
 
-export interface WorkflowsOptions<Product> {
+export interface WorkflowsOptions<Product, E extends BffEvent = BffEvent> {
   /** The backend prefix of `MapTasselliWorkflows`. Default `/workflows`. */
   upstream?: string;
   /**
@@ -148,7 +148,7 @@ export interface WorkflowsOptions<Product> {
    * scope or one under `tasselli:` answers 404 `Bff.RouteRejected` without a backend call. Tasselli's `IWorkflowAccess`
    * decides again whether the person may draw.
    */
-  scope: (event: RequestEvent, context: KitContext<Product>) => string | null | undefined | Promise<string | null | undefined>;
+  scope: (event: E, context: KitContext<Product>) => string | null | undefined | Promise<string | null | undefined>;
   /**
    * The host put a step-up (`RequireTasselliAssurance`) on the `Publish` route of `MapTasselliWorkflows`. `publish` then
    * goes through the BFF's `elevation.stepUpWrite`: a held step-up proof travels once in the step-up header, and a
@@ -167,25 +167,25 @@ export interface WorkflowsOptions<Product> {
 }
 
 /** The route handlers; each checks its method and answers 404 `Bff.RouteRejected` for another. Route parameters are `id` and, for `version`, `number`. */
-export interface Workflows {
+export interface Workflows<E extends BffEvent = BffEvent> {
   /** GET `?variant=`: `{ kinds: WorkflowKind[], limits: WorkflowLimits }`; the custom fields are those of the variant. */
-  kinds: RequestHandler;
+  kinds: BffHandler<E>;
   /** GET: `{ workflows: WorkflowSummary[] }`. */
-  list: RequestHandler;
+  list: BffHandler<E>;
   /** POST `{ kind, variant }`: a `WorkflowDetail`, a copy of the workflow without variant, or the one the variant has. */
-  create: RequestHandler;
+  create: BffHandler<E>;
   /** GET: a `WorkflowDetail`. */
-  get: RequestHandler;
+  get: BffHandler<E>;
   /** PUT `{ revision, definition }`: the `WorkflowDetail` with the new revision, also when the draft has problems. */
-  saveDraft: RequestHandler;
+  saveDraft: BffHandler<E>;
   /** DELETE `?revision=`: 204. A workflow that was never published goes with its draft. */
-  discardDraft: RequestHandler;
+  discardDraft: BffHandler<E>;
   /** POST `{ revision }`: the new `WorkflowVersion`. 422 `Workflows.Invalid` for a draft with problems: `get` lists them. */
-  publish: RequestHandler;
+  publish: BffHandler<E>;
   /** GET: `{ versions: WorkflowVersion[] }`, the newest first. */
-  versions: RequestHandler;
+  versions: BffHandler<E>;
   /** GET, route parameters `id` and `number`: `{ number, definition }`. */
-  version: RequestHandler;
+  version: BffHandler<E>;
 }
 
 const guidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -403,7 +403,7 @@ function revisionOf(value: unknown): number {
  * The workflow management routes for one `createBff`. Throws `TypeError` at creation without a `scope` callback, for an
  * invalid `upstream`, and when the BFF's routes do not include `workflowRoutes(upstream)`.
  */
-export function createWorkflows<Product, State = unknown>(bff: Bff<Product, State>, options: WorkflowsOptions<Product>): Workflows {
+export function createWorkflows<Product, State = unknown, E extends BffEvent = BffEvent>(bff: Bff<Product, State, E>, options: WorkflowsOptions<Product, E>): Workflows<E> {
   const internals = bffInternals.get(bff);
   if (!internals) throw new TypeError('createWorkflows needs the BFF that createBff returned.');
   if (!options || typeof options.scope !== 'function') throw new TypeError('createWorkflows needs scope, the callback that names the scope of a request.');
@@ -441,18 +441,18 @@ export function createWorkflows<Product, State = unknown>(bff: Bff<Product, Stat
   if (stepUp && elevation.strategy.header === null) throw new TypeError('stepUp needs a step-up strategy with a header.');
   const strategy = session.strategy;
 
-  function signedIn(event: RequestEvent, context: KitContext<Product>) {
+  function signedIn(event: E, context: KitContext<Product>) {
     const facts = strategy.inspect(event, context);
     if (facts.accessExpiresAt === null && !facts.refreshable) throw new AppError('Bff.SignInRequired', 401);
   }
 
-  async function scopeQuery(event: RequestEvent, context: KitContext<Product>): Promise<string> {
+  async function scopeQuery(event: E, context: KitContext<Product>): Promise<string> {
     return `?scope=${encodeURIComponent(checkedScope(await options.scope(event, context)))}`;
   }
 
   // A confirmed publication runs under the lock the ceremonies hold, as the verification of its challenge does.
-  function route(method: 'GET' | 'POST' | 'PUT' | 'DELETE', what: string, run: (event: RequestEvent, context: KitContext<Product>) => Promise<Response>, confirmed = false): RequestHandler {
-    const open = confirmed && confirms ? (event: RequestEvent, inner: (context: KitContext<Product>) => Promise<Response>) => confirms.withContext(event, inner as (context: KitContext<unknown>) => Promise<Response>) : layer.withContext.bind(layer);
+  function route(method: 'GET' | 'POST' | 'PUT' | 'DELETE', what: string, run: (event: E, context: KitContext<Product>) => Promise<Response>, confirmed = false): BffHandler<E> {
+    const open = confirmed && confirms ? (event: E, inner: (context: KitContext<Product>) => Promise<Response>) => confirms.withContext(event, inner as (context: KitContext<unknown>) => Promise<Response>) : layer.withContext.bind(layer);
     return async (event) => {
       try {
         // SvelteKit hands a HEAD to the GET export and drops the body.
@@ -473,30 +473,30 @@ export function createWorkflows<Product, State = unknown>(bff: Bff<Product, Stat
 
   const reply = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: noStore });
 
-  function workflowPath(event: RequestEvent): string {
+  function workflowPath(event: E): string {
     const { id } = event.params;
     if (typeof id !== 'string' || !guidPattern.test(id)) rejected();
     return `${upstream}/workflows/${id}`;
   }
 
   // One value of a query parameter, or null when it is missing.
-  function single(event: RequestEvent, name: string, pattern: RegExp): string | null {
+  function single(event: E, name: string, pattern: RegExp): string | null {
     const values = event.url.searchParams.getAll(name);
     if (values.length > 1 || (values.length === 1 && !pattern.test(values[0]!))) badInput();
     return values[0] ?? null;
   }
 
-  async function read<T>(event: RequestEvent, context: KitContext<Product>, path: string, parse: (data: unknown) => T, extra = ''): Promise<Response> {
+  async function read<T>(event: E, context: KitContext<Product>, path: string, parse: (data: unknown) => T, extra = ''): Promise<Response> {
     const query = (await scopeQuery(event, context)) + extra;
     return reply((await session.call(event, context, path, { query, parse })).data);
   }
 
-  async function write(event: RequestEvent, context: KitContext<Product>, method: 'POST' | 'PUT' | 'DELETE', path: string, body: Record<string, unknown> | undefined, extra = ''): Promise<unknown> {
+  async function write(event: E, context: KitContext<Product>, method: 'POST' | 'PUT' | 'DELETE', path: string, body: Record<string, unknown> | undefined, extra = ''): Promise<unknown> {
     const query = (await scopeQuery(event, context)) + extra;
     return (await session.authenticatedUpstream(event, context, path, { method, query, ...(body === undefined ? {} : { body }) })).data;
   }
 
-  async function publication(event: RequestEvent, context: KitContext<Product>, path: string, body: { revision: number }): Promise<unknown> {
+  async function publication(event: E, context: KitContext<Product>, path: string, body: { revision: number }): Promise<unknown> {
     if (confirms) {
       const query = await scopeQuery(event, context);
       try {

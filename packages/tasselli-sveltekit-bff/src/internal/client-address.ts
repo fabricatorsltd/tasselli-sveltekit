@@ -1,4 +1,4 @@
-import type { RequestEvent } from '@sveltejs/kit';
+import type { BffEvent } from '../core/event.ts';
 
 // The client address as the backend and the Kit's own counters take it. The platform decides where it comes from
 // (`event.getClientAddress()`): the socket, or the header a proxy sets, whose form is the proxy's.
@@ -54,7 +54,7 @@ export function oneAddress(given: unknown): string | undefined {
  * counts its connections. When the platform gives no single address the header is left out, and the backend counts the
  * visitor under the BFF's own address, as it does for a header it cannot read; the first time, the log says so.
  */
-export function clientAddressReader(): (event: Pick<RequestEvent, 'getClientAddress'>) => { address: string | undefined; network: string } {
+export function clientAddressReader(): (event: Pick<BffEvent, 'getClientAddress'>) => { address: string | undefined; network: string } {
   let told = false;
   return (event) => {
     const given: unknown = event.getClientAddress();

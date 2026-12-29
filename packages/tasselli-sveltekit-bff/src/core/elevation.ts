@@ -1,11 +1,11 @@
-import type { RequestEvent } from '@sveltejs/kit';
+import type { BffEvent } from './event.ts';
 import type { KitContext } from './context.ts';
-import { isAccessRefusal } from './internal/access-refusal.ts';
-import { AppError } from './internal/app-error.ts';
-import { elevationWindows, lapseResends, windowOpen } from './internal/elevation-window.ts';
-import { strongEntityTag } from './internal/header-values.ts';
-import { checkElevationReplay, onAmbiguousElevation, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry } from './internal/send.ts';
-import type { UploadBytes } from './internal/upload.ts';
+import { isAccessRefusal } from '../internal/access-refusal.ts';
+import { AppError } from '../internal/app-error.ts';
+import { elevationWindows, lapseResends, windowOpen, type OpenWindow } from '../internal/elevation-window.ts';
+import { strongEntityTag } from '../internal/header-values.ts';
+import { checkElevationReplay, onAmbiguousElevation, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry } from '../internal/send.ts';
+import type { UploadBytes } from '../internal/upload.ts';
 import { sessionRevokePath, type Session, type SessionRequestOptions } from './session.ts';
 import type { HttpMethod, UpstreamResult } from './transport.ts';
 
@@ -54,8 +54,8 @@ export function proofHeader(options: { header?: string } = {}): StepUpStrategy {
   return Object.freeze({ header: checkedHeader(header), opensWindow: false });
 }
 
-export interface ElevationOptions<Product> {
-  session: Session<Product, any>;
+export interface ElevationOptions<Product, E extends BffEvent = BffEvent> {
+  session: Session<Product, any, E>;
   /** Defaults to `elevation()`. */
   strategy?: StepUpStrategy;
   /** Validates a `returnView` and returns the value to keep as the return target, or undefined to keep none. */
@@ -134,36 +134,36 @@ export interface StepUpWriteOptions {
   contentType?: string;
 }
 
-export interface Elevation<Product> {
+export interface Elevation<Product, E extends BffEvent = BffEvent> {
   readonly strategy: StepUpStrategy;
   /**
    * Keeps a proof from a step-up answer for the next step-up write, for at most the proof lifetime, with the binding
    * it was issued under. Pass the `event` when the session strategy's `binding` reads it.
    */
-  holdProof(context: KitContext<Product>, proof: { proof: unknown; expiresAt?: unknown; purpose?: 'accountChange'; action?: string }, event?: RequestEvent): void;
+  holdProof(context: KitContext<Product>, proof: { proof: unknown; expiresAt?: unknown; purpose?: 'accountChange'; action?: string }, event?: E): void;
   /**
    * Opens the elevation window with `proof` and records its end. The proof is sent once: a lapsed session or a CSRF
    * recovery answers 409 `Bff.StepUpRequired`, and a lost answer is settled by reading the state, never by a resend.
    */
-  elevate(event: RequestEvent, context: KitContext<Product>, proof: string): Promise<void>;
+  elevate(event: E, context: KitContext<Product>, proof: string): Promise<void>;
   /**
    * A write that may need a recent verification. A refusal (StepUpRequired, ReauthenticationRequired, InvalidProof)
    * answers 409 `Bff.StepUpRequired` and keeps the return target for 30 minutes; MfaLoginRequired passes through.
    */
-  stepUpWrite<T = unknown>(event: RequestEvent, context: KitContext<Product>, path: string, input: unknown, options?: StepUpWriteOptions): Promise<UpstreamResult<T>>;
+  stepUpWrite<T = unknown>(event: E, context: KitContext<Product>, path: string, input: unknown, options?: StepUpWriteOptions): Promise<UpstreamResult<T>>;
   /**
    * Ends every session of the person with a held proof in the step-up header (revocation never accepts an elevation
    * window), then forgets this one as `session.endSession(..., 'revokeAll')` does.
    */
-  revokeAll(event: RequestEvent, context: KitContext<Product>, options?: Pick<StepUpWriteOptions, 'returnView'>): Promise<void>;
+  revokeAll(event: E, context: KitContext<Product>, options?: Pick<StepUpWriteOptions, 'returnView'>): Promise<void>;
   /** Ends every other session of the person with a held proof in the step-up header. */
-  revokeOthers(event: RequestEvent, context: KitContext<Product>, options?: Pick<StepUpWriteOptions, 'returnView'>): Promise<void>;
+  revokeOthers(event: E, context: KitContext<Product>, options?: Pick<StepUpWriteOptions, 'returnView'>): Promise<void>;
   /**
    * Ends one session of the person by its id. The current session signs out as `session.signOut` does (no step-up,
    * `signedOut: true`); any other is revoked with a held proof in the step-up header, as `revokeOthers` is. An id that is
    * not a lowercase Guid answers 400 `Bff.InvalidInput` before anything is read or sent.
    */
-  revokeSession(event: RequestEvent, context: KitContext<Product>, sessionId: string, options?: Pick<StepUpWriteOptions, 'returnView'>): Promise<{ signedOut: boolean }>;
+  revokeSession(event: E, context: KitContext<Product>, sessionId: string, options?: Pick<StepUpWriteOptions, 'returnView'>): Promise<{ signedOut: boolean }>;
 }
 
 const refusals = new Set(['Authentication.StepUpRequired', 'Authentication.ReauthenticationRequired', 'Authentication.InvalidProof', 'Bff.StepUpRequired']);
@@ -173,16 +173,16 @@ const refusals = new Set(['Authentication.StepUpRequired', 'Authentication.Reaut
 const accessRefusal = (error: unknown): error is AppError =>
   error instanceof AppError && error.source === 'backend' && isAccessRefusal(error.status, error.code);
 
-export function createElevation<Product>(options: ElevationOptions<Product>): Elevation<Product> {
+export function createElevation<Product, E extends BffEvent = BffEvent>(options: ElevationOptions<Product, E>): Elevation<Product, E> {
   const { session } = options;
   const strategy = options.strategy ?? elevation();
   const lifetime = options.proofLifetimeMs ?? 60_000;
   if (!Number.isFinite(lifetime) || lifetime <= 0) throw new TypeError('proofLifetimeMs must be a positive number.');
-  const checkpoint = (event: RequestEvent, context: KitContext<Product>) => session.layer.checkpoint(event, context);
+  const checkpoint = (event: E, context: KitContext<Product>) => session.layer.checkpoint(event, context);
 
-  const bindingOf = (event: RequestEvent | undefined, context: KitContext<Product>) => session.strategy.binding?.(event as RequestEvent, context) ?? null;
+  const bindingOf = (event: E | undefined, context: KitContext<Product>) => session.strategy.binding?.(event as E, context) ?? null;
 
-  function holdProof(context: KitContext<Product>, held: { proof: unknown; expiresAt?: unknown; purpose?: 'accountChange'; action?: string }, event?: RequestEvent) {
+  function holdProof(context: KitContext<Product>, held: { proof: unknown; expiresAt?: unknown; purpose?: 'accountChange'; action?: string }, event?: E) {
     if (typeof held.proof !== 'string' || !proofPattern.test(held.proof)) throw new AppError('Bff.InvalidBackendResponse', 502);
     let expiresAt = Date.now() + lifetime;
     if (held.expiresAt !== undefined) {
@@ -194,7 +194,7 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
   }
 
   async function exchange(
-    event: RequestEvent,
+    event: E,
     context: KitContext<Product>,
     proof: string,
     binding: string | null | undefined,
@@ -280,9 +280,9 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
     return lapseResent;
   }
 
-  const elevate = async (event: RequestEvent, context: KitContext<Product>, proof: string) => { await exchange(event, context, proof, undefined); };
+  const elevate = async (event: E, context: KitContext<Product>, proof: string) => { await exchange(event, context, proof, undefined); };
 
-  async function stepUpWrite<T>(event: RequestEvent, context: KitContext<Product>, path: string, input: unknown, write: StepUpWriteOptions = {}): Promise<UpstreamResult<T>> {
+  async function stepUpWrite<T>(event: E, context: KitContext<Product>, path: string, input: unknown, write: StepUpWriteOptions = {}): Promise<UpstreamResult<T>> {
     if (write.rawBody !== undefined || write.contentType !== undefined) {
       if (input !== undefined) throw new TypeError('A step-up write takes an input or a rawBody, not both.');
       if (typeof write.rawBody?.blob !== 'function' || typeof write.contentType !== 'string') throw new TypeError('The rawBody of a step-up write is a file, and goes with its contentType.');
@@ -293,7 +293,7 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
   }
 
   // A step-up write. Without a `target` it stops where the write would go, with the window open.
-  async function attempt<T>(event: RequestEvent, context: KitContext<Product>, write: StepUpWriteOptions, target?: { path: string; input: unknown }): Promise<UpstreamResult<T> | undefined> {
+  async function attempt<T>(event: E, context: KitContext<Product>, write: StepUpWriteOptions, target?: { path: string; input: unknown }): Promise<UpstreamResult<T> | undefined> {
     // The transport refuses such a query before any send; refused here, it leaves the held proof unspent.
     if (write.query !== undefined && write.query !== '' && (typeof write.query !== 'string' || !write.query.startsWith('?') || /[#\s]/.test(write.query))) throw new AppError('Bff.RouteRejected', 404);
     if (write.ifMatch !== undefined && (typeof write.ifMatch !== 'string' || !strongEntityTag.test(write.ifMatch))) throw new AppError('Bff.InvalidInput', 400);
@@ -415,16 +415,16 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
     }
   }
 
-  async function revokeAll(event: RequestEvent, context: KitContext<Product>, write: Pick<StepUpWriteOptions, 'returnView'> = {}) {
+  async function revokeAll(event: E, context: KitContext<Product>, write: Pick<StepUpWriteOptions, 'returnView'> = {}) {
     await stepUpWrite(event, context, session.strategy.paths.revokeAll, undefined, { ...write, fresh: true });
     session.endSession(event, context, 'revokeAll');
   }
 
-  async function revokeOthers(event: RequestEvent, context: KitContext<Product>, write: Pick<StepUpWriteOptions, 'returnView'> = {}) {
+  async function revokeOthers(event: E, context: KitContext<Product>, write: Pick<StepUpWriteOptions, 'returnView'> = {}) {
     await stepUpWrite(event, context, session.strategy.paths.revokeOthers, undefined, { ...write, fresh: true, presentRememberedFactor: true });
   }
 
-  async function revokeSession(event: RequestEvent, context: KitContext<Product>, sessionId: string, write: Pick<StepUpWriteOptions, 'returnView'> = {}) {
+  async function revokeSession(event: E, context: KitContext<Product>, sessionId: string, write: Pick<StepUpWriteOptions, 'returnView'> = {}) {
     const path = sessionRevokePath(session.strategy.paths, sessionId);
     // Tasselli's revoke route never clears this browser's credentials; only logout does, and it needs no step-up.
     if ((await session.currentAuth(event, context)).session.id === sessionId) {
@@ -435,9 +435,10 @@ export function createElevation<Product>(options: ElevationOptions<Product>): El
     return { signedOut: false };
   }
 
-  const steps: Elevation<Product> = { strategy, holdProof, elevate, stepUpWrite, revokeAll, revokeOthers, revokeSession };
+  const steps: Elevation<Product, E> = { strategy, holdProof, elevate, stepUpWrite, revokeAll, revokeOthers, revokeSession };
   if (strategy.opensWindow) {
-    elevationWindows.set(steps, async (event, context) => void (await attempt(event, context, {})));
+    const open: OpenWindow<E> = async (event, context) => void (await attempt(event, context, {}));
+    elevationWindows.set(steps, open as OpenWindow);
   }
   return steps;
 }

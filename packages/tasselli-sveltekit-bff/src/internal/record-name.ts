@@ -1,4 +1,4 @@
-import type { ContextStore } from '../context.ts';
+import type { ContextStore } from '../core/context.ts';
 import { sha256Base64url } from './crypto.ts';
 
 // The name a store sees for a browser's record: the SHA-256 of the browser id, in the shape of an id (43 characters of

@@ -1,8 +1,8 @@
-import type { RequestEvent } from '@sveltejs/kit';
+import type { BffEvent } from '../core/event.ts';
 import { AppError } from './app-error.ts';
 import type { Send } from './send.ts';
 import type { BffConfig, BffSettings } from './settings.ts';
-import { visibleTraceId, type TraceLocals } from '../trace.ts';
+import { visibleTraceId, type TraceLocals } from '../core/trace.ts';
 
 // Where a backend request goes, shared by the transport and the realtime gate: the path check and the default send
 // port. Kept off the public subpaths.
@@ -30,7 +30,7 @@ export const bindingOrigin = 'https://backend.invalid';
 export const forwardedHeaders = (settings: Pick<BffSettings, 'publicOrigin' | 'forwardPublicOrigin'>): Record<string, string> =>
   settings.forwardPublicOrigin ? { 'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': new URL(settings.publicOrigin).host } : {};
 
-export function defaultSend(config: BffConfig, bindings: ((event: RequestEvent) => unknown) | undefined): Send {
+export function defaultSend<E extends BffEvent = BffEvent>(config: BffConfig<E>, bindings: ((event: E) => unknown) | undefined): Send<E> {
   return (event) => {
     const backend = config(event).backend;
     if (backend.kind === 'origin') return { origin: backend.origin, fetch: (input, init) => globalThis.fetch(input, init) }; // kit-allow-global-fetch: the default send port

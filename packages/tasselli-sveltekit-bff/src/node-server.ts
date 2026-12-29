@@ -10,7 +10,8 @@ import { createSecureContext, createServer as createTlsServer, DEFAULT_MIN_VERSI
 import { pathToFileURL } from 'node:url';
 import { accessRefusalIn, mayRefuseAccess, refusalBodyBytes, refusalBodyMs } from './internal/access-refusal.ts';
 import { realtimeSinkKey, realtimeSinkVersion } from './internal/realtime-sink.ts';
-import type { BffConfig, BffSettings } from './internal/settings.ts';
+import type { BffSettings } from './internal/settings.ts';
+import type { BffConfig } from './config.ts';
 import {
   answerUnsubscribe,
   unsubscribeAnswerHeaders,

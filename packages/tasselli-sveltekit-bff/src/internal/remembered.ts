@@ -1,4 +1,4 @@
-import type { RequestEvent } from '@sveltejs/kit';
+import type { BffEvent } from '../core/event.ts';
 import { sealRemembered, unsealRemembered } from './crypto.ts';
 import type { BffStoreSettings } from './settings.ts';
 
@@ -29,7 +29,7 @@ export const rememberedCookieName = (store: Pick<BffStoreSettings, 'contextCooki
 const attributes = { path: '/', secure: true, httpOnly: true, sameSite: 'strict' } as const;
 
 /** The held factor, or undefined for none, a lapsed one or a cookie this Kit did not seal. */
-export async function readRememberedFactor(event: RequestEvent, store: CookieSettings | undefined): Promise<HeldRememberedFactor | undefined> {
+export async function readRememberedFactor(event: Pick<BffEvent, 'cookies'>, store: CookieSettings | undefined): Promise<HeldRememberedFactor | undefined> {
   if (!store) return undefined;
   const raw = event.cookies.get(rememberedCookieName(store));
   if (!raw || raw.length > 512) return undefined;
@@ -40,7 +40,7 @@ export async function readRememberedFactor(event: RequestEvent, store: CookieSet
 }
 
 /** Keeps `held` in the browser until it lapses; the cookie's Max-Age is what is left of it. */
-export async function holdRememberedFactor(event: RequestEvent, store: CookieSettings, held: HeldRememberedFactor): Promise<void> {
+export async function holdRememberedFactor(event: Pick<BffEvent, 'cookies'>, store: CookieSettings, held: HeldRememberedFactor): Promise<void> {
   const left = Math.floor((held.expiresAt - Date.now()) / 1000);
   if (left <= 0) {
     dropRememberedFactor(event, store);
@@ -51,7 +51,7 @@ export async function holdRememberedFactor(event: RequestEvent, store: CookieSet
 }
 
 /** Forgets the held factor: the cookie goes, whatever it held. */
-export function dropRememberedFactor(event: RequestEvent, store: CookieSettings | undefined): void {
+export function dropRememberedFactor(event: Pick<BffEvent, 'cookies'>, store: CookieSettings | undefined): void {
   if (!store) return;
   const name = rememberedCookieName(store);
   if (event.cookies.get(name) !== undefined) event.cookies.delete(name, attributes);

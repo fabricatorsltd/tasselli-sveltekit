@@ -1,4 +1,4 @@
-import type { RequestEvent } from '@sveltejs/kit';
+import type { BffEvent } from '../core/event.ts';
 
 declare const deliveryAttestation: unique symbol;
 
@@ -57,4 +57,4 @@ export interface Upstream {
 }
 
 /** The send port: the only way the Kit reaches the backend. */
-export type Send = (event: RequestEvent) => Upstream;
+export type Send<E extends BffEvent = BffEvent> = (event: E) => Upstream;
