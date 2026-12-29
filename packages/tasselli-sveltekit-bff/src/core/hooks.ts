@@ -1,13 +1,11 @@
-import type { RequestEvent } from '@sveltejs/kit';
-import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
+import type { BffEvent } from './event.ts';
 import { presentationFor, type PresentationSource, type ResolvedPresentation } from '@tasselli/sveltekit-presentation/presentation';
-import { defineRoutes, publicRedirect, robotsHeaders, robotsMeta, routePolicy, type RoutePolicy, type RouteTable, type Visibility } from '@tasselli/sveltekit-seo/policy';
-import { AppError } from './internal/app-error.ts';
-import { answerError } from './internal/error-response.ts';
-import { fileHeaderNames, isFileAnswer } from './internal/file-headers.ts';
-import { ownCallback, ownCallbackRoute } from './internal/own-callback.ts';
-import { pageFiller, placeholderNames } from './internal/page-placeholders.ts';
-import { BffConfigurationError, type BffSettings } from './internal/settings.ts';
+import { defineRoutes, publicRedirect, robotsHeaders, routePolicy, type RoutePolicy, type RouteTable } from '@tasselli/sveltekit-seo/policy';
+import { AppError } from '../internal/app-error.ts';
+import { answerError } from '../internal/error-response.ts';
+import { fileHeaderNames, isFileAnswer } from '../internal/file-headers.ts';
+import { ownCallback, ownCallbackRoute } from '../internal/own-callback.ts';
+import { BffConfigurationError, type BffSettings } from '../internal/settings.ts';
 import type { BffConfig } from './config.ts';
 import { traceFromRequest, visibleTraceId, type TraceLocals, type TraceTrust } from './trace.ts';
 
@@ -36,26 +34,14 @@ export interface HandleLocals extends TraceLocals {
  * private route of a handle created with `presentation: { account: true }`; anywhere else, or for a value outside the
  * configured locales and zones, nothing changes. Returns the presentation in force.
  */
-export function adoptAccountPresentation(event: Pick<RequestEvent, 'locals'>, preferred: { locale?: string | null; timeZone?: string | null }): ResolvedPresentation | undefined {
+export function adoptAccountPresentation(event: Pick<BffEvent, 'locals'>, preferred: { locale?: string | null; timeZone?: string | null }): ResolvedPresentation | undefined {
   const locals = event.locals as HandleLocals;
   return locals.adoptPresentation ? locals.adoptPresentation(preferred) : locals.presentation;
 }
 
-/** The host's Paraglide server middleware, passed in so the host keeps one runtime. */
-export type ParaglideMiddleware = (
-  request: Request,
-  resolve: (args: { request: Request; locale: string }) => Promise<Response>,
-) => Promise<Response>;
-
-export interface PageMarkup {
-  /** Attributes added to `<html>` through `%kit.attributes%`, for example theme data attributes. */
-  attributes?: string;
-  /** Markup added through `%kit.head%`. */
-  head?: string;
-}
-
-export interface HandleOptions {
-  config: BffConfig;
+/** The options of `createHandle` that the steps read. */
+export interface RequestStepsOptions<E extends BffEvent = BffEvent> {
+  config: BffConfig<E>;
   /**
    * The indexing policy from `@tasselli/sveltekit-seo/policy`. Defaults to every route private. A request
    * is public when its URL matches a public pattern and SvelteKit serves it with that route (`event.route.id`). A public
@@ -75,12 +61,6 @@ export interface HandleOptions {
    */
   publicCacheControl?: string;
   trace?: { trust?: TraceTrust };
-  /**
-   * The host's Paraglide middleware. On a public route it is called with a copy of the request without `Cookie` and
-   * `Accept-Language`, so its locale comes from the URL; list `url` first in the Paraglide strategy. An answer the
-   * middleware gives itself (a locale redirect) is `private, no-store` and varies on `Cookie` and `Accept-Language`.
-   */
-  paraglide?: { middleware: ParaglideMiddleware };
   presentation?: {
     /** The cookie the browser writes its zone into. Defaults to `tz`. */
     timeZoneCookie?: string;
@@ -90,25 +70,13 @@ export interface HandleOptions {
      * Where locale and zone come from, in order. Defaults to the UI locale (Paraglide's, else the locale cookie) and
      * the zone cookie. A saved preference read before the handle runs can go first.
      */
-    sources?: (event: RequestEvent, context: { uiLocale: string | undefined; settings: Readonly<BffSettings> }) => PresentationSource[];
+    sources?: (event: E, context: { uiLocale: string | undefined; settings: Readonly<BffSettings> }) => PresentationSource[];
     /**
      * Lets the signed-in person's saved locale and zone, found while the page loads, decide the same render
      * (`adoptAccountPresentation`; the session's state read adopts `preferredLocale` by itself). Private routes only.
      */
     account?: boolean;
   };
-  /**
-   * Product markup for the page, for example theme attributes. Called once per rendered page. On a public route the
-   * event is a view of the URL alone: `url`, `params`, `route` and `locals.presentation`; `cookies` is empty, `request`
-   * carries no header, there is no `platform`, and `getClientAddress`, `fetch` and `setHeaders` throw. A public page is
-   * the same for every visitor, so its markup cannot come from the visitor.
-   */
-  pageMarkup?: (event: RequestEvent, context: { visibility: Visibility }) => PageMarkup | undefined;
-  /**
-   * The page placeholders that `app.html` leaves out on purpose, for example `['lang']` when the app sets `lang` itself:
-   * no `[page]` warning names them. One that is there after all is filled as usual.
-   */
-  omittedPlaceholders?: readonly ('lang' | 'timezone' | 'robots' | 'attributes' | 'head')[];
   /**
    * The HTML answered for a page the handle itself fails: 503 for an invalid configuration, 500 when the presentation
    * or the Paraglide middleware fails. Defaults to the status and the trace id.
@@ -134,6 +102,58 @@ export interface HandleOptions {
   securityHeaders?: Readonly<Record<string, string | null>>;
 }
 
+/** One request between the steps. */
+export interface RequestState<E extends BffEvent = BffEvent> {
+  readonly event: E;
+  readonly settings: Readonly<BffSettings>;
+  readonly policy: RoutePolicy;
+  /**
+   * Set when `resolvePresentation` starts. An answer finished without it was chosen from the visitor's cookie or language
+   * (a locale redirect of the middleware): it is never stored and varies on both.
+   */
+  rendered: boolean;
+  /** What `resolvePresentation` found. The account may change it while the route runs: `presentationInForce`. */
+  presentation?: ResolvedPresentation;
+}
+
+export interface RequestSteps<E extends BffEvent = BffEvent> {
+  /**
+   * Trace, configuration (503), host (421), origin of a write (403) and locale redirect, in this order. Answers the
+   * finished response of the one that ends the request, else the state.
+   */
+  openRequest(event: E): Promise<Response | RequestState<E>>;
+  /**
+   * Sets the presentation of the request from the locale of the host's middleware, or from `storedLocale` without one.
+   * Answers the finished 500 when it fails, else undefined: the route runs next.
+   */
+  resolvePresentation(state: RequestState<E>, uiLocale: string | undefined): Promise<Response> | undefined;
+  /** The policy of the route on its response, with the presentation in force. Called once, when the route has answered. */
+  finishResponse(state: RequestState<E>, response: Response): Promise<Response>;
+  /** The locale the browser stored; undefined on a public route, whose cookies are not read. */
+  storedLocale(state: RequestState<E>): string | undefined;
+  /** The finished 500 for a locale middleware that failed before `resolvePresentation`. */
+  localeFailed(state: RequestState<E>, failure: unknown): Promise<Response>;
+}
+
+/** The presentation of the response: the account's once adopted, else the one `resolvePresentation` found. */
+export function presentationInForce(state: RequestState): ResolvedPresentation | undefined {
+  return state.presentation && ((state.event.locals as HandleLocals).presentation ?? state.presentation);
+}
+
+/**
+ * The request for the host's locale middleware. On a public route it sees the URL only, so it cannot pick or redirect by
+ * cookie or language. The copy takes over the body: it is made only for a middleware.
+ */
+export function localeRequest(state: RequestState): Request {
+  return state.policy.visibility === 'public' ? withoutVisitorHeaders(state.event.request) : state.event.request;
+}
+
+/** The event for the route, with the request the locale middleware handed on. */
+export function routeEvent<E extends BffEvent>(state: RequestState<E>, request: Request): E {
+  const { event } = state;
+  return request === event.request ? event : { ...event, request: withSignal(request, event.request.signal) };
+}
+
 // Answers the handle produces itself (421, 503, 500) are never indexed, whatever the path: they say nothing about a page.
 const refusalPolicy: RoutePolicy = Object.freeze({ visibility: 'private', route: null, id: null, locale: null, alias: false, rest: '' });
 
@@ -142,29 +162,6 @@ const redirectPolicy: RoutePolicy = Object.freeze({ visibility: 'public', route:
 
 const defaultErrorPage = (status: number, traceId: string) =>
   `<!doctype html><html><head><meta charset="utf-8"><meta name="robots" content="noindex, nofollow"><title>${status}</title></head><body><p>${status}</p><p><code>${traceId}</code></p></body></html>`;
-
-/** The event `pageMarkup` gets on a public route: the URL and the presentation, nothing from the visitor. */
-function publicView(event: RequestEvent, presentation: ResolvedPresentation): RequestEvent {
-  const refuse = (what: string) => () => {
-    throw new Error(`pageMarkup cannot use ${what} on a public route: a public page renders from its URL alone.`);
-  };
-  const cookies = { get: () => undefined, getAll: () => [], set: refuse('event.cookies.set'), delete: refuse('event.cookies.delete'), serialize: refuse('event.cookies.serialize') };
-  return Object.freeze({
-    url: new URL(event.url),
-    params: Object.freeze({ ...event.params }),
-    route: Object.freeze({ id: event.route.id }),
-    request: new Request(event.url, { method: event.request.method === 'HEAD' ? 'HEAD' : 'GET' }),
-    cookies: Object.freeze(cookies),
-    locals: Object.freeze({ presentation }),
-    platform: undefined,
-    getClientAddress: refuse('event.getClientAddress'),
-    fetch: refuse('event.fetch'),
-    setHeaders: refuse('event.setHeaders'),
-    isDataRequest: event.isDataRequest,
-    isSubRequest: event.isSubRequest,
-    isRemoteRequest: event.isRemoteRequest,
-  }) as unknown as RequestEvent;
-}
 
 const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -229,12 +226,10 @@ function mutable(response: Response): Response {
 }
 
 /**
- * The server handle: trace, configuration check (503 `Bff.InvalidConfiguration`), host check (421), the origin of a write
- * (403 `Bff.CsrfRejected`, with `crossOriginWrites`), presentation,
- * robots policy, security headers and the trace id on every response. Compose product hooks after it with
- * `sequence(handle, productHandle)`.
+ * The rules of the handle as three steps, which a runner calls around its route: `openRequest`, `resolvePresentation`
+ * and `finishResponse`. What a step finds is in the state of the request, never here.
  */
-export function createHandle(options: HandleOptions): Handle {
+export function createRequestSteps<E extends BffEvent = BffEvent>(options: RequestStepsOptions<E>): RequestSteps<E> {
   const routes = options.routes ?? defineRoutes();
   const security = Object.entries({ ...securityHeaders, ...options.securityHeaders });
   const timeZoneCookie = options.presentation?.timeZoneCookie ?? 'tz';
@@ -249,21 +244,8 @@ export function createHandle(options: HandleOptions): Handle {
   const ownCallbackBases = (crossOriginWrites ?? []).filter((path) => path.endsWith(ownCallbackRoute)).map((path) => path.slice(0, -ownCallbackRoute.length));
   const takesCrossOrigin = (path: string) => crossOriginPaths?.has(path) || ownCallbackBases.some((base) => path.startsWith(base) && ownCallback.test(path.slice(base.length)));
   const isApi = (pathname: string) => pathname === routes.apiBase || pathname.startsWith(`${routes.apiBase}/`);
-  const omitted: unknown = options.omittedPlaceholders ?? [];
-  if (!Array.isArray(omitted) || !omitted.every((name) => placeholderNames.includes(name))) {
-    throw new TypeError(`omittedPlaceholders must list names among ${placeholderNames.join(', ')}.`);
-  }
-  // The template is the same for every page: each placeholder it lacks is named once.
-  const lacking = new Set<string>(omitted);
-  const warnMissing = (names: readonly string[]) => {
-    const told = names.filter((name) => !lacking.has(name));
-    if (!told.length) return;
-    for (const name of told) lacking.add(name);
-    console.warn(`[page] app.html lacks ${told.map((name) => `%kit.${name}% ${name === 'robots' || name === 'head' ? 'in <head>' : 'on <html>'}`).join(', ')}: pages are sent without it. Add it to src/app.html.`);
-  };
-
   /** `visitorDependent`: an answer chosen from the visitor's cookie or language, never stored and keyed on both. */
-  async function finish(event: RequestEvent, policy: RoutePolicy, source: Response, presentation?: ResolvedPresentation, visitorDependent = false): Promise<Response> {
+  async function finish(event: E, policy: RoutePolicy, source: Response, presentation?: ResolvedPresentation, visitorDependent = false): Promise<Response> {
     let response = mutable(source);
     const traceId = visibleTraceId((event.locals as HandleLocals).trace) ?? 'unknown';
     if (response.status >= 400 && isApi(event.url.pathname) && /^application\/json\b/.test(response.headers.get('content-type') ?? '')) {
@@ -325,7 +307,7 @@ export function createHandle(options: HandleOptions): Handle {
     return response;
   }
 
-  return async ({ event, resolve }) => {
+  async function openRequest(event: E): Promise<Response | RequestState<E>> {
     const locals = event.locals as HandleLocals;
     locals.trace = await traceFromRequest(event.request.headers, { trust: options.trace?.trust });
     const policy = routePolicy(routes, event);
@@ -367,104 +349,64 @@ export function createHandle(options: HandleOptions): Handle {
       if (redirected) return finish(event, redirectPolicy, redirected);
     }
 
+    return { event, settings, policy, rendered: false };
+  }
+
+  function failed(event: E, what: string, failure: unknown): Promise<Response> {
+    const traceId = visibleTraceId((event.locals as HandleLocals).trace) ?? 'unknown';
+    console.error(`[trace ${traceId}] ${what} failed`, failure);
+    const answer = isApi(event.url.pathname)
+      ? answerError(failure, event)
+      : new Response(errorPage(500, traceId), { status: 500, headers: { 'content-type': 'text/html; charset=utf-8' } });
+    return finish(event, refusalPolicy, answer);
+  }
+
+  function resolvePresentation(state: RequestState<E>, uiLocale: string | undefined): Promise<Response> | undefined {
+    const { event, settings, policy } = state;
+    const locals = event.locals as HandleLocals;
     const isPublic = policy.visibility === 'public';
-    let rendered = false;
-    const render = async (request: Request, uiLocale: string | undefined) => {
-      rendered = true;
-      let presentation: ResolvedPresentation;
-      try {
-        // A public page reads no cookie: its locale is the URL's and its zone the configured one.
-        const sources = isPublic
-          ? [{ source: 'ui', locale: policy.locale ?? undefined }]
-          : (options.presentation?.sources?.(event, { uiLocale, settings }) ?? [
-              { source: 'ui', locale: uiLocale },
-              { source: 'browser', timeZone: event.cookies.get(timeZoneCookie) },
-            ]);
-        presentation = presentationFor(settings.presentation, sources);
-      } catch (failure) {
-        const traceId = visibleTraceId(locals.trace) ?? 'unknown';
-        console.error(`[trace ${traceId}] Presentation failed`, failure);
-        const answer = isApi(event.url.pathname)
-          ? answerError(failure, event)
-          : new Response(errorPage(500, traceId), { status: 500, headers: { 'content-type': 'text/html; charset=utf-8' } });
-        return finish(event, refusalPolicy, answer);
-      }
-      locals.presentation = presentation;
-      if (options.presentation?.account && !isPublic) {
-        // Request-scoped: a parallel render has its own locals, so one person's language never reaches another page.
-        const first = presentation;
-        locals.adoptPresentation = (preferred) => {
-          const adopted = presentationFor(settings.presentation, [
-            { source: 'account', locale: preferred.locale ?? undefined, timeZone: preferred.timeZone ?? undefined },
-            { source: first.origin.locale, locale: first.locale },
-            { source: first.origin.timeZone, timeZone: first.timeZone },
+    state.rendered = true;
+    let presentation: ResolvedPresentation;
+    try {
+      // A public page reads no cookie: its locale is the URL's and its zone the configured one.
+      const sources = isPublic
+        ? [{ source: 'ui', locale: policy.locale ?? undefined }]
+        : (options.presentation?.sources?.(event, { uiLocale, settings }) ?? [
+            { source: 'ui', locale: uiLocale },
+            { source: 'browser', timeZone: event.cookies.get(timeZoneCookie) },
           ]);
-          locals.presentation = adopted;
-          return adopted;
-        };
-      }
-      let markup: PageMarkup | undefined;
-      const current = () => locals.presentation ?? presentation;
-      const fill = pageFiller(
-        () => ({
-          lang: current().locale,
-          timezone: current().timeZone,
-          robots: robotsMeta(policy),
-          attributes: markup?.attributes ?? '',
-          head: markup?.head ?? '',
-        }),
-        warnMissing,
-      );
-      const response = await resolve(request === event.request ? event : { ...event, request: withSignal(request, event.request.signal) }, {
-        transformPageChunk: ({ html, done }) => {
-          markup ??= options.pageMarkup?.(isPublic ? publicView(event, presentation) : event, { visibility: policy.visibility }) ?? {};
-          return fill(html, done);
-        },
-      });
-      delete locals.adoptPresentation;
-      return finish(event, policy, response, current());
-    };
-
-    if (options.paraglide) {
-      let response: Response;
-      try {
-        // On a public route the middleware sees the URL only, so it cannot pick or redirect by cookie or language.
-        response = await options.paraglide.middleware(isPublic ? withoutVisitorHeaders(event.request) : event.request, ({ request, locale }) => render(request, locale));
-      } catch (failure) {
-        if (rendered) throw failure;
-        const traceId = visibleTraceId(locals.trace) ?? 'unknown';
-        console.error(`[trace ${traceId}] Locale middleware failed`, failure);
-        const answer = isApi(event.url.pathname)
-          ? answerError(failure, event)
-          : new Response(errorPage(500, traceId), { status: 500, headers: { 'content-type': 'text/html; charset=utf-8' } });
-        return finish(event, refusalPolicy, answer);
-      }
-      // The middleware answers some requests itself (a locale redirect); they get the same headers, and since the answer
-      // may come from the visitor's cookie or language, they are never stored and vary on both.
-      return rendered ? response : finish(event, policy, response, undefined, true);
+      presentation = presentationFor(settings.presentation, sources);
+    } catch (failure) {
+      return failed(event, 'Presentation', failure);
     }
-    return render(event.request, isPublic ? undefined : event.cookies.get(localeCookie));
-  };
-}
+    state.presentation = presentation;
+    locals.presentation = presentation;
+    if (options.presentation?.account && !isPublic) {
+      // Request-scoped: a parallel render has its own locals, so one person's language never reaches another page.
+      const first = presentation;
+      locals.adoptPresentation = (preferred) => {
+        const adopted = presentationFor(settings.presentation, [
+          { source: 'account', locale: preferred.locale ?? undefined, timeZone: preferred.timeZone ?? undefined },
+          { source: first.origin.locale, locale: first.locale },
+          { source: first.origin.timeZone, timeZone: first.timeZone },
+        ]);
+        locals.presentation = adopted;
+        return adopted;
+      };
+    }
+    return undefined;
+  }
 
-export interface HandleErrorOptions {
-  /** Extra fields for the product's `App.Error`. */
-  extend?: (input: Parameters<HandleServerError>[0], traceId: string) => Record<string, unknown>;
-}
+  function finishResponse(state: RequestState<E>, response: Response): Promise<Response> {
+    if (state.rendered) delete (state.event.locals as HandleLocals).adoptPresentation;
+    return finish(state.event, state.policy, response, presentationInForce(state), !state.rendered);
+  }
 
-/**
- * The server error hook. Every error carries the request's trace id as `traceId` (declare `traceId?: string` in
- * `App.Error`); other fields, such as an `id` the product passes to `error()`, are kept.
- * Unexpected errors are logged with it and their message is replaced by it, so no internal detail reaches the page.
- */
-export function createHandleError(options: HandleErrorOptions = {}): HandleServerError {
-  return (input) => {
-    const { event } = input;
-    const traceId = visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown';
-    const known = input.kind === 'app' || input.kind === 'framework' || input.kind === 'validation';
-    if (!known) console.error(`[trace ${traceId}] ${event.request.method} ${event.url.pathname}`, input.error);
-    const message = known ? (input.error as { message?: string }).message ?? traceId : traceId;
-    const own = known && input.error && typeof input.error === 'object' ? (input.error as Record<string, unknown>) : {};
-    return { ...own, ...options.extend?.(input, traceId), message, traceId } as ReturnType<HandleServerError> & {};
+  return {
+    openRequest,
+    resolvePresentation,
+    finishResponse,
+    storedLocale: ({ event, policy }) => (policy.visibility === 'public' ? undefined : event.cookies.get(localeCookie)),
+    localeFailed: ({ event }, failure) => failed(event, 'Locale middleware', failure),
   };
 }

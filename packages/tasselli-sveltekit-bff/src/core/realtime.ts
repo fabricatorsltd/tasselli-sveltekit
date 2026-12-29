@@ -1,25 +1,24 @@
-import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
-import type { Handle } from '@sveltejs/kit/hooks';
+import type { BffCookies, BffEvent, BffHandler } from './event.ts';
 import type { KitContext } from './context.ts';
 import type { Bff } from './index.ts';
-import { accessRefusalError, background, holdRenewal, isPlaceRefusal, noteHandshake, placeRefused, readAccessRefusal } from './internal/access-refusal.ts';
-import { AppError } from './internal/app-error.ts';
-import { bffInternals } from './internal/bff-internals.ts';
-import { clientAddressReader } from './internal/client-address.ts';
-import { answerError, errorOrigin } from './internal/error-response.ts';
-import { flowAccess } from './internal/flow-context.ts';
-import { headersFrom } from './internal/header-values.ts';
-import { identityListeners } from './internal/identity-listeners.ts';
-import { readText } from './internal/json-body.ts';
-import { createRealtimeLimiter, type RealtimeAdmission, type RealtimeEndCause, discard, relayWorkersSockets, workersQueuedBytes, type WorkersSocket } from './internal/realtime-relay.ts';
-import { realtimeSinkKey, realtimeSinkVersion } from './internal/realtime-sink.ts';
-import { BffConfigurationError, type BffSettings } from './internal/settings.ts';
-import { defaultSend, forwardedHeaders, safePath } from './internal/target.ts';
+import { accessRefusalError, background, holdRenewal, isPlaceRefusal, noteHandshake, placeRefused, readAccessRefusal } from '../internal/access-refusal.ts';
+import { AppError } from '../internal/app-error.ts';
+import { bffInternals } from '../internal/bff-internals.ts';
+import { clientAddressReader } from '../internal/client-address.ts';
+import { answerError, errorOrigin } from '../internal/error-response.ts';
+import { flowAccess } from '../internal/flow-context.ts';
+import { headersFrom } from '../internal/header-values.ts';
+import { identityListeners } from '../internal/identity-listeners.ts';
+import { readText } from '../internal/json-body.ts';
+import { createRealtimeLimiter, type RealtimeAdmission, type RealtimeEndCause, discard, relayWorkersSockets, workersQueuedBytes, type WorkersSocket } from '../internal/realtime-relay.ts';
+import { realtimeSinkKey, realtimeSinkVersion } from '../internal/realtime-sink.ts';
+import { BffConfigurationError, type BffSettings } from '../internal/settings.ts';
+import { defaultSend, forwardedHeaders, safePath } from '../internal/target.ts';
 import { childTraceparent, traceFromRequest, visibleTraceId, type TraceLocals, type TraceTrust } from './trace.ts';
 import { forwardedUserAgent } from './transport.ts';
 
 // Realtime (ASP.NET Core SignalR over WebSockets) through the BFF. The gate holds all policy and runs on the real
-// SvelteKit request on both runtimes; the Workers relay below and the Node server wrapper (/node-server) only move
+// request on both runtimes; the Workers relay below and the Node server wrapper (/node-server) only move
 // messages or bytes. The browser never sees the backend, a backend cookie or a token: the gate builds the upstream
 // handshake from scratch with the sealed session cookies, as the transport does for every other call.
 
@@ -100,18 +99,18 @@ export type RealtimeUpgradeSink =
   | { version: number; kind: 'probe'; answer(info: RealtimeProbeAnswer): void }
   | { version: number; kind: 'upgrade'; connect(admission: RealtimeAdmission): Promise<RealtimeConnectResult> };
 
-export interface Realtime {
-  /** First in `sequence(realtime.handle, kitHandle, productHandle)`. */
-  handle: Handle;
-  /** The POST the client helper calls before every connect (mount it at the path the helper uses). */
-  prepare: RequestHandler;
+export interface RealtimeGate<E extends BffEvent = BffEvent> {
+  /** Answers the wrapper's probe and every request under the prefix; undefined for any other, which is the route's. */
+  connect(event: E): Promise<Response | undefined>;
+  /** The POST the client helper calls before every connect. */
+  prepare: BffHandler<E>;
   readonly prefix: string;
   readonly hubs: readonly RealtimeHub[];
 }
 
-export { realtimeSinkKey, realtimeSinkVersion } from './internal/realtime-sink.ts';
+export { realtimeSinkKey, realtimeSinkVersion } from '../internal/realtime-sink.ts';
 
-export { realtimeSessionChangedReason, realtimeSignedOutReason } from './internal/realtime-relay.ts';
+export { realtimeSessionChangedReason, realtimeSignedOutReason } from '../internal/realtime-relay.ts';
 
 /** The decided defaults (RT 5.5, decision 3). */
 export const realtimeDefaults = Object.freeze({
@@ -160,16 +159,16 @@ function retryLater(error: AppError): AppError {
 }
 
 // A cookie jar the gate's context cannot write to: the answer of a handle that does not call resolve carries none.
-function cookieless(event: RequestEvent): RequestEvent {
+function cookieless<E extends BffEvent>(event: E): E {
   const refuse = () => {
     throw new AppError('Bff.SignInRequired', 401);
   };
-  const cookies = Object.create(event.cookies, { set: { value: refuse }, delete: { value: refuse } }) as RequestEvent['cookies'];
-  return { ...event, cookies } as RequestEvent;
+  const cookies = Object.create(event.cookies, { set: { value: refuse }, delete: { value: refuse } }) as BffCookies;
+  return { ...event, cookies };
 }
 
 /** Builds the realtime gate, the Workers relay, the prepare handler and the sign-out registry for one `createBff`. */
-export function createRealtime<Product, State>(bff: Bff<Product, State>, options: RealtimeOptions): Realtime {
+export function createRealtimeGate<Product, State, E extends BffEvent = BffEvent>(bff: Bff<Product, State, E>, options: RealtimeOptions): RealtimeGate<E> {
   const internals = bffInternals.get(bff);
   const listeners = identityListeners.get(bff.session);
   const access = flowAccess.get(bff.layer);
@@ -276,7 +275,7 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
     });
   }
 
-  async function gate(event: RequestEvent, settings: Readonly<BffSettings>, node: boolean): Promise<Admitted> {
+  async function gate(event: E, settings: Readonly<BffSettings>, node: boolean): Promise<Admitted> {
     const request = event.request;
     const headers = request.headers;
     // Step 2: a well-formed upgrade of an allowlisted hub, without any query (a bare trailing ? included).
@@ -368,7 +367,7 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
   }
 
   // Gate steps 9 and 10 on Workers: fetch the upgrade through the send port, relay messages through a new pair.
-  async function relayWorkers(event: RequestEvent, admitted: Admitted): Promise<Response> {
+  async function relayWorkers(event: E, admitted: Admitted): Promise<Response> {
     const { admission, note } = admitted;
     const Pair = (globalThis as { WebSocketPair?: new () => Record<'0' | '1', WorkersSocket> }).WebSocketPair!;
     let answer: Response;
@@ -412,13 +411,13 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
     return new Response(null, { status: 101, webSocket: pair[0], headers: reply } as ResponseInit);
   }
 
-  const refuse = (event: RequestEvent, error: unknown) => {
+  const refuse = (event: E, error: unknown) => {
     const response = answerError(error, event);
     response.headers.set('X-Trace-Id', visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown');
     return response;
   };
 
-  const handle: Handle = async ({ event, resolve }) => {
+  async function connect(event: E): Promise<Response | undefined> {
     const req = (event.platform as { req?: Record<symbol, unknown> } | undefined)?.req;
     const sink = req?.[realtimeSinkKey] as RealtimeUpgradeSink | undefined;
     // The wrapper's start-up probe, answered before anything reads the request: only the wrapper sets the sink.
@@ -427,7 +426,7 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
       return new Response(null, { status: 204 });
     }
     const path = event.url.pathname;
-    if (path !== prefix && !path.startsWith(`${prefix}/`)) return resolve(event);
+    if (path !== prefix && !path.startsWith(`${prefix}/`)) return undefined;
 
     const locals = event.locals as TraceLocals;
     locals.trace = await traceFromRequest(event.request.headers, { trust: options.trace?.trust });
@@ -466,7 +465,7 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
       if (!(error instanceof AppError)) console.error(`[trace ${visibleTraceId(locals.trace) ?? 'unknown'}] Realtime relay failed: ${errorOrigin(error)}`);
       return refuse(event, error);
     }
-  };
+  }
 
   // The body of a prepare: none, or `{ verify }`.
   async function asksVerified(request: Request): Promise<boolean> {
@@ -484,7 +483,7 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
     return value === true;
   }
 
-  const prepare: RequestHandler = async (event) => {
+  const prepare: BffHandler<E> = async (event) => {
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json', 'cache-control': 'private, no-store' } });
     try {
       if (event.request.method !== 'POST') throw new AppError('Bff.RouteRejected', 404);
@@ -517,5 +516,5 @@ export function createRealtime<Product, State>(bff: Bff<Product, State>, options
     }
   };
 
-  return Object.freeze({ handle, prepare, prefix, hubs: Object.freeze(options.hubs.map((hub) => Object.freeze({ name: hub.name, path: hub.path }))) });
+  return Object.freeze({ connect, prepare, prefix, hubs: Object.freeze(options.hubs.map((hub) => Object.freeze({ name: hub.name, path: hub.path }))) });
 }

@@ -1,6 +1,5 @@
-import type { RequestEvent } from '@sveltejs/kit';
-import type { Handle } from '@sveltejs/kit/hooks';
-import { honeypotSource, plainAddress } from './internal/client-address.ts';
+import type { BffEvent } from './event.ts';
+import { honeypotSource, plainAddress } from '../internal/client-address.ts';
 import type { BffConfig } from './config.ts';
 import type { Send } from './transport.ts';
 import type { TraceLocals } from './trace.ts';
@@ -12,7 +11,7 @@ import { createTransport, type TransportHeaderNames } from './transport.ts';
 // which sends the BFF secret and the client address the platform resolved. The forward is fire-and-forget, bounded and
 // rate limited; the decoy answer never waits for it and never depends on it.
 
-export { honeypotSource } from './internal/client-address.ts';
+export { honeypotSource } from '../internal/client-address.ts';
 
 /** The paths `UseTasselliHoneypots` watches by default (Tasselli 0.29 and later). */
 export const defaultHoneypotPaths: readonly string[] = Object.freeze([
@@ -28,10 +27,10 @@ export const defaultHoneypotPaths: readonly string[] = Object.freeze([
   '/actuator/env',
 ]);
 
-export interface HoneypotOptions {
-  config: BffConfig;
+export interface HoneypotOptions<E extends BffEvent = BffEvent> {
+  config: BffConfig<E>;
   /** The send port of the transport, for example a Workers service or VPC binding. Defaults to the global fetch. */
-  send?: Send;
+  send?: Send<E>;
   /** The transport's header names, when the host renamed them (`bffSecret`, `clientIp`, trace headers). */
   headers?: Partial<TransportHeaderNames>;
   /**
@@ -41,7 +40,7 @@ export interface HoneypotOptions {
    */
   paths?: readonly string[];
   /** The answer for a decoy request. Defaults to the app's own answer (`resolve(event)`), as for any unknown path. */
-  answer?: (event: RequestEvent, entry: string) => Response | Promise<Response>;
+  answer?: (event: E, entry: string) => Response | Promise<Response>;
   /** Keeps the forward alive after the answer, for example `waitUntil` from `cloudflare:workers`. */
   waitUntil?: (promise: Promise<unknown>) => void;
   /** Milliseconds before a forward is abandoned. Defaults to 5000. */
@@ -102,11 +101,11 @@ function escape(text: string): string {
 }
 
 /**
- * A handle that records hits on decoy paths and forwards each to the Tasselli host's honeypot middleware with the
- * real client address. Compose it after `createHandle`: `sequence(createHandle(...), createHoneypotHandle(...))`.
- * Invalid paths or limits throw at creation.
+ * Records a hit on a decoy path and forwards it to the Tasselli host's honeypot middleware with the real client address.
+ * The returned function answers the entry the request hit, for `answer`, or undefined for any other request. Invalid paths
+ * or limits throw at creation.
  */
-export function createHoneypotHandle(options: HoneypotOptions): Handle {
+export function createHoneypot<E extends BffEvent = BffEvent>(options: HoneypotOptions<E>): (event: E) => string | undefined {
   const entries = (options.paths ?? defaultHoneypotPaths).map(parseEntry);
   const limit = options.perSource?.limit ?? 3;
   const windowMs = options.perSource?.windowMs ?? 600_000;
@@ -117,7 +116,7 @@ export function createHoneypotHandle(options: HoneypotOptions): Handle {
   for (const [name, value] of Object.entries({ limit, windowMs, maxInFlight, maxPerMinute, maxTracked, timeoutMs })) {
     if (!Number.isInteger(value) || value < 1) throw new TypeError(`Honeypot option ${name} must be a positive integer.`);
   }
-  const transport = createTransport({
+  const transport = createTransport<E>({
     config: options.config,
     ...(options.send ? { send: options.send } : {}),
     ...(options.headers ? { headers: options.headers } : {}),
@@ -172,7 +171,7 @@ export function createHoneypotHandle(options: HoneypotOptions): Handle {
     }
   }
 
-  function forward(event: RequestEvent, entry: Entry): void {
+  function forward(event: E, entry: Entry): void {
     // Fail closed: an address the host cannot take would be counted under the binding peer, so it is not sent.
     let address: string | undefined;
     try {
@@ -188,7 +187,7 @@ export function createHoneypotHandle(options: HoneypotOptions): Handle {
     try {
       // On a copy of the trace: the host's answer names its own, which the visitor's page and headers must not show.
       const { trace, ...locals } = event.locals as TraceLocals;
-      sent = transport.upstream({ ...event, locals: { ...locals, ...(trace ? { trace: { ...trace } } : {}) } } as RequestEvent, entry.forward, { method: 'GET' });
+      sent = transport.upstream({ ...event, locals: { ...locals, ...(trace ? { trace: { ...trace } } : {}) } }, entry.forward, { method: 'GET' });
     } catch (error) {
       sent = Promise.reject(error);
     }
@@ -206,10 +205,9 @@ export function createHoneypotHandle(options: HoneypotOptions): Handle {
     }
   }
 
-  return async ({ event, resolve }) => {
+  return (event) => {
     const entry = event.isSubRequest ? undefined : match(event.url.pathname);
-    if (!entry) return resolve(event);
-    forward(event, entry);
-    return options.answer ? options.answer(event, entry.name) : resolve(event);
+    if (entry) forward(event, entry);
+    return entry?.name;
   };
 }
