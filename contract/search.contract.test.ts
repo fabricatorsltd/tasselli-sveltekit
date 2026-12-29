@@ -148,7 +148,19 @@ async function signedIn(login: string) {
 }
 
 const json = async (response: Response): Promise<Json> => response.json();
-const hostCancellations = async () => ((await (await fetch(`${backend}/contract/test/search/cancelled`)).json()) as { cancelled: number }).cancelled;
+const waiter = async () => (await (await fetch(`${backend}/contract/test/search/waiter`)).json()) as { held: number; cancelled: number };
+/** Waits until the host's provider holds one more query than `before`: an abort sent earlier may end the call on the way. */
+async function held(before: { held: number }) {
+  const end = Date.now() + 5_000;
+  while ((await waiter()).held === before.held && Date.now() < end) await sleep(20);
+  assert.equal((await waiter()).held, before.held + 1, 'the query reached the provider');
+}
+/** The cancellations counted until 3 seconds after `since`, so the provider's own 4 second timeout cannot be what fired its token. */
+async function cancellations(before: { cancelled: number }, since: number) {
+  let seen = before.cancelled;
+  while ((seen = (await waiter()).cancelled) === before.cancelled && Date.now() < since + 3_000) await sleep(50);
+  return seen - before.cancelled;
+}
 const quietDocument = { visibilityState: 'visible', addEventListener: () => undefined, removeEventListener: () => undefined };
 const quietWindow = { addEventListener: () => undefined, removeEventListener: () => undefined };
 
@@ -209,37 +221,32 @@ describe.runIf(serves)('search against a Tasselli 0.37 host', () => {
 
   test('a browser abort ends the BFF call at once and reaches the host\'s provider as a cancellation', async () => {
     const a = await signedIn(loginA);
-    const before = await hostCancellations();
+    const before = await waiter();
     const browserAbort = new AbortController();
-    const started = Date.now();
     const pending = a.search('wait for it', {}, browserAbort.signal);
-    setTimeout(() => browserAbort.abort(), 300);
+    await held(before);
+    const started = Date.now();
+    browserAbort.abort();
     const response = await pending;
     assert.equal(response.status, 503);
     assert.equal((await json(response)).code, 'Bff.BackendUnavailable');
     // The provider's own timeout is 4 seconds and the host's deadline 5: only the abort ends it this soon.
     assert.isBelow(Date.now() - started, 2_500);
-    // Counted within 3 seconds of the start, so the provider's own 4 second timeout cannot be what fired its token.
-    let seen = before;
-    while ((seen = await hostCancellations()) === before && Date.now() < started + 3_000) await sleep(50);
-    assert.equal(seen, before + 1, 'the provider saw its cancellation token fire');
+    assert.equal(await cancellations(before, started), 1, 'the provider saw its cancellation token fire');
   });
 
   test('the search client debounces, aborts the stale request and answers the checked results', async () => {
     const a = await signedIn(loginA);
     const client = createSearchClient(a.helperClient(), { debounceMs: 50 });
-    const before = await hostCancellations();
-    const started = Date.now();
+    const before = await waiter();
     const stale = client.search('wait for it');
-    await sleep(200);
+    await held(before);
+    const started = Date.now();
     const fresh = client.search('order 88');
     assert.equal(await stale, undefined, 'the older search is released without an answer');
     const answer = await fresh;
     assert.deepEqual(answer!.results.map((result) => result.id), ['8812', '8813']);
-    // Within 3 seconds of the start, before the provider's own 4 second timeout could fire its token.
-    let seen = before;
-    while ((seen = await hostCancellations()) === before && Date.now() < started + 3_000) await sleep(50);
-    assert.equal(seen, before + 1, 'the aborted request cancelled the waiting provider');
+    assert.equal(await cancellations(before, started), 1, 'the aborted request cancelled the waiting provider');
     assert.equal(await client.search('a'), undefined, 'below the minimum length nothing is sent');
     assert.deepEqual(a.calls.filter((call) => call === 'POST /search').length, 2);
   });

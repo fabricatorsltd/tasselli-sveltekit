@@ -1,8 +1,8 @@
 // Search and usage memory of the contract cases (Tasselli 0.37 and later): MapTasselliSearch and MapTasselliUsage behind
 // the BFF secret, as a product maps them, over the memory store. Every signed-in person shares one scope. Four providers
 // stand in for a product's modules: "orders" answers every query that names an order, "slow" outlasts its own timeout
-// (the answer says incomplete), "waiter" holds the query until Tasselli cancels it and counts the cancellation (a test
-// control reads the count, which is how the case sees the browser's abort reach the host), and "invoices" needs a
+// (the answer says incomplete), "waiter" holds the query until Tasselli cancels it and counts the queries it held and the
+// cancellations (a test control reads both, which is how the case sees the browser's abort reach the host), and "invoices" needs a
 // permission the authorizer refuses. The usage resolver allows every key but the ones that name "hidden-" (left out, kept) and
 // "gone-" (forgotten).
 using System.Collections.Immutable;
@@ -23,9 +23,14 @@ internal static class ContractSearch
     public const string Policy = "contract-search";
     public const string RateLimit = "contract-search-limit";
 
+    private static int held;
     private static int cancelled;
 
+    public static int Held => Volatile.Read(ref held);
+
     public static int Cancelled => Volatile.Read(ref cancelled);
+
+    public static void Holding() => Interlocked.Increment(ref held);
 
     public static void Counted() => Interlocked.Increment(ref cancelled);
 
@@ -79,8 +84,8 @@ internal static class ContractSearch
     {
         app.MapTasselliSearch("/search", Policy, RateLimit);
         app.MapTasselliUsage("/usage", Policy, RateLimit);
-        // Test control: how many providers saw their cancellation token fire.
-        app.MapGet("/contract/test/search/cancelled", () => Results.Json(new { cancelled = Cancelled }));
+        // Test control: how many queries the waiter held, and how many saw their cancellation token fire.
+        app.MapGet("/contract/test/search/waiter", () => Results.Json(new { held = Held, cancelled = Cancelled }));
     }
 }
 
@@ -142,6 +147,7 @@ internal sealed class WaiterProvider : ISearchProvider
     {
         if (query.Text.Contains("wait", StringComparison.OrdinalIgnoreCase))
         {
+            ContractSearch.Holding();
             try
             {
                 await Task.Delay(Timeout.Infinite, cancellationToken);
