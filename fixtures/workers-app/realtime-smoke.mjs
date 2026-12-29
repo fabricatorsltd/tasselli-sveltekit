@@ -2,9 +2,14 @@
 // wrangler.json: a sign-in through the BFF, then a WebSocket through the realtime handle and a service binding to a
 // stand-in hub Worker (hub-worker.mjs). Local only; nothing is deployed.
 import assert from 'node:assert/strict';
+import { subscribe } from 'node:diagnostics_channel';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
+
+// Miniflare's client leaves the connection of a refused upgrade open without an error listener, and on Windows the end of
+// workerd resets it. A request that fails still rejects.
+subscribe('net.client.socket', ({ socket }) => socket.on('error', () => undefined));
 
 const workerDirectory = join(import.meta.dirname, '.svelte-kit', 'cloudflare', 'worker');
 const wrangler = JSON.parse(await readFile(join(workerDirectory, 'wrangler.json'), 'utf8'));
