@@ -599,8 +599,8 @@ backend route, only the one that declares it answers with `userId`.
 <a id="validation-fields"></a>A form can mark the field a backend refused: on a route marked `errorFields: true` (a
 ceremony entry takes `errorFields: true` for its `write` or `read`), the fields of a validation error reach the browser.
 The BFF reads them from the envelope's `error`: `field` and `max` of the error itself, with its `code`, or those of each
-entry of `error.errors[]`. A backend names a field with Tasselli's `FieldValidationError`; an error that names none has
-no `fields`.
+entry of `error.errors[]`. A backend names a field with Tasselli's `FieldValidationError`, and from 0.40 a host names the
+fields of its validators with `NameFields` of `AddTasselliValidation`; an error that names none has no `fields`.
 
 ```ts
 { method: 'POST', path: /^\/customers$/, errorFields: true },

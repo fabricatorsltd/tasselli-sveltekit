@@ -3,7 +3,12 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
-## Unreleased
+## 0.10.0 (2026-12-29)
+
+The Kit side of Tasselli 0.40, and it still works with every release from 0.32.0: workflows that an administrator draws, the
+test of a sign-in provider before people use it, a return address of its own for each provider, and when a session ends. On its
+own, the Kit adds files in both directions, validation errors on their field, writes on a known version and a state key that
+can change. A feature that needs Tasselli 0.40 says so in its entry; with an older host nothing else changes.
 
 The QR approval with the device key of Tasselli 0.39 (RFC 0011): a person confirms a browser sign-in, a step-up, an account
 change or a product action in the app that holds their device key. Against a host that does not register it, the same
@@ -90,11 +95,12 @@ code.
   named by the same variable with the suffix `_FILE`, such as `APP_BFF_SECRET_FILE=/run/secrets/bff_secret`. A file is read once, at the
   start. Without the option a `_FILE` variable is not read. See
   [secrets from files](docs/content/configuration.md#secrets-from-files).
-- `fabricators.tasselli` adds `deviceKeyApproval`, `>=0.39.0 <0.40.0`. CI runs the contract test against 0.39.1 too, with the
+- Works with Tasselli 0.40: every range of `fabricators.tasselli` ends before 0.41.0. New are `deviceKeyApproval`,
+  `>=0.39.0 <0.41.0`, and `workflows`, `>=0.40.0 <0.41.0`. CI runs the contract test against 0.39.1 and 0.40.0 too, with the
   approval and the access policy on every request (`EvaluateEveryRequest`) each in a run of its own.
 - `currentAuth`, and `revokeSession` with it, throws the access policy's refusal as it is, 403 `Authentication.AccessDenied`
   or 503 `Authentication.AccessPolicyUnavailable` with `source: 'backend'`. It was 503 `Bff.BackendUnavailable`: a page that
-  matched that code for a refused place matches these too.
+  matched that code for a refused place has to match these too.
 - The notification and presence streams answer the same refusal with a `retry` of 30 to 60 seconds; a 403 was `denied`, which
   closed the stream. The realtime gate answers it with its code instead of `Bff.Forbidden` or
   `Bff.InvalidBackendResponse`. Every other refusal is answered as before, and no other backend code reaches the browser.

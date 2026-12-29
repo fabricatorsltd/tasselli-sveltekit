@@ -110,3 +110,7 @@ jobs:
         env:
           TASSELLI_VERSION: 0.34.0
           CONTRACT_ACCESS: off
+      - name: Contract test against Tasselli 0.40.0
+        run: npm run test:contract
+        env:
+          TASSELLI_VERSION: 0.40.0

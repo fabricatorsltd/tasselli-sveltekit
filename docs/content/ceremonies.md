@@ -4,7 +4,7 @@
 browser calls: password, second-factor, passkey, email-link and OIDC login, password reset and change, step-up,
 factor enrollment and removal, recovery codes and the session functions. Each operation admits the browser write,
 keeps a receipt of it, adds what only the BFF holds (backend request ids, the login continuation, challenge ids,
-step-up proofs) and answers `{ state, value }`. Written for Tasselli 0.32.0 to 0.39.x ([the ranges](runtimes.md)).
+step-up proofs) and answers `{ state, value }`. Written for Tasselli 0.32.0 to 0.40.x ([the ranges](runtimes.md)).
 Workers-safe, but it needs a context store, as [`/session`](session.md) does.
 
 ## Compose the BFF: `createBff`
@@ -878,8 +878,8 @@ export const POST = bff.oidcOwnCallback();
 ```
 
 - **Mount it before the host turns the option on.** Without the route the person comes back from the provider to a 404 of the
-  site, and nothing reaches the host. It needs a Tasselli release that has `UseOwnCallback`; with an older one nothing uses
-  the route.
+  site, and nothing reaches the host. It needs Tasselli 0.40, whose definitions have `UseOwnCallback`; with an older one
+  nothing uses the route.
 - **The table does not change.** The entries keep `callbackPath: '/auth/external/callback'`, whether the definition uses its
   own address or the shared one, so a definition can change without a new release of the site. An own address as
   `callbackPath` or `oidcCallbackPath` throws `TypeError` at construction, and so does `oidcOwnCallback()` for a table without

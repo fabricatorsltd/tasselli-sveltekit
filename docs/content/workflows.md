@@ -1,6 +1,6 @@
 # Let an administrator draw workflows
 
-With the workflows of Tasselli (RFC 0023, not released yet) an administrator draws the states an entity goes through and
+With the workflows of Tasselli (0.40, RFC 0023) an administrator draws the states an entity goes through and
 the transitions between them, and the host follows the published drawing at run time. The host maps the routes that manage
 them (`MapTasselliWorkflows`); the browser reaches them only through the BFF:
 
