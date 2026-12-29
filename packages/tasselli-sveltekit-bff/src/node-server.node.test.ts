@@ -111,6 +111,12 @@ beforeAll(async () => {
 });
 afterAll(() => upstream.close());
 
+// On Windows child.kill('SIGTERM') ends the child without running any handler: there the signal goes through IPC, and
+// this preload runs the listeners of the child, as a delivered signal does. It does not keep the child running.
+const windows = process.platform === 'win32';
+const signals = `data:text/javascript,${encodeURIComponent("process.on('message', (signal) => process.emit(signal)); process.channel.unref();")}`;
+const terminate = (child: ChildProcess) => void (windows ? child.send('SIGTERM') : child.kill('SIGTERM'));
+
 interface Running {
   child: ChildProcess;
   port: number;
@@ -121,7 +127,7 @@ interface Running {
 function start(env: Record<string, string> = {}): Promise<Running> {
   const [major, minor] = process.versions.node.split('.').map(Number) as [number, number];
   const strip = major === 22 && minor < 18 ? ['--experimental-strip-types'] : [];
-  const child = spawn(process.execPath, [...strip, script], { env: { ...process.env, FAKE_UPSTREAM: upstreamOrigin, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [...strip, ...(windows ? ['--import', signals] : []), script], { env: { ...process.env, FAKE_UPSTREAM: upstreamOrigin, ...env }, stdio: ['ignore', 'pipe', 'pipe', ...(windows ? ['ipc' as const] : [])] });
   let output = '';
   child.stdout!.on('data', (chunk) => (output += chunk));
   child.stderr!.on('data', (chunk) => (output += chunk));
@@ -251,7 +257,7 @@ test('SIGTERM ends the open relays spread over the shutdown window and refuses n
   try {
     const browsers = [raw(server.port, '/realtime/notices'), raw(server.port, '/realtime/notices'), raw(server.port, '/realtime/notices')];
     for (const browser of browsers) assert.isTrue(await until(() => browser.received().includes('HELLO')));
-    server.child.kill('SIGTERM');
+    terminate(server.child);
     await Promise.all(browsers.map((browser) => browser.closed));
     await until(() => (server.output().match(/ENDED shutdown/g) ?? []).length === 3);
     const times = [...server.output().matchAll(/ENDED shutdown \S+ (\d+)/g)].map((match) => Number(match[1]));

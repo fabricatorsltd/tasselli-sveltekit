@@ -53,6 +53,9 @@ function deferred<T = void>(): Deferred<T> {
   return { promise: new Promise<T>((done) => (resolve = done)), resolve };
 }
 const turn = () => new Promise<void>((resolve) => void real.set.call(globalThis, resolve, 0));
+// A turn without a timer, where the runtime has one: a timer of 0 ms takes about 15 ms on Windows.
+const immediate = (globalThis as { setImmediate?: (run: () => void) => unknown }).setImmediate;
+const quickTurn = immediate ? () => new Promise<void>((resolve) => void immediate(resolve)) : turn;
 async function until(check: () => unknown) {
   for (let turns = 0; turns < 2_000 && !check(); turns++) await turn();
   assert.isOk(check(), check.toString());
@@ -74,7 +77,7 @@ function fakeClock() {
   }) as never;
   globalThis.clearTimeout = ((id: number) => void timers.delete(id)) as never;
   return {
-    async advance(ms: number) {
+    async advance(ms: number, pause = turn) {
       const end = now + ms;
       for (;;) {
         const due = [...timers].filter(([, timer]) => timer.at <= end).sort(([, a], [, b]) => a.at - b.at)[0];
@@ -82,7 +85,7 @@ function fakeClock() {
         timers.delete(due[0]);
         now = Math.max(now, due[1].at);
         due[1].run();
-        for (let turns = 0; turns < 5; turns++) await turn();
+        for (let turns = 0; turns < 5; turns++) await pause();
       }
       now = end;
     },
@@ -328,13 +331,15 @@ test('a file that falls far behind the speed the 5 minutes need ends early, and 
     const chunk = new Uint8Array(size);
     let sent = 0;
     let seconds = 0;
-    for (; answer === undefined; seconds++) {
+    // The clock stands still while the session opens and once the whole file is there.
+    await until(() => body.stream.locked);
+    for (; answer === undefined && sent < size; seconds++) {
       const next = Math.min(size, sent + rate(seconds));
       if (next > sent) body.send(chunk.slice(sent, next));
-      if (next === size && sent < size) body.close();
+      if (next === size) body.close();
       sent = next;
-      await turn();
-      if (answer === undefined) await clock.advance(1_000);
+      await quickTurn();
+      if (answer === undefined && sent < size) await clock.advance(1_000, quickTurn);
     }
     await upload;
     return [answer, seconds];

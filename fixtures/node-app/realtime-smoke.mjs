@@ -47,6 +47,12 @@ const valid = {
   FIXTURE_SHUTDOWN_SPREAD_MS: '200',
 };
 
+// On Windows child.kill('SIGTERM') ends the child without running any handler: there the signal goes through IPC, and
+// this preload runs the listeners of the child, as a delivered signal does. It does not keep the child running.
+const windows = process.platform === 'win32';
+const signals = `data:text/javascript,${encodeURIComponent("process.on('message', (signal) => process.emit(signal)); process.channel.unref();")}`;
+const terminate = (child) => void (windows ? child.send('SIGTERM') : child.kill('SIGTERM'));
+
 // Each server gets its own context directory: the file store of a killed one leaves its lock behind.
 // `inherited` is a listening socket the server takes over as fd 3 (socket activation), once its stdin ends.
 let servers = 0;
@@ -55,7 +61,7 @@ function start(entry, env, inherited) {
   const merged = Object.fromEntries(Object.entries({ ...process.env, HOST: '127.0.0.1', PORT: '0', ORIGIN: 'https://app.example', ...env, FIXTURE_STATE_DIRECTORY: join(directory, `contexts-${++servers}`) }).filter(([, value]) => value !== undefined));
   const child =
     inherited === undefined
-      ? spawn(process.execPath, [entry], { env: merged, stdio: ['ignore', 'pipe', 'pipe'] })
+      ? spawn(process.execPath, [...(windows ? ['--import', signals] : []), entry], { env: merged, stdio: ['ignore', 'pipe', 'pipe', ...(windows ? ['ipc'] : [])] })
       : spawn('sh', ['-c', 'read go; LISTEN_PID=$$ LISTEN_FDS=1 exec "$0" "$1"', process.execPath, entry], { env: merged, stdio: ['pipe', 'pipe', 'pipe', inherited] });
   let output = '';
   child.stdout.on('data', (chunk) => (output += chunk));
@@ -197,7 +203,7 @@ try {
     const second = await signIn(base);
     const open = upgrade(base, '/realtime/notices', { Cookie: second.cookie });
     assert.ok(await until(() => open.received().includes('HELLO')));
-    served.child.kill('SIGTERM');
+    terminate(served.child);
     await open.closed;
     assert.equal(await Promise.race([served.exit, sleep(10_000).then(() => 'still running')]), 0, served.output());
     assert.match(served.output(), /Realtime closed hub=notices cause=shutdown/);
@@ -288,7 +294,7 @@ try {
     const silent = connect(Number(new URL(directBase).port), '127.0.0.1');
     silent.on('error', () => undefined);
     await once(silent, 'connect');
-    direct.child.kill('SIGTERM');
+    terminate(direct.child);
     await relayed.closed;
     assert.equal(await Promise.race([direct.exit, sleep(20_000).then(() => 'still running')]), 0, direct.output());
     assert.match(direct.output(), /Realtime closed hub=notices cause=shutdown/);
@@ -303,7 +309,7 @@ try {
     const { cookie } = await signIn(cutBase);
     const relays = [1, 2].map(() => upgrade(cutBase, '/realtime/notices', { Cookie: cookie }));
     for (const relay of relays) assert.ok(await until(() => relay.received().includes('HELLO')), relay.received() + cut.output());
-    cut.child.kill('SIGTERM');
+    terminate(cut.child);
     assert.equal(await Promise.race([cut.exit, sleep(10_000).then(() => 'still running')]), 0, cut.output());
     assert.deepEqual(cut.output().match(/cause=\w+/g), ['cause=shutdown', 'cause=shutdown'], cut.output());
   } finally {
@@ -311,28 +317,32 @@ try {
   }
 
   // A plain GET that waits on an inherited socket before the build listens gets no answer, and HTTPS is served on it.
-  const listener = createNetServer().listen(0, '127.0.0.1');
-  await once(listener, 'listening');
-  const { port } = listener.address();
-  const activated = start('server.js', { ...valid, FIXTURE_HTTPS_CERT: certFile, FIXTURE_HTTPS_KEY: keyFile }, listener._handle.fd);
-  // Only the child holds the socket now, and it accepts nothing yet.
-  listener.close();
-  try {
-    let received = '';
-    const waiting = connect(port, '127.0.0.1', () => waiting.write('GET /api/state HTTP/1.1\r\nHost: app.example\r\nConnection: close\r\n\r\n', () => activated.child.stdin.end()));
-    waiting.on('data', (chunk) => (received += chunk.toString('latin1')));
-    waiting.on('error', () => undefined);
-    const closed = new Promise((resolve) => waiting.once('close', resolve));
-    await activated.ready;
-    await closed;
-    assert.doesNotMatch(received, /HTTP\/1\.1/, activated.output());
-    assert.equal((await http(`https://127.0.0.1:${port}`, '/api/state')).status, 200, activated.output());
-  } finally {
-    activated.child.kill('SIGKILL');
+  // Socket activation is a systemd feature: Windows has no inherited sockets.
+  if (!windows) {
+    const listener = createNetServer().listen(0, '127.0.0.1');
+    await once(listener, 'listening');
+    const { port } = listener.address();
+    const activated = start('server.js', { ...valid, FIXTURE_HTTPS_CERT: certFile, FIXTURE_HTTPS_KEY: keyFile }, listener._handle.fd);
+    // Only the child holds the socket now, and it accepts nothing yet.
+    listener.close();
+    try {
+      let received = '';
+      const waiting = connect(port, '127.0.0.1', () => waiting.write('GET /api/state HTTP/1.1\r\nHost: app.example\r\nConnection: close\r\n\r\n', () => activated.child.stdin.end()));
+      waiting.on('data', (chunk) => (received += chunk.toString('latin1')));
+      waiting.on('error', () => undefined);
+      const closed = new Promise((resolve) => waiting.once('close', resolve));
+      await activated.ready;
+      await closed;
+      assert.doesNotMatch(received, /HTTP\/1\.1/, activated.output());
+      assert.equal((await http(`https://127.0.0.1:${port}`, '/api/state')).status, 200, activated.output());
+    } finally {
+      activated.child.kill('SIGKILL');
+    }
   }
   console.log('realtime smoke: passed');
 } finally {
   agent.destroy();
   hub.close();
-  rmSync(directory, { recursive: true, force: true });
+  // Windows refuses to remove the files of a server that is still ending.
+  rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
