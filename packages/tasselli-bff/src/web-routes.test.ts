@@ -79,16 +79,18 @@ test('bffRoutes lists every operation of the table with its methods, the state, 
   assert.notInclude(paths(bffRoutes(plain)), 'GET /api/oidc/navigate');
 });
 
+const everyList = (bff: ReturnType<typeof setup>['bff']) => [
+  ...bffRoutes(bff, callbacks),
+  ...notificationWebRoutes(createNotifications(bff, { scope: () => 'user:1' })),
+  ...presenceWebRoutes(createPresence(bff)),
+  ...searchWebRoutes(createSearch(bff)),
+  ...webhookWebRoutes(createWebhooks(bff, { scope: () => 'user:1' })),
+  ...workflowWebRoutes(createWorkflows(bff, { scope: () => 'user:1' })),
+];
+
 test('the other lists name the paths the clients call', async () => {
   const { bff } = setup();
-  const routes = [
-    ...bffRoutes(bff, callbacks),
-    ...notificationWebRoutes(createNotifications(bff, { scope: () => 'user:1' })),
-    ...presenceWebRoutes(createPresence(bff)),
-    ...searchWebRoutes(createSearch(bff)),
-    ...webhookWebRoutes(createWebhooks(bff, { scope: () => 'user:1' })),
-    ...workflowWebRoutes(createWorkflows(bff, { scope: () => 'user:1' })),
-  ];
+  const routes = everyList(bff);
   const listed = paths(routes);
   assert.includeMembers(listed, [
     'GET /api/notifications', 'POST /api/notifications/{id}/read', 'PUT /api/notifications/preferences/digest', 'PUT /api/notifications/preferences/{type}', 'GET /api/notifications/stream',
@@ -145,4 +147,23 @@ test('a browser signs in through the handler, and a provider posts its form back
   assert.equal(login.status, 200, await login.clone().text());
   assert.notEqual(jar.get('__Host-app-context'), before, 'the sign-in moved the browser to another context');
   assert.equal((await state()).status, 'authenticated');
+});
+
+test('each path reaches its own route, in whatever order the lists are given', async () => {
+  const own = ['/', '/about', '/{x}', '/api/orders', '/api/orders/{id}', '/api/orders/export', '/api/orders/{id}/lines', '/api/orders/export/{format}', '/api/{kind}/{id}/{part}/{number}'].map((path) => ({ method: 'GET' as const, path }));
+  const routes = [...everyList(setup().bff), ...own].map(({ method, path }) => ({ method, path, handler: () => new Response(`${method} ${path}`) }));
+  // The same shuffles at every run.
+  let seed = 1;
+  const random = (below: number) => (seed = (seed * 48_271) % 2_147_483_647) % below;
+  for (let round = 0; round < 60; round++) {
+    for (let index = routes.length - 1; index > 0; index--) {
+      const other = random(index + 1);
+      [routes[index], routes[other]] = [routes[other]!, routes[index]!];
+    }
+    const handle = createWebHandler({ config, routes, clientAddress: () => undefined });
+    for (const { method, path } of routes) {
+      const response = await handle(new Request(origin + path.replace(/\{\w+\}/g, 'x'), { method, headers: { host: 'app.example', origin } }));
+      assert.equal(await response!.text(), `${method} ${path}`, `round ${round}`);
+    }
+  }
 });

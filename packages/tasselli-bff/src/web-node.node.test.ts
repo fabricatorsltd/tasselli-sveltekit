@@ -137,6 +137,17 @@ test('HEAD sends no body, and an answer Node cannot write is an empty 500', asyn
   const answer = await send(broken, '/');
   assert.deepEqual([answer.status, answer.text, answer.headers['cache-control']], [500, '', 'private, no-store']);
   assert.notInclude(JSON.stringify(error.mock.calls), 'secret');
+  // A log that throws: the answer goes out, and nothing is left to end the process.
+  error.mockImplementation(() => {
+    throw new Error('no log');
+  });
+  const unhandled: unknown[] = [];
+  const caught = (reason: unknown) => void unhandled.push(reason);
+  process.on('unhandledRejection', caught);
+  assert.equal((await send(broken, '/')).status, 500);
+  await new Promise((resolve) => setImmediate(resolve));
+  process.off('unhandledRejection', caught);
+  assert.deepEqual(unhandled, []);
 });
 
 test('a wrong option of the listener throws', () => {
@@ -164,7 +175,8 @@ test('the unsubscribe route takes a form without an origin, reads no cookie, ans
   const body = 'List-Unsubscribe=One-Click';
   for (const from of [{} as Record<string, string>, { origin: 'https://mail.example' }, { origin: 'null' }]) {
     const answer = await send(port, path, { method: 'POST', headers: { ...form, ...from }, body });
-    assert.deepEqual([answer.status, answer.text, answer.headers['set-cookie'], answer.headers['referrer-policy'], answer.headers['cache-control']], [200, '', undefined, 'no-referrer', 'no-store']);
+    assert.deepEqual([answer.status, answer.text, answer.headers['set-cookie'], answer.headers['referrer-policy'], answer.headers['cache-control'], answer.headers['x-frame-options']], [200, '', undefined, 'no-referrer', 'private, no-store', 'DENY']);
+    assert.match(String(answer.headers['x-trace-id']), /^[0-9a-f]{32}$/);
   }
   assert.lengthOf(seen, 3);
   assert.deepEqual([seen[0]!.method, seen[0]!.url, seen[0]!.body, seen[0]!.headers.cookie, seen[0]!.headers['x-bff-secret'], seen[0]!.headers['x-bff-client-ip']], ['POST', path, body, undefined, secret, '127.0.0.1']);

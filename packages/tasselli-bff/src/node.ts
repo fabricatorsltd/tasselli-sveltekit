@@ -540,7 +540,8 @@ function nodeBody(req: IncomingMessage): { stream: ReadableStream<Uint8Array> | 
 
 /**
  * The listener of a `node:http` server for the handler of `/web`: `createServer(createNodeListener(handle, { origin }))`.
- * What the handler leaves goes to `next`, as in Express, or answers an empty 404. The signal of the request aborts when
+ * What the handler leaves goes to `next`, as in Express, or answers an empty 404. That one, the 400 of a request that is
+ * none for this server and the 500 of a failed one have no header of the handler: only `no-store`, and no body. The signal of the request aborts when
  * the client leaves before its answer is complete. The time limits are those of the server (`requestTimeout`).
  */
 export function createNodeListener(
@@ -592,8 +593,12 @@ export function createNodeListener(
 
   return (req, res, next) => {
     serve(req, res, next).catch((error: unknown) => {
-      console.error(`[web] a request failed: ${error instanceof Error ? error.name : 'unknown'}`);
       empty(res, 500);
+      try {
+        console.error(`[web] a request failed: ${error instanceof Error ? error.name : 'unknown'}`);
+      } catch {
+        // A log that throws here would end the process.
+      }
     });
   };
 }

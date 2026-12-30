@@ -74,7 +74,7 @@ A route reads at most 512 KiB of a body. Set `bodyLimit`, in bytes, on one that 
 A `POST`, `PUT`, `PATCH` or `DELETE` with a form content type, or with none, must come from the public origin. A missing
 `Origin` and `null` are refused. The callbacks of `bffRoutes` also take the origins of their own providers, no other
 provider's. `formOrigins` on a route does the same for a form that another site posts by design; it needs a path without
-parameters.
+parameters. On these paths every write is held to those origins, whatever its content type.
 
 A JSON write is held by the CSRF token of the BFF on every operation. A route of the product that changes something calls
 `bff.session.admitWrite` too, or the handler gets `crossOriginWrites: []`, which refuses every write from another
@@ -104,6 +104,8 @@ createServer((req, res) => listener(req, res, () => serveFile(req, res))).listen
 
 `origin` is the public origin; the listener builds the address of the request from it and leaves the `Host` header to the
 host check. What the handler leaves goes to the third argument, as in Express; without one the answer is an empty 404.
+That 404, the 400 of a target that is not a path and the 500 of a listener that failed are empty and `no-store`, without the
+other headers of the handler.
 The handler sets no time limit for a slow client: `requestTimeout` and `headersTimeout` of the server and the limits of the
 proxy do.
 

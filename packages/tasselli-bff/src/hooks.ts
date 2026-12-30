@@ -125,7 +125,7 @@ export interface ServerChecks<E extends BffEvent = BffEvent> {
   /**
    * The origins, besides the public one, that may post a form to the route of this event. With it, a POST, PUT, PATCH or
    * DELETE with the content type of a form, or with none, answers 403 `Bff.CsrfRejected` for any other `Origin`, `null` and
-   * a missing one included.
+   * a missing one included. On a route with such origins so does one of any other type.
    */
   formOrigins(event: E): readonly string[];
 }
@@ -343,9 +343,10 @@ export function createRequestSteps<E extends BffEvent = BffEvent>(options: Reque
       return finish(event, refusalPolicy, new Response(null, { status: 421 }));
     }
 
-    if (server && !event.isSubRequest && isForm(event.request)) {
+    if (server && !event.isSubRequest && formMethods.has(event.request.method)) {
       const origin = event.request.headers.get('origin');
-      if (origin === null || (origin !== settings.publicOrigin && !server.formOrigins(event).includes(origin))) {
+      const others = server.formOrigins(event);
+      if ((others.length || isForm(event.request)) && (origin === null || (origin !== settings.publicOrigin && !others.includes(origin)))) {
         return finish(event, refusalPolicy, answerError(new AppError('Bff.CsrfRejected', 403), event));
       }
     }

@@ -45,10 +45,10 @@ async function start(directory) {
   };
   // A body that declares `length` and of which only a little is sent: the answer comes before the rest, and a client that
   // goes on writing would sometimes lose it.
-  send.early = async (path, length, headers) => {
-    const sent = httpRequest(new URL(path, await miniflare.ready), { method: 'POST', agent: false, headers: { ...headers, 'content-length': length, 'mf-original-url': `${origin}${path}` } });
+  send.early = async (path, length, headers, method = 'POST') => {
+    const sent = httpRequest(new URL(path, await miniflare.ready), { method, agent: false, headers: { ...headers, 'content-length': length, 'mf-original-url': `${origin}${path}` } });
     const answered = once(sent, 'response');
-    sent.write(new Uint8Array(1000));
+    sent.write(new Uint8Array(Math.min(length, 1000)));
     const [response] = await answered;
     sent.on('error', () => undefined);
     let body = '';
@@ -86,6 +86,9 @@ const form = 'application/x-www-form-urlencoded';
 const requests = [
   ['a call to the backend', get('/api/orders/7', { cookie: 'tz=Europe/Berlin; PARAGLIDE_LOCALE=de', 'x-forwarded-for': '198.51.100.1' })],
   ['the same for HEAD', (send) => send('/api/orders/7', { method: 'HEAD' })],
+  // Sent whole: fetch makes no such request.
+  ['a GET with a body', (send) => send.early('/api/orders/7', 5, {}, 'GET'), 200],
+  ['a HEAD with a body', (send) => send.early('/api/orders/7', 5, {}, 'HEAD'), 200],
   ['an error of the backend', get('/api/orders/404')],
   ['the state of a BFF without a store', get('/api/state')],
   ['a path outside the API', get('/health', { 'cf-ray': '0123456789abcdef-MXP' })],

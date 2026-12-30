@@ -128,14 +128,18 @@ function routeTable<E extends BffEvent>(routes: readonly WebRoute<E>[]): PathRou
     paths.set(shape, known);
   }
   // At the first segment where two paths differ in kind, the literal one goes first: it is what SvelteKit does.
+  // A path that begins as a longer one goes before it, so this is the order of a dictionary, whatever the list.
   return [...paths.values()].sort((a, b) => {
     for (let index = 0; index < Math.min(a.segments.length, b.segments.length); index++) {
       const order = Number(a.segments[index]!.literal === undefined) - Number(b.segments[index]!.literal === undefined);
       if (order) return order;
     }
-    return 0;
+    return a.segments.length - b.segments.length;
   });
 }
+
+/** The headers a route sets for the body it meant to answer, which an error answers in its place. */
+const bodyHeaders = ['content-disposition', 'content-encoding', 'content-length', 'content-type', 'etag'];
 
 /** For HEAD the answer without its body, which is given up: a stream would go on for nobody. */
 function forMethod(request: Request, response: Response): Response {
@@ -147,7 +151,7 @@ function forMethod(request: Request, response: Response): Response {
 /**
  * Serves the BFF without a framework: `handle(request, platform)` answers a `Response`, or undefined for a path that is
  * the host's. In order: trace, configuration (503), host (421), the origin of a form and of a write (403), locale redirect,
- * honeypot, presentation, route (404, 405), then the security, cache and language headers and the trace id on every answer.
+ * honeypot, presentation, route (404, 405), then the security, cache and language headers and the trace id on every answer it gives.
  * An invalid option throws here.
  */
 export function createWebHandler<Platform = unknown>(options: WebHandlerOptions<Platform>): WebHandler<Platform> {
@@ -182,27 +186,29 @@ export function createWebHandler<Platform = unknown>(options: WebHandlerOptions<
     return paths && { paths, params: Object.fromEntries(paths.segments.flatMap(({ name }, index) => (name === undefined ? [] : [[name, segments[index]!]]))) };
   }
 
-  /** Runs a route on the body it may read. What it throws becomes its answer. */
-  async function run(event: E, limit: number, action: BffHandler<E>): Promise<Response> {
-    const body = limitBody(event.request, limit);
+  /** Runs a route on the body it may read. What it throws becomes its answer, without the `set` headers of a body. */
+  async function run(event: E, set: Headers, limit: number, action: BffHandler<E>): Promise<Response> {
+    let body: ReturnType<typeof limitBody> | undefined;
     try {
+      body = limitBody(event.request, limit);
       const response: unknown = await action(body.request === event.request ? event : routeEvent({ event }, body.request));
       if (!(response instanceof Response)) throw new TypeError('The route answered no Response.');
       return response;
     } catch (error) {
       let failure = bodyError(error);
       if (failure instanceof PageNotFoundError) failure = new AppError('Bff.RouteRejected', 404);
-      else if (!isAppError(failure) && body.exceeded()) failure = new AppError('Bff.InputTooLarge', 413);
+      else if (!isAppError(failure) && body?.exceeded()) failure = new AppError('Bff.InputTooLarge', 413);
       if (!isAppError(failure)) console.error(`[trace ${visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown'}] ${event.request.method} ${event.url.pathname}`, failure);
+      for (const name of bodyHeaders) set.delete(name);
       return answerError(failure, event);
     }
   }
 
-  function answerRoute(event: E, paths: PathRoutes<E> | undefined): Promise<Response> | Response {
+  function answerRoute(event: E, set: Headers, paths: PathRoutes<E> | undefined): Promise<Response> | Response {
     if (!paths) return answerError(new AppError('Bff.RouteRejected', 404), event);
     const { method } = event.request;
     const route = paths.methods.get(method === 'HEAD' ? 'GET' : method);
-    if (route) return run(event, route.bodyLimit ?? defaultBodyLimit, route.handler);
+    if (route) return run(event, set, route.bodyLimit ?? defaultBodyLimit, route.handler);
     const refused = answerError(new AppError('Bff.MethodNotAllowed', 405), event);
     refused.headers.set('Allow', [...paths.methods.keys(), ...(paths.methods.has('GET') ? ['HEAD'] : [])].join(', '));
     return refused;
@@ -244,8 +250,9 @@ export function createWebHandler<Platform = unknown>(options: WebHandlerOptions<
     try {
       const forwarder = forwarders.find(({ prefix }) => url.pathname.startsWith(prefix));
       if (forwarder) {
-        const refused = await forwardedSteps.openRequest(event);
-        return refused instanceof Response ? forMethod(request, refused) : await forwarder.answer(request, url, platform, () => clientAddress(request, platform));
+        const opened = await forwardedSteps.openRequest(event);
+        if (opened instanceof Response) return forMethod(request, opened);
+        return forMethod(request, await forwardedSteps.finishResponse(opened, await forwarder.answer(request, url, platform, () => clientAddress(request, platform))));
       }
       const state = await steps.openRequest(event);
       if (state instanceof Response) return forMethod(request, state);
@@ -253,20 +260,21 @@ export function createWebHandler<Platform = unknown>(options: WebHandlerOptions<
       if (entry !== undefined && honeypot?.answer) {
         // Before the presentation: finished without it, the answer is never stored and varies on what would choose it.
         const answer = honeypot.answer;
-        return forMethod(request, await steps.finishResponse(state, written(await run(event, defaultBodyLimit, (decoy) => answer(decoy, entry)))));
+        return forMethod(request, await steps.finishResponse(state, written(await run(event, set, defaultBodyLimit, (decoy) => answer(decoy, entry)))));
       }
-      if (!found && !(segments && apiSegments.every((segment, index) => segments[index] === segment)) && !underApi(url.pathname)) return undefined;
+      if (!found && !underApi(url.pathname)) return undefined;
       const failed = await steps.resolvePresentation(state, steps.storedLocale(state));
       if (failed) return forMethod(request, failed);
-      return forMethod(request, await steps.finishResponse(state, written(await answerRoute(event, found?.paths))));
+      return forMethod(request, await steps.finishResponse(state, written(await answerRoute(event, set, found?.paths))));
     } catch (failure) {
       return forMethod(request, await steps.requestFailed(event, failure));
     }
   };
 
-  // The path as it was sent: one that no route may match, such as /api/a%2Fb, is still under the API.
+  // Segment by segment: a path that no route may match, such as /%61pi/a%2Fb, is still under the API.
   function underApi(pathname: string): boolean {
-    return pathname === policy.apiBase || pathname.startsWith(`${policy.apiBase}/`);
+    const sent = pathname.split('/').slice(1);
+    return apiSegments.every((segment, index) => pathSegments(`/${sent[index] ?? ''}`)?.[0] === segment);
   }
 }
 

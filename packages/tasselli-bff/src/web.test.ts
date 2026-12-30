@@ -133,6 +133,7 @@ test('a route takes a form of its own origins only, and crossOriginWrites leaves
     assert.equal(await send('/auth/callback', provider), 200);
     assert.equal(await send('/auth/callback', 'https://accounts.google.com'), 403);
     assert.equal(await send('/auth/other', provider), 403);
+    assert.deepEqual([await send('/auth/callback', provider, 'application/json'), await send('/auth/callback', 'https://evil.example', 'application/json'), await send('/auth/callback', 'null', 'application/json')], [200, 403, 403], 'its other writes too');
     assert.equal(await send('/api/x', provider), 403);
     assert.equal(await send('/api/x', provider, 'application/json'), crossOriginWrites ? 403 : 200);
   }
@@ -140,10 +141,10 @@ test('a route takes a form of its own origins only, and crossOriginWrites leaves
 
 test('a path that is not plain matches nothing, and an unknown one is a JSON 404 under the API only', async () => {
   const handle = handlerOf([route('/api/files/{name}'), route('/api/files/{name}/content'), route('/')]);
-  for (const path of ['/api/files/a%2Fcontent', '/api/files/a%5Cb', '/api/files/%zz', '/api/files/%ff', '/api//files/a', '/api/files/a/', '/api/files/', '/api', '/api/', '/api/none', '/%61pi/none']) {
+  for (const path of ['/api/files/a%2Fcontent', '/api/files/a%5Cb', '/api/files/%zz', '/api/files/%ff', '/api//files/a', '/api/files/a/', '/api/files/', '/api', '/api/', '/api/none', '/%61pi/none', '/%61pi/a%2Fb', '/%61pi/%zz', '/%61pi//x']) {
     assert.deepEqual(await codeOf(await ask(handle, path)), [404, 'Bff.RouteRejected'], path);
   }
-  for (const path of ['/apis', '/index.html', '//api/files/a', '/a%2Fb', '/x/']) assert.isUndefined(await handle(request(path), {}), path);
+  for (const path of ['/apis', '/index.html', '//api/files/a', '/a%2Fb', '/api%2Fx', '/%zz/x', '/x/']) assert.isUndefined(await handle(request(path), {}), path);
   assert.equal((await ask(handle, '/')).status, 200);
   assert.equal((await ask(handle, '/x/../api/./files/a')).status, 200, 'the URL parser resolves these');
   assert.equal((await ask(handle, '/api/files\\a')).status, 200);
@@ -220,6 +221,37 @@ test('HEAD runs the GET, which sees it, and drops the body', async () => {
   assert.deepEqual([response.status, response.body, response.headers.get('content-type'), response.headers.get('content-length')], [200, null, 'text/event-stream', '7']);
   assert.deepEqual([seen, taken.cancelled], [['HEAD'], true]);
   for (const [path, headers] of [['/api/none', {}], ['/api/x', { host: 'evil.example' }]] as const) assert.isNull((await ask(handle, path, { method: 'HEAD', headers })).body);
+});
+
+test('a GET or HEAD with a body, which Workers let through, reaches the route without it', async () => {
+  let seen: Request | undefined;
+  const handle = handlerOf([route('/api/x', (event) => ((seen = event.request), ok()))]);
+  for (const method of ['GET', 'HEAD']) {
+    const client = new AbortController();
+    const sent = request('/api/x', { method, headers: { 'x-own': 'yes' }, signal: client.signal });
+    // No Request can be made this way, only received.
+    Object.defineProperty(sent, 'body', { value: chunked(1).body });
+    assert.equal((await handle(sent, {}))!.status, 200, method);
+    assert.deepEqual([seen!.method, seen!.body, seen!.headers.get('x-own'), seen!.url], [method, null, 'yes', sent.url]);
+    assert.strictEqual(seen!.signal, sent.signal);
+  }
+});
+
+test('an error answer has none of the headers the route set for its body, and keeps the cookies', async () => {
+  const own = { 'Content-Type': 'application/pdf', 'content-length': '4000', 'content-encoding': 'gzip', 'content-disposition': 'attachment', etag: '"1"' };
+  const handle = handlerOf([
+    route('/api/x', (event) => {
+      event.setHeaders({ ...own, 'x-own': 'yes' });
+      event.cookies.set('a', '1', { path: '/' });
+      if (event.url.search) throw new AppError('App.No', 409);
+      return ok();
+    }),
+  ]);
+  const refused = await ask(handle, '/api/x?no');
+  assert.deepEqual([refused.headers.get('content-type'), refused.headers.get('content-length'), refused.headers.get('content-encoding'), refused.headers.get('content-disposition'), refused.headers.get('etag')], ['application/json', null, null, null, null]);
+  assert.deepEqual([refused.headers.get('x-own'), refused.headers.getSetCookie().length], ['yes', 1]);
+  assert.deepEqual(await codeOf(refused), [409, 'App.No']);
+  assert.equal((await ask(handle, '/api/x')).headers.get('etag'), '"1"');
 });
 
 test('an AppError keeps its answer, a missing page is a 404, and anything else a 500 that says nothing', async () => {
