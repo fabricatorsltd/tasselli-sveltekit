@@ -1,8 +1,8 @@
 import type { RequestEvent } from '@sveltejs/kit';
-import * as core from './core/session.ts';
+import * as core from '@tasselli/bff/session';
 
 // The SvelteKit entry: the names of the core, those that carry the event bound to RequestEvent.
-export * from './core/session.ts';
+export * from '@tasselli/bff/session';
 
 export interface SessionStrategy extends core.SessionStrategy<RequestEvent> {}
 

@@ -1,8 +1,8 @@
-import type { BffEvent } from '../core/event.ts';
+import type { BffEvent } from '../event.ts';
 import { AppError } from './app-error.ts';
 import type { Send } from './send.ts';
 import type { BffConfig, BffSettings } from './settings.ts';
-import { visibleTraceId, type TraceLocals } from '../core/trace.ts';
+import { visibleTraceId, type TraceLocals } from '../trace.ts';
 
 // Where a backend request goes, shared by the transport and the realtime gate: the path check and the default send
 // port. Kept off the public subpaths.

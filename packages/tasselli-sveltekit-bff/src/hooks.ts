@@ -2,12 +2,12 @@ import type { RequestEvent } from '@sveltejs/kit';
 import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
 import type { ResolvedPresentation } from '@tasselli/sveltekit-presentation/presentation';
 import { robotsMeta, type Visibility } from '@tasselli/sveltekit-seo/policy';
-import * as core from './core/hooks.ts';
+import * as core from '@tasselli/bff/hooks';
 import { pageFiller, placeholderNames } from './internal/page-placeholders.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 
 // The SvelteKit handle: it runs the steps of the core around `resolve` and fills the page. The steps are not public.
-export { securityHeaders, type HandleLocals } from './core/hooks.ts';
+export { securityHeaders, type HandleLocals } from '@tasselli/bff/hooks';
 
 /**
  * Adopts the signed-in person's saved locale (and zone) for the response being rendered, from a load or the session's

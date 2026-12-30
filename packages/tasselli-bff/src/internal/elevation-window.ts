@@ -1,5 +1,5 @@
-import type { BffEvent } from '../core/event.ts';
-import type { KitContext } from '../core/context.ts';
+import type { BffEvent } from '../event.ts';
+import type { KitContext } from '../context.ts';
 
 /** Spends a held proof on the window a file needs; throws when none is open after it. */
 export type OpenWindow<E extends BffEvent = BffEvent> = (event: E, context: KitContext<any>) => Promise<void>;

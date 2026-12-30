@@ -1,9 +1,9 @@
 import type { RequestEvent } from '@sveltejs/kit';
-import * as core from './core/webhooks.ts';
+import * as core from '@tasselli/bff/webhooks';
 import type { Bff } from './index.ts';
 
 // The SvelteKit entry: the names of the core, those that carry the event bound to RequestEvent.
-export * from './core/webhooks.ts';
+export * from '@tasselli/bff/webhooks';
 
 export interface WebhooksOptions<Product> extends core.WebhooksOptions<Product, RequestEvent> {}
 

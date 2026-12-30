@@ -1,10 +1,10 @@
 import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
 import { createContextLayer, defineProductContext, namespacedStore, type ContextStore, type KitContext } from './context.ts';
-import { AppError } from './internal/app-error.ts';
-import { contextLocks } from './internal/context-lock.ts';
-import { seal } from './internal/crypto.ts';
-import { recordName } from './internal/record-name.ts';
+import { AppError } from '../../tasselli-bff/src/internal/app-error.ts';
+import { contextLocks } from '../../tasselli-bff/src/internal/context-lock.ts';
+import { seal } from '../../tasselli-bff/src/internal/crypto.ts';
+import { recordName } from '../../tasselli-bff/src/internal/record-name.ts';
 import { memoryContextStore, requestEvent, type TestRequestEvent } from './testing.ts';
 
 const config = defineBffConfig(

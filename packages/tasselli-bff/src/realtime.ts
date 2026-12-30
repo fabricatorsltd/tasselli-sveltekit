@@ -1,19 +1,19 @@
 import type { BffCookies, BffEvent, BffHandler } from './event.ts';
 import type { KitContext } from './context.ts';
 import type { Bff } from './index.ts';
-import { accessRefusalError, background, holdRenewal, isPlaceRefusal, noteHandshake, placeRefused, readAccessRefusal } from '../internal/access-refusal.ts';
-import { AppError } from '../internal/app-error.ts';
-import { bffInternals } from '../internal/bff-internals.ts';
-import { clientAddressReader } from '../internal/client-address.ts';
-import { answerError, errorOrigin } from '../internal/error-response.ts';
-import { flowAccess } from '../internal/flow-context.ts';
-import { headersFrom } from '../internal/header-values.ts';
-import { identityListeners } from '../internal/identity-listeners.ts';
-import { readText } from '../internal/json-body.ts';
-import { createRealtimeLimiter, type RealtimeAdmission, type RealtimeEndCause, discard, relayWorkersSockets, workersQueuedBytes, type WorkersSocket } from '../internal/realtime-relay.ts';
-import { realtimeSinkKey, realtimeSinkVersion } from '../internal/realtime-sink.ts';
-import { BffConfigurationError, type BffSettings } from '../internal/settings.ts';
-import { defaultSend, forwardedHeaders, safePath } from '../internal/target.ts';
+import { accessRefusalError, background, holdRenewal, isPlaceRefusal, noteHandshake, placeRefused, readAccessRefusal } from './internal/access-refusal.ts';
+import { AppError } from './internal/app-error.ts';
+import { bffInternals } from './internal/bff-internals.ts';
+import { clientAddressReader } from './internal/client-address.ts';
+import { answerError, errorOrigin } from './internal/error-response.ts';
+import { flowAccess } from './internal/flow-context.ts';
+import { headersFrom } from './internal/header-values.ts';
+import { identityListeners } from './internal/identity-listeners.ts';
+import { readText } from './internal/json-body.ts';
+import { createRealtimeLimiter, type RealtimeAdmission, type RealtimeEndCause, discard, relayWorkersSockets, workersQueuedBytes, type WorkersSocket } from './internal/realtime-relay.ts';
+import { realtimeSinkKey, realtimeSinkVersion } from './internal/realtime-sink.ts';
+import { BffConfigurationError, type BffSettings } from './internal/settings.ts';
+import { defaultSend, forwardedHeaders, safePath } from './internal/target.ts';
 import { childTraceparent, traceFromRequest, visibleTraceId, type TraceLocals, type TraceTrust } from './trace.ts';
 import { forwardedUserAgent } from './transport.ts';
 
@@ -108,9 +108,9 @@ export interface RealtimeGate<E extends BffEvent = BffEvent> {
   readonly hubs: readonly RealtimeHub[];
 }
 
-export { realtimeSinkKey, realtimeSinkVersion } from '../internal/realtime-sink.ts';
+export { realtimeSinkKey, realtimeSinkVersion } from './internal/realtime-sink.ts';
 
-export { realtimeSessionChangedReason, realtimeSignedOutReason } from '../internal/realtime-relay.ts';
+export { realtimeSessionChangedReason, realtimeSignedOutReason } from './internal/realtime-relay.ts';
 
 /** The decided defaults (RT 5.5, decision 3). */
 export const realtimeDefaults = Object.freeze({

@@ -1,8 +1,8 @@
 import type { RequestEvent } from '@sveltejs/kit';
-import * as core from './core/context.ts';
+import * as core from '@tasselli/bff/context';
 
 // The SvelteKit entry: the names of the core, those that carry the event bound to RequestEvent.
-export * from './core/context.ts';
+export * from '@tasselli/bff/context';
 
 export interface ContextOptions<Product> extends core.ContextOptions<Product, RequestEvent> {}
 

@@ -2,8 +2,8 @@ import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
 import type { KitContext } from './context.ts';
 import { createBff, type Bff } from './index.ts';
-import { hubClient, workersHubSocket, type HubSocket } from './internal/hub-protocol.ts';
-import { createRealtimeLimiter } from './internal/realtime-relay.ts';
+import { hubClient, workersHubSocket, type HubSocket } from '../../tasselli-bff/src/internal/hub-protocol.ts';
+import { createRealtimeLimiter } from '../../tasselli-bff/src/internal/realtime-relay.ts';
 import { createNotifications, notificationRoutes, type NotificationHubConnector, type NotificationStreamOptions } from './notifications.ts';
 import { fakeSend, memoryContextStore, requestEvent, tasselliAuthenticationState, tasselliGrantCookies, tasselliSessionErrorResponse, tasselliSessionGrant, tasselliSessionResponse, tasselliSuccessResponse } from './testing.ts';
 

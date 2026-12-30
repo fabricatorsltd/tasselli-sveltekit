@@ -1,14 +1,14 @@
 import type { BffEvent, BffHandler } from './event.ts';
 import type { KitContext } from './context.ts';
 import type { Bff } from './index.ts';
-import { background } from '../internal/access-refusal.ts';
-import { AppError } from '../internal/app-error.ts';
-import { answerError } from '../internal/error-response.ts';
-import { bffInternals } from '../internal/bff-internals.ts';
-import type { HubConnector } from '../internal/hub-protocol.ts';
-import { hubStream, sharedStreamTiming, type HubStreamDefaults, type HubStreamOptions } from '../internal/hub-stream.ts';
-import { exactMembers, readJsonBody } from '../internal/json-body.ts';
-import { safePath } from '../internal/target.ts';
+import { background } from './internal/access-refusal.ts';
+import { AppError } from './internal/app-error.ts';
+import { answerError } from './internal/error-response.ts';
+import { bffInternals } from './internal/bff-internals.ts';
+import type { HubConnector } from './internal/hub-protocol.ts';
+import { hubStream, sharedStreamTiming, type HubStreamDefaults, type HubStreamOptions } from './internal/hub-stream.ts';
+import { exactMembers, readJsonBody } from './internal/json-body.ts';
+import { safePath } from './internal/target.ts';
 import { envelopeValue } from './session.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 import type { RouteMatcher } from './transport.ts';
@@ -18,7 +18,7 @@ import type { RouteMatcher } from './transport.ts';
 // sealed session and answers a body rebuilt from checked fields. The tenant, company and app of the resource are the
 // host's (IPresenceScopeSource): the browser names only a type and an id, and the BFF has no scope callback.
 
-export type { HubConnectRequest as PresenceHubConnectRequest, HubConnectResult as PresenceHubConnectResult, HubSocket as PresenceHubSocket, HubConnector as PresenceHubConnector } from '../internal/hub-protocol.ts';
+export type { HubConnectRequest as PresenceHubConnectRequest, HubConnectResult as PresenceHubConnectResult, HubSocket as PresenceHubSocket, HubConnector as PresenceHubConnector } from './internal/hub-protocol.ts';
 
 /** `viewing`, or `editing` when the page has unsaved changes. */
 export type PresenceState = 'viewing' | 'editing';

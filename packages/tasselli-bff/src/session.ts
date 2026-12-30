@@ -1,16 +1,16 @@
 import type { BffEvent } from './event.ts';
 import { identityContextFields, type BackendCookie, type ContextLayer, type IdentityEvent, type IdentityEventInfo, type KitContext } from './context.ts';
-import { tasselliSession, type CsrfStrategy } from '../csrf.ts';
-import { accessRefusalError, background, holdRenewal, isPlaceRefusal, notePlace, withoutRenewal, type BackgroundCall } from '../internal/access-refusal.ts';
-import { AppError } from '../internal/app-error.ts';
-import { continuationCookieName } from '../internal/continuation-cookie.ts';
-import { contextLocks, type SessionView } from '../internal/context-lock.ts';
-import { headersFrom } from '../internal/header-values.ts';
-import { identityListeners, type IdentityListener } from '../internal/identity-listeners.ts';
-import { checkElevationReplay, observedOperation, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, shortLimit, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry, type ObservedOperation, type ShortLimit, type UpstreamOperation } from '../internal/send.ts';
-import { randomToken } from '../internal/crypto.ts';
-import { dropRememberedFactor, holdRememberedFactor, readRememberedFactor, rememberedSecretPattern } from '../internal/remembered.ts';
-import { shareable, type SharedRead } from '../internal/shared-read.ts';
+import { tasselliSession, type CsrfStrategy } from './csrf.ts';
+import { accessRefusalError, background, holdRenewal, isPlaceRefusal, notePlace, withoutRenewal, type BackgroundCall } from './internal/access-refusal.ts';
+import { AppError } from './internal/app-error.ts';
+import { continuationCookieName } from './internal/continuation-cookie.ts';
+import { contextLocks, type SessionView } from './internal/context-lock.ts';
+import { headersFrom } from './internal/header-values.ts';
+import { identityListeners, type IdentityListener } from './internal/identity-listeners.ts';
+import { checkElevationReplay, observedOperation, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, shortLimit, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry, type ObservedOperation, type ShortLimit, type UpstreamOperation } from './internal/send.ts';
+import { randomToken } from './internal/crypto.ts';
+import { dropRememberedFactor, holdRememberedFactor, readRememberedFactor, rememberedSecretPattern } from './internal/remembered.ts';
+import { shareable, type SharedRead } from './internal/shared-read.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 import { createTransport, type RouteMatcher, type Transport, type TransportOptions, type UpstreamOptions, type UpstreamResult } from './transport.ts';
 

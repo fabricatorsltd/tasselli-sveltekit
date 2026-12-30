@@ -1,8 +1,8 @@
 import type { RequestEvent } from '@sveltejs/kit';
-import * as core from './core/config.ts';
+import * as core from '@tasselli/bff/config';
 
 // The SvelteKit entry: the names of the core, those that carry the event bound to RequestEvent.
-export * from './core/config.ts';
+export * from '@tasselli/bff/config';
 
 /** Reads the validated settings for a request. Invalid settings throw BffConfigurationError on every call. */
 export type BffConfig = core.BffConfig<RequestEvent>;

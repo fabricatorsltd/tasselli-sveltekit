@@ -1,4 +1,4 @@
-import { defineRoutes } from '@tasselli/sveltekit-seo/policy';
+import { defineRoutes } from '@tasselli/seo/policy';
 import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
 import type { BffCookies, BffEvent } from './event.ts';

@@ -1,8 +1,8 @@
 import type { RequestEvent } from '@sveltejs/kit';
-import * as core from './core/transport.ts';
+import * as core from '@tasselli/bff/transport';
 
 // The SvelteKit entry: the names of the core, those that carry the event bound to RequestEvent.
-export * from './core/transport.ts';
+export * from '@tasselli/bff/transport';
 
 /** The send port: the only way the Kit reaches the backend. */
 export type Send = core.Send<RequestEvent>;

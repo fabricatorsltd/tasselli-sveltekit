@@ -1,6 +1,6 @@
-import type { BffEvent } from '../core/event.ts';
-import type { KitContext } from '../core/context.ts';
-import type { UpstreamResult } from '../core/transport.ts';
+import type { BffEvent } from '../event.ts';
+import type { KitContext } from '../context.ts';
+import type { UpstreamResult } from '../transport.ts';
 
 // A confirmable write of a product route outside the ceremony table (the webhook changes): the ceremonies run it with
 // the table's own machinery (the context lock, the request id, an outcome-only receipt, the held challenge and the

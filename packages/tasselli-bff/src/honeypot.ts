@@ -1,5 +1,5 @@
 import type { BffEvent } from './event.ts';
-import { honeypotSource, plainAddress } from '../internal/client-address.ts';
+import { honeypotSource, plainAddress } from './internal/client-address.ts';
 import type { BffConfig } from './config.ts';
 import type { Send } from './transport.ts';
 import type { TraceLocals } from './trace.ts';
@@ -11,7 +11,7 @@ import { createTransport, type TransportHeaderNames } from './transport.ts';
 // which sends the BFF secret and the client address the platform resolved. The forward is fire-and-forget, bounded and
 // rate limited; the decoy answer never waits for it and never depends on it.
 
-export { honeypotSource } from '../internal/client-address.ts';
+export { honeypotSource } from './internal/client-address.ts';
 
 /** The paths `UseTasselliHoneypots` watches by default (Tasselli 0.29 and later). */
 export const defaultHoneypotPaths: readonly string[] = Object.freeze([

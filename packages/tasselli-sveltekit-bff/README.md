@@ -7,8 +7,9 @@ Workers-safe except `/config/node`, `/context/file-store` and `/node-server`, wh
 `/context/durable-object` and `/unsubscribe-worker`, which are Workers-only.
 
 Requirements: Node 22.17 or later, `svelte` 5.57.3 or later, `@sveltejs/kit` 3.2.0 or later. ESM only; import by
-subpath. All Kit packages share one version; pin it exactly. The backend side of these flows is described in the
-Tasselli guides: [BFF authentication](https://docs.fabricators.dev/tasselli/0.29.1/guides/bff-authentication/),
+subpath. All Kit packages share one version; pin it exactly. The code is in `@tasselli/bff`, a dependency without
+SvelteKit; this package exports its names, with the types bound to `RequestEvent`. The backend side of these flows is
+described in the Tasselli guides: [BFF authentication](https://docs.fabricators.dev/tasselli/0.29.1/guides/bff-authentication/),
 [strong authentication](https://docs.fabricators.dev/tasselli/0.29.1/guides/strong-authentication/) and
 [one-time intents](https://docs.fabricators.dev/tasselli/0.29.1/guides/one-time-intents/).
 

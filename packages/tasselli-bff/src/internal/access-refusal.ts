@@ -1,6 +1,6 @@
-import type { BffEvent } from '../core/event.ts';
-import type { ContextOpenOptions, KitContext } from '../core/context.ts';
-import type { Bff } from '../core/index.ts';
+import type { BffEvent } from '../event.ts';
+import type { ContextOpenOptions, KitContext } from '../context.ts';
+import type { Bff } from '../index.ts';
 import { AppError } from './app-error.ts';
 
 // The access policy's two answers to a request it does not let through: a Deny, and a policy it cannot read. From Tasselli

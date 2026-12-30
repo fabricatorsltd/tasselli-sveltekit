@@ -5,7 +5,7 @@ import { defineBffConfig } from './config.ts';
 import { createBff } from './index.ts';
 import { createNotifications, notificationRoutes } from './notifications.ts';
 import { createPresence, presenceRoutes } from './presence.ts';
-import { relayWorkersSockets, workersQueuedBytes, type WorkersSocket } from './internal/realtime-relay.ts';
+import { relayWorkersSockets, workersQueuedBytes, type WorkersSocket } from '../../tasselli-bff/src/internal/realtime-relay.ts';
 import { createRealtime, realtimeSignedOutReason } from './realtime.ts';
 import { memoryContextStore, requestEvent, tasselliSessionResponse } from './testing.ts';
 

@@ -19,14 +19,15 @@ const nodeGlobals = /(?<![.\w$])(?:process|Buffer|__dirname|__filename)\b(?!\s*:
 // any other reference to the global is not.
 const globalFetch = /(?<![.\w$])(?<!\basync\s+)fetch\b(?!\s*:)|\b(?:globalThis|self|window)\s*\.\s*fetch\b/;
 
-const framework = /^(?:@sveltejs\/|svelte(?:\/|$)|\$(?:app|env)\/)|\.svelte$/;
+const framework = /^(?:@sveltejs\/|svelte(?:\/|$)|\$(?:app|env)\/)|\.svelte$|^@tasselli\/sveltekit-/;
 const reference = /^\/\/\/\s*<reference\s+(?:types|path)\s*=\s*(['"])([^'"]+)\1/gm;
 
 // The folders that hold the framework-free code, in src and in dist (built before this check); '.' is the whole package.
 const expectedFolders = {
   'tasselli-presentation': ['.'],
   'tasselli-seo': ['.'],
-  'tasselli-sveltekit-bff': ['core', 'internal'],
+  'tasselli-bff': ['.'],
+  'tasselli-sveltekit-bff': ['internal'],
   'tasselli-sveltekit-ui': ['core'],
 };
 const browserPackages = ['tasselli-presentation'];

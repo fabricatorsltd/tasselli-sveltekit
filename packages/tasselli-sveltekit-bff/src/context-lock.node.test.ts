@@ -1,7 +1,7 @@
 import { assert, test, vi } from 'vitest';
 import { defineBffConfig } from './config.ts';
 import { createContextLayer, defineProductContext, type KitContext } from './context.ts';
-import type { AppError } from './internal/app-error.ts';
+import type { AppError } from '../../tasselli-bff/src/internal/app-error.ts';
 import { createSession } from './session.ts';
 import { fakeSend, memoryContextStore, requestEvent } from './testing.ts';
 

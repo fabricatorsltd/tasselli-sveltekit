@@ -1,5 +1,5 @@
-import type { BffEvent } from '../core/event.ts';
-import type { IdentityEvent, IdentityEventInfo, KitContext } from '../core/context.ts';
+import type { BffEvent } from '../event.ts';
+import type { IdentityEvent, IdentityEventInfo, KitContext } from '../context.ts';
 
 // What the realtime gate needs from the session functions and no product gets: a call after every identity event, so
 // it can end the connections the browser opened before. Kept off the public Session.

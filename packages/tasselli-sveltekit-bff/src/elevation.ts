@@ -1,8 +1,8 @@
 import type { RequestEvent } from '@sveltejs/kit';
-import * as core from './core/elevation.ts';
+import * as core from '@tasselli/bff/elevation';
 
 // The SvelteKit entry: the names of the core, those that carry the event bound to RequestEvent.
-export * from './core/elevation.ts';
+export * from '@tasselli/bff/elevation';
 
 export interface ElevationOptions<Product> extends core.ElevationOptions<Product, RequestEvent> {}
 

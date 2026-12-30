@@ -17,7 +17,7 @@ import {
 } from './testing.ts';
 import { AppError, createTransport, type NotDispatched, type RouteMatcher, type TransportOptions, type UpstreamObservation } from './transport.ts';
 import type { Trace } from './trace.ts';
-import { retryUndispatchedElevation } from './internal/send.ts';
+import { retryUndispatchedElevation } from '../../tasselli-bff/src/internal/send.ts';
 
 const config = defineBffConfig(() => ({
   publicOrigin: 'https://app.example',

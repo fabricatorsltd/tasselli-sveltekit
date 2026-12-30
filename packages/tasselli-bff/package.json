@@ -1,0 +1,205 @@
+{
+  "name": "@tasselli/bff",
+  "version": "0.10.0",
+  "description": "Server core of the BFF for products on Tasselli, on standard Request and Response objects and with no framework: sessions, CSRF, step-up, ceremonies, transport, realtime and notifications.",
+  "license": "MPL-2.0",
+  "homepage": "https://tassel.li/",
+  "type": "module",
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fabricatorsltd/tasselli-sveltekit.git",
+    "directory": "packages/tasselli-bff"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
+  "files": [
+    "dist",
+    "src",
+    "!src/**/*.test.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./config": {
+      "types": "./dist/config.d.ts",
+      "default": "./dist/config.js"
+    },
+    "./config/node": {
+      "types": "./dist/config-node.d.ts",
+      "default": "./dist/config-node.js"
+    },
+    "./trace": {
+      "types": "./dist/trace.d.ts",
+      "default": "./dist/trace.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./transport": {
+      "types": "./dist/transport.d.ts",
+      "default": "./dist/transport.js"
+    },
+    "./files": {
+      "types": "./dist/files.d.ts",
+      "default": "./dist/files.js"
+    },
+    "./providers": {
+      "types": "./dist/providers.d.ts",
+      "default": "./dist/providers.js"
+    },
+    "./hooks": {
+      "types": "./dist/hooks.d.ts",
+      "default": "./dist/hooks.js"
+    },
+    "./context": {
+      "types": "./dist/context.d.ts",
+      "default": "./dist/context.js"
+    },
+    "./context/file-store": {
+      "types": "./dist/context-file-store.d.ts",
+      "default": "./dist/context-file-store.js"
+    },
+    "./context/durable-object": {
+      "types": "./dist/context-durable-object.d.ts",
+      "default": "./dist/context-durable-object.js"
+    },
+    "./context/development": {
+      "types": "./dist/context-development.d.ts",
+      "development": "./dist/context-development.js",
+      "default": "./dist/context-development-refused.js"
+    },
+    "./context/development/store": {
+      "types": "./dist/context-development.d.ts",
+      "default": "./dist/context-development.js"
+    },
+    "./session": {
+      "types": "./dist/session.d.ts",
+      "default": "./dist/session.js"
+    },
+    "./csrf": {
+      "types": "./dist/csrf.d.ts",
+      "default": "./dist/csrf.js"
+    },
+    "./elevation": {
+      "types": "./dist/elevation.d.ts",
+      "default": "./dist/elevation.js"
+    },
+    "./ceremonies": {
+      "types": "./dist/ceremonies.d.ts",
+      "default": "./dist/ceremonies.js"
+    },
+    "./links": {
+      "types": "./dist/links.d.ts",
+      "default": "./dist/links.js"
+    },
+    "./honeypot": {
+      "types": "./dist/honeypot.d.ts",
+      "default": "./dist/honeypot.js"
+    },
+    "./realtime": {
+      "types": "./dist/realtime.d.ts",
+      "default": "./dist/realtime.js"
+    },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
+    },
+    "./notifications": {
+      "types": "./dist/notifications.d.ts",
+      "default": "./dist/notifications.js"
+    },
+    "./presence": {
+      "types": "./dist/presence.d.ts",
+      "default": "./dist/presence.js"
+    },
+    "./webhooks": {
+      "types": "./dist/webhooks.d.ts",
+      "default": "./dist/webhooks.js"
+    },
+    "./workflows": {
+      "types": "./dist/workflows.d.ts",
+      "default": "./dist/workflows.js"
+    },
+    "./search": {
+      "types": "./dist/search.d.ts",
+      "default": "./dist/search.js"
+    },
+    "./unsubscribe-worker": {
+      "types": "./dist/unsubscribe-worker.d.ts",
+      "default": "./dist/unsubscribe-worker.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "fabricators": {
+    "runtime": {
+      ".": "workers-safe",
+      "./config": "workers-safe",
+      "./config/node": "node-only",
+      "./trace": "workers-safe",
+      "./testing": "workers-safe",
+      "./transport": "workers-safe",
+      "./files": "workers-safe",
+      "./providers": "workers-safe",
+      "./hooks": "workers-safe",
+      "./context": "workers-safe",
+      "./context/file-store": "node-only",
+      "./context/durable-object": "workers-only",
+      "./context/development": "workers-safe",
+      "./context/development/store": "workers-safe",
+      "./session": "workers-safe",
+      "./csrf": "workers-safe",
+      "./elevation": "workers-safe",
+      "./ceremonies": "workers-safe",
+      "./links": "workers-safe",
+      "./honeypot": "workers-safe",
+      "./realtime": "workers-safe",
+      "./node": "node-only",
+      "./notifications": "workers-safe",
+      "./presence": "workers-safe",
+      "./webhooks": "workers-safe",
+      "./workflows": "workers-safe",
+      "./search": "workers-safe",
+      "./unsubscribe-worker": "workers-only"
+    },
+    "tasselli": {
+      "trace": ">=0.32.0 <0.41.0",
+      "presentation": ">=0.32.0 <0.41.0",
+      "session": ">=0.32.0 <0.41.0",
+      "stepUp": ">=0.32.0 <0.41.0",
+      "emailConfirmation": ">=0.32.0 <0.41.0",
+      "detection": ">=0.32.0 <0.41.0",
+      "sessionList": ">=0.32.0 <0.41.0",
+      "runtimeLogin": ">=0.32.0 <0.41.0",
+      "realtime": ">=0.32.0 <0.41.0",
+      "notifications": ">=0.32.0 <0.41.0",
+      "providerReauthentication": ">=0.33.0 <0.41.0",
+      "factorRename": ">=0.34.0 <0.41.0",
+      "access": ">=0.34.0 <0.41.0",
+      "actionConfirmation": ">=0.34.0 <0.41.0",
+      "rememberedFactor": ">=0.34.0 <0.41.0",
+      "presence": ">=0.35.0 <0.41.0",
+      "accountChange": ">=0.36.0 <0.41.0",
+      "webhooks": ">=0.37.0 <0.41.0",
+      "search": ">=0.37.0 <0.41.0",
+      "usage": ">=0.37.0 <0.41.0",
+      "deviceKeyApproval": ">=0.39.0 <0.41.0",
+      "workflows": ">=0.40.0 <0.41.0"
+    }
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "check": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@tasselli/presentation": "0.10.0",
+    "@tasselli/seo": "0.10.0"
+  }
+}

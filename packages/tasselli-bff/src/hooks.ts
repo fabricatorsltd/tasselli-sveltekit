@@ -1,11 +1,11 @@
 import type { BffEvent } from './event.ts';
-import { presentationFor, type PresentationSource, type ResolvedPresentation } from '@tasselli/sveltekit-presentation/presentation';
-import { defineRoutes, publicRedirect, robotsHeaders, routePolicy, type RoutePolicy, type RouteTable } from '@tasselli/sveltekit-seo/policy';
-import { AppError } from '../internal/app-error.ts';
-import { answerError } from '../internal/error-response.ts';
-import { fileHeaderNames, isFileAnswer } from '../internal/file-headers.ts';
-import { ownCallback, ownCallbackRoute } from '../internal/own-callback.ts';
-import { BffConfigurationError, type BffSettings } from '../internal/settings.ts';
+import { presentationFor, type PresentationSource, type ResolvedPresentation } from '@tasselli/presentation/presentation';
+import { defineRoutes, publicRedirect, robotsHeaders, routePolicy, type RoutePolicy, type RouteTable } from '@tasselli/seo/policy';
+import { AppError } from './internal/app-error.ts';
+import { answerError } from './internal/error-response.ts';
+import { fileHeaderNames, isFileAnswer } from './internal/file-headers.ts';
+import { ownCallback, ownCallbackRoute } from './internal/own-callback.ts';
+import { BffConfigurationError, type BffSettings } from './internal/settings.ts';
 import type { BffConfig } from './config.ts';
 import { traceFromRequest, visibleTraceId, type TraceLocals, type TraceTrust } from './trace.ts';
 

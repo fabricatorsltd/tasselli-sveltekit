@@ -1,9 +1,9 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import type { Handle } from '@sveltejs/kit/hooks';
-import * as core from './core/honeypot.ts';
+import * as core from '@tasselli/bff/honeypot';
 
 // The SvelteKit handle over the honeypot of the core, whose function is not public.
-export { defaultHoneypotPaths, honeypotSource } from './core/honeypot.ts';
+export { defaultHoneypotPaths, honeypotSource } from '@tasselli/bff/honeypot';
 
 export interface HoneypotOptions extends core.HoneypotOptions<RequestEvent> {}
 

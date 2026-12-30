@@ -1,5 +1,5 @@
-import type { BffEvent } from '../core/event.ts';
-import type { KitContext } from '../core/context.ts';
+import type { BffEvent } from '../event.ts';
+import type { KitContext } from '../context.ts';
 
 // What the OIDC callback needs from the context layer and no product gets: the id a context is stored under, and
 // opening a stored context by the id an OIDC flow cookie names, for a cross-site form_post that carries no context

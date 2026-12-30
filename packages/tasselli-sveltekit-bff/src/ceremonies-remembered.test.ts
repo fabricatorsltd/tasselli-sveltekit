@@ -3,8 +3,8 @@ import { ceremonyTable, createCeremonies, field, tasselliCeremonies, type Ceremo
 import { defineBffConfig } from './config.ts';
 import { createContextLayer, type KitContext } from './context.ts';
 import { createElevation } from './elevation.ts';
-import { unsealRemembered } from './internal/crypto.ts';
-import { readRememberedFactor } from './internal/remembered.ts';
+import { unsealRemembered } from '../../tasselli-bff/src/internal/crypto.ts';
+import { readRememberedFactor } from '../../tasselli-bff/src/internal/remembered.ts';
 import { createSession, sealedContext } from './session.ts';
 import {
   fakeSend,
@@ -247,7 +247,7 @@ test('a held factor goes out as the header on a primary login, the same on every
   await op('/login/password', password);
   assert.isNull(requests.find((request) => request.url.endsWith('/login/browser/password'))!.headers.get(header), 'a device with none sends none');
   // The device now holds one.
-  const sealed = await (await import('./internal/crypto.ts')).sealRemembered(stateKey, { s: secret, e: Date.now() + 86_400_000 });
+  const sealed = await (await import('../../tasselli-bff/src/internal/crypto.ts')).sealRemembered(stateKey, { s: secret, e: Date.now() + 86_400_000 });
   jar.set(rfName, { value: sealed, options: {} });
   await withContext(() => undefined);
   await op('/login/password', password);
@@ -282,7 +282,7 @@ test('against a host without the remembered factor a login, the state and a sign
 });
 
 test('sign out other devices presents the held factor and keeps the cookie; sign out everywhere drops it, through the session and through the elevation', async () => {
-  const sealed = await (await import('./internal/crypto.ts')).sealRemembered(stateKey, { s: secret, e: Date.now() + 86_400_000 });
+  const sealed = await (await import('../../tasselli-bff/src/internal/crypto.ts')).sealRemembered(stateKey, { s: secret, e: Date.now() + 86_400_000 });
   const proof = (context: Ctx) => void (context.stepUp = { token: 'proof-rv', expiresAt: Date.now() + 60_000, binding: (context.bindingId ??= 'binding-t') });
   // Through the elevation (the ceremonies).
   {
@@ -328,7 +328,7 @@ test('a lapsed, forged or foreign cookie presents nothing', async () => {
     'GET /auth/session/browser/context': [contextAnswer()],
     'POST /auth/identity/login/browser/password': [offered(), offered(), offered()],
   });
-  const { sealFlow, sealRemembered } = await import('./internal/crypto.ts');
+  const { sealFlow, sealRemembered } = await import('../../tasselli-bff/src/internal/crypto.ts');
   const cases = {
     lapsed: await sealRemembered(stateKey, { s: secret, e: Date.now() - 1 }),
     'another key': await sealRemembered('r'.padEnd(43, '01234'), { s: secret, e: Date.now() + 60_000 }),
@@ -352,7 +352,7 @@ test('a request refused for a second factor (a tenant entry) suppresses the fact
     'POST /auth/identity/login/browser/password': [offered(), offered()],
     'GET /auth/identity/state': [stateAnswer()],
   });
-  const sealed = await (await import('./internal/crypto.ts')).sealRemembered(stateKey, { s: secret, e: Date.now() + 86_400_000 });
+  const sealed = await (await import('../../tasselli-bff/src/internal/crypto.ts')).sealRemembered(stateKey, { s: secret, e: Date.now() + 86_400_000 });
   jar.set(rfName, { value: sealed, options: {} });
   await withContext(signedIn);
   // A remembered session that a tenant does not accept is refused at the entry with MfaLoginRequired.
@@ -380,7 +380,7 @@ test('a refresh refused with MfaLoginRequired leaves the next primary login pres
     'POST /auth/session/browser/refresh': [tasselliErrorResponse('Authentication.MfaLoginRequired', { status: 401 })],
     'POST /auth/identity/login/browser/password': [offered()],
   });
-  const sealed = await (await import('./internal/crypto.ts')).sealRemembered(stateKey, { s: secret, e: Date.now() + 86_400_000 });
+  const sealed = await (await import('../../tasselli-bff/src/internal/crypto.ts')).sealRemembered(stateKey, { s: secret, e: Date.now() + 86_400_000 });
   jar.set(rfName, { value: sealed, options: {} });
   await withContext((context) => {
     signedIn(context);
@@ -403,7 +403,7 @@ test('forgetting this device presents the factor with no proof and drops the coo
     'GET /auth/identity/state': [stateAnswer(), stateAnswer()],
   });
   const proof = (context: Ctx) => void (context.stepUp = { token: 'proof-rf', expiresAt: Date.now() + 60_000, binding: (context.bindingId ??= 'binding-t') });
-  const sealed = await (await import('./internal/crypto.ts')).sealRemembered(stateKey, { s: secret, e: Date.now() + 86_400_000 });
+  const sealed = await (await import('../../tasselli-bff/src/internal/crypto.ts')).sealRemembered(stateKey, { s: secret, e: Date.now() + 86_400_000 });
   jar.set(rfName, { value: sealed, options: {} });
   await withContext(signedIn);
   const one = await op('/remembered-factors/forget', {}, { method: 'DELETE' });
@@ -426,7 +426,7 @@ test('a forget the host refuses keeps the cookie, and an older host that has no 
     'DELETE /auth/identity/remembered-factors': [tasselliErrorResponse('Authentication.NotFound', { status: 404 })],
     'GET /auth/identity/state': [stateAnswer()],
   });
-  const sealed = await (await import('./internal/crypto.ts')).sealRemembered(stateKey, { s: secret, e: Date.now() + 86_400_000 });
+  const sealed = await (await import('../../tasselli-bff/src/internal/crypto.ts')).sealRemembered(stateKey, { s: secret, e: Date.now() + 86_400_000 });
   jar.set(rfName, { value: sealed, options: {} });
   await withContext(signedIn);
   assert.strictEqual((await op('/remembered-factors/forget', {}, { method: 'DELETE' })).status, 404);
@@ -448,7 +448,7 @@ test('the entries that name the remembered factor are checked at construction', 
 });
 
 test('a factor sealed under the previous state key is still held, and under any other key it is none', async () => {
-  const { sealRemembered } = await import('./internal/crypto.ts');
+  const { sealRemembered } = await import('../../tasselli-bff/src/internal/crypto.ts');
   const expiresAt = Date.now() + 60_000;
   const event = requestEvent({ cookies: { [rfName]: await sealRemembered(stateKey, { s: secret, e: expiresAt }) } });
   const next = { contextCookie: '__Host-app-context', key: 'n'.padEnd(43, '01234') };

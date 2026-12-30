@@ -227,6 +227,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json"
   },
   "dependencies": {
+    "@tasselli/bff": "0.10.0",
     "@tasselli/sveltekit-presentation": "0.10.0",
     "@tasselli/sveltekit-seo": "0.10.0"
   },

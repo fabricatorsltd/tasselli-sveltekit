@@ -2,7 +2,7 @@ import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
 import type { KitContext } from './context.ts';
 import { createBff, type Bff } from './index.ts';
-import type { HubSocket } from './internal/hub-protocol.ts';
+import type { HubSocket } from '../../tasselli-bff/src/internal/hub-protocol.ts';
 import { createNotifications, notificationRoutes } from './notifications.ts';
 import { createPresence, presenceRoutes, type PresenceHubConnector, type PresenceStreamOptions } from './presence.ts';
 import { fakeSend, memoryContextStore, requestEvent, tasselliSessionResponse } from './testing.ts';

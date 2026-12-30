@@ -1,5 +1,5 @@
-import type { BffEvent } from '../core/event.ts';
-import type { KitContext } from '../core/context.ts';
+import type { BffEvent } from '../event.ts';
+import type { KitContext } from '../context.ts';
 
 // What the session functions and the ceremonies need from the context layer and no product gets: the per-browser lock
 // of this process, and what the layer needs to know of the session. Kept off the public ContextLayer.

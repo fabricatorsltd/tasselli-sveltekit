@@ -1,9 +1,10 @@
 // Node-only: reads process.env and the files that hold secrets. Workers products use bffConfigFromBindings from
-// '@tasselli/sveltekit-bff/config'.
+// '@tasselli/bff/config'.
 import { isUtf8 } from 'node:buffer';
 import { readFileSync } from 'node:fs';
 import { BffConfigurationError, environmentConfig, type EnvironmentConfigOptions } from './internal/settings.ts';
 import type { BffConfig } from './config.ts';
+import type { BffEvent } from './event.ts';
 
 declare const process: { env: Record<string, string | undefined> };
 
@@ -34,7 +35,7 @@ function readSecret(path: string): { value: string } | { issue: string } {
 }
 
 /** Reads the configuration from `process.env`. The store variables are read only with `sealedContext: true`. */
-export function bffConfigFromEnv(options: NodeEnvironmentConfigOptions = {}): BffConfig {
+export function bffConfigFromEnv<E extends BffEvent = BffEvent>(options: NodeEnvironmentConfigOptions = {}): BffConfig<E> {
   const { env, secretFiles, ...rest } = options;
   const source = () => env ?? process.env;
   if (!secretFiles) return environmentConfig(source, rest);

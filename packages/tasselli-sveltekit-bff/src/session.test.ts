@@ -5,11 +5,11 @@ import { csrfContextFields } from './csrf.ts';
 import { elevationContextFields } from './elevation.ts';
 import { ceremonyContextFields } from './ceremonies.ts';
 import { tasselliSession } from './csrf.ts';
-import { background } from './internal/access-refusal.ts';
-import { AppError } from './internal/app-error.ts';
-import { flowAccess } from './internal/flow-context.ts';
-import { identityListeners } from './internal/identity-listeners.ts';
-import { recordName } from './internal/record-name.ts';
+import { background } from '../../tasselli-bff/src/internal/access-refusal.ts';
+import { AppError } from '../../tasselli-bff/src/internal/app-error.ts';
+import { flowAccess } from '../../tasselli-bff/src/internal/flow-context.ts';
+import { identityListeners } from '../../tasselli-bff/src/internal/identity-listeners.ts';
+import { recordName } from '../../tasselli-bff/src/internal/record-name.ts';
 import { createSession, parseAuthenticationState, sealedContext, sessionContextFields, type AuthenticationState, type SessionOptions, type SessionRequestOptions } from './session.ts';
 import {
   fakeSend,

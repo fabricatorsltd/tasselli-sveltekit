@@ -2,7 +2,7 @@
 // dist (not the source the fixtures compile) is loaded and its exports are listed.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { access, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { access, cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 // A dependency of @sveltejs/adapter-cloudflare, which the Workers fixture uses.
 import { cloudflare } from '@cloudflare/vite-plugin';
@@ -66,13 +66,24 @@ for (const name of await readdir(join(root, 'packages'))) {
 // The development store is in a Vite development server and not in a production build: there the same call throws.
 const entry = 'virtual:development-store';
 const code = `import { namespacedStore } from '@tasselli/sveltekit-bff/context'; import { developmentContextStore } from '@tasselli/sveltekit-bff/context/development'; export const store = namespacedStore(developmentContextStore(), 'dev');`;
+// Vite treats the packages of this workspace, which are links, as source, and one that is installed as an external: it loads
+// the core with the conditions of Node. So the same runs against copies, as a product has them.
+const installed = join(root, '.artifacts', 'installed');
 const plugins = [svelte(), { name: 'entry', resolveId: (id) => (id === entry ? `\0${entry}` : null), load: (id) => (id === `\0${entry}` ? code : null) }];
 try {
-  const server = await createServer({ root, configFile: false, logLevel: 'error', plugins, server: { middlewareMode: true } });
-  try {
-    assert.equal((await server.ssrLoadModule(entry)).store.development, true);
-  } finally {
-    await server.close();
+  await rm(installed, { recursive: true, force: true });
+  for (const name of await readdir(join(root, 'packages'))) {
+    const manifest = JSON.parse(await readFile(join(root, 'packages', name, 'package.json'), 'utf8'));
+    for (const part of ['package.json', 'dist']) await cp(join(root, 'packages', name, part), join(installed, 'node_modules', manifest.name, part), { recursive: true });
+  }
+  await writeFile(join(installed, 'package.json'), JSON.stringify({ private: true, type: 'module', dependencies: { '@tasselli/sveltekit-bff': '*' } }));
+  for (const from of [root, installed]) {
+    const server = await createServer({ root: from, configFile: false, logLevel: 'error', plugins, server: { middlewareMode: true } });
+    try {
+      assert.equal((await server.ssrLoadModule(entry)).store.development, true, from);
+    } finally {
+      await server.close();
+    }
   }
   // The same in the Workers runtime, as the Cloudflare plugin runs a development server: two requests see one record.
   const folder = join(root, '.artifacts', 'development-worker');

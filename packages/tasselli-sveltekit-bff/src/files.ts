@@ -1,12 +1,12 @@
 import type { RequestEvent } from '@sveltejs/kit';
-import * as core from './core/files.ts';
+import * as core from '@tasselli/bff/files';
 import type { KitContext } from './context.ts';
 import type { Elevation } from './elevation.ts';
 import type { Session } from './session.ts';
 import type { Transport } from './transport.ts';
 
 // The SvelteKit entry: the names of the core, those that carry the event bound to RequestEvent.
-export * from './core/files.ts';
+export * from '@tasselli/bff/files';
 
 /**
  * Takes a file of a signed-in person and runs `action` with it, in the browser's context. The route of `path` must declare

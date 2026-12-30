@@ -1,5 +1,5 @@
 import type { BffEvent } from './event.ts';
-import { environmentConfig, type BffConfig, type EnvironmentConfigOptions } from '../internal/settings.ts';
+import { environmentConfig, type BffConfig, type EnvironmentConfigOptions } from './internal/settings.ts';
 
 export {
   BffConfigurationError,
@@ -12,7 +12,7 @@ export {
   type BffSettingsInput,
   type BffStoreSettings,
   type EnvironmentConfigOptions,
-} from '../internal/settings.ts';
+} from './internal/settings.ts';
 
 export interface BindingsConfigOptions<E extends BffEvent = BffEvent> extends EnvironmentConfigOptions {
   /**

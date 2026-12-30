@@ -3,8 +3,8 @@ import { defineBffConfig } from './config.ts';
 import { developmentContextStore as refused } from './context-development-refused.ts';
 import { developmentContextStore } from './context-development.ts';
 import { createContextLayer, namespacedStore, type ContextStore } from './context.ts';
-import { AppError } from './internal/app-error.ts';
-import { recordLifetimes } from './internal/record-lifetime.ts';
+import { AppError } from '../../tasselli-bff/src/internal/app-error.ts';
+import { recordLifetimes } from '../../tasselli-bff/src/internal/record-lifetime.ts';
 import { requestEvent } from './testing.ts';
 
 const id = () => crypto.randomUUID().replaceAll('-', '').padEnd(43, 'x');

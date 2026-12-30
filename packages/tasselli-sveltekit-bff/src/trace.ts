@@ -1,8 +1,8 @@
 import type { RequestEvent } from '@sveltejs/kit';
-import * as core from './core/trace.ts';
+import * as core from '@tasselli/bff/trace';
 
 // The SvelteKit entry: the names of the core, those that carry the event bound to RequestEvent.
-export * from './core/trace.ts';
+export * from '@tasselli/bff/trace';
 
 /**
  * Runs an optional read whose failure is swallowed, so it cannot change the visible id: the read sees its own copy

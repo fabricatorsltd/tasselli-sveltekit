@@ -1,9 +1,8 @@
 import type { RequestEvent } from '@sveltejs/kit';
-import * as core from './core/index.ts';
+import * as core from '@tasselli/bff';
 import type { CeremoniesOptions } from './ceremonies.ts';
 
-// The SvelteKit entry: the names of the core, those that carry the event bound to RequestEvent.
-export * from './core/index.ts';
+// The SvelteKit entry: the factory of the core bound to RequestEvent. The event of the core is not one of its names.
 
 export interface BffOptions<Product, State = unknown> extends core.BffOptions<Product, State, RequestEvent> {}
 

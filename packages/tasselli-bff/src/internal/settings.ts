@@ -1,10 +1,10 @@
-import type { BffEvent } from '../core/event.ts';
+import type { BffEvent } from '../event.ts';
 import { AppError } from './app-error.ts';
 import { headerCarries } from './header-values.ts';
 import {
   presentationSettingsIssues,
   type PresentationSettings,
-} from '@tasselli/sveltekit-presentation/presentation';
+} from '@tasselli/presentation/presentation';
 
 /**
  * Settings for the sealed context store; present only when the host uses `sealedContext()`. `file` is the Node file

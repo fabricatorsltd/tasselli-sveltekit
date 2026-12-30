@@ -1,9 +1,9 @@
 import type { RequestEvent } from '@sveltejs/kit';
-import * as core from './core/workflows.ts';
+import * as core from '@tasselli/bff/workflows';
 import type { Bff } from './index.ts';
 
 // The SvelteKit entry: the names of the core, those that carry the event bound to RequestEvent.
-export * from './core/workflows.ts';
+export * from '@tasselli/bff/workflows';
 
 export interface WorkflowsOptions<Product> extends core.WorkflowsOptions<Product, RequestEvent> {}
 

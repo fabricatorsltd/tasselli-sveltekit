@@ -1,4 +1,4 @@
-import type { BffEvent } from '../core/event.ts';
+import type { BffEvent } from '../event.ts';
 import { sealRemembered, unsealRemembered } from './crypto.ts';
 import type { BffStoreSettings } from './settings.ts';
 

@@ -1,7 +1,7 @@
 import type { BffEvent } from './event.ts';
-import { callLimit } from '../internal/call-limit.ts';
-import { BffConfigurationError, type BffConfig } from '../internal/settings.ts';
-import { defaultSend, forwardedHeaders } from '../internal/target.ts';
+import { callLimit } from './internal/call-limit.ts';
+import { BffConfigurationError, type BffConfig } from './internal/settings.ts';
+import { defaultSend, forwardedHeaders } from './internal/target.ts';
 import {
   answerUnsubscribe,
   checkUnsubscribePrefix,
@@ -11,7 +11,7 @@ import {
   unsubscribeAnswerHeaders,
   unsubscribeTimeoutMs,
   type UnsubscribeSend,
-} from '../internal/unsubscribe.ts';
+} from './internal/unsubscribe.ts';
 
 // The one-click unsubscribe forwarder as a Worker module of its own (NT 9.6). adapter-cloudflare's generated Worker
 // has no custom entry, and SvelteKit refuses a cross-site form POST without Origin before any hook, so the product

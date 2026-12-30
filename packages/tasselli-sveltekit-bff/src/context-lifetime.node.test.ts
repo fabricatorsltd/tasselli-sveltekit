@@ -8,8 +8,8 @@ import { createContextLayer, defineProductContext, namespacedStore, type Context
 import { ContextStoreObject, durableObjectContextStore, type ContextObjectNamespace } from './context-durable-object.ts';
 import { fileContextStore, type FileContextStore } from './context-file-store.ts';
 import { createBff, type BffOptions } from './index.ts';
-import { seal } from './internal/crypto.ts';
-import { recordName } from './internal/record-name.ts';
+import { seal } from '../../tasselli-bff/src/internal/crypto.ts';
+import { recordName } from '../../tasselli-bff/src/internal/record-name.ts';
 import { sealedContext, type SessionStrategy } from './session.ts';
 import {
   fakeSend,

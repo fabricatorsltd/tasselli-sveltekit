@@ -1,9 +1,9 @@
 import type { RequestEvent } from '@sveltejs/kit';
-import * as core from './core/presence.ts';
+import * as core from '@tasselli/bff/presence';
 import type { Bff } from './index.ts';
 
 // The SvelteKit entry: the names of the core, those that carry the event bound to RequestEvent.
-export * from './core/presence.ts';
+export * from '@tasselli/bff/presence';
 
 /** The route handlers; each checks its method and answers 404 `Bff.RouteRejected` for another. */
 export interface Presence extends core.Presence<RequestEvent> {}

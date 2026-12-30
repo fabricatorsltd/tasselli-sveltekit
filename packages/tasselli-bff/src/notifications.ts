@@ -1,19 +1,19 @@
 import type { BffEvent, BffHandler } from './event.ts';
 import type { KitContext } from './context.ts';
 import type { Bff } from './index.ts';
-import { background, holdRenewal } from '../internal/access-refusal.ts';
-import { AppError } from '../internal/app-error.ts';
-import { answerError } from '../internal/error-response.ts';
-import { bffInternals } from '../internal/bff-internals.ts';
-import type { HubConnector } from '../internal/hub-protocol.ts';
-import { hubStream, sharedStreamTiming } from '../internal/hub-stream.ts';
-import { exactMembers, readJsonBody } from '../internal/json-body.ts';
-import { safePath } from '../internal/target.ts';
+import { background, holdRenewal } from './internal/access-refusal.ts';
+import { AppError } from './internal/app-error.ts';
+import { answerError } from './internal/error-response.ts';
+import { bffInternals } from './internal/bff-internals.ts';
+import type { HubConnector } from './internal/hub-protocol.ts';
+import { hubStream, sharedStreamTiming } from './internal/hub-stream.ts';
+import { exactMembers, readJsonBody } from './internal/json-body.ts';
+import { safePath } from './internal/target.ts';
 import { envelopeValue } from './session.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 import type { RouteMatcher } from './transport.ts';
 
-export type { HubConnectRequest as NotificationHubConnectRequest, HubConnectResult as NotificationHubConnectResult, HubSocket as NotificationHubSocket, HubConnector as NotificationHubConnector } from '../internal/hub-protocol.ts';
+export type { HubConnectRequest as NotificationHubConnectRequest, HubConnectResult as NotificationHubConnectResult, HubSocket as NotificationHubSocket, HubConnector as NotificationHubConnector } from './internal/hub-protocol.ts';
 
 // The browser's inbox through the BFF: each route opens the browser's context, asks the product which scope the
 // request reads, calls Tasselli's inbox routes (MapTasselliNotifications) with the sealed session, and answers a body

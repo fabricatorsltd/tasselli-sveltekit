@@ -3,7 +3,7 @@ import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { afterEach, assert, describe, onTestFinished, test, vi } from 'vitest';
 import { defineBffConfig } from './config.ts';
-import { unsubscribeTimeoutMs } from './internal/unsubscribe.ts';
+import { unsubscribeTimeoutMs } from '../../tasselli-bff/src/internal/unsubscribe.ts';
 import { requestEvent } from './testing.ts';
 import { createTransport, type RouteMatcher, type TransportOptions, type UpstreamObservation, type UpstreamOptions } from './transport.ts';
 import { createUnsubscribeWorker } from './unsubscribe-worker.ts';

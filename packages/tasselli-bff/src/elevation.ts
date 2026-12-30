@@ -1,11 +1,11 @@
 import type { BffEvent } from './event.ts';
 import type { KitContext } from './context.ts';
-import { isAccessRefusal } from '../internal/access-refusal.ts';
-import { AppError } from '../internal/app-error.ts';
-import { elevationWindows, lapseResends, windowOpen, type OpenWindow } from '../internal/elevation-window.ts';
-import { strongEntityTag } from '../internal/header-values.ts';
-import { checkElevationReplay, onAmbiguousElevation, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry } from '../internal/send.ts';
-import type { UploadBytes } from '../internal/upload.ts';
+import { isAccessRefusal } from './internal/access-refusal.ts';
+import { AppError } from './internal/app-error.ts';
+import { elevationWindows, lapseResends, windowOpen, type OpenWindow } from './internal/elevation-window.ts';
+import { strongEntityTag } from './internal/header-values.ts';
+import { checkElevationReplay, onAmbiguousElevation, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry } from './internal/send.ts';
+import type { UploadBytes } from './internal/upload.ts';
 import { sessionRevokePath, type Session, type SessionRequestOptions } from './session.ts';
 import type { HttpMethod, UpstreamResult } from './transport.ts';
 

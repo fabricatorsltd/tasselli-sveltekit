@@ -1,18 +1,18 @@
 import type { BffEvent } from './event.ts';
 import type { KitContext } from './context.ts';
 import type { Elevation } from './elevation.ts';
-import { AppError } from '../internal/app-error.ts';
-import { elevationWindows, windowOpen } from '../internal/elevation-window.ts';
-import { fixedFileHeaders } from '../internal/file-headers.ts';
-import { flowAccess } from '../internal/flow-context.ts';
-import { mediaTypeOf } from '../internal/header-values.ts';
-import { recordName } from '../internal/record-name.ts';
-import { admitUpload, holdUpload, uploadGates, type AdmittedUpload, type UploadBytes, type UploadGate } from '../internal/upload.ts';
-import { forwarded } from '../internal/upload-budget.ts';
+import { AppError } from './internal/app-error.ts';
+import { elevationWindows, windowOpen } from './internal/elevation-window.ts';
+import { fixedFileHeaders } from './internal/file-headers.ts';
+import { flowAccess } from './internal/flow-context.ts';
+import { mediaTypeOf } from './internal/header-values.ts';
+import { recordName } from './internal/record-name.ts';
+import { admitUpload, holdUpload, uploadGates, type AdmittedUpload, type UploadBytes, type UploadGate } from './internal/upload.ts';
+import { forwarded } from './internal/upload-budget.ts';
 import type { Session } from './session.ts';
 import type { HttpMethod, Transport, UpstreamResult } from './transport.ts';
 
-export type { UploadBytes } from '../internal/upload.ts';
+export type { UploadBytes } from './internal/upload.ts';
 
 // Files between the browser and the backend. The backend often repeats what the uploader wrote, so neither its type nor
 // its file name reaches the browser as it came.

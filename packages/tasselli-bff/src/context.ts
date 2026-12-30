@@ -1,12 +1,12 @@
 import type { BffEvent } from './event.ts';
-import { AppError } from '../internal/app-error.ts';
-import { constantTimeEqual, csrfTokenFor, randomToken, seal, unseal } from '../internal/crypto.ts';
-import { contextLocks, type ContextLock, type SessionView } from '../internal/context-lock.ts';
-import { flowAccess, type FlowAccess } from '../internal/flow-context.ts';
-import { recordLifetimes } from '../internal/record-lifetime.ts';
-import { digestStores, recordName } from '../internal/record-name.ts';
-import { shareable, type SharedRead } from '../internal/shared-read.ts';
-import type { BffConfig } from '../internal/settings.ts';
+import { AppError } from './internal/app-error.ts';
+import { constantTimeEqual, csrfTokenFor, randomToken, seal, unseal } from './internal/crypto.ts';
+import { contextLocks, type ContextLock, type SessionView } from './internal/context-lock.ts';
+import { flowAccess, type FlowAccess } from './internal/flow-context.ts';
+import { recordLifetimes } from './internal/record-lifetime.ts';
+import { digestStores, recordName } from './internal/record-name.ts';
+import { shareable, type SharedRead } from './internal/shared-read.ts';
+import type { BffConfig } from './internal/settings.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 
 // The sealed per-browser server context. The browser holds only an opaque id in an HttpOnly __Host- cookie; the

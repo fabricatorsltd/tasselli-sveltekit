@@ -1,4 +1,4 @@
-import type { BffEvent } from '../core/event.ts';
+import type { BffEvent } from '../event.ts';
 
 declare const deliveryAttestation: unique symbol;
 

@@ -2,7 +2,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { assert, test } from 'vitest';
 import { emailConfirmationForm } from './ceremonies.ts';
 import type { BffConfig } from './config.ts';
-import type { BffEvent } from './core/event.ts';
+import type { BffEvent } from '@tasselli/bff';
 import { forwardUpload, withUpload } from './files.ts';
 import type { Bff } from './index.ts';
 import type { Notifications } from './notifications.ts';

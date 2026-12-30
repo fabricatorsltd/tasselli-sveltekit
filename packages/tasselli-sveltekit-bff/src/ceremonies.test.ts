@@ -1,9 +1,9 @@
 import { assert, test } from 'vitest';
 import { actionConfirmation, ceremonyTable, createCeremonies, emailConfirmation, emailConfirmationCode, emailConfirmationCodeOperations, emailConfirmationForm, emailConfirmationOperation, field, linkPageHeaders, normalizeEmailCode, passkeyIdentifierLogin, providerReauthentication, providerReauthenticationOperation, tasselliCeremonies, oidcBegin, oidcNative, oidcResume, type CeremonyEntry, type CeremonyTable } from './ceremonies.ts';
 import { defineBffConfig } from './config.ts';
-import { AppError } from './internal/app-error.ts';
-import { sealFlow, unsealFlow } from './internal/crypto.ts';
-import { recordName } from './internal/record-name.ts';
+import { AppError } from '../../tasselli-bff/src/internal/app-error.ts';
+import { sealFlow, unsealFlow } from '../../tasselli-bff/src/internal/crypto.ts';
+import { recordName } from '../../tasselli-bff/src/internal/record-name.ts';
 import type { RouteMatcher, UpstreamObservation } from './transport.ts';
 import { createContextLayer, type KitContext } from './context.ts';
 import { createElevation } from './elevation.ts';

@@ -1,9 +1,9 @@
 import type { RequestEvent } from '@sveltejs/kit';
-import * as core from './core/notifications.ts';
+import * as core from '@tasselli/bff/notifications';
 import type { Bff } from './index.ts';
 
 // The SvelteKit entry: the names of the core, those that carry the event bound to RequestEvent.
-export * from './core/notifications.ts';
+export * from '@tasselli/bff/notifications';
 
 export interface NotificationsOptions<Product> extends core.NotificationsOptions<Product, RequestEvent> {}
 

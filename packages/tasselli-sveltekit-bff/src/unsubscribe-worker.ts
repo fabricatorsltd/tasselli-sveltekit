@@ -1,8 +1,8 @@
 import type { RequestEvent } from '@sveltejs/kit';
-import * as core from './core/unsubscribe-worker.ts';
+import * as core from '@tasselli/bff/unsubscribe-worker';
 
 // The SvelteKit entry: the names of the core, those that carry the event bound to RequestEvent.
-export * from './core/unsubscribe-worker.ts';
+export * from '@tasselli/bff/unsubscribe-worker';
 
 export interface UnsubscribeWorkerOptions extends core.UnsubscribeWorkerOptions<RequestEvent> {}
 

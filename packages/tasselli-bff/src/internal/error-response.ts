@@ -1,8 +1,8 @@
 import { AppError } from './app-error.ts';
 import { errorFieldList } from './field-errors.ts';
 import { bodyError } from './json-body.ts';
-import type { BffEvent } from '../core/event.ts';
-import { visibleTraceId, type TraceLocals } from '../core/trace.ts';
+import type { BffEvent } from '../event.ts';
+import { visibleTraceId, type TraceLocals } from '../trace.ts';
 
 /** A Guid in Tasselli's "D" spelling, the only one a user id is passed on in. */
 export const canonicalGuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

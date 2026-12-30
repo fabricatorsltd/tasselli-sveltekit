@@ -8,7 +8,7 @@ import { afterEach, assert, test, vi } from 'vitest';
 import { defineBffConfig } from './config.ts';
 import { createContextLayer, namespacedStore } from './context.ts';
 import { fileContextStore } from './context-file-store.ts';
-import { seal } from './internal/crypto.ts';
+import { seal } from '../../tasselli-bff/src/internal/crypto.ts';
 import { requestEvent } from './testing.ts';
 
 let directory: string | undefined;

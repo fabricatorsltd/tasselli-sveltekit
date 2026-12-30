@@ -2,7 +2,7 @@
 // timers and streams of that runtime.
 import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
-import { AppError } from './internal/app-error.ts';
+import { AppError } from '../../tasselli-bff/src/internal/app-error.ts';
 import { requestEvent } from './testing.ts';
 import { createTransport } from './transport.ts';
 

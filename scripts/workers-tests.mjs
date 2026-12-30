@@ -10,7 +10,7 @@ import { sourceAliases } from './source-aliases.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, '.artifacts', 'workers-tests');
-const packages = ['tasselli-presentation', 'tasselli-seo', 'tasselli-sveltekit-presentation', 'tasselli-sveltekit-bff', 'tasselli-sveltekit-seo', 'tasselli-sveltekit-ui'];
+const packages = ['tasselli-presentation', 'tasselli-seo', 'tasselli-bff', 'tasselli-sveltekit-presentation', 'tasselli-sveltekit-bff', 'tasselli-sveltekit-seo', 'tasselli-sveltekit-ui'];
 
 const files = [];
 for (const name of packages) {
@@ -30,7 +30,7 @@ await writeFile(
   entry,
   [
     `import { runAll } from ${JSON.stringify(shim)};`,
-    `export { ContextStoreObject } from ${JSON.stringify(join(root, 'packages', 'tasselli-sveltekit-bff', 'src', 'context-durable-object.ts'))};`,
+    `export { ContextStoreObject } from ${JSON.stringify(join(root, 'packages', 'tasselli-bff', 'src', 'context-durable-object.ts'))};`,
     ...files.flatMap((file) => {
       const name = relative(root, file);
       return [`import ${JSON.stringify(marker + encodeURIComponent(name))};`, `import ${JSON.stringify(file)};`];

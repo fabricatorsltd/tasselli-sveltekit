@@ -4,7 +4,7 @@ import { defineBffConfig } from './config.ts';
 import { proofHeader } from './elevation.ts';
 import { forwardUpload, withUpload, type UploadedBody } from './files.ts';
 import { createBff } from './index.ts';
-import { uploadBudget } from './internal/upload-budget.ts';
+import { uploadBudget } from '../../tasselli-bff/src/internal/upload-budget.ts';
 import { createSession } from './session.ts';
 import {
   fakeSend,

@@ -2,7 +2,7 @@ import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
 import { createContextLayer, type KitContext } from './context.ts';
 import { createElevation, elevation, proofHeader, type ElevationOptions } from './elevation.ts';
-import { AppError } from './internal/app-error.ts';
+import { AppError } from '../../tasselli-bff/src/internal/app-error.ts';
 import { createSession } from './session.ts';
 import type { Dispatch, NotDispatched, Upstream } from './transport.ts';
 import {

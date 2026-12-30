@@ -1,24 +1,24 @@
 import type { BffEvent } from './event.ts';
-import { chosenLocale } from '@tasselli/sveltekit-presentation/locale';
-import { AppError } from '../internal/app-error.ts';
-import { errorFieldList, type ErrorField } from '../internal/field-errors.ts';
-import { callLimit, type CallLimit } from '../internal/call-limit.ts';
-import { clientAddressReader } from '../internal/client-address.ts';
-import { answerError, canonicalGuid, errorOrigin } from '../internal/error-response.ts';
-import { entityTag, headersFrom, idempotencyKeyPattern, strongEntityTag } from '../internal/header-values.ts';
-import { fileBody, fileLength } from '../internal/file-body.ts';
-import { bodyError } from '../internal/json-body.ts';
-import type { BffConfig, BffSettings } from '../internal/settings.ts';
-import { observedOperation, onAmbiguousElevation, retryUndispatchedElevation, shortLimit, type ElevationRecovery, type ElevationRetry, type NotDispatched, type ObservedOperation, type Send, type ShortLimit, type Upstream, type UpstreamOperation } from '../internal/send.ts';
-import { defaultSend, forwardedHeaders, safePath } from '../internal/target.ts';
-import { onWorkers } from '../internal/upload-body.ts';
-import { uploadBudget } from '../internal/upload-budget.ts';
-import { checkUpload, checkUploadRoute, uploadCalls, uploadGates, type UploadBytes } from '../internal/upload.ts';
+import { chosenLocale } from '@tasselli/presentation/locale';
+import { AppError } from './internal/app-error.ts';
+import { errorFieldList, type ErrorField } from './internal/field-errors.ts';
+import { callLimit, type CallLimit } from './internal/call-limit.ts';
+import { clientAddressReader } from './internal/client-address.ts';
+import { answerError, canonicalGuid, errorOrigin } from './internal/error-response.ts';
+import { entityTag, headersFrom, idempotencyKeyPattern, strongEntityTag } from './internal/header-values.ts';
+import { fileBody, fileLength } from './internal/file-body.ts';
+import { bodyError } from './internal/json-body.ts';
+import type { BffConfig, BffSettings } from './internal/settings.ts';
+import { observedOperation, onAmbiguousElevation, retryUndispatchedElevation, shortLimit, type ElevationRecovery, type ElevationRetry, type NotDispatched, type ObservedOperation, type Send, type ShortLimit, type Upstream, type UpstreamOperation } from './internal/send.ts';
+import { defaultSend, forwardedHeaders, safePath } from './internal/target.ts';
+import { onWorkers } from './internal/upload-body.ts';
+import { uploadBudget } from './internal/upload-budget.ts';
+import { checkUpload, checkUploadRoute, uploadCalls, uploadGates, type UploadBytes } from './internal/upload.ts';
 import { childTraceparent, isTraceId, traceFromRequest, visibleTraceId, type Trace, type TraceLocals } from './trace.ts';
 
-export type { ErrorField } from '../internal/field-errors.ts';
-export { AppError, type ActionChallengeView, type AppErrorDetails, type ErrorSource } from '../internal/app-error.ts';
-export type { Dispatch, NotDispatched, Send, Upstream, UpstreamOperation } from '../internal/send.ts';
+export type { ErrorField } from './internal/field-errors.ts';
+export { AppError, type ActionChallengeView, type AppErrorDetails, type ErrorSource } from './internal/app-error.ts';
+export type { Dispatch, NotDispatched, Send, Upstream, UpstreamOperation } from './internal/send.ts';
 
 // The runtime-neutral transport core. Every backend request is built from scratch: browser headers, cookies and
 // Authorization never become backend authority. A request reaches the backend only when a registered route matcher

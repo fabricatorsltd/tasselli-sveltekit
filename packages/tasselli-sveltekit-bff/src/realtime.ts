@@ -1,11 +1,11 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import type { Handle } from '@sveltejs/kit/hooks';
-import { createRealtimeGate, type RealtimeHub, type RealtimeOptions } from './core/realtime.ts';
+import { createRealtimeGate, type RealtimeHub, type RealtimeOptions } from '@tasselli/bff/realtime';
 import type { Bff } from './index.ts';
 
 // The SvelteKit handle over the realtime gate of the core, which is not public.
-export { realtimeDefaults, realtimeSessionChangedReason, realtimeSignedOutReason, realtimeSinkKey, realtimeSinkVersion } from './core/realtime.ts';
-export type { RealtimeAdmission, RealtimeConnectResult, RealtimeEndCause, RealtimeHub, RealtimeLimits, RealtimeOptions, RealtimeProbeAnswer, RealtimeUpgradeSink } from './core/realtime.ts';
+export { realtimeDefaults, realtimeSessionChangedReason, realtimeSignedOutReason, realtimeSinkKey, realtimeSinkVersion } from '@tasselli/bff/realtime';
+export type { RealtimeAdmission, RealtimeConnectResult, RealtimeEndCause, RealtimeHub, RealtimeLimits, RealtimeOptions, RealtimeProbeAnswer, RealtimeUpgradeSink } from '@tasselli/bff/realtime';
 
 export interface Realtime {
   /** First in `sequence(realtime.handle, kitHandle, productHandle)`. */

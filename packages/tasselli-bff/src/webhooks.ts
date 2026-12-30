@@ -1,12 +1,12 @@
 import type { BffEvent, BffHandler } from './event.ts';
 import type { KitContext } from './context.ts';
 import type { Bff } from './index.ts';
-import { AppError } from '../internal/app-error.ts';
-import { answerError } from '../internal/error-response.ts';
-import { bffInternals } from '../internal/bff-internals.ts';
-import { confirmedWrites } from '../internal/confirmed-write.ts';
-import { readJsonBody } from '../internal/json-body.ts';
-import { safePath } from '../internal/target.ts';
+import { AppError } from './internal/app-error.ts';
+import { answerError } from './internal/error-response.ts';
+import { bffInternals } from './internal/bff-internals.ts';
+import { confirmedWrites } from './internal/confirmed-write.ts';
+import { readJsonBody } from './internal/json-body.ts';
+import { safePath } from './internal/target.ts';
 import { envelopeValue } from './session.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 import type { RouteMatcher } from './transport.ts';

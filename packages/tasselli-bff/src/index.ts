@@ -1,14 +1,16 @@
 import type { BffEvent, BffHandler } from './event.ts';
 import { ceremonyTable, createCeremonies, type Ceremonies, type CeremoniesOptions, type CeremonyTable } from './ceremonies.ts';
 import { createContextLayer, type ContextLayer, type ContextStore, type ProductContextDefinition } from './context.ts';
-import type { CsrfStrategy } from '../csrf.ts';
+import type { CsrfStrategy } from './csrf.ts';
 import { createElevation, type Elevation, type ElevationOptions } from './elevation.ts';
-import { bffInternals, type BffInternals } from '../internal/bff-internals.ts';
-import { headerField } from '../internal/header-values.ts';
-import type { BffConfig } from '../internal/settings.ts';
-import { providerRegistry, type Provider, type ProviderRegistry } from '../providers.ts';
+import { bffInternals, type BffInternals } from './internal/bff-internals.ts';
+import { headerField } from './internal/header-values.ts';
+import type { BffConfig } from './internal/settings.ts';
+import { providerRegistry, type Provider, type ProviderRegistry } from './providers.ts';
 import { createSession, type Session, type SessionOptions, type SessionStrategy } from './session.ts';
 import { tasselliHeaders, type RouteMatcher, type Transport, type TransportOptions } from './transport.ts';
+
+export type { BffCookieOptions, BffCookies, BffEvent, BffHandler } from './event.ts';
 
 // One factory for the whole BFF: the context layer, the session with its transport, step-up and the ceremonies,
 // built from one options object. Workers-safe: the store is passed in, so the Node file store is never imported.

@@ -2,8 +2,8 @@ import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
 import type { ContextStore, KitContext } from './context.ts';
 import { createBff, type Bff } from './index.ts';
-import { identityListeners } from './internal/identity-listeners.ts';
-import { createRealtimeLimiter, realtimeSessionChangedReason, relayWorkersSockets } from './internal/realtime-relay.ts';
+import { identityListeners } from '../../tasselli-bff/src/internal/identity-listeners.ts';
+import { createRealtimeLimiter, realtimeSessionChangedReason, relayWorkersSockets } from '../../tasselli-bff/src/internal/realtime-relay.ts';
 import {
   createRealtime,
   realtimeSignedOutReason,

@@ -1,6 +1,6 @@
-import type { BffEvent, BffHandler } from '../core/event.ts';
-import type { KitContext } from '../core/context.ts';
-import type { Bff } from '../core/index.ts';
+import type { BffEvent, BffHandler } from '../event.ts';
+import type { KitContext } from '../context.ts';
+import type { Bff } from '../index.ts';
 import { holdRenewal, isAccessRefusal, isPlaceRefusal, noteHandshake, placeRefused, readAccessRefusal } from './access-refusal.ts';
 import { AppError } from './app-error.ts';
 import { bffInternals } from './bff-internals.ts';
@@ -13,8 +13,8 @@ import { identityListeners } from './identity-listeners.ts';
 import { createRealtimeLimiter } from './realtime-relay.ts';
 import { BffConfigurationError } from './settings.ts';
 import { defaultSend, forwardedHeaders, safePath } from './target.ts';
-import { childTraceparent, visibleTraceId, type TraceLocals } from '../core/trace.ts';
-import { forwardedUserAgent } from '../core/transport.ts';
+import { childTraceparent, visibleTraceId, type TraceLocals } from '../trace.ts';
+import { forwardedUserAgent } from '../transport.ts';
 
 // The server-sent event fallback of a hub that pushes content-free notices, shared by the notification stream and the
 // presence stream: admission checks, caps, eviction, lifetime and the `retry` and `denied` rules are one piece of code,

@@ -1,4 +1,4 @@
-import type { HttpMethod, RouteMatcher } from '../core/transport.ts';
+import type { HttpMethod, RouteMatcher } from '../transport.ts';
 import { AppError } from './app-error.ts';
 import { idempotencyKeyPattern, mediaTypeOf } from './header-values.ts';
 import { memoryFactor, type Reservation, type UploadBudget } from './upload-budget.ts';

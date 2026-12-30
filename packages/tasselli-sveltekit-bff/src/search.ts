@@ -1,9 +1,9 @@
 import type { RequestEvent } from '@sveltejs/kit';
-import * as core from './core/search.ts';
+import * as core from '@tasselli/bff/search';
 import type { Bff } from './index.ts';
 
 // The SvelteKit entry: the names of the core, those that carry the event bound to RequestEvent.
-export * from './core/search.ts';
+export * from '@tasselli/bff/search';
 
 /** The route handlers; each checks its method and answers 404 `Bff.RouteRejected` for another. */
 export interface Search extends core.Search<RequestEvent> {}

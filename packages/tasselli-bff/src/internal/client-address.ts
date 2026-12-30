@@ -1,4 +1,4 @@
-import type { BffEvent } from '../core/event.ts';
+import type { BffEvent } from '../event.ts';
 
 // The client address as the backend and the Kit's own counters take it. The platform decides where it comes from
 // (`event.getClientAddress()`): the socket, or the header a proxy sets, whose form is the proxy's.

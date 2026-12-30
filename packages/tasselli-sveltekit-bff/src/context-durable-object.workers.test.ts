@@ -3,8 +3,8 @@ import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
 import { createContextLayer, namespacedStore } from './context.ts';
 import { ContextStoreObject, durableObjectContextStore, type ContextObjectNamespace } from './context-durable-object.ts';
-import { recordLifetimes } from './internal/record-lifetime.ts';
-import { recordName } from './internal/record-name.ts';
+import { recordLifetimes } from '../../tasselli-bff/src/internal/record-lifetime.ts';
+import { recordName } from '../../tasselli-bff/src/internal/record-name.ts';
 import { requestEvent } from './testing.ts';
 
 const namespace = () => (globalThis as { __kitWorkersEnv?: { CONTEXT_STORE: ContextObjectNamespace } }).__kitWorkersEnv!.CONTEXT_STORE;

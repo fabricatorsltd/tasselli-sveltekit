@@ -1,10 +1,10 @@
 import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
-import * as core from './core/ceremonies.ts';
+import * as core from '@tasselli/bff/ceremonies';
 import type { ContextLayer } from './context.ts';
 import type { Elevation } from './elevation.ts';
 
 // The SvelteKit entry: the names of the core, those that carry the event bound to RequestEvent.
-export * from './core/ceremonies.ts';
+export * from '@tasselli/bff/ceremonies';
 
 export interface CeremoniesOptions<Product, State = unknown> extends core.CeremoniesOptions<Product, State, RequestEvent> {}
 
