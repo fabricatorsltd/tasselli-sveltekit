@@ -20,6 +20,10 @@ route arrivano al Kit tramite opzioni e callback.
 | `@tasselli/sveltekit-tools` | Dipendenza di sviluppo: controlli dei cataloghi, protezione del dev server, controlli SEO e una CLI |
 | `@tasselli/sveltekit-ui` | Componenti Svelte 5 e schermate di accesso e sicurezza, personalizzabili con proprietà CSS |
 
+Il codice che non richiede né SvelteKit né Svelte è in quattro pacchetti, installati da quelli qui sopra:
+`@tasselli/bff`, `@tasselli/presentation`, `@tasselli/seo` e `@tasselli/ui-core`. Installali direttamente solo per
+scrivere un kit per un altro framework.
+
 Tutti i pacchetti condividono la stessa versione, da fissare in modo esatto. Il README di ogni pacchetto elenca i
 suoi subpath.
 

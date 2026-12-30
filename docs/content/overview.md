@@ -56,6 +56,10 @@ This documentation describes the **0.10.0** release. The table lists the availab
 
 `@tasselli/sveltekit-ui` is complete in this release: the primitives, the ceremony screens (step-up dialog, sign-in flow, security and accessibility panels) and the notification screens (bell, inbox and settings).
 
+After 0.10.0, the code that needs neither SvelteKit nor Svelte is in four packages of its own: `@tasselli/bff`,
+`@tasselli/presentation`, `@tasselli/seo` and `@tasselli/ui-core`. The SvelteKit packages bring them along, so a product on
+SvelteKit does not name them. They are for authors of a kit for another framework, and the README of each lists its subpaths.
+
 ## What the Kit does not model
 
 Tenancy, organizations, workspaces, roles and invitations; drafts and other pending product work; navigation and

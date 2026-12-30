@@ -20,6 +20,10 @@ callbacks.
 | `@tasselli/sveltekit-tools` | Development dependency: catalog checks, dev server hardening, SEO checks and a CLI |
 | `@tasselli/sveltekit-ui` | Svelte 5 primitives and sign-in and security screens, themed with CSS custom properties |
 
+The code that needs neither SvelteKit nor Svelte is in four packages that the ones above bring along:
+`@tasselli/bff`, `@tasselli/presentation`, `@tasselli/seo` and `@tasselli/ui-core`. Install them directly only to write a
+kit for another framework.
+
 All packages share one version. Pin it exactly. Each package README lists its subpaths.
 
 ## Quickstart
