@@ -2,9 +2,12 @@ import { createHash, randomBytes } from 'node:crypto';
 import { request as httpRequest, type Agent as HttpAgent, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http';
 import { request as httpsRequest, type Agent as HttpsAgent } from 'node:https';
 import type { Socket } from 'node:net';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import type { BffConfig } from './config.ts';
 import type { BffEvent } from './event.ts';
 import { accessRefusalIn, mayRefuseAccess, refusalBodyBytes, refusalBodyMs } from './internal/access-refusal.ts';
+import { withSignal } from './internal/request-signal.ts';
 import {
   answerUnsubscribe,
   unsubscribeAnswerHeaders,
@@ -15,10 +18,13 @@ import {
   unsubscribeTimeoutMs,
   type UnsubscribeSend,
 } from './internal/unsubscribe.ts';
+import { webForwarders } from './internal/web-forwarder.ts';
 import type { NotificationHubConnector, NotificationHubSocket } from './notifications.ts';
+import type { WebRoute } from './web.ts';
 
 // Node-only: the upstream WebSocket of the realtime relay and of the server-sent event streams, and the forwarder of
-// one-click unsubscribe requests, for the server of any framework on Node. No WebSocket library: the bytes are relayed.
+// one-click unsubscribe requests, for the server of any framework on Node; and the listener for the handler of `/web`. No
+// WebSocket library: the bytes are relayed.
 
 /** The GUID of RFC 6455 section 1.3, appended to the key for `Sec-WebSocket-Accept`. */
 export const websocketGuid = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -377,8 +383,34 @@ function nodeSend(tls: NodeRealtimeTls | undefined): UnsubscribeSend {
  * it. Throws for an invalid option, for a configuration that cannot be used and for a backend binding.
  */
 export function nodeUnsubscribeForwarder<E extends BffEvent = BffEvent>(options: NodeUnsubscribeOptions<E>, clientAddress: (req: IncomingMessage) => string | undefined): NodeUnsubscribeForwarder {
-  const { prefix, upstream, names } = unsubscribeSettings(options);
+  unsubscribeSettings(options);
   if (typeof clientAddress !== 'function') throw new TypeError('nodeUnsubscribeForwarder needs clientAddress, the function that answers the address of the client.');
+  const { prefix, answer } = unsubscribeAnswers(options);
+  const forward = async (req: IncomingMessage, res: ServerResponse) => {
+    // The forwarder answers before the body may be read in full: the connection is not reused.
+    res.shouldKeepAlive = false;
+    const { status, headers } = await answer(
+      () => ({ url: new URL(req.url ?? '/', 'http://localhost'), contentType: req.headers['content-type'] ?? null, readBody: () => readNodeBody(req), clientAddress: clientAddress(req) }),
+      (req.method ?? 'GET').toUpperCase(),
+      { req },
+    );
+    if (res.headersSent) return;
+    res.writeHead(status, headers);
+    res.end();
+  };
+  return Object.freeze({ takes: (req: IncomingMessage) => underUnsubscribePrefix(requestPath(req), prefix), forward });
+}
+
+interface UnsubscribeSource {
+  url: URL;
+  contentType: string | null;
+  readBody: () => Promise<Uint8Array<ArrayBuffer> | undefined>;
+  clientAddress: string | undefined;
+}
+
+/** What answers a request under the prefix, whatever server it came through. Throws as `nodeUnsubscribeForwarder` does. */
+function unsubscribeAnswers<E extends BffEvent>(options: NodeUnsubscribeOptions<E>) {
+  const { prefix, upstream, names } = unsubscribeSettings(options);
   const send = nodeSend(options.tls);
   let checked: ReturnType<BffConfig<E>>;
   try {
@@ -387,35 +419,181 @@ export function nodeUnsubscribeForwarder<E extends BffEvent = BffEvent>(options:
     throw new TypeError(`unsubscribe.config is invalid: ${error instanceof Error ? error.message : 'unknown error'}`);
   }
   if (checked.backend.kind !== 'origin') throw new TypeError('unsubscribe needs a backend origin: a backend binding cannot be reached from Node.');
-  const forward = async (req: IncomingMessage, res: ServerResponse) => {
-    // The forwarder answers before the body may be read in full: the connection is not reused.
-    res.shouldKeepAlive = false;
-    let status = 200;
-    let headers: Record<string, string> = { ...unsubscribeAnswerHeaders };
+  const answer = async (read: () => UnsubscribeSource, method: string, platform: unknown): Promise<{ status: number; headers: Record<string, string> }> => {
     try {
-      const config = options.config({ platform: { req } } as never);
+      const config = options.config({ platform } as never);
       if (config.backend.kind !== 'origin') throw new TypeError('unsubscribe needs a backend origin.');
-      const url = new URL(req.url ?? '/', 'http://localhost');
-      const answer = await answerUnsubscribe(
-        {
-          method: req.method ?? 'GET',
-          pathname: url.pathname,
-          search: url.search,
-          contentType: req.headers['content-type'] ?? null,
-          readBody: () => readNodeBody(req),
-          clientAddress: clientAddress(req),
-        },
+      const { url, ...source } = read();
+      return await answerUnsubscribe(
+        { ...source, method, pathname: url.pathname, search: url.search },
         { prefix, upstream, origin: config.backend.origin, backendOrigins: [new URL(config.backend.origin).origin], bffSecret: config.bffSecret, headers: names, send },
       );
-      status = answer.status;
-      headers = answer.headers;
     } catch (error) {
       console.error(`[unsubscribe] the request failed: ${error instanceof Error ? error.name : 'unknown'}`);
-      if ((req.method ?? '').toUpperCase() !== 'POST') status = 404;
+      return { status: method === 'POST' ? 200 : 404, headers: { ...unsubscribeAnswerHeaders } };
     }
-    if (res.headersSent) return;
-    res.writeHead(status, headers);
-    res.end();
   };
-  return Object.freeze({ takes: (req: IncomingMessage) => underUnsubscribePrefix(requestPath(req), prefix), forward });
+  return { prefix, answer };
+}
+
+// As `readNodeBody`: past the limit or the time the rest is left alone, since to cancel it can close the connection.
+async function readWebBody(request: Request): Promise<Uint8Array<ArrayBuffer> | undefined> {
+  if (Number(request.headers.get('content-length') ?? 0) > unsubscribeBodyLimit) return undefined;
+  if (!request.body) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), unsubscribeTimeoutMs)));
+  try {
+    for (;;) {
+      const next = await Promise.race([reader.read(), late]);
+      if (!next) return undefined;
+      if (next.done) return new Uint8Array(Buffer.concat(chunks));
+      size += next.value.byteLength;
+      if (size > unsubscribeBodyLimit) return undefined;
+      chunks.push(next.value);
+    }
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * The one-click unsubscribe forwarder as a route of `createWebHandler`: it answers everything under its prefix with the
+ * answers of `nodeUnsubscribeForwarder`. The one route without a check of the origin, since a mailbox provider posts its
+ * form without one: it reads no cookie, and the path, which holds a token, stays out of the log. The configuration and
+ * the host are checked as on every route. Throws as `nodeUnsubscribeForwarder` does. Workers keep `/unsubscribe-worker`.
+ */
+export function unsubscribeRoute<E extends BffEvent = BffEvent>(options: NodeUnsubscribeOptions<E>): WebRoute<E> {
+  const { prefix, answer } = unsubscribeAnswers(options);
+  const route: WebRoute<E> = Object.freeze({
+    method: 'POST',
+    path: prefix,
+    handler: () => {
+      throw new TypeError('unsubscribeRoute() works in the routes of createWebHandler only.');
+    },
+  });
+  webForwarders.set(route, {
+    prefix,
+    async answer(request, url, platform, clientAddress) {
+      const { status, headers } = await answer(() => ({ url, contentType: request.headers.get('content-type'), readBody: () => readWebBody(request), clientAddress: clientAddress() }), request.method, platform);
+      return new Response(null, { status, headers });
+    },
+  });
+  return route;
+}
+
+/** What the listener passes to the handler: `req` is the request of Node, with the address of its socket. */
+export interface NodePlatform {
+  readonly req: IncomingMessage;
+}
+
+export interface NodeListenerOptions {
+  /** The public origin, such as `https://app.example`: the base of every request URL. The `Host` header is not used for it. */
+  origin: string;
+}
+
+// The body of a request, read from the connection only when something asks for it: a host that serves the request itself
+// after the handler finds it untouched. `drop` throws the rest away, so the connection can take another request.
+function nodeBody(req: IncomingMessage): { stream: ReadableStream<Uint8Array> | null; drop(): void } {
+  if (req.headers['transfer-encoding'] === undefined && !(Number(req.headers['content-length']) > 0)) return { stream: null, drop: () => undefined };
+  let started = false;
+  let dropped = false;
+  const drop = () => {
+    dropped = true;
+    req.resume();
+  };
+  const stream = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        if (!started) {
+          started = true;
+          let ended = false;
+          const end = (finish: () => void) => {
+            if (ended) return;
+            ended = true;
+            if (!dropped) finish();
+          };
+          req.pause();
+          req.on('data', (chunk: Buffer) => {
+            if (dropped) return;
+            controller.enqueue(new Uint8Array(chunk));
+            req.pause();
+          });
+          req.on('end', () => end(() => controller.close()));
+          req.on('error', (error) => end(() => controller.error(error)));
+          req.on('close', () => end(() => controller.error(new Error('The connection closed before the end of the body.'))));
+          if (req.destroyed) return end(() => controller.error(new Error('The connection is closed.')));
+        }
+        req.resume();
+      },
+      // Not the end of the connection: the client may still get its answer.
+      cancel: drop,
+    },
+    { highWaterMark: 0 },
+  );
+  return { stream, drop };
+}
+
+/**
+ * The listener of a `node:http` server for the handler of `/web`: `createServer(createNodeListener(handle, { origin }))`.
+ * What the handler leaves goes to `next`, as in Express, or answers an empty 404. The signal of the request aborts when
+ * the client leaves before its answer is complete. The time limits are those of the server (`requestTimeout`).
+ */
+export function createNodeListener(
+  handle: (request: Request, platform: NodePlatform) => Promise<Response | undefined>,
+  options: NodeListenerOptions,
+): (req: IncomingMessage, res: ServerResponse, next?: () => void) => void {
+  if (typeof handle !== 'function') throw new TypeError('createNodeListener needs the handler of createWebHandler.');
+  const origin = options?.origin;
+  if (typeof origin !== 'string' || !URL.canParse(origin) || new URL(origin).origin !== origin) throw new TypeError('createNodeListener needs origin, the public origin such as https://app.example.');
+
+  const empty = (res: ServerResponse, status: number) => {
+    if (res.headersSent) return void res.destroy();
+    for (const name of res.getHeaderNames()) res.removeHeader(name);
+    res.writeHead(status, { 'cache-control': 'private, no-store', 'content-length': '0' }).end();
+  };
+
+  async function serve(req: IncomingMessage, res: ServerResponse, next: (() => void) | undefined): Promise<void> {
+    const left = new AbortController();
+    res.once('close', () => {
+      if (!res.writableFinished) left.abort();
+    });
+    const body = nodeBody(req);
+    let request: Request;
+    try {
+      // The path alone: a target with an origin of its own (a proxy request) or none is not for this server.
+      const url = new URL(origin + req.url);
+      if (!req.url?.startsWith('/') || url.origin !== origin) return empty(res, 400);
+      const headers = new Headers();
+      for (const [name, value] of Object.entries(req.headers)) for (const item of [value ?? []].flat()) headers.append(name, item);
+      const bodyless = req.method === 'GET' || req.method === 'HEAD';
+      request = withSignal(new Request(url, { method: req.method, headers, signal: left.signal, ...(bodyless ? {} : { body: body.stream, duplex: 'half' }) } as RequestInit), left.signal);
+    } catch {
+      // A method or a header the Request class refuses, such as TRACE.
+      return empty(res, 400);
+    }
+    const response = await handle(request, { req });
+    if (!response) return next ? next() : empty(res, 404);
+    res.once('finish', body.drop);
+    for (const [name, value] of response.headers) if (name !== 'set-cookie') res.setHeader(name, value);
+    const cookies = response.headers.getSetCookie();
+    if (cookies.length) res.setHeader('set-cookie', cookies);
+    res.writeHead(response.status);
+    if (!response.body) return void res.end();
+    // An event stream says nothing for a while, and its reader waits for the head.
+    res.flushHeaders();
+    // Cancels the body when the client leaves, and closes the connection when the body fails halfway.
+    await pipeline(Readable.fromWeb(response.body as never), res).catch(() => undefined);
+  }
+
+  return (req, res, next) => {
+    serve(req, res, next).catch((error: unknown) => {
+      console.error(`[web] a request failed: ${error instanceof Error ? error.name : 'unknown'}`);
+      empty(res, 500);
+    });
+  };
 }
