@@ -1,18 +1,26 @@
 # Release the packages
 
-The five packages are published to the public npm registry under the `@tasselli` scope, all at one version, by
+The nine packages are published to the public npm registry under the `@tasselli` scope, all at one version, by
 [publish.yaml](../../.github/workflows/publish.yaml) with npm trusted publishing (OIDC). No npm token is stored in the
 repository.
 
 | Package | Before 0.2.0 (GitHub Packages) | Directory | Depends on (Kit) |
 | --- | --- | --- | --- |
-| `@tasselli/sveltekit-presentation` | `@fabricatorsltd/tasselli-sveltekit-presentation` | `packages/tasselli-sveltekit-presentation` | none |
-| `@tasselli/sveltekit-seo` | `@fabricatorsltd/tasselli-sveltekit-seo` | `packages/tasselli-sveltekit-seo` | none |
-| `@tasselli/sveltekit-bff` | `@fabricatorsltd/tasselli-sveltekit-bff` | `packages/tasselli-sveltekit-bff` | presentation, seo (exact) |
+| `@tasselli/presentation` | new | `packages/tasselli-presentation` | none |
+| `@tasselli/seo` | new | `packages/tasselli-seo` | none |
+| `@tasselli/bff` | new | `packages/tasselli-bff` | presentation, seo (exact) |
+| `@tasselli/ui-core` | new | `packages/tasselli-ui-core` | presentation (exact) |
+| `@tasselli/sveltekit-presentation` | `@fabricatorsltd/tasselli-sveltekit-presentation` | `packages/tasselli-sveltekit-presentation` | `@tasselli/presentation` (exact) |
+| `@tasselli/sveltekit-seo` | `@fabricatorsltd/tasselli-sveltekit-seo` | `packages/tasselli-sveltekit-seo` | `@tasselli/seo` (exact) |
+| `@tasselli/sveltekit-bff` | `@fabricatorsltd/tasselli-sveltekit-bff` | `packages/tasselli-sveltekit-bff` | `@tasselli/bff`, sveltekit-presentation, sveltekit-seo (exact) |
 | `@tasselli/sveltekit-tools` | `@fabricatorsltd/tasselli-sveltekit-tools` | `packages/tasselli-sveltekit-tools` | none |
-| `@tasselli/sveltekit-ui` | `@fabricatorsltd/tasselli-sveltekit-ui` | `packages/tasselli-sveltekit-ui` | presentation (exact, optional peer) |
+| `@tasselli/sveltekit-ui` | `@fabricatorsltd/tasselli-sveltekit-ui` | `packages/tasselli-sveltekit-ui` | `@tasselli/ui-core` (exact), sveltekit-presentation (exact, optional peer) |
 
-Publishing order follows the dependencies: presentation, seo, bff, tools, ui.
+Publishing order follows the dependencies: presentation, seo, bff, sveltekit-presentation, sveltekit-seo, sveltekit-bff,
+sveltekit-tools, ui-core, sveltekit-ui.
+
+A package that npm does not know yet needs its trusted publisher (this repository, `publish.yaml`, environment
+`npmjs-push`) set up by an owner of the scope before the tag that first publishes it.
 
 ## Preflight
 
@@ -22,7 +30,7 @@ npm run build
 npm run release:preflight -- --tag v<version>
 ```
 
-The preflight (`scripts/release-preflight.mjs`) checks that the release is exactly the five packages above (none
+The preflight (`scripts/release-preflight.mjs`) checks that the release is exactly the nine packages above (none
 marked private), that they carry one version, that the tag names it, that every Kit dependency pins that exact
 version, and that `license`, `repository` and `publishConfig` (the public registry, public access) are in place. It
 packs each package, checks that every export target, `README.md` and `LICENSE` are in the tarball, and runs
@@ -65,7 +73,7 @@ A push of the tag `v<version>`, or a manual run on that tag, starts five jobs:
    rules, installs nothing, checks each tarball against `SHA256SUMS`, reads names and versions from the tarballs,
    checks them against the tag, and runs `npm publish` per tarball in dependency order. Only this job has
    `id-token: write`. A version already on the registry with the same bytes is skipped, so a run again after a partial
-   release finishes it; one with other bytes stops the run. A set of tarballs other than the five packages is refused
+   release finishes it; one with other bytes stops the run. A set of tarballs other than the nine packages is refused
    before anything is published.
 
 npm generates provenance for eligible trusted publishes from a public repository. It records it in the public Sigstore
