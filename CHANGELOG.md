@@ -14,10 +14,13 @@ older instance first, or update all of them to 0.10.0 and then to this version.
 - `@tasselli/sveltekit-bff`: stored contexts are sealed under a subkey of `STATE_KEY` for records alone. A context sealed
   before still opens, and moves to the subkey with its next write. A rollback to 0.10.0 keeps the sessions; one to an earlier
   version does not.
-- The code that needs neither SvelteKit nor Svelte is now in four packages of its own (RFC 0018, first three parts):
+- The code that needs neither SvelteKit nor Svelte is now in four packages of its own (RFC 0018, first four parts):
   `@tasselli/presentation`, `@tasselli/seo`, `@tasselli/bff` and `@tasselli/ui-core`. The SvelteKit packages depend on them
-  with the exact version and export the same names, so a product on SvelteKit changes nothing. They are for authors of a kit
-  for another framework.
+  with the exact version and export the same names, so a product on SvelteKit changes nothing. They are for an
+  application without SvelteKit and for authors of a kit for another framework.
+- `@tasselli/bff`: an application without SvelteKit, such as one built to static files, serves the BFF with
+  `createWebHandler` of `/web`, on Node and on Workers, with the checks of the SvelteKit adapter in the same order. `/node`
+  adds `createNodeListener` and `unsubscribeRoute`. It relays no WebSocket. See [the guide](docs/content/web-handler.md).
 - `@tasselli/sveltekit-bff`: a context layer, a session or an elevation made by another copy of the package is refused with
   a `TypeError` when something is made from it. Before, such a session ran without its lock per browser. An `AppError` or a
   `BffConfigurationError` of another copy is now recognized.
