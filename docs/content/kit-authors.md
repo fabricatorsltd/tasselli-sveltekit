@@ -17,8 +17,8 @@ It is new after 0.10.0. All packages share one version: pin it exactly. Before 1
 | `@tasselli/seo` | The indexing policy, head data, structured data, sitemap, llms.txt, robots | Both |
 | `@tasselli/ui-core` | The logic, messages and theme of the screens, without components | Browser, loads on a server |
 
-The `package.json` of each names its subpaths, and its README says what they hold. Neither `ui-core` nor `presentation` depends on `bff`: keep it that way in your
-package, so that no server code reaches a browser bundle.
+The `package.json` of each names its subpaths, and its README says what they hold. Neither `ui-core` nor `presentation`
+depends on `bff`: keep it that way in your package, so that no server code reaches a browser bundle.
 
 ## The server: a handler or the steps
 
@@ -30,13 +30,18 @@ middleware of its own, call the steps of `@tasselli/bff/hooks` around your route
 `event.params`. `unsubscribeRoute` is the exception: only `createWebHandler` serves it. On a Node server of your own use
 `nodeUnsubscribeForwarder` of `/node`, after `checkNodeUnsubscribeOptions`; on Workers, `/unsubscribe-worker`.
 
+A router of your own matches as the web handler does. It splits the path before it decodes, and answers 404 to an empty
+segment, an invalid escape, and a segment that holds a slash or a backslash once decoded: a product route may put a
+parameter in the path of a call to the backend. A literal segment goes before a `{name}`. The lists write `/x/{id}`,
+while `route.id` must be `/x/[id]`.
+
 ## The event you supply
 
 Every handler takes a `BffEvent`, exported by the root entry.
 
 | Member | What your adapter puts there |
 | --- | --- |
-| `request`, `url` | The `Request`, with its `signal`, and its parsed address |
+| `request`, `url` | The `Request`, with its `signal` and the `Host` header the client sent, and its parsed address |
 | `params`, `route.id` | The parameters, decoded once, and the matched route in SvelteKit's syntax: `/api/orders/[id]`. The indexing policy compares it |
 | `cookies` | `get`, `getAll`, `set`, `delete`, `serialize` |
 | `locals` | One empty object for the request. The core keeps the trace and the presentation in it |
@@ -44,6 +49,11 @@ Every handler takes a `BffEvent`, exported by the root entry.
 | `isSubRequest` | `true` only for a request your server made to itself, in process. It skips the host and origin checks, so never take it from what the client sent |
 | `getClientAddress()` | The address the host vouches for, or `''`. The backend limits sign-in attempts by it: [read no header a client can write](web-handler.md#the-address-of-the-client) |
 | `setHeaders(headers)` | Headers to put on the response. Refuse `set-cookie` here |
+
+The steps compare `Host` with the public origin and answer 421 when it differs or is missing. The option
+`hostCheck: 'url'` compares the host of `request.url` instead. Use it only where the runtime builds that address from the
+host it received, as Workers do. An adapter that builds it from the configured origin would compare the origin with
+itself, and the check would always pass.
 
 An adapter keeps four rules:
 
@@ -54,7 +64,7 @@ An adapter keeps four rules:
   fields does not do.
 
 Your adapter sends a cookie `Secure`, `HttpOnly` and `SameSite=Lax` unless the caller says otherwise, each in its own
-`Set-Cookie` header.
+`Set-Cookie` header. `path` has no default: the caller always names it.
 
 ## The steps, in order
 
@@ -70,6 +80,11 @@ export interface Adapter {
   formOrigins(event: BffEvent): readonly string[];
   /** A new response that also carries the cookies and the headers set during the request. */
   written(event: BffEvent, response: Response): Response;
+  /**
+   * Forgets the headers set for a body that is not sent: content-disposition, content-encoding, content-length,
+   * content-type and etag.
+   */
+  dropBodyHeaders(event: BffEvent): void;
 }
 
 export type LocaleMiddleware = (request: Request, resolve: (args: { request: Request; locale: string }) => Promise<Response>) => Promise<Response>;
@@ -88,6 +103,7 @@ export function createRunner(config: BffConfig, adapter: Adapter, middleware?: L
       try {
         response = await route(routeEvent(state, request));
       } catch (error) {
+        adapter.dropBodyHeaders(event);
         response = errorResponse(error instanceof PageNotFoundError ? new AppError('Bff.RouteRejected', 404) : error, event);
       }
       return steps.finishResponse(state, adapter.written(event, response));
@@ -120,13 +136,15 @@ The steps take the options of [`createHandle`](hooks.md), but `paraglide`, `page
 - **Honeypot.** After `openRequest`, call the function of `createHoneypot` from `/honeypot`. When it names an entry and
   you set `answer`, send that answer through `finishResponse`, without `resolvePresentation`.
 - **Realtime.** Before `openRequest`, call `connect` of `createRealtimeGate` from `/realtime` and send what it answers as
-  it is. Mount `prepare` as a `POST` route.
+  it is. It runs before the steps and checks the host itself: give it the same `hostCheck` and `trace` as the steps, and
+  call it inside the same `catch`. Mount `prepare` as a `POST` route.
 - **WebSocket.** The gate relays by itself on Workers. On Node it needs a sink, a `RealtimeUpgradeSink` on
   `event.platform.req` under `realtimeSinkKey`, set by the code that owns the server's `upgrade` event. That code is in
   the SvelteKit package (`/node-server`), not in the core. Without it the gate answers 404.
 
 Your server also limits the body of a request. The web handler stops at 512 KiB, or at the route's `bodyLimit`; the
-steps set no limit of their own. For `HEAD`, run the `GET` route with the method unchanged and cancel the body.
+steps set no limit of their own. Fail the read with `new AppError('Bff.InputTooLarge', 413)`: any other error of the
+stream becomes a 500. For `HEAD`, run the `GET` route with the method unchanged and cancel the body.
 
 ## Pages and presentation
 
@@ -145,6 +163,10 @@ The steps decide the locale and time zone. Drawing the page is yours:
 Core code throws `AppError` or returns a `Response`; it never calls a framework. `errorResponse` of `/transport` turns
 what a route threw into the JSON envelope the browser client reads, and logs an unexpected error without its message.
 Do not answer an error with its text. `requestFailed` is for a step that threw.
+
+The answer to an error replaces the one the route was writing. Drop the headers set for that body, as
+`dropBodyHeaders` does above, or the browser reads JSON under the wrong type, length or encoding. The cookies and the
+other headers stay. The example answers every error as JSON: for a route that is a page, draw your error page there.
 
 ## Streams and requests that end early
 
@@ -205,14 +227,15 @@ The client keeps the CSRF token and the person of one page: never make it, or a 
 nested provider passes its parent to `resolveUiContext`.
 
 The `current()` of the toaster, the feed and a confirmation answers the same object until something changes, as
-`useSyncExternalStore` needs. The `snapshot` of the accessibility editor is new on every read: keep what `onChange` gives.
+`useSyncExternalStore` needs. Subscribe to the feed before you rely on its `current()`. The `snapshot` of the accessibility editor is new on every read: keep what `onChange` gives.
 
 | Subpath | What it holds | How you watch it |
 | --- | --- | --- |
 | `/toast`, `/notifications` | The toaster and the notification feed | `subscribe`; the feed also needs `start()` |
 | `/confirmation` | The flow of one confirmation dialog, held actions included | `subscribe` |
-| `/preferences` | The editor behind the accessibility panel | The `onChange` option |
-| `/approval`, `/session-end` | The wait for an approval on another device, the watch over the end of a session | Callbacks |
+| `/preferences` | The editor behind the accessibility panel | The `onChange` option, then `start()` once |
+| `/approval` | The wait for an approval on another device | Callbacks |
+| `/session-end` | The watch over the end of a session | Callbacks, then `start()`, which answers the function that stops |
 | `/stepup`, `/passkeys`, `/ceremony` | The operations of the ceremonies, the WebAuthn codecs and the failure texts | Functions |
 | `/confirm`, `/focus`, `/shortcuts`, `/link`, `/email-code`, `/isolate` | Rules and helpers of single controls | Functions |
 | `/context` | What a provider gives its components, and `resolveUiContext`, which joins nested ones | Getters |
@@ -228,7 +251,8 @@ component: read it there, in `packages/tasselli-sveltekit-ui`.
 - `/theme.css` holds only the `--kit-*` custom properties, with their dark, contrast and motion variants. The styles of
   the classes are in the Svelte components, so you write yours on the same properties.
 - Focus, keyboard and announcements are yours too. [The primitives](ui.md), [the sign-in screens](ceremonies-ui.md),
-  [the notification screens](notifications-ui.md) and [the command palette](search-ui.md) state what each one does.
+  [the notification screens](notifications-ui.md), [the command palette](search-ui.md), [webhooks](webhooks.md) and
+  [workflows](workflows.md) are the guides of those screens.
 - The palette's dialog needs the class `paletteDialogClass`, or the shortcuts stop while it is open.
 - Call `captureLinkToken` of `/link` before your router reads the address, so that no token of an emailed link stays in it.
 
