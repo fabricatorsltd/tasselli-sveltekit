@@ -6,7 +6,7 @@ import * as core from '@tasselli/bff/hooks';
 import { pageFiller, placeholderNames } from './internal/page-placeholders.ts';
 import { visibleTraceId, type TraceLocals } from './trace.ts';
 
-// The SvelteKit handle: it runs the steps of the core around `resolve` and fills the page. The steps are not public.
+// The SvelteKit handle: it runs the steps of the core around `resolve` and fills the page. The steps are not exported here.
 export { securityHeaders, type HandleLocals } from '@tasselli/bff/hooks';
 
 /**

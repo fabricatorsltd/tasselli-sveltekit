@@ -3,7 +3,7 @@ import type { Handle } from '@sveltejs/kit/hooks';
 import { createRealtimeGate, type RealtimeHub, type RealtimeOptions } from '@tasselli/bff/realtime';
 import type { Bff } from './index.ts';
 
-// The SvelteKit handle over the realtime gate of the core, which is not public.
+// The SvelteKit handle over the realtime gate of the core, which is not exported here.
 export { realtimeDefaults, realtimeSessionChangedReason, realtimeSignedOutReason, realtimeSinkKey, realtimeSinkVersion } from '@tasselli/bff/realtime';
 export type { RealtimeAdmission, RealtimeConnectResult, RealtimeEndCause, RealtimeHub, RealtimeLimits, RealtimeOptions, RealtimeProbeAnswer, RealtimeUpgradeSink } from '@tasselli/bff/realtime';
 
