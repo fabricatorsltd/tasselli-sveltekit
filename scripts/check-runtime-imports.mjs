@@ -25,8 +25,8 @@ const reference = /^\/\/\/\s*<reference\s+(?:types|path)\s*=\s*(['"])([^'"]+)\1/
 // The folders that hold the framework-free code, in src and in dist (built before this check); '.' is the whole package.
 const expectedFolders = {
   'tasselli-presentation': ['.'],
+  'tasselli-seo': ['.'],
   'tasselli-sveltekit-bff': ['core', 'internal'],
-  'tasselli-sveltekit-seo': ['core'],
   'tasselli-sveltekit-ui': ['core'],
 };
 const browserPackages = ['tasselli-presentation'];

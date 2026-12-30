@@ -1,8 +1,8 @@
 import { isHttpError } from '@sveltejs/kit';
 import { assert, test } from 'vitest';
-import { seo as publicSeo } from '../head.ts';
-import { defineRoutes } from '../policy.ts';
-import { PageNotFoundError, seo } from './head.ts';
+import { seo as publicSeo } from './head.ts';
+import { defineRoutes } from './policy.ts';
+import { PageNotFoundError, seo } from '@tasselli/seo/head';
 
 const routes = defineRoutes({ public: ['/', { id: 'pricing', path: '/pricing', slug: { en: 'pricing', de: 'preise' } }], localized: { locales: ['en', 'de'] } });
 const origin = 'https://app.example';

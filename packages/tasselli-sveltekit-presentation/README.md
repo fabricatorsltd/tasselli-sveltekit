@@ -4,7 +4,8 @@ Isomorphic time and locale helpers, request presentation resolution, accessibili
 helpers and browser helpers for calls to the BFF. Every subpath is Workers-safe.
 
 Requirements: Node 22.17 or later, `svelte` 5.57.3 or later, `@sveltejs/kit` 3.2.0 or later. ESM only; import by
-subpath. The code is in `@tasselli/presentation`, a dependency without SvelteKit; this package exports its names. How the backend applies `x-locale` and `x-timezone` is described in the Tasselli guide
+subpath. The code is in `@tasselli/presentation`, a dependency without SvelteKit; this package exports its names. How the
+backend applies `x-locale` and `x-timezone` is described in the Tasselli guide
 [presentation and localization](https://docs.fabricators.dev/tasselli/0.29.1/guides/presentation-localization/).
 
 ## `/presentation`

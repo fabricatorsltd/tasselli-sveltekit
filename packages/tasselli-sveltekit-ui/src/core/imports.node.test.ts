@@ -31,8 +31,8 @@ function frameworkImports(entries: string[]): string[] {
 
 it.each([
   ['the core of ui', sources('tasselli-sveltekit-ui/src/core')],
-  ['the core of seo', sources('tasselli-sveltekit-seo/src/core')],
-  ['presentation', sources('tasselli-sveltekit-presentation/src')],
+  ['the core of seo', sources('tasselli-seo/src')],
+  ['presentation', sources('tasselli-presentation/src')],
   ['the other files of ui', sources('tasselli-sveltekit-ui/src').filter((file) => !svelteSide.some((name) => file.endsWith(`/src/${name}`) || file.endsWith(`\\src\\${name}`)))],
 ])('%s reaches no framework', (_what, files) => {
   expect(files).not.toHaveLength(0);

@@ -81,6 +81,9 @@
     "build": "rm -rf dist && tsc -p tsconfig.build.json && cp src/Seo.svelte src/Seo.svelte.d.ts dist/",
     "check": "svelte-check --tsconfig ./tsconfig.json"
   },
+  "dependencies": {
+    "@tasselli/seo": "0.10.0"
+  },
   "peerDependencies": {
     "@sveltejs/kit": "^3.2.0",
     "svelte": "^5.57.3",

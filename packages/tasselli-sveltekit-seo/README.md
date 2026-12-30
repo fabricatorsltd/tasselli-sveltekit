@@ -1,7 +1,7 @@
 # @tasselli/sveltekit-seo
 
-Route indexing policy, public-page SEO and crawler rules for SvelteKit products. Isomorphic and Workers-safe; depends
-on no other Kit package.
+Route indexing policy, public-page SEO and crawler rules for SvelteKit products. Isomorphic and Workers-safe. The
+code is in `@tasselli/seo`, a dependency without SvelteKit; this package exports its names and adds `Seo.svelte`.
 
 Every route is private for crawlers unless the route table names it public. The optional peers are `@sveltejs/kit` and
 `svelte` (for `Seo.svelte` and the handlers) and `web-vitals` (for `/vitals`).

@@ -1,10 +1,10 @@
-import { alternates, assertOrigin, localizedPath, type Alternate } from '../localize.ts';
-import { jsonLd, type JsonLdNode } from '../schema.ts';
-import { routePolicy, servedBy, type MessageFunction, type RouteTable } from '../table.ts';
+import { alternates, assertOrigin, localizedPath, type Alternate } from './localize.ts';
+import { jsonLd, type JsonLdNode } from './schema.ts';
+import { routePolicy, servedBy, type MessageFunction, type RouteTable } from './table.ts';
 
-export { alternates, localizedPath } from '../localize.ts';
-export type { Alternate, AlternatesOptions, LocalizedPathOptions } from '../localize.ts';
-export { slugMapCheck } from '../table.ts';
+export { alternates, localizedPath } from './localize.ts';
+export type { Alternate, AlternatesOptions, LocalizedPathOptions } from './localize.ts';
+export { slugMapCheck } from './table.ts';
 
 // Head metadata: the URL part (canonical, hreflang) is computed on the server from the route table and the configured
 // origin; the text part comes from message functions called with the page's locale.

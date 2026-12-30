@@ -1,9 +1,9 @@
 import { error } from '@sveltejs/kit';
-import { PageNotFoundError, seo as pageSeo, type SeoData, type SeoOptions } from './core/head.ts';
-import type { RouteTable } from './table.ts';
+import { PageNotFoundError, seo as pageSeo, type SeoData, type SeoOptions } from '@tasselli/seo/head';
+import type { RouteTable } from '@tasselli/seo/policy';
 
-export { alternates, headTags, localizedPath, slugMapCheck } from './core/head.ts';
-export type { Alternate, AlternatesOptions, HeadTag, LocalizedPathOptions, SeoData, SeoImage, SeoInput, SeoOptions, SeoProps } from './core/head.ts';
+export { alternates, headTags, localizedPath, slugMapCheck } from '@tasselli/seo/head';
+export type { Alternate, AlternatesOptions, HeadTag, LocalizedPathOptions, SeoData, SeoImage, SeoInput, SeoOptions, SeoProps } from '@tasselli/seo/head';
 
 /**
  * Load helper for a public page: reads the route and locale from the URL and checks the route that serves it, so

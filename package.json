@@ -9,6 +9,7 @@
   },
   "workspaces": [
     "packages/tasselli-presentation",
+    "packages/tasselli-seo",
     "packages/tasselli-sveltekit-presentation",
     "packages/tasselli-sveltekit-bff",
     "packages/tasselli-sveltekit-tools",
@@ -20,8 +21,8 @@
     "fixtures/ui-site"
   ],
   "scripts": {
-    "build": "npm run build -w @tasselli/presentation -w @tasselli/sveltekit-presentation -w @tasselli/sveltekit-seo -w @tasselli/sveltekit-ui -w @tasselli/sveltekit-bff -w @tasselli/sveltekit-tools && npm rebuild @tasselli/sveltekit-tools",
-    "check": "npm run check -w @tasselli/presentation -w @tasselli/sveltekit-presentation -w @tasselli/sveltekit-bff -w @tasselli/sveltekit-tools -w @tasselli/sveltekit-seo -w @tasselli/sveltekit-ui",
+    "build": "npm run build -w @tasselli/presentation -w @tasselli/seo -w @tasselli/sveltekit-presentation -w @tasselli/sveltekit-seo -w @tasselli/sveltekit-ui -w @tasselli/sveltekit-bff -w @tasselli/sveltekit-tools && npm rebuild @tasselli/sveltekit-tools",
+    "check": "npm run check -w @tasselli/presentation -w @tasselli/seo -w @tasselli/sveltekit-presentation -w @tasselli/sveltekit-bff -w @tasselli/sveltekit-tools -w @tasselli/sveltekit-seo -w @tasselli/sveltekit-ui",
     "test": "vitest run",
     "test:tz": "node scripts/test-time-zones.mjs",
     "test:workers": "node scripts/workers-tests.mjs",

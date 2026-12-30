@@ -1,0 +1,79 @@
+{
+  "name": "@tasselli/seo",
+  "version": "0.10.0",
+  "description": "Route indexing policy, public-page SEO (head, structured data, sitemap, llms.txt) and crawler rules for products on Tasselli with any framework.",
+  "license": "MPL-2.0",
+  "homepage": "https://tassel.li/",
+  "type": "module",
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fabricatorsltd/tasselli-sveltekit.git",
+    "directory": "packages/tasselli-seo"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
+  "files": [
+    "dist",
+    "src",
+    "!src/**/*.test.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "exports": {
+    "./policy": {
+      "types": "./dist/policy.d.ts",
+      "default": "./dist/policy.js"
+    },
+    "./head": {
+      "types": "./dist/head.d.ts",
+      "default": "./dist/head.js"
+    },
+    "./schema": {
+      "types": "./dist/schema.d.ts",
+      "default": "./dist/schema.js"
+    },
+    "./sitemap": {
+      "types": "./dist/sitemap.d.ts",
+      "default": "./dist/sitemap.js"
+    },
+    "./robots": {
+      "types": "./dist/robots.d.ts",
+      "default": "./dist/robots.js"
+    },
+    "./llms": {
+      "types": "./dist/llms.d.ts",
+      "default": "./dist/llms.js"
+    },
+    "./vitals": {
+      "types": "./dist/vitals.d.ts",
+      "default": "./dist/vitals.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "fabricators": {
+    "runtime": {
+      "./policy": "workers-safe",
+      "./head": "workers-safe",
+      "./schema": "workers-safe",
+      "./sitemap": "workers-safe",
+      "./robots": "workers-safe",
+      "./llms": "workers-safe",
+      "./vitals": "workers-safe"
+    }
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "check": "tsc -p tsconfig.json"
+  },
+  "peerDependencies": {
+    "web-vitals": "^6.2.3"
+  },
+  "peerDependenciesMeta": {
+    "web-vitals": {
+      "optional": true
+    }
+  }
+}
