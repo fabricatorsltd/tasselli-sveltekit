@@ -1,0 +1,20 @@
+{
+  "name": "fixture-web-app",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc -p tsconfig.json",
+    "build": "node build.mjs",
+    "smoke": "node smoke.mjs && node parity-node.mjs && node parity-workers.mjs && node dropped-smoke.mjs",
+    "verify": "npm run check && npm run build && npm run smoke"
+  },
+  "dependencies": {
+    "@tasselli/bff": "0.10.0",
+    "@tasselli/presentation": "0.10.0",
+    "@tasselli/seo": "0.10.0"
+  },
+  "devDependencies": {
+    "wrangler": "4.168.0"
+  }
+}

@@ -48,6 +48,9 @@ jobs:
         run: npm run fixture:node
       - name: Workers consumer fixture
         run: npm run fixture:workers
+      # Compares its answers with the two builds above.
+      - name: Web handler fixture
+        run: npm run fixture:web
       - name: Public site fixture
         run: npm run fixture:public
       - name: UI fixture

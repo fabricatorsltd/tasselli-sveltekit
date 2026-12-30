@@ -19,6 +19,7 @@
     "packages/tasselli-sveltekit-ui",
     "fixtures/node-app",
     "fixtures/workers-app",
+    "fixtures/web-app",
     "fixtures/public-site",
     "fixtures/ui-site"
   ],
@@ -33,7 +34,8 @@
     "lint:text": "node scripts/check-text.mjs",
     "fixture:node": "npm run verify -w fixture-node-app",
     "fixture:workers": "npm run verify -w fixture-workers-app",
-    "verify": "npm run lint:text && npm run build && npm run check && npm run lint:runtime && npm run test:dist && npm test && npm run test:tz && npm run test:workers && npm run fixture:node && npm run fixture:workers && npm run fixture:public && npm run fixture:ui && npm run test:seo && npm run test:ui && npm run test:browser",
+    "fixture:web": "npm run verify -w fixture-web-app",
+    "verify": "npm run lint:text && npm run build && npm run check && npm run lint:runtime && npm run test:dist && npm test && npm run test:tz && npm run test:workers && npm run fixture:node && npm run fixture:workers && npm run fixture:web && npm run fixture:public && npm run fixture:ui && npm run test:seo && npm run test:ui && npm run test:browser",
     "test:contract": "node scripts/contract.mjs",
     "release:preflight": "node scripts/release-preflight.mjs",
     "fixture:public": "npm run verify -w fixture-public-site",
