@@ -2,7 +2,7 @@ import type { BffEvent } from './event.ts';
 import type { KitContext } from './context.ts';
 import { isAccessRefusal } from './internal/access-refusal.ts';
 import { AppError, isAppError } from './internal/app-error.ts';
-import { refuseOtherCopy } from './internal/copy.ts';
+import { markCopy, refuseOtherCopy } from './internal/copy.ts';
 import { elevationWindows, lapseResends, windowOpen, type OpenWindow } from './internal/elevation-window.ts';
 import { strongEntityTag } from './internal/header-values.ts';
 import { checkElevationReplay, onAmbiguousElevation, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry } from './internal/send.ts';
@@ -437,7 +437,7 @@ export function createElevation<Product, E extends BffEvent = BffEvent>(options:
     return { signedOut: false };
   }
 
-  const steps: Elevation<Product, E> = { strategy, holdProof, elevate, stepUpWrite, revokeAll, revokeOthers, revokeSession };
+  const steps: Elevation<Product, E> = markCopy({ strategy, holdProof, elevate, stepUpWrite, revokeAll, revokeOthers, revokeSession });
   if (strategy.opensWindow) {
     const open: OpenWindow<E> = async (event, context) => void (await attempt(event, context, {}));
     elevationWindows.set(steps, open as OpenWindow);

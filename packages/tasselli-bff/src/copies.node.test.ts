@@ -50,6 +50,13 @@ describe('two copies of the package', () => {
     expect(() => other.createSession({ layer: ours.layer, transport })).toThrow(refused);
   });
 
+  it('refuse the elevation of each other beside a session of their own', async () => {
+    const { elevation } = other.createBff({ config, store: memoryContextStore() });
+    const { session } = createBff({ config, store: memoryContextStore() });
+    expect(() => createCeremonies({ config, session, elevation, table: ceremonyTable() })).toThrow(refused);
+    await expect(withUpload({ session, elevation }, event, '/files', async () => null, { stepUp: true })).rejects.toThrow(refused);
+  });
+
   it('take their own, a wrapper around it, and a layer without a mark', () => {
     const layer = createContextLayer({ config, store: memoryContextStore() });
     const { withContext, checkpoint, rotateContext, identityEvent, csrfToken, matchesCsrf, product } = layer;

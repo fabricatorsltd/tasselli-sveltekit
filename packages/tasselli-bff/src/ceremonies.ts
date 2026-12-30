@@ -1904,6 +1904,7 @@ class ApprovalWaiting {
 export function createCeremonies<Product, State = unknown, E extends BffEvent = BffEvent>(options: CeremoniesOptions<Product, State, E>): Ceremonies<E> {
   const { session, elevation } = options;
   refuseOtherCopy('createCeremonies', 'session', session);
+  refuseOtherCopy('createCeremonies', 'elevation', elevation);
   const layer = session.layer;
   const table = options.table ?? ceremonyTable();
   // A challenge is matched to the binding that started it; without one, `alternatives` could never answer.

@@ -150,6 +150,7 @@ export async function withUpload<T, Product = unknown, State = unknown, E extend
 ): Promise<T> {
   const { session } = bff;
   refuseOtherCopy('withUpload', 'session', session);
+  refuseOtherCopy('withUpload', 'elevation', bff.elevation);
   const { layer, strategy } = session;
   const gate = gateOf(session.transport);
   const openWindow = options.stepUp && bff.elevation ? elevationWindows.get(bff.elevation) : undefined;
