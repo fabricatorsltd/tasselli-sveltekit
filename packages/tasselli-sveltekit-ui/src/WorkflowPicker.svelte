@@ -2,8 +2,8 @@
   import './theme.css';
   import { tick, type Snippet } from 'svelte';
   import { getUiContext } from './context.js';
-  import { isolate } from './isolate.js';
-  import { placeText, type Path } from './workflow-definition.js';
+  import { isolate } from '@tasselli/ui-core/isolate';
+  import { placeText, type Path } from '@tasselli/ui-core/workflow-definition';
   import { getWorkflowForm } from './workflow-form.js';
   import Button from './Button.svelte';
   import Select from './Select.svelte';

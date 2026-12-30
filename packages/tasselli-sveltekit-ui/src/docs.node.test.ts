@@ -11,7 +11,7 @@ const notifications = await readFile(join(root, '../../docs/content/notification
 const webhooks = await readFile(join(root, '../../docs/content/webhooks.md'), 'utf8');
 const workflows = await readFile(join(root, '../../docs/content/workflows.md'), 'utf8');
 const search = await readFile(join(root, '../../docs/content/search-ui.md'), 'utf8');
-const css = await readFile(join(root, 'src/theme.css'), 'utf8');
+const css = await readFile(join(root, '../tasselli-ui-core/src/theme.css'), 'utf8');
 
 describe('the examples of the guides', () => {
   it('give the client of a screen the state of its page', async () => {

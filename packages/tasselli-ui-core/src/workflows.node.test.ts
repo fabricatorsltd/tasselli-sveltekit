@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Workflows } from '@tasselli/sveltekit-bff/workflows';
-import type * as Bff from '@tasselli/sveltekit-bff/workflows';
+import type { Workflows } from '@tasselli/bff/workflows';
+import type * as Bff from '@tasselli/bff/workflows';
 import {
   addItem,
   chooseField,

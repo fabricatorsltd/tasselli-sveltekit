@@ -1,5 +1,5 @@
 import { getContext, setContext } from 'svelte';
-import type { Drawing, Path } from './workflow-definition.js';
+import type { Drawing, Path } from '@tasselli/ui-core/workflow-definition';
 import type { WorkflowKind, WorkflowLimits, WorkflowText } from './workflows.js';
 
 // What the parts of the workflow editor share: the drawing on the screen, the one way to change it, and the words around

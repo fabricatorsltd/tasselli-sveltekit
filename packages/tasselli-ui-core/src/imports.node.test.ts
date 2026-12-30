@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { expect, it } from 'vitest';
 
-const packages = resolve(import.meta.dirname, '../../..');
+const packages = resolve(import.meta.dirname, '../..');
 const specifier = /\b(?:from|import)\s*\(?\s*(['"])([^'"]+)\1/g;
 const framework = /^(?:svelte|@sveltejs|\$app|\$env)(?:\/|$)|\.svelte$/;
 const sources = (folder: string) => readdirSync(join(packages, folder)).filter((name) => name.endsWith('.ts') && !/\.test\.ts$|\.d\.ts$/.test(name)).map((name) => join(packages, folder, name));
@@ -30,7 +30,7 @@ function frameworkImports(entries: string[]): string[] {
 }
 
 it.each([
-  ['the core of ui', sources('tasselli-sveltekit-ui/src/core')],
+  ['the core of ui', sources('tasselli-ui-core/src')],
   ['the core of seo', sources('tasselli-seo/src')],
   ['presentation', sources('tasselli-presentation/src')],
   ['the other files of ui', sources('tasselli-sveltekit-ui/src').filter((file) => !svelteSide.some((name) => file.endsWith(`/src/${name}`) || file.endsWith(`\\src\\${name}`)))],

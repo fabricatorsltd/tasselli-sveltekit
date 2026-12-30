@@ -1,4 +1,4 @@
-import type { QrRenderer } from './core/context.js';
+import type { QrRenderer } from './context.js';
 
 // A renderer that has not answered by then counts as failed: the text or the link must not wait for it.
 const renderTimeoutMs = 3_000;

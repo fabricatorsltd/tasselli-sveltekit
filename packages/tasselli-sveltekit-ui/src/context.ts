@@ -1,8 +1,8 @@
 import { getContext, setContext, type Component } from 'svelte';
-import { resolveUiContext, type IconResolver as CoreIconResolver, type UiConfig as CoreUiConfig, type UiContext as CoreUiContext } from './core/context.js';
+import { resolveUiContext, type IconResolver as CoreIconResolver, type UiConfig as CoreUiConfig, type UiContext as CoreUiContext } from '@tasselli/ui-core/context';
 
-export { isStepUpRequired, kitErrorMessage, stepUpRequiredCode } from './core/context.js';
-export type { ErrorMessage, InstantFormatter, QrRenderer, StepUpHandler, StepUpRequest, UiIconName } from './core/context.js';
+export { isStepUpRequired, kitErrorMessage, stepUpRequiredCode } from '@tasselli/ui-core/context';
+export type { ErrorMessage, InstantFormatter, QrRenderer, StepUpHandler, StepUpRequest, UiIconName } from '@tasselli/ui-core/context';
 
 /** A component that draws one glyph. It receives `class` and must be decorative (`aria-hidden`). */
 export type IconComponent = Component<{ class?: string }>;

@@ -19,7 +19,7 @@ import {
   type AccessibilityRecord,
   type AccessibilityStorage,
   type AccountPreferences,
-} from '@tasselli/sveltekit-presentation/accessibility';
+} from '@tasselli/presentation/accessibility';
 
 /** What the editor needs of the applier: `AccessibilityApplier` satisfies it. */
 export interface PreferencesApplier {

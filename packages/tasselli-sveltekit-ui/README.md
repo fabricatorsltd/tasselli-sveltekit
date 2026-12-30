@@ -24,6 +24,8 @@ subpath. The ceremony screens call the operations of `@tasselli/sveltekit-bff` (
   `/workflows` (`workflowApi`, `readWorkflowView` and the types of the workflow screens),
   `/theme.css`.
 
+The code without Svelte, the messages and the theme are in `@tasselli/ui-core`, a dependency; this package exports its names.
+
 Peer dependencies: `svelte` ^5.57.3, and optionally `@tasselli/sveltekit-presentation` (needed only by
-`/AccessibilityPanel.svelte` and `/preferences`). The ceremony screens call a presentation client structurally and ship no
+`/AccessibilityPanel.svelte`). The ceremony screens call a presentation client structurally and ship no
 QR encoder.

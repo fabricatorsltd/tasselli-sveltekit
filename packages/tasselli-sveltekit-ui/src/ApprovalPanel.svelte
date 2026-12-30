@@ -1,9 +1,9 @@
 <script lang="ts">
   import './theme.css';
   import { onMount, tick, untrack } from 'svelte';
-  import { approvalOperations, beginApproval, watchApproval, type ApprovalCode, type ApprovalEnd, type ApprovalPurpose } from './approval.js';
+  import { approvalOperations, beginApproval, watchApproval, type ApprovalCode, type ApprovalEnd, type ApprovalPurpose } from '@tasselli/ui-core/approval';
   import { getUiContext } from './context.js';
-  import { drawnQr } from './qr.js';
+  import { drawnQr } from '@tasselli/ui-core/qr';
   import type { CeremonyAnswer, CeremonyClient } from './ceremony.js';
   import Button from './Button.svelte';
   import LinkButton from './LinkButton.svelte';

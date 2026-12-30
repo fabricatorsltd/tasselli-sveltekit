@@ -1,9 +1,9 @@
 // Node-only (Vitest features the Workers shim lacks). The flow of a confirmation with no DOM and no Svelte: the test plays
 // the component, which owns `open` and tells the store when the dialog opened or closed.
 import { describe, expect, it, vi } from 'vitest';
-import { authenticated, failure, fakeClient } from '../../test/fixtures.js';
-import type { CeremonyAnswer, CeremonyAuthState } from '../ceremony.js';
-import { createTranslate } from '../messages.js';
+import { authenticated, failure, fakeClient } from '../test/fixtures.js';
+import type { CeremonyAnswer, CeremonyAuthState } from './ceremony.js';
+import { createTranslate } from './messages.js';
 import { createConfirmation, type ConfirmationHost } from './confirmation.js';
 
 const verify = '/action-confirmations/verify';

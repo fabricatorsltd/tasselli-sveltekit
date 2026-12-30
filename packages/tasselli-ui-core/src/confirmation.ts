@@ -1,6 +1,6 @@
-import { ceremonyErrorMessage, errorCode, reauthenticationRefusal, type ActionChallenge, type CeremonyClient } from '../ceremony.js';
-import type { Translate } from '../messages.js';
-import { completeProviderVerification, hasProviderReturn, takeProviderReturn } from '../stepup.js';
+import { ceremonyErrorMessage, errorCode, reauthenticationRefusal, type ActionChallenge, type CeremonyClient } from './ceremony.js';
+import type { Translate } from './messages.js';
+import { completeProviderVerification, hasProviderReturn, takeProviderReturn } from './stepup.js';
 import { challengeNoticeKeys, confirmsActions, phraseMatches, runAction, sendConfirmable, stepUpFor, type ActionCall, type ConfirmableOutcome, type TypedConfirmation } from './confirm.js';
 import type { StepUpHandler, UiContext } from './context.js';
 

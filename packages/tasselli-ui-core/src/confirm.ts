@@ -1,7 +1,8 @@
 import { isStepUpRequired, type StepUpHandler } from './context.js';
-import type { ActionChallenge, CeremonyAuthState } from '../ceremony.js';
+import type { ActionChallenge, CeremonyAuthState } from './ceremony.js';
 
-export { challengeNoticeKeys } from '../wording.js';
+export { isStepUpRequired, stepUpRequiredCode } from './context.js';
+export { challengeNoticeKeys } from './wording.js';
 
 // The rules of a confirmation that no framework changes: what a press does, whether the phrase matches, how an action runs
 // around a step-up and what the answer to a confirmable write means.

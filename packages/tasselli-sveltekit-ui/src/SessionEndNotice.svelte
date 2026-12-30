@@ -3,7 +3,7 @@
   import { tick, untrack } from 'svelte';
   import { getUiContext } from './context.js';
   import { tabbables } from './focus.js';
-  import { createSessionEndWatch, leftParts, type SessionEndReason, type SessionEndView, type SessionEndWatch } from './session-end.js';
+  import { createSessionEndWatch, leftParts, type SessionEndReason, type SessionEndView, type SessionEndWatch } from '@tasselli/ui-core/session-end';
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
   import Notice from './Notice.svelte';

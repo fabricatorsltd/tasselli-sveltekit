@@ -4,9 +4,9 @@
   import { getUiContext, type StepUpHandler } from './context.js';
   import { ceremonyErrorMessage, reauthenticationRefusal, traceOf, type CeremonyAnswer, type CeremonyAuthState } from './ceremony.js';
   import { isStepUpRequired, runAction } from './confirm.js';
-  import { isolate } from './isolate.js';
+  import { isolate } from '@tasselli/ui-core/isolate';
   import { createPasskey, createPasskeyEnrollment, isPasskeyFailure, passkeyFailureKey, supportsPasskeys } from './passkeys.js';
-  import { drawnQr } from './qr.js';
+  import { drawnQr } from '@tasselli/ui-core/qr';
   import { accountChangeRequest, completeProviderVerification, hasProviderReturn, holdsFreshProof, holdsSecondFactor, stepUpProviders, takeProviderReturn, type ProviderReturn } from './stepup.js';
   import Button from './Button.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';

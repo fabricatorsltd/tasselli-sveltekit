@@ -7,21 +7,22 @@ import { kitMessageKeys, kitMessages } from './messages.js';
 import { kitMessagesIt } from './messages-it.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const core = join(root, '../tasselli-ui-core');
 
 describe('the kit catalog', () => {
   it('ships messages/en.json as a valid catalog in the reserved kit namespace', async () => {
-    const issues = checkCatalogs({ en: await readFile(join(root, 'src/messages/en.json'), 'utf8') }, { namespace: 'kit', locales: ['en'], baseLocale: 'en' });
+    const issues = checkCatalogs({ en: await readFile(join(core, 'src/messages/en.json'), 'utf8') }, { namespace: 'kit', locales: ['en'], baseLocale: 'en' });
     expect(issues).toEqual([]);
   });
 
   it('exports the same table as the JSON file', async () => {
-    expect(kitMessages).toEqual(JSON.parse(await readFile(join(root, 'src/messages/en.json'), 'utf8')));
+    expect(kitMessages).toEqual(JSON.parse(await readFile(join(core, 'src/messages/en.json'), 'utf8')));
     expect(kitMessageKeys).toEqual(Object.keys(kitMessages));
   });
 
   it('ships messages/it.json with exactly the keys, placeholders and order of the English catalog', async () => {
-    const en = await readFile(join(root, 'src/messages/en.json'), 'utf8');
-    const all = JSON.parse(await readFile(join(root, 'src/messages/it.json'), 'utf8')) as Record<string, string>;
+    const en = await readFile(join(core, 'src/messages/en.json'), 'utf8');
+    const all = JSON.parse(await readFile(join(core, 'src/messages/it.json'), 'utf8')) as Record<string, string>;
     expect(Object.keys(all).filter((key) => !(key in kitMessages))).toEqual([]);
     const it = all;
     expect(checkCatalogs({ en, it: JSON.stringify(it) }, { namespace: 'kit', locales: ['en', 'it'], baseLocale: 'en' })).toEqual([]);
@@ -39,8 +40,11 @@ describe('the kit catalog', () => {
 
   it('uses every catalog key somewhere in the source', async () => {
     // Every component and every plain-TypeScript module that can ask the catalog for text.
-    const files = (await readdir(join(root, 'src'))).filter((name) => /^[A-Za-z]+\.(svelte|ts)$/.test(name) && !name.endsWith('.d.ts') && !/\.test\./.test(name));
-    const sources = await Promise.all(files.map((name) => readFile(join(root, 'src', name), 'utf8')));
+    const sources: string[] = [];
+    for (const folder of [root, core]) {
+      const files = (await readdir(join(folder, 'src'))).filter((name) => /^[A-Za-z]+\.(svelte|ts)$/.test(name) && !name.endsWith('.d.ts') && !/\.test\./.test(name));
+      sources.push(...(await Promise.all(files.map((name) => readFile(join(folder, 'src', name), 'utf8')))));
+    }
     const text = sources.join('\n');
     for (const key of kitMessageKeys) {
       // kit.notice.<kind> is built from the kind.
@@ -52,9 +56,11 @@ describe('the kit catalog', () => {
 
 describe('the optional peer', () => {
   it('is imported only by the accessibility panel and the preferences editor, so the other components load without it', async () => {
-    const files = (await readdir(join(root, 'src'))).filter((name) => /\.(svelte|ts)$/.test(name) && !/\.test\./.test(name));
     const importing: string[] = [];
-    for (const name of files) if ((await readFile(join(root, 'src', name), 'utf8')).includes('@tasselli/sveltekit-presentation')) importing.push(name);
+    for (const [folder, presentation] of [[root, '@tasselli/sveltekit-presentation'], [core, "from '@tasselli/presentation"]] as const) {
+      const files = (await readdir(join(folder, 'src'))).filter((name) => /\.(svelte|ts)$/.test(name) && !/\.test\./.test(name));
+      for (const name of files) if ((await readFile(join(folder, 'src', name), 'utf8')).includes(presentation)) importing.push(name);
+    }
     expect(importing.sort()).toEqual(['AccessibilityPanel.svelte', 'accessibility-props.ts', 'preferences.ts']);
   });
 });

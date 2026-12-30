@@ -3,7 +3,7 @@ import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import LinkPasswordHost from '../test/LinkPasswordHost.svelte';
-import { anonymous, failure, fakeClient, type FakeClient } from '../test/fixtures.js';
+import { anonymous, failure, fakeClient, type FakeClient } from '../../tasselli-ui-core/test/fixtures.js';
 import type { LinkPasswordProps } from './props.js';
 
 const token = `${'s'.repeat(22)}.${'t'.repeat(43)}`;

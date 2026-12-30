@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const css = await readFile(join(root, 'src/theme.css'), 'utf8');
+const css = await readFile(join(root, '../tasselli-ui-core/src/theme.css'), 'utf8');
 
 /** The declarations of the first block whose selector contains `selector`, read from `source`. */
 function block(source: string, selector: string, from = 0): Record<string, string> {

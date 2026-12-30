@@ -3,8 +3,8 @@
   import { onMount, tick, untrack } from 'svelte';
   import { getUiContext } from './context.js';
   import { actionConfirmationVerifyPath, activation, isSkipKey, type ConfirmDialogProps, type ConfirmTriggerProps, type ActivationSource } from './confirm.js';
-  import { confirmationError, createConfirmation, phraseGiven } from './core/confirmation.js';
-  import { isolate } from './isolate.js';
+  import { confirmationError, createConfirmation, phraseGiven } from '@tasselli/ui-core/confirmation';
+  import { isolate } from '@tasselli/ui-core/isolate';
   import Button from './Button.svelte';
   import Dialog from './Dialog.svelte';
   import Field from './Field.svelte';

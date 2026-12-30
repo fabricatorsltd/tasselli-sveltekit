@@ -27,10 +27,10 @@ const expectedFolders = {
   'tasselli-presentation': ['.'],
   'tasselli-seo': ['.'],
   'tasselli-bff': ['.'],
+  'tasselli-ui-core': ['.'],
   'tasselli-sveltekit-bff': ['internal'],
-  'tasselli-sveltekit-ui': ['core'],
 };
-const browserPackages = ['tasselli-presentation'];
+const browserPackages = ['tasselli-presentation', 'tasselli-ui-core'];
 const server = /^@tasselli\/(?:sveltekit-)?bff(?:\/|$)/;
 const aliases = sourceAliases();
 

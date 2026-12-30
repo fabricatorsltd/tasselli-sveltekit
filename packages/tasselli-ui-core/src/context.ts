@@ -1,9 +1,9 @@
-import { createTranslate, lookupMessage, type KitMessageKey, type MessageParams, type MessageSource, type Translate } from '../messages.js';
-import type { CeremonyClient } from '../ceremony.js';
-import type { Toaster } from '../toast.js';
-import { fallbackKeys, kitErrorMessage } from '../wording.js';
+import { createTranslate, lookupMessage, type KitMessageKey, type MessageParams, type MessageSource, type Translate } from './messages.js';
+import type { CeremonyClient } from './ceremony.js';
+import type { Toaster } from './toast.js';
+import { fallbackKeys, kitErrorMessage } from './wording.js';
 
-export { kitErrorMessage } from '../wording.js';
+export { kitErrorMessage } from './wording.js';
 
 // What every kit of components shares of the UI context: the types and the resolution of nested providers.
 // No framework here: `Icon` is the component type of the kit that uses it.

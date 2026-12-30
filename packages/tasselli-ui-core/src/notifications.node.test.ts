@@ -1,5 +1,5 @@
-import { createClient } from '@tasselli/sveltekit-presentation/client';
-import { realtimeConnectionOptions } from '@tasselli/sveltekit-presentation/realtime-client';
+import { createClient } from '@tasselli/presentation/client';
+import { realtimeConnectionOptions } from '@tasselli/presentation/realtime-client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   backoff,

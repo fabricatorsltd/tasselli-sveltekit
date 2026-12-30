@@ -3,7 +3,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { getUiContext } from './context.js';
   import { ceremonyErrorMessage, errorCode, traceOf } from './ceremony.js';
-  import { normalizeEmailCode, type EmailCodeFormat } from './email-code.js';
+  import { normalizeEmailCode, type EmailCodeFormat } from '@tasselli/ui-core/email-code';
   import type { KitMessageKey } from './messages.js';
   import Button from './Button.svelte';
   import EmailCodeInput from './EmailCodeInput.svelte';

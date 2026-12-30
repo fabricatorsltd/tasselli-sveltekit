@@ -276,8 +276,11 @@
     }
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.build.json && cp src/*.svelte src/*.svelte.d.ts src/theme.css dist/",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && cp src/*.svelte src/*.svelte.d.ts ../tasselli-ui-core/dist/theme.css dist/ && cp -R ../tasselli-ui-core/dist/messages dist/",
     "check": "svelte-check --tsconfig ./tsconfig.json"
+  },
+  "dependencies": {
+    "@tasselli/ui-core": "0.10.0"
   },
   "peerDependencies": {
     "@tasselli/sveltekit-presentation": "0.10.0",

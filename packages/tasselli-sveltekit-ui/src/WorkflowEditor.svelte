@@ -5,7 +5,7 @@
   import type { ActionCall } from './confirm.js';
   import { getUiContext } from './context.js';
   import { tabbables } from './focus.js';
-  import { isolate } from './isolate.js';
+  import { isolate } from '@tasselli/ui-core/isolate';
   import type { KitMessageKey } from './messages.js';
   import type { WorkflowEditorProps } from './props.js';
   import {
@@ -38,7 +38,7 @@
     type Drawing,
     type Path,
     type PlacedProblem,
-  } from './workflow-definition.js';
+  } from '@tasselli/ui-core/workflow-definition';
   import { setWorkflowForm } from './workflow-form.js';
   import { workflowApi, type WorkflowClient, type WorkflowDefinition, type WorkflowDetail, type WorkflowKind, type WorkflowLimits, type WorkflowSummary, type WorkflowVersion } from './workflows.js';
   import Button from './Button.svelte';

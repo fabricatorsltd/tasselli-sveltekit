@@ -1,0 +1,2 @@
+/* The build puts the stylesheet of the core in this place. */
+@import '@tasselli/ui-core/theme.css';

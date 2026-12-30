@@ -1,7 +1,7 @@
 <script lang="ts">
   import './theme.css';
   import { onMount } from 'svelte';
-  import { emailCodeCharacters, groupEmailCode } from './email-code.js';
+  import { emailCodeCharacters, groupEmailCode } from '@tasselli/ui-core/email-code';
   import type { EmailCodeInputProps } from './props.js';
 
   // One input for an emailed confirmation code, not six boxes: the browser and password managers can fill it from the

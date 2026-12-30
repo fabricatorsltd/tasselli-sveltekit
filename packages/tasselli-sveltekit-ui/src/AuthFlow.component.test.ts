@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/svelt
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import AuthHost from '../test/AuthHost.svelte';
-import { anonymous, authenticated, failure, fakeClient, secondFactor, type FakeClient } from '../test/fixtures.js';
+import { anonymous, authenticated, failure, fakeClient, secondFactor, type FakeClient } from '../../tasselli-ui-core/test/fixtures.js';
 import { kitMessagesIt } from './messages-it.js';
 import type { AuthFlowProps } from './props.js';
 

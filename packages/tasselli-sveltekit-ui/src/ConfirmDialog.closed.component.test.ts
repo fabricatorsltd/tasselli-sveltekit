@@ -2,7 +2,7 @@ import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import Host from '../test/Host.svelte';
-import { authenticated, failure, fakeClient } from '../test/fixtures.js';
+import { authenticated, failure, fakeClient } from '../../tasselli-ui-core/test/fixtures.js';
 import type { CeremonyAnswer } from './ceremony.js';
 import type { ConfirmDialogProps } from './confirm.js';
 

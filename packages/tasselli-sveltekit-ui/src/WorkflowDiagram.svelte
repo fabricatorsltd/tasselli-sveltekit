@@ -3,8 +3,8 @@
   import { untrack } from 'svelte';
   import { getUiContext } from './context.js';
   import type { KitMessageKey } from './messages.js';
-  import { fromOf, nameOf, startsAnywhere, statesOf, transitionsOf, wordOf } from './workflow-definition.js';
-  import { layoutWorkflow, nodeHeight, nodeWidth } from './workflow-diagram.js';
+  import { fromOf, nameOf, startsAnywhere, statesOf, transitionsOf, wordOf } from '@tasselli/ui-core/workflow-definition';
+  import { layoutWorkflow, nodeHeight, nodeWidth } from '@tasselli/ui-core/workflow-diagram';
   import type { WorkflowCategory, WorkflowDefinition } from './workflows.js';
 
   // The drawing of a definition: it only shows. A screen reader gets the same as a list, each state with where it leads;

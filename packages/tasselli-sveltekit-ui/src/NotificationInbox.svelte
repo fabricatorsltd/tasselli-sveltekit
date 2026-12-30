@@ -3,7 +3,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { getUiContext } from './context.js';
   import { checkedNotificationLink, notificationErrorKey, type NotificationFeedState, type NotificationItem } from './notifications.js';
-  import { isolate } from './isolate.js';
+  import { isolate } from '@tasselli/ui-core/isolate';
   import Button from './Button.svelte';
   import Feedback from './Feedback.svelte';
   import Icon from './Icon.svelte';

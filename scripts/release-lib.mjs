@@ -10,7 +10,7 @@ export const registry = 'https://registry.npmjs.org/';
 export const repositoryUrl = 'git+https://github.com/fabricatorsltd/tasselli-sveltekit.git';
 export const license = 'MPL-2.0';
 // The release is exactly these packages; any other set is refused.
-export const expectedPackages = ['bff', 'presentation', 'seo', 'sveltekit-bff', 'sveltekit-presentation', 'sveltekit-seo', 'sveltekit-tools', 'sveltekit-ui'].map((name) => `@tasselli/${name}`);
+export const expectedPackages = ['bff', 'presentation', 'seo', 'sveltekit-bff', 'sveltekit-presentation', 'sveltekit-seo', 'sveltekit-tools', 'sveltekit-ui', 'ui-core'].map((name) => `@tasselli/${name}`);
 const namePattern = /^@tasselli\/[a-z]+(?:-[a-z]+)*$/;
 // The file name npm gives the tarball of such a package.
 export const tarballPattern = /^tasselli-[a-z]+(?:-[a-z]+)*-\d[0-9A-Za-z.-]*\.tgz$/;

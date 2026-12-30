@@ -3,7 +3,7 @@ import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AuthHost from '../test/AuthHost.svelte';
 import StepUpHost from '../test/StepUpHost.svelte';
-import { anonymous, authenticated, failure, fakeClient, secondFactor, type FakeClient, type Handler } from '../test/fixtures.js';
+import { anonymous, authenticated, failure, fakeClient, secondFactor, type FakeClient, type Handler } from '../../tasselli-ui-core/test/fixtures.js';
 import { kitMessagesIt } from './messages-it.js';
 import type { CeremonyAnswer } from './ceremony.js';
 import type { UiConfig } from './context.js';

@@ -3,9 +3,9 @@ import type { HTMLInputAttributes } from 'svelte/elements';
 import type { Toaster } from './toast.js';
 import type { InstantFormatter, QrRenderer, StepUpRequest, UiConfig } from './context.js';
 import type { CeremonyAuthState, CeremonyClient } from './ceremony.js';
-import type { EmailCodeFormat } from './email-code.js';
+import type { EmailCodeFormat } from '@tasselli/ui-core/email-code';
 import type { NotificationClient, NotificationFeed, NotificationItem, NotificationScopeChoice, NotificationTypePreference } from './notifications.js';
-import type { SessionEndClient, SessionEndReason } from './session-end.js';
+import type { SessionEndClient, SessionEndReason } from '@tasselli/ui-core/session-end';
 import type { WebhookAction, WebhookClient, WebhookType } from './webhooks.js';
 import type { WorkflowClient, WorkflowState, WorkflowTransitionView } from './workflows.js';
 

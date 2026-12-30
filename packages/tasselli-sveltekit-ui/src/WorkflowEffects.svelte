@@ -3,7 +3,7 @@
   import { tick } from 'svelte';
   import { getUiContext } from './context.js';
   import type { KitMessageKey } from './messages.js';
-  import { addItem, edit, effectType, listOf, moveItem, newEffect, objectOf, offeredEffects, placeholders, placeText, removeItem, valueAt, wordOf, type EffectType, type Path } from './workflow-definition.js';
+  import { addItem, edit, effectType, listOf, moveItem, newEffect, objectOf, offeredEffects, placeholders, placeText, removeItem, valueAt, wordOf, type EffectType, type Path } from '@tasselli/ui-core/workflow-definition';
   import { getWorkflowForm } from './workflow-form.js';
   import Button from './Button.svelte';
   import Select from './Select.svelte';

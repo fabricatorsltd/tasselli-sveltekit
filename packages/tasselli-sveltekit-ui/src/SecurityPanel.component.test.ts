@@ -4,7 +4,7 @@ import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import SecurityHost from '../test/SecurityHost.svelte';
-import { authenticated, failure, fakeClient, type FakeClient } from '../test/fixtures.js';
+import { authenticated, failure, fakeClient, type FakeClient } from '../../tasselli-ui-core/test/fixtures.js';
 import type { CeremonyAuthState, CeremonyIdentity } from './ceremony.js';
 import type { SecurityPanelProps } from './props.js';
 import { kitMessagesIt } from './messages-it.js';

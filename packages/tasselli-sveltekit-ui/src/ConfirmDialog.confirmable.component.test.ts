@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Host from '../test/Host.svelte';
 import StepUpHost from '../test/StepUpHost.svelte';
-import { authenticated, failure, fakeClient } from '../test/fixtures.js';
+import { authenticated, failure, fakeClient } from '../../tasselli-ui-core/test/fixtures.js';
 import type { ActionCall, ConfirmDialogProps } from './confirm.js';
 import type { ActionChallenge } from './ceremony.js';
 import type { StepUpRequest, UiConfig } from './context.js';

@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import StackHost from '../test/StackHost.svelte';
 import StepUpHost from '../test/StepUpHost.svelte';
-import { authenticated, failure, fakeClient, type FakeClient } from '../test/fixtures.js';
+import { authenticated, failure, fakeClient, type FakeClient } from '../../tasselli-ui-core/test/fixtures.js';
 import { currentReturnPath } from './stepup.js';
 
 const ok = { state: null };

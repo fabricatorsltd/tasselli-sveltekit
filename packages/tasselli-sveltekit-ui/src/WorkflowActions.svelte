@@ -3,7 +3,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { runAction } from './confirm.js';
   import { getUiContext, type StepUpHandler } from './context.js';
-  import { isolate } from './isolate.js';
+  import { isolate } from '@tasselli/ui-core/isolate';
   import type { WorkflowActionsProps } from './props.js';
   import { readWorkflowView, type WorkflowTransitionView, type WorkflowView } from './workflows.js';
   import Button from './Button.svelte';

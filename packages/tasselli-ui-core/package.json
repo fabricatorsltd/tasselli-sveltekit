@@ -1,0 +1,159 @@
+{
+  "name": "@tasselli/ui-core",
+  "version": "0.10.0",
+  "description": "What the screens of products on Tasselli share across frameworks: the ceremonies, step-up, passkeys, confirmations, notifications, webhooks, workflows, shortcuts, toasts, messages and the theme, without components.",
+  "license": "MPL-2.0",
+  "homepage": "https://tassel.li/",
+  "type": "module",
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fabricatorsltd/tasselli-sveltekit.git",
+    "directory": "packages/tasselli-ui-core"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
+  "files": [
+    "dist",
+    "src",
+    "!src/**/*.test.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "exports": {
+    "./context": {
+      "types": "./dist/context.d.ts",
+      "default": "./dist/context.js"
+    },
+    "./messages": {
+      "types": "./dist/messages.d.ts",
+      "default": "./dist/messages.js"
+    },
+    "./messages/en.json": "./dist/messages/en.json",
+    "./messages/it": {
+      "types": "./dist/messages-it.d.ts",
+      "default": "./dist/messages-it.js"
+    },
+    "./messages/it.json": "./dist/messages/it.json",
+    "./toast": {
+      "types": "./dist/toast.d.ts",
+      "default": "./dist/toast.js"
+    },
+    "./confirm": {
+      "types": "./dist/confirm.d.ts",
+      "default": "./dist/confirm.js"
+    },
+    "./focus": {
+      "types": "./dist/focus.d.ts",
+      "default": "./dist/focus.js"
+    },
+    "./ceremony": {
+      "types": "./dist/ceremony.d.ts",
+      "default": "./dist/ceremony.js"
+    },
+    "./passkeys": {
+      "types": "./dist/passkeys.d.ts",
+      "default": "./dist/passkeys.js"
+    },
+    "./stepup": {
+      "types": "./dist/stepup.d.ts",
+      "default": "./dist/stepup.js"
+    },
+    "./preferences": {
+      "types": "./dist/preferences.d.ts",
+      "default": "./dist/preferences.js"
+    },
+    "./theme.css": "./dist/theme.css",
+    "./link": {
+      "types": "./dist/link.d.ts",
+      "default": "./dist/link.js"
+    },
+    "./notifications": {
+      "types": "./dist/notifications.d.ts",
+      "default": "./dist/notifications.js"
+    },
+    "./webhooks": {
+      "types": "./dist/webhooks.d.ts",
+      "default": "./dist/webhooks.js"
+    },
+    "./workflows": {
+      "types": "./dist/workflows.d.ts",
+      "default": "./dist/workflows.js"
+    },
+    "./shortcuts": {
+      "types": "./dist/shortcuts.d.ts",
+      "default": "./dist/shortcuts.js"
+    },
+    "./confirmation": {
+      "types": "./dist/confirmation.d.ts",
+      "default": "./dist/confirmation.js"
+    },
+    "./session-end": {
+      "types": "./dist/session-end.d.ts",
+      "default": "./dist/session-end.js"
+    },
+    "./approval": {
+      "types": "./dist/approval.d.ts",
+      "default": "./dist/approval.js"
+    },
+    "./email-code": {
+      "types": "./dist/email-code.d.ts",
+      "default": "./dist/email-code.js"
+    },
+    "./isolate": {
+      "types": "./dist/isolate.d.ts",
+      "default": "./dist/isolate.js"
+    },
+    "./qr": {
+      "types": "./dist/qr.d.ts",
+      "default": "./dist/qr.js"
+    },
+    "./workflow-definition": {
+      "types": "./dist/workflow-definition.d.ts",
+      "default": "./dist/workflow-definition.js"
+    },
+    "./workflow-diagram": {
+      "types": "./dist/workflow-diagram.d.ts",
+      "default": "./dist/workflow-diagram.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "fabricators": {
+    "runtime": {
+      "./context": "workers-safe",
+      "./messages": "workers-safe",
+      "./messages/it": "workers-safe",
+      "./toast": "workers-safe",
+      "./confirm": "workers-safe",
+      "./focus": "workers-safe",
+      "./ceremony": "workers-safe",
+      "./passkeys": "workers-safe",
+      "./stepup": "workers-safe",
+      "./preferences": "workers-safe",
+      "./link": "workers-safe",
+      "./notifications": "workers-safe",
+      "./webhooks": "workers-safe",
+      "./workflows": "workers-safe",
+      "./shortcuts": "workers-safe",
+      "./confirmation": "workers-safe",
+      "./session-end": "workers-safe",
+      "./approval": "workers-safe",
+      "./email-code": "workers-safe",
+      "./isolate": "workers-safe",
+      "./qr": "workers-safe",
+      "./workflow-definition": "workers-safe",
+      "./workflow-diagram": "workers-safe"
+    }
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && cp src/theme.css dist/",
+    "check": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@tasselli/presentation": "0.10.0"
+  }
+}

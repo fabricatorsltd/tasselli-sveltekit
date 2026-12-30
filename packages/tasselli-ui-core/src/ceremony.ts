@@ -1,6 +1,6 @@
 // What the ceremony components (StepUpDialog, AuthFlow, SecurityPanel) share: the structural client type, the state
 // they read, and the mapping from a failure to text. Plain TypeScript, no DOM access.
-import { kitErrorMessage, type UiContext } from './core/context.js';
+import { kitErrorMessage, type UiContext } from './context.js';
 import type { KitMessageKey } from './messages.js';
 
 /** The signed-in person, as far as the screens read it. The presentation client's `AuthIdentity` satisfies it. */

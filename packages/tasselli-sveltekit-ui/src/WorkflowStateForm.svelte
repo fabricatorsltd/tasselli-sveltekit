@@ -1,7 +1,7 @@
 <script lang="ts">
   import './theme.css';
   import { getUiContext } from './context.js';
-  import { addItem, edit, listOf, objectOf, placeText, removeItem, renameState, statesOf, valueAt, wordOf, type Path } from './workflow-definition.js';
+  import { addItem, edit, listOf, objectOf, placeText, removeItem, renameState, statesOf, valueAt, wordOf, type Path } from '@tasselli/ui-core/workflow-definition';
   import { getWorkflowForm } from './workflow-form.js';
   import Select from './Select.svelte';
   import WorkflowKeyField from './WorkflowKeyField.svelte';

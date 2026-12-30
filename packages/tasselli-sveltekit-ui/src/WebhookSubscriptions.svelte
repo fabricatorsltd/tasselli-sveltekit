@@ -4,7 +4,7 @@
   import { runAction, type ActionCall } from './confirm.js';
   import type { CeremonyClient } from './ceremony.js';
   import { getUiContext, setUiContext } from './context.js';
-  import { isolate } from './isolate.js';
+  import { isolate } from '@tasselli/ui-core/isolate';
   import {
     webhookQuery,
     webhookRecoveryPeriods,

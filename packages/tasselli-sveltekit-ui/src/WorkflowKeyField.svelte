@@ -2,7 +2,7 @@
   import './theme.css';
   import { onDestroy } from 'svelte';
   import { getUiContext } from './context.js';
-  import { isKey, placeText, valueAt, wordOf, type Path } from './workflow-definition.js';
+  import { isKey, placeText, valueAt, wordOf, type Path } from '@tasselli/ui-core/workflow-definition';
   import { getWorkflowForm } from './workflow-form.js';
   import Field from './Field.svelte';
 

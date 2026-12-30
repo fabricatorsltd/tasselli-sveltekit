@@ -1,11 +1,11 @@
 import type { Snippet } from 'svelte';
 import type { StepUpHandler } from './context.js';
 import type { CeremonyClient } from './ceremony.js';
-import type { ActionCall, TypedConfirmation } from './core/confirm.js';
+import type { ActionCall, TypedConfirmation } from '@tasselli/ui-core/confirm';
 
 export { isStepUpRequired, stepUpRequiredCode } from './context.js';
-export { actionConfirmationVerifyPath, activation, challengeNoticeKeys, challengeOf, confirmsActions, isAlreadyCompleted, isSkipKey, phraseMatches, runAction, sendConfirmable, stepUpFor } from './core/confirm.js';
-export type { ActionCall, ActionOutcome, ActivationInput, ActivationSource, ConfirmableOutcome, RunOptions, TypedConfirmation } from './core/confirm.js';
+export { actionConfirmationVerifyPath, activation, challengeNoticeKeys, challengeOf, confirmsActions, isAlreadyCompleted, isSkipKey, phraseMatches, runAction, sendConfirmable, stepUpFor } from '@tasselli/ui-core/confirm';
+export type { ActionCall, ActionOutcome, ActivationInput, ActivationSource, ConfirmableOutcome, RunOptions, TypedConfirmation } from '@tasselli/ui-core/confirm';
 
 /** What `<ConfirmDialog>` hands its `trigger` snippet: spread it onto the element that starts the action. */
 export interface ConfirmTriggerProps {

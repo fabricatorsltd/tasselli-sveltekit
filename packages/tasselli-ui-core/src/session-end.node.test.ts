@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createClient } from '../../tasselli-sveltekit-presentation/src/client.js';
+import { createClient } from '../../tasselli-presentation/src/client.js';
 import type { CeremonyAuthState } from './ceremony.js';
 import { createSessionEndWatch, leftParts, type SessionEndChannel, type SessionEndClient, type SessionEndLocks, type SessionEndView, type SessionEndWatchOptions } from './session-end.js';
 

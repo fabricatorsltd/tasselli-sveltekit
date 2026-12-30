@@ -2,7 +2,7 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import EmailCodeHost from '../test/EmailCodeHost.svelte';
-import { authenticated, failure, fakeClient, type FakeClient } from '../test/fixtures.js';
+import { authenticated, failure, fakeClient, type FakeClient } from '../../tasselli-ui-core/test/fixtures.js';
 import type { EmailCodeFormat, EmailConfirmationCodeProps } from './props.js';
 
 const later = (seconds: number) => new Date(Date.now() + seconds * 1000).toISOString();

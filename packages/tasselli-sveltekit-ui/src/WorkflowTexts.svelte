@@ -2,7 +2,7 @@
   import './theme.css';
   import { tick } from 'svelte';
   import { getUiContext } from './context.js';
-  import { editText, languagesOf, objectOf, placeText, valueAt, wordOf, type Path } from './workflow-definition.js';
+  import { editText, languagesOf, objectOf, placeText, valueAt, wordOf, type Path } from '@tasselli/ui-core/workflow-definition';
   import { getWorkflowForm } from './workflow-form.js';
   import Button from './Button.svelte';
   import Field from './Field.svelte';

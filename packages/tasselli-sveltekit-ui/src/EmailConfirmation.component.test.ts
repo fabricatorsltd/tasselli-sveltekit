@@ -3,7 +3,7 @@ import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ConfirmEmailHost from '../test/ConfirmEmailHost.svelte';
-import { anonymous, failure, fakeClient, type FakeClient } from '../test/fixtures.js';
+import { anonymous, failure, fakeClient, type FakeClient } from '../../tasselli-ui-core/test/fixtures.js';
 import { captureLinkToken, takeLinkToken } from './link.js';
 import type { EmailConfirmationContext, EmailConfirmationProps } from './props.js';
 
