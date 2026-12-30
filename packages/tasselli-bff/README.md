@@ -24,19 +24,29 @@ event take it as their last type parameter. An adapter for another server keeps 
 ## What differs from the SvelteKit package
 
 - `/hooks`: `createRequestSteps(options)` gives the steps that `createHandle` runs around `resolve`: `openRequest`,
-  `resolvePresentation` and `finishResponse`.
+  `resolvePresentation` and `finishResponse`. An adapter also calls `localeRequest(state)`, the request for the locale
+  middleware of the host; `routeEvent(state, request)`, the event for the route with the request that middleware handed on;
+  and `presentationInForce(state)`, the presentation to fill the page with, read while the page is written because the
+  account may change it while the route runs.
 - `/honeypot`: `createHoneypot(options)` answers the decoy entry that an event hit. `/realtime`: `createRealtimeGate(bff,
   options)` gives `connect` and `prepare`.
 - `/node` (Node-only): `nodeHubConnector`, the upstream of the event streams on Node, and `nodeUnsubscribeForwarder(options,
-  clientAddress)`, the forwarder of one-click unsubscribe requests.
+  clientAddress)`, the forwarder of one-click unsubscribe requests. `checkNodeUnsubscribeOptions(options)` throws for the
+  options the forwarder refuses: an adapter calls it before its server listens.
 - `/testing` has no request event: build one for your framework.
 - `/context/development` holds the store of a development server only under the export condition `development`; elsewhere
-  its function throws. `/context/development/store` is that store without a condition, for a kit that has a condition of
-  its own. The context layer answers 503 with it unless the public origin is on this machine.
+  its function throws. `/context/development/store` is that store without the condition, for a kit that wraps it. It has one
+  barrier: the context layer answers 503 with it unless the public origin is on this machine. The wrapper must keep the
+  other one, a subpath that leads to this store only under the condition `development`.
 
 ## One copy
 
-The package keeps private state for each context layer and session. A layer or a session made by another copy of it is
-refused with a `TypeError` when something is made from it. The errors of another copy are recognized.
+The package keeps private state for each context layer, session and elevation. One made by another copy of it is refused
+with a `TypeError` when something is made from it. The errors of another copy are recognized.
+
+`sealedContext()` and `fileContextStore()` of another copy are not refused, so make them with the same copy too. A session
+over such a strategy does not know the names of its session cookies and loses the checks built on them. Such a store gets
+other file names, so the sessions stored before are not found, and it keeps the record of a browser without a session for
+the whole `pruneAfterMs`.
 
 The [README of the SvelteKit package](../tasselli-sveltekit-bff/README.md) describes each subpath with examples.

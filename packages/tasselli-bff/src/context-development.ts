@@ -1,5 +1,6 @@
-// The context store of a development server: the export condition `development`, which Vite sets for `vite dev`, leads
-// here. Every other condition gets context-development-refused.ts.
+// The context store of a development server. `/context/development` leads here under the export condition `development`,
+// which Vite sets for `vite dev`, and to context-development-refused.ts under every other one. `/context/development/store`
+// leads here always.
 import type { ContextStore, StoredContext } from './context.ts';
 import { recordLifetimes } from './internal/record-lifetime.ts';
 
@@ -14,9 +15,9 @@ const keptMs = 31 * 86_400_000;
 
 /**
  * Sealed contexts in the memory of a development server that runs in the Workers runtime, with no Durable Object. They
- * survive the reload of a module and not a restart. Never for production: a production build holds only a function that
- * throws, and the context layer answers 503 `Bff.InvalidConfiguration` unless the public origin is on this machine
- * (`localhost`, a name under it, or a loopback address). On Node use `fileContextStore`, in `vite dev` too.
+ * survive the reload of a module and not a restart. Never for production: the context layer answers 503
+ * `Bff.InvalidConfiguration` unless the public origin is on this machine (`localhost`, a name under it, or a loopback
+ * address), and `/context/development` holds only a function that throws in a production build. On Node use `fileContextStore`, in `vite dev` too.
  */
 export function developmentContextStore(): ContextStore {
   const records = ((globalThis as Record<symbol, unknown>)[recordsKey] ??= new Map<string, DevelopmentRecord>()) as Map<string, DevelopmentRecord>;
