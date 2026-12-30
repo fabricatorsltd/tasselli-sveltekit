@@ -36,6 +36,8 @@ event take it as their last type parameter. An adapter for another server keeps 
 
 ## What differs from the SvelteKit package
 
+The [guide for authors of a kit](../../docs/content/kit-authors.md) says what an adapter supplies, and in which order.
+
 - `/hooks`: `createRequestSteps(options)` gives the steps that `createHandle` runs around `resolve`: `openRequest`,
   `resolvePresentation` and `finishResponse`. An adapter also calls `localeRequest(state)`, the request for the locale
   middleware of the host; `routeEvent(state, request)`, the event for the route with the request that middleware handed on;

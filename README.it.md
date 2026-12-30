@@ -22,7 +22,8 @@ route arrivano al Kit tramite opzioni e callback.
 
 Il codice che non richiede né SvelteKit né Svelte è in quattro pacchetti, installati da quelli qui sopra:
 `@tasselli/bff`, `@tasselli/presentation`, `@tasselli/seo` e `@tasselli/ui-core`. Installali direttamente solo per
-[servire il BFF senza SvelteKit](docs/content/web-handler.md) o per scrivere un kit per un altro framework.
+[servire il BFF senza SvelteKit](docs/content/web-handler.md) o per
+[scrivere un kit per un altro framework](docs/content/kit-authors.md).
 
 Tutti i pacchetti condividono la stessa versione, da fissare in modo esatto. Il README di ogni pacchetto elenca i
 suoi subpath.

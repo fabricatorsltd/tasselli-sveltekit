@@ -5,7 +5,8 @@ helpers and the browser client of the BFF, for products on Tasselli. No framewor
 this package. Every subpath is Workers-safe.
 
 A product on SvelteKit installs `@tasselli/sveltekit-presentation`, which brings this package and exports the same names
-under the same subpaths. This one is for authors of a kit for another framework.
+under the same subpaths. This one is for an application without SvelteKit and for authors of
+[a kit for another framework](../../docs/content/kit-authors.md).
 
 Requirements: Node 22.17 or later. ESM only; import by subpath. All Kit packages share one version; pin it exactly.
 

@@ -5,7 +5,8 @@ framework is a dependency, a peer or a type of this package, and it does not dep
 browser. Every subpath also loads on a server and on Workers.
 
 A product on SvelteKit installs `@tasselli/sveltekit-ui`, which brings this package, exports the same names under the same
-subpaths and adds the Svelte components. This one is for authors of a kit for another framework.
+subpaths and adds the Svelte components. This one is for an application without SvelteKit that draws its own screens, and
+for authors of [a kit for another framework](../../docs/content/kit-authors.md).
 
 Requirements: Node 22.17 or later. ESM only; import by subpath. All Kit packages share one version; pin it exactly.
 

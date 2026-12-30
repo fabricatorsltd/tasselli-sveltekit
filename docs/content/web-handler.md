@@ -3,7 +3,7 @@
 An application built to static files, with React, Vue or no framework at all, needs a small server for its BFF.
 `createWebHandler` from `@tasselli/bff/web` is that server on standard `Request` and `Response` objects. It runs the same
 checks, in the same order, as [the hooks of the SvelteKit package](hooks.md), and the browser calls it with the same client.
-A product on SvelteKit does not need it.
+A product on SvelteKit does not need it. For a kit on another framework, see [the guide for its authors](kit-authors.md).
 
 It is new after 0.10.0, and runs on Node and on Cloudflare Workers.
 

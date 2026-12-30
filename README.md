@@ -22,7 +22,8 @@ callbacks.
 
 The code that needs neither SvelteKit nor Svelte is in four packages that the ones above bring along:
 `@tasselli/bff`, `@tasselli/presentation`, `@tasselli/seo` and `@tasselli/ui-core`. Install them directly only to
-[serve the BFF without SvelteKit](docs/content/web-handler.md) or to write a kit for another framework.
+[serve the BFF without SvelteKit](docs/content/web-handler.md) or to
+[write a kit for another framework](docs/content/kit-authors.md).
 
 All packages share one version. Pin it exactly. Each package README lists its subpaths.
 
