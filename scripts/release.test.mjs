@@ -76,6 +76,14 @@ describe('the release set', () => {
     expect(checkManifests(changed)).toEqual(['@tasselli/sveltekit-presentation: fabricators.tasselli differs from that of @tasselli/presentation']);
   });
 
+  it('compares each SvelteKit package with the one it takes its code from', () => {
+    const pairs = { bff: 'bff', presentation: 'presentation', seo: 'seo', ui: 'ui-core' };
+    for (const [name, code] of Object.entries(pairs)) {
+      const changed = manifests.map((manifest) => (manifest.name === `@tasselli/sveltekit-${name}` ? { ...manifest, fabricators: { ...manifest.fabricators, tasselli: { other: '>=0.1.0' } } } : manifest));
+      expect(checkManifests(changed)).toEqual([`@tasselli/sveltekit-${name}: fabricators.tasselli differs from that of @tasselli/${code}`]);
+    }
+  });
+
   it('knows the tarballs of its packages by name, with and without a second word', () => {
     for (const name of expectedPackages) expect(`${name.slice(1).replace('/', '-')}-0.10.0-rc.1.tgz`).toMatch(tarballPattern);
     for (const file of ['tasselli-bff.tgz', 'other-bff-0.10.0.tgz', 'tasselli-bff-0.10.0.tgz.sig', '../tasselli-bff-0.10.0.tgz']) expect(file).not.toMatch(tarballPattern);

@@ -84,7 +84,7 @@ export function checkManifests(manifests, { tag } = {}) {
   for (const manifest of manifests) {
     const at = manifest.name;
     // Hosts read the Tasselli ranges in the SvelteKit package: it repeats those of the package that holds the code.
-    const core = byName.get(at?.replace('@tasselli/sveltekit-', '@tasselli/'));
+    const core = byName.get(at?.replace('@tasselli/sveltekit-', '@tasselli/').replace(/\/ui$/, '/ui-core'));
     if (core && !isDeepStrictEqual(manifest.fabricators?.tasselli, core.fabricators?.tasselli)) problems.push(`${at}: fabricators.tasselli differs from that of ${core.name}`);
     if (!namePattern.test(manifest.name ?? '')) problems.push(`${at}: name is not @tasselli/<name>`);
     if (manifest.private) problems.push(`${at}: marked private`);
