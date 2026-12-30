@@ -6,10 +6,23 @@ standard `Request` and `Response` objects. No framework is a dependency, a peer 
 
 A product on SvelteKit installs `@tasselli/sveltekit-bff`, which brings this package, exports the same names under the
 same subpaths with their types bound to `RequestEvent`, and adds the handles, `/input` and `/node-server`. This one is for
-authors of a kit for another framework.
+an application without a framework on its server, through `/web`, and for authors of a kit for another framework.
 
 Requirements: Node 22.17 or later, or Cloudflare Workers. ESM only; import by subpath. All Kit packages share one version;
 pin it exactly. The types of `/node` name those of `@types/node`.
+
+## Without a framework
+
+`/web`: `createWebHandler(options)` serves the BFF as `handle(request, platform)`, on Node and on Workers, with the checks
+that the SvelteKit adapter and SvelteKit itself make. `bffRoutes(bff)` lists the routes of the ceremonies, and
+`notificationWebRoutes`, `presenceWebRoutes`, `searchWebRoutes`, `webhookWebRoutes` and `workflowWebRoutes` those of each
+feature. `/node` has `createNodeListener(handle, { origin })` for a `node:http` server and `unsubscribeRoute(options)`.
+
+```ts
+const handle = createWebHandler({ config, clientAddress, routes: [...bffRoutes(bff), { method: 'GET', path: '/api/orders/{id}', handler: readOrder }] });
+```
+
+See the [guide of the web handler](../../docs/content/web-handler.md).
 
 ## The request
 
@@ -27,7 +40,9 @@ event take it as their last type parameter. An adapter for another server keeps 
   `resolvePresentation` and `finishResponse`. An adapter also calls `localeRequest(state)`, the request for the locale
   middleware of the host; `routeEvent(state, request)`, the event for the route with the request that middleware handed on;
   and `presentationInForce(state)`, the presentation to fill the page with, read while the page is written because the
-  account may change it while the route runs.
+  account may change it while the route runs. An adapter whose server does not check the origin of a form, as SvelteKit
+  does, passes `{ formOrigins }` as the second argument: `openRequest` then refuses one from elsewhere.
+  `requestFailed(event, failure)` is the finished 500 for what the steps themselves throw.
 - `/honeypot`: `createHoneypot(options)` answers the decoy entry that an event hit. `/realtime`: `createRealtimeGate(bff,
   options)` gives `connect` and `prepare`.
 - `/node` (Node-only): `nodeHubConnector`, the upstream of the event streams on Node, and `nodeUnsubscribeForwarder(options,

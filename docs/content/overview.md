@@ -10,6 +10,7 @@ options and callbacks.
 
 - First integration: [install the packages and wire the hooks](getting-started.md).
 - Server hooks: [trace, configuration, host, presentation and security headers on every response](hooks.md).
+- A server without SvelteKit: [the BFF of a static application through a handler of standard requests](web-handler.md).
 - Backend calls: [the transport, identity providers and request input](transport.md).
 - Files: [give the browser a document or a picture of the backend](transport.md#files), and
   [take one from the browser](transport.md#uploads).
@@ -58,7 +59,8 @@ This documentation describes the **0.10.0** release. The table lists the availab
 
 After 0.10.0, the code that needs neither SvelteKit nor Svelte is in four packages of its own: `@tasselli/bff`,
 `@tasselli/presentation`, `@tasselli/seo` and `@tasselli/ui-core`. The SvelteKit packages bring them along, so a product on
-SvelteKit does not name them. They are for authors of a kit for another framework, and the README of each lists its subpaths.
+SvelteKit does not name them. They are for [an application without it](web-handler.md) and for authors of a kit for
+another framework, and the README of each lists its subpaths.
 
 ## What the Kit does not model
 

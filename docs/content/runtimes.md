@@ -18,6 +18,8 @@ never call the global `fetch` and read configuration per request. Each `package.
 | `@tasselli/sveltekit-bff/unsubscribe-worker` | Workers only: `createUnsubscribeWorker`, the [one-click unsubscribe forwarder](notifications.md#cloudflare-workers) as a Worker module of its own |
 | `@tasselli/sveltekit-bff/context/durable-object` | Workers only (Durable Objects); imports nothing from Node or `cloudflare:workers` |
 | `@tasselli/sveltekit-bff/context/development` | Workers-safe, in `vite dev` only: [the store of a development server](#a-development-server-without-durable-objects) |
+| `@tasselli/bff/web` | Workers-safe: the [handler for an application without SvelteKit](web-handler.md) |
+| `@tasselli/bff/node` | Node only: `createNodeListener` and `unsubscribeRoute` for [that handler](web-handler.md#node), and what `/node-server` is made of |
 | `@tasselli/sveltekit-ui` (every subpath) | Workers-safe: components render on the server and behave in the browser |
 | `@tasselli/sveltekit-tools`, `/seo-checks`, `/seo-checks/playwright` | Build time only (Node, dev dependency); never part of the deployed app |
 

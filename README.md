@@ -21,8 +21,8 @@ callbacks.
 | `@tasselli/sveltekit-ui` | Svelte 5 primitives and sign-in and security screens, themed with CSS custom properties |
 
 The code that needs neither SvelteKit nor Svelte is in four packages that the ones above bring along:
-`@tasselli/bff`, `@tasselli/presentation`, `@tasselli/seo` and `@tasselli/ui-core`. Install them directly only to write a
-kit for another framework.
+`@tasselli/bff`, `@tasselli/presentation`, `@tasselli/seo` and `@tasselli/ui-core`. Install them directly only to
+[serve the BFF without SvelteKit](docs/content/web-handler.md) or to write a kit for another framework.
 
 All packages share one version. Pin it exactly. Each package README lists its subpaths.
 
@@ -101,6 +101,7 @@ npm run test:tz          # unit tests under five process time zones
 npm run test:workers     # Workers-safe unit tests inside workerd (Miniflare), Node.js compatibility off
 npm run fixture:node     # adapter-node consumer: svelte-check, build, start and smoke requests
 npm run fixture:workers  # adapter-cloudflare consumer: svelte-check, build, smoke requests in workerd
+npm run fixture:web      # web handler on Node and in workerd, compared with the two builds above (run them first)
 npm run fixture:public   # public site fixture: svelte-check and build
 npm run fixture:ui       # UI fixture page built from the packages' dist: svelte-check and build
 npm run test:seo         # SEO checks and Lighthouse budgets against the built public site (needs Chromium)
