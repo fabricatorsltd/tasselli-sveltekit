@@ -18,8 +18,8 @@ older instance first, or update all of them to 0.10.0 and then to this version.
   `@tasselli/presentation`, `@tasselli/seo`, `@tasselli/bff` and `@tasselli/ui-core`. The SvelteKit packages depend on them
   with the exact version and export the same names, so a product on SvelteKit changes nothing. They are for authors of a kit
   for another framework.
-- `@tasselli/sveltekit-bff`: a context layer or a session made by another copy of the package is refused with a `TypeError`
-  when something is made from it. Before, such a session ran without its lock per browser. An `AppError` or a
+- `@tasselli/sveltekit-bff`: a context layer, a session or an elevation made by another copy of the package is refused with
+  a `TypeError` when something is made from it. Before, such a session ran without its lock per browser. An `AppError` or a
   `BffConfigurationError` of another copy is now recognized.
 
 ### Fixes
