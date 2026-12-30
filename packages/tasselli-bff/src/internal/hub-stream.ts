@@ -2,7 +2,7 @@ import type { BffEvent, BffHandler } from '../event.ts';
 import type { KitContext } from '../context.ts';
 import type { Bff } from '../index.ts';
 import { holdRenewal, isAccessRefusal, isPlaceRefusal, noteHandshake, placeRefused, readAccessRefusal } from './access-refusal.ts';
-import { AppError } from './app-error.ts';
+import { AppError, isAppError } from './app-error.ts';
 import { bffInternals } from './bff-internals.ts';
 import { clientAddressReader } from './client-address.ts';
 import { answerError } from './error-response.ts';
@@ -11,7 +11,7 @@ import { headersFrom } from './header-values.ts';
 import { hubClient, workersHubSocket, type HubConnector, type HubOutcome, type HubSocket, type WorkersHubSocketSource } from './hub-protocol.ts';
 import { identityListeners } from './identity-listeners.ts';
 import { createRealtimeLimiter } from './realtime-relay.ts';
-import { BffConfigurationError } from './settings.ts';
+import { isConfigurationError } from './settings.ts';
 import { defaultSend, forwardedHeaders, safePath } from './target.ts';
 import { childTraceparent, visibleTraceId, type TraceLocals } from '../trace.ts';
 import { forwardedUserAgent } from '../transport.ts';
@@ -232,7 +232,7 @@ export function hubStream<Product, State, E extends BffEvent = BffEvent>(bff: Bf
       answer = await Promise.race([fetched, timeout]);
     } catch (error) {
       void fetched.then((late) => discardSocket((late as Response & { webSocket?: WorkersHubSocketSource | null }).webSocket)).catch(() => undefined);
-      if (error instanceof AppError) throw error;
+      if (isAppError(error)) throw error;
       return { status: 0 };
     } finally {
       clearTimeout(timer);
@@ -430,7 +430,7 @@ export function hubStream<Product, State, E extends BffEvent = BffEvent>(bff: Bf
     try {
       settings = bff.config(event);
     } catch (failure) {
-      if (!(failure instanceof BffConfigurationError)) throw failure;
+      if (!isConfigurationError(failure)) throw failure;
       return answerError(new AppError(failure.code, failure.status), event);
     }
     // A GET outside SvelteKit's form check: Origin, when the browser sends one, and Sec-Fetch-Site guard it.
@@ -505,9 +505,9 @@ export function hubStream<Product, State, E extends BffEvent = BffEvent>(bff: Bf
       return await watchStream({ socket: opened.socket, watchArguments: admitted.watchArguments, accessExpiresAt: admitted.accessExpiresAt, browserId, network, traceId, started, signal: request.signal, reservation: 'release' in taken ? release : undefined });
     } catch (error) {
       release();
-      if (!(error instanceof AppError)) console.error(`[trace ${traceId}] ${kind.label[0]!.toUpperCase()}${kind.label.slice(1)} stream failed: ${error instanceof Error ? error.name : 'unknown'}`);
-      if (error instanceof AppError && error.status === 503 && error.code === 'Bff.InvalidConfiguration') return answerError(error, event);
-      return verdictStream(error instanceof AppError ? outcomeOf(error.status, error.code) : 'retry', traceId);
+      if (!isAppError(error)) console.error(`[trace ${traceId}] ${kind.label[0]!.toUpperCase()}${kind.label.slice(1)} stream failed: ${error instanceof Error ? error.name : 'unknown'}`);
+      if (isAppError(error) && error.status === 503 && error.code === 'Bff.InvalidConfiguration') return answerError(error, event);
+      return verdictStream(isAppError(error) ? outcomeOf(error.status, error.code) : 'retry', traceId);
     }
   };
 }

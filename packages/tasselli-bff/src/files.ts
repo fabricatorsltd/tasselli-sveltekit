@@ -2,6 +2,7 @@ import type { BffEvent } from './event.ts';
 import type { KitContext } from './context.ts';
 import type { Elevation } from './elevation.ts';
 import { AppError } from './internal/app-error.ts';
+import { refuseOtherCopy } from './internal/copy.ts';
 import { elevationWindows, windowOpen } from './internal/elevation-window.ts';
 import { fixedFileHeaders } from './internal/file-headers.ts';
 import { flowAccess } from './internal/flow-context.ts';
@@ -148,6 +149,7 @@ export async function withUpload<T, Product = unknown, State = unknown, E extend
   options: SessionUploadOptions = {},
 ): Promise<T> {
   const { session } = bff;
+  refuseOtherCopy('withUpload', 'session', session);
   const { layer, strategy } = session;
   const gate = gateOf(session.transport);
   const openWindow = options.stepUp && bff.elevation ? elevationWindows.get(bff.elevation) : undefined;

@@ -1,4 +1,4 @@
-import { AppError } from './app-error.ts';
+import { AppError, isAppError } from './app-error.ts';
 import { bodyError } from './json-body.ts';
 
 const blockSize = 65_536;
@@ -140,7 +140,7 @@ export function readUploadBody(request: Request, maxBytes: number, declared: num
       },
       (error: unknown) => {
         const failure = bodyError(error);
-        fail(failure instanceof AppError ? failure : incomplete());
+        fail(isAppError(failure) ? failure : incomplete());
       },
     );
   });

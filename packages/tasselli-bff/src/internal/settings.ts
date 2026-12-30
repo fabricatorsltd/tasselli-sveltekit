@@ -87,11 +87,17 @@ export interface BffConfigOptions {
 /** Reads the validated settings for a request. Invalid settings throw BffConfigurationError on every call. */
 export type BffConfig<E extends BffEvent = BffEvent> = (event: Pick<E, 'platform'>) => Readonly<BffSettings>;
 
+const configurationErrorMark = Symbol.for('tasselli.bff.BffConfigurationError');
+
 /** Configuration that cannot be used. The host answers 503 `Bff.InvalidConfiguration` and logs `issues`. */
 export class BffConfigurationError extends AppError {
   declare readonly code: 'Bff.InvalidConfiguration';
   declare readonly status: 503;
   readonly issues: readonly string[];
+
+  static {
+    Object.defineProperty(this.prototype, configurationErrorMark, { value: true });
+  }
 
   constructor(issues: readonly string[]) {
     super('Bff.InvalidConfiguration', 503);
@@ -99,6 +105,11 @@ export class BffConfigurationError extends AppError {
     this.name = 'BffConfigurationError';
     this.issues = issues;
   }
+}
+
+/** Whether `error` is a BffConfigurationError of this copy of the package or of another one in the process. */
+export function isConfigurationError(error: unknown): error is BffConfigurationError {
+  return typeof error === 'object' && error !== null && configurationErrorMark in error;
 }
 
 const defaultContextCookie = '__Host-app-context';

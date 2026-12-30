@@ -1,4 +1,4 @@
-import { AppError } from './app-error.ts';
+import { AppError, isAppError } from './app-error.ts';
 import { errorFieldList } from './field-errors.ts';
 import { bodyError } from './json-body.ts';
 import type { BffEvent } from '../event.ts';
@@ -10,7 +10,7 @@ export const canonicalGuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[
 /** The answer of `errorResponse`, for a caller that logs an unexpected error itself. */
 export function answerError(error: unknown, event: Pick<BffEvent, 'locals'>): Response {
   const failure = bodyError(error);
-  const known = failure instanceof AppError ? failure : new AppError('Bff.Unexpected', 500);
+  const known = isAppError(failure) ? failure : new AppError('Bff.Unexpected', 500);
   const traceId = visibleTraceId((event.locals as TraceLocals).trace);
   const body: Record<string, unknown> = { code: known.code, source: known.source, status: known.status, traceId };
   if (known.retryAfterSeconds !== undefined) body.retryAfterSeconds = known.retryAfterSeconds;

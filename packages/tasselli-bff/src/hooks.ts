@@ -5,7 +5,7 @@ import { AppError } from './internal/app-error.ts';
 import { answerError } from './internal/error-response.ts';
 import { fileHeaderNames, isFileAnswer } from './internal/file-headers.ts';
 import { ownCallback, ownCallbackRoute } from './internal/own-callback.ts';
-import { BffConfigurationError, type BffSettings } from './internal/settings.ts';
+import { isConfigurationError, type BffSettings } from './internal/settings.ts';
 import type { BffConfig } from './config.ts';
 import { traceFromRequest, visibleTraceId, type TraceLocals, type TraceTrust } from './trace.ts';
 
@@ -316,7 +316,7 @@ export function createRequestSteps<E extends BffEvent = BffEvent>(options: Reque
     try {
       settings = options.config(event);
     } catch (failure) {
-      if (!(failure instanceof BffConfigurationError)) throw failure;
+      if (!isConfigurationError(failure)) throw failure;
       const traceId = visibleTraceId(locals.trace) ?? 'unknown';
       console.error(`[trace ${traceId}] Invalid configuration: ${failure.issues.join('; ')}`);
       const answer = isApi(event.url.pathname)

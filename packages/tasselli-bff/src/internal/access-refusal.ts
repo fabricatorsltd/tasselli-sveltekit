@@ -1,7 +1,7 @@
 import type { BffEvent } from '../event.ts';
 import type { ContextOpenOptions, KitContext } from '../context.ts';
 import type { Bff } from '../index.ts';
-import { AppError } from './app-error.ts';
+import { AppError, isAppError } from './app-error.ts';
 
 // The access policy's two answers to a request it does not let through: a Deny, and a policy it cannot read. From Tasselli
 // 0.39 (`EvaluateEveryRequest`) any signed-in request can get one, a hub handshake included. The request did not run and
@@ -22,7 +22,7 @@ export function isAccessRefusal(status: number, code: unknown): code is string {
  * proves nothing: Tasselli writes the envelope, or the host's own denial, also after it looked a ticket up.
  */
 export const refusedBeforeEndpoint = (error: unknown, answer: { status: number; data: unknown } | undefined): error is AppError => {
-  if (!(error instanceof AppError) || error.source !== 'backend' || !isAccessRefusal(error.status, error.code)) return false;
+  if (!isAppError(error) || error.source !== 'backend' || !isAccessRefusal(error.status, error.code)) return false;
   if (!answer) return true;
   const { status, data } = answer;
   return !!data && typeof data === 'object' && Object.keys(data).every((name) => name === 'code' || name === 'traceId') && isAccessRefusal(status, (data as { code?: unknown }).code);

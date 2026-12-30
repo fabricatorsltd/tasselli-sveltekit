@@ -2,7 +2,8 @@ import type { BffEvent, BffHandler } from './event.ts';
 import type { ContextLayer, HeldAction, KitContext } from './context.ts';
 import type { Elevation } from './elevation.ts';
 import { isAccessRefusal, refusedBeforeEndpoint } from './internal/access-refusal.ts';
-import { AppError, type ActionChallengeView } from './internal/app-error.ts';
+import { AppError, isAppError, type ActionChallengeView } from './internal/app-error.ts';
+import { refuseOtherCopy } from './internal/copy.ts';
 import { constantTimeEqual, hmacSha256, randomToken, sealFlow, sha256Hex, unsealFlow } from './internal/crypto.ts';
 import { confirmedWrites, type ConfirmedWrite, type ConfirmedWrites } from './internal/confirmed-write.ts';
 import { contextLocks } from './internal/context-lock.ts';
@@ -878,6 +879,7 @@ export function emailConfirmationForm<Product, E extends BffEvent = BffEvent>(
   const csrfHeader = options.headers?.csrf ?? 'X-App-CSRF';
   const requestIdHeader = options.headers?.requestId ?? 'X-App-Request-ID';
   if (!headerName.test(csrfHeader) || !headerName.test(requestIdHeader)) throw new TypeError('emailConfirmationForm: invalid header name.');
+  refuseOtherCopy('emailConfirmationForm', 'context layer', bff.layer);
   const handlers = { request: bff.operation(options.request ?? emailConfirmationCodeOperations.request), code: bff.operation(options.code ?? emailConfirmationCodeOperations.code) };
 
   const load = (event: E) =>
@@ -900,7 +902,7 @@ export function emailConfirmationForm<Product, E extends BffEvent = BffEvent>(
       const raw = await readLimited(event.request, bodyLimit);
       form = await new Response(raw, { headers: { 'content-type': event.request.headers.get('content-type') ?? '' } }).formData();
     } catch (error) {
-      if (error instanceof AppError && error.status === 413) return { step, error: { code: error.code, status: 413 } };
+      if (isAppError(error) && error.status === 413) return { step, error: { code: error.code, status: 413 } };
       return { step, error: { code: 'Bff.InvalidInput', status: 400 } };
     }
     const text = (name: string) => {
@@ -1725,7 +1727,7 @@ function adapted(input: NonNullable<CeremonyEntry['input']>, fields: Record<stri
   try {
     body = input(Object.freeze({ ...fields }));
   } catch (error) {
-    if (error instanceof AppError) throw error;
+    if (isAppError(error)) throw error;
     badInput();
   }
   if (!isObject(body) || Object.keys(body).some((name) => kitFields.has(name))) throw new TypeError('A ceremony input adapter must return an object without requestId, continuation or challengeId.');
@@ -1804,7 +1806,7 @@ function refuseReturn(context: KitContext<unknown>, registrationExpiresAt: strin
 }
 
 function logUnexpected<E extends BffEvent = BffEvent>(event: E, what: string, error: unknown) {
-  if (error instanceof AppError) return;
+  if (isAppError(error)) return;
   const traceId = visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown';
   console.error(`[trace ${traceId}] ${what} failed: ${error instanceof Error ? error.name : 'unknown'}`);
 }
@@ -1901,6 +1903,7 @@ class ApprovalWaiting {
 
 export function createCeremonies<Product, State = unknown, E extends BffEvent = BffEvent>(options: CeremoniesOptions<Product, State, E>): Ceremonies<E> {
   const { session, elevation } = options;
+  refuseOtherCopy('createCeremonies', 'session', session);
   const layer = session.layer;
   const table = options.table ?? ceremonyTable();
   // A challenge is matched to the binding that started it; without one, `alternatives` could never answer.
@@ -1946,7 +1949,7 @@ export function createCeremonies<Product, State = unknown, E extends BffEvent = 
       return await lockedContext(event, action);
     } catch (error) {
       logUnexpected(event, what, error);
-      if (entry && !entry.errorUserId && error instanceof AppError) delete (error as { userId?: string }).userId;
+      if (entry && !entry.errorUserId && isAppError(error)) delete (error as { userId?: string }).userId;
       return answerError(error, event);
     }
   }
@@ -2152,7 +2155,7 @@ export function createCeremonies<Product, State = unknown, E extends BffEvent = 
       try {
         return await session.authenticatedUpstream(event, context, path, { method, body: sent, onError, ...(idempotencyKey ? { idempotencyKey, requireIdempotent: true } : {}), ...extra });
       } catch (error) {
-        if (error instanceof AppError && error.source === 'backend' && error.status === 401 && error.code === 'Authentication.AccountChangeProofRequired') {
+        if (isAppError(error) && error.source === 'backend' && error.status === 401 && error.code === 'Authentication.AccountChangeProofRequired') {
           throw new AppError('Bff.StepUpRequired', 409, { params: { purpose: 'accountChange', ...(error.params?.level === undefined ? {} : { level: error.params.level, methods: error.params.methods ?? '' }) } });
         }
         throw error;
@@ -2174,7 +2177,7 @@ export function createCeremonies<Product, State = unknown, E extends BffEvent = 
     try {
       return await call(event, context, value, value.path, {}, (data) => void (body = data));
     } catch (error) {
-      if (!(error instanceof AppError) || error.status !== 422 || !isObject(body)) throw error;
+      if (!isAppError(error) || error.status !== 422 || !isObject(body)) throw error;
       return { status: error.status, data: body, location: null };
     }
   }
@@ -2225,7 +2228,7 @@ export function createCeremonies<Product, State = unknown, E extends BffEvent = 
     } catch (error) {
       // Tasselli before 0.33.1 refuses a query before it does anything else: the path alone goes once more.
       const query = value.handoff ? back.indexOf('?') : -1;
-      if (query < 0 || !(error instanceof AppError) || error.source !== 'backend' || error.status !== 400 || error.code !== 'Authentication.InvalidInput') throw error;
+      if (query < 0 || !isAppError(error) || error.source !== 'backend' || error.status !== 400 || error.code !== 'Authentication.InvalidInput') throw error;
       result = await call(event, context, begin, value.path, { returnPath: back.slice(0, query) || '/' });
     }
     const bridge = session.strategy.isBridgeCookie ?? ((name: string) => tasselliBridgeCookies.some((pattern) => pattern.test(name)));
@@ -2332,7 +2335,7 @@ export function createCeremonies<Product, State = unknown, E extends BffEvent = 
     try {
       result = await call(event, context, value, path, { challengeId: held.challengeId, code });
     } catch (error) {
-      if (error instanceof AppError && error.source === 'backend' && spentChallenge.has(error.code) && context.emailConfirmation?.challengeId === held.challengeId) spend(context);
+      if (isAppError(error) && error.source === 'backend' && spentChallenge.has(error.code) && context.emailConfirmation?.challengeId === held.challengeId) spend(context);
       throw error;
     }
     if (context.emailConfirmation?.challengeId === held.challengeId) spend(context);
@@ -2432,7 +2435,7 @@ export function createCeremonies<Product, State = unknown, E extends BffEvent = 
   // counts as committed, and any other refusal after a ticket went out ends the held write, but the access policy's: the
   // write did not run, so it stays held, with the ticket when nothing can have read it and else for a new confirmation.
   function settleConfirmed(event: E, context: KitContext<Product>, key: string, fields: Record<string, unknown>, digest: string, requestId: string, sent: ConfirmedSend, error: unknown, raw: { data: unknown; status: number } | undefined): never {
-    if (!(error instanceof AppError)) throw error;
+    if (!isAppError(error)) throw error;
     const hostCode = error.source === 'backend' ? error.code : undefined;
     if (hostCode === 'Authentication.ActionConfirmationRequired' && error.status === 403) {
       const { challengeId, view } = parseChallenge(raw?.data);
@@ -2514,7 +2517,7 @@ export function createCeremonies<Product, State = unknown, E extends BffEvent = 
       // answers 400 `Authentication.InvalidInput`, which the host's guide says an acknowledgement should do.
       result = await call(event, context, value, value.path, { challengeId: held.challengeId, phrase: held.phrase ? phrase : null }, onError, undefined, { action: held.challengeId });
     } catch (error) {
-      if (error instanceof AppError && error.source === 'backend') {
+      if (isAppError(error) && error.source === 'backend') {
         // Unknown, expired, verified or locked: the host says one thing, and the held challenge is of no use.
         if (error.code === 'Authentication.ActionChallengeExpired') dropHeld(context, held.requestId);
         if (error.code === 'Authentication.ActionPhraseMismatch') throw new AppError(error.code, error.status, { source: 'backend', ...(attemptsLeft === undefined ? {} : { params: { attemptsLeft } }) });
@@ -2546,7 +2549,7 @@ export function createCeremonies<Product, State = unknown, E extends BffEvent = 
       result = await call(event, context, value, path, body);
     } catch (error) {
       // A begin sends no proof but the continuation: refused as one, the login behind it is over.
-      if (value.continuation && error instanceof AppError && error.source === 'backend' && error.code === 'Authentication.InvalidProof') {
+      if (value.continuation && isAppError(error) && error.source === 'backend' && error.code === 'Authentication.InvalidProof') {
         delete context.pending;
         throw new AppError('Bff.FlowExpired', 409);
       }
@@ -2592,7 +2595,7 @@ export function createCeremonies<Product, State = unknown, E extends BffEvent = 
       if (context.enrollment?.kind === value.uses && context.enrollment?.challengeId === id) delete context.enrollment;
       if (step !== undefined && context.loginStep?.key === step) delete context.loginStep;
     };
-    const refusedProof = (error: unknown) => error instanceof AppError && error.source === 'backend' && error.code === 'Authentication.InvalidProof';
+    const refusedProof = (error: unknown) => isAppError(error) && error.source === 'backend' && error.code === 'Authentication.InvalidProof';
     let result: UpstreamResult;
     try {
       try {
@@ -2603,7 +2606,7 @@ export function createCeremonies<Product, State = unknown, E extends BffEvent = 
         result = await call(event, context, value, path, body);
       }
     } catch (error) {
-      if (error instanceof AppError && error.source === 'backend') {
+      if (isAppError(error) && error.source === 'backend') {
         if (spentApproval.has(error.code)) end();
         // The access policy or a block refused the login after the approval: its continuation is spent.
         else if (login && (error.code === 'Authentication.AccountBlocked' || error.code === 'Authentication.AccessDenied')) {
@@ -2721,7 +2724,7 @@ export function createCeremonies<Product, State = unknown, E extends BffEvent = 
           : await call(event, context, value, path, body, value.kind === 'login' ? onError : (data, status) => void (raw = { data, status }), idempotencyKey, extra);
     } catch (error) {
       // A refusal ends the step; a lost answer, a 5xx or a request still in flight keep its request id and challenge.
-      const refused = error instanceof AppError && error.status >= 400 && error.status < 500 && error.code !== 'Authentication.Conflict';
+      const refused = isAppError(error) && error.status >= 400 && error.status < 500 && error.code !== 'Authentication.Conflict';
       // Not when the access policy refused the request before the endpoint, where it could be read.
       if (value.consume && value.access === 'session' && value.kind !== 'login' && refusedBeforeEndpoint(error, raw)) {
         unread.add(error);
@@ -2729,7 +2732,7 @@ export function createCeremonies<Product, State = unknown, E extends BffEvent = 
       } else if (refused && value.consume && context.enrollment?.kind === value.uses) delete context.enrollment;
       // A refused resume spent or rejected the continuation: the flow ends, its cookies with it.
       if (refused && value.kind === 'oidc-resume') endFlow(context);
-      if (value.kind === 'login' && error instanceof AppError) {
+      if (value.kind === 'login' && isAppError(error)) {
         if (refused && context.loginStep?.key === step) delete context.loginStep;
         // A blocked account, or an access policy that denied the login after the factor was verified, spent the continuation.
         // A 503 AccessPolicyUnavailable spent nothing and keeps the pending factor.
@@ -2746,7 +2749,7 @@ export function createCeremonies<Product, State = unknown, E extends BffEvent = 
           throw new AppError(error.code, error.status, { source: 'backend', params: { ...notLinked, ...(provider ? { provider } : {}) } });
         }
       }
-      if (value.refusal && error instanceof AppError && error.source === 'backend' && uniformStatuses.has(error.status) && !ownMeaning.has(error.code)) {
+      if (value.refusal && isAppError(error) && error.source === 'backend' && uniformStatuses.has(error.status) && !ownMeaning.has(error.code)) {
         throw new AppError(value.refusal, 400, { source: 'backend' });
       }
       throw error;
@@ -2887,7 +2890,7 @@ export function createCeremonies<Product, State = unknown, E extends BffEvent = 
         }),
       );
     } catch (error) {
-      if (error instanceof AppError && (error.status < 500 || unread.has(error))) context.receipts = (context.receipts ?? []).filter((item) => item.id !== id);
+      if (isAppError(error) && (error.status < 500 || unread.has(error))) context.receipts = (context.receipts ?? []).filter((item) => item.id !== id);
       throw error;
     }
     remember(context, { id, path: key, digest, outcome: 'once', expiresAt: Date.now() + receiptLifetime });
@@ -3020,7 +3023,7 @@ export function createCeremonies<Product, State = unknown, E extends BffEvent = 
         } catch (error) {
           // A refusal of a repeat (a missing step-up, a challenge, a limit) does not say what the first send did: the receipt
           // stays, and with it the key and the body it is for. An access refusal that ran nothing leaves none, a 503 included.
-          if (error instanceof AppError && (error.status < 500 || unread.has(error)) && !repeatWrite) context.receipts = (context.receipts ?? []).filter((item) => item.id !== id);
+          if (isAppError(error) && (error.status < 500 || unread.has(error)) && !repeatWrite) context.receipts = (context.receipts ?? []).filter((item) => item.id !== id);
           throw error;
         }
         if (answer instanceof ApprovalWaiting) return reply({ state: null, value: answer.value }, 202);
@@ -3264,13 +3267,13 @@ export function createCeremonies<Product, State = unknown, E extends BffEvent = 
       } catch (error) {
         // The flow stays pending until it expires: a request anyone can send (a cross-site GET) must not end it.
         logUnexpected(event, 'OIDC callback', error);
-        const code = error instanceof AppError ? error.code : 'Bff.OidcCallbackRejected';
+        const code = isAppError(error) ? error.code : 'Bff.OidcCallbackRejected';
         // Without its flow nothing was sent and nothing ended: no outcome, so a forged callback cannot show one.
         if (purpose !== undefined) settle('rejected', code);
         // The login page reads flowError; a link, a reauthentication or a test reports through its own outcome only.
         if (!waiting && (purpose === undefined || purpose === 'login')) {
           context.flowError = code;
-          if (error instanceof AppError && code === 'Authentication.MfaSetupRequired' && error.params?.reason === 'factorElsewhere') context.flowErrorReason = 'factorElsewhere';
+          if (isAppError(error) && code === 'Authentication.MfaSetupRequired' && error.params?.reason === 'factorElsewhere') context.flowErrorReason = 'factorElsewhere';
           else delete context.flowErrorReason;
           if (context.pending?.kind === 'oidc') context.pending.cancelError = atProvider;
         }

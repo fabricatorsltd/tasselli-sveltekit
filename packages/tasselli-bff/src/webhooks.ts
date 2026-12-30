@@ -1,7 +1,7 @@
 import type { BffEvent, BffHandler } from './event.ts';
 import type { KitContext } from './context.ts';
 import type { Bff } from './index.ts';
-import { AppError } from './internal/app-error.ts';
+import { AppError, isAppError } from './internal/app-error.ts';
 import { answerError } from './internal/error-response.ts';
 import { bffInternals } from './internal/bff-internals.ts';
 import { confirmedWrites } from './internal/confirmed-write.ts';
@@ -563,7 +563,7 @@ export function createWebhooks<Product, State = unknown, E extends BffEvent = Bf
         });
       } catch (error) {
         // The name of the failure and the trace id only: a body may hold a URL with a token or a secret.
-        if (!(error instanceof AppError)) console.error(`[trace ${visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown'}] Webhook ${what} failed: ${error instanceof Error ? error.name : 'unknown'}`);
+        if (!isAppError(error)) console.error(`[trace ${visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown'}] Webhook ${what} failed: ${error instanceof Error ? error.name : 'unknown'}`);
         return answerError(error, event);
       }
     };
@@ -601,7 +601,7 @@ export function createWebhooks<Product, State = unknown, E extends BffEvent = Bf
         result = await confirms.send(event, context as KitContext<unknown>, { method, path, query, body: JSON.stringify(body) });
       } catch (error) {
         // The confirmation filter answers a scope the person may not manage, or an unknown id, with an empty 404.
-        if (error instanceof AppError && error.source === 'backend' && error.status === 404 && error.code === 'Backend.RequestFailed') throw new AppError('Webhooks.NotFound', 404, { source: 'backend' });
+        if (isAppError(error) && error.source === 'backend' && error.status === 404 && error.code === 'Backend.RequestFailed') throw new AppError('Webhooks.NotFound', 404, { source: 'backend' });
         throw error;
       }
       return parse(result.data);

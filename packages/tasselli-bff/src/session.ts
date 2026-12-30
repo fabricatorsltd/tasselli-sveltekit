@@ -2,9 +2,10 @@ import type { BffEvent } from './event.ts';
 import { identityContextFields, type BackendCookie, type ContextLayer, type IdentityEvent, type IdentityEventInfo, type KitContext } from './context.ts';
 import { tasselliSession, type CsrfStrategy } from './csrf.ts';
 import { accessRefusalError, background, holdRenewal, isPlaceRefusal, notePlace, withoutRenewal, type BackgroundCall } from './internal/access-refusal.ts';
-import { AppError } from './internal/app-error.ts';
+import { AppError, isAppError } from './internal/app-error.ts';
 import { continuationCookieName } from './internal/continuation-cookie.ts';
 import { contextLocks, type SessionView } from './internal/context-lock.ts';
+import { markCopy, refuseOtherCopy } from './internal/copy.ts';
 import { headersFrom } from './internal/header-values.ts';
 import { identityListeners, type IdentityListener } from './internal/identity-listeners.ts';
 import { checkElevationReplay, observedOperation, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, shortLimit, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry, type ObservedOperation, type ShortLimit, type UpstreamOperation } from './internal/send.ts';
@@ -910,16 +911,16 @@ const lapsedCodes = new Set(['Authentication.InvalidSession', 'Authentication.Un
 const loginRefusals = new Set(['Authentication.AccessDenied', 'Authentication.MfaSetupRequired', 'Authentication.MfaLoginRequired']);
 
 /** A 401 that means the access credential lapsed; StepUpRequired and the other 401 codes are not. */
-export const sessionLapsed = (error: unknown): error is AppError => error instanceof AppError && error.status === 401 && lapsedCodes.has(error.code);
+export const sessionLapsed = (error: unknown): error is AppError => isAppError(error) && error.status === 401 && lapsedCodes.has(error.code);
 
 // A refused refresh ends the session; a superseded one means another request already spent this refresh token.
 const refreshRefused = (error: unknown): error is AppError =>
-  error instanceof AppError && (error.status === 400 || error.status === 401 || error.code === 'Authentication.RefreshSuperseded');
+  isAppError(error) && (error.status === 400 || error.status === 401 || error.code === 'Authentication.RefreshSuperseded');
 // The refusals of a refresh that say why the access policy ended the session (Tasselli 0.34). A Deny or a source block
 // answers `Authentication.InvalidSession`, which tells nothing apart from an expiry.
 const policyEndCodes = new Set(['Authentication.MfaLoginRequired']);
 const policyEnd = (error: unknown): string | undefined =>
-  error instanceof AppError && error.source === 'backend' && policyEndCodes.has(error.code) ? error.code : undefined;
+  isAppError(error) && error.source === 'backend' && policyEndCodes.has(error.code) ? error.code : undefined;
 // The ended session as the state and the 401 say it.
 const expiredState = (code: string | undefined): Extract<SessionState, { status: 'anonymous' }> =>
   ({ status: 'anonymous', sessionError: 'expired-or-revoked', ...(code ? { sessionErrorCode: code } : {}) });
@@ -927,6 +928,7 @@ const sessionExpiredError = (code: string | undefined) => new AppError('Bff.Sess
 
 export function createSession<Product = null, State = unknown, E extends BffEvent = BffEvent>(options: SessionOptions<Product, State, E>): Session<Product, State, E> {
   const { layer } = options;
+  refuseOtherCopy('createSession', 'context layer', layer);
   const strategy = options.session ?? sealedContext();
   const accessCookie = (strategy as SessionStrategy<E> & { [accessCookieName]?: string })[accessCookieName];
   const refreshCookie = (strategy as SessionStrategy<E> & { [refreshCookieName]?: string })[refreshCookieName];
@@ -1063,7 +1065,7 @@ export function createSession<Product = null, State = unknown, E extends BffEven
       await Promise.race([transport.upstream({ ...event, locals: { ...locals, ...(trace ? { trace: { ...trace } } : {}) } } as E, paths.logout, request), late]);
     } catch (error) {
       // 401 and 403: the host ended it by itself.
-      if (error instanceof AppError && (error.status === 401 || error.status === 403)) return;
+      if (isAppError(error) && (error.status === 401 || error.status === 403)) return;
       const name = (error as { code?: unknown })?.code ?? (error instanceof Error ? error.name : 'unknown');
       console.error(`[trace ${visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown'}] Logout of the replaced session failed: ${String(name)}`);
     } finally {
@@ -1133,12 +1135,12 @@ export function createSession<Product = null, State = unknown, E extends BffEven
       if (write && issuesCredentials) wrote(event);
       // Only the calls that are refused for the place alone: a host before 0.39 answers the same code to a step-up or a tenant
       // entry, and any host to the state of a tenant the person is not in, and they go on serving and refreshing the session.
-      if ((request[withoutRenewal] || (path === paths.state && !request.query)) && error instanceof AppError && error.source === 'backend' && isPlaceRefusal(error.status, error.code)) notePlace(context, true);
+      if ((request[withoutRenewal] || (path === paths.state && !request.query)) && isAppError(error) && error.source === 'backend' && isPlaceRefusal(error.status, error.code)) notePlace(context, true);
       // A tenant that does not accept the remembered factor asks for a second factor at its entry: the next primary login
       // does not present it, or it would be admitted the same way again. A refused refresh or session login is a host
       // decision that a login with a good grant meets, and a grant that no longer holds the host ignores by itself.
-      if (error instanceof AppError && error.source === 'backend' && error.code === 'Authentication.MfaLoginRequired' && path !== paths.refresh && path !== paths.login) await skipRememberedFactor(event);
-      if (!write || retried || request[singleElevationWrite] || !(error instanceof AppError) || !(csrf.rejected(error) || strategy.bindingRejected(error))) throw error;
+      if (isAppError(error) && error.source === 'backend' && error.code === 'Authentication.MfaLoginRequired' && path !== paths.refresh && path !== paths.login) await skipRememberedFactor(event);
+      if (!write || retried || request[singleElevationWrite] || !isAppError(error) || !(csrf.rejected(error) || strategy.bindingRejected(error))) throw error;
       csrf.forget(context);
       await ensureBinding(event, context);
       // The binding is whole again, but a proof is never sent twice: the person verifies again.
@@ -1313,7 +1315,7 @@ export function createSession<Product = null, State = unknown, E extends BffEven
         if (result.status !== 200) throw stepUpRequired();
         state = authenticated(event, context, envelopeValue(result.data));
       } catch (error) {
-        if (!(error instanceof AppError)) throw error;
+        if (!isAppError(error)) throw error;
         throw stepUpRequired();
       }
       if (state.status !== 'authenticated' || state.identity.userId !== subject ||
@@ -1391,7 +1393,7 @@ export function createSession<Product = null, State = unknown, E extends BffEven
     } catch (error) {
       // Tasselli 0.34's access policy judged this login after the proof was spent: the person signs in again, so the
       // held proof is not sent a second time. An unreadable policy (503) keeps it, as any other 5xx does.
-      if (error instanceof AppError && error.source === 'backend' && loginRefusals.has(error.code)) delete context.loginRetry;
+      if (isAppError(error) && error.source === 'backend' && loginRefusals.has(error.code)) delete context.loginRetry;
       throw error;
     }
     csrf.adopt(context, result.data, { required: false });
@@ -1587,7 +1589,7 @@ export function createSession<Product = null, State = unknown, E extends BffEven
   }
 
   function unavailable(error: unknown): Extract<SessionState<State>, { status: 'unavailable' }> {
-    if (!(error instanceof AppError)) throw error;
+    if (!isAppError(error)) throw error;
     const retryAt = error.status !== 429 ? undefined : (error.retryAt ?? (error.retryAfterSeconds !== undefined ? Date.now() + error.retryAfterSeconds * 1000 : undefined));
     return { status: 'unavailable', error: retryAt === undefined ? { code: error.code, status: error.status } : { code: error.code, status: error.status, retryAt } };
   }
@@ -1680,7 +1682,7 @@ export function createSession<Product = null, State = unknown, E extends BffEven
         await upstream(event, context, paths.logout, { method: 'POST' });
       } catch (error) {
         // 401 and 403 mean the backend holds no session for these credentials any more; anything else is retried by the person.
-        if (!(error instanceof AppError) || (error.status !== 401 && error.status !== 403)) throw error;
+        if (!isAppError(error) || (error.status !== 401 && error.status !== 403)) throw error;
         // Another process may have renewed the session meanwhile: its credentials are not dropped unseen, so a write
         // that loses answers 409 and the person's retry signs out with them.
         closed = false;
@@ -1758,5 +1760,5 @@ export function createSession<Product = null, State = unknown, E extends BffEven
     endSession,
   };
   identityListeners.set(session, listeners as Set<IdentityListener>);
-  return session;
+  return markCopy(session);
 }

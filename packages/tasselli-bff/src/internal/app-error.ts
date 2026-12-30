@@ -41,6 +41,9 @@ export interface AppErrorDetails {
   challenge?: Readonly<ActionChallengeView>;
 }
 
+// On every AppError, whatever copy of this module made it: `instanceof` knows its own copy only.
+const appErrorMark = Symbol.for('tasselli.bff.AppError');
+
 /** An error with a stable code (`Area.Reason`) and an HTTP status, answered to the browser as a JSON envelope. */
 export class AppError extends Error {
   readonly code: string;
@@ -52,6 +55,10 @@ export class AppError extends Error {
   readonly userId: string | undefined;
   readonly challenge: Readonly<ActionChallengeView> | undefined;
   readonly fields?: readonly ErrorField[] | undefined;
+
+  static {
+    Object.defineProperty(this.prototype, appErrorMark, { value: true });
+  }
 
   constructor(code: string, status = 400, details: AppErrorDetails = {}) {
     super(code);
@@ -66,4 +73,9 @@ export class AppError extends Error {
     this.challenge = details.challenge;
     this.fields = details.fields;
   }
+}
+
+/** Whether `error` is an AppError of this copy of the package or of another one in the process. */
+export function isAppError(error: unknown): error is AppError {
+  return typeof error === 'object' && error !== null && appErrorMark in error;
 }

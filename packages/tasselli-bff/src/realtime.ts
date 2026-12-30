@@ -2,7 +2,7 @@ import type { BffCookies, BffEvent, BffHandler } from './event.ts';
 import type { KitContext } from './context.ts';
 import type { Bff } from './index.ts';
 import { accessRefusalError, background, holdRenewal, isPlaceRefusal, noteHandshake, placeRefused, readAccessRefusal } from './internal/access-refusal.ts';
-import { AppError } from './internal/app-error.ts';
+import { AppError, isAppError } from './internal/app-error.ts';
 import { bffInternals } from './internal/bff-internals.ts';
 import { clientAddressReader } from './internal/client-address.ts';
 import { answerError, errorOrigin } from './internal/error-response.ts';
@@ -12,7 +12,7 @@ import { identityListeners } from './internal/identity-listeners.ts';
 import { readText } from './internal/json-body.ts';
 import { createRealtimeLimiter, type RealtimeAdmission, type RealtimeEndCause, discard, relayWorkersSockets, workersQueuedBytes, type WorkersSocket } from './internal/realtime-relay.ts';
 import { realtimeSinkKey, realtimeSinkVersion } from './internal/realtime-sink.ts';
-import { BffConfigurationError, type BffSettings } from './internal/settings.ts';
+import { isConfigurationError, type BffSettings } from './internal/settings.ts';
 import { defaultSend, forwardedHeaders, safePath } from './internal/target.ts';
 import { childTraceparent, traceFromRequest, visibleTraceId, type TraceLocals, type TraceTrust } from './trace.ts';
 import { forwardedUserAgent } from './transport.ts';
@@ -152,7 +152,7 @@ function upstreamRefusal(status: number, code?: string): AppError {
 
 // A version race is retried by the client's automatic reconnect; only a refused refresh ends the session.
 const retryable = (error: unknown) =>
-  error instanceof AppError && error.status === 409 && (error.code === 'Bff.ContextConflict' || error.code === 'Authentication.RefreshConflict');
+  isAppError(error) && error.status === 409 && (error.code === 'Bff.ContextConflict' || error.code === 'Authentication.RefreshConflict');
 
 function retryLater(error: AppError): AppError {
   return new AppError(error.code, 409, { source: error.source, retryAfterSeconds: 1 });
@@ -390,7 +390,7 @@ export function createRealtimeGate<Product, State, E extends BffEvent = BffEvent
       }
     } catch (error) {
       admission.ended('upstream');
-      if (error instanceof AppError) throw error;
+      if (isAppError(error)) throw error;
       throw new AppError('Bff.BackendUnavailable', 503);
     }
     const upstream = (answer as Response & { webSocket?: WorkersSocket | null }).webSocket;
@@ -434,7 +434,7 @@ export function createRealtimeGate<Product, State, E extends BffEvent = BffEvent
     try {
       settings = bff.config(event);
     } catch (failure) {
-      if (!(failure instanceof BffConfigurationError)) throw failure;
+      if (!isConfigurationError(failure)) throw failure;
       console.error(`[trace ${visibleTraceId(locals.trace) ?? 'unknown'}] Invalid configuration: ${failure.issues.join('; ')}`);
       return refuse(event, new AppError(failure.code, failure.status));
     }
@@ -448,7 +448,7 @@ export function createRealtimeGate<Product, State, E extends BffEvent = BffEvent
     try {
       admitted = await gate(event, settings, sink?.kind === 'upgrade');
     } catch (error) {
-      if (!(error instanceof AppError)) console.error(`[trace ${visibleTraceId(locals.trace) ?? 'unknown'}] Realtime gate failed: ${errorOrigin(error)}`);
+      if (!isAppError(error)) console.error(`[trace ${visibleTraceId(locals.trace) ?? 'unknown'}] Realtime gate failed: ${errorOrigin(error)}`);
       return refuse(event, error);
     }
     try {
@@ -462,7 +462,7 @@ export function createRealtimeGate<Product, State, E extends BffEvent = BffEvent
       return await relayWorkers(event, admitted);
     } catch (error) {
       admitted.admission.ended('upstream');
-      if (!(error instanceof AppError)) console.error(`[trace ${visibleTraceId(locals.trace) ?? 'unknown'}] Realtime relay failed: ${errorOrigin(error)}`);
+      if (!isAppError(error)) console.error(`[trace ${visibleTraceId(locals.trace) ?? 'unknown'}] Realtime relay failed: ${errorOrigin(error)}`);
       return refuse(event, error);
     }
   }
@@ -511,7 +511,7 @@ export function createRealtimeGate<Product, State, E extends BffEvent = BffEvent
       return json({ expiresAt: Number.isFinite(expiresAt) ? expiresAt : null });
     } catch (error) {
       if (retryable(error)) return answerError(retryLater(error as AppError), event);
-      if (!(error instanceof AppError)) console.error(`[trace ${visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown'}] Realtime prepare failed: ${errorOrigin(error)}`);
+      if (!isAppError(error)) console.error(`[trace ${visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown'}] Realtime prepare failed: ${errorOrigin(error)}`);
       return answerError(error, event);
     }
   };

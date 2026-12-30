@@ -1,5 +1,6 @@
 import type { BffEvent } from './event.ts';
-import { AppError } from './internal/app-error.ts';
+import { AppError, isAppError } from './internal/app-error.ts';
+import { markCopy } from './internal/copy.ts';
 import { constantTimeEqual, csrfTokenFor, randomToken, seal, unseal } from './internal/crypto.ts';
 import { contextLocks, type ContextLock, type SessionView } from './internal/context-lock.ts';
 import { flowAccess, type FlowAccess } from './internal/flow-context.ts';
@@ -622,7 +623,7 @@ export function createContextLayer<Product = null, E extends BffEvent = BffEvent
         throw new TypeError('Invalid context shape.');
       }
     } catch (error) {
-      if (error instanceof AppError) throw error;
+      if (isAppError(error)) throw error;
       // A record that cannot be unsealed or parsed (a changed key, a damaged file) is never used: the browser goes on
       // as a new visitor under a new id.
       console.warn(`[trace ${visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown'}] Unreadable context discarded.`);
@@ -1059,7 +1060,7 @@ export function createContextLayer<Product = null, E extends BffEvent = BffEvent
     }
   }
 
-  const layer = { withContext, checkpoint, rotateContext, identityEvent, csrfToken, matchesCsrf, product };
+  const layer = markCopy({ withContext, checkpoint, rotateContext, identityEvent, csrfToken, matchesCsrf, product });
   // The layer's events are E; the maps keep them as any BffEvent and hand each layer its own back.
   const access: FlowAccess<E> = {
     id: (context) => {

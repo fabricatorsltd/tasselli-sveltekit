@@ -1,7 +1,8 @@
 import type { BffEvent } from './event.ts';
 import type { KitContext } from './context.ts';
 import { isAccessRefusal } from './internal/access-refusal.ts';
-import { AppError } from './internal/app-error.ts';
+import { AppError, isAppError } from './internal/app-error.ts';
+import { refuseOtherCopy } from './internal/copy.ts';
 import { elevationWindows, lapseResends, windowOpen, type OpenWindow } from './internal/elevation-window.ts';
 import { strongEntityTag } from './internal/header-values.ts';
 import { checkElevationReplay, onAmbiguousElevation, retryLapsedElevation, retryUndispatchedElevation, singleElevationWrite, type ElevationRecovery, type ElevationReplayGuard, type ElevationRetry } from './internal/send.ts';
@@ -171,10 +172,11 @@ const refusals = new Set(['Authentication.StepUpRequired', 'Authentication.Reaut
 // Tasselli 0.34's access policy refuses before it redeems a proof or runs the write: a Deny (403) and an unreadable
 // policy (503) leave the proof unspent, so the held proof stays good for the person's next attempt.
 const accessRefusal = (error: unknown): error is AppError =>
-  error instanceof AppError && error.source === 'backend' && isAccessRefusal(error.status, error.code);
+  isAppError(error) && error.source === 'backend' && isAccessRefusal(error.status, error.code);
 
 export function createElevation<Product, E extends BffEvent = BffEvent>(options: ElevationOptions<Product, E>): Elevation<Product, E> {
   const { session } = options;
+  refuseOtherCopy('createElevation', 'session', session);
   const strategy = options.strategy ?? elevation();
   const lifetime = options.proofLifetimeMs ?? 60_000;
   if (!Number.isFinite(lifetime) || lifetime <= 0) throw new TypeError('proofLifetimeMs must be a positive number.');
@@ -229,7 +231,7 @@ export function createElevation<Product, E extends BffEvent = BffEvent>(options:
       }),
     };
     async function settleReplay(error: unknown) {
-      if (error === required || !(error instanceof AppError) ||
+      if (error === required || !isAppError(error) ||
         (replayIs2xx && error.code === 'Bff.InvalidBackendResponse')) throw error;
       // A refusal cannot tell us whether the first exchange spent the proof.
       const after = await session.readState(event, context);
@@ -248,7 +250,7 @@ export function createElevation<Product, E extends BffEvent = BffEvent>(options:
       // The access policy answered before it read the proof: nothing is spent and no window opened, so nothing to settle.
       if (accessRefusal(error)) throw error;
       // Only an answer that never arrived or a backend 5xx: the proof may be spent and the window open.
-      if (!(error instanceof AppError && (error.code === 'Bff.BackendUnavailable' || (error.source === 'backend' && error.status >= 500)))) throw error;
+      if (!(isAppError(error) && (error.code === 'Bff.BackendUnavailable' || (error.source === 'backend' && error.status >= 500)))) throw error;
       const state = await session.readState(event, context);
       if (state.status === 'unavailable') throw error;
       if (optIn && ((subject !== undefined && context.subject !== subject) || bindingOf(event, context) !== binding)) throw required;
@@ -326,7 +328,7 @@ export function createElevation<Product, E extends BffEvent = BffEvent>(options:
         } catch (error) {
           // Tasselli refuses these before it reads the proof (no elevation lifetime, or the rate limit), so the proof is
           // still unspent and goes in the header instead.
-          if (error instanceof AppError && (error.code === 'Authentication.ElevationUnavailable' || error.status === 429)) {
+          if (isAppError(error) && (error.code === 'Authentication.ElevationUnavailable' || error.status === 429)) {
             if (!target) {
               // No header can take it for a file, which goes with the window that is open, if one is.
               if (!windowOpen(context)) throw error.status === 429 ? error : new AppError('Bff.InvalidConfiguration', 503);
@@ -336,11 +338,11 @@ export function createElevation<Product, E extends BffEvent = BffEvent>(options:
             }
             proof = live.token;
           } else {
-            refusedElevationProof = write.keepInvalidElevationProof === true && error instanceof AppError &&
+            refusedElevationProof = write.keepInvalidElevationProof === true && isAppError(error) &&
               error.source === 'backend' && error.status === 400 && error.code === 'Authentication.InvalidProof';
-            if (error instanceof AppError && error.code === 'Authentication.SessionRestricted') {
+            if (isAppError(error) && error.code === 'Authentication.SessionRestricted') {
               if (context.stepUp?.token === live.token) context.stepUp.used = false;
-            } else if (error instanceof AppError && error.status === 400 && error.code !== 'Authentication.InvalidProof') {
+            } else if (isAppError(error) && error.status === 400 && error.code !== 'Authentication.InvalidProof') {
               delete context.stepUp;
             }
             await checkpoint(event, context);
@@ -378,13 +380,13 @@ export function createElevation<Product, E extends BffEvent = BffEvent>(options:
       return response;
     } catch (error) {
       // The transport refused the write before any send (a route that does not declare its tag or its key): the proof is unspent.
-      const unsent = error instanceof AppError && ((error.source === 'bff' && error.code === 'Bff.InvalidConfiguration') || (!target && error.status === 429));
-      if (live && (unsent || accessRefusal(error) || (error instanceof AppError && error.source === 'backend' && write.unspentOn?.has(error.code) === true)) && context.stepUp === live) {
+      const unsent = isAppError(error) && ((error.source === 'bff' && error.code === 'Bff.InvalidConfiguration') || (!target && error.status === 429));
+      if (live && (unsent || accessRefusal(error) || (isAppError(error) && error.source === 'backend' && write.unspentOn?.has(error.code) === true)) && context.stepUp === live) {
         live.used = false;
         await checkpoint(event, context);
       }
-      const change = write.accountChange === true && error instanceof AppError && error.source === 'backend' && error.status === 401 && error.code === 'Authentication.AccountChangeProofRequired';
-      if (!(error instanceof AppError) || (!refusals.has(error.code) && !change)) throw error;
+      const change = write.accountChange === true && isAppError(error) && error.source === 'backend' && error.status === 401 && error.code === 'Authentication.AccountChangeProofRequired';
+      if (!isAppError(error) || (!refusals.has(error.code) && !change)) throw error;
       // The route wants a proof each time. After a 409 the person would verify and send the file again, for the same answer.
       if (file && error.source === 'backend' && windowOpen(context)) throw new AppError('Bff.InvalidConfiguration', 503);
       // A route that refused an open window (or one just opened) wants a proof per request: the next one goes in the header.

@@ -2,7 +2,7 @@ import type { BffEvent, BffHandler } from './event.ts';
 import type { KitContext } from './context.ts';
 import type { Bff } from './index.ts';
 import { background, holdRenewal } from './internal/access-refusal.ts';
-import { AppError } from './internal/app-error.ts';
+import { AppError, isAppError } from './internal/app-error.ts';
 import { answerError } from './internal/error-response.ts';
 import { bffInternals } from './internal/bff-internals.ts';
 import type { HubConnector } from './internal/hub-protocol.ts';
@@ -345,7 +345,7 @@ export function createNotifications<Product, State = unknown, E extends BffEvent
           return action(event, context);
         });
       } catch (error) {
-        if (!(error instanceof AppError)) console.error(`[trace ${visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown'}] Notification ${what} failed: ${error instanceof Error ? error.name : 'unknown'}`);
+        if (!isAppError(error)) console.error(`[trace ${visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown'}] Notification ${what} failed: ${error instanceof Error ? error.name : 'unknown'}`);
         return answerError(error, event);
       }
     };

@@ -1,6 +1,6 @@
 import type { BffEvent } from './event.ts';
 import { chosenLocale } from '@tasselli/presentation/locale';
-import { AppError } from './internal/app-error.ts';
+import { AppError, isAppError } from './internal/app-error.ts';
 import { errorFieldList, type ErrorField } from './internal/field-errors.ts';
 import { callLimit, type CallLimit } from './internal/call-limit.ts';
 import { clientAddressReader } from './internal/client-address.ts';
@@ -510,7 +510,7 @@ export function createTransport<E extends BffEvent = BffEvent>(options: Transpor
         else if (cause?.name === 'AbortError') outcome = 'aborted';
         else outcome = 'error';
       }
-      const code = error instanceof AppError ? error.code : undefined;
+      const code = isAppError(error) ? error.code : undefined;
       const known = code !== undefined && (/^Bff\.[A-Za-z]{1,60}$/.test(code) || observedBackendCodes.has(code));
       const operation = request[observedOperation];
       const answered = status ?? probe.status;
@@ -685,8 +685,8 @@ export function createTransport<E extends BffEvent = BffEvent>(options: Transpor
         // Only a token returned for every attempt leaves the call undispatched.
         probe.dispatched = dispatched;
       }
-      if (dispatched && (!(error instanceof AppError) || error.code === 'Bff.BackendUnavailable')) request[onAmbiguousElevation]?.();
-      if (error instanceof AppError) throw error;
+      if (dispatched && (!isAppError(error) || error.code === 'Bff.BackendUnavailable')) request[onAmbiguousElevation]?.();
+      if (isAppError(error)) throw error;
       throw new AppError('Bff.BackendUnavailable', 503);
     }
 
@@ -799,7 +799,7 @@ export function createTransport<E extends BffEvent = BffEvent>(options: Transpor
       };
     } catch (error) {
       if (probe) probe.cause = error;
-      if (error instanceof AppError) throw error;
+      if (isAppError(error)) throw error;
       if (response.status < 400 || response.status >= 500) request[onAmbiguousElevation]?.();
       throw new AppError('Bff.BackendUnavailable', 503);
     } finally {
@@ -823,6 +823,6 @@ export function createTransport<E extends BffEvent = BffEvent>(options: Transpor
  * where it was thrown, never its message.
  */
 export function errorResponse(error: unknown, event: Pick<BffEvent, 'locals'>): Response {
-  if (!(bodyError(error) instanceof AppError)) console.error(`[trace ${visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown'}] Unexpected error: ${errorOrigin(error)}`);
+  if (!isAppError(bodyError(error))) console.error(`[trace ${visibleTraceId((event.locals as TraceLocals).trace) ?? 'unknown'}] Unexpected error: ${errorOrigin(error)}`);
   return answerError(error, event);
 }

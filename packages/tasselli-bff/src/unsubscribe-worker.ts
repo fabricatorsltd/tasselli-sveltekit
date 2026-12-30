@@ -1,6 +1,6 @@
 import type { BffEvent } from './event.ts';
 import { callLimit } from './internal/call-limit.ts';
-import { BffConfigurationError, type BffConfig } from './internal/settings.ts';
+import { isConfigurationError, type BffConfig } from './internal/settings.ts';
 import { defaultSend, forwardedHeaders } from './internal/target.ts';
 import {
   answerUnsubscribe,
@@ -70,7 +70,7 @@ export function createUnsubscribeWorker<E extends BffEvent = BffEvent>(options: 
         settings = config(event);
         target = defaultSend(config, () => bindings(env))(event);
       } catch (error) {
-        const why = error instanceof BffConfigurationError ? error.issues.join('; ') : error instanceof Error ? error.name : 'unknown';
+        const why = isConfigurationError(error) ? error.issues.join('; ') : error instanceof Error ? error.name : 'unknown';
         console.error(`[unsubscribe] invalid configuration: ${why}`);
         return empty(post ? 200 : 404, unsubscribeAnswerHeaders);
       }

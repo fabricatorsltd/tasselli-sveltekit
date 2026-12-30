@@ -34,4 +34,9 @@ event take it as their last type parameter. An adapter for another server keeps 
   its function throws. `/context/development/store` is that store without a condition, for a kit that has a condition of
   its own. The context layer answers 503 with it unless the public origin is on this machine.
 
+## One copy
+
+The package keeps private state for each context layer and session. A layer or a session made by another copy of it is
+refused with a `TypeError` when something is made from it. The errors of another copy are recognized.
+
 The [README of the SvelteKit package](../tasselli-sveltekit-bff/README.md) describes each subpath with examples.
