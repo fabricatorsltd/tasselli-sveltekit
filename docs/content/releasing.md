@@ -19,8 +19,8 @@ repository.
 Publishing order follows the dependencies: presentation, seo, bff, sveltekit-presentation, sveltekit-seo, sveltekit-bff,
 sveltekit-tools, ui-core, sveltekit-ui.
 
-A package that npm does not know yet needs its trusted publisher (this repository, `publish.yaml`, environment
-`npmjs-push`) set up by an owner of the scope before the tag that first publishes it.
+A package that npm does not know yet cannot have a trusted publisher. Before the tag of its first release an owner of the
+scope follows [the first version of a package](#the-first-version-of-a-package).
 
 ## Preflight
 
@@ -104,7 +104,22 @@ settings themselves make the publish job wait for a reviewer.
 - After the first release through the workflow: Settings, Publishing access, "Require two-factor authentication and
   disallow tokens" per package.
 
-npm creates a trusted publisher only for a package that exists, and a new trusted publisher expires unless a publish
-through it succeeds within 2 days. The first version of each package is therefore published by a maintainer by hand
-(the verified tarballs from the preflight, in publishing order, with 2FA); the trusted publishers are added when the
-next release is ready to tag.
+## The first version of a package
+
+npm creates a trusted publisher only for a package that exists
+([npm trust](https://docs.npmjs.com/cli/v11/commands/npm-trust)), and a new one expires unless a publish through it succeeds
+within 2 days ([trusted publishers](https://docs.npmjs.com/trusted-publishers)). A new package therefore starts with a
+prerelease that an owner of the scope publishes by hand, once the release `X.Y.Z` is ready to tag. For
+`@tasselli/presentation`, `@tasselli/seo`, `@tasselli/bff` and `@tasselli/ui-core`:
+
+1. In a separate checkout of the release commit, set the version of the nine packages and their Kit dependencies to
+   `X.Y.Z-setup.0`, run `npm install --package-lock-only`, then the [preflight](#preflight) with `--tag vX.Y.Z-setup.0`.
+   Do not commit, push or tag this version.
+2. Publish the tarballs of the new packages alone, in publishing order and with 2FA:
+   `npm publish <tarball> --tag next --access public`.
+3. Add the trusted publisher of each new package, with the settings above.
+4. Tag `vX.Y.Z` and let the workflow publish it within 2 days.
+
+Never publish `X.Y.Z` itself by hand: the workflow stops at a version that npm holds with other bytes. Take the prerelease of
+the version you are about to tag and not of a later one: npm can point `latest` at the first version of a package, and a
+release below `latest` goes to `release-X.Y`.
