@@ -1,6 +1,8 @@
 // Identity providers: one registry feeds redirect validation, the provider ids configuration accepts, SvelteKit's
 // csrf.trustedOrigins (OIDC form_post callbacks) and the CSP form-action directive.
 
+import { providerOrigins } from './internal/provider-origins.ts';
+
 export interface Provider {
   /** Lower-case id used in routes and configuration, for example `google`. */
   readonly id: string;
@@ -73,7 +75,7 @@ export function providerRegistry(providers: readonly Provider[]): ProviderRegist
     if (provider.localOrigin !== undefined && !isLoopbackOrigin(provider.localOrigin)) throw new TypeError(`Provider ${provider.id} has a local origin that is not a loopback origin.`);
     byId.set(provider.id, provider);
   }
-  const origins = [...new Set(providers.flatMap((provider) => (provider.localOrigin ? [provider.localOrigin] : provider.authorizeHosts.map((host) => `https://${host}`))))].sort();
+  const origins = [...new Set(providers.flatMap(providerOrigins))].sort();
   return Object.freeze({
     providers: Object.freeze([...providers]),
     ids: Object.freeze([...byId.keys()]),

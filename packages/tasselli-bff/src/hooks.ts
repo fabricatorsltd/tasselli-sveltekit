@@ -5,6 +5,7 @@ import { AppError } from './internal/app-error.ts';
 import { answerError } from './internal/error-response.ts';
 import { fileHeaderNames, isFileAnswer } from './internal/file-headers.ts';
 import { ownCallback, ownCallbackRoute } from './internal/own-callback.ts';
+import { withSignal } from './internal/request-signal.ts';
 import { isConfigurationError, type BffSettings } from './internal/settings.ts';
 import type { BffConfig } from './config.ts';
 import { traceFromRequest, visibleTraceId, type TraceLocals, type TraceTrust } from './trace.ts';
@@ -116,6 +117,19 @@ export interface RequestState<E extends BffEvent = BffEvent> {
   presentation?: ResolvedPresentation;
 }
 
+/**
+ * What the server under the steps leaves to them. SvelteKit refuses the forms of other sites before its hooks run, so its
+ * adapter passes nothing; a server without that check passes this.
+ */
+export interface ServerChecks<E extends BffEvent = BffEvent> {
+  /**
+   * The origins, besides the public one, that may post a form to the route of this event. With it, a POST, PUT, PATCH or
+   * DELETE with the content type of a form, or with none, answers 403 `Bff.CsrfRejected` for any other `Origin`, `null` and
+   * a missing one included.
+   */
+  formOrigins(event: E): readonly string[];
+}
+
 export interface RequestSteps<E extends BffEvent = BffEvent> {
   /**
    * Trace, configuration (503), host (421), origin of a write (403) and locale redirect, in this order. Answers the
@@ -133,6 +147,8 @@ export interface RequestSteps<E extends BffEvent = BffEvent> {
   storedLocale(state: RequestState<E>): string | undefined;
   /** The finished 500 for a locale middleware that failed before `resolvePresentation`. */
   localeFailed(state: RequestState<E>, failure: unknown): Promise<Response>;
+  /** The finished 500 for a step that threw, for a server without an error answer of its own. */
+  requestFailed(event: E, failure: unknown): Promise<Response>;
 }
 
 /** The presentation of the response: the account's once adopted, else the one `resolvePresentation` found. */
@@ -149,7 +165,7 @@ export function localeRequest(state: RequestState): Request {
 }
 
 /** The event for the route, with the request the locale middleware handed on. */
-export function routeEvent<E extends BffEvent>(state: RequestState<E>, request: Request): E {
+export function routeEvent<E extends BffEvent>(state: Pick<RequestState<E>, 'event'>, request: Request): E {
   const { event } = state;
   return request === event.request ? event : { ...event, request: withSignal(request, event.request.signal) };
 }
@@ -165,6 +181,11 @@ const defaultErrorPage = (status: number, traceId: string) =>
 
 const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
 
+// The methods and content types of a form, which a page of another site sends without asking first.
+const formMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const formTypes = new Set(['', 'application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain']);
+const isForm = ({ method, headers }: Request) => formMethods.has(method) && formTypes.has((headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase());
+
 const absolutePath = (path: unknown): path is string => {
   try {
     return typeof path === 'string' && new URL(path, 'https://app.invalid').href === `https://app.invalid${path}` && !/[?#]/.test(path);
@@ -179,15 +200,6 @@ function withoutVisitorHeaders(request: Request): Request {
   headers.delete('cookie');
   headers.delete('accept-language');
   return new Request(request, { headers });
-}
-
-/**
- * The request the locale middleware hands the route, with the signal of the original: a copy follows it through a weak
- * reference only, so after a garbage collection it no longer aborts when the client disconnects.
- */
-function withSignal(request: Request, signal: AbortSignal): Request {
-  if (request.signal !== signal) Object.defineProperty(request, 'signal', { value: signal, configurable: true });
-  return request;
 }
 
 function addVary(headers: Headers, fields: readonly string[]): void {
@@ -229,7 +241,7 @@ function mutable(response: Response): Response {
  * The rules of the handle as three steps, which a runner calls around its route: `openRequest`, `resolvePresentation`
  * and `finishResponse`. What a step finds is in the state of the request, never here.
  */
-export function createRequestSteps<E extends BffEvent = BffEvent>(options: RequestStepsOptions<E>): RequestSteps<E> {
+export function createRequestSteps<E extends BffEvent = BffEvent>(options: RequestStepsOptions<E>, server?: ServerChecks<E>): RequestSteps<E> {
   const routes = options.routes ?? defineRoutes();
   const security = Object.entries({ ...securityHeaders, ...options.securityHeaders });
   const timeZoneCookie = options.presentation?.timeZoneCookie ?? 'tz';
@@ -331,6 +343,13 @@ export function createRequestSteps<E extends BffEvent = BffEvent>(options: Reque
       return finish(event, refusalPolicy, new Response(null, { status: 421 }));
     }
 
+    if (server && !event.isSubRequest && isForm(event.request)) {
+      const origin = event.request.headers.get('origin');
+      if (origin === null || (origin !== settings.publicOrigin && !server.formOrigins(event).includes(origin))) {
+        return finish(event, refusalPolicy, answerError(new AppError('Bff.CsrfRejected', 403), event));
+      }
+    }
+
     if (crossOriginPaths && !event.isSubRequest && !safeMethods.has(event.request.method)) {
       const origin = event.request.headers.get('origin');
       // The path of the request itself: for a remote function SvelteKit takes `event.url` from a header of the client.
@@ -408,5 +427,6 @@ export function createRequestSteps<E extends BffEvent = BffEvent>(options: Reque
     finishResponse,
     storedLocale: ({ event, policy }) => (policy.visibility === 'public' ? undefined : event.cookies.get(localeCookie)),
     localeFailed: ({ event }, failure) => failed(event, 'Locale middleware', failure),
+    requestFailed: (event, failure) => failed(event, 'Request', failure),
   };
 }

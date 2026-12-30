@@ -5,6 +5,8 @@ import { isAccessRefusal, refusedBeforeEndpoint } from './internal/access-refusa
 import { AppError, isAppError, type ActionChallengeView } from './internal/app-error.ts';
 import { refuseOtherCopy } from './internal/copy.ts';
 import { constantTimeEqual, hmacSha256, randomToken, sealFlow, sha256Hex, unsealFlow } from './internal/crypto.ts';
+import { defaultNavigatePath } from './internal/bff-internals.ts';
+import { ceremonyMethods } from './internal/ceremony-methods.ts';
 import { confirmedWrites, type ConfirmedWrite, type ConfirmedWrites } from './internal/confirmed-write.ts';
 import { contextLocks } from './internal/context-lock.ts';
 import { continuationCookieName } from './internal/continuation-cookie.ts';
@@ -13,6 +15,7 @@ import { flowAccess } from './internal/flow-context.ts';
 import { headerField, idempotencyKeyPattern, strongEntityTag } from './internal/header-values.ts';
 import { readChunk } from './internal/json-body.ts';
 import { ownCallback, ownCallbackPath } from './internal/own-callback.ts';
+import { providerOrigins } from './internal/provider-origins.ts';
 import { observedOperation, type ObservedOperation } from './internal/send.ts';
 import { dropRememberedFactor, holdRememberedFactor, readRememberedFactor } from './internal/remembered.ts';
 import type { BffConfig } from './internal/settings.ts';
@@ -1921,7 +1924,7 @@ export function createCeremonies<Product, State = unknown, E extends BffEvent = 
   if (!headerName.test(actionExpectedHeader) || actionExpectedHeader.toLowerCase() === requestIdHeader.toLowerCase()) throw new TypeError(`"${actionExpectedHeader}" is not a valid header name for the confirmable-call header.`);
 
   const oidcProviders = Object.values(table.entries).filter((value) => value.kind === 'oidc-begin').map((value) => value.provider!);
-  const navigatePath = options.oidc?.navigatePath ?? '/api/oidc/navigate';
+  const navigatePath = options.oidc?.navigatePath ?? defaultNavigatePath;
   const continuationLifetime = options.oidc?.continuationLifetimeMs ?? 15 * 60_000;
   if (!Number.isFinite(continuationLifetime) || continuationLifetime <= 0 || continuationLifetime > 60 * 60_000) throw new TypeError('oidc.continuationLifetimeMs must be a positive number of at most an hour.');
   let returnPath = '/';
@@ -2913,7 +2916,7 @@ export function createCeremonies<Product, State = unknown, E extends BffEvent = 
           const answer = await execute(event, context, key, value, {}, '');
           return shaped(value.shape, { state: await readState(event, context), ...(answer === undefined ? {} : { value: answer }), replayed: false });
         }
-        const accepted: readonly string[] = value.methods ?? (value.method === 'POST' ? ['POST'] : ['POST', value.method]);
+        const accepted: readonly string[] = ceremonyMethods(value);
         if (!accepted.includes(method)) throw new AppError('Bff.MethodNotAllowed', 405);
         session.admitWrite(event, context);
         const type = (event.request.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
@@ -3161,10 +3164,9 @@ export function createCeremonies<Product, State = unknown, E extends BffEvent = 
   const oidcOwnCallback = (): BffHandler<E> => callbackHandler(fixedCallbackProviders(), { own: true });
 
   function callbackHandler(served: readonly string[], { provider, own = false }: { provider?: string; own?: boolean } = {}): BffHandler<E> {
-    // The origins a provider's form_post may come from: its authorization hosts over HTTPS, or its loopback origin.
     const originsOf = (id: string) => {
       const found = options.providers?.get(id);
-      return found ? (found.localOrigin ? [found.localOrigin] : found.authorizeHosts.map((host) => `https://${host}`)) : [];
+      return found ? providerOrigins(found) : [];
     };
     const servedOrigins = new Set(served.flatMap(originsOf));
     const handle = async (event: E, context: KitContext<Product>, arrived: string | undefined) => {

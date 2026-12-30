@@ -59,6 +59,10 @@
       "types": "./dist/hooks.d.ts",
       "default": "./dist/hooks.js"
     },
+    "./web": {
+      "types": "./dist/web.d.ts",
+      "default": "./dist/web.js"
+    },
     "./context": {
       "types": "./dist/context.d.ts",
       "default": "./dist/context.js"
@@ -149,6 +153,7 @@
       "./files": "workers-safe",
       "./providers": "workers-safe",
       "./hooks": "workers-safe",
+      "./web": "workers-safe",
       "./context": "workers-safe",
       "./context/file-store": "node-only",
       "./context/durable-object": "workers-only",

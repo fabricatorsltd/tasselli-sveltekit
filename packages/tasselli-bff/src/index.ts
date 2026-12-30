@@ -3,7 +3,7 @@ import { ceremonyTable, createCeremonies, type Ceremonies, type CeremoniesOption
 import { createContextLayer, type ContextLayer, type ContextStore, type ProductContextDefinition } from './context.ts';
 import type { CsrfStrategy } from './csrf.ts';
 import { createElevation, type Elevation, type ElevationOptions } from './elevation.ts';
-import { bffInternals, type BffInternals } from './internal/bff-internals.ts';
+import { bffInternals, defaultNavigatePath, type BffInternals } from './internal/bff-internals.ts';
 import { headerField } from './internal/header-values.ts';
 import type { BffConfig } from './internal/settings.ts';
 import { providerRegistry, type Provider, type ProviderRegistry } from './providers.ts';
@@ -166,7 +166,7 @@ export function createBff<Product = null, State = unknown, E extends BffEvent = 
     oidcOwnCallback: ceremonies.oidcOwnCallback,
     cancel: ceremonies.cancel,
   };
-  const internals: BffInternals<E> = { send: options.send, bindings: options.bindings, headers: Object.freeze({ ...tasselliHeaders, ...options.headers }), routes: Object.freeze([...allRoutes, ...session.strategy.routes]) };
+  const internals: BffInternals<E> = { send: options.send, bindings: options.bindings, headers: Object.freeze({ ...tasselliHeaders, ...options.headers }), routes: Object.freeze([...allRoutes, ...session.strategy.routes]), navigatePath: oidc?.navigatePath ?? defaultNavigatePath };
   bffInternals.set(bff, internals as BffInternals);
   return bff;
 }
