@@ -23,6 +23,13 @@ export interface LocaleCookies {
   delete: (name: string, options?: CookieAttributes) => void;
 }
 
+/** What `syncLocaleCookie` calls. It always names the path, so cookies that require one fit too: those of a `BffEvent`. */
+interface WritableLocaleCookies {
+  get: (name: string) => string | undefined;
+  set: (name: string, value: string, options: CookieAttributes & { path: string }) => void;
+  delete: (name: string, options: CookieAttributes & { path: string }) => void;
+}
+
 export interface LocaleCookieOptions {
   /** The UI locale cookie. Defaults to Paraglide's `PARAGLIDE_LOCALE`. */
   localeCookie?: string;
@@ -74,7 +81,7 @@ export function chosenLocale(
  * through `localeToApply` instead.
  */
 export function syncLocaleCookie(
-  cookies: LocaleCookies | undefined,
+  cookies: WritableLocaleCookies | undefined,
   preferred: string | null | undefined,
   options: LocaleCookieOptions & { locales: readonly string[]; apply?: (locale: string) => void },
 ): void {

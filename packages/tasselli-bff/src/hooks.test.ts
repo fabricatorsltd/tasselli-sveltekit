@@ -1,3 +1,4 @@
+import { syncLocaleCookie } from '@tasselli/presentation/locale';
 import { defineRoutes } from '@tasselli/seo/policy';
 import { assert, test } from 'vitest';
 import { defineBffConfig } from './config.ts';
@@ -139,4 +140,10 @@ test('the realtime gate leaves a plain event outside its prefix alone and refuse
   assert.strictEqual(answer!.status, 404);
   assert.match(answer!.headers.get('x-trace-id') ?? '', /^[0-9a-f]{32}$/);
   assert.strictEqual((await gate.prepare(plainEvent('/api/realtime/prepare'))).status, 404, 'prepare takes a POST only');
+});
+
+test('the saved language is written to the cookies of a plain event', () => {
+  const event = plainEvent('/orders');
+  syncLocaleCookie(event.cookies, 'de', { locales: ['en', 'de'] });
+  assert.deepEqual([event.cookies.get('PARAGLIDE_LOCALE'), event.cookies.get('app-locale-source')], ['de', 'de']);
 });
