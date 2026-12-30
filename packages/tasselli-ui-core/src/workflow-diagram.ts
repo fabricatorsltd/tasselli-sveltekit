@@ -1,3 +1,5 @@
+/** @internal Shared by the Kit's own packages, without a promise of stability. */
+
 import { fromOf, nameOf, startsAnywhere, statesOf, transitionsOf, wordOf } from './workflow-definition.js';
 import type { WorkflowCategory, WorkflowDefinition } from './workflows.js';
 

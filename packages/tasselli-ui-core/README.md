@@ -15,9 +15,15 @@ Requirements: Node 22.17 or later. ESM only; import by subpath. All Kit packages
 - `/context`: what a kit provides to its components (copy, icons, error messages, step-up, toaster) and `resolveUiContext`,
   which joins nested providers. The binding to the context of a framework is the kit's.
 - `/notifications` and `/toast`: state with `subscribe`. `/session-end`: the watch over the end of the page's session.
-- `/webhooks`, `/workflows`, `/workflow-definition`, `/workflow-diagram`: the types, calls and rules of those screens.
-- `/preferences`, `/shortcuts`, `/focus`, `/link`, `/email-code`, `/isolate`, `/qr`: helpers of single controls.
+- `/webhooks`, `/workflows`: the types and calls of those screens.
+- `/preferences`, `/shortcuts`, `/focus`, `/link`, `/email-code`, `/isolate`: helpers of single controls.
 - `/messages` and `/messages/it`, with `/messages/en.json` and `/messages/it.json`: the `kit` catalog.
 - `/theme.css`: the `--kit-*` custom properties. Components of every kit use them, so that they look the same.
+
+`/confirmation`, `/session-end`, `/approval`, `/email-code` and `/isolate` are not subpaths of the SvelteKit package. They are
+public here for authors of a kit, who build the same dialogs and controls on them.
+
+`/qr`, `/workflow-definition` and `/workflow-diagram` are marked `@internal`. They are exported because the SvelteKit package
+imports them, and they come without a promise of stability: any release may change or remove them.
 
 The [README of the SvelteKit package](../tasselli-sveltekit-ui/README.md) says more of each subpath.

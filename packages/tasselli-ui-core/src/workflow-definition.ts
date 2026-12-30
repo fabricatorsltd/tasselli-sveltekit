@@ -1,3 +1,5 @@
+/** @internal Shared by the Kit's own packages, without a promise of stability. */
+
 import type { WorkflowDefinition, WorkflowField, WorkflowKind, WorkflowProblem } from './workflows.js';
 
 // Reading and changing the JSON of a workflow, for the editor. A draft can hold anything, so nothing here trusts its form,
