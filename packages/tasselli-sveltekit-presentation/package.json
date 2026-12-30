@@ -96,6 +96,9 @@
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "check": "svelte-check --tsconfig ./tsconfig.json"
   },
+  "dependencies": {
+    "@tasselli/presentation": "0.10.0"
+  },
   "peerDependencies": {
     "@sveltejs/kit": "^3.2.0",
     "svelte": "^5.57.3"

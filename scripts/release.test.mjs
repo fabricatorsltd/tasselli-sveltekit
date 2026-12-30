@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { delimiter, join, parse, resolve } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { checkManifests, distTag, expectedPackages, prepareOutput, publishWithRetry, registryState } from './release-lib.mjs';
+import { checkManifests, distTag, expectedPackages, prepareOutput, publishWithRetry, registryState, tarballPattern } from './release-lib.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const manifests = await Promise.all(
@@ -59,16 +59,26 @@ describe('prepareOutput', () => {
 });
 
 describe('the release set', () => {
-  it('is exactly the five packages of this repository', () => {
+  it('is exactly the packages of this repository', () => {
     expect(manifests.map((manifest) => manifest.name).sort()).toEqual([...expectedPackages].sort());
     expect(checkManifests(manifests)).toEqual([]);
   });
 
-  it('refuses a set without one of the five, with a package outside them, or with one twice', () => {
+  it('refuses a set without one of the packages, with a package outside them, or with one twice', () => {
     expect(checkManifests(manifests.filter((manifest) => manifest.name !== '@tasselli/sveltekit-tools'))).toContain('the release lacks @tasselli/sveltekit-tools');
     const extra = { ...manifests[0], name: '@tasselli/sveltekit-extra', repository: { ...manifests[0].repository, directory: 'packages/tasselli-sveltekit-extra' } };
     expect(checkManifests([...manifests, extra])).toContain('the release holds packages outside the expected set: @tasselli/sveltekit-extra');
     expect(checkManifests([...manifests, manifests[0]])).toContain('the release holds a package twice');
+  });
+
+  it('refuses a SvelteKit package whose Tasselli ranges are not those of the package with the code', () => {
+    const changed = manifests.map((manifest) => (manifest.name === '@tasselli/sveltekit-presentation' ? { ...manifest, fabricators: { ...manifest.fabricators, tasselli: { presentation: '>=0.1.0' } } } : manifest));
+    expect(checkManifests(changed)).toEqual(['@tasselli/sveltekit-presentation: fabricators.tasselli differs from that of @tasselli/presentation']);
+  });
+
+  it('knows the tarballs of its packages by name, with and without a second word', () => {
+    for (const name of expectedPackages) expect(`${name.slice(1).replace('/', '-')}-0.10.0-rc.1.tgz`).toMatch(tarballPattern);
+    for (const file of ['tasselli-bff.tgz', 'other-bff-0.10.0.tgz', 'tasselli-bff-0.10.0.tgz.sig', '../tasselli-bff-0.10.0.tgz']) expect(file).not.toMatch(tarballPattern);
   });
 });
 
@@ -90,14 +100,14 @@ describe('release-publish', processes, () => {
   const publish = (dir, env = process.env) =>
     spawnSync(process.execPath, [join(root, 'scripts', 'release-publish.mjs'), '--tag', `v${manifests[0].version}`, '--dir', dir, '--dry-run'], { encoding: 'utf8', env });
 
-  it('refuses an artifact with four of the five packages before publishing anything', async () => {
+  it('refuses an artifact without one of the packages before publishing anything', async () => {
     const result = publish(await artifact(manifests.filter((manifest) => manifest.name !== '@tasselli/sveltekit-tools')));
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('the release lacks @tasselli/sveltekit-tools');
     expect(result.stdout).not.toContain('publishing');
   });
 
-  it('refuses an artifact with a package outside the five', async () => {
+  it('refuses an artifact with a package outside the release', async () => {
     const extra = { ...manifests[0], name: '@tasselli/sveltekit-extra', repository: { ...manifests[0].repository, directory: 'packages/tasselli-sveltekit-extra' } };
     const result = publish(await artifact([...manifests, extra]));
     expect(result.status).toBe(1);

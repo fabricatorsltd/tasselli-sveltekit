@@ -1,9 +1,10 @@
 // Fails when a runtime module of a Kit package (source or dist) imports a Node built-in, reads process or Buffer, or
 // calls the global fetch. Subpaths marked "node-only" in package.json are exempt from the Node checks; packages whose
 // subpaths are all "build-time" (dev dependencies that never ship to production) are skipped.
-// It also fails when the framework-free code (core and internal, source and dist, declarations included) imports
-// SvelteKit or Svelte, types included, itself or through a relative import or another Kit package. An import of these
-// that leads to no file fails too, and so does an expected folder without files: neither would be checked.
+// It also fails when the framework-free code (source and dist, declarations included) imports SvelteKit or Svelte,
+// types included, itself or through a relative import or another Kit package, or when the manifest of a framework-free
+// package names one. An import of these that leads to no file fails too, and so does an expected folder without files:
+// neither would be checked. The packages a browser bundles must not reach the BFF.
 import { readFile, readdir } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { isNodeBuiltin, nodeOnlyFiles } from './runtime-guard.mjs';
@@ -21,12 +22,15 @@ const globalFetch = /(?<![.\w$])(?<!\basync\s+)fetch\b(?!\s*:)|\b(?:globalThis|s
 const framework = /^(?:@sveltejs\/|svelte(?:\/|$)|\$(?:app|env)\/)|\.svelte$/;
 const reference = /^\/\/\/\s*<reference\s+(?:types|path)\s*=\s*(['"])([^'"]+)\1/gm;
 
-// The folders that hold the framework-free code, in src and in dist (built before this check).
+// The folders that hold the framework-free code, in src and in dist (built before this check); '.' is the whole package.
 const expectedFolders = {
+  'tasselli-presentation': ['.'],
   'tasselli-sveltekit-bff': ['core', 'internal'],
   'tasselli-sveltekit-seo': ['core'],
   'tasselli-sveltekit-ui': ['core'],
 };
+const browserPackages = ['tasselli-presentation'];
+const server = /^@tasselli\/(?:sveltekit-)?bff(?:\/|$)/;
 const aliases = sourceAliases();
 
 const problems = [];
@@ -72,7 +76,15 @@ async function frameworkImports(file, text, chain) {
 
 for (const name of await readdir(join(root, 'packages'))) {
   const directory = join(root, 'packages', name);
-  const runtime = Object.values(JSON.parse(await readFile(join(directory, 'package.json'), 'utf8')).fabricators?.runtime ?? {});
+  const manifest = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'));
+  const dependencies = Object.keys({ ...manifest.dependencies, ...manifest.peerDependencies, ...manifest.optionalDependencies });
+  if (expectedFolders[name]?.includes('.')) {
+    for (const id of dependencies) if (framework.test(id)) problems.push(`${join('packages', name, 'package.json')}: names "${id}" in a framework-free package`);
+  }
+  if (browserPackages.includes(name)) {
+    for (const id of dependencies) if (server.test(id)) problems.push(`${join('packages', name, 'package.json')}: names "${id}" in a package for the browser`);
+  }
+  const runtime = Object.values(manifest.fabricators?.runtime ?? {});
   if (runtime.length && runtime.every((marking) => marking === 'build-time')) continue;
   for (const folder of ['src', 'dist']) {
     let entries;
@@ -84,15 +96,19 @@ for (const name of await readdir(join(root, 'packages'))) {
     for (const entry of entries) {
       if (!/\.(?:ts|js|mjs|svelte)$/.test(entry) || /\.test\.ts$/.test(entry)) continue;
       const file = join(directory, folder, entry);
-      if (/^(?:core|internal)$/.test(entry.split(sep)[0])) {
+      const free = expectedFolders[name]?.find((expected) => expected === '.' || expected === entry.split(sep)[0]);
+      if (free) {
         frameworkFree++;
-        foundFolders.add(join(name, folder, entry.split(sep)[0]));
+        foundFolders.add(join(name, folder, free));
         if (!seen.has(file)) await frameworkImports(file, await readFile(file, 'utf8'), relative(root, file));
       }
-      if (entry.endsWith('.d.ts')) continue;
       const source = code(await readFile(file, 'utf8'));
-      checked++;
       const where = relative(root, file);
+      if (browserPackages.includes(name)) {
+        for (const [, , id] of source.matchAll(specifier)) if (server.test(id)) problems.push(`${where}: imports "${id}" in a package for the browser`);
+      }
+      if (entry.endsWith('.d.ts')) continue;
+      checked++;
       const exempt = nodeOnly.has(file);
       for (const [, , id] of source.matchAll(specifier)) {
         if (!exempt && isNodeBuiltin(id)) problems.push(`${where}: imports the Node built-in "${id}"`);

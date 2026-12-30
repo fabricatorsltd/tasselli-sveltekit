@@ -12,7 +12,7 @@ import { once } from 'node:events';
 import { readFile, readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { checkManifests, publishOrder, publishWithRetry, registry, registryState, tagVersion } from './release-lib.mjs';
+import { checkManifests, publishOrder, publishWithRetry, registry, registryState, tagVersion, tarballPattern } from './release-lib.mjs';
 
 const atLeast = (actual, minimum) => {
   const [a, b] = [actual, minimum].map((text) => text.split('-')[0].split('.').map(Number));
@@ -25,8 +25,8 @@ const dir = resolve(values.dir ?? '');
 
 const sums = new Map();
 for (const line of (await readFile(join(dir, 'SHA256SUMS'), 'utf8')).split('\n').filter(Boolean)) {
-  const match = /^([0-9a-f]{64}) {2}(tasselli-sveltekit-[a-z]+-[0-9A-Za-z.-]+\.tgz)$/.exec(line);
-  if (!match) fail(`SHA256SUMS: unexpected line ${JSON.stringify(line)}`);
+  const match = /^([0-9a-f]{64}) {2}(\S+)$/.exec(line);
+  if (!match || !tarballPattern.test(match[2])) fail(`SHA256SUMS: unexpected line ${JSON.stringify(line)}`);
   sums.set(match[2], match[1]);
 }
 const tarballs = (await readdir(dir)).filter((file) => file.endsWith('.tgz')).sort();

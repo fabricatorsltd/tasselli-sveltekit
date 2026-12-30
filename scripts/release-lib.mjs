@@ -4,13 +4,16 @@ import { mkdir, readdir, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, parse, relative, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 
 export const registry = 'https://registry.npmjs.org/';
 export const repositoryUrl = 'git+https://github.com/fabricatorsltd/tasselli-sveltekit.git';
 export const license = 'MPL-2.0';
-// The release is exactly these five packages; any other set is refused.
-export const expectedPackages = ['bff', 'presentation', 'seo', 'tools', 'ui'].map((name) => `@tasselli/sveltekit-${name}`);
-const namePattern = /^@tasselli\/sveltekit-[a-z]+$/;
+// The release is exactly these packages; any other set is refused.
+export const expectedPackages = ['presentation', 'sveltekit-bff', 'sveltekit-presentation', 'sveltekit-seo', 'sveltekit-tools', 'sveltekit-ui'].map((name) => `@tasselli/${name}`);
+const namePattern = /^@tasselli\/[a-z]+(?:-[a-z]+)*$/;
+// The file name npm gives the tarball of such a package.
+export const tarballPattern = /^tasselli-[a-z]+(?:-[a-z]+)*-\d[0-9A-Za-z.-]*\.tgz$/;
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
 
 // The dist-tag of a version: a prerelease goes to `next`, and a patch of an older line to `release-X.Y`, so `latest`
@@ -77,9 +80,13 @@ export function checkManifests(manifests, { tag } = {}) {
       problems.push(error.message);
     }
   }
+  const byName = new Map(manifests.map((manifest) => [manifest.name, manifest]));
   for (const manifest of manifests) {
     const at = manifest.name;
-    if (!namePattern.test(manifest.name ?? '')) problems.push(`${at}: name is not @tasselli/sveltekit-*`);
+    // Hosts read the Tasselli ranges in the SvelteKit package: it repeats those of the package that holds the code.
+    const core = byName.get(at?.replace('@tasselli/sveltekit-', '@tasselli/'));
+    if (core && !isDeepStrictEqual(manifest.fabricators?.tasselli, core.fabricators?.tasselli)) problems.push(`${at}: fabricators.tasselli differs from that of ${core.name}`);
+    if (!namePattern.test(manifest.name ?? '')) problems.push(`${at}: name is not @tasselli/<name>`);
     if (manifest.private) problems.push(`${at}: marked private`);
     if (manifest.license !== license) problems.push(`${at}: license ${manifest.license} is not ${license}`);
     if (manifest.publishConfig?.registry !== registry) problems.push(`${at}: publishConfig.registry is not ${registry}`);
@@ -120,7 +127,7 @@ export function publishOrder(manifests) {
   return order;
 }
 
-const outputFiles = /^(tasselli-sveltekit-[a-z]+-[0-9A-Za-z.-]+\.tgz|SHA256SUMS|release\.json)$/;
+const isOutputFile = (name) => name === 'SHA256SUMS' || name === 'release.json' || tarballPattern.test(name);
 
 // Makes `out` an empty output directory for the preflight and returns its absolute path. Refuses the file system root,
 // the home folder, the repository root and any folder above one of them, and a folder that holds anything but a
@@ -143,7 +150,7 @@ export async function prepareOutput(out, { root, home = homedir() } = {}) {
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
-  const foreign = entries.filter((entry) => !entry.isFile() || !outputFiles.test(entry.name)).map((entry) => entry.name);
+  const foreign = entries.filter((entry) => !entry.isFile() || !isOutputFile(entry.name)).map((entry) => entry.name);
   if (foreign.length) throw new Error(`--out ${target} holds files a preflight did not write: ${foreign.slice(0, 5).join(', ')}`);
   for (const entry of entries) await rm(resolve(target, entry.name));
   await mkdir(target, { recursive: true });

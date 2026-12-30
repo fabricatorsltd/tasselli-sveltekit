@@ -1,0 +1,89 @@
+{
+  "name": "@tasselli/presentation",
+  "version": "0.10.0",
+  "description": "Isomorphic time and locale formatting, request presentation resolution, accessibility preferences, device preference helpers and the browser client of the BFF, for products on Tasselli with any framework.",
+  "license": "MPL-2.0",
+  "homepage": "https://tassel.li/",
+  "type": "module",
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fabricatorsltd/tasselli-sveltekit.git",
+    "directory": "packages/tasselli-presentation"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
+  "files": [
+    "dist",
+    "src",
+    "!src/**/*.test.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "exports": {
+    "./time": {
+      "types": "./dist/time.d.ts",
+      "default": "./dist/time.js"
+    },
+    "./locale": {
+      "types": "./dist/locale.d.ts",
+      "default": "./dist/locale.js"
+    },
+    "./presentation": {
+      "types": "./dist/presentation.d.ts",
+      "default": "./dist/presentation.js"
+    },
+    "./accessibility": {
+      "types": "./dist/accessibility.d.ts",
+      "default": "./dist/accessibility.js"
+    },
+    "./prefs": {
+      "types": "./dist/prefs.d.ts",
+      "default": "./dist/prefs.js"
+    },
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "default": "./dist/client.js"
+    },
+    "./scope": {
+      "types": "./dist/scope.d.ts",
+      "default": "./dist/scope.js"
+    },
+    "./realtime-client": {
+      "types": "./dist/realtime-client.d.ts",
+      "default": "./dist/realtime-client.js"
+    },
+    "./presence-client": {
+      "types": "./dist/presence-client.d.ts",
+      "default": "./dist/presence-client.js"
+    },
+    "./search-client": {
+      "types": "./dist/search-client.d.ts",
+      "default": "./dist/search-client.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "fabricators": {
+    "runtime": {
+      "./time": "workers-safe",
+      "./locale": "workers-safe",
+      "./presentation": "workers-safe",
+      "./accessibility": "workers-safe",
+      "./prefs": "workers-safe",
+      "./client": "workers-safe",
+      "./scope": "workers-safe",
+      "./realtime-client": "workers-safe",
+      "./presence-client": "workers-safe",
+      "./search-client": "workers-safe"
+    },
+    "tasselli": {
+      "presentation": ">=0.32.0 <0.41.0"
+    }
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "check": "tsc -p tsconfig.json"
+  }
+}
