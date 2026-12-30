@@ -1,12 +1,13 @@
 // Fails when a runtime module of a Kit package (source or dist) imports a Node built-in, reads process or Buffer, or
 // calls the global fetch. Subpaths marked "node-only" in package.json are exempt from the Node checks; packages whose
 // subpaths are all "build-time" (dev dependencies that never ship to production) are skipped.
-// It also fails when the framework-free code (source and dist, declarations included) imports SvelteKit or Svelte,
-// types included, itself or through a relative import or another Kit package, or when the manifest of a framework-free
-// package names one. An import of these that leads to no file fails too, and so does an expected folder without files:
+// It also fails when the framework-free code (source and dist, declarations included) names a module outside a short list
+// (types and `declare module` included), itself or through a relative import or another Kit package, or when the manifest
+// of a framework-free package does. An import of these that leads to no file fails too, and so does an expected folder without files:
 // neither would be checked. The packages a browser bundles must not reach the BFF.
 import { readFile, readdir } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+import ts from 'typescript';
 import { isNodeBuiltin, nodeOnlyFiles } from './runtime-guard.mjs';
 import { sourceAliases } from './source-aliases.mjs';
 
@@ -19,8 +20,9 @@ const nodeGlobals = /(?<![.\w$])(?:process|Buffer|__dirname|__filename)\b(?!\s*:
 // any other reference to the global is not.
 const globalFetch = /(?<![.\w$])(?<!\basync\s+)fetch\b(?!\s*:)|\b(?:globalThis|self|window)\s*\.\s*fetch\b/;
 
-const framework = /^(?:@sveltejs\/|svelte(?:\/|$)|\$(?:app|env)\/)|\.svelte$|^@tasselli\/sveltekit-/;
-const reference = /^\/\/\/\s*<reference\s+(?:types|path)\s*=\s*(['"])([^'"]+)\1/gm;
+// The packages the framework-free code may name. A node-only file may name the Node built-ins and their types too.
+const core = /^(?:@tasselli\/(?:presentation|seo|bff|ui-core)|web-vitals)(?:\/|$)/;
+const allowed = (file, id) => (id.startsWith('.') ? !id.endsWith('.svelte') : core.test(id) || (nodeOnly.has(file) && (id === 'node' || isNodeBuiltin(id))));
 
 // The folders that hold the framework-free code, in src and in dist (built before this check); '.' is the whole package.
 const expectedFolders = {
@@ -60,11 +62,28 @@ async function readImport(from, id) {
   return [];
 }
 
+// Every module a file names. Parsed, since text between quotes can look like an import.
+function namedModules(file, text) {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
+  const ids = [...source.typeReferenceDirectives, ...source.referencedFiles].map((reference) => reference.fileName);
+  const visit = (node) => {
+    let name;
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) name = node.moduleSpecifier;
+    else if (ts.isExternalModuleReference(node)) name = node.expression;
+    else if (ts.isImportTypeNode(node)) name = node.argument.literal;
+    else if (ts.isModuleDeclaration(node)) name = node.name;
+    else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || node.expression.text === 'require')) name = node.arguments[0];
+    if (name && ts.isStringLiteralLike(name)) ids.push(name.text);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return ids;
+}
+
 async function frameworkImports(file, text, chain) {
   seen.add(file);
-  const ids = [...code(text).matchAll(specifier), ...text.matchAll(reference)].map((match) => match[2]);
-  for (const id of ids) {
-    if (framework.test(id)) {
+  for (const id of namedModules(file, text)) {
+    if (!allowed(file, id)) {
       problems.push(`${chain}: imports "${id}" in framework-free code`);
       continue;
     }
@@ -80,7 +99,7 @@ for (const name of await readdir(join(root, 'packages'))) {
   const manifest = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'));
   const dependencies = Object.keys({ ...manifest.dependencies, ...manifest.peerDependencies, ...manifest.optionalDependencies });
   if (expectedFolders[name]?.includes('.')) {
-    for (const id of dependencies) if (framework.test(id)) problems.push(`${join('packages', name, 'package.json')}: names "${id}" in a framework-free package`);
+    for (const id of dependencies) if (!core.test(id)) problems.push(`${join('packages', name, 'package.json')}: names "${id}" in a framework-free package`);
   }
   if (browserPackages.includes(name)) {
     for (const id of dependencies) if (server.test(id)) problems.push(`${join('packages', name, 'package.json')}: names "${id}" in a package for the browser`);
