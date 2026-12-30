@@ -57,6 +57,7 @@ var streamSubject = new AuthenticationSubject(ContractDefaults.Authority, Contra
 var mailSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.MailUserId);
 var rememberSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.RememberUserId);
 var filesSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.FilesUserId);
+var webSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.WebUserId);
 var presenceASubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.PresenceAUserId);
 var presenceBSubject = new AuthenticationSubject(ContractDefaults.Authority, ContractDefaults.PresenceBUserId);
 
@@ -87,6 +88,7 @@ services.AddSingleton<IAuthenticationAccountResolver>(
         [ContractDefaults.MailLogin] = mailSubject,
         [ContractDefaults.RememberLogin] = rememberSubject,
         [ContractDefaults.FilesLogin] = filesSubject,
+        [ContractDefaults.WebLogin] = webSubject,
         [ContractDefaults.PresenceALogin] = presenceASubject,
         [ContractDefaults.PresenceBLogin] = presenceBSubject,
     })
@@ -260,6 +262,9 @@ await using (AsyncServiceScope scope = app.Services.CreateAsyncScope())
     await scope
         .ServiceProvider.GetRequiredService<PasswordCredentialService>()
         .SetPasswordAsync(filesSubject, password, "contract:seed", FactorChangeSessionEffect.Preserve);
+    await scope
+        .ServiceProvider.GetRequiredService<PasswordCredentialService>()
+        .SetPasswordAsync(webSubject, password, "contract:seed", FactorChangeSessionEffect.Preserve);
 #if TASSELLI_PRESENCE
     await scope
         .ServiceProvider.GetRequiredService<PasswordCredentialService>()
@@ -784,6 +789,10 @@ internal static class ContractDefaults
     // A person of the file with a step-up only: it enrolls an authenticator app, so the other cases keep their sign-ins.
     public const string FilesLogin = "files@contract.test";
     public static readonly Guid FilesUserId = Guid.Parse("4d6f8b0a-2c3e-4f5a-9b7c-1e3a5c7d9f0b");
+
+    // A person of the web handler cases only: it enrolls an authenticator app, so the other cases keep their sign-ins.
+    public const string WebLogin = "web@contract.test";
+    public static readonly Guid WebUserId = Guid.Parse("8c0e2a4f-6b7d-4c9e-a1f3-5d7b9e1c3a6f");
 
     // Two people of the presence cases only (Tasselli 0.35 and later): they see each other on a resource, and their
     // sessions come and go with the cases.
