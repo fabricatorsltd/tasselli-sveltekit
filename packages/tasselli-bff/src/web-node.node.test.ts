@@ -178,6 +178,13 @@ test('the unsubscribe route takes a form without an origin, reads no cookie, ans
   ];
   assert.deepEqual(uniform.map(({ status, text }) => [status, text]), Array(4).fill([200, '']));
   assert.deepEqual([(await send(port, path, { method: 'PUT' })).status, (await send(port, `${path}/x`)).status], [404, 404]);
+  // One without a length that never ends is answered at the limit, not at the end of the time.
+  const endless = await new Promise<number | undefined>((resolve, reject) => {
+    const request = httpRequest({ host: '127.0.0.1', port, path, method: 'POST', headers: { host: 'app.example', ...form } }, (answer) => (resolve(answer.statusCode), request.destroy()));
+    request.on('error', reject);
+    request.write(Buffer.alloc(20_000, 'x'));
+  });
+  assert.equal(endless, 200);
   assert.equal(seen.length, before, 'none of these reached the backend');
   assert.equal((await send(port, path, { method: 'POST', headers: { ...form, host: 'evil.example' }, body })).status, 421, 'the host is checked here too');
   assert.equal((await send(port, '/api/x', { method: 'POST', headers: form, body })).status, 403, 'no other route is without the check');

@@ -57,13 +57,14 @@ test('what would break the header is refused, and the error does not hold the va
     [set('a', { sameSite: 'loose' }), /invalid sameSite/],
     [set('a', { priority: 'top' }), /invalid priority/],
   ] as const) {
+    let message = 'not refused';
     try {
       run();
-      assert.fail(`${what} was not refused`);
     } catch (error) {
-      assert.match((error as Error).message, what);
-      assert.notInclude((error as Error).message, 'hunter2');
+      message = (error as Error).message;
     }
+    assert.match(message, what);
+    assert.notInclude(message, 'hunter2');
   }
   assert.match(cookies.serialize('a', '1', { path: '/', secure: undefined, httpOnly: undefined }), /HttpOnly; Secure/, 'an option left undefined keeps its default');
 });
