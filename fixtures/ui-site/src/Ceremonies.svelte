@@ -47,6 +47,9 @@
     {:else if scene === 'confirm-email'}
       <EmailConfirmation onConfirmed={() => (result = 'confirmed')} />
       <output data-testid="result">{result}</output>
+    {:else if scene === 'replace-app'}
+      <StepUpDialog />
+      <SecurityPanel sessions={false} recoveryReplacement />
     {:else if scene === 'change-password'}
       <StepUpDialog />
       <ChangePassword headingLevel={1} onChanged={({ restrictionLifted }) => (result = restrictionLifted ? 'lifted' : 'changed')} />

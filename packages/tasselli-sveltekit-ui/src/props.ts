@@ -502,6 +502,8 @@ export interface SecurityActionsContext {
   addTotp: (() => void) | undefined;
   /** Starts adding a passkey; `undefined` when it cannot be added (not allowed, or no WebAuthn here). */
   addPasskey: (() => void) | undefined;
+  /** With `recoveryReplacement`: starts replacing the lost authenticator app; `undefined` when it cannot be replaced here. */
+  replaceTotp?: (() => void) | undefined;
   /** A request is running: the starts do nothing until it ends. */
   busy: boolean;
 }
@@ -535,6 +537,11 @@ export interface SecurityPanelProps {
    * not sign in again. Closing the dialog starts no enrollment. A 0.31 host ignores the proof. Default false.
    */
   primaryProof?: boolean;
+  /**
+   * In a session opened with a recovery code, offer to replace the authenticator app the person lost. Only for a host with
+   * `AllowRecoveryFactorReplacement`, which its state does not say: any other host refuses at the first step. Default false.
+   */
+  recoveryReplacement?: boolean;
   /**
    * Tasselli 0.33, with `primaryProof`: the providers whose reauthentication the BFF serves (`providerReauthentication`),
    * as given to `StepUpDialog`. A person the state lists no password for but one of these providers is asked too, and

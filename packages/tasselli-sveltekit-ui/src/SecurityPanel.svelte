@@ -22,7 +22,7 @@
   // When the BFF refuses one with 409 `Bff.StepUpRequired`, the provider's step-up handler (a mounted `StepUpDialog`)
   // verifies the person and the write runs again once. Secrets the BFF delivers once (the authenticator key, the
   // recovery codes) live in this component only until the person is done with them.
-  let { client, initialState, qr, onSignedOut, onChanged, sessions = true, recoveryCodes = true, primaryProof = false, reauthenticationProviders = [], renameFactors = false, canRemoveFactor, formatInstant, headingLevel = 2, recoveryCodesFilename, appName, account, empty, factorRow, actions, extra, class: className }: SecurityPanelProps = $props();
+  let { client, initialState, qr, onSignedOut, onChanged, sessions = true, recoveryCodes = true, primaryProof = false, recoveryReplacement = false, reauthenticationProviders = [], renameFactors = false, canRemoveFactor, formatInstant, headingLevel = 2, recoveryCodesFilename, appName, account, empty, factorRow, actions, extra, class: className }: SecurityPanelProps = $props();
 
   const ui = getUiContext();
   const id = $props.id();
@@ -57,6 +57,9 @@
   >();
   // The method being renamed, its new name and whether that was left empty.
   let renaming = $state<{ id: string; name: string; missing: boolean } | undefined>();
+  // The authenticator enrollment replaces the one the account has; and it did, in this panel.
+  let replacing = $state(false);
+  let replaced = $state(false);
   let codes = $state<string[] | undefined>();
   // When the codes arrived, for the header of their file.
   let codesAt = '';
@@ -72,11 +75,16 @@
   const allowed = $derived(elsewhere ? [] : (identity?.mfa.allowedFactors ?? []));
   const hasTotp = $derived(identity?.factors.totp === true);
   const canAddTotp = $derived(allowed.includes('totp') && !hasTotp);
+  // In a session opened with a recovery code, on a host that allows it: a new authenticator app in place of the lost one.
+  const canReplaceTotp = $derived(recoveryReplacement && identity?.degradedRecovery === true && hasTotp && allowed.includes('totp') && !replaced);
   const canAddPasskey = $derived(allowed.includes('passkey') && passkeysOk);
   const hasSecondFactor = $derived(identity ? holdsSecondFactor(identity) : false);
   // Tasselli 0.36 in FreshFactor mode (RFC 0010): each password or factor change needs a step-up begun for it.
   const change = $derived(identity?.accountChange);
-  const errorText = $derived(failure ? (isPasskeyFailure(failure.error) ? ui.t(passkeyFailureKey(failure.error)) : ceremonyErrorMessage(ui, failure.error)) : '');
+  // A replacement the host refuses for the session is not asked again with a verification: a session raised above the
+  // recovery code may not replace the app at all. The way on is another code, or support.
+  const replacementRefused = $derived(replacing && enrolment?.kind === 'totp' && isStepUpRequired(failure?.error));
+  const errorText = $derived(replacementRefused ? (ui.known(failure!.error) ?? ui.t('kit.security.replace_refused')) : failure ? (isPasskeyFailure(failure.error) ? ui.t(passkeyFailureKey(failure.error)) : ceremonyErrorMessage(ui, failure.error)) : '');
   const methodNames = $derived<Record<string, string>>({ totp: ui.t('kit.security.summary_totp'), passkey: ui.t('kit.auth.method_passkey'), recovery: ui.t('kit.security.summary_codes') });
   const busy = $derived(pending || enrolment?.phase === 'ready');
 
@@ -317,7 +325,8 @@
 
   // --- authenticator app ---------------------------------------------------------------------------------------
 
-  function startTotp() {
+  function startTotp(replace = false) {
+    replacing = replace;
     failure = undefined;
     status = '';
     name = ui.t('kit.security.default_totp_name');
@@ -334,8 +343,9 @@
     own(current);
     let begun = false;
     const ok = await act(async () => {
-      if ((await proveChange()) === 'closed') return;
-      if ((await provePrimary({ enrollment: 'totp', name: label })) === 'closed') return;
+      // A replacement from a recovery session needs no proof of the factor that is lost: the host takes the session itself.
+      if (!replacing && (await proveChange()) === 'closed') return;
+      if (!replacing && (await provePrimary({ enrollment: 'totp', name: label })) === 'closed') return;
       begun = true;
       await openTotp(label);
     });
@@ -344,9 +354,8 @@
 
   // The authenticator begin (with its step-up, rerun once by `guarded`) and the key it delivers once.
   async function openTotp(label: string) {
-    const {
-      value: { value },
-    } = await guarded(() => api!.operation<{ sharedSecret?: string; provisioningUri?: string; expiresAt?: string }>('/factors/totp/enrollment', { name: label }), true);
+    const begin = () => api!.operation<{ sharedSecret?: string; provisioningUri?: string; expiresAt?: string }>('/factors/totp/enrollment', { name: label });
+    const { value } = replacing ? await begin() : (await guarded(begin, true)).value;
     if (typeof value?.sharedSecret !== 'string' || typeof value.provisioningUri !== 'string') throw new TypeError('The enrollment answer has no secret.');
     // Without an image the secret and the address below are enough.
     const image = await drawnQr(render, value.provisioningUri);
@@ -367,7 +376,8 @@
         const { value } = await api!.operation<{ signInAgainForMfa?: boolean }>('/factors/totp/enrollment/complete', { code: code.trim() });
         enrolment = undefined;
         signInAgain = value?.signInAgainForMfa === true;
-        say(ui.t('kit.security.totp_done'));
+        if (replacing) replaced = true;
+        say(ui.t(replacing ? 'kit.security.replace_done' : 'kit.security.totp_done'));
       } finally {
         code = '';
       }
@@ -815,21 +825,23 @@
 
     {#if identity && !enrolment}
       {#if actions}
-        {@render actions({ addTotp: canAddTotp ? () => !busy && startTotp() : undefined, addPasskey: canAddPasskey ? () => !busy && startPasskey() : undefined, busy })}
+        {@render actions({ addTotp: canAddTotp ? () => !busy && startTotp() : undefined, addPasskey: canAddPasskey ? () => !busy && startPasskey() : undefined, replaceTotp: canReplaceTotp ? () => !busy && startTotp(true) : undefined, busy })}
       {:else}
         <div class="kit-security__actions">
           {#if canAddTotp}<Button aria-disabled={busy} onclick={() => !busy && startTotp()}>{ui.t('kit.security.add_totp')}</Button>{/if}
+          {#if canReplaceTotp}<Button aria-disabled={busy} onclick={() => !busy && startTotp(true)}>{ui.t('kit.security.replace_totp')}</Button>{/if}
           {#if canAddPasskey}<Button aria-disabled={busy} onclick={() => !busy && startPasskey()}>{ui.t('kit.security.add_passkey')}</Button>{/if}
         </div>
       {/if}
-      {#if allowed.includes('totp') && hasTotp}<p class="kit-security__text">{ui.t('kit.security.totp_exists')}</p>{/if}
+      {#if allowed.includes('totp') && hasTotp && !canReplaceTotp}<p class="kit-security__text">{ui.t('kit.security.totp_exists')}</p>{/if}
       {#if allowed.includes('passkey') && !passkeysOk}<p class="kit-security__text">{ui.t('kit.passkey.unsupported')}</p>{/if}
     {/if}
   </section>
 
   {#if enrolment?.kind === 'totp'}
     <section class="kit-security__section kit-security__enrol" aria-labelledby="{id}-totp">
-      <svelte:element this={SubHeading} id="{id}-totp" class="kit-security__title">{ui.t('kit.security.totp_title')}</svelte:element>
+      <svelte:element this={SubHeading} id="{id}-totp" class="kit-security__title">{ui.t(replacing ? 'kit.security.replace_title' : 'kit.security.totp_title')}</svelte:element>
+      {#if replacing}<p class="kit-security__text">{ui.t('kit.security.replace_text')}</p>{/if}
       {#if enrolment.phase === 'name'}
         <form class="kit-security__form" method="POST" onsubmit={beginTotp}>
           <Field label={ui.t('kit.security.method_name')} name="{id}-name" bind:value={name} maxlength={128} hint={ui.t('kit.security.method_name_hint')} data-kit-initial />

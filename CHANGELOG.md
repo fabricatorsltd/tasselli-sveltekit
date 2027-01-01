@@ -34,6 +34,9 @@ older instance first, or update all of them to 0.10.0 and then to this version.
   property `--kit-color-scheme` keeps its icon and calendar readable on a dark surface. See [the field](docs/content/ui.md#field).
 - `@tasselli/sveltekit-ui`: `/ChangePassword.svelte`, the form of a signed-in person who changes the password, a forced change
   included. It asks for a second factor where the host wants one. See [the form](docs/content/ceremonies-ui.md#changepassword).
+- `@tasselli/sveltekit-ui`: `SecurityPanel` takes `recoveryReplacement`, which lets a person who signed in with a recovery code
+  replace a lost authenticator app, on a host with `AllowRecoveryFactorReplacement`. See
+  [the panel](docs/content/ceremonies-ui.md#replace-a-lost-authenticator-app).
 
 ### Fixes
 

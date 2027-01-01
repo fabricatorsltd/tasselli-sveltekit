@@ -1484,3 +1484,73 @@ describe('SecurityPanel: a method without "Remove"', () => {
     await waitFor(() => expect(within(screen.getByRole('alertdialog')).getByRole('alert').textContent).not.toBe(''));
   });
 });
+
+describe('SecurityPanel: a lost authenticator app, in a session opened with a recovery code', () => {
+  const recovered = (extra: Parameters<typeof authenticated>[0] = {}) =>
+    withFactors({ degradedRecovery: true, session: { id: 's1', assurance: 'recovery' }, factors: { password: true, totp: true, passkeys: 0, recoveryCodes: true }, ...extra });
+  const fresh = { accountChange: { mode: 'freshFactor', removalLevel: 'multiFactor', maximumAgeSeconds: 300 }, stepUp: { assurance: 'multiFactor', methods: ['totp'] } };
+  const begun = { state: null, value: { sharedSecret: 'NEWKEY', provisioningUri: 'otpauth://totp/x?secret=NEWKEY' } };
+  const replace = () => screen.queryByRole('button', { name: 'Replace the authenticator app' });
+
+  it('is offered only when the product says so, in such a session, to a person who has an app', async () => {
+    for (const [state, panel, offered] of [
+      [recovered(), { recoveryReplacement: true }, true],
+      [recovered(), {}, false],
+      [withFactors(), { recoveryReplacement: true }, false],
+      [recovered({ factors: { password: true, totp: false, passkeys: 1, recoveryCodes: true } }), { recoveryReplacement: true }, false],
+      [recovered({ mfa: { required: true, setupRequired: false, allowedFactors: ['passkey'] } }), { recoveryReplacement: true }, false],
+    ] as const) {
+      document.body.innerHTML = '';
+      mount({ state, panel });
+      await screen.findByText('You have no second sign-in method yet.');
+      expect(replace() !== null).toBe(offered);
+      // The line that says an app is there already is for a person who cannot replace it.
+      if (offered) expect(screen.queryByText('An authenticator app is already set up.')).toBeNull();
+    }
+  });
+
+  it('sets up the new app with no verification, in FreshFactor mode too, and says that the old one stopped', async () => {
+    const stepUp = vi.fn(async () => true);
+    const onChanged = vi.fn();
+    const { client, user } = mount({ state: recovered(fresh), panel: { recoveryReplacement: true, onChanged }, config: { stepUp }, handlers: { '/factors/totp/enrollment': begun, '/factors/totp/enrollment/complete': { state: null, value: { signInAgainForMfa: false } } } });
+    await waitFor(() => expect(replace()).not.toBeNull());
+    await user.click(replace()!);
+    const step = section('Replace your authenticator app');
+    expect(within(step).getByText(/^Set up the app on the device you have now\./)).toBeTruthy();
+    await user.click(within(step).getByRole('button', { name: 'Continue' }));
+    await user.type(await screen.findByLabelText('Authenticator code'), '123456{Enter}');
+    await waitFor(() => expect(statusText()).toBe('The new authenticator app is set up, and the old one no longer works.'));
+    expect(stepUp).not.toHaveBeenCalled();
+    expect(client.calls.map(({ path }) => path)).toEqual(['/factors/totp/enrollment', '/factors/totp/enrollment/complete']);
+    expect(onChanged).toHaveBeenCalledOnce();
+    expect(replace()).toBeNull();
+    expect(screen.getByText('An authenticator app is already set up.')).toBeTruthy();
+  });
+
+  it('does not ask for a verification when the host refuses, and names the way on', async () => {
+    const stepUp = vi.fn(async () => true);
+    const { client, user } = mount({ state: recovered(), panel: { recoveryReplacement: true }, config: { stepUp }, handlers: { '/factors/totp/enrollment': () => Promise.reject(refusal) } });
+    await waitFor(() => expect(replace()).not.toBeNull());
+    await user.click(replace()!);
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(alertText()).toBe('The app cannot be replaced from this session. Sign out and sign in again with another recovery code, or contact support.'));
+    expect([stepUp.mock.calls.length, client.count('/factors/totp/enrollment')]).toEqual([0, 1]);
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(alertText()).toBe('');
+  });
+
+  it('gives its start to the actions of a product', async () => {
+    const seen: unknown[] = [];
+    const actions = createRawSnippet<[{ replaceTotp?: () => void; addTotp?: () => void }]>((context) => ({
+      render: () => '<button type="button">Mine</button>',
+      setup: (element) => {
+        seen.push(typeof context().replaceTotp, typeof context().addTotp);
+        element.addEventListener('click', () => context().replaceTotp?.());
+      },
+    }));
+    const { user } = mount({ state: recovered(), panel: { recoveryReplacement: true, actions: actions as never } });
+    await user.click(await screen.findByRole('button', { name: 'Mine' }));
+    expect(section('Replace your authenticator app')).toBeTruthy();
+    expect(seen).toEqual(['function', 'undefined']);
+  });
+});
