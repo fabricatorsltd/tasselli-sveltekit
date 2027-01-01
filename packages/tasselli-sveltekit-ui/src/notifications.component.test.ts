@@ -186,9 +186,10 @@ describe('NotificationInbox', () => {
       expect(screen.getAllByRole('listitem')).toHaveLength(1);
       expect((document.activeElement as HTMLElement).dataset.id).toBe(guid(1));
       refuse({ code: 'Notifications.Mandatory', status: 409 });
-      const reason = await screen.findByText('This notification is required: read it first, then remove it.');
-      expect(reason.getAttribute('role')).toBe('alert');
-      expect(reason.closest('li')!.dataset.id).toBe(guid(2));
+      // The alert that is always in the page says it, and the item shows it.
+      const alert = screen.getByRole('alert');
+      await waitFor(() => expect(alert.textContent).toBe('This notification is required: read it first, then remove it.'));
+      expect(within(screen.getAllByRole('listitem')[0]!).getByText(alert.textContent!)).toBeTruthy();
       expect(screen.getAllByRole('listitem').map((row) => row.dataset.id)).toEqual([guid(2), guid(1)]);
       await waitFor(() => expect((document.activeElement as HTMLElement).dataset.id).toBe(guid(2)));
       expect(screen.getByRole('status').textContent).not.toBe('Notification removed.');
@@ -216,7 +217,7 @@ describe('NotificationInbox', () => {
         document.body.innerHTML = '';
         const { user } = removable([entry(1)], () => ({ code, status: 404 }));
         await user.click(await removeButton(1));
-        expect(await screen.findByText('The notification could not be removed.')).toBeTruthy();
+        await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('The notification could not be removed.'));
         expect(await removeButton(1)).toBeTruthy();
       }
     });
@@ -250,7 +251,7 @@ describe('NotificationInbox', () => {
       const user = userEvent.setup();
       render(NotificationHost, { props: { config: italian, inbox: { feed: createNotificationFeed(fake.client), removable: true } } });
       await user.click(await screen.findByRole('button', { name: `Rimuovi ${isolate('Notice 1')}` }));
-      expect(await screen.findByText('Questa notifica è obbligatoria: leggila prima di rimuoverla.')).toBeTruthy();
+      await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Questa notifica è obbligatoria: leggila prima di rimuoverla.'));
     });
   });
 

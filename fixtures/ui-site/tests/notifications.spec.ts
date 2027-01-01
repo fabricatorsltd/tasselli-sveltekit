@@ -87,7 +87,10 @@ test('removing an item from the keyboard moves focus to the next one, and a mand
   const inbox = page.getByRole('region', { name: 'Notifications' });
   const items = inbox.getByRole('listitem');
   await inbox.getByRole('button', { name: /^Remove .*Notice 2/ }).press('Enter');
-  await expect(items.first().getByRole('alert')).toHaveText('This notification is required: read it first, then remove it.');
+  const reason = 'This notification is required: read it first, then remove it.';
+  await expect(inbox.getByRole('alert')).toHaveText(reason);
+  await expect(items.first().getByText(reason)).toBeVisible();
+  expect((await inbox.getByRole('alert').boundingBox())!.width).toBeLessThanOrEqual(1);
   await expect(items).toHaveCount(2);
   await expect(items.first()).toBeFocused();
   await page.keyboard.press('Tab');

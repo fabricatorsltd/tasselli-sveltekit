@@ -59,7 +59,8 @@
   };
   const readError = $derived(current.error === undefined ? '' : failureOf(current.error, true));
   const errorText = $derived(failure ? (failure.removal ? removalFailureOf : failureOf)(failure.error) : readError);
-  // A removal that failed is explained in its item, which may be far from the end of the list, as long as it is there.
+  // A removal that failed is shown in its item, which may be far from the end of the list, as long as it is there. The alert
+  // under the list, which is always in the page, says it then without being seen.
   const refusedId = $derived(current.items.some((entry) => entry.id === failure?.removal) ? failure?.removal : undefined);
   const toneNames = $derived<Record<NotificationItem['tone'], string>>({
     info: ui.t('kit.notice.info'),
@@ -200,7 +201,7 @@
               </span>
             {/if}
           </div>
-          {#if entry.id === refusedId}<p class="kit-inbox__refusal" role="alert">{errorText}</p>{/if}
+          {#if entry.id === refusedId}<p class="kit-inbox__refusal">{errorText}</p>{/if}
         </li>
       {/each}
     </ul>
@@ -210,7 +211,7 @@
     <div><Button aria-disabled={current.loading} onclick={() => (current.loading ? undefined : loadMore())}>{ui.t('kit.notifications.load_more')}</Button></div>
   {/if}
 
-  <Feedback error={(refusedId === undefined && errorText) || undefined} status={status || (current.loading && current.listed ? ui.t('kit.notifications.loading') : undefined)} />
+  <Feedback class={refusedId === undefined ? undefined : 'kit-inbox__feedback--in-item'} error={errorText || undefined} status={status || (current.loading && current.listed ? ui.t('kit.notifications.loading') : undefined)} />
   {#if errorText && !failure}<div><LinkButton onclick={retry}>{ui.t('kit.notifications.retry')}</LinkButton></div>{/if}
 </section>
 
@@ -338,6 +339,14 @@
     flex-basis: 100%;
     margin: 0;
     color: var(--kit-color-error);
+  }
+  .kit-inbox :global(.kit-inbox__feedback--in-item .kit-feedback__error) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   @media (max-width: 30rem) {
     .kit-inbox__side {
