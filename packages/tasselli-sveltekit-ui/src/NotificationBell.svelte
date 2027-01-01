@@ -10,7 +10,7 @@
   // A button with the unread count that opens the inbox in a popover below it. A disclosure, not a dialog: the page
   // stays usable, Tab moves from the button into the inbox, Escape and a press outside close it and Escape puts focus
   // back on the button. The count is in the button's name, and a change of it is announced politely.
-  let { feed, allowedOrigins, formatInstant, headingLevel = 2, item, open = $bindable(false), class: className }: NotificationBellProps = $props();
+  let { feed, allowedOrigins, formatInstant, headingLevel = 2, removable, item, open = $bindable(false), class: className }: NotificationBellProps = $props();
 
   const ui = getUiContext();
   const id = $props.id();
@@ -90,7 +90,7 @@
   <span class="kit-bell__live" role="status">{announced}</span>
   {#if open}
     <div id="{id}-panel" class="kit-bell__panel">
-      <NotificationInbox {feed} {allowedOrigins} {formatInstant} {headingLevel} {item} onFollow={() => close(false)} />
+      <NotificationInbox {feed} {allowedOrigins} {formatInstant} {headingLevel} {removable} {item} onFollow={() => close(false)} />
     </div>
   {/if}
 </div>

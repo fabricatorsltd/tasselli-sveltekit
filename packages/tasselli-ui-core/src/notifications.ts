@@ -166,6 +166,11 @@ export interface NotificationFeed {
   loadMore(): Promise<void>;
   /** Marks one item read. Throws the failure, after putting the item back as it was. */
   markRead(id: string): Promise<void>;
+  /**
+   * Takes one item out of the inbox for good, which counts as reading it. Throws the failure, after putting the item back
+   * in its place. Needs the Tasselli release after 0.40.0 and the `remove` route of the BFF.
+   */
+  remove(id: string): Promise<void>;
   /** Marks every item of the scope read. Throws the failure. */
   markAllRead(): Promise<void>;
   /** Reads another scope: the items go, the live source watches the new scope. */
@@ -478,6 +483,37 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
           if (before) set({ items: state.items.map((item) => (item.id === id ? { ...item, read: false } : item)) });
           void readCount();
         }
+        throw error;
+      }
+    },
+    async remove(id) {
+      changed();
+      const at = generation;
+      const index = state.items.findIndex((item) => item.id === id);
+      const before = state.items[index];
+      const counted = before && !before.read ? 1 : 0;
+      // The items below it say where it goes back, whatever else left the list meanwhile.
+      const below = new Set(state.items.slice(index + 1).map((item) => item.id));
+      if (before) set({ items: state.items.filter((item) => item.id !== id), unread: Math.max(0, state.unread - counted) });
+      inflight += 1;
+      try {
+        await client.operation(`/notifications/${encodeURIComponent(id)}/remove${query()}`, {});
+        // Read again when the count is not known from the item, or when the pages read so far are empty and others follow.
+        if (at === generation && (!before || (state.items.length === 0 && state.more))) behind = true;
+        ended(at);
+      } catch (error) {
+        changed();
+        if (at === generation && unauthorized(error)) forget({ scope: state.scope, error });
+        else if (at === generation) {
+          if (before) {
+            const next = state.items.findIndex((item) => below.has(item.id));
+            const place = next === -1 ? state.items.length : next;
+            set({ items: [...state.items.slice(0, place), before, ...state.items.slice(place)], unread: state.unread + counted });
+          }
+          // A lost answer may hide a removal that was made: the BFF says what the inbox holds.
+          behind = true;
+        }
+        ended(at);
         throw error;
       }
     },

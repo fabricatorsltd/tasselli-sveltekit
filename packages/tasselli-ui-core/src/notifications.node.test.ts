@@ -299,6 +299,159 @@ describe('createNotificationFeed', () => {
     ]);
   });
 
+  // A feed on a list of `items`, whose reads and removals the test answers one by one.
+  async function removing(items: NotificationItem[], nextAfter: string | null = null) {
+    const unread = items.filter((item) => !item.read).length;
+    const reads: Array<{ path: string; answer: (items: NotificationItem[], nextAfter?: string | null) => void }> = [];
+    const removals: Array<{ path: string; settle: (error?: unknown) => void }> = [];
+    const client: NotificationClient = {
+      async get<T>(path: string) {
+        if (path.includes('/unread')) return { unread, capped: false } as T;
+        return new Promise<T>((resolve) =>
+          reads.push({ path, answer: (found, next = null) => resolve(structuredClone({ items: found, unread: found.filter((item) => !item.read).length, unreadCapped: false, nextAfter: next }) as T) }),
+        );
+      },
+      operation: (path) => new Promise((resolve, reject) => removals.push({ path, settle: (error) => (error ? reject(error) : resolve(undefined)) })),
+    };
+    const feed = createNotificationFeed(client, { scope: 'a', page: fakePage() });
+    feed.start();
+    feed.showList();
+    await vi.runAllTimersAsync();
+    reads[0]!.answer(items, nextAfter);
+    await vi.runAllTimersAsync();
+    return { feed, reads, removals, shown: () => feed.current().items.map((item) => item.title) };
+  }
+
+  it('removes an item at once, and lowers the count only for an unread one', async () => {
+    const { feed, reads, removals, shown } = await removing([entry(3), entry(2, { read: true }), entry(1)]);
+    const read = feed.remove(guid(2));
+    expect(shown()).toEqual(['Notice 3', 'Notice 1']);
+    expect(feed.current().unread).toBe(2);
+    const unread = feed.remove(guid(3));
+    expect(shown()).toEqual(['Notice 1']);
+    expect(feed.current().unread).toBe(1);
+    expect(removals.map((removal) => removal.path)).toEqual([`/notifications/${guid(2)}/remove?scope=a`, `/notifications/${guid(3)}/remove?scope=a`]);
+    for (const removal of removals) removal.settle();
+    await Promise.all([read, unread]);
+    await vi.runAllTimersAsync();
+    expect(shown()).toEqual(['Notice 1']);
+    expect(reads).toHaveLength(1);
+  });
+
+  it('puts a refused removal back in its place, whatever else left the list meanwhile, and reads the list again', async () => {
+    const { feed, reads, removals, shown } = await removing([entry(4), entry(3), entry(2), entry(1)]);
+    const refused = { code: 'Notifications.Mandatory', status: 409 };
+    const one = feed.remove(guid(3));
+    const two = feed.remove(guid(2));
+    removals[0]!.settle(refused);
+    await expect(one).rejects.toBe(refused);
+    expect(shown()).toEqual(['Notice 4', 'Notice 3', 'Notice 1']);
+    expect(feed.current().unread).toBe(3);
+    expect(reads).toHaveLength(1);
+    removals[1]!.settle();
+    await two;
+    await vi.runAllTimersAsync();
+    expect(reads).toHaveLength(2);
+    reads[1]!.answer([entry(4), entry(3), entry(1)]);
+    await vi.runAllTimersAsync();
+    expect(shown()).toEqual(['Notice 4', 'Notice 3', 'Notice 1']);
+    // The last one goes back to the end.
+    const last = feed.remove(guid(1));
+    removals[2]!.settle(refused);
+    await expect(last).rejects.toBe(refused);
+    expect(shown()).toEqual(['Notice 4', 'Notice 3', 'Notice 1']);
+  });
+
+  it('does not bring a removed item back with a list answer from before the removal', async () => {
+    const { feed, reads, removals, shown } = await removing([entry(2), entry(1)]);
+    void feed.refresh();
+    void feed.refresh();
+    await vi.runAllTimersAsync();
+    const removal = feed.remove(guid(2));
+    // One stale answer comes while the removal is in flight, the other after it.
+    reads[1]!.answer([entry(2), entry(1)]);
+    await vi.runAllTimersAsync();
+    expect(shown()).toEqual(['Notice 1']);
+    removals[0]!.settle();
+    await removal;
+    reads[2]!.answer([entry(2), entry(1)]);
+    await vi.runAllTimersAsync();
+    expect(shown()).toEqual(['Notice 1']);
+    expect(reads).toHaveLength(5);
+    for (const read of reads.slice(3)) read.answer([entry(1)]);
+    await vi.runAllTimersAsync();
+    expect(shown()).toEqual(['Notice 1']);
+    expect(feed.current()).toMatchObject({ unread: 1, loading: false });
+  });
+
+  it('keeps the next page after a removal, and does not bring the item back with it', async () => {
+    const { feed, reads, removals, shown } = await removing([entry(4), entry(3)], 'c1');
+    const more = feed.loadMore();
+    const removal = feed.remove(guid(3));
+    removals[0]!.settle();
+    await removal;
+    reads[1]!.answer([entry(3), entry(2)], 'c2');
+    await vi.runAllTimersAsync();
+    expect(shown()).toEqual(['Notice 4']);
+    expect(reads[2]!.path).toContain('after=c1');
+    reads[2]!.answer([entry(2), entry(1)]);
+    await more;
+    expect(shown()).toEqual(['Notice 4', 'Notice 2', 'Notice 1']);
+    expect(feed.current().more).toBe(false);
+  });
+
+  it('reads the list again when the last item shown is removed and others follow', async () => {
+    const { feed, reads, removals, shown } = await removing([entry(2)], 'c1');
+    const removal = feed.remove(guid(2));
+    removals[0]!.settle();
+    await removal;
+    await vi.runAllTimersAsync();
+    expect(reads).toHaveLength(2);
+    expect(reads[1]!.path).not.toContain('after=');
+    reads[1]!.answer([entry(1)]);
+    await vi.runAllTimersAsync();
+    expect(shown()).toEqual(['Notice 1']);
+    expect(feed.current().more).toBe(false);
+    const last = feed.remove(guid(1));
+    removals[1]!.settle();
+    await last;
+    await vi.runAllTimersAsync();
+    expect(reads).toHaveLength(2);
+  });
+
+  it('lets a refused removal touch nothing of a scope chosen meanwhile, and empties on a 401', async () => {
+    const { feed, reads, removals, shown } = await removing([entry(1)]);
+    const refused = { code: 'Notifications.Mandatory', status: 409 };
+    const old = feed.remove(guid(1));
+    feed.setScope('b');
+    await vi.runAllTimersAsync();
+    reads[1]!.answer([entry(3), entry(2)]);
+    await vi.runAllTimersAsync();
+    removals[0]!.settle(refused);
+    await expect(old).rejects.toBe(refused);
+    await vi.runAllTimersAsync();
+    expect(shown()).toEqual(['Notice 3', 'Notice 2']);
+    expect(reads).toHaveLength(2);
+    const ended = { code: 'Bff.SignInRequired', status: 401 };
+    const nobody = feed.remove(guid(3));
+    removals[1]!.settle(ended);
+    await expect(nobody).rejects.toBe(ended);
+    await vi.runAllTimersAsync();
+    expect(feed.current()).toMatchObject({ items: [], unread: 0, counted: false, listed: false, error: ended });
+    expect(reads).toHaveLength(2);
+  });
+
+  it('reads the count again after removing an item it does not hold', async () => {
+    const { client, reads, writes } = fakeClient();
+    const feed = createNotificationFeed(client, { page: fakePage() });
+    feed.start();
+    await vi.runAllTimersAsync();
+    await feed.remove(guid(9));
+    await vi.runAllTimersAsync();
+    expect(writes).toEqual([{ path: `/notifications/${guid(9)}/remove`, body: {}, method: 'POST' }]);
+    expect(reads).toEqual(['/api/notifications/unread', '/api/notifications/unread']);
+  });
+
   it('marks all read in the scope', async () => {
     const { client, writes } = fakeClient({ '/api/notifications': { items: [entry(2), entry(1, { read: true })], unread: 1, unreadCapped: false, nextAfter: null } });
     const feed = createNotificationFeed(client, { page: fakePage() });

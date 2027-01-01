@@ -11,16 +11,17 @@
   import type { NotificationInboxProps } from './props.js';
 
   // The list of the feed: newest first, each item with its tone, title, text, time and read state, a link the browser
-  // checked once more, mark read, mark all read and load more. Server text is rendered as text only. While mounted the
-  // feed reads the list (not only the count) after each notice.
-  let { feed, allowedOrigins = [], formatInstant, headingLevel = 2, onFollow, item: itemSnippet, class: className }: NotificationInboxProps = $props();
+  // checked once more, mark read, remove (when the product turns it on), mark all read and load more. Server
+  // text is rendered as text only. While mounted the feed reads the list (not only the count) after each notice.
+  let { feed, allowedOrigins = [], formatInstant, headingLevel = 2, removable = false, onFollow, item: itemSnippet, class: className }: NotificationInboxProps = $props();
 
   const ui = getUiContext();
   const id = $props.id();
   // The feed's state now, then each change (a new `feed` prop subscribes again).
   let current = $state<NotificationFeedState>(untrack(() => feed.current()));
   let status = $state('');
-  let failure = $state<{ error: unknown } | undefined>();
+  // `removal` is the id of the item whose removal failed.
+  let failure = $state<{ error: unknown; removal?: string } | undefined>();
   let origin = $state<string | undefined>();
   let list = $state<HTMLElement>();
   let heading = $state<HTMLElement>();
@@ -47,8 +48,19 @@
     const key = notificationErrorKey(error);
     return key ? ui.t(key) : read ? ui.t('kit.notifications.failed') : ui.errorMessage(error);
   };
+  const codeOf = (error: unknown) => (typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined);
+  const unreadMandatory = (error: unknown) => codeOf(error) === 'Notifications.Mandatory';
+  // A removal is about one item: what these codes say of the whole inbox or of a setting does not fit it.
+  const removalFailureOf = (error: unknown) => {
+    const known = ui.known(error);
+    if (known !== undefined) return known;
+    if (unreadMandatory(error)) return ui.t('kit.notifications.remove_unread');
+    return ['Notifications.NotFound', 'Bff.RouteRejected'].includes(codeOf(error) as string) ? ui.t('kit.notifications.remove_failed') : failureOf(error);
+  };
   const readError = $derived(current.error === undefined ? '' : failureOf(current.error, true));
-  const errorText = $derived(failure ? failureOf(failure.error) : readError);
+  const errorText = $derived(failure ? (failure.removal ? removalFailureOf : failureOf)(failure.error) : readError);
+  // A removal that failed is explained in its item, which may be far from the end of the list, as long as it is there.
+  const refusedId = $derived(current.items.some((entry) => entry.id === failure?.removal) ? failure?.removal : undefined);
   const toneNames = $derived<Record<NotificationItem['tone'], string>>({
     info: ui.t('kit.notice.info'),
     success: ui.t('kit.notice.success'),
@@ -81,6 +93,29 @@
       itemElement(entry.id)?.focus();
     } catch (error) {
       failure = { error };
+    }
+  }
+
+  // The item goes at once and its button with it: focus moves to the next item, else the one before, else the heading. A
+  // mandatory item that comes back to be read first takes the focus again, unless the person has moved on.
+  async function remove(entry: NotificationItem) {
+    failure = undefined;
+    status = '';
+    const index = current.items.findIndex((item) => item.id === entry.id);
+    const neighbor = current.items[index + 1] ?? current.items[index - 1];
+    const removal = feed.remove(entry.id);
+    // Awaited below, after the focus moved: until then a failure is nobody's.
+    removal.catch(() => undefined);
+    await tick();
+    const landing = (neighbor && itemElement(neighbor.id)) ?? heading;
+    landing?.focus();
+    try {
+      await removal;
+      status = ui.t('kit.notifications.removed');
+    } catch (error) {
+      failure = { error, removal: entry.id };
+      await tick();
+      if (unreadMandatory(error) && document.activeElement === landing) itemElement(entry.id)?.focus();
     }
   }
 
@@ -130,7 +165,7 @@
   {#if !current.listed}
     {#if current.loading}<p class="kit-inbox__muted">{ui.t('kit.notifications.loading')}</p>{/if}
   {:else if current.items.length === 0}
-    <p class="kit-inbox__muted">{ui.t('kit.notifications.empty')}</p>
+    {#if !current.more}<p class="kit-inbox__muted">{ui.t('kit.notifications.empty')}</p>{/if}
   {:else}
     <ul class="kit-inbox__list" bind:this={list}>
       {#each current.items as entry (entry.id)}
@@ -149,15 +184,23 @@
               {#if entry.text}<span class="kit-inbox__text">{entry.text}</span>{/if}
             {/if}
           </div>
-          <div class="kit-inbox__side">
+          <div class={['kit-inbox__side', removable && 'kit-inbox__side--removable']}>
             <span class="kit-inbox__meta">
               {#if !entry.read}<span class="kit-inbox__unread">{ui.t('kit.notifications.unread')}</span>{/if}
               <time datetime={entry.createdAt}>{instantText(entry.createdAt)}</time>
             </span>
-            {#if !entry.read}
-              <Button small aria-label={ui.t('kit.notifications.mark_read_label', { title: isolate(entry.title) })} onclick={() => markRead(entry)}>{ui.t('kit.notifications.mark_read')}</Button>
+            {#if !entry.read || removable}
+              <span class="kit-inbox__actions">
+                {#if !entry.read}
+                  <Button small aria-label={ui.t('kit.notifications.mark_read_label', { title: isolate(entry.title) })} onclick={() => markRead(entry)}>{ui.t('kit.notifications.mark_read')}</Button>
+                {/if}
+                {#if removable}
+                  <Button small aria-label={ui.t('kit.notifications.remove_label', { title: isolate(entry.title) })} onclick={() => remove(entry)}>{ui.t('kit.notifications.remove')}</Button>
+                {/if}
+              </span>
             {/if}
           </div>
+          {#if entry.id === refusedId}<p class="kit-inbox__refusal" role="alert">{errorText}</p>{/if}
         </li>
       {/each}
     </ul>
@@ -167,7 +210,7 @@
     <div><Button aria-disabled={current.loading} onclick={() => (current.loading ? undefined : loadMore())}>{ui.t('kit.notifications.load_more')}</Button></div>
   {/if}
 
-  <Feedback error={errorText || undefined} status={status || (current.loading && current.listed ? ui.t('kit.notifications.loading') : undefined)} />
+  <Feedback error={(refusedId === undefined && errorText) || undefined} status={status || (current.loading && current.listed ? ui.t('kit.notifications.loading') : undefined)} />
   {#if errorText && !failure}<div><LinkButton onclick={retry}>{ui.t('kit.notifications.retry')}</LinkButton></div>{/if}
 </section>
 
@@ -212,6 +255,7 @@
   }
   .kit-inbox__item {
     display: flex;
+    flex-wrap: wrap;
     align-items: flex-start;
     gap: var(--kit-space-3);
     padding: var(--kit-space-3) 0;
@@ -280,19 +324,33 @@
     color: var(--kit-color-text-muted);
     font-size: var(--kit-font-size-small);
   }
+  .kit-inbox__actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--kit-space-2);
+  }
   .kit-inbox__unread {
     color: var(--kit-color-link, var(--kit-color-accent));
     font-weight: var(--kit-font-weight-strong);
   }
+  .kit-inbox__refusal {
+    flex-basis: 100%;
+    margin: 0;
+    color: var(--kit-color-error);
+  }
   @media (max-width: 30rem) {
-    .kit-inbox__item {
-      flex-wrap: wrap;
-    }
     .kit-inbox__side {
       flex-basis: 100%;
       flex-direction: row;
       align-items: center;
       justify-content: space-between;
+    }
+    .kit-inbox__side--removable {
+      flex-wrap: wrap;
+    }
+    .kit-inbox__side--removable .kit-inbox__actions {
+      margin-inline-start: auto;
     }
   }
   @media (forced-colors: active) {

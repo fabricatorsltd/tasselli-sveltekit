@@ -667,6 +667,11 @@ export interface NotificationInboxProps {
   formatInstant?: InstantFormatter;
   /** The level of the inbox heading, 2 to 6. Default 2. */
   headingLevel?: 2 | 3 | 4 | 5 | 6;
+  /**
+   * Offer to remove each notification from the inbox for good. Only with the Tasselli release after 0.40.0 and the
+   * `remove` route of the BFF mounted, which no answer says: elsewhere every removal is refused. Default false.
+   */
+  removable?: boolean;
   /** Called when the person follows a notification's link, after the item was marked read (the bell closes). */
   onFollow?: (item: NotificationItem) => void;
   /** Replaces the title and text of one item; the read state, the time and the buttons stay the Kit's. */
@@ -683,6 +688,8 @@ export interface NotificationBellProps {
   formatInstant?: InstantFormatter;
   /** The level of the inbox heading in the popover. Default 2. */
   headingLevel?: 2 | 3 | 4 | 5 | 6;
+  /** Offer to remove each notification, as in `NotificationInbox`. Default false. */
+  removable?: boolean;
   /** Replaces the title and text of one item in the open inbox. */
   item?: Snippet<[NotificationItem]>;
   /** Bindable: the popover is open. */

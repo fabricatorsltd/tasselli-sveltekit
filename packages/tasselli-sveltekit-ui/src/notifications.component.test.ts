@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import NotificationBell from './NotificationBell.svelte';
 import NotificationInbox from './NotificationInbox.svelte';
 import NotificationPreferences from './NotificationPreferences.svelte';
+import { kitMessages } from './messages.js';
 import { kitMessagesIt } from './messages-it.js';
 import { createNotificationFeed, type NotificationClient, type NotificationItem, type NotificationLiveEvents, type NotificationPage, type NotificationPreferences as Preferences } from './notifications.js';
 import NotificationHost from '../test/NotificationHost.svelte';
@@ -72,10 +73,10 @@ function prevent(event: Event) {
 }
 
 describe('NotificationInbox', () => {
-  function mount(items: NotificationItem[], extra: Partial<NotificationPage> = {}, more: Record<string, unknown> = {}, write?: (call: Call) => unknown) {
+  function mount(items: NotificationItem[], extra: Partial<NotificationPage> = {}, more: Record<string, unknown> = {}, write?: (call: Call) => unknown, props: { removable?: boolean } = {}) {
     const fake = fakeClient({ '/api/notifications': page(items, extra), '/api/notifications/unread': { unread: 0, capped: false }, ...more }, write);
     const feed = createNotificationFeed(fake.client, { spreadMs: 0 });
-    const result = render(NotificationInbox, { props: { feed, formatInstant, allowedOrigins: ['https://help.example.com'] } });
+    const result = render(NotificationInbox, { props: { feed, formatInstant, allowedOrigins: ['https://help.example.com'], ...props } });
     return { ...result, ...fake, feed, user: userEvent.setup() };
   }
 
@@ -146,6 +147,111 @@ describe('NotificationInbox', () => {
     expect(rows).toHaveLength(3);
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
     expect(document.activeElement).toBe(rows[2]);
+  });
+
+  describe('with removable', () => {
+    const removeButton = (n: number) => screen.findByRole('button', { name: `Remove ${isolate(`Notice ${n}`)}` });
+    const removable = (items: NotificationItem[], write?: (call: Call) => unknown, more: Record<string, unknown> = {}) => mount(items, {}, more, write, { removable: true });
+
+    it('offers no removal until the product turns it on', async () => {
+      mount([entry(1)]);
+      await screen.findByText('Notice 1');
+      expect(screen.queryByRole('button', { name: /^Remove/ })).toBeNull();
+    });
+
+    it('removes an item, says so, and moves focus to the next one, then the one before, then the heading', async () => {
+      const { user, calls } = removable([entry(3), entry(2, { read: true }), entry(1)]);
+      await user.click(await removeButton(2));
+      expect(calls).toEqual([{ path: `/notifications/${guid(2)}/remove`, body: {}, method: 'POST' }]);
+      await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Notification removed.'));
+      expect((document.activeElement as HTMLElement).dataset.id).toBe(guid(1));
+      (await removeButton(1)).focus();
+      await user.keyboard('{Enter}');
+      await waitFor(() => expect((document.activeElement as HTMLElement).dataset.id).toBe(guid(3)));
+      await user.click(await removeButton(3));
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Notifications' })));
+      expect(await screen.findByText('No notifications.')).toBeTruthy();
+    });
+
+    it('moves focus before the answer, puts a mandatory item back to be read first and returns focus to it', async () => {
+      let refuse!: (error: unknown) => void;
+      const items = [entry(2), entry(1)];
+      const client: NotificationClient = {
+        get: async <T>() => structuredClone(page(items)) as T,
+        operation: () => new Promise((_, reject) => (refuse = reject)),
+      };
+      const user = userEvent.setup();
+      render(NotificationInbox, { props: { feed: createNotificationFeed(client), removable: true } });
+      await user.click(await removeButton(2));
+      expect(screen.getAllByRole('listitem')).toHaveLength(1);
+      expect((document.activeElement as HTMLElement).dataset.id).toBe(guid(1));
+      refuse({ code: 'Notifications.Mandatory', status: 409 });
+      const reason = await screen.findByText('This notification is required: read it first, then remove it.');
+      expect(reason.getAttribute('role')).toBe('alert');
+      expect(reason.closest('li')!.dataset.id).toBe(guid(2));
+      expect(screen.getAllByRole('listitem').map((row) => row.dataset.id)).toEqual([guid(2), guid(1)]);
+      await waitFor(() => expect((document.activeElement as HTMLElement).dataset.id).toBe(guid(2)));
+      expect(screen.getByRole('status').textContent).not.toBe('Notification removed.');
+    });
+
+    it('leaves focus where the person went when a mandatory item comes back', async () => {
+      let refuse!: (error: unknown) => void;
+      const client: NotificationClient = {
+        get: async <T>() => structuredClone(page([entry(2), entry(1)])) as T,
+        operation: () => new Promise((_, reject) => (refuse = reject)),
+      };
+      const user = userEvent.setup();
+      render(NotificationInbox, { props: { feed: createNotificationFeed(client), removable: true } });
+      await user.click(await removeButton(2));
+      const all = screen.getByRole('button', { name: 'Mark all as read' });
+      all.focus();
+      refuse({ code: 'Notifications.Mandatory', status: 409 });
+      await removeButton(2);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(document.activeElement).toBe(all);
+    });
+
+    it('says that one notification could not be removed when the host or the BFF does not know it', async () => {
+      for (const code of ['Notifications.NotFound', 'Bff.RouteRejected']) {
+        document.body.innerHTML = '';
+        const { user } = removable([entry(1)], () => ({ code, status: 404 }));
+        await user.click(await removeButton(1));
+        expect(await screen.findByText('The notification could not be removed.')).toBeTruthy();
+        expect(await removeButton(1)).toBeTruthy();
+      }
+    });
+
+    it('explains a failed removal under the list when the item is no longer there after the list is read again', async () => {
+      let reads = 0;
+      const { user } = removable([], () => ({ code: 'Bff.NetworkFailure', status: 0 }), { '/api/notifications': () => page(reads++ === 0 ? [entry(2), entry(1)] : [entry(1)]) });
+      await user.click(await removeButton(2));
+      await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(kitMessages['kit.error.network']));
+      expect(screen.getAllByRole('listitem').map((row) => row.dataset.id)).toEqual([guid(1)]);
+      expect((document.activeElement as HTMLElement).dataset.id).toBe(guid(1));
+    });
+
+    it('does not say that there is nothing while the next page is read', async () => {
+      let settle!: () => void;
+      const client: NotificationClient = {
+        get: async <T>() => structuredClone(page([entry(2)], { nextAfter: 'c1' })) as T,
+        operation: () => new Promise<void>((resolve) => (settle = resolve)),
+      };
+      const user = userEvent.setup();
+      render(NotificationInbox, { props: { feed: createNotificationFeed(client), removable: true } });
+      await user.click(await removeButton(2));
+      expect(screen.queryByRole('listitem')).toBeNull();
+      expect(screen.queryByText('No notifications.')).toBeNull();
+      settle();
+      expect(await removeButton(2)).toBeTruthy();
+    });
+
+    it('speaks Italian with the Italian catalog', async () => {
+      const fake = fakeClient({ '/api/notifications': page([entry(1)]) }, () => ({ code: 'Notifications.Mandatory', status: 409 }));
+      const user = userEvent.setup();
+      render(NotificationHost, { props: { config: italian, inbox: { feed: createNotificationFeed(fake.client), removable: true } } });
+      await user.click(await screen.findByRole('button', { name: `Rimuovi ${isolate('Notice 1')}` }));
+      expect(await screen.findByText('Questa notifica è obbligatoria: leggila prima di rimuoverla.')).toBeTruthy();
+    });
   });
 
   it('says when there is nothing, and when the list could not load, with a retry', async () => {
@@ -274,6 +380,19 @@ describe('NotificationBell', () => {
     window.dispatchEvent(new Event('focus'));
     await waitFor(() => expect(two.got).toHaveLength(2));
     expect(one.got).toHaveLength(1);
+  });
+
+  it('removes from the open inbox when told, and stays open with focus inside', async () => {
+    const counts = { unread: 1, capped: false };
+    const fake = fakeClient({ '/api/notifications/unread': () => counts, '/api/notifications': page([entry(1)]) });
+    const user = userEvent.setup();
+    render(NotificationHost, { props: { bell: { feed: createNotificationFeed(fake.client), removable: true } } });
+    await user.click(await screen.findByRole('button', { name: 'Notifications, 1 unread' }));
+    await user.click(await screen.findByRole('button', { name: `Remove ${isolate('Notice 1')}` }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Notifications' })));
+    expect(screen.getByRole('button', { name: 'Notifications' }).getAttribute('aria-expanded')).toBe('true');
+    await user.keyboard('{Escape}');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Notifications' }));
   });
 
   it('says nothing about the count while the open inbox speaks for the mark', async () => {

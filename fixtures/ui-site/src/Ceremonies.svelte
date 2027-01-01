@@ -74,7 +74,7 @@
         <ul aria-label="Codes"><li><code>aaaa-1111</code></li><li><code>bbbb-2222</code></li></ul>
       </CopyValue>
     {:else if scene === 'notifications'}
-      <header class="bar"><button type="button">Menu</button><NotificationBell feed={notifications} /></header>
+      <header class="bar"><button type="button">Menu</button><NotificationBell feed={notifications} removable={params.has('removable')} /></header>
       <NotificationPreferences scope="team:1" timeZone="Europe/Rome" />
     {:else if scene === 'webhooks'}
       <WebhookSubscriptions hiddenActions={hidden} />

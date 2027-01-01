@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { authenticated, bff } from './ceremonies.js';
+import { authenticated, bff, refusal } from './ceremonies.js';
 
 // The shipped notification bell and settings in Chromium against the real presentation client; the spec answers the
 // BFF's /notifications routes (page.route) with the wire shapes of createNotifications. The disclosure behavior a
@@ -27,7 +27,7 @@ const settings = {
   ],
 };
 
-async function open(page: Page, count: { unread: number; capped: boolean }) {
+async function open(page: Page, count: { unread: number; capped: boolean }, query = '', more: Parameters<typeof bff>[1] = {}) {
   const seen = await bff(page, {
     'GET /state': { body: authenticated() },
     'GET /notifications/unread': () => ({ body: count }),
@@ -37,8 +37,9 @@ async function open(page: Page, count: { unread: number; capped: boolean }) {
     [`POST /notifications/${guid(2)}/read`]: { status: 204 },
     'PUT /notifications/preferences/app.comment': { status: 204 },
     'PUT /notifications/preferences/digest': { status: 204 },
+    ...more,
   });
-  await page.goto('/ceremonies.html?scene=notifications');
+  await page.goto(`/ceremonies.html?scene=notifications${query}`);
   return seen;
 }
 
@@ -72,6 +73,47 @@ test('a press outside closes the inbox, and marking an item read posts it throug
   expect(seen.filter((call) => call.method === 'POST').map((call) => call.path)).toEqual([`/notifications/${guid(2)}/read`]);
   await page.mouse.click(5, 400);
   await expect(bell).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('removing an item from the keyboard moves focus to the next one, and a mandatory one comes back to be read first', async ({ page }) => {
+  const removed = `/notifications/${guid(1)}/remove`;
+  const seen = await open(page, { unread: 1, capped: false }, '&removable', {
+    'GET /notifications': (_body, calls) => ({ body: { items: [item(2), item(1, { read: true })].slice(0, calls.some((call) => call.path === removed) ? 1 : 2), unread: 1, unreadCapped: false, nextAfter: null } }),
+    [`POST /notifications/${guid(2)}/remove`]: refusal('Notifications.Mandatory'),
+    [`POST ${removed}`]: { status: 204 },
+  });
+  const bell = page.getByRole('button', { name: /^Notifications/ });
+  await bell.click();
+  const inbox = page.getByRole('region', { name: 'Notifications' });
+  const items = inbox.getByRole('listitem');
+  await inbox.getByRole('button', { name: /^Remove .*Notice 2/ }).press('Enter');
+  await expect(items.first().getByRole('alert')).toHaveText('This notification is required: read it first, then remove it.');
+  await expect(items).toHaveCount(2);
+  await expect(items.first()).toBeFocused();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(inbox.getByRole('button', { name: /^Mark .*Notice 2.* as read$/ })).toBeFocused();
+  await inbox.getByRole('button', { name: /^Remove .*Notice 1/ }).press('Space');
+  await expect(inbox.getByRole('status')).toHaveText('Notification removed.');
+  await expect(items).toHaveCount(1);
+  await expect(items.first()).toBeFocused();
+  expect(seen.filter((call) => call.method === 'POST').map((call) => call.path)).toEqual([`/notifications/${guid(2)}/remove`, removed]);
+  await page.keyboard.press('Escape');
+  await expect(bell).toBeFocused();
+});
+
+test('the two buttons of an item stay inside a narrow screen, large enough for a finger', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await open(page, { unread: 1, capped: false }, '&removable');
+  await page.getByRole('button', { name: /^Notifications/ }).click();
+  const inbox = page.getByRole('region', { name: 'Notifications' });
+  const edge = (await inbox.boundingBox())!;
+  for (const name of [/^Mark .*Notice 2/, /^Remove .*Notice 2/, /^Remove .*Notice 1/]) {
+    const box = (await inbox.getByRole('button', { name }).boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(edge.x);
+    expect(box.x + box.width).toBeLessThanOrEqual(edge.x + edge.width);
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(24);
+  }
 });
 
 test('a new count is announced politely, and a capped one reads 999+', async ({ page }) => {

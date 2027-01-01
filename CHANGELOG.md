@@ -5,11 +5,11 @@ breaking minor release carries a migration note.
 
 ## Unreleased
 
-**Migration:** from 0.10.0 there is one thing to check: the host of `Toast` is now `role="region"` with the name "Messages", so a
-test or a style that finds it by role `group` or by the name "Notifications" has to change. From 0.9 or earlier, never let an older instance run
+**Migration:** from 0.10.0 there are two things to check. The host of `Toast` is now `role="region"` with the name "Messages", so a
+test or a style that finds it by role `group` or by the name "Notifications" has to change. `NotificationChannel` gains
+`push`: handle it where your code switches over that type. From 0.9 or earlier, never let an older instance run
 beside this version: it cannot open a context this version wrote, takes the browser for a new visitor, and that person signs in
 again. Stop every older instance first, or update all of them to 0.10.0 and then to this version.
-`NotificationChannel` gains `push`: handle it where your code switches over that type.
 
 ### Changes
 
@@ -46,6 +46,9 @@ again. Stop every older instance first, or update all of them to 0.10.0 and then
   older host nothing else changes. Mount the route to use it. A product that lists its own upstream routes instead of
   `notificationRoutes()` still starts, and `remove` answers 404 until the list has the new one. See
   [the routes](docs/content/notifications.md#routes).
+- `@tasselli/sveltekit-ui`: `NotificationInbox` and `NotificationBell` take `removable`, which offers to remove each
+  notification, and the feed has `remove(id)`. Off by default, since it needs the Tasselli release after 0.40.0 and the new
+  route. See [the button](docs/content/notifications-ui.md#remove-a-notification).
 
 ### Fixes
 
