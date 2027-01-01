@@ -1,5 +1,5 @@
 import type { ActionChallenge } from './ceremony.js';
-import type { KitMessageKey, Translate } from './messages.js';
+import { kitMessages, type KitMessageKey, type MessageParams, type Translate } from './messages.js';
 
 // Which words of the catalog the framework-free code (`core/`) picks: for the codes of a failure and for a fresh challenge.
 // It stays beside the catalog, where `catalog.node.test.ts` checks that every key is used.
@@ -73,6 +73,57 @@ const codeMessages: Readonly<Record<string, KitMessageKey>> = {
   'Workflows.NotFound': 'kit.workflows.error_not_found',
 };
 
+// The texts that came after another one which said less, with that one and the Italian words the Kit ships for both.
+const newerMessages = {
+  'kit.auth.reset_text_email': { before: 'kit.auth.reset_text', it: ["Inserisci il nome utente o l'email e ti invieremo le istruzioni.", 'Inserisci la tua email e ti invieremo le istruzioni.'] },
+  'kit.error.too_many_attempts_wait': { before: 'kit.error.too_many_attempts', it: ['Troppi tentativi. Attendi un momento e riprova.', 'Troppi tentativi. Riprova tra {time}.'] },
+  'kit.email_code.too_soon_wait': { before: 'kit.email_code.too_soon', it: ['Attendi un momento prima di chiedere un nuovo codice.', 'Potrai chiedere un nuovo codice tra {time}.'] },
+  'kit.email_code.resend_wait_long': { before: 'kit.email_code.resend_wait', it: ['Invia un nuovo codice ({seconds} s)', 'Invia un nuovo codice (tra {time})'] },
+} as const satisfies Partial<Record<KitMessageKey, { before: KitMessageKey; it: readonly [string, string] }>>;
+
+/**
+ * The text of a key that came after another one which said less. A product that words the older key and not the newer one
+ * keeps its words, also when it starts from `kitMessages` or `kitMessagesIt`: both would give it the Kit's newer text.
+ */
+export function newerMessage(t: Translate, key: keyof typeof newerMessages, params?: MessageParams): string {
+  const { before, it } = newerMessages[key];
+  const shipped: readonly (readonly [string, string])[] = [[kitMessages[before], kitMessages[key]], it];
+  // Without params a placeholder stays as written, so these are the templates.
+  const [older, newer] = [t(before), t(key)];
+  const ownWords = shipped.every(([, text]) => text !== newer);
+  return ownWords || shipped.some(([first, second]) => first === older && second === newer) ? t(key, params) : t(before, params);
+}
+
+/** The text of a time in whole hours and minutes, `1 hour and 30 minutes`. */
+export function hoursMinutesText(t: Translate, hours: number, minutes: number): string {
+  const inHours = hours === 1 ? t('kit.session_end.hour_one', { count: 1 }) : t('kit.session_end.hour_other', { count: hours });
+  const inMinutes = minutes === 1 ? t('kit.session_end.minute_one', { count: 1 }) : t('kit.session_end.minute_other', { count: minutes });
+  if (hours === 0) return inMinutes;
+  return minutes === 0 ? inHours : t('kit.session_end.hours_minutes', { hours: inHours, minutes: inMinutes });
+}
+
+// The BFF's seconds stop here; the real end of a longer wait is `retryAt`.
+const secondsCap = 300;
+
+/**
+ * How long a refusal asks to wait, in milliseconds, or undefined when it names no wait. `retryAt` counts only where the
+ * seconds stop at their cap: it is compared with this device's clock, and a wrong one would stretch a short wait.
+ */
+export function waitOf(error: unknown, now = Date.now()): number | undefined {
+  const { retryAt, retryAfterSeconds } = (typeof error === 'object' && error !== null ? error : {}) as { retryAt?: unknown; retryAfterSeconds?: unknown };
+  const seconds = typeof retryAfterSeconds === 'number' && retryAfterSeconds > 0 ? retryAfterSeconds : undefined;
+  if (seconds !== undefined && seconds < secondsCap) return seconds * 1000;
+  const until = typeof retryAt === 'number' && retryAt > now ? retryAt - now : undefined;
+  return until === undefined && seconds === undefined ? undefined : Math.max(until ?? 0, (seconds ?? 0) * 1000);
+}
+
+/** A wait in words, minutes rounded up, or undefined for one of a minute or less, for which "a moment" is enough. */
+export function longWaitText(t: Translate, wait: number | undefined): string | undefined {
+  if (wait === undefined || wait <= 60_000) return undefined;
+  const minutes = Math.ceil(wait / 60_000);
+  return hoursMinutesText(t, Math.floor(minutes / 60), minutes % 60);
+}
+
 // The causes a refused refresh can name (`params.reason` of 401 `Bff.SessionExpired`) that have words of their own.
 const sessionEndReasons = new Set(['Authentication.MfaLoginRequired']);
 
@@ -95,6 +146,9 @@ export function kitErrorMessage(t: Translate, error: unknown): string | undefine
   // A session the access policy ended at its refresh says why, when the BFF names the cause.
   const reason = code === 'Bff.SessionExpired' ? raw?.params?.reason : undefined;
   const key = typeof reason === 'string' && sessionEndReasons.has(reason) ? codeMessages[reason] : Object.hasOwn(codeMessages, code) ? codeMessages[code] : undefined;
+  // A lockout says how long it lasts, when the BFF names it and it is longer than a moment.
+  const time = key === 'kit.error.too_many_attempts' ? longWaitText(t, waitOf(error)) : undefined;
+  if (time !== undefined) return newerMessage(t, 'kit.error.too_many_attempts_wait', { time });
   return key ? t(key) : undefined;
 }
 

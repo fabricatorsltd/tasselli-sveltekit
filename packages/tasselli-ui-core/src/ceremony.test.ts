@@ -1,8 +1,8 @@
 // Runs in Node and in workerd: failure text for the ceremonies.
 import { assert, test } from 'vitest';
 import { accessReasonMessage, ceremonyErrorMessage, errorCode, isExpiredFlow, traceOf } from './ceremony.ts';
-import { kitErrorMessage } from './context.ts';
-import { createTranslate } from './messages.ts';
+import { kitErrorMessage, newerMessage } from './context.ts';
+import { createTranslate, kitMessages } from './messages.ts';
 import { kitMessagesIt } from './messages-it.ts';
 
 const t = createTranslate();
@@ -112,3 +112,36 @@ test('a removal refused for a recent factor says from when, and without a usable
   assert.notEqual(kitErrorMessage(createTranslate(() => kitMessagesIt), { code: 'Authentication.AccountChangeProofRequired' }), t('kit.error.account_change_proof'));
 });
 
+
+test('a long lockout says how long it lasts, and a short one says a moment', () => {
+  const at = (wait: number, extra: object = {}) => ({ code: 'Authentication.AttemptsExceeded', retryAfterSeconds: Math.min(300, wait), retryAt: Date.now() + wait * 1000, ...extra });
+  const said = (error: unknown) => ceremonyErrorMessage(ui(), error);
+  assert.equal(said(at(900)), 'Too many attempts. Try again in 15 minutes.');
+  assert.equal(said(at(3600)), 'Too many attempts. Try again in 1 hour.');
+  assert.equal(said(at(3660)), 'Too many attempts. Try again in 1 hour and 1 minute.');
+  assert.equal(said(at(7199)), 'Too many attempts. Try again in 2 hours.');
+  assert.equal(said(at(61)), 'Too many attempts. Try again in 2 minutes.');
+  assert.equal(said(at(60)), t('kit.error.too_many_attempts'));
+  assert.equal(said({ code: 'Authentication.AttemptsExceeded' }), t('kit.error.too_many_attempts'));
+  // A device whose clock is an hour behind: the seconds say a short wait, and a capped one is never read as shorter.
+  assert.equal(said(at(20, { retryAt: Date.now() + 3_620_000 })), t('kit.error.too_many_attempts'));
+  assert.equal(said(at(900, { retryAt: Date.now() - 1 })), 'Too many attempts. Try again in 5 minutes.');
+  const italian = createTranslate(() => kitMessagesIt);
+  assert.equal(kitErrorMessage(italian, at(900)), 'Troppi tentativi. Riprova tra 15 minuti.');
+  assert.equal(kitErrorMessage(italian, at(3600)), 'Troppi tentativi. Riprova tra 1 ora.');
+});
+
+test('the words of a product for an older key win over the newer text, whatever they start from', () => {
+  const own = { 'kit.error.too_many_attempts': 'Locked.', 'kit.auth.reset_text': 'Write your work address.' };
+  for (const base of [{}, kitMessages, kitMessagesIt]) {
+    const words = createTranslate(() => ({ ...base, ...own }));
+    assert.equal(kitErrorMessage(words, { code: 'Authentication.AttemptsExceeded', retryAt: Date.now() + 900_000 }), 'Locked.');
+    assert.equal(newerMessage(words, 'kit.auth.reset_text_email'), 'Write your work address.');
+  }
+  // The newer key worded too; and a catalog with the Kit's Italian for the older key alone.
+  assert.equal(newerMessage(createTranslate(() => ({ ...own, 'kit.auth.reset_text_email': 'Your address.' })), 'kit.auth.reset_text_email'), 'Your address.');
+  assert.equal(newerMessage(createTranslate(() => ({ 'kit.auth.reset_text': kitMessagesIt['kit.auth.reset_text'] })), 'kit.auth.reset_text_email'), kitMessagesIt['kit.auth.reset_text']);
+  // The Italian words the rule knows are the ones shipped.
+  const italian = createTranslate(() => kitMessagesIt);
+  for (const key of ['kit.auth.reset_text_email', 'kit.error.too_many_attempts_wait', 'kit.email_code.too_soon_wait', 'kit.email_code.resend_wait_long'] as const) assert.equal(newerMessage(italian, key), kitMessagesIt[key]);
+});

@@ -69,6 +69,9 @@ describe('AuthFlow: a host that accepts only an email', () => {
     cleanup();
     open({ loginIdentifier: 'email' }, { 'kit.auth.reset_text': 'Write your work address.' });
     expect(screen.getByText('Write your work address.')).toBeTruthy();
+    cleanup();
+    open({ loginIdentifier: 'email' }, { ...kitMessagesIt, 'kit.auth.reset_text': 'Scrivi il tuo indirizzo di lavoro.' });
+    expect(screen.getByText('Scrivi il tuo indirizzo di lavoro.')).toBeTruthy();
   });
 
   it('asks for an email on every screen and does not send a username', async () => {

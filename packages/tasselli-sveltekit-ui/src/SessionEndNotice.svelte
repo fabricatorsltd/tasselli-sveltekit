@@ -1,6 +1,7 @@
 <script lang="ts">
   import './theme.css';
   import { tick, untrack } from 'svelte';
+  import { hoursMinutesText } from '@tasselli/ui-core/context';
   import { getUiContext } from './context.js';
   import { tabbables } from './focus.js';
   import { createSessionEndWatch, leftParts, type SessionEndReason, type SessionEndView, type SessionEndWatch } from '@tasselli/ui-core/session-end';
@@ -71,10 +72,7 @@
   function time(ms: number): string {
     const { hours, minutes } = leftParts(ms);
     if (hours === 0 && minutes === 0) return ui.t('kit.session_end.less_than_minute');
-    const inHours = hours === 1 ? ui.t('kit.session_end.hour_one', { count: 1 }) : ui.t('kit.session_end.hour_other', { count: hours });
-    const inMinutes = minutes === 1 ? ui.t('kit.session_end.minute_one', { count: 1 }) : ui.t('kit.session_end.minute_other', { count: minutes });
-    if (hours === 0) return inMinutes;
-    return minutes === 0 ? inHours : ui.t('kit.session_end.hours_minutes', { hours: inHours, minutes: inMinutes });
+    return hoursMinutesText(ui.t, hours, minutes);
   }
 
   // Said once for each stage, a moment after the regions are where they will be read. Emptied again: a person who reads

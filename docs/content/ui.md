@@ -119,11 +119,11 @@ Italian page, or copy the file into the product's catalog as its `it` locale:
 | `kit.session_end.other_person` | Another person has signed in in this browser. This page still belongs to the previous account. | `SessionEndNotice` |
 | `kit.session_end.back` | You are signed in. The form was not sent: send it again. | `SessionEndNotice` |
 | `kit.session_end.less_than_minute` | less than a minute | `SessionEndNotice` |
-| `kit.session_end.minute_one` | {count} minute | `SessionEndNotice` |
-| `kit.session_end.minute_other` | {count} minutes | `SessionEndNotice` |
-| `kit.session_end.hour_one` | {count} hour | `SessionEndNotice` |
-| `kit.session_end.hour_other` | {count} hours | `SessionEndNotice` |
-| `kit.session_end.hours_minutes` | {hours} and {minutes} | `SessionEndNotice` |
+| `kit.session_end.minute_one` | {count} minute | `SessionEndNotice`, and a long wait in `kit.error.too_many_attempts_wait` and `EmailConfirmationCode` |
+| `kit.session_end.minute_other` | {count} minutes | `SessionEndNotice`, and a long wait in `kit.error.too_many_attempts_wait` and `EmailConfirmationCode` |
+| `kit.session_end.hour_one` | {count} hour | `SessionEndNotice`, and a long wait in `kit.error.too_many_attempts_wait` and `EmailConfirmationCode` |
+| `kit.session_end.hour_other` | {count} hours | `SessionEndNotice`, and a long wait in `kit.error.too_many_attempts_wait` and `EmailConfirmationCode` |
+| `kit.session_end.hours_minutes` | {hours} and {minutes} | `SessionEndNotice`, and a long wait in `kit.error.too_many_attempts_wait` and `EmailConfirmationCode` |
 | `kit.session_end.sign_in` | Sign in again | `SessionEndNotice` |
 | `kit.session_end.sign_in_tab` | Sign in again in a new tab | `SessionEndNotice` |
 | `kit.session_end.sign_in_here` | Sign in here | `SessionEndNotice` |

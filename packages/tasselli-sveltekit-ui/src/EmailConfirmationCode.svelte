@@ -1,6 +1,7 @@
 <script lang="ts">
   import './theme.css';
   import { onMount, tick, untrack } from 'svelte';
+  import { longWaitText, newerMessage, waitOf } from '@tasselli/ui-core/context';
   import { getUiContext } from './context.js';
   import { ceremonyErrorMessage, errorCode, traceOf } from './ceremony.js';
   import { normalizeEmailCode, type EmailCodeFormat } from '@tasselli/ui-core/email-code';
@@ -51,7 +52,7 @@
   let resendAt = $state(0);
   let value = $state('');
   let codeError = $state('');
-  let failure = $state<{ key?: KitMessageKey; error?: unknown } | undefined>();
+  let failure = $state<{ key?: KitMessageKey; error?: unknown; wait?: number } | undefined>();
   let pending = $state(false);
   let mounted = $state(false);
   let now = $state(Date.now());
@@ -90,11 +91,10 @@
       outcome = 'unknown';
       failure = { key: 'kit.email_code.unknown' };
     } else if (code === 'Bff.ResendTooSoon' || (error as { status?: unknown })?.status === 429) {
-      // The exact end of the wait when the BFF names it: the seconds stop at 300.
-      const { retryAt, retryAfterSeconds: wait } = error as { retryAt?: unknown; retryAfterSeconds?: unknown };
       now = Date.now();
-      resendAt = typeof retryAt === 'number' && retryAt > now ? retryAt : now + (typeof wait === 'number' && wait > 0 ? wait : 30) * 1000;
-      failure = { key: 'kit.email_code.too_soon' };
+      const wait = waitOf(error, now) ?? 30_000;
+      resendAt = now + wait;
+      failure = { key: 'kit.email_code.too_soon', wait };
     } else failure = { error };
   }
 
@@ -178,13 +178,18 @@
     if (outcome === 'confirmed' || outcome === 'unknown' || outcome === 'spent') void tick().then(() => untrack(() => mounted) && heading?.focus());
   });
 
-  const errorText = $derived(failure ? (failure.key ? ui.t(failure.key) : ceremonyErrorMessage(ui, failure.error)) : '');
+  // A long wait is named once, when it begins: the line is a live region, and does not count down.
+  const waitText = $derived(longWaitText(ui.t, failure?.wait));
+  const remainingText = $derived(longWaitText(ui.t, remaining * 1000));
+  const errorText = $derived(waitText !== undefined ? newerMessage(ui.t, 'kit.email_code.too_soon_wait', { time: waitText }) : failure ? (failure.key ? ui.t(failure.key) : ceremonyErrorMessage(ui, failure.error)) : '');
   const statusText = $derived(outcome === 'confirmed' ? ui.t('kit.email_code.confirmed') : pending ? ui.t('kit.confirm.working') : '');
   const resendLabel = $derived(
     outcome === 'start'
       ? ui.t('kit.email_code.request')
       : remaining > 0
-        ? ui.t('kit.email_code.resend_wait', { seconds: remaining })
+        ? remainingText !== undefined
+          ? newerMessage(ui.t, 'kit.email_code.resend_wait_long', { time: remainingText, seconds: remaining })
+          : ui.t('kit.email_code.resend_wait', { seconds: remaining })
         : outcome === 'link'
           ? ui.t('kit.email_code.resend_link')
           : ui.t('kit.email_code.resend'),

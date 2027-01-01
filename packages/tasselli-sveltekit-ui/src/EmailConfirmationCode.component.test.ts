@@ -140,19 +140,28 @@ describe('EmailConfirmationCode', () => {
     expect(screen.getByRole('button', { name: /^Send a new code \(\d s\)$/ }).getAttribute('aria-disabled')).toBe('true');
   });
 
-  it('counts to the exact end of a long wait, not to the seconds, which stop at 300', async () => {
+  it('waits to the exact end of a long wait, not for the seconds, which stop at 300, and names it in minutes', async () => {
     const limited = () => ({ status: 429, retryAfterSeconds: 300, retryAt: Date.now() + 900_000 });
     const client = fakeClient({ '/email-confirmation/resend': () => Promise.reject(failure('Authentication.AttemptsExceeded', limited())) });
     const page = { csrf: 'c'.repeat(43), requestIds: { request: 'r'.repeat(43), code: 'q'.repeat(43) }, confirmation: requested().value as never };
     const user = mount(client, { page });
     await user.click(screen.getByRole('button', { name: 'Send a new code' }));
-    const seconds = () => Number(/\((\d+) s\)/.exec(screen.getByRole('button', { name: /^Send a new code \(\d+ s\)$/ }).textContent!)![1]);
-    await waitFor(() => expect(seconds()).toBeGreaterThan(890));
-    expect(seconds()).toBeLessThanOrEqual(900);
+    const shown = async () => {
+      expect((await screen.findByRole('button', { name: 'Send a new code (in 15 minutes)' })).getAttribute('aria-disabled')).toBe('true');
+      expect(alertText()).toBe('You can ask for a new code in 15 minutes.');
+    };
+    await shown();
     cleanup();
     // The answer of a form action, after a post without JavaScript.
     mount(fakeClient(), { page, form: { step: 'request', error: { code: 'Authentication.AttemptsExceeded', ...limited() } } });
-    await waitFor(() => expect(seconds()).toBeGreaterThan(890));
+    await shown();
+  });
+
+  it('does not stretch a short wait on a device with a wrong clock', async () => {
+    const page = { csrf: 'c'.repeat(43), requestIds: { request: 'r'.repeat(43), code: 'q'.repeat(43) }, confirmation: requested().value as never };
+    mount(fakeClient(), { page, form: { step: 'request', error: { code: 'Bff.ResendTooSoon', status: 429, retryAfterSeconds: 20, retryAt: Date.now() + 3_620_000 } } });
+    expect(await screen.findByRole('button', { name: /^Send a new code \((20|19) s\)$/ })).toBeTruthy();
+    expect(alertText()).toBe('Wait a moment before asking for a new code.');
   });
 
   it('reads an already used confirmation as confirmed, and a lost answer as unknown', async () => {

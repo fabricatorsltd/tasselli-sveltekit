@@ -38,6 +38,8 @@ again. Stop every older instance first, or update all of them to 0.10.0 and then
 - `@tasselli/sveltekit-ui`: `SecurityPanel` takes `recoveryReplacement`, which lets a person who signed in with a recovery code
   replace a lost authenticator app, on a host with `AllowRecoveryFactorReplacement`. See
   [the panel](docs/content/ceremonies-ui.md#replace-a-lost-authenticator-app).
+- `@tasselli/sveltekit-ui`: a lockout longer than a minute says how long it lasts (`kit.error.too_many_attempts_wait`), in every
+  screen. A product with its own `kit.error.too_many_attempts` keeps it.
 
 ### Fixes
 
@@ -45,9 +47,9 @@ again. Stop every older instance first, or update all of them to 0.10.0 and then
   more, and what arrives late from a closed opening no longer changes the dialog opened again. Once it says that the action
   cannot be confirmed, Enter in the phrase field runs nothing.
 - `@tasselli/sveltekit-ui`: with `loginIdentifier="email"` the password reset of `AuthFlow` no longer asks for a username
-  (`kit.auth.reset_text_email`). A product with its own `kit.auth.reset_text` keeps it.
+  (`kit.auth.reset_text_email`). A product with its own `kit.auth.reset_text` keeps it, also over `kitMessagesIt`.
 - `@tasselli/sveltekit-ui`: after a 429 with a wait over five minutes `EmailConfirmationCode` counts to its real end (`retryAt`)
-  instead of offering a new code after 300 seconds. `@tasselli/bff` names that end for `Bff.ResendTooSoon` and in the answer of
+  instead of offering a new code after 300 seconds, and names a wait over a minute in minutes and hours. `@tasselli/bff` names that end for `Bff.ResendTooSoon` and in the answer of
   `emailConfirmationForm` too.
 - `@tasselli/sveltekit-ui`: the host of `Toast` is a named landmark (`role="region"`, before `role="group"`), so its message is not
   outside every landmark of the page. Its default name is now "Messages", since the notification inbox is a region named

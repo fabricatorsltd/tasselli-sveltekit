@@ -411,7 +411,8 @@ Behavior worth knowing:
   409 `Authentication.EmailConfirmationUsed` reads as confirmed. 409 `Bff.OutcomeUnknown` and
   `Bff.ResponseInterrupted` read `kit.email_code.unknown`: the code is not sent again.
 - The resend button waits for the answer's `resendAt`, its label counting down (`kit.email_code.resend_wait`); a 429
-  (`Bff.ResendTooSoon` or the backend's) restarts the wait, up to its `retryAt`, and reads `kit.email_code.too_soon`.
+  (`Bff.ResendTooSoon` or the backend's) restarts the wait, up to its `retryAt`, and reads `kit.email_code.too_soon`. A wait longer than a minute is named in hours and minutes, in the label
+  (`kit.email_code.resend_wait_long`) and once in the message (`kit.email_code.too_soon_wait`).
 - No text says that a mail was sent: the backend answers a request alike whether one went out or not.
 - Without JavaScript both steps are plain forms posting to the page's form actions, with the token and a request id
   from `page`; a resubmitted form repeats its request id: after a success it gets that answer back, after a refusal it runs again
@@ -636,9 +637,9 @@ person can now prove with the new app.
   `kit.security.replace_refused`, also when the sign-in grows too old between the key and its first code: another recovery code,
   or support. No verification is asked, since one would raise the
   session above the recovery code, and such a session may not replace the app.
-- It asks for no fresh factor in `FreshFactor` mode either: the factor to prove is the one that is lost.
 - When the answer to the first code is lost, `kit.security.replace_unknown` says to keep the new app, which may be the one that
   works, and the panel reads the methods again.
+- It asks for no fresh factor in `FreshFactor` mode either: the factor to prove is the one that is lost.
 - The `actions` snippet gets `replaceTotp` beside `addTotp`.
 
 ### Fresh factor for account changes
@@ -880,6 +881,7 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.error.invalid_credentials` | The sign-in details are not right. Check them and try again. | `Authentication.InvalidCredentials` |
 | `kit.error.invalid_proof` | That code was not accepted. It may be wrong, expired or already used. | `Authentication.InvalidProof` |
 | `kit.error.too_many_attempts` | Too many attempts. Wait a moment and try again. | `Authentication.AttemptsExceeded`, `Authentication.ActionConfirmationLimit` |
+| `kit.error.too_many_attempts_wait` | Too many attempts. Try again in {time}. | The same codes, when the wait they name is longer than a minute. A product that words only `kit.error.too_many_attempts` keeps its words |
 | `kit.error.account_blocked` | This account cannot be used right now. Contact support. | `Authentication.AccountBlocked` |
 | `kit.error.session_limit` | This account is signed in on too many devices. Sign out on one of them, then try again. | `Authentication.SessionLimit`: the account has all the sessions the host allows |
 | `kit.error.factor_exists` | This method is already set up. | `Authentication.FactorAlreadyExists` |
@@ -1000,7 +1002,7 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.auth.request_new_link` | Send a new link | `AuthFlow` |
 | `kit.auth.back_to_login` | Back to sign in | `AuthFlow` |
 | `kit.auth.reset_text` | Enter your username or email and we send instructions. | `AuthFlow` |
-| `kit.auth.reset_text_email` | Enter your email and we send instructions. | `AuthFlow` with `loginIdentifier="email"`. A product that words only `kit.auth.reset_text` keeps its words here |
+| `kit.auth.reset_text_email` | Enter your email and we send instructions. | `AuthFlow` with `loginIdentifier="email"`. A product that words only `kit.auth.reset_text` keeps its words here, also over `kitMessagesIt` |
 | `kit.auth.send_reset` | Send instructions | `AuthFlow` |
 | `kit.auth.reset_sent` | If an account matches, instructions are on their way. | `AuthFlow` |
 | `kit.auth.new_password` | New password | `AuthFlow` |
@@ -1088,9 +1090,9 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.security.replace_text` | Set up the app on the device you have now. When you verify its first code the old app stops working, and your other devices are signed out. | `SecurityPanel` with `recoveryReplacement` |
 | `kit.security.replace_done` | The new authenticator app is set up, and the old one no longer works. | `SecurityPanel` with `recoveryReplacement` |
 | `kit.security.replace_refused` | The app cannot be replaced from this session. Sign out and sign in again with another recovery code, or contact support. | `SecurityPanel` with `recoveryReplacement` |
+| `kit.security.replace_unknown` | We could not tell whether the new app is active. Keep it on your device: it may have replaced the old one already. Try it at your next sign-in before you replace it again. | `SecurityPanel` with `recoveryReplacement`: the answer to the new app's first code did not arrive whole |
 | `kit.security.passkey_title` | Add a passkey | `SecurityPanel` |
 | `kit.security.passkey_text` | Your browser asks you to confirm with your device. | `SecurityPanel` |
-| `kit.security.replace_unknown` | We could not tell whether the new app is active. Keep it on your device: it may have replaced the old one already. Try it at your next sign-in before you replace it again. | `SecurityPanel` with `recoveryReplacement`: the answer to the new app's first code did not arrive whole |
 | `kit.security.passkey_ready` | You are verified. Press the button to create the passkey now. | `SecurityPanel` |
 | `kit.security.passkey_create` | Create the passkey | `SecurityPanel` |
 | `kit.security.passkey_done` | The passkey was added. | `SecurityPanel` |
@@ -1242,6 +1244,7 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.email_code.submit` | Confirm | `EmailConfirmationCode` |
 | `kit.email_code.resend` | Send a new code | `EmailConfirmationCode`: Code mode |
 | `kit.email_code.resend_wait` | Send a new code ({seconds} s) | `EmailConfirmationCode`: while the resend waits |
+| `kit.email_code.resend_wait_long` | Send a new code (in {time}) | `EmailConfirmationCode`: while the resend waits for more than a minute. A product that words only `kit.email_code.resend_wait` keeps its words |
 | `kit.email_code.link` | Open the link in the email to confirm your address. It can take a few minutes to arrive. | `EmailConfirmationCode`: Link mode |
 | `kit.email_code.resend_link` | Send a new email | `EmailConfirmationCode`: Link mode |
 | `kit.email_code.confirmed` | Your email address is confirmed. | `EmailConfirmationCode`; also `Authentication.EmailConfirmationUsed` |
@@ -1251,6 +1254,7 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.email_code.invalid_numeric` | Enter the 6 digits of the code. | `EmailConfirmationCode`: Numeric, a malformed code or `Bff.InvalidInput` |
 | `kit.email_code.invalid_alphanumeric` | Enter the 6 letters and digits of the code. | `EmailConfirmationCode`: Alphanumeric, a malformed code or `Bff.InvalidInput` |
 | `kit.email_code.too_soon` | Wait a moment before asking for a new code. | `EmailConfirmationCode`: `Bff.ResendTooSoon`, 429 |
+| `kit.email_code.too_soon_wait` | You can ask for a new code in {time}. | `EmailConfirmationCode`: a 429 with a wait longer than a minute. A product that words only `kit.email_code.too_soon` keeps its words |
 | `kit.email_code.unknown` | We could not tell whether your address was confirmed. Reload the page to see where things stand. | `EmailConfirmationCode`: `Bff.OutcomeUnknown`, `Bff.ResponseInterrupted` |
 | `kit.link_password.title` | Choose a new password | `LinkPassword`, unless `title` is given |
 | `kit.link_password.text` | Choose the password you will sign in with. | `LinkPassword` |

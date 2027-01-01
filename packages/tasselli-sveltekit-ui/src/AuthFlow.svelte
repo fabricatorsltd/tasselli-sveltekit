@@ -1,6 +1,7 @@
 <script lang="ts">
   import './theme.css';
   import { onMount, tick, untrack } from 'svelte';
+  import { newerMessage } from '@tasselli/ui-core/context';
   import { getUiContext, kitErrorMessage } from './context.js';
   import { ceremonyErrorMessage, errorCode, isExpiredFlow, sessionEndMessage, traceOf, type CeremonyAnswer, type CeremonyAuthState } from './ceremony.js';
   import { getPasskey, isPasskeyFailure, passkeyFailureKey, supportsPasskeyAutofill, supportsPasskeys } from './passkeys.js';
@@ -124,8 +125,7 @@
   const title = $derived(titles[screen]);
   const emailOnly = $derived(loginIdentifier === 'email');
   const loginLabel = $derived(ui.t(emailOnly ? 'kit.auth.login_email' : 'kit.auth.login'));
-  // A product that words `reset_text` itself keeps its words where only an email signs in, too.
-  const resetText = $derived(emailOnly ? (ui.lookup('kit.auth.reset_text_email') ?? ui.lookup('kit.auth.reset_text') ?? ui.t('kit.auth.reset_text_email')) : ui.t('kit.auth.reset_text'));
+  const resetText = $derived(emailOnly ? newerMessage(ui.t, 'kit.auth.reset_text_email') : ui.t('kit.auth.reset_text'));
   const labels = $derived<Record<string, string>>({ totp: ui.t('kit.auth.method_totp'), passkey: ui.t('kit.auth.method_passkey'), recovery: ui.t('kit.auth.method_recovery'), deviceKeyApproval: ui.t('kit.auth.method_approval') });
   const errorText = $derived.by(() => {
     if (spent) return ui.t('kit.auth.reset_refused');
