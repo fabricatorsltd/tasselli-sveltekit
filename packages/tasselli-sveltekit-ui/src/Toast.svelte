@@ -100,12 +100,14 @@
   </div>
 {/snippet}
 
+<!-- A landmark, so that a toast outside the page's main is found with the other parts of the page. Its role never changes:
+     the live regions inside announce only while what is around them stays the same. -->
 <!-- The region handles pointer, focus and Escape for the toast inside it; it is not itself a control. -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div
   bind:this={region}
   class={['kit-toast-region', className]}
-  role="group"
+  role="region"
   aria-label={ui.t('kit.toast.region')}
   onmouseenter={() => {
     hovered = true;

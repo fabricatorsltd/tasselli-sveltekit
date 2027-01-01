@@ -194,7 +194,7 @@ describe('Toast', () => {
     show();
     expect(screen.getByRole('status').textContent).toBe('');
     expect(screen.getByRole('alert').textContent).toBe('');
-    expect(screen.getByRole('group', { name: 'Notifications' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Messages' })).toBeTruthy();
   });
 
   it('shows a status message in the polite region and an alert in the assertive one', async () => {
@@ -228,7 +228,7 @@ describe('Toast', () => {
   it('pauses its deadline while the pointer is over it', async () => {
     const toaster = show();
     toaster.show('Saved', { duration: 1000 });
-    const group = screen.getByRole('group', { name: 'Notifications' });
+    const group = screen.getByRole('region', { name: 'Messages' });
     await vi.waitFor(() => expect(screen.getByRole('status').textContent).toContain('Saved'));
     await fireEvent.mouseEnter(group);
     vi.advanceTimersByTime(5000);

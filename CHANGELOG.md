@@ -39,6 +39,9 @@ older instance first, or update all of them to 0.10.0 and then to this version.
 - `@tasselli/sveltekit-ui`: after a 429 with a wait over five minutes `EmailConfirmationCode` counts to its real end (`retryAt`)
   instead of offering a new code after 300 seconds. `@tasselli/bff` names that end for `Bff.ResendTooSoon` and in the answer of
   `emailConfirmationForm` too.
+- `@tasselli/sveltekit-ui`: the host of `Toast` is a named landmark (`role="region"`, before `role="group"`), so its message is not
+  outside every landmark of the page. Its default name is now "Messages", since the notification inbox is a region named
+  "Notifications". A test that finds it by role and name needs both.
 
 ## 0.10.0 (2026-12-29)
 

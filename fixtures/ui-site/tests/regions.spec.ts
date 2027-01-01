@@ -105,3 +105,16 @@ test.describe('motion preference', () => {
     expect(Number.parseFloat(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--kit-duration')))).toBeLessThan(1);
   });
 });
+
+test.describe('toast', () => {
+  test('sits in a landmark of its own, and its message arrives in a live region that was there before', async ({ page }) => {
+    const region = page.getByRole('region', { name: 'Messages' });
+    await expect(region).toHaveCount(1);
+    expect(await region.evaluate((element) => element.closest('main') === null)).toBe(true);
+    const live = await region.getByRole('status').elementHandle();
+    await page.getByRole('button', { name: 'Plain', exact: true }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Confirm' }).click();
+    await expect(region.getByRole('status')).toContainText('Plain done');
+    expect(await region.getByRole('status').evaluate((element, before) => element === before, live)).toBe(true);
+  });
+});

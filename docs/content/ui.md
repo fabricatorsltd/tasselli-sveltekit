@@ -104,7 +104,7 @@ Italian page, or copy the file into the product's catalog as its `it` locale:
 | `kit.table.empty` | Nothing to show. | `DataTable` |
 | `kit.table.loading` | Loading | `DataTable` |
 | `kit.toast.dismiss` | Dismiss | `Toast` |
-| `kit.toast.region` | Notifications | `Toast` |
+| `kit.toast.region` | Messages | `Toast`, the name of its landmark |
 | `kit.select.placeholder` | Select an option | `Select` with `placeholder` |
 | `kit.notice.info`, `.success`, `.warning`, `.error` | Information, Success, Warning, Error | `Notice` (the kind, for assistive technology) |
 | `kit.notice.code_label` | Error code | `Notice` error code |
@@ -663,7 +663,8 @@ toaster.show('Could not save', { kind: 'alert' });
 | `keepOnNavigation` | `false` | Survives exactly one `toaster.clearOnNavigation()`. |
 | `restoreFocus` | the element focused before | Where focus goes when the person dismisses the toast from inside it. |
 
-Two live regions (polite and assertive) stay in the page from the first render, so the first message is announced.
+The host is a landmark (`role="region"`, named `kit.toast.region`), so mount it beside `<main>`, not inside another landmark.
+Two live regions (polite and assertive) stay in it from the first render, so the first message is announced.
 The deadline pauses while the pointer is over the toast or focus is inside it (WCAG 2.2.1); there is a dismiss button,
 and Escape dismisses from inside. A new `show` replaces the message, and an identical text is announced again.
 The toaster is a value: create one per application with `createToaster()` and hand it to `UiProvider` (or `<Toast
