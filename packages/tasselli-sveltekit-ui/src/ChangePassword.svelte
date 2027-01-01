@@ -2,7 +2,7 @@
   import './theme.css';
   import { onDestroy, onMount, tick } from 'svelte';
   import { getUiContext } from './context.js';
-  import { ceremonyErrorMessage, errorCode, traceOf, type CeremonyAuthState } from './ceremony.js';
+  import { ceremonyErrorMessage, errorCode, isOutcomeUnknown, traceOf, type CeremonyAuthState } from './ceremony.js';
   import { runAction } from './confirm.js';
   import { accountChangeRequest } from './stepup.js';
   import Button from './Button.svelte';
@@ -55,11 +55,9 @@
           ? 'newPassword'
           : undefined,
   );
-  // The change may have been saved: an answer that never arrived whole says neither.
-  const unknown = (error: unknown) => (error as { outcomeUnknown?: unknown } | undefined)?.outcomeUnknown === true || ['Bff.OutcomeUnknown', 'Bff.ResponseInterrupted'].includes(errorCode(error) ?? '');
   const errorText = $derived.by(() => {
     if (!failure) return '';
-    const own = code === 'Authentication.InvalidCredentials' ? 'kit.change_password.wrong_current' : unknown(failure.error) ? 'kit.change_password.unknown' : undefined;
+    const own = code === 'Authentication.InvalidCredentials' ? 'kit.change_password.wrong_current' : isOutcomeUnknown(failure.error) ? 'kit.change_password.unknown' : undefined;
     return own ? (ui.known(failure.error) ?? ui.t(own)) : ceremonyErrorMessage(ui, failure.error);
   });
   const statusText = $derived(done ? ui.t(done.otherSessionsRevoked ? 'kit.change_password.done_others' : 'kit.change_password.done') : pending ? ui.t('kit.confirm.working') : '');
@@ -76,7 +74,8 @@
   async function refresh() {
     try {
       const state = await api?.state();
-      if (state && !destroyed) read = state;
+      // A state that could not be read says nothing of the person: what the page knew stays.
+      if (state && !destroyed && (state.status !== 'unavailable' || !current)) read = state;
     } catch {
       // The state the page was given stays; the host decides when the form is sent.
     }
@@ -97,13 +96,14 @@
     failure = undefined;
     const handler = ui.stepUp;
     const body = { ...values };
+    const forced = identity?.password?.changeRequired === true;
+    let sent = false;
     await tick();
     try {
       const request = accountChangeRequest(read ?? initialState);
       if (request && handler && (await handler(request)) !== true) return;
       if (destroyed) return;
-      // Sent from here on: the passwords are secrets and go, whatever the answer is.
-      values = empty();
+      sent = true;
       const change = identity?.accountChange !== undefined;
       const outcome = await runAction(() => (destroyed ? Promise.reject(new DOMException('The form is gone.', 'AbortError')) : api!.operation<Record<string, unknown>>('/password/change', body)), {
         stepUp: handler ? (asked) => handler(change ? { ...asked, purpose: 'accountChange' } : asked) : undefined,
@@ -114,17 +114,27 @@
       const others = answer.value?.otherSessionsRevoked;
       done = { restrictionLifted: answer.value?.restrictionLifted === true, otherSessionsRevoked: others === true || (typeof others === 'number' && others > 0) };
       if (answer.state) read = answer.state;
-      await tick();
-      heading?.focus();
-      onChanged?.(done);
     } catch (error) {
       if (destroyed) return;
-      failure = { error };
+      if (isOutcomeUnknown(error)) {
+        await refresh();
+        if (destroyed) return;
+        // The answer was lost, but the session no longer has to change its password: the change was made.
+        if (forced && identity?.password?.changeRequired === false) done = { restrictionLifted: true, otherSessionsRevoked: false };
+      }
+      if (!done) failure = { error };
       await tick();
-      form?.querySelector<HTMLInputElement>(wrong === 'newPassword' ? '[autocomplete="new-password"]' : '[autocomplete="current-password"]')?.focus();
+      if (!done) form?.querySelector<HTMLInputElement>(wrong === 'newPassword' ? '[autocomplete="new-password"]' : '[autocomplete="current-password"]')?.focus();
     } finally {
+      // The passwords are secrets: they go after every attempt that was sent, once it is answered, so that a password
+      // manager still finds them while it decides what to keep.
+      if (sent) values = empty();
       pending = false;
     }
+    if (!done) return;
+    await tick();
+    heading?.focus();
+    onChanged?.(done);
   }
 
   const Heading = $derived(`h${headingLevel}` as 'h2');

@@ -1,4 +1,4 @@
-import { createRawSnippet } from 'svelte';
+import { createRawSnippet, tick } from 'svelte';
 import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -88,6 +88,63 @@ describe('ChangePassword', () => {
     const { send } = await mount(client);
     await send();
     await waitFor(() => expect(alertText()).toContain('We could not tell whether your password was changed.'));
+  });
+
+  const forcedState = (changeRequired: boolean) => authenticated({ password: { changeRequired, policy: { minimumLength: 12, maximumLength: 128, minimumCharacterClasses: 0 } } });
+  const lost = failure('Bff.ResponseInterrupted', { status: 502 });
+
+  it('counts a forced change as done when its answer is lost and the session no longer has to change', async () => {
+    for (const lifted of [true, false]) {
+      document.body.innerHTML = '';
+      const client: FakeClient = fakeClient({ '/password/change': () => (client.setState(forcedState(!lifted)), Promise.reject(lost)) }, forcedState(true));
+      const onChanged = vi.fn();
+      const { send } = await mount(client, { onChanged });
+      await send();
+      if (lifted) await waitFor(() => expect(status()).toBe('Your password is changed.'));
+      else await waitFor(() => expect(alertText()).toContain('We could not tell'));
+      expect(onChanged.mock.calls).toEqual(lifted ? [[{ restrictionLifted: true, otherSessionsRevoked: false }]] : []);
+      if (lifted) expect(alertText()).toBe('');
+    }
+  });
+
+  it('keeps the form when a later read of the state fails', async () => {
+    const client = fakeClient({}, { status: 'unavailable', error: { code: 'Bff.BackendUnavailable', status: 503 }, csrf: 'c' });
+    await mount(client, { initialState: authenticated() });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByLabelText('Current password')).not.toBeNull();
+    expect(screen.queryByText('Something went wrong. Try again.')).toBeNull();
+  });
+
+  it('keeps the passwords in their fields until the answer, and then empties them', async () => {
+    let held: string[] = [];
+    const client = fakeClient({ '/password/change': async () => {
+      await tick();
+      held = [current().value, next().value];
+      throw failure('Authentication.InvalidCredentials');
+    } }, authenticated());
+    const { send } = await mount(client);
+    await send();
+    await waitFor(() => expect([current().value, next().value]).toEqual(['', '']));
+    expect(held).toEqual(['old-password', 'a-new-password']);
+  });
+
+  it('shows no failure of the change when the callback of the product throws', async () => {
+    const before = process.listeners('unhandledRejection');
+    process.removeAllListeners('unhandledRejection');
+    const thrown = vi.fn();
+    process.on('unhandledRejection', thrown);
+    try {
+      const client = fakeClient({ '/password/change': saved() }, authenticated());
+      const { send } = await mount(client, { onChanged: () => { throw new Error('product'); } });
+      await send();
+      await waitFor(() => expect(status()).toBe('Your password is changed.'));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(alertText()).toBe('');
+      expect(thrown).toHaveBeenCalledOnce();
+    } finally {
+      process.removeAllListeners('unhandledRejection');
+      for (const listener of before) process.on('unhandledRejection', listener);
+    }
   });
 
   it('asks for the second factor first where the host wants one for an account change', async () => {

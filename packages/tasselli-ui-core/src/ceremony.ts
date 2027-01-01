@@ -120,6 +120,12 @@ export function errorCode(error: unknown): string | undefined {
   return typeof code === 'string' ? code : undefined;
 }
 
+/** Whether a write may have been done although it failed: its answer never arrived whole. */
+export function isOutcomeUnknown(error: unknown): boolean {
+  const code = errorCode(error);
+  return code === 'Bff.OutcomeUnknown' || code === 'Bff.ResponseInterrupted' || (typeof error === 'object' && error !== null && (error as { outcomeUnknown?: unknown }).outcomeUnknown === true);
+}
+
 /**
  * The challenge a confirmable write was answered with (`error.challenge` of a 403 `Bff.ActionConfirmationRequired`),
  * as the presentation client's `ActionChallenge` types it. The texts come from the host: show them as text.

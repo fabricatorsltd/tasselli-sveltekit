@@ -269,7 +269,7 @@ export interface AuthFlowProviderContext {
 
 /** What the `passwordSuffix` snippet of `AuthFlow`, `StepUpDialog`, `LinkPassword` and `ChangePassword` is given for each password field. */
 export interface PasswordSuffixControl {
-  /** The field: `password` (sign-in and step-up) `newPassword` (password reset, `LinkPassword`, `ChangePassword`) or `currentPassword` (`ChangePassword`). */
+  /** The field: `password` (sign-in and step-up), `newPassword` (password reset, `LinkPassword`, `ChangePassword`) or `currentPassword` (`ChangePassword`). */
   name: string;
   /** The password shows as text. */
   visible: boolean;

@@ -492,8 +492,9 @@ The password form of a signed-in person: the current password and the new one, s
   In a recovery session this needs a factor the person still has.
 - The hint is the length rule of the state. Any other rule of the host is known from its refusal, 422
   `Authentication.PasswordPolicy`, shown on the new password.
-- Both inputs are emptied after every attempt that was sent. When the answer does not arrive whole the text says that the
-  password may have changed.
+- Both inputs are emptied after every attempt that was sent. When the answer does not arrive whole the state is
+  read again: a forced change that is no longer asked for counts as done, and otherwise the text says that the password may have
+  changed.
 - An account without a password, and a page without a session, get a line of text and no form. Without JavaScript there is no form.
 
 ## SecurityPanel
