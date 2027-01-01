@@ -637,8 +637,10 @@ person can now prove with the new app.
   `kit.security.replace_refused`, also when the sign-in grows too old between the key and its first code: another recovery code,
   or support. No verification is asked, since one would raise the
   session above the recovery code, and such a session may not replace the app.
-- When the answer to the first code is lost, `kit.security.replace_unknown` says to keep the new app, which may be the one that
-  works, and the panel reads the methods again.
+- When the answer to the first code is lost the panel reads the methods again. Another app in the list means that the replacement
+  was made, and ends it as usual; the same one reads `kit.security.replace_kept`, and the person can try again. When the list
+  cannot be read, `kit.security.replace_unknown` says to keep the new app and not to sign out yet: the recovery code just used
+  may have been the last.
 - It asks for no fresh factor in `FreshFactor` mode either: the factor to prove is the one that is lost.
 - The `actions` snippet gets `replaceTotp` beside `addTotp`.
 
@@ -1090,7 +1092,8 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.security.replace_text` | Set up the app on the device you have now. When you verify its first code the old app stops working, and your other devices are signed out. | `SecurityPanel` with `recoveryReplacement` |
 | `kit.security.replace_done` | The new authenticator app is set up, and the old one no longer works. | `SecurityPanel` with `recoveryReplacement` |
 | `kit.security.replace_refused` | The app cannot be replaced from this session. Sign out and sign in again with another recovery code, or contact support. | `SecurityPanel` with `recoveryReplacement` |
-| `kit.security.replace_unknown` | We could not tell whether the new app is active. Keep it on your device: it may have replaced the old one already. Try it at your next sign-in before you replace it again. | `SecurityPanel` with `recoveryReplacement`: the answer to the new app's first code did not arrive whole |
+| `kit.security.replace_kept` | The old app was not replaced, so the new one does not work yet. You can try again now. | `SecurityPanel` with `recoveryReplacement`: that answer was lost, and the list still has the old app |
+| `kit.security.replace_unknown` | We could not tell whether the new app is active. Keep it on your device: it may have replaced the old one already. Do not sign out yet: reload the page and look at the date of the app in the list. | `SecurityPanel` with `recoveryReplacement`: that answer was lost, and the list cannot be read |
 | `kit.security.passkey_title` | Add a passkey | `SecurityPanel` |
 | `kit.security.passkey_text` | Your browser asks you to confirm with your device. | `SecurityPanel` |
 | `kit.security.passkey_ready` | You are verified. Press the button to create the passkey now. | `SecurityPanel` |

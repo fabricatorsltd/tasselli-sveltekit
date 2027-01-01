@@ -40,8 +40,9 @@
   let live = $state<SecuritySession[] | null | 'failed' | undefined>();
   let passkeysOk = $state(false);
   let pending = $state(false);
-  // `lost`: the answer to a replacement did not arrive, and the new app may be the one that works.
-  let failure = $state<{ error: unknown; lost?: boolean } | undefined>();
+  // `lost`: the answer to a replacement did not arrive, and the methods read after it say that the old app is still there
+  // (`kept`) or nothing (`unknown`): the new app may be the one that works.
+  let failure = $state<{ error: unknown; lost?: 'kept' | 'unknown' } | undefined>();
   // The failure the person edited the code after: the field no longer points at it, the failure line stays.
   let edited = $state<{ error: unknown }>();
   let status = $state('');
@@ -88,7 +89,7 @@
   const replacementRefusals = ['Bff.StepUpRequired', 'Authentication.StepUpRequired', 'Authentication.ReauthenticationRequired', 'Authentication.FactorAlreadyExists'];
   const refusesReplacement = (error: unknown) => replacementRefusals.includes(errorCode(error) ?? '');
   const replacementRefused = $derived(replacing && enrolment?.kind === 'totp' && refusesReplacement(failure?.error));
-  const errorText = $derived(failure?.lost ? (ui.known(failure.error) ?? ui.t('kit.security.replace_unknown')) : replacementRefused ? (ui.known(failure!.error) ?? ui.t('kit.security.replace_refused')) : failure ? (isPasskeyFailure(failure.error) ? ui.t(passkeyFailureKey(failure.error)) : ceremonyErrorMessage(ui, failure.error)) : '');
+  const errorText = $derived(failure?.lost ? (ui.known(failure.error) ?? ui.t(failure.lost === 'kept' ? 'kit.security.replace_kept' : 'kit.security.replace_unknown')) : replacementRefused ? (ui.known(failure!.error) ?? ui.t('kit.security.replace_refused')) : failure ? (isPasskeyFailure(failure.error) ? ui.t(passkeyFailureKey(failure.error)) : ceremonyErrorMessage(ui, failure.error)) : '');
   const methodNames = $derived<Record<string, string>>({ totp: ui.t('kit.security.summary_totp'), passkey: ui.t('kit.auth.method_passkey'), recovery: ui.t('kit.security.summary_codes') });
   const busy = $derived(pending || enrolment?.phase === 'ready');
 
@@ -379,6 +380,8 @@
     }
   }
 
+  const totpId = () => factors?.find((factor) => factor.method === 'totp')?.id;
+
   async function completeTotp(event: SubmitEvent) {
     event.preventDefault();
     if (pending || enrolment?.kind !== 'totp' || enrolment.phase !== 'code') return;
@@ -399,10 +402,22 @@
       }
     });
     if (!ok && replacing && failure && isOutcomeUnknown(failure.error)) {
-      // The step is over: a second try of the same code could only be refused. What the host has now is read again.
-      failure = { ...failure, lost: true };
+      // The step is over: a second try of the same code could only be refused. The methods are read again, and the app
+      // listed for the same session says which one the account has.
+      const before = totpId();
+      failure = { ...failure, lost: 'unknown' };
       enrolment = undefined;
       await reload();
+      const after = sessionOf(current) === enrolSession ? totpId() : undefined;
+      if (before !== undefined && after !== undefined) {
+        if (after === before) failure = { ...failure, lost: 'kept' };
+        else {
+          failure = undefined;
+          replaced = true;
+          say(ui.t('kit.security.replace_done'));
+          onChanged?.(read);
+        }
+      }
       void focusAfter(() => listHeading);
     }
     if (ok) {

@@ -1555,16 +1555,45 @@ describe('SecurityPanel: a lost authenticator app, in a session opened with a re
     }
   });
 
-  it('says to keep the new app when the answer to its code is lost, and reads the methods again', async () => {
-    const onChanged = vi.fn();
-    const { client, user } = mount({ state: recovered(), panel: { recoveryReplacement: true, onChanged }, handlers: { '/factors/totp/enrollment': begun, '/factors/totp/enrollment/complete': () => Promise.reject(failure('Bff.NetworkFailure', { status: 0, outcomeUnknown: true })) } });
-    await waitFor(() => expect(factorReads(client)).toHaveLength(1));
-    await toCode(user);
-    await waitFor(() => expect(alertText()).toMatch(/^We could not tell whether the new app is active\. Keep it on your device/));
-    await waitFor(() => expect(factorReads(client)).toHaveLength(2));
-    expect(screen.queryByText('NEWKEY')).toBeNull();
-    expect(onChanged).not.toHaveBeenCalled();
-    expect(client.count('/factors/totp/enrollment/complete')).toBe(1);
+  it('reads the methods again when the answer to the code is lost, and says what they show', async () => {
+    const app = (id: string) => ({ state: null, value: [{ id, name: 'Phone', method: 'totp', createdAt: '2026-03-01T10:00:00Z' }] });
+    for (const [later, other, says] of [
+      [app('f-2'), false, 'done'],
+      [app('f-1'), false, /^The old app was not replaced, so the new one does not work yet\. You can try again now\.$/],
+      [new Error('unread'), false, /Keep it on your device.*Do not sign out yet/],
+      // The session of another person: its app says nothing of this one.
+      [app('f-9'), true, /Do not sign out yet/],
+    ] as const) {
+      document.body.innerHTML = '';
+      const reads: Record<string, unknown> = { '/api/factors': app('f-1') };
+      const onChanged = vi.fn();
+      const client: FakeClient = fakeClient(
+        {
+          '/factors/totp/enrollment': begun,
+          '/factors/totp/enrollment/complete': () => {
+            reads['/api/factors'] = later;
+            if (other) client.setState(recovered({ session: { id: 's2', assurance: 'recovery' } }));
+            return Promise.reject(failure('Bff.NetworkFailure', { status: 0, outcomeUnknown: true }));
+          },
+        },
+        recovered(),
+        reads,
+      );
+      render(SecurityHost, { props: { config: { client }, panel: { recoveryReplacement: true, onChanged } } });
+      await screen.findByText('Phone');
+      await toCode(userEvent.setup());
+      if (says === 'done') {
+        await waitFor(() => expect(statusText()).toBe('The new authenticator app is set up, and the old one no longer works.'));
+        expect(alertText()).toBe('');
+        expect(replace()).toBeNull();
+      } else {
+        await waitFor(() => expect(alertText()).toMatch(says));
+        expect(replace()).not.toBeNull();
+      }
+      expect(onChanged).toHaveBeenCalledTimes(says === 'done' ? 1 : 0);
+      expect(screen.queryByText('NEWKEY')).toBeNull();
+      expect(client.count('/factors/totp/enrollment/complete')).toBe(1);
+    }
   });
 
   it('begins once more when a proof the BFF still held raised the session above the recovery code', async () => {
